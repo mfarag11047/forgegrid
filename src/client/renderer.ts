@@ -641,6 +641,12 @@ export class WorldRenderer {
           entry.animPart.rotation.y = timeSec * 3.2;
         } else if (b.type === 'synchrotron') {
           entry.animPart.rotation.y = timeSec * 9.5;
+        } else if (b.type === 'transmuter') {
+          entry.animPart.rotation.y = timeSec * 2.4;
+          entry.animPart.position.y = 2.0 + Math.sin(timeSec * 3.0) * 0.14;
+        } else if (b.type === 'quantum_loom') {
+          entry.animPart.rotation.y = timeSec * 4.2;
+          entry.animPart.rotation.z = Math.sin(timeSec * 2.2) * 0.45;
         } else if (b.type === 'packager') {
           entry.animPart.position.y = 1.05 + Math.sin(timeSec * 7.5) * 0.14;
         } else if (b.type === 'assembler' || b.type === 'manufacturer') {
@@ -730,6 +736,8 @@ export class WorldRenderer {
       packager: 2.18,
       blender: 3.05,
       synchrotron: 3.35,
+      transmuter: 3.45,
+      quantum_loom: 3.85,
       belt: 0.8,
       pipe: 0.72,
       storage: 1.7,
@@ -1116,6 +1124,44 @@ export class WorldRenderer {
       return g;
     }
 
+    if (f.kind === 'artifact' || f.kind === 'res_loop') {
+      // Levitating Jjaro / Compiler Relic Artifact or Resonance Loop
+      const g = new THREE.Group();
+      const isLoop = f.kind === 'res_loop';
+      const relicMat = new THREE.MeshStandardMaterial({
+        color: isLoop ? '#f472b6' : '#c084fc',
+        emissive: isLoop ? '#ec4899' : '#8b5cf6',
+        emissiveIntensity: 1.5,
+        roughness: 0.12,
+        metalness: 0.45,
+      });
+      const plinth = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.52, 0.24, 6),
+        new THREE.MeshStandardMaterial({ color: '#1a1630', roughness: 0.65 })
+      );
+      plinth.position.y = 0.12;
+      g.add(plinth);
+
+      if (isLoop) {
+        const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.08, 10, 20), relicMat);
+        ringA.position.y = 1.0;
+        g.add(ringA);
+        const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 10, 18), relicMat);
+        ringB.rotation.y = Math.PI / 2;
+        ringB.position.y = 1.0;
+        g.add(ringB);
+      } else {
+        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 0), relicMat);
+        orb.position.y = 1.05;
+        g.add(orb);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 8, 20), relicMat);
+        halo.rotation.x = Math.PI / 3;
+        halo.position.y = 1.05;
+        g.add(halo);
+      }
+      return g;
+    }
+
     // Natural harvestable Tau Ceti woodland bush (rich olive/emerald leafy clusters + woody stems)
     const g = new THREE.Group();
     const leafA = new THREE.MeshStandardMaterial({ color: '#3f6e27', roughness: 0.8 });
@@ -1386,6 +1432,16 @@ export class WorldRenderer {
         emissive: '#65a30d',
         badge: '#d9f99d',
         label: 'ISO',
+      },
+      ore_anomaly: {
+        rockBase: '#1b1430',
+        oreColor: '#8b5cf6',
+        metalness: 0.65,
+        roughness: 0.15,
+        emissive: '#7c3aed',
+        badge: '#ddd6fe',
+        label: 'AN',
+        darkSign: true,
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2796,6 +2852,119 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(1.48);
+    } else if (type === 'transmuter') {
+      // Compiler Anomaly Transmuter (AT-250): Obsidian & Violet Jjaro prism monolith with levitating transmutation core
+      const violetMat = new THREE.MeshStandardMaterial({
+        color: '#a78bfa',
+        emissive: '#7c3aed',
+        emissiveIntensity: 1.35,
+        roughness: 0.15,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#151226',
+        fg: '#c4b5fd',
+        accent: '#8b5cf6',
+        code: 'AT250',
+        subcode: 'COMPILER // TRANSMUTE',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.92, 1.24, 1.92),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.45 })
+      );
+      base.position.y = 0.62;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Four angular obsidian pylons framing the levitating prism
+      for (const [px, pz] of [[-0.68, -0.68], [0.68, -0.68], [-0.68, 0.68], [0.68, 0.68]]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.75, 0.22), carbonMat);
+        pylon.position.set(px, 2.0, pz);
+        pylon.castShadow = true;
+        group.add(pylon);
+      }
+
+      // Levitating rotating Jjaro matter prism
+      const prismGroup = new THREE.Group();
+      prismGroup.position.set(0, 2.0, 0);
+      const octa = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), violetMat);
+      prismGroup.add(octa);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.05, 8, 20), violetMat);
+      halo.rotation.x = Math.PI / 2;
+      prismGroup.add(halo);
+      group.add(prismGroup);
+      animPart = prismGroup;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.5, 6), whiteMat);
+      pinMast.position.set(0, 2.7, -0.64);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), violetMat);
+      pinCap.position.set(0, 3.45, -0.64);
+      group.add(pinCap);
+
+      addStatusLed(1.36);
+    } else if (type === 'quantum_loom') {
+      // Compiler Quantum Loom (QL-1000): Apex 0–2,000 MW multi-ring singularity encoder
+      const pinkMat = new THREE.MeshStandardMaterial({
+        color: '#f472b6',
+        emissive: '#ec4899',
+        emissiveIntensity: 1.5,
+        roughness: 0.12,
+      });
+      const violetMat = new THREE.MeshStandardMaterial({
+        color: '#a78bfa',
+        emissive: '#8b5cf6',
+        emissiveIntensity: 1.35,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#160f24',
+        fg: '#f9a8d4',
+        accent: '#ec4899',
+        code: 'QL1000',
+        subcode: 'JJARO // 2GW LOOM',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.96, 1.28, 1.96),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.35, metalness: 0.5 })
+      );
+      base.position.y = 0.64;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Towering twin arch cradle
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.12, 10, 24, Math.PI), carbonMat);
+      arch.position.set(0, 1.28, 0);
+      arch.castShadow = true;
+      group.add(arch);
+
+      // Spinning nested quantum singularity rings
+      const loomGroup = new THREE.Group();
+      loomGroup.position.set(0, 2.25, 0);
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.06, 8, 24), pinkMat);
+      loomGroup.add(outer);
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 20), violetMat);
+      inner.rotation.y = Math.PI / 2;
+      loomGroup.add(inner);
+      const singularity = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), pinkMat);
+      loomGroup.add(singularity);
+      group.add(loomGroup);
+      animPart = loomGroup;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.7, 6), whiteMat);
+      pinMast.position.set(0, 3.0, -0.66);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), pinkMat);
+      pinCap.position.set(0, 3.85, -0.66);
+      group.add(pinCap);
+
+      addStatusLed(1.42);
     }
 
     return { group, type, animPart, led };

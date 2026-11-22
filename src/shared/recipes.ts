@@ -54,6 +54,10 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'blender';
     case 'synchrotron':
       return 'synchrotron';
+    case 'transmuter':
+      return 'transmuter';
+    case 'quantum_loom':
+      return 'quantum_loom';
     case 'fission_reactor':
       return 'fission_reactor';
     case 'shell_armory':
@@ -161,6 +165,8 @@ export function isFluidBuilding(type: BuildingType): boolean {
     type === 'packager' ||
     type === 'blender' ||
     type === 'synchrotron' ||
+    type === 'transmuter' ||
+    type === 'quantum_loom' ||
     type === 'fuel_generator' ||
     type === 'fission_reactor'
   );
@@ -176,7 +182,9 @@ export function isProcessorBuilding(type: BuildingType): boolean {
     type === 'refinery' ||
     type === 'packager' ||
     type === 'blender' ||
-    type === 'synchrotron'
+    type === 'synchrotron' ||
+    type === 'transmuter' ||
+    type === 'quantum_loom'
   );
 }
 
@@ -329,6 +337,8 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   packager: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   blender: { demandMW: 75, capacityMW: 0, maxConnections: 1 },
   synchrotron: { demandMW: 500, capacityMW: 0, maxConnections: 1 },
+  transmuter: { demandMW: 250, capacityMW: 0, maxConnections: 1 },
+  quantum_loom: { demandMW: 1000, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -565,6 +575,39 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_fused_frame', amount: 2 },
       { item: 'part_cryo_cool', amount: 4 },
       { item: 'elec_paradox', amount: 2 },
+    ],
+  },
+  transmuter: {
+    type: 'transmuter',
+    code: 'AT-250',
+    name: 'Anomaly Transmuter AT-250',
+    faction: 'COMPILER',
+    category: 'production',
+    tier: 8,
+    specs: '250 MW • 0–2 Solid In → 1 Out',
+    shortDesc: 'Compiler matter converter exciting power-only Photonic Gas, Dark-Space Residue, Chrono-Crystals & Jjaro Alloy.',
+    color: '#8b5cf6',
+    costs: [
+      { item: 'part_fused_frame', amount: 2 },
+      { item: 'elec_fluctuator', amount: 4 },
+      { item: 'elec_paradox', amount: 2 },
+    ],
+  },
+  quantum_loom: {
+    type: 'quantum_loom',
+    code: 'QL-1000',
+    name: 'Quantum Loom QL-1000',
+    faction: 'COMPILER',
+    category: 'production',
+    tier: 8,
+    specs: '0–2,000 MW Surges • 3S+1G In → 1S+1G Out',
+    shortDesc: 'Apex Jjaro quantum encoder forging Neural-Quantum Cores, Anomaly Rods, Synthetic Overclock Cores & Phase 5 Payloads.',
+    color: '#ec4899',
+    costs: [
+      { item: 'part_jjaro_mesh', amount: 8 },
+      { item: 'part_chrono', amount: 6 },
+      { item: 'elec_fluctuator', amount: 4 },
+      { item: 'part_cryo_cool', amount: 4 },
     ],
   },
   storage: {

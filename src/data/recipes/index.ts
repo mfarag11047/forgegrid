@@ -7,10 +7,11 @@ import { LAYER_4_RECIPES } from './layer_4';
 import { LAYER_5_RECIPES } from './layer_5';
 import { LAYER_6_RECIPES } from './layer_6';
 import { LAYER_7_RECIPES } from './layer_7';
+import { LAYER_8_RECIPES } from './layer_8';
 
 /**
- * Merged Project Tau Ceti Recipe Registry.
- * Populated layer-by-layer (layer_0.ts .. layer_8.ts) and gated by `npm run test:dag`.
+ * Merged Project Tau Ceti Recipe Registry — All 9 Layers (150 Recipes Total).
+ * Strictly validated by `npm run test:dag`.
  */
 export const RECIPE_LAYERS: readonly (readonly RecipeDefinition[])[] = [
   LAYER_0_RECIPES,
@@ -21,6 +22,7 @@ export const RECIPE_LAYERS: readonly (readonly RecipeDefinition[])[] = [
   LAYER_5_RECIPES,
   LAYER_6_RECIPES,
   LAYER_7_RECIPES,
+  LAYER_8_RECIPES,
 ];
 
 export const ALL_TAU_CETI_RECIPES: RecipeDefinition[] = RECIPE_LAYERS.flat();

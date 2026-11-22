@@ -7,10 +7,11 @@ import { LAYER_4_ITEMS } from './layer_4';
 import { LAYER_5_ITEMS } from './layer_5';
 import { LAYER_6_ITEMS } from './layer_6';
 import { LAYER_7_ITEMS } from './layer_7';
+import { LAYER_8_ITEMS } from './layer_8';
 
 /**
- * Merged Project Tau Ceti Item Registry.
- * Populated layer-by-layer (layer_0.ts .. layer_8.ts) and gated by `npm run test:dag`.
+ * Merged Project Tau Ceti Item Registry — All 9 Layers (155 Items Total).
+ * Strictly validated by `npm run test:dag`.
  */
 export const ITEM_LAYERS: readonly (readonly ItemDefinition[])[] = [
   LAYER_0_ITEMS,
@@ -21,6 +22,7 @@ export const ITEM_LAYERS: readonly (readonly ItemDefinition[])[] = [
   LAYER_5_ITEMS,
   LAYER_6_ITEMS,
   LAYER_7_ITEMS,
+  LAYER_8_ITEMS,
 ];
 
 export const ALL_TAU_CETI_ITEMS: ItemDefinition[] = ITEM_LAYERS.flat();

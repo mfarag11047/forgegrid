@@ -326,6 +326,32 @@ export class FactorySimulation {
             ok: true,
             message: `+1 UESC Salvage Tissue (${flora.hp}/${flora.maxHp} left)`,
           };
+        } else if (flora.kind === 'artifact') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'art_compiler', 1);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Recovered +1 Compiler Artifact! (Total: ${p.inventory.art_compiler ?? 0})`,
+            };
+          }
+          return {
+            ok: true,
+            message: `Stabilizing Compiler Artifact (${flora.hp}/${flora.maxHp} left)`,
+          };
+        } else if (flora.kind === 'res_loop') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'art_res_loop', 1);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Recovered +1 Resonance Loop! (Total: ${p.inventory.art_res_loop ?? 0})`,
+            };
+          }
+          return {
+            ok: true,
+            message: `Harmonizing Resonance Loop (${flora.hp}/${flora.maxHp} left)`,
+          };
         } else {
           if (flora.hp <= 0) {
             this.addItem(p.inventory, 'bio_sparkleaf', 4);
@@ -1350,11 +1376,16 @@ export class FactorySimulation {
     const phaseDone = phaseDef.requirements.every(
       (r) => (this.state.progression.phaseSubmitted[r.itemId] ?? 0) >= getScaledPhaseTarget(r.fullCharterCount)
     );
-    if (phaseDone && this.state.progression.orbitalPhase < 5) {
-      const completed = this.state.progression.orbitalPhase;
-      this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
-      this.state.progression.phaseSubmitted = {};
-      return `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}`;
+    if (phaseDone) {
+      if (this.state.progression.orbitalPhase < 5) {
+        const completed = this.state.progression.orbitalPhase;
+        this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
+        this.state.progression.phaseSubmitted = {};
+        return `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}`;
+      } else if (!this.state.progression.charterCompleted) {
+        this.state.progression.charterCompleted = true;
+        return `★ ORBITAL PHASE 5 LAUNCHED — TAU CETI CHARTER COMPLETE! ★`;
+      }
     }
     return null;
   }

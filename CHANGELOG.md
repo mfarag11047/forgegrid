@@ -88,3 +88,16 @@
 - Added **Fission Reactor FR-2500 (`MIDA`, 2,500 MW output)** (`24` total units in `[Q]` Build Catalog): towering hyperbolic nuclear cooling stack burning Isotope, Breeder, or zero-waste Anomaly Fuel Rods + 240 m³/min piped Coolant Water, with live radioactive waste ejection & waste-buffer backpressure.
 - Added 3 **Isotope Ore (`ISO`)** frontier deposits in `src/shared/worldGen.ts` and a live top-HUD **Geiger Radiation Hazard Detector** (`#stat-rad`) reacting to radioactive inventory items, Isotope deposits, and active Fission Reactors (recognizing Hazard Suit shielding).
 - Verified with `npm.cmd run test:dag` (0 errors in BOTH `ENABLE_FISSION_MODULE=true` [132 items / 128 recipes] and `ENABLE_FISSION_MODULE=false` [121 items / 118 recipes] modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 9 — Layer 8: Tier 9 Anomalous Compiler / Jjaro Endgame & Orbital Phase 5 Victory (23 Items, 22 Recipes)
+- Added `src/data/items/layer_8.ts` with the final 23 authoritative Layer 8 items (`ore_anomaly`, `part_stab_anom`, `elec_fluctuator`, `art_compiler`, `art_res_loop`, `part_diamond`, `part_chrono`, `ingot_jjaro`, `part_jjaro_mesh`, `gas_photonic`, `gas_darkspace`, `part_dark_crys`, `elec_super_res`, `elec_nq_core`, `part_sing_cell`, `gas_ion_fuel`, `pkg_ion_fuel`, `nuc_anom_iso`, `nuc_anom_rod`, `fuel_anom_mtx`, `orb_bio_sculp`, `orb_comp_srv`, `orb_slip_drv`), completing all **155 items** across Layers 0–8.
+- Added `src/data/recipes/layer_8.ts` with 22 forward-only Layer 8 recipes including 0-input power-only `Excited Photonic Gas`, `0–2,000 MW` Quantum Loom oscillating surges with `Dark-Space Residue` recycling (`isByproductLoop: true`), `Synthetic Overclock Core` automation, optional zero-waste `Anomaly Fuel Rod` (`ENABLE_FISSION_MODULE`), and Orbital Phase 5 Slipspace Charter payloads.
+- Added the final 2 apex Marathon 3D machines (`26` total units in `[Q]` Build Catalog — all 16 Project Tau Ceti machine classes playable):
+  - **Anomaly Transmuter AT-250 (`COMPILER`, 250 MW)**: Obsidian & violet prism monolith supporting 0-input power-only photonic excitation, Chrono-Crystals, Dark-Space Residue, and Jjaro Alloy Ingots.
+  - **Quantum Loom QL-1000 (`COMPILER`, 0–2,000 MW surges)**: Multi-ring Jjaro singularity encoder forging Neural-Quantum Cores, Anomaly Power Matrices, Synthetic Overclock Cores, and Phase 5 Payloads.
+- Added **Anomalous Matter (`AN`)** frontier nodes, levitating collectible **Compiler Artifacts** & **Resonance Loops**, and the **Orbital Phase 5 Charter Launch Victory (`charterCompleted`)** banner in the HUD and Orbital DCON Uplink terminal.
+- **Final Verification Gate Passed:**
+  - `npm.cmd run test:dag`: **0 errors & 0 warnings** (100% strict zero-orphan) in BOTH `ENABLE_FISSION_MODULE=true` (**155 items / 150 recipes**) and `ENABLE_FISSION_MODULE=false` (**142 items / 138 recipes**).
+  - `npm.cmd run build`: `tsc --noEmit && vite build` passed with **0 errors**.
+  - Live browser test at `http://127.0.0.1:5173/`: **0 console errors**, all `26 / 26` Build Catalog units and all 22 Layer 8 recipes verified live.

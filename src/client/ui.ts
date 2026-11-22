@@ -451,7 +451,9 @@ export class GameUI {
     this.statPowerEl.className = `power-stat${anyOverload || (totalDemand > 0 && totalCap === 0) ? ' warn' : ''}`;
 
     const activePhase = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
-    if (activePhase) {
+    if (state.progression.charterCompleted) {
+      this.statOrbitalEl.textContent = '★ CHARTER LAUNCHED';
+    } else if (activePhase) {
       const doneCount = activePhase.requirements.reduce(
         (sum, r) => sum + Math.min(getScaledPhaseTarget(r.fullCharterCount), state.progression.phaseSubmitted[r.itemId] ?? 0),
         0
@@ -1433,7 +1435,11 @@ export class GameUI {
     const banner = document.createElement('div');
     banner.className = 'power-banner powered';
     banner.innerHTML = `
-      <span>🛰 ${phaseDef ? `${phaseDef.code} // ${phaseDef.name}` : 'CHARTER COMPLETE'}</span>
+      <span>${
+        prog.charterCompleted
+          ? '★ TAU CETI CHARTER COMPLETE — SLIPSPACE LAUNCHED ★'
+          : `🛰 ${phaseDef ? `${phaseDef.code} // ${phaseDef.name}` : 'CHARTER COMPLETE'}`
+      }</span>
       <span>${prog.sandboxUnlockAll ? 'PLAYTEST: ALL UNLOCKED' : 'PROGRESSION ACTIVE'}</span>
     `;
     parent.appendChild(banner);

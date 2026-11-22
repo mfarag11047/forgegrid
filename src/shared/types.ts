@@ -50,6 +50,8 @@ export type BuildingType =
   | 'packager'
   | 'blender'
   | 'synchrotron'
+  | 'transmuter'
+  | 'quantum_loom'
   | 'storage'
   | 'power_pole'
   | 'biomass_burner'
@@ -71,6 +73,8 @@ export type MachineCategory =
   | 'packager'
   | 'blender'
   | 'synchrotron'
+  | 'transmuter'
+  | 'quantum_loom'
   | 'fission_reactor'
   | 'shell_armory';
 
@@ -157,7 +161,7 @@ export interface ResourceNode {
   purity: 'impure' | 'normal' | 'pure';
 }
 
-export type FloraKind = 'tree' | 'bush' | 'stone' | 'catalyst' | 'salvage';
+export type FloraKind = 'tree' | 'bush' | 'stone' | 'catalyst' | 'salvage' | 'artifact' | 'res_loop';
 
 export interface FloraEntity {
   id: string;
@@ -232,6 +236,8 @@ export interface ProgressionState {
   sinkPoints: number;
   scripEarned: number;
   scripPrinted: number;
+  /** True once Orbital Phase 5 Slipspace Charter Launch requirements are fulfilled */
+  charterCompleted?: boolean;
   /** Playtesting flag: tracks progression & completions while keeping all builds/recipes unlocked */
   sandboxUnlockAll: boolean;
 }

@@ -259,6 +259,11 @@ export function getWorldOreNodes(): Array<{
     { gx: -28, gz: 34, resource: 'ore_isotope', purity: 'normal' },
     { gx: 52, gz: -32, resource: 'ore_isotope', purity: 'pure' },
     { gx: -44, gz: -46, resource: 'ore_isotope', purity: 'normal' },
+
+    // Layer 8 Rare Anomalous Matter Deposits (Compiler / Jjaro Endgame)
+    { gx: 32, gz: -44, resource: 'ore_anomaly', purity: 'normal' },
+    { gx: -48, gz: 8, resource: 'ore_anomaly', purity: 'pure' },
+    { gx: 18, gz: 48, resource: 'ore_anomaly', purity: 'normal' },
   ];
 }
 
@@ -439,6 +444,30 @@ export function generateWorldFlora(
   ];
   for (const [sx, sz] of salvageSpots) {
     addFlora('salvage', sx, sz, 1.0);
+  }
+
+  // Layer 8 Compiler Exploration Artifacts & Resonance Loops
+  const artifactSpots: Array<[number, number]> = [
+    [24.0, -34.0],
+    [-62.0, -58.0],
+    [68.0, -52.0],
+    [76.0, 32.0],
+    [-70.0, 40.0],
+    [12.0, 78.0],
+  ];
+  for (const [ax, az] of artifactSpots) {
+    addFlora('artifact', ax, az, 1.25);
+  }
+
+  const resLoopSpots: Array<[number, number]> = [
+    [-16.0, -26.0],
+    [36.0, -24.0],
+    [-38.0, 26.0],
+    [48.0, 28.0],
+    [-12.0, 62.0],
+  ];
+  for (const [rx, rz] of resLoopSpots) {
+    addFlora('res_loop', rx, rz, 1.25);
   }
 
   return flora;

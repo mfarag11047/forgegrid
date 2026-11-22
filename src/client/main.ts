@@ -571,6 +571,10 @@ function frame(now: number): void {
         ui.setTargetPromptHtml(`${holdGlyph} Collect Anomalous Catalyst (${fl.hp}/${fl.maxHp}) — Sekiguchi Overclock Crystal`);
       } else if (fl.kind === 'salvage') {
         ui.setTargetPromptHtml(`${holdGlyph} Salvage UESC Pod (${fl.hp}/${fl.maxHp}) — Yields Salvage Tissue`);
+      } else if (fl.kind === 'artifact') {
+        ui.setTargetPromptHtml(`${holdGlyph} Recover Compiler Artifact (${fl.hp}/${fl.maxHp}) — Jjaro Relic`);
+      } else if (fl.kind === 'res_loop') {
+        ui.setTargetPromptHtml(`${holdGlyph} Recover Resonance Loop (${fl.hp}/${fl.maxHp}) — Jjaro Amplifier`);
       } else {
         ui.setTargetPromptHtml(`${holdGlyph} Harvest Sparkleaf Flora (${fl.hp}/${fl.maxHp}) — Yields Raw Sparkleaf`);
       }
