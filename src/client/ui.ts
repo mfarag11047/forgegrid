@@ -1,5 +1,5 @@
 import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
-import { computeRatePerMin, FACTION_COLORS, MACHINE_PORT_LIMITS } from '../data/schema';
+import { computeRatePerMin, FACTION_COLORS, ItemForm, MACHINE_PORT_LIMITS } from '../data/schema';
 import {
   BUILDING_CATEGORIES,
   BUILDING_LIST,
@@ -7,6 +7,7 @@ import {
   CRADLE_RESEARCH_NODES,
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
+  FUEL_PRIORITY,
   getNextScripThreshold,
   getOverclockPowerMult,
   getOverclockSpeedMult,
@@ -1101,13 +1102,42 @@ export class GameUI {
       this.renderFissionReactorPanel(container, b, state);
     } else if (b.type === 'miner') {
       const node = state.nodes[tileKey(gx, gz)];
-      const info = document.createElement('p');
-      info.className = 'recipe-meta';
-      info.style.marginBottom = '10px';
-      info.textContent = node
-        ? `Extracting ${ITEMS[node.resource].name} (${node.purity} node) automatically.`
-        : 'No ore node detected beneath miner.';
-      container.appendChild(info);
+      if (node) {
+        const speedMult = getOverclockSpeedMult(b.overclockCores);
+        const basePerMin = node.purity === 'pure' ? 120 : node.purity === 'normal' ? 60 : 30;
+        const actualPerMin = basePerMin * speedMult;
+        const curOut = b.outputs[node.resource] ?? 0;
+        const isFull = curOut >= 50;
+        const status =
+          b.powerStatus !== 'powered'
+            ? { label: '⚡ NO POWER', tone: 'error' as const }
+            : isFull
+              ? { label: '⚠ OUTPUT FULL', tone: 'warn' as const }
+              : { label: '● EXTRACTING 100%', tone: 'ok' as const };
+        const card = document.createElement('div');
+        card.innerHTML = this.buildThroughputCardHtml({
+          eyebrow: `ACTIVE EXTRACTION • ${node.purity.toUpperCase()} DEPOSIT`,
+          title: ITEMS[node.resource].name,
+          subtitle: `Base ${basePerMin} items/min • Belt Out [GREEN]`,
+          status,
+          speedMult,
+          inputsHtml: `<div class="tp-empty-note">⛏ RESOURCE DEPOSIT<br/><span>0 material input required</span></div>`,
+          outputsHtml: this.buildThroughputItemRowHtml({
+            itemId: node.resource,
+            ratePerMin: actualPerMin,
+            kind: 'out',
+            subText: isFull ? `Buffer: ${curOut}/50 (FULL)` : `Buffer: ${curOut}/50`,
+            alert: isFull,
+          }),
+        });
+        container.appendChild(card);
+      } else {
+        const info = document.createElement('p');
+        info.className = 'recipe-meta';
+        info.style.marginBottom = '10px';
+        info.textContent = 'No ore node detected beneath miner.';
+        container.appendChild(info);
+      }
 
       const outLabel = document.createElement('div');
       outLabel.className = 'section-label';
@@ -1179,9 +1209,199 @@ export class GameUI {
     }
   }
 
+  private formatRateNumber(rate: number): string {
+    const rounded = Math.round(rate * 100) / 100;
+    if (Math.abs(rounded - Math.round(rounded)) < 0.005) return String(Math.round(rounded));
+    return rounded.toFixed(2).replace(/\.?0+$/, '');
+  }
+
+  /**
+   * Formats a continuous throughput rate using consistent units across every machine UI:
+   * - Solids: `items/min` (or `/min` in compact badge form)
+   * - Liquids & Gases: `m³/min`
+   */
+  private formatPerMin(rate: number, form: ItemForm, compact = false): string {
+    const num = this.formatRateNumber(rate);
+    if (form === 'SOLID') return compact ? `${num}/min` : `${num} items/min`;
+    return `${num} m³/min`;
+  }
+
+  private buildThroughputItemRowHtml(opts: {
+    itemId: ItemId;
+    ratePerMin: number;
+    kind: 'in' | 'out';
+    subText?: string;
+    alert?: boolean;
+  }): string {
+    const def = ITEMS[opts.itemId];
+    const form: ItemForm = def?.form ?? 'SOLID';
+    const rateLabel = this.formatPerMin(opts.ratePerMin, form, false);
+    const formTag =
+      form === 'LIQUID'
+        ? '<span class="tp-form-tag liq">LIQ</span>'
+        : form === 'GAS'
+          ? '<span class="tp-form-tag gas">GAS</span>'
+          : '';
+    return `
+      <div class="tp-item-row ${opts.kind}${opts.alert ? ' alert' : ''}">
+        <div class="tp-item-icon-wrap">
+          ${formTag}
+          <img class="tp-item-icon" src="${getItemIcon(opts.itemId)}" alt="${def?.name ?? opts.itemId}" />
+        </div>
+        <div class="tp-item-info">
+          <div class="tp-item-name">${def?.name ?? opts.itemId}</div>
+          ${opts.subText ? `<div class="tp-item-sub">${opts.subText}</div>` : ''}
+        </div>
+        <div class="tp-rate-pill ${opts.kind}${opts.alert ? ' alert' : ''}">${rateLabel}</div>
+      </div>
+    `;
+  }
+
+  private buildThroughputCardHtml(opts: {
+    eyebrow: string;
+    title: string;
+    subtitle?: string;
+    factionBadge?: { code: string; color: string };
+    status: { label: string; tone: 'ok' | 'warn' | 'error' };
+    speedMult?: number;
+    inputsHeader?: string;
+    outputsHeader?: string;
+    inputsHtml: string;
+    outputsHtml: string;
+    footerHtml?: string;
+  }): string {
+    const clockPct = Math.round((opts.speedMult ?? 1) * 100);
+    const facHtml = opts.factionBadge
+      ? `<span class="tp-faction" style="color:${opts.factionBadge.color}">[${opts.factionBadge.code}]</span>`
+      : '';
+    const arrowSvg = `<svg viewBox="0 0 40 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12H32M32 12L22 3M32 12L22 21" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/></svg>`;
+    return `
+      <div class="throughput-card">
+        <div class="throughput-header">
+          <div class="throughput-title-group">
+            <div class="tp-eyebrow">${opts.eyebrow}</div>
+            <div class="tp-title-line">
+              <strong class="tp-title">${opts.title}</strong>
+              ${facHtml}
+              ${opts.subtitle ? `<span class="tp-subtitle">${opts.subtitle}</span>` : ''}
+            </div>
+          </div>
+          <span class="tp-status-pill ${opts.status.tone}">${opts.status.label}</span>
+        </div>
+        <div class="throughput-flow">
+          <div class="tp-col">
+            <div class="tp-col-hdr in">${opts.inputsHeader ?? 'REQUIRED INPUT / MIN'}</div>
+            <div class="tp-col-list">${opts.inputsHtml}</div>
+          </div>
+          <div class="tp-mid">
+            <span class="tp-arrow" aria-hidden="true">${arrowSvg}</span>
+            <span class="tp-clock-badge${clockPct > 100 ? ' oc' : ''}">${clockPct}%</span>
+          </div>
+          <div class="tp-col">
+            <div class="tp-col-hdr out">${opts.outputsHeader ?? 'OUTPUT / MIN'}</div>
+            <div class="tp-col-list">${opts.outputsHtml}</div>
+          </div>
+        </div>
+        ${opts.footerHtml ? `<div class="tp-footer">${opts.footerHtml}</div>` : ''}
+      </div>
+    `;
+  }
+
   private renderProcessorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
     const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
     const pct = recipe ? Math.min(100, (b.craftProgress / recipe.craftTime) * 100) : 0;
+    const speedMult = getOverclockSpeedMult(b.overclockCores);
+
+    // Active Recipe & Continuous Per-Minute Throughput Card (100% Uptime Requirements)
+    if (recipe) {
+      const outs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
+      const effCycleSec = recipe.craftTime / speedMult;
+      const outFaction = ITEMS[recipe.output.item].faction;
+      const facColor = FACTION_COLORS[outFaction].primary;
+
+      const hasAllInputs = recipe.inputs.every((ing) => {
+        const isFluid = ITEMS[ing.item]?.form !== 'SOLID';
+        return (isFluid ? b.fluidBuffers[ing.item] ?? 0 : b.inputs[ing.item] ?? 0) >= ing.amount;
+      });
+      const canStoreAllOutputs = outs.every((out) => {
+        const isFluid = ITEMS[out.item]?.form !== 'SOLID';
+        return isFluid
+          ? (b.fluidBuffers[out.item] ?? 0) + out.amount <= MAX_FLUID_BUFFER
+          : (b.outputs[out.item] ?? 0) + out.amount <= 50;
+      });
+
+      const status =
+        b.powerStatus !== 'powered'
+          ? { label: '⚡ NO POWER', tone: 'error' as const }
+          : !canStoreAllOutputs
+            ? { label: '⚠ OUTPUT FULL', tone: 'warn' as const }
+            : !hasAllInputs
+              ? { label: '⏸ INPUT STARVED', tone: 'warn' as const }
+              : { label: '● RUNNING 100%', tone: 'ok' as const };
+
+      const inputsHtml =
+        recipe.inputs.length > 0
+          ? recipe.inputs
+              .map((ing) => {
+                const def = ITEMS[ing.item];
+                const isFluid = def?.form !== 'SOLID';
+                const reqPerMin = computeRatePerMin(ing.amount, recipe.craftTime) * speedMult;
+                const curBuf = isFluid ? b.fluidBuffers[ing.item] ?? 0 : b.inputs[ing.item] ?? 0;
+                const starved = curBuf < ing.amount;
+                const batchText = isFluid ? `${ing.amount}m³/cyc` : `×${ing.amount}/cyc`;
+                const bufText = isFluid
+                  ? `${curBuf.toFixed(0)}/${MAX_FLUID_BUFFER} m³`
+                  : `${curBuf}/50`;
+                return this.buildThroughputItemRowHtml({
+                  itemId: ing.item,
+                  ratePerMin: reqPerMin,
+                  kind: 'in',
+                  subText: `${batchText} • ${starved ? `Low ${bufText}` : `Buf ${bufText}`}`,
+                  alert: starved,
+                });
+              })
+              .join('')
+          : `<div class="tp-empty-note">⚡ GRID POWER ONLY<br/><span>0 material input/min required</span></div>`;
+
+      const outputsHtml = outs
+        .map((out) => {
+          const def = ITEMS[out.item];
+          const isFluid = def?.form !== 'SOLID';
+          const outPerMin = computeRatePerMin(out.amount, recipe.craftTime) * speedMult;
+          const curBuf = isFluid ? b.fluidBuffers[out.item] ?? 0 : b.outputs[out.item] ?? 0;
+          const isFull = isFluid ? curBuf + out.amount > MAX_FLUID_BUFFER : curBuf + out.amount > 50;
+          const batchText = isFluid ? `${out.amount}m³/cyc` : `×${out.amount}/cyc`;
+          const bufText = isFluid
+            ? `${curBuf.toFixed(0)}/${MAX_FLUID_BUFFER} m³`
+            : `${curBuf}/50`;
+          return this.buildThroughputItemRowHtml({
+            itemId: out.item,
+            ratePerMin: outPerMin,
+            kind: 'out',
+            subText: `${batchText} • ${isFull ? 'FULL' : `Buf ${bufText}`}`,
+            alert: isFull,
+          });
+        })
+        .join('');
+
+      const tpWrap = document.createElement('div');
+      tpWrap.innerHTML = this.buildThroughputCardHtml({
+        eyebrow: 'ACTIVE RECIPE • CONTINUOUS 100% UPTIME REQUIREMENT',
+        title: recipe.name,
+        factionBadge: { code: outFaction, color: facColor },
+        subtitle: `${this.formatRateNumber(effCycleSec)}s cycle`,
+        status,
+        speedMult,
+        inputsHtml,
+        outputsHtml,
+      });
+      parent.appendChild(tpWrap);
+    } else {
+      const idleNotice = document.createElement('div');
+      idleNotice.className = 'throughput-card';
+      idleNotice.innerHTML = `<div class="tp-empty-note">No active recipe selected — choose a recipe below to view required input/min rates.</div>`;
+      parent.appendChild(idleNotice);
+    }
 
     // Live Crafting Progress Bar
     const progWrap = document.createElement('div');
@@ -1199,7 +1419,7 @@ export class GameUI {
     const inCol = document.createElement('div');
     const inHeader = document.createElement('div');
     inHeader.className = 'section-label';
-    inHeader.textContent = 'Input Slots';
+    inHeader.textContent = 'Input Buffers';
     inCol.appendChild(inHeader);
 
     const inGrid = document.createElement('div');
@@ -1235,7 +1455,7 @@ export class GameUI {
     const outCol = document.createElement('div');
     const outHeader = document.createElement('div');
     outHeader.className = 'section-label';
-    outHeader.textContent = 'Output (Click to Take)';
+    outHeader.textContent = 'Output Buffers (Click to Take)';
     outCol.appendChild(outHeader);
 
     const outGrid = document.createElement('div');
@@ -1290,14 +1510,17 @@ export class GameUI {
         for (const fid of fluidIds) {
           const fDef = ITEMS[fid];
           const amt = b.fluidBuffers[fid] ?? 0;
-          const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
-          const isOut = outs.some((o) => o.item === fid);
+          const pctBuf = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+          const outMatch = outs.find((o) => o.item === fid);
+          const inMatch = recipe.inputs.find((i) => i.item === fid);
+          const isOut = Boolean(outMatch);
+          const flowRate = computeRatePerMin((outMatch ?? inMatch)?.amount ?? 0, recipe.craftTime) * speedMult;
           const stalled = isOut && amt >= MAX_FLUID_BUFFER - 1;
           const row = document.createElement('div');
           row.style.marginBottom = '6px';
           row.innerHTML = `
-            <div class="recipe-meta">${isOut ? 'OUT' : 'IN'} • <strong>${fDef?.name ?? fid}</strong>: ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³${stalled ? ' <span style="color:#ff6b81">⚠ BACKPRESSURE FULL</span>' : ''}</div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${fDef?.color ?? '#38bdf8'}"></div></div>
+            <div class="recipe-meta">${isOut ? 'OUT' : 'IN'} • <strong>${fDef?.name ?? fid}</strong> (${this.formatRateNumber(flowRate)} m³/min): ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³${stalled ? ' <span style="color:#ff6b81">⚠ BACKPRESSURE FULL</span>' : ''}</div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pctBuf}%;background:${fDef?.color ?? '#38bdf8'}"></div></div>
           `;
           parent.appendChild(row);
         }
@@ -1344,18 +1567,18 @@ export class GameUI {
       parent.appendChild(feedGrid);
     }
 
-    // Recipe Picker with large visual-first component icons & bold arrow
+    // Recipe Picker with large visual-first component icons, bold arrow & per-minute required input/output rates
     const recHeader = document.createElement('div');
     recHeader.className = 'section-label';
     recHeader.style.marginTop = '14px';
-    recHeader.textContent = 'Select Recipe';
+    recHeader.textContent = `Select Recipe — Rates at ${Math.round(speedMult * 100)}% Clock (Required Input/min → Output/min)`;
     parent.appendChild(recHeader);
 
     const recipes = getRecipesForMachine(b.type as MachineCategory);
     for (const r of recipes) {
       const row = document.createElement('div');
       row.className = `recipe-row visual-recipe-row${b.recipeId === r.id ? ' selected' : ''}`;
-      row.innerHTML = this.buildVisualRecipeFlowHtml(r, { showMachine: false });
+      row.innerHTML = this.buildVisualRecipeFlowHtml(r, { showMachine: false, speedMult });
       const btn = document.createElement('button');
       btn.className = `btn recipe-action-btn${b.recipeId === r.id ? ' secondary' : ''}`;
       btn.textContent = b.recipeId === r.id ? 'Active' : 'Select';
@@ -1377,35 +1600,41 @@ export class GameUI {
   }
 
   /**
-   * Builds a visual-first icon-and-arrow recipe diagram (`[ICON] + [ICON] ━━▶ [OUTPUT ICON]`)
-   * so players immediately read what components combine into each item by icon, with compact
-   * text metadata tucked cleanly underneath as a secondary caption.
+   * Builds a visual-first icon-and-arrow recipe diagram (`[ICON + rate/min] + [ICON + rate/min] ━━▶ [OUTPUT + rate/min]`)
+   * so players immediately read both the component icons and the exact per-minute input/output throughput required
+   * to keep the machine running continuously at 100% uptime.
    */
   private buildVisualRecipeFlowHtml(
     r: RecipeDef,
-    opts?: { playerInventory?: Partial<Record<ItemId, number>>; showMachine?: boolean }
+    opts?: { playerInventory?: Partial<Record<ItemId, number>>; showMachine?: boolean; speedMult?: number }
   ): string {
     const inv = opts?.playerInventory;
+    const speedMult = opts?.speedMult ?? 1;
+    const effCycleSec = r.craftTime / speedMult;
+
     const renderNode = (itemId: ItemId, amount: number, isOutput: boolean, borderHex?: string): string => {
       const def = ITEMS[itemId];
-      const rate = computeRatePerMin(amount, r.craftTime);
-      const rateStr = `${rate % 1 === 0 ? rate : rate.toFixed(1)}/min`;
+      const form: ItemForm = def?.form ?? 'SOLID';
+      const rate = computeRatePerMin(amount, r.craftTime) * speedMult;
+      const rateBadgeText = this.formatPerMin(rate, form, true);
+      const rateFullText = this.formatPerMin(rate, form, false);
       const formBadge =
-        def.form === 'LIQUID'
+        form === 'LIQUID'
           ? '<span class="recipe-node-form">LIQ</span>'
-          : def.form === 'GAS'
+          : form === 'GAS'
             ? '<span class="recipe-node-form" style="color:#c084fc">GAS</span>'
             : '';
       let stockClass = '';
       let haveTip = '';
-      if (!isOutput && inv && def.form === 'SOLID') {
+      if (!isOutput && inv && form === 'SOLID') {
         const have = inv[itemId] ?? 0;
         stockClass = have >= amount ? ' have-ok' : ' have-short';
         haveTip = ` • In Bag: ${have}`;
       }
       const styleAttr = isOutput && borderHex ? ` style="border-color:${borderHex}"` : '';
-      const qtyText = def.form === 'SOLID' ? `×${amount}` : `${amount}m³`;
-      return `<span class="recipe-node${isOutput ? ' out' : ' in'}${stockClass}"${styleAttr} title="${def.name} (${qtyText} • ${rateStr}${haveTip})">${formBadge}<img src="${getItemIcon(itemId)}" alt="${def.name}" /><span class="recipe-node-qty">${qtyText}</span></span>`;
+      const qtyText = form === 'SOLID' ? `×${amount}` : `${amount}m³`;
+      const rateRoleLabel = isOutput ? 'Output' : 'Required Input';
+      return `<span class="recipe-node-unit"><span class="recipe-node${isOutput ? ' out' : ' in'}${stockClass}"${styleAttr} title="${def.name} — ${rateRoleLabel}: ${rateFullText} (${qtyText} per ${this.formatRateNumber(effCycleSec)}s cycle${haveTip})">${formBadge}<img src="${getItemIcon(itemId)}" alt="${def.name}" /><span class="recipe-node-qty">${qtyText}</span></span><span class="recipe-node-rate ${isOutput ? 'out' : 'in'}">${rateBadgeText}</span></span>`;
     };
 
     const inNodes =
@@ -1413,7 +1642,7 @@ export class GameUI {
         ? r.inputs
             .map((i) => renderNode(i.item, i.amount, false))
             .join('<span class="recipe-op-plus" aria-hidden="true">+</span>')
-        : '<span class="recipe-power-only" title="Powered directly by grid energy (no input ingredients)">⚡ POWER</span>';
+        : '<span class="recipe-power-only" title="Powered directly by grid energy (0 material input/min)">⚡ POWER</span>';
 
     const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
     const outFaction = ITEMS[r.output.item].faction;
@@ -1424,13 +1653,12 @@ export class GameUI {
 
     const arrowSvg = `<span class="recipe-flow-arrow" aria-hidden="true"><svg viewBox="0 0 40 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12H32M32 12L22 3M32 12L22 21" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/></svg></span>`;
 
-    const outRate = computeRatePerMin(r.output.amount, r.craftTime);
-    const rateLabel = `${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min`;
     const machineLabel = MACHINE_PORT_LIMITS[r.machineId]?.displayName ?? r.machine;
+    const cycleLabel = `${this.formatRateNumber(effCycleSec)}s cycle`;
     const metaRight =
       opts?.showMachine === false
-        ? `L${r.layer} • ${r.craftTime}s • ${rateLabel}`
-        : `${machineLabel} • ${rateLabel}`;
+        ? `L${r.layer} • ${cycleLabel}${speedMult > 1 ? ` @ ${Math.round(speedMult * 100)}%` : ''}`
+        : `${machineLabel} • ${cycleLabel}`;
 
     return `
       <div class="recipe-visual-col">
@@ -1457,6 +1685,35 @@ export class GameUI {
       <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
     `;
     parent.appendChild(banner);
+
+    const queuedFuel = FUEL_PRIORITY.find((fid) => (b.fuelInventory[fid] ?? 0) > 0) ?? 'bio_raw';
+    const queuedBurnSec = FUEL_BURN_SECONDS[queuedFuel] ?? 4;
+    const queuedPerMin = 60 / queuedBurnSec;
+    const acceptedBioChips = FUEL_PRIORITY.slice(0, 6)
+      .map((fid) => {
+        const sec = FUEL_BURN_SECONDS[fid] ?? 4;
+        return `<span class="tp-alt-chip"><img src="${getItemIcon(fid)}" alt="${ITEMS[fid].name}" />${ITEMS[fid].name}: <strong>${this.formatPerMin(60 / sec, 'SOLID', true)}</strong></span>`;
+      })
+      .join('');
+    const bioTp = document.createElement('div');
+    bioTp.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: 'POWER GENERATION • MAX 100% LOAD CONSUMPTION',
+      title: 'Organic Combustion (30 MW)',
+      subtitle: 'Scales down when grid load is light',
+      status: active ? { label: '● ONLINE', tone: 'ok' } : { label: '⏸ NO FUEL', tone: 'warn' },
+      inputsHeader: 'MAX FUEL / MIN (100% LOAD)',
+      outputsHeader: 'POWER OUTPUT',
+      inputsHtml: this.buildThroughputItemRowHtml({
+        itemId: queuedFuel,
+        ratePerMin: queuedPerMin,
+        kind: 'in',
+        subText: `${queuedBurnSec}s burn each • Hopper: ${b.fuelInventory[queuedFuel] ?? 0}`,
+        alert: !active && (b.fuelInventory[queuedFuel] ?? 0) <= 0,
+      }),
+      outputsHtml: `<div class="tp-power-out"><strong>30 MW</strong><span>Electrical Output</span></div>`,
+      footerHtml: `<div class="tp-alt-label">Accepted Bio-Fuels (at 100% load):</div><div class="tp-alt-list">${acceptedBioChips}</div>`,
+    });
+    parent.appendChild(bioTp);
 
     const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
     const burnWrap = document.createElement('div');
@@ -2031,13 +2288,37 @@ export class GameUI {
     const fluidDef = ITEMS[fluidId];
     const amt = b.fluidBuffers[fluidId] ?? 0;
     const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
-    const rateStr = b.type === 'well_pressurizer' ? '240 m³/min (Zero Head-Lift Gas)' : '120 m³/min';
+    const speedMult = getOverclockSpeedMult(b.overclockCores);
+    const baseRate = b.type === 'well_pressurizer' ? 240 : 120;
+    const actualRate = baseRate * speedMult;
+    const isFull = amt >= MAX_FLUID_BUFFER - 0.5;
+    const status =
+      b.powerStatus !== 'powered'
+        ? { label: '⚡ NO POWER', tone: 'error' as const }
+        : isFull
+          ? { label: '⚠ TANK FULL', tone: 'warn' as const }
+          : { label: '● PUMPING 100%', tone: 'ok' as const };
 
-    const info = document.createElement('p');
-    info.className = 'recipe-meta';
-    info.style.marginBottom = '10px';
-    info.textContent = `Extracting ${fluidDef?.name ?? fluidId} at ${rateStr}. Connect Fluid Pipe P-04 to the Green [OUT] socket to route pressurized flow.`;
-    parent.appendChild(info);
+    const tpWrap = document.createElement('div');
+    tpWrap.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: b.type === 'well_pressurizer' ? 'ACTIVE GAS PRESSURIZATION' : 'ACTIVE FLUID EXTRACTION',
+      title: fluidDef?.name ?? fluidId,
+      subtitle:
+        b.type === 'well_pressurizer'
+          ? 'Zero Head-Lift Gas • Pipe Out [GREEN]'
+          : 'Pressurized Liquid • Pipe Out [GREEN]',
+      status,
+      speedMult,
+      inputsHtml: `<div class="tp-empty-note">💧 WELL / POOL SOURCE<br/><span>0 material input required</span></div>`,
+      outputsHtml: this.buildThroughputItemRowHtml({
+        itemId: fluidId,
+        ratePerMin: actualRate,
+        kind: 'out',
+        subText: `${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³ buffered`,
+        alert: isFull,
+      }),
+    });
+    parent.appendChild(tpWrap);
 
     const tankWrap = document.createElement('div');
     tankWrap.innerHTML = `
@@ -2130,6 +2411,48 @@ export class GameUI {
       <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
     `;
     parent.appendChild(banner);
+
+    const thermalOrder: ItemId[] = ['ore_carbonite', 'part_coke', 'fuel_comp_carb'];
+    const activeSolidFuel = thermalOrder.find((fid) => (b.fuelInventory[fid] ?? 0) > 0) ?? 'ore_carbonite';
+    const burnSec = THERMAL_FUEL_BURN_SECONDS[activeSolidFuel] ?? 4;
+    const fuelPerMin = 60 / burnSec;
+    const acceptedFuelChips = thermalOrder
+      .map((fid) => {
+        const sec = THERMAL_FUEL_BURN_SECONDS[fid] ?? 4;
+        return `<span class="tp-alt-chip"><img src="${getItemIcon(fid)}" alt="${ITEMS[fid].name}" />${ITEMS[fid].name}: <strong>${this.formatPerMin(60 / sec, 'SOLID', true)}</strong></span>`;
+      })
+      .join('');
+    const tpWrap = document.createElement('div');
+    tpWrap.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: 'CONTINUOUS THERMAL OPERATION • 100% UPTIME',
+      title: 'Thermal Steam Cycle (75 MW)',
+      subtitle: 'Steady burn rate while online',
+      status: active
+        ? { label: '● GENERATING 75 MW', tone: 'ok' }
+        : !hasWater
+          ? { label: '⏸ LOW COOLANT', tone: 'warn' }
+          : { label: '⏸ NO FUEL', tone: 'warn' },
+      inputsHeader: 'REQUIRED INPUT / MIN',
+      outputsHeader: 'POWER OUTPUT',
+      inputsHtml:
+        this.buildThroughputItemRowHtml({
+          itemId: activeSolidFuel,
+          ratePerMin: fuelPerMin,
+          kind: 'in',
+          subText: `${burnSec}s burn each • Hopper: ${b.fuelInventory[activeSolidFuel] ?? 0}`,
+          alert: b.fuelBurnRemaining <= 0 && (b.fuelInventory[activeSolidFuel] ?? 0) <= 0,
+        }) +
+        this.buildThroughputItemRowHtml({
+          itemId: 'fld_coolant',
+          ratePerMin: 45,
+          kind: 'in',
+          subText: `Tank: ${waterAmt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³`,
+          alert: !hasWater,
+        }),
+      outputsHtml: `<div class="tp-power-out"><strong>75 MW</strong><span>Continuous Power</span></div>`,
+      footerHtml: `<div class="tp-alt-label">Accepted Solid Fuels (at 75 MW):</div><div class="tp-alt-list">${acceptedFuelChips}</div>`,
+    });
+    parent.appendChild(tpWrap);
 
     const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
     const burnWrap = document.createElement('div');
@@ -2226,15 +2549,36 @@ export class GameUI {
     `;
     parent.appendChild(banner);
 
-    const info = document.createElement('p');
-    info.className = 'recipe-meta';
-    info.style.marginBottom = '10px';
-    info.textContent =
-      'Connect Fluid Pipe P-04 carrying Combustion Fuel (20 m³/min), Liquid Bio-Fuel (20 m³/min), Hyper-Fuel (7.5 m³/min), Rocket Propellant, or Ionized Plasma Fuel.';
-    parent.appendChild(info);
-
+    const displayFuel: ItemId = (activeFuel as ItemId | undefined) ?? 'fld_fuel';
+    const burnPerMin = (LIQUID_GENERATOR_FUELS[displayFuel] ?? 20 / 60) * 60;
     const amt = activeFuel ? b.fluidBuffers[activeFuel] ?? 0 : 0;
-    const fDef = activeFuel ? ITEMS[activeFuel] : undefined;
+    const fDef = ITEMS[displayFuel];
+    const acceptedChips = Object.entries(LIQUID_GENERATOR_FUELS)
+      .map(([fid, perSec]) => {
+        const def = ITEMS[fid];
+        return `<span class="tp-alt-chip${fid === activeFuel ? ' active' : ''}"><img src="${getItemIcon(fid)}" alt="${def?.name ?? fid}" />${def?.name ?? fid}: <strong>${this.formatPerMin(perSec * 60, def?.form ?? 'LIQUID', true)}</strong></span>`;
+      })
+      .join('');
+    const tpWrap = document.createElement('div');
+    tpWrap.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: 'CONTINUOUS TURBINE OPERATION • 100% UPTIME',
+      title: active ? `${fDef?.name ?? displayFuel} Combustion` : 'Liquid / Gas Fuel Turbine (250 MW)',
+      subtitle: 'Pipe P-04 Intake [ORANGE]',
+      status: active ? { label: '● GENERATING 250 MW', tone: 'ok' } : { label: '⏸ NO FUEL FLOW', tone: 'warn' },
+      inputsHeader: 'REQUIRED FUEL / MIN',
+      outputsHeader: 'POWER OUTPUT',
+      inputsHtml: this.buildThroughputItemRowHtml({
+        itemId: displayFuel,
+        ratePerMin: burnPerMin,
+        kind: 'in',
+        subText: `Tank: ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³`,
+        alert: !active,
+      }),
+      outputsHtml: `<div class="tp-power-out"><strong>250 MW</strong><span>Continuous Power</span></div>`,
+      footerHtml: `<div class="tp-alt-label">Accepted Turbine Fuels (at 250 MW):</div><div class="tp-alt-list">${acceptedChips}</div>`,
+    });
+    parent.appendChild(tpWrap);
+
     const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
     const tank = document.createElement('div');
     tank.innerHTML = `
@@ -2265,6 +2609,67 @@ export class GameUI {
       <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
     `;
     parent.appendChild(banner);
+
+    const rodOrder: ItemId[] = ['nuc_iso_rod', 'nuc_breed_rod', 'nuc_anom_rod'];
+    const activeRod: ItemId =
+      (b.recipeId && FISSION_FUEL_RODS[b.recipeId] ? b.recipeId : null) ??
+      rodOrder.find((id) => (b.fuelInventory[id] ?? 0) > 0) ??
+      'nuc_iso_rod';
+    const rodSpec = FISSION_FUEL_RODS[activeRod];
+    const rodPerMin = 60 / rodSpec.burnSec;
+    const wastePerMin = rodSpec.wasteItem && rodSpec.wasteAmount > 0 ? (rodSpec.wasteAmount / rodSpec.burnSec) * 60 : 0;
+    const rodChips = rodOrder
+      .map((rid) => {
+        const spec = FISSION_FUEL_RODS[rid];
+        const wRate = spec.wasteItem && spec.wasteAmount > 0 ? (spec.wasteAmount / spec.burnSec) * 60 : 0;
+        const wStr = wRate > 0 ? ` → ${this.formatRateNumber(wRate)} waste/min` : ' → 0 waste';
+        return `<span class="tp-alt-chip${rid === activeRod ? ' active' : ''}"><img src="${getItemIcon(rid)}" alt="${ITEMS[rid].name}" />${ITEMS[rid].name}: <strong>${this.formatPerMin(60 / spec.burnSec, 'SOLID', true)}</strong>${wStr}</span>`;
+      })
+      .join('');
+    const fissionOutputsHtml =
+      `<div class="tp-power-out"><strong>2,500 MW</strong><span>Nuclear Core Output</span></div>` +
+      (rodSpec.wasteItem && wastePerMin > 0
+        ? this.buildThroughputItemRowHtml({
+            itemId: rodSpec.wasteItem,
+            ratePerMin: wastePerMin,
+            kind: 'out',
+            subText: `Waste Buffer: ${wasteCount}/50`,
+            alert: wasteCount >= 50,
+          })
+        : `<div class="tp-empty-note" style="margin-top:6px">✓ ZERO NUCLEAR WASTE</div>`);
+    const tpWrap = document.createElement('div');
+    tpWrap.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: 'CONTINUOUS FISSION CORE • 100% UPTIME',
+      title: `${ITEMS[activeRod]?.name ?? activeRod} Burn`,
+      subtitle: `${rodSpec.burnSec}s per rod`,
+      status: active
+        ? { label: '☢ GENERATING 2,500 MW', tone: 'ok' }
+        : wasteCount >= 50
+          ? { label: '⚠ WASTE FULL', tone: 'warn' }
+          : !hasWater
+            ? { label: '⏸ LOW COOLANT', tone: 'warn' }
+            : { label: '⏸ NO RODS', tone: 'warn' },
+      inputsHeader: 'REQUIRED INPUT / MIN',
+      outputsHeader: 'POWER & WASTE / MIN',
+      inputsHtml:
+        this.buildThroughputItemRowHtml({
+          itemId: activeRod,
+          ratePerMin: rodPerMin,
+          kind: 'in',
+          subText: `${rodSpec.burnSec}s burn each • Hopper: ${b.fuelInventory[activeRod] ?? 0}`,
+          alert: b.fuelBurnRemaining <= 0 && (b.fuelInventory[activeRod] ?? 0) <= 0,
+        }) +
+        this.buildThroughputItemRowHtml({
+          itemId: 'fld_coolant',
+          ratePerMin: 240,
+          kind: 'in',
+          subText: `Tank: ${waterAmt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³`,
+          alert: !hasWater,
+        }),
+      outputsHtml: fissionOutputsHtml,
+      footerHtml: `<div class="tp-alt-label">Accepted Fuel Rods (at 2,500 MW):</div><div class="tp-alt-list">${rodChips}</div>`,
+    });
+    parent.appendChild(tpWrap);
 
     const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
     const burnWrap = document.createElement('div');
