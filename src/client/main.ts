@@ -1,5 +1,5 @@
 import './style.css';
-import { BeltAnchor, computeBeltRunPlan } from '../shared/beltRouter';
+import { BeltAnchor, computeBeltRunPlan, computePipeRunPlan } from '../shared/beltRouter';
 import {
   BeltSnapTarget,
   BUILDING_FOOTPRINTS,
@@ -7,6 +7,8 @@ import {
   BUILDINGS,
   findBeltSnapForTile,
   findBeltSnapFromAimedBuilding,
+  findPipeSnapForTile,
+  findPipeSnapFromAimedBuilding,
   getBuildingAtTile,
   getBuildingOccupiedTiles,
   isPowerCapable,
@@ -18,7 +20,7 @@ import { Dir, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
-import { BeltRunPreview, GhostPreview, WirePreview, WorldRenderer } from './renderer';
+import { BeltRunPreview, GhostPreview, PipeRunPreview, WirePreview, WorldRenderer } from './renderer';
 import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
 import { VirtualGamepadCursor } from './virtualCursor';
 
@@ -38,6 +40,8 @@ let beltManualRotateTileKey: string | null = null;
 let lastBeltPreviewDir: Dir = 0;
 let beltDragStart: BeltAnchor | null = null;
 let beltCurveFlip: 0 | 1 = 0;
+let pipeDragStart: BeltAnchor | null = null;
+let pipeCurveFlip: 0 | 1 = 0;
 let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
@@ -56,6 +60,10 @@ function selectTool(tool: ToolSelection): void {
   if (tool !== 'belt') {
     beltDragStart = null;
     beltCurveFlip = 0;
+  }
+  if (tool !== 'pipe') {
+    pipeDragStart = null;
+    pipeCurveFlip = 0;
   }
   lastBeltPreviewTileKey = null;
   beltManualRotateTileKey = null;
@@ -123,6 +131,12 @@ function rotateBuildDir(): void {
     renderer.viewmodel.triggerAction('rotate');
     return;
   }
+  if (activeTool === 'pipe' && pipeDragStart) {
+    pipeCurveFlip = pipeCurveFlip === 0 ? 1 : 0;
+    ui.showToast(pipeCurveFlip === 0 ? 'Pipe bend: Default' : 'Pipe bend: Flipped');
+    renderer.viewmodel.triggerAction('rotate');
+    return;
+  }
   if (activeTool === 'belt' && lastBeltPreviewTileKey) {
     if (beltManualRotateTileKey !== lastBeltPreviewTileKey) {
       buildDir = lastBeltPreviewDir;
@@ -169,8 +183,62 @@ function performFloraStrike(floraId: string): void {
 }
 
 function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
-  if (activeTool === 'belt') return 'buildings';
+  if (activeTool === 'belt' || activeTool === 'pipe') return 'buildings';
   return activeTool === 'interact' || activeTool === 'wire' || activeTool === 'miner';
+}
+
+function resolvePipePlacement(
+  state: WorldState,
+  target: TargetTile
+): { gx: number; gz: number; dir: Dir; snap: BeltSnapTarget | null } {
+  const aimedBuilding = getBuildingAtTile(state.buildings, target.gx, target.gz);
+  let snap: BeltSnapTarget | null = null;
+
+  if (aimedBuilding) {
+    snap = findPipeSnapFromAimedBuilding(state.buildings, aimedBuilding, target.hitX, target.hitZ);
+  }
+  const finalGx = snap ? snap.gx : target.gx;
+  const finalGz = snap ? snap.gz : target.gz;
+  if (!snap && !getBuildingAtTile(state.buildings, finalGx, finalGz)) {
+    snap = findPipeSnapForTile(state.buildings, finalGx, finalGz);
+  }
+
+  const finalKey = tileKey(finalGx, finalGz);
+  if (finalKey !== lastBeltPreviewTileKey) {
+    lastBeltPreviewTileKey = finalKey;
+    beltManualRotateTileKey = null;
+  }
+
+  const useSnappedDir = Boolean(snap && beltManualRotateTileKey !== finalKey);
+  const dir = useSnappedDir && snap ? snap.dir : buildDir;
+  lastBeltPreviewDir = dir;
+  return { gx: finalGx, gz: finalGz, dir, snap };
+}
+
+function resolvePipeAnchor(state: WorldState, target: TargetTile): BeltAnchor {
+  const resolved = resolvePipePlacement(state, target);
+  if (resolved.snap) {
+    const srcName = BUILDINGS[resolved.snap.sourceBuilding.type].name;
+    const tag =
+      resolved.snap.sourceBuilding.type === 'pipe'
+        ? 'Fluid Pipe'
+        : `${srcName} [${resolved.snap.kind.toUpperCase()}]`;
+    return {
+      gx: resolved.gx,
+      gz: resolved.gz,
+      dir: resolved.dir,
+      locked: true,
+      kind: resolved.snap.kind,
+      label: tag,
+    };
+  }
+  return {
+    gx: resolved.gx,
+    gz: resolved.gz,
+    dir: resolved.dir,
+    locked: false,
+    kind: 'ground',
+  };
 }
 
 function resolveBeltPlacement(
@@ -344,6 +412,45 @@ function performPrimaryAction(): void {
       beltManualRotateTileKey = null;
     }
     if (res.message) ui.showToast(res.message);
+  } else if (activeTool === 'pipe') {
+    const anchor = resolvePipeAnchor(state, target);
+    if (!pipeDragStart) {
+      const check = isSingleBeltTileValid(state, anchor.gx, anchor.gz);
+      if (!check.valid) {
+        if (check.reason) ui.showToast(check.reason);
+        return;
+      }
+      pipeDragStart = anchor;
+      pipeCurveFlip = 0;
+      buildDir = anchor.dir;
+      renderer.viewmodel.triggerAction('rotate');
+      ui.showToast(
+        `Pipe anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip bend • ESC cancel)`
+      );
+      return;
+    }
+
+    const plan = computePipeRunPlan(state, transport.localPlayerId, pipeDragStart, anchor, pipeCurveFlip);
+    if (!plan.valid) {
+      ui.showToast(plan.reason ?? 'Invalid pipeline shape — adjust aim or press R to flip bend');
+      return;
+    }
+
+    const res = transport.sendCommand({
+      type: 'PLACE_PIPE_RUN',
+      playerId: transport.localPlayerId,
+      segments: plan.segments.map((s) => ({ gx: s.gx, gz: s.gz, dir: s.dir })),
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      const lastSeg = plan.segments[plan.segments.length - 1];
+      if (lastSeg) buildDir = lastSeg.dir;
+      pipeDragStart = null;
+      pipeCurveFlip = 0;
+      lastBeltPreviewTileKey = null;
+      beltManualRotateTileKey = null;
+    }
+    if (res.message) ui.showToast(res.message);
   } else {
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
@@ -388,6 +495,10 @@ window.addEventListener('keydown', (e) => {
       beltDragStart = null;
       beltCurveFlip = 0;
       ui.showToast('Belt drag cancelled');
+    } else if (pipeDragStart) {
+      pipeDragStart = null;
+      pipeCurveFlip = 0;
+      ui.showToast('Pipe drag cancelled');
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
@@ -441,6 +552,10 @@ canvas.addEventListener('mousedown', (e) => {
       beltDragStart = null;
       beltCurveFlip = 0;
       ui.showToast('Belt drag cancelled');
+    } else if (pipeDragStart) {
+      pipeDragStart = null;
+      pipeCurveFlip = 0;
+      ui.showToast('Pipe drag cancelled');
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
@@ -513,6 +628,10 @@ function frame(now: number): void {
           beltDragStart = null;
           beltCurveFlip = 0;
           ui.showToast('Belt drag cancelled');
+        } else if (pipeDragStart) {
+          pipeDragStart = null;
+          pipeCurveFlip = 0;
+          ui.showToast('Pipe drag cancelled');
         } else if (wireStartTile) {
           wireStartTile = null;
           ui.showToast('Cable cancelled');
@@ -609,10 +728,11 @@ function frame(now: number): void {
   }
   ui.setDismantleRingProgress(dismantleProgress);
 
-  // 4. Compute raycast target + ghost/wire/belt-drag preview + input-aware HUD prompt
+  // 4. Compute raycast target + ghost/wire/belt-drag/pipe-drag preview + input-aware HUD prompt
   let ghost: GhostPreview | null = null;
   let wirePreview: WirePreview | null = null;
   let beltRunPreview: BeltRunPreview | null = null;
+  let pipeRunPreview: PipeRunPreview | null = null;
   const target = !ui.isAnyModalOpen()
     ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool())
     : null;
@@ -702,6 +822,29 @@ function frame(now: number): void {
           `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid belt shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Curve &nbsp;•&nbsp; ${cancelGlyph} Cancel`
         );
       }
+    } else if (activeTool === 'pipe' && pipeDragStart) {
+      const endAnchor = resolvePipeAnchor(state, target);
+      const plan = computePipeRunPlan(state, transport.localPlayerId, pipeDragStart, endAnchor, pipeCurveFlip);
+      pipeRunPreview = {
+        segments: plan.segments,
+        valid: plan.valid,
+        startGx: pipeDragStart.gx,
+        startGz: pipeDragStart.gz,
+      };
+      if (plan.valid) {
+        const bendInfo = plan.totalTurnDegrees > 0 ? ` • ${plan.totalTurnDegrees}° bend` : '';
+        const routeLabel =
+          plan.startLabel && plan.endLabel && plan.segments.length > 1
+            ? `Connect ${plan.startLabel} ↔ ${plan.endLabel}`
+            : `Build ${plan.segments.length}× Fluid Pipe`;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} ${routeLabel} (${plan.totalCostPlates} Plate${bendInfo}) &nbsp;•&nbsp; ${rotateGlyph} Flip Bend &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+        );
+      } else {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid pipeline shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Bend &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+        );
+      }
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
       let placeGx = target.gx;
@@ -710,6 +853,12 @@ function frame(now: number): void {
       let beltSnap: BeltSnapTarget | null = null;
       if (activeTool === 'belt') {
         const resolved = resolveBeltPlacement(state, target);
+        placeGx = resolved.gx;
+        placeGz = resolved.gz;
+        placeDir = resolved.dir;
+        beltSnap = resolved.snap;
+      } else if (activeTool === 'pipe') {
+        const resolved = resolvePipePlacement(state, target);
         placeGx = resolved.gx;
         placeGz = resolved.gz;
         placeDir = resolved.dir;
@@ -769,7 +918,7 @@ function frame(now: number): void {
       const fp = BUILDING_FOOTPRINTS[activeTool];
       const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
       const portSlots = BUILDING_PORTS[activeTool];
-      const hasPortLegend = activeTool === 'belt' || (portSlots && portSlots.length > 0);
+      const hasPortLegend = activeTool === 'belt' || activeTool === 'pipe' || (portSlots && portSlots.length > 0);
       const portLegend = hasPortLegend
         ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#22e568">■ OUT</span>`
         : '';
@@ -778,7 +927,11 @@ function frame(now: number): void {
           ? `${primaryGlyph} Start Belt at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
           : valid && activeTool === 'belt'
             ? `${primaryGlyph} Start Belt (${placeGx}, ${placeGz}) (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
-            : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
+            : valid && activeTool === 'pipe' && beltSnap
+              ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+              : valid && activeTool === 'pipe'
+                ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+                : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
       ui.setTargetPromptHtml(
         valid
           ? snapLabel
@@ -846,7 +999,16 @@ function frame(now: number): void {
     dismantleTargetKey && dismantleProgress > 0
       ? { key: dismantleTargetKey, progress: dismantleProgress }
       : null;
-  renderer.sync(state, transport.localPlayerId, ghost, now / 1000, wirePreview, dismantleVisual, beltRunPreview);
+  renderer.sync(
+    state,
+    transport.localPlayerId,
+    ghost,
+    now / 1000,
+    wirePreview,
+    dismantleVisual,
+    beltRunPreview,
+    pipeRunPreview
+  );
   renderer.render();
 
   // 6. Refresh HUD at ~10 Hz

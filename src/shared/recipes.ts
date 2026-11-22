@@ -1210,3 +1210,132 @@ export function findBeltSnapFromAimedBuilding(
     sourceBuilding: best.sourceBuilding,
   };
 }
+
+/** Checks if tile `(hostGx, hostGz)` of building `b` has a fluid/gas pipe port facing `outwardWorldDir`. */
+export function getBuildingPipePortAtTile(
+  b: { type: BuildingType; gx: number; gz: number; dir: Dir },
+  hostGx: number,
+  hostGz: number,
+  outwardWorldDir: Dir
+): BeltPortKind | null {
+  for (const wp of getBuildingWorldPorts(b)) {
+    if (
+      wp.slot.media === 'pipe' &&
+      wp.hostGx === hostGx &&
+      wp.hostGz === hostGz &&
+      wp.outwardDir === outwardWorldDir
+    ) {
+      return wp.slot.kind;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the best automatic fluid pipe connection direction for an empty tile `(gx, gz)`
+ * based on neighboring machine PIPE ports or neighboring pipes (bidirectional pressurized network).
+ */
+export function findPipeSnapForTile(
+  buildings: Record<string, BuildingEntity>,
+  gx: number,
+  gz: number
+): BeltSnapTarget | null {
+  const allDirs: Dir[] = [0, 1, 2, 3];
+
+  // 1. Snap to adjacent machine PIPE OUT port facing this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
+    if (!nb || nb.type === 'pipe') continue;
+    const facingMe = ((d + 2) % 4) as Dir;
+    if (getBuildingPipePortAtTile(nb, gx + dx, gz + dz, facingMe) === 'out') {
+      return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
+    }
+  }
+
+  // 2. Snap to adjacent machine PIPE IN port facing this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
+    if (!nb || nb.type === 'pipe') continue;
+    const facingMe = ((d + 2) % 4) as Dir;
+    if (getBuildingPipePortAtTile(nb, gx + dx, gz + dz, facingMe) === 'in') {
+      return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
+    }
+  }
+
+  // 3. Snap to any adjacent existing Fluid Pipe (enabling seamless straight continuations, elbows & T-junctions)
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    if (!nb || nb.type !== 'pipe') continue;
+    const awayFromPipe = ((d + 2) % 4) as Dir;
+    return { gx, gz, dir: awayFromPipe, kind: 'out', sourceBuilding: nb };
+  }
+
+  return null;
+}
+
+/**
+ * When aiming directly at a fluid machine or existing pipe while holding `Fluid Pipe P-04`,
+ * magnetically snaps the pipeline start/end onto the closest open pipe port or pipe branch tile.
+ */
+export function findPipeSnapFromAimedBuilding(
+  buildings: Record<string, BuildingEntity>,
+  b: BuildingEntity,
+  hitX?: number,
+  hitZ?: number
+): BeltSnapTarget | null {
+  const candidates: Array<BeltSnapTarget & { distSq: number }> = [];
+  const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+  const hx = hitX ?? center.cx;
+  const hz = hitZ ?? center.cz;
+
+  if (b.type === 'pipe') {
+    const allDirs: Dir[] = [0, 1, 2, 3];
+    for (const d of allDirs) {
+      const { dx, dz } = dirDelta(d);
+      const ngx = b.gx + dx;
+      const ngz = b.gz + dz;
+      if (getBuildingAtTile(buildings, ngx, ngz)) continue;
+      const portX = b.gx * TILE_SIZE + dx * (TILE_SIZE * 0.5);
+      const portZ = b.gz * TILE_SIZE + dz * (TILE_SIZE * 0.5);
+      candidates.push({
+        gx: ngx,
+        gz: ngz,
+        dir: d,
+        kind: 'out',
+        sourceBuilding: b,
+        distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
+      });
+    }
+  } else {
+    for (const wp of getBuildingWorldPorts(b)) {
+      if (wp.slot.media !== 'pipe') continue;
+      if (getBuildingAtTile(buildings, wp.outsideGx, wp.outsideGz)) continue;
+      const outD = dirDelta(wp.outwardDir);
+      const portX = wp.hostGx * TILE_SIZE + outD.dx * (TILE_SIZE * 0.5);
+      const portZ = wp.hostGz * TILE_SIZE + outD.dz * (TILE_SIZE * 0.5);
+      const pipeDir = wp.slot.kind === 'out' ? wp.outwardDir : (((wp.outwardDir + 2) % 4) as Dir);
+      candidates.push({
+        gx: wp.outsideGx,
+        gz: wp.outsideGz,
+        dir: pipeDir,
+        kind: wp.slot.kind,
+        sourceBuilding: b,
+        distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, c) => a.distSq - c.distSq);
+  const best = candidates[0];
+  return {
+    gx: best.gx,
+    gz: best.gz,
+    dir: best.dir,
+    kind: best.kind,
+    sourceBuilding: best.sourceBuilding,
+  };
+}

@@ -404,3 +404,178 @@ export function computeBeltRunPlan(
     endLabel: to.label,
   };
 }
+
+/** Maximum tiles in a single click-to-drag Satisfactory fluid pipeline run (24 tiles = 48 meters). */
+export const MAX_PIPE_RUN_LENGTH = 24;
+
+/**
+ * Computes a complete Satisfactory-style click-to-drag curved Fluid Pipe run from `start` to `end`.
+ * Unlike directional belts, pressurized pipes are bidirectional (allowing manifolds, mergers, and T-branches
+ * between any fluid ports or existing pipes) while still generating smooth 90° elbows & S-bends and enforcing
+ * max length, curvature limits, obstacle checks, and material costs.
+ */
+export function computePipeRunPlan(
+  state: WorldState,
+  playerId: string,
+  start: BeltAnchor,
+  end: BeltAnchor,
+  curveFlip: 0 | 1 = 0
+): BeltRunPlan {
+  const from = start;
+  const to = end;
+
+  let startDir: Dir = from.dir;
+  if (!from.locked && (from.gx !== to.gx || from.gz !== to.gz)) {
+    const dx = to.gx - from.gx;
+    const dz = to.gz - from.gz;
+    const preferX = curveFlip === 0 ? Math.abs(dx) >= Math.abs(dz) : Math.abs(dx) < Math.abs(dz);
+    if (preferX && dx !== 0) startDir = dx > 0 ? 1 : 3;
+    else if (dz !== 0) startDir = dz > 0 ? 2 : 0;
+    else if (dx !== 0) startDir = dx > 0 ? 1 : 3;
+  }
+
+  // For pipes, if snapping into a port or existing pipe at `to`, align entry smoothly along that port's axis
+  const endDir: Dir | null = to.locked
+    ? to.kind === 'out'
+      ? oppositeDir(to.dir)
+      : to.dir
+    : null;
+
+  const rawWaypoints = generateWaypoints(
+    from.gx,
+    from.gz,
+    to.gx,
+    to.gz,
+    startDir,
+    from.locked,
+    endDir,
+    curveFlip
+  );
+
+  const seen = new Set<string>();
+  let selfIntersecting = false;
+  const waypoints: Array<{ gx: number; gz: number }> = [];
+  for (const wp of rawWaypoints) {
+    const k = tileKey(wp.gx, wp.gz);
+    if (seen.has(k)) {
+      selfIntersecting = true;
+      continue;
+    }
+    seen.add(k);
+    waypoints.push(wp);
+  }
+
+  const segments: BeltRunSegment[] = [];
+  for (let i = 0; i < waypoints.length; i++) {
+    const cur = waypoints[i];
+    const prev = i > 0 ? waypoints[i - 1] : null;
+    const next = i < waypoints.length - 1 ? waypoints[i + 1] : null;
+
+    let exitDir: Dir;
+    if (next) {
+      exitDir = dirFromStep(next.gx - cur.gx, next.gz - cur.gz);
+    } else if (endDir !== null) {
+      exitDir = endDir;
+    } else if (prev) {
+      exitDir = dirFromStep(cur.gx - prev.gx, cur.gz - prev.gz);
+    } else {
+      exitDir = startDir;
+    }
+
+    let entryDir: Dir;
+    if (prev) {
+      entryDir = dirFromStep(prev.gx - cur.gx, prev.gz - cur.gz);
+    } else if (from.locked) {
+      entryDir = oppositeDir(from.dir);
+    } else {
+      entryDir = oppositeDir(exitDir);
+    }
+
+    segments.push({ gx: cur.gx, gz: cur.gz, dir: exitDir, entryDir });
+  }
+
+  let totalTurnDegrees = 0;
+  let invalidReason: string | undefined;
+
+  if (selfIntersecting) {
+    invalidReason = 'Pipe path intersects itself — give bend more space';
+  }
+
+  let prevTurn: 0 | 90 | -90 | 180 = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const turn = getSegmentTurnDegrees(seg.entryDir, seg.dir);
+    if (turn === 180) {
+      invalidReason = invalidReason ?? 'Pipe bend too sharp (180° kink) — drag further before turning';
+      totalTurnDegrees += 180;
+    } else if (turn !== 0) {
+      totalTurnDegrees += 90;
+      if (prevTurn !== 0 && prevTurn === turn) {
+        invalidReason = invalidReason ?? 'Pipe bend too sharp — widen U-turn by at least 1 tile';
+      }
+    }
+    prevTurn = turn;
+  }
+
+  if (!invalidReason && totalTurnDegrees > MAX_BELT_RUN_TURN_DEGREES) {
+    invalidReason = `Exceeds max pipe bend (${totalTurnDegrees}° / ${MAX_BELT_RUN_TURN_DEGREES}° max)`;
+  }
+
+  if (!invalidReason && segments.length > MAX_PIPE_RUN_LENGTH) {
+    invalidReason = `Pipeline too long (${segments.length}/${MAX_PIPE_RUN_LENGTH} segments max)`;
+  }
+
+  if (!invalidReason) {
+    for (const seg of segments) {
+      const occ = getBuildingAtTile(state.buildings, seg.gx, seg.gz);
+      if (occ) {
+        invalidReason = `Path blocked by ${BUILDINGS[occ.type].name}`;
+        break;
+      }
+      if (state.nodes[tileKey(seg.gx, seg.gz)]) {
+        invalidReason = 'Path blocked by Resource Node';
+        break;
+      }
+      const wx = seg.gx * TILE_SIZE;
+      const wz = seg.gz * TILE_SIZE;
+      if (getTerrainSlope(wx, wz) > 0.44) {
+        invalidReason = 'Terrain too steep along pipe path';
+        break;
+      }
+      const obs = Object.values(state.flora).find(
+        (fl) =>
+          (fl.kind === 'tree' || fl.kind === 'stone') &&
+          Math.hypot(fl.x - wx, fl.z - wz) < (fl.kind === 'stone' ? Math.max(1.35, fl.height * 0.95) : 1.45)
+      );
+      if (obs) {
+        invalidReason =
+          obs.kind === 'stone'
+            ? 'Path blocked by Regolith Boulder — mine with [1] first'
+            : 'Path blocked by Tree — chop with [1] first';
+        break;
+      }
+    }
+  }
+
+  const plateCostPerSeg = BUILDINGS.pipe.costs.find((c) => c.item === 'part_deimos_plate')?.amount ?? 2;
+  const totalCostPlates = segments.length * plateCostPerSeg;
+  const player = state.players[playerId];
+  for (const cost of BUILDINGS.pipe.costs) {
+    const needed = cost.amount * segments.length;
+    const have = player?.inventory[cost.item] ?? 0;
+    if (!invalidReason && have < needed) {
+      invalidReason = `Need ${needed}x Deimosite Plate (have ${have})`;
+    }
+  }
+
+  return {
+    segments,
+    valid: !invalidReason && segments.length > 0,
+    reason: invalidReason,
+    totalCostPlates,
+    totalTurnDegrees,
+    reversed: false,
+    startLabel: from.label,
+    endLabel: to.label,
+  };
+}

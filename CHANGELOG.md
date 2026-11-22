@@ -145,3 +145,13 @@
   - `(-4, 1)`: **24** stacks (`50×` each) of raw ores, ingots, biomass/fuels, Overclock Cores, and early components (Layers 0–3).
   - `(2, 1)`: **24** stacks (`50×` each) of mid-to-endgame crafting components, canisters, quantum parts, and fission fuel rods (Layers 4–8).
 - Verified with `npm.cmd run test:dag`, `npm.cmd run build`, and live inspection + `Take All` testing at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Fluid Logistics Overhaul — Satisfactory-Style Click-to-Drag Curved Pipelines & Sight-Glass Flow Indicators
+- Added magnetic pipe port snapping (`getBuildingPipePortAtTile`, `findPipeSnapForTile`, `findPipeSnapFromAimedBuilding` in `src/shared/recipes.ts`), headless curved pipeline path & curvature routing (`computePipeRunPlan`, up to 24 tiles / 48m per drag, 180° max bend in `src/shared/beltRouter.ts`), and atomic multi-segment `PLACE_PIPE_RUN` command handling in `src/shared/types.ts` and `src/shared/simulation.ts`.
+- Replaced static 4-way cross pipes in `src/client/renderer.ts` with dynamic auto-connecting 3D pipelines (`computePipeMask`, `createConnectedPipeMesh`, `syncPipeRunPreview`) styled in warm industrial burnt-orange steel with matte-carbon bolted flanges and grounded support stanchions:
+  - Smooth swept quarter-circle 3D curved pipe elbows (`TorusGeometry`) on 90° bends,
+  - Heavy bolted T-junction and 4-way manifold hubs with sealed caps on unused sides (zero stray stubs),
+  - Periodic Satisfactory-style **sight-glass fluid flow indicator sections** every 2nd straight segment (plus standalone 1-tile bridges) bracketed by bolted collars and 3 chrome rings that light up in the exact color of the liquid or gas passing through and gently pulse while flowing.
+- Wired 2-click Satisfactory pipeline dragging in `src/client/main.ts` (`LMB` anchor start → live curved holographic pipeline preview with segment count, Plate cost, and bend angle → `R` flip bend → `LMB` build entire run at once, `ESC` / `RMB` cancel).
+- Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live end-to-end curved pipe drag, flip & build testing at `http://127.0.0.1:5173/` (0 console errors).

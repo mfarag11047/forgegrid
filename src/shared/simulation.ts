@@ -1,5 +1,5 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
-import { getSegmentTurnDegrees, MAX_BELT_RUN_LENGTH } from './beltRouter';
+import { getSegmentTurnDegrees, MAX_BELT_RUN_LENGTH, MAX_PIPE_RUN_LENGTH } from './beltRouter';
 import {
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
@@ -617,6 +617,69 @@ export class FactorySimulation {
         return {
           ok: true,
           message: segs.length === 1 ? 'Placed Conveyor Belt' : `Built ${segs.length}× Conveyor Belt run`,
+        };
+      }
+
+      case 'PLACE_PIPE_RUN': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const segs = cmd.segments;
+        if (!segs || segs.length === 0) return { ok: false, message: 'Empty pipeline run' };
+        if (segs.length > MAX_PIPE_RUN_LENGTH) {
+          return { ok: false, message: `Pipeline too long (${segs.length}/${MAX_PIPE_RUN_LENGTH} max)` };
+        }
+
+        const seen = new Set<string>();
+        for (const seg of segs) {
+          const sk = tileKey(seg.gx, seg.gz);
+          if (seen.has(sk)) return { ok: false, message: 'Pipeline overlaps itself' };
+          seen.add(sk);
+          if (getBuildingAtTile(this.state.buildings, seg.gx, seg.gz)) {
+            return { ok: false, message: 'Pipeline blocked by building' };
+          }
+          if (this.state.nodes[sk]) {
+            return { ok: false, message: 'Pipeline blocked by Resource Node' };
+          }
+          const wx = seg.gx * TILE_SIZE;
+          const wz = seg.gz * TILE_SIZE;
+          if (getTerrainSlope(wx, wz) > 0.44) {
+            return { ok: false, message: 'Terrain too steep along pipeline' };
+          }
+          const obs = Object.values(this.state.flora).find(
+            (f) =>
+              (f.kind === 'tree' || f.kind === 'stone') &&
+              Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+          );
+          if (obs) {
+            return {
+              ok: false,
+              message:
+                obs.kind === 'stone'
+                  ? 'Path blocked by Regolith Boulder — mine with [1] first'
+                  : 'Path blocked by Tree — chop with [1] first',
+            };
+          }
+        }
+
+        const pipeDef = BUILDINGS.pipe;
+        for (const cost of pipeDef.costs) {
+          const totalNeeded = cost.amount * segs.length;
+          if ((p.inventory[cost.item] ?? 0) < totalNeeded) {
+            return { ok: false, message: `Need ${totalNeeded}x ${itemLabel(cost.item)}` };
+          }
+        }
+        for (const cost of pipeDef.costs) {
+          this.removeItem(p.inventory, cost.item, cost.amount * segs.length);
+        }
+
+        for (const seg of segs) {
+          const sk = tileKey(seg.gx, seg.gz);
+          this.state.buildings[sk] = this.createBuildingEntity(this.state, 'pipe', seg.gx, seg.gz, seg.dir, null);
+        }
+
+        return {
+          ok: true,
+          message: segs.length === 1 ? 'Placed Fluid Pipe P-04' : `Built ${segs.length}× Fluid Pipe run`,
         };
       }
 

@@ -276,6 +276,7 @@ export type GameCommand =
   | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
   | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
   | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[] }
+  | { type: 'PLACE_PIPE_RUN'; playerId: string; segments: Array<{ gx: number; gz: number; dir: Dir }> }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
   | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
   | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }

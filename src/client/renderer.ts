@@ -8,6 +8,7 @@ import {
   getBuildingAtTile,
   getBuildingBeltPortAtTile,
   getBuildingCenterWorld,
+  getBuildingPipePortAtTile,
   isProcessorBuilding,
   ITEMS,
   LIQUID_GENERATOR_FUELS,
@@ -69,6 +70,13 @@ export interface BeltRunPreview {
   startGz: number;
 }
 
+export interface PipeRunPreview {
+  segments: BeltRunSegment[];
+  valid: boolean;
+  startGx: number;
+  startGz: number;
+}
+
 type BeltCurveKind = 'straight' | 'left' | 'right';
 
 function getBeltCurveKind(dir: Dir, entryDir?: Dir): BeltCurveKind {
@@ -114,6 +122,8 @@ export class WorldRenderer {
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
       beltCurve?: BeltCurveKind;
+      pipeSig?: string;
+      flowRings?: THREE.Mesh[];
     }
   >();
   private beltItemMeshes = new Map<string, THREE.Mesh>();
@@ -122,6 +132,8 @@ export class WorldRenderer {
   private lastWirePreviewSig = '';
   private beltRunPreviewGroup: THREE.Group | null = null;
   private lastBeltRunPreviewSig = '';
+  private pipeRunPreviewGroup: THREE.Group | null = null;
+  private lastPipeRunPreviewSig = '';
   private remotePlayerMeshes = new Map<string, THREE.Group>();
 
   private ghostGroup: THREE.Group | null = null;
@@ -548,7 +560,8 @@ export class WorldRenderer {
     timeSec: number,
     wirePreview: WirePreview | null = null,
     dismantleTarget: { key: string; progress: number } | null = null,
-    beltRunPreview: BeltRunPreview | null = null
+    beltRunPreview: BeltRunPreview | null = null,
+    pipeRunPreview: PipeRunPreview | null = null
   ): void {
     // Animate scrolling Marathon chevron belt surface smoothly
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
@@ -633,15 +646,40 @@ export class WorldRenderer {
       const bwz = b.gz * TILE_SIZE;
       const baseY = getTerrainHeight(bwx, bwz);
       const desiredCurve: BeltCurveKind = b.type === 'belt' ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
-      if (entry && b.type === 'belt' && entry.beltCurve !== desiredCurve) {
+      let desiredPipeSig: string | undefined;
+      let desiredPipeMask = 0;
+      let desiredPipeGauge = false;
+      if (b.type === 'pipe') {
+        desiredPipeMask = this.computePipeMask(state, b.gx, b.gz);
+        desiredPipeGauge = this.shouldShowPipeGauge(desiredPipeMask, b.gx, b.gz, state);
+        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}`;
+      }
+      if (
+        entry &&
+        ((b.type === 'belt' && entry.beltCurve !== desiredCurve) ||
+          (b.type === 'pipe' && entry.pipeSig !== desiredPipeSig))
+      ) {
         this.scene.remove(entry.group);
         this.buildingMeshes.delete(key);
         entry = undefined;
       }
       if (!entry) {
-        entry = this.createBuildingMesh(b.type, desiredCurve);
-        entry.group.position.set(bwx, baseY, bwz);
-        entry.group.rotation.y = -b.dir * (Math.PI / 2);
+        if (b.type === 'pipe') {
+          const builtPipe = this.createConnectedPipeMesh(desiredPipeMask, b.dir, desiredPipeGauge);
+          entry = {
+            group: builtPipe.group,
+            type: 'pipe',
+            led: builtPipe.led,
+            pipeSig: desiredPipeSig,
+            flowRings: builtPipe.flowRings,
+          };
+          entry.group.position.set(bwx, baseY, bwz);
+          entry.group.rotation.y = 0; // Connected pipe meshes are world-oriented by mask
+        } else {
+          entry = this.createBuildingMesh(b.type, desiredCurve);
+          entry.group.position.set(bwx, baseY, bwz);
+          entry.group.rotation.y = -b.dir * (Math.PI / 2);
+        }
         entry.group.userData.tile = { gx: b.gx, gz: b.gz };
         this.scene.add(entry.group);
         this.buildingMeshes.set(key, entry);
@@ -692,9 +730,25 @@ export class WorldRenderer {
           mat.color.set(ledColor);
         } else if (b.type === 'pipe') {
           const fluidEntry = Object.entries(b.fluidBuffers).find(([, amt]) => (amt ?? 0) > 0.05);
-          const pipeColor = fluidEntry ? ITEMS[fluidEntry[0]]?.color ?? '#38bdf8' : '#334155';
+          const hasFluid = Boolean(fluidEntry);
+          const fluidId = fluidEntry?.[0];
+          const pipeColor =
+            fluidId === 'fld_crude'
+              ? '#9333ea'
+              : fluidEntry
+                ? ITEMS[fluidEntry[0]]?.color ?? '#38bdf8'
+                : '#1e293b';
           mat.emissive.set(pipeColor);
           mat.color.set(pipeColor);
+          mat.emissiveIntensity = hasFluid ? 0.92 : 0.15;
+
+          // Subtle Satisfactory-style pulsing flow indicator rings when liquid/gas is flowing through the pipe
+          if (entry.flowRings && entry.flowRings.length > 0) {
+            entry.flowRings.forEach((ring, idx) => {
+              const pulse = hasFluid ? 1.0 + Math.max(0, Math.sin(timeSec * 4.2 - idx * 1.1)) * 0.11 : 1.0;
+              ring.scale.set(pulse, pulse, 1);
+            });
+          }
         } else if (b.type === 'orbital_uplink') {
           mat.emissive.set(MARATHON_PALETTE.bioTeal);
           mat.color.set(MARATHON_PALETTE.bioTeal);
@@ -837,9 +891,10 @@ export class WorldRenderer {
     // 4. Sync 3D catenary power cables + live wire drag preview
     this.syncPowerLines(state, wirePreview);
 
-    // 5. Sync ghost placement hologram + live multi-segment curved belt-drag hologram
-    this.syncGhost(beltRunPreview ? null : ghost);
+    // 5. Sync ghost placement hologram + live multi-segment curved belt & pipe drag holograms
+    this.syncGhost(beltRunPreview || pipeRunPreview ? null : ghost);
     this.syncBeltRunPreview(beltRunPreview);
+    this.syncPipeRunPreview(state, pipeRunPreview);
   }
 
   private getPowerPinPos(b: BuildingEntity): THREE.Vector3 {
@@ -1552,6 +1607,403 @@ export class WorldRenderer {
     }
 
     this.beltRunPreviewGroup.visible = true;
+    const endSeg = preview.segments[preview.segments.length - 1];
+    const ex = endSeg.gx * TILE_SIZE;
+    const ez = endSeg.gz * TILE_SIZE;
+    this.buildGridOverlay.visible = true;
+    this.buildGridOverlay.scale.set(1, 1, 1);
+    this.buildGridOverlay.position.set(ex, getTerrainHeight(ex, ez) + 0.055, ez);
+  }
+
+  /**
+   * Computes a 4-bit cardinal connection mask (N=1, E=2, S=4, W=8) for a Fluid Pipe tile,
+   * connecting to neighboring pipes, preview pipe tiles, and machine circular pipe ports.
+   */
+  private computePipeMask(
+    state: WorldState,
+    gx: number,
+    gz: number,
+    extraPipeKeys?: Set<string>
+  ): number {
+    let mask = 0;
+    const checks: Array<{ dir: Dir; bit: number }> = [
+      { dir: 0, bit: 1 }, // N (-Z)
+      { dir: 1, bit: 2 }, // E (+X)
+      { dir: 2, bit: 4 }, // S (+Z)
+      { dir: 3, bit: 8 }, // W (-X)
+    ];
+    for (const { dir, bit } of checks) {
+      const { dx, dz } = dirDelta(dir);
+      const ngx = gx + dx;
+      const ngz = gz + dz;
+      const nKey = tileKey(ngx, ngz);
+      if (extraPipeKeys?.has(nKey)) {
+        mask |= bit;
+        continue;
+      }
+      const nb = getBuildingAtTile(state.buildings, ngx, ngz);
+      if (!nb) continue;
+      if (nb.type === 'pipe') {
+        mask |= bit;
+      } else {
+        const facingMe = ((dir + 2) % 4) as Dir;
+        if (getBuildingPipePortAtTile(nb, ngx, ngz, facingMe) !== null) {
+          mask |= bit;
+        }
+      }
+    }
+    return mask;
+  }
+
+  /**
+   * Determines whether a pipe tile should display the Satisfactory-style sight-glass liquid flow gauge:
+   * - Every 2nd tile along straight runs (`(gx + gz) % 2 === 0`),
+   * - Always on single-tile straight bridges (no straight pipe neighbors) & dead-end/isolated pipes
+   *   so even a 1-tile machine-to-machine pipe visibly shows the fluid color inside!
+   */
+  private shouldShowPipeGauge(
+    mask: number,
+    gx: number,
+    gz: number,
+    state: WorldState,
+    extraPipeKeys?: Set<string>
+  ): boolean {
+    // 90-degree smooth elbows stay sleek solid curved metal tubes
+    if (mask === 3 || mask === 6 || mask === 12 || mask === 9) return false;
+    // Straight N-S (5) or E-W (10): periodic sight-glass every 2 tiles (4m) OR on standalone 1-tile bridge
+    if (mask === 5 || mask === 10) {
+      if (Math.abs(gx + gz) % 2 === 0) return true;
+      const dA: Dir = mask === 5 ? 0 : 1;
+      const dB: Dir = mask === 5 ? 2 : 3;
+      const hasPipeNeighbor = (d: Dir) => {
+        const { dx, dz } = dirDelta(d);
+        const k = tileKey(gx + dx, gz + dz);
+        return Boolean(extraPipeKeys?.has(k) || state.buildings[k]?.type === 'pipe');
+      };
+      return !hasPipeNeighbor(dA) && !hasPipeNeighbor(dB);
+    }
+    // Isolated (0), End-cap (1,2,4,8), or Junction (3+ connections): include gauge / pressure lens
+    return true;
+  }
+
+  /**
+   * Builds a Satisfactory-style dynamic connected 3D pipeline tile (world-oriented by 4-bit `mask`):
+   * - Straight sections with periodic glass fluid-color sight window & 3 pulsing flow-indicator rings,
+   * - Smooth swept quarter-circle 3D curved pipe elbows (`TorusGeometry`) with bolted flanges,
+   * - Heavy bolted T-junction and 4-way manifold hubs with zero unused stray stubs!
+   */
+  private createConnectedPipeMesh(
+    mask: number,
+    fallbackDir: Dir,
+    showGauge: boolean,
+    previewFluidColor?: string
+  ): { group: THREE.Group; led?: THREE.Mesh; flowRings: THREE.Mesh[] } {
+    const group = new THREE.Group();
+    const pipeY = 0.6;
+    const pipeR = 0.23;
+
+    // Warm industrial burnt-orange copper-steel pipe shell matching Satisfactory's unmistakable pipelines!
+    const pipeMat = new THREE.MeshStandardMaterial({ color: '#cf5d24', roughness: 0.36, metalness: 0.42 });
+    const flangeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.52, metalness: 0.5 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: '#cfd8e3', roughness: 0.24, metalness: 0.82 });
+    const glassColor = previewFluidColor ?? '#1e293b';
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: glassColor,
+      emissive: glassColor,
+      emissiveIntensity: previewFluidColor ? 0.85 : 0.18,
+      roughness: 0.14,
+      metalness: 0.12,
+    });
+
+    let led: THREE.Mesh | undefined;
+    const flowRings: THREE.Mesh[] = [];
+
+    const addSupportLeg = (sx = 0, sz = 0) => {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), flangeMat);
+      foot.position.set(sx, 0.04, sz);
+      foot.castShadow = true;
+      foot.receiveShadow = true;
+      group.add(foot);
+
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.18), flangeMat);
+      post.position.set(sx, 0.26, sz);
+      post.castShadow = true;
+      group.add(post);
+
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.22), chromeMat);
+      saddle.position.set(sx, 0.44, sz);
+      group.add(saddle);
+    };
+
+    const addFlange = (fx: number, fz: number, axis: 'x' | 'z') => {
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
+      if (axis === 'z') collar.rotation.x = Math.PI / 2;
+      else collar.rotation.z = Math.PI / 2;
+      collar.position.set(fx, pipeY, fz);
+      collar.castShadow = true;
+      group.add(collar);
+
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.09, pipeR + 0.09, 0.04, 14), chromeMat);
+      if (axis === 'z') rim.rotation.x = Math.PI / 2;
+      else rim.rotation.z = Math.PI / 2;
+      rim.position.set(fx, pipeY, fz);
+      group.add(rim);
+    };
+
+    const addSightGauge = (axis: 'x' | 'z') => {
+      const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.01, pipeR + 0.01, 0.84, 14), glassMat);
+      if (axis === 'z') win.rotation.x = Math.PI / 2;
+      else win.rotation.z = Math.PI / 2;
+      win.position.set(0, pipeY, 0);
+      win.userData.isFluidWindow = true;
+      group.add(win);
+      led = win;
+
+      // Twin heavy bolted bracket flanges framing the glass flow window
+      for (const offset of [-0.44, 0.44]) {
+        if (axis === 'z') addFlange(0, offset, 'z');
+        else addFlange(offset, 0, 'x');
+      }
+
+      // 3 Satisfactory-style metallic flow-indicator rings encircling the glass window (pulse when fluid flows!)
+      for (const offset of [-0.24, 0, 0.24]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.042, 0.032, 8, 16), chromeMat);
+        if (axis === 'x') ring.rotation.y = Math.PI / 2;
+        ring.position.set(axis === 'x' ? offset : 0, pipeY, axis === 'z' ? offset : 0);
+        group.add(ring);
+        flowRings.push(ring);
+      }
+    };
+
+    // Case 1: Smooth 90-degree swept quarter-circle elbow (N|E=3, E|S=6, S|W=12, W|N=9)
+    if (mask === 3 || mask === 6 || mask === 12 || mask === 9) {
+      const elbowGeo = new THREE.TorusGeometry(1.0, pipeR, 12, 18, Math.PI / 2);
+      elbowGeo.rotateX(Math.PI / 2);
+      const elbow = new THREE.Mesh(elbowGeo, pipeMat);
+      elbow.castShadow = true;
+      elbow.receiveShadow = true;
+
+      let midX = 0;
+      let midZ = 0;
+      if (mask === 9) {
+        // W (-1,0) <-> N (0,-1): center at (-1, -1), rotY = 0
+        elbow.position.set(-1, pipeY, -1);
+        midX = -1 + 0.707;
+        midZ = -1 + 0.707;
+        addFlange(-0.98, 0, 'x');
+        addFlange(0, -0.98, 'z');
+      } else if (mask === 3) {
+        // N (0,-1) <-> E (+1,0): center at (+1, -1), rotY = -PI/2
+        elbow.position.set(1, pipeY, -1);
+        elbow.rotation.y = -Math.PI / 2;
+        midX = 1 - 0.707;
+        midZ = -1 + 0.707;
+        addFlange(0, -0.98, 'z');
+        addFlange(0.98, 0, 'x');
+      } else if (mask === 6) {
+        // E (+1,0) <-> S (0,+1): center at (+1, +1), rotY = PI
+        elbow.position.set(1, pipeY, 1);
+        elbow.rotation.y = Math.PI;
+        midX = 1 - 0.707;
+        midZ = 1 - 0.707;
+        addFlange(0.98, 0, 'x');
+        addFlange(0, 0.98, 'z');
+      } else {
+        // S (0,+1) <-> W (-1,0): center at (-1, +1), rotY = +PI/2
+        elbow.position.set(-1, pipeY, 1);
+        elbow.rotation.y = Math.PI / 2;
+        midX = -1 + 0.707;
+        midZ = 1 - 0.707;
+        addFlange(0, 0.98, 'z');
+        addFlange(-0.98, 0, 'x');
+      }
+      group.add(elbow);
+      addSupportLeg(midX, midZ);
+      return { group, led, flowRings };
+    }
+
+    // Case 2: Straight N-S (5), Straight E-W (10), or Isolated (0 -> follows fallbackDir)
+    const isStraightZ = mask === 5 || (mask === 0 && (fallbackDir === 0 || fallbackDir === 2));
+    const isStraightX = mask === 10 || (mask === 0 && (fallbackDir === 1 || fallbackDir === 3));
+    if (isStraightZ || isStraightX) {
+      const axis: 'x' | 'z' = isStraightZ ? 'z' : 'x';
+      if (showGauge) {
+        // Two outer solid pipe sleeves meeting the central sight-glass flow indicator window
+        for (const sign of [-1, 1]) {
+          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.62, 14), pipeMat);
+          if (axis === 'z') {
+            sleeve.rotation.x = Math.PI / 2;
+            sleeve.position.set(0, pipeY, sign * 0.71);
+          } else {
+            sleeve.rotation.z = Math.PI / 2;
+            sleeve.position.set(sign * 0.71, pipeY, 0);
+          }
+          sleeve.castShadow = true;
+          sleeve.receiveShadow = true;
+          group.add(sleeve);
+        }
+        addSightGauge(axis);
+      } else {
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.04, 14), pipeMat);
+        if (axis === 'z') body.rotation.x = Math.PI / 2;
+        else body.rotation.z = Math.PI / 2;
+        body.position.set(0, pipeY, 0);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        group.add(body);
+        if (axis === 'z') addFlange(0, 0, 'z');
+        else addFlange(0, 0, 'x');
+      }
+      if (mask === 0) {
+        // Bolted end-caps on isolated single pipe
+        if (axis === 'z') {
+          addFlange(0, -0.96, 'z');
+          addFlange(0, 0.96, 'z');
+        } else {
+          addFlange(-0.96, 0, 'x');
+          addFlange(0.96, 0, 'x');
+        }
+      }
+      addSupportLeg(0, 0);
+      return { group, led, flowRings };
+    }
+
+    // Case 3: Single-connection capped end (1,2,4,8) OR T-Junction (3-way) OR 4-Way Cross Manifold!
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(pipeR + 0.09, 14, 12), pipeMat);
+    hub.position.set(0, pipeY, 0);
+    hub.castShadow = true;
+    group.add(hub);
+
+    // Top circular fluid-color pressure lens on the manifold junction hub
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.09, 12), glassMat);
+    lens.position.set(0, pipeY + pipeR + 0.07, 0);
+    lens.userData.isFluidWindow = true;
+    group.add(lens);
+    led = lens;
+
+    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.032, 8, 14), chromeMat);
+    lensRim.rotation.x = Math.PI / 2;
+    lensRim.position.set(0, pipeY + pipeR + 0.1, 0);
+    group.add(lensRim);
+    flowRings.push(lensRim);
+
+    const arms: Array<{ bit: number; dx: number; dz: number; axis: 'x' | 'z' }> = [
+      { bit: 1, dx: 0, dz: -1, axis: 'z' }, // N
+      { bit: 2, dx: 1, dz: 0, axis: 'x' },  // E
+      { bit: 4, dx: 0, dz: 1, axis: 'z' },  // S
+      { bit: 8, dx: -1, dz: 0, axis: 'x' }, // W
+    ];
+
+    for (const arm of arms) {
+      if (mask & arm.bit) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 1.04, 14), pipeMat);
+        if (arm.axis === 'z') cyl.rotation.x = Math.PI / 2;
+        else cyl.rotation.z = Math.PI / 2;
+        cyl.position.set(arm.dx * 0.51, pipeY, arm.dz * 0.51);
+        cyl.castShadow = true;
+        cyl.receiveShadow = true;
+        group.add(cyl);
+        addFlange(arm.dx * 0.56, arm.dz * 0.56, arm.axis);
+      } else {
+        // Bolted circular blind cover cap sealing the unused port on the T-junction manifold
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.05, pipeR + 0.05, 0.09, 12), pipeMat);
+        if (arm.axis === 'z') cap.rotation.x = Math.PI / 2;
+        else cap.rotation.z = Math.PI / 2;
+        cap.position.set(arm.dx * 0.31, pipeY, arm.dz * 0.31);
+        group.add(cap);
+      }
+    }
+
+    addSupportLeg(0, 0);
+    return { group, led, flowRings };
+  }
+
+  /**
+   * Renders the live multi-segment Satisfactory-style curved holographic pipeline drag preview,
+   * automatically previewing smooth 90° elbows, periodic flow gauges, and T-junctions before building!
+   */
+  private syncPipeRunPreview(state: WorldState, preview: PipeRunPreview | null): void {
+    if (!preview || preview.segments.length === 0) {
+      if (this.pipeRunPreviewGroup) {
+        this.pipeRunPreviewGroup.visible = false;
+      }
+      this.lastPipeRunPreviewSig = '';
+      return;
+    }
+
+    const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
+      .map((s) => `${s.gx},${s.gz},${s.dir}`)
+      .join(';')}`;
+
+    if (sig !== this.lastPipeRunPreviewSig || !this.pipeRunPreviewGroup) {
+      this.lastPipeRunPreviewSig = sig;
+      if (this.pipeRunPreviewGroup) {
+        this.scene.remove(this.pipeRunPreviewGroup);
+      }
+
+      const root = new THREE.Group();
+      const tint = preview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+      const holoMat = new THREE.MeshStandardMaterial({
+        color: tint,
+        emissive: tint,
+        emissiveIntensity: 0.62,
+        transparent: true,
+        opacity: 0.54,
+        roughness: 0.3,
+      });
+      const holoGlassMat = new THREE.MeshStandardMaterial({
+        color: preview.valid ? '#38bdf8' : MARATHON_PALETTE.crimson,
+        emissive: preview.valid ? '#0284c7' : MARATHON_PALETTE.crimson,
+        emissiveIntensity: 0.95,
+        transparent: true,
+        opacity: 0.78,
+        roughness: 0.2,
+      });
+
+      const previewSet = new Set(preview.segments.map((s) => tileKey(s.gx, s.gz)));
+      for (const seg of preview.segments) {
+        const mask = this.computePipeMask(state, seg.gx, seg.gz, previewSet);
+        const showGauge = this.shouldShowPipeGauge(mask, seg.gx, seg.gz, state, previewSet);
+        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge);
+        const wx = seg.gx * TILE_SIZE;
+        const wz = seg.gz * TILE_SIZE;
+        const gy = getTerrainHeight(wx, wz);
+        built.group.position.set(wx, gy + 0.03, wz);
+        built.group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.castShadow = false;
+            m.receiveShadow = false;
+            m.material = m.userData?.isFluidWindow ? holoGlassMat : holoMat;
+          }
+        });
+        root.add(built.group);
+      }
+
+      const makeAnchorRing = (gx: number, gz: number, colorHex: string) => {
+        const ax = gx * TILE_SIZE;
+        const az = gz * TILE_SIZE;
+        const ay = getTerrainHeight(ax, az);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.72, 0.055, 8, 24),
+          new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(ax, ay + 0.14, az);
+        root.add(ring);
+      };
+      const firstSeg = preview.segments[0];
+      const lastSeg = preview.segments[preview.segments.length - 1];
+      makeAnchorRing(firstSeg.gx, firstSeg.gz, preview.valid ? '#38bdf8' : MARATHON_PALETTE.crimson);
+      if (preview.segments.length > 1) {
+        makeAnchorRing(lastSeg.gx, lastSeg.gz, preview.valid ? BELT_PORT_COLORS.in : MARATHON_PALETTE.crimson);
+      }
+
+      this.pipeRunPreviewGroup = root;
+      this.scene.add(root);
+    }
+
+    this.pipeRunPreviewGroup.visible = true;
     const endSeg = preview.segments[preview.segments.length - 1];
     const ex = endSeg.gx * TILE_SIZE;
     const ez = endSeg.gz * TILE_SIZE;
@@ -3147,43 +3599,11 @@ export class WorldRenderer {
 
       addStatusLed(1.98);
     } else if (type === 'pipe') {
-      // NuCaloric Fluid Pipe (P-04): Elevated pressurized industrial conduit with central fluid sight-glass ring
-      const pipeMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.35, metalness: 0.65 });
-      const cradleMat = carbonMat;
-
-      // Support stanchion cradle
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 0.24), cradleMat);
-      post.position.y = 0.28;
-      post.castShadow = true;
-      group.add(post);
-
-      // Cross-junction pressurized conduit arms so adjacent pipes connect seamlessly in any direction
-      const pipeZ = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.0, 12), pipeMat);
-      pipeZ.rotation.x = Math.PI / 2;
-      pipeZ.position.y = 0.6;
-      pipeZ.castShadow = true;
-      group.add(pipeZ);
-
-      const pipeX = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.0, 12), pipeMat);
-      pipeX.rotation.z = Math.PI / 2;
-      pipeX.position.y = 0.6;
-      pipeX.castShadow = true;
-      group.add(pipeX);
-
-      // Central pressurized hub & glowing fluid sight-glass indicator (led driven by active fluid color!)
-      const sightGlass = new THREE.Mesh(
-        new THREE.SphereGeometry(0.3, 12, 12),
-        new THREE.MeshStandardMaterial({
-          color: '#334155',
-          emissive: '#334155',
-          emissiveIntensity: 0.9,
-          roughness: 0.15,
-          metalness: 0.2,
-        })
-      );
-      sightGlass.position.y = 0.6;
-      group.add(sightGlass);
-      led = sightGlass;
+      // NuCaloric Fluid Pipe (P-04): Satisfactory-style industrial pipe with central glass fluid-color sight window
+      // (Used for Build Catalog thumbnail & single-tile start anchor ghost; placed pipes dynamically adapt in sync())
+      const builtPipe = this.createConnectedPipeMesh(5, 0, true, '#38bdf8');
+      group.add(builtPipe.group);
+      led = builtPipe.led;
     } else if (type === 'coal_generator') {
       // Traxus Thermal Generator (TG-75 — 2x1 double-wide boiler plant: Carbonite belt bay + Coolant pipe bay)
       const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4, metalness: 0.35 });
