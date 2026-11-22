@@ -1,4 +1,5 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
+import { getSegmentTurnDegrees, MAX_BELT_RUN_LENGTH } from './beltRouter';
 import {
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
@@ -453,6 +454,91 @@ export class FactorySimulation {
         );
         this.solvePowerGrids(0);
         return { ok: true, message: `Placed ${def.name}` };
+      }
+
+      case 'PLACE_BELT_RUN': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const segs = cmd.segments;
+        if (!segs || segs.length === 0) return { ok: false, message: 'Empty belt run' };
+        if (segs.length > MAX_BELT_RUN_LENGTH) {
+          return { ok: false, message: `Belt too long (${segs.length}/${MAX_BELT_RUN_LENGTH} max)` };
+        }
+
+        const seen = new Set<string>();
+        for (const seg of segs) {
+          const sk = tileKey(seg.gx, seg.gz);
+          if (seen.has(sk)) return { ok: false, message: 'Belt path overlaps itself' };
+          seen.add(sk);
+          if (getSegmentTurnDegrees(seg.entryDir, seg.dir) === 180) {
+            return { ok: false, message: 'Belt turn too sharp' };
+          }
+          if (getBuildingAtTile(this.state.buildings, seg.gx, seg.gz)) {
+            return { ok: false, message: 'Belt path blocked by building' };
+          }
+          if (this.state.nodes[sk]) {
+            return { ok: false, message: 'Belt path blocked by Resource Node' };
+          }
+          const wx = seg.gx * TILE_SIZE;
+          const wz = seg.gz * TILE_SIZE;
+          if (getTerrainSlope(wx, wz) > 0.44) {
+            return { ok: false, message: 'Terrain too steep along belt path' };
+          }
+          const obs = Object.values(this.state.flora).find(
+            (f) =>
+              (f.kind === 'tree' || f.kind === 'stone') &&
+              Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+          );
+          if (obs) {
+            return {
+              ok: false,
+              message:
+                obs.kind === 'stone'
+                  ? 'Path blocked by Regolith Boulder — mine with [1] first'
+                  : 'Path blocked by Tree — chop with [1] first',
+            };
+          }
+        }
+
+        const beltDef = BUILDINGS.belt;
+        for (const cost of beltDef.costs) {
+          const totalNeeded = cost.amount * segs.length;
+          if ((p.inventory[cost.item] ?? 0) < totalNeeded) {
+            return { ok: false, message: `Need ${totalNeeded}x ${itemLabel(cost.item)}` };
+          }
+        }
+        for (const cost of beltDef.costs) {
+          this.removeItem(p.inventory, cost.item, cost.amount * segs.length);
+        }
+
+        for (const seg of segs) {
+          const sk = tileKey(seg.gx, seg.gz);
+          const ent = this.createBuildingEntity(this.state, 'belt', seg.gx, seg.gz, seg.dir, null);
+          ent.beltEntryDir = seg.entryDir;
+          this.state.buildings[sk] = ent;
+        }
+
+        // If the final belt segment feeds cleanly into the side of an existing straight belt (with nothing behind it),
+        // smoothly auto-curve that receiving belt so the two conveyor runs seamlessly blend into a single curved turn!
+        const lastSeg = segs[segs.length - 1];
+        const ld = dirDelta(lastSeg.dir);
+        const rx = lastSeg.gx + ld.dx;
+        const rz = lastSeg.gz + ld.dz;
+        const receiver = this.state.buildings[tileKey(rx, rz)];
+        if (receiver && receiver.type === 'belt') {
+          const incomingSide = ((lastSeg.dir + 2) % 4) as Dir;
+          const receiverBack = ((receiver.dir + 2) % 4) as Dir;
+          const backDelta = dirDelta(receiverBack);
+          const behindReceiver = getBuildingAtTile(this.state.buildings, rx + backDelta.dx, rz + backDelta.dz);
+          if (incomingSide !== receiver.dir && incomingSide !== receiverBack && !behindReceiver) {
+            receiver.beltEntryDir = incomingSide;
+          }
+        }
+
+        return {
+          ok: true,
+          message: segs.length === 1 ? 'Placed Conveyor Belt' : `Built ${segs.length}× Conveyor Belt run`,
+        };
       }
 
       case 'REMOVE_BUILDING': {

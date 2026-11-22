@@ -187,6 +187,11 @@ export interface BuildingEntity {
   gx: number;
   gz: number;
   dir: Dir;
+  /**
+   * For conveyor belts: cardinal side items ENTER this tile from (`(dir + 2) % 4` = straight,
+   * `(dir + 3) % 4` = smooth left 90° curve, `(dir + 1) % 4` = smooth right 90° curve).
+   */
+  beltEntryDir?: Dir;
   /** Active recipe ID for smelter/constructor/assembler */
   recipeId: string | null;
   /** Crafting progress in seconds */
@@ -253,6 +258,13 @@ export interface WorldState {
   progression: ProgressionState;
 }
 
+export interface BeltRunSegment {
+  gx: number;
+  gz: number;
+  dir: Dir;
+  entryDir: Dir;
+}
+
 /**
  * Typed Commands — every gameplay mutation flows through these serializable messages.
  * Local mode dispatches directly; multiplayer mode sends these over WebSockets to the server.
@@ -263,6 +275,7 @@ export type GameCommand =
   | { type: 'HAND_MINE'; playerId: string; gx: number; gz: number }
   | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
   | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
+  | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[] }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
   | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
   | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }

@@ -15,6 +15,7 @@ import {
   RECIPES_BY_ID,
 } from '../shared/recipes';
 import {
+  BeltRunSegment,
   BuildingEntity,
   BuildingType,
   Dir,
@@ -61,6 +62,23 @@ export interface WirePreview {
   valid: boolean;
 }
 
+export interface BeltRunPreview {
+  segments: BeltRunSegment[];
+  valid: boolean;
+  startGx: number;
+  startGz: number;
+}
+
+type BeltCurveKind = 'straight' | 'left' | 'right';
+
+function getBeltCurveKind(dir: Dir, entryDir?: Dir): BeltCurveKind {
+  if (entryDir === undefined) return 'straight';
+  const rel = (entryDir - dir + 4) % 4;
+  if (rel === 3) return 'left';
+  if (rel === 1) return 'right';
+  return 'straight';
+}
+
 /**
  * Pure presentation layer styled in Marathon's "Graphic Realism" aesthetic:
  * stark carbon/chalk-white industrial blocks, hyper-saturated acid-lime/crimson/bio-teal accents,
@@ -95,12 +113,15 @@ export class WorldRenderer {
       animPart?: THREE.Object3D;
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
+      beltCurve?: BeltCurveKind;
     }
   >();
   private beltItemMeshes = new Map<string, THREE.Mesh>();
   private powerLineMeshes = new Map<string, THREE.Mesh>();
   private wirePreviewMesh: THREE.Mesh | null = null;
   private lastWirePreviewSig = '';
+  private beltRunPreviewGroup: THREE.Group | null = null;
+  private lastBeltRunPreviewSig = '';
   private remotePlayerMeshes = new Map<string, THREE.Group>();
 
   private ghostGroup: THREE.Group | null = null;
@@ -526,7 +547,8 @@ export class WorldRenderer {
     ghost: GhostPreview | null,
     timeSec: number,
     wirePreview: WirePreview | null = null,
-    dismantleTarget: { key: string; progress: number } | null = null
+    dismantleTarget: { key: string; progress: number } | null = null,
+    beltRunPreview: BeltRunPreview | null = null
   ): void {
     // Animate scrolling Marathon chevron belt surface smoothly
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
@@ -610,8 +632,14 @@ export class WorldRenderer {
       const bwx = b.gx * TILE_SIZE;
       const bwz = b.gz * TILE_SIZE;
       const baseY = getTerrainHeight(bwx, bwz);
+      const desiredCurve: BeltCurveKind = b.type === 'belt' ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
+      if (entry && b.type === 'belt' && entry.beltCurve !== desiredCurve) {
+        this.scene.remove(entry.group);
+        this.buildingMeshes.delete(key);
+        entry = undefined;
+      }
       if (!entry) {
-        entry = this.createBuildingMesh(b.type);
+        entry = this.createBuildingMesh(b.type, desiredCurve);
         entry.group.position.set(bwx, baseY, bwz);
         entry.group.rotation.y = -b.dir * (Math.PI / 2);
         entry.group.userData.tile = { gx: b.gx, gz: b.gz };
@@ -721,8 +749,9 @@ export class WorldRenderer {
       }
 
       if (b.type === 'belt') {
-        // Dynamically bridge 90-degree side connections (machine OUT ports or perpendicular belts) so there are zero gaps
-        if (entry.beltSpurs) {
+        const curve = entry.beltCurve ?? 'straight';
+        // Dynamically bridge 90-degree side connections on straight belts when a perpendicular belt/machine feeds into them
+        if (entry.beltSpurs && curve === 'straight') {
           const checkSideFeeder = (side: 'left' | 'right'): boolean => {
             const worldDir = localSideToWorldDir(b.dir, side);
             const nd = dirDelta(worldDir);
@@ -736,9 +765,16 @@ export class WorldRenderer {
           };
           entry.beltSpurs.left.visible = checkSideFeeder('left');
           entry.beltSpurs.right.visible = checkSideFeeder('right');
+        } else if (entry.beltSpurs) {
+          entry.beltSpurs.left.visible = false;
+          entry.beltSpurs.right.visible = false;
         }
 
         const { dx, dz } = dirDelta(b.dir);
+        const rotY = -b.dir * (Math.PI / 2);
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+
         for (const bi of b.beltItems) {
           activeBeltItemIds.add(bi.id);
           let itemMesh = this.beltItemMeshes.get(bi.id);
@@ -747,11 +783,25 @@ export class WorldRenderer {
             this.scene.add(itemMesh);
             this.beltItemMeshes.set(bi.id, itemMesh);
           }
-          const offset = (bi.progress - 0.5) * TILE_SIZE;
-          const ix = bwx + dx * offset;
-          const iz = bwz + dz * offset;
-          itemMesh.position.set(ix, baseY + 0.85, iz);
-          itemMesh.rotation.y = timeSec * 1.4;
+          if (curve === 'left' || curve === 'right') {
+            const t = Math.max(0, Math.min(1, bi.progress));
+            const theta = curve === 'left' ? (1 - t) * (Math.PI / 2) : Math.PI / 2 + t * (Math.PI / 2);
+            const pivotX = curve === 'left' ? -1 : 1;
+            const lx = pivotX + Math.cos(theta);
+            const lz = -1 + Math.sin(theta);
+            const wxOff = lx * cosR + lz * sinR;
+            const wzOff = -lx * sinR + lz * cosR;
+            itemMesh.position.set(bwx + wxOff, baseY + 0.85, bwz + wzOff);
+            // Smoothly follow curve tangent yaw as item glides around the 90° bend
+            const localYaw = curve === 'left' ? -(Math.PI / 2) * (1 - t) : (Math.PI / 2) * (1 - t);
+            itemMesh.rotation.y = rotY + localYaw;
+          } else {
+            const offset = (bi.progress - 0.5) * TILE_SIZE;
+            const ix = bwx + dx * offset;
+            const iz = bwz + dz * offset;
+            itemMesh.position.set(ix, baseY + 0.85, iz);
+            itemMesh.rotation.y = timeSec * 1.4;
+          }
         }
       }
     }
@@ -787,8 +837,9 @@ export class WorldRenderer {
     // 4. Sync 3D catenary power cables + live wire drag preview
     this.syncPowerLines(state, wirePreview);
 
-    // 5. Sync ghost placement hologram
-    this.syncGhost(ghost);
+    // 5. Sync ghost placement hologram + live multi-segment curved belt-drag hologram
+    this.syncGhost(beltRunPreview ? null : ghost);
+    this.syncBeltRunPreview(beltRunPreview);
   }
 
   private getPowerPinPos(b: BuildingEntity): THREE.Vector3 {
@@ -1414,6 +1465,194 @@ export class WorldRenderer {
     });
   }
 
+  /**
+   * Renders the full multi-segment Satisfactory-style click-to-drag holographic belt run preview
+   * (straight + smooth 90° curved belts, plus glowing start & end anchor rings).
+   */
+  private syncBeltRunPreview(preview: BeltRunPreview | null): void {
+    if (!preview || preview.segments.length === 0) {
+      if (this.beltRunPreviewGroup) {
+        this.beltRunPreviewGroup.visible = false;
+      }
+      this.lastBeltRunPreviewSig = '';
+      return;
+    }
+
+    const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
+      .map((s) => `${s.gx},${s.gz},${s.dir},${s.entryDir}`)
+      .join(';')}`;
+
+    if (sig !== this.lastBeltRunPreviewSig || !this.beltRunPreviewGroup) {
+      this.lastBeltRunPreviewSig = sig;
+      if (this.beltRunPreviewGroup) {
+        this.scene.remove(this.beltRunPreviewGroup);
+      }
+
+      const root = new THREE.Group();
+      const tint = preview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+      const holoMat = new THREE.MeshStandardMaterial({
+        color: tint,
+        emissive: tint,
+        emissiveIntensity: 0.65,
+        transparent: true,
+        opacity: 0.54,
+        roughness: 0.3,
+      });
+      const holoDeckMat = new THREE.MeshStandardMaterial({
+        map: this.beltSurfaceTex,
+        color: tint,
+        emissive: tint,
+        emissiveIntensity: 0.55,
+        transparent: true,
+        opacity: 0.72,
+        roughness: 0.35,
+      });
+
+      for (const seg of preview.segments) {
+        const curve = getBeltCurveKind(seg.dir, seg.entryDir);
+        const created = this.createBuildingMesh('belt', curve);
+        const wx = seg.gx * TILE_SIZE;
+        const wz = seg.gz * TILE_SIZE;
+        const gy = getTerrainHeight(wx, wz);
+        created.group.position.set(wx, gy + 0.03, wz);
+        created.group.rotation.y = -seg.dir * (Math.PI / 2);
+        created.group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.castShadow = false;
+            m.receiveShadow = false;
+            m.material = m.userData?.isBeltDeck ? holoDeckMat : holoMat;
+          }
+        });
+        root.add(created.group);
+      }
+
+      // Glowing start-anchor ring & end-anchor ring so the drag endpoints pop crisply
+      const makeAnchorRing = (gx: number, gz: number, colorHex: string) => {
+        const ax = gx * TILE_SIZE;
+        const az = gz * TILE_SIZE;
+        const ay = getTerrainHeight(ax, az);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.72, 0.055, 8, 24),
+          new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(ax, ay + 0.14, az);
+        root.add(ring);
+      };
+      const firstSeg = preview.segments[0];
+      const lastSeg = preview.segments[preview.segments.length - 1];
+      makeAnchorRing(firstSeg.gx, firstSeg.gz, preview.valid ? BELT_PORT_COLORS.out : MARATHON_PALETTE.crimson);
+      if (preview.segments.length > 1) {
+        makeAnchorRing(lastSeg.gx, lastSeg.gz, preview.valid ? BELT_PORT_COLORS.in : MARATHON_PALETTE.crimson);
+      }
+
+      this.beltRunPreviewGroup = root;
+      this.scene.add(root);
+    }
+
+    this.beltRunPreviewGroup.visible = true;
+    const endSeg = preview.segments[preview.segments.length - 1];
+    const ex = endSeg.gx * TILE_SIZE;
+    const ez = endSeg.gz * TILE_SIZE;
+    this.buildGridOverlay.visible = true;
+    this.buildGridOverlay.scale.set(1, 1, 1);
+    this.buildGridOverlay.position.set(ex, getTerrainHeight(ex, ez) + 0.055, ez);
+  }
+
+  /**
+   * Builds a smooth swept quarter-circle curved ribbon prism (for curved conveyor decks & side rails)
+   * with guaranteed outward normals and arc-aligned scrolling UVs matching straight belts.
+   */
+  private createArcRibbonGeometry(
+    pivotX: number,
+    pivotZ: number,
+    rInner: number,
+    rOuter: number,
+    yBottom: number,
+    yTop: number,
+    theta0: number,
+    theta1: number,
+    steps = 12,
+    flipU = false
+  ): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+
+    const pushTri = (
+      ax: number, ay: number, az: number, au: number, av: number,
+      bx: number, by: number, bz: number, bu: number, bv: number,
+      cx: number, cy: number, cz: number, cu: number, cv: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      uvs.push(au, av, bu, bv, cu, cv);
+    };
+
+    const pushQuadOriented = (
+      p0: [number, number, number], u0: [number, number],
+      p1: [number, number, number], u1: [number, number],
+      p2: [number, number, number], u2: [number, number],
+      p3: [number, number, number], u3: [number, number],
+      nxRef: number, nyRef: number, nzRef: number
+    ) => {
+      const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
+      const e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      if (cx * nxRef + cy * nyRef + cz * nzRef >= 0) {
+        pushTri(p0[0], p0[1], p0[2], u0[0], u0[1], p1[0], p1[1], p1[2], u1[0], u1[1], p2[0], p2[1], p2[2], u2[0], u2[1]);
+        pushTri(p0[0], p0[1], p0[2], u0[0], u0[1], p2[0], p2[1], p2[2], u2[0], u2[1], p3[0], p3[1], p3[2], u3[0], u3[1]);
+      } else {
+        pushTri(p0[0], p0[1], p0[2], u0[0], u0[1], p2[0], p2[1], p2[2], u2[0], u2[1], p1[0], p1[1], p1[2], u1[0], u1[1]);
+        pushTri(p0[0], p0[1], p0[2], u0[0], u0[1], p3[0], p3[1], p3[2], u3[0], u3[1], p2[0], p2[1], p2[2], u2[0], u2[1]);
+      }
+    };
+
+    const uIn = flipU ? 1 : 0;
+    const uOut = flipU ? 0 : 1;
+    const vScale = Math.PI / 4; // matches quarter-circle arc length (1.57m) relative to 2.0m straight tile
+
+    for (let i = 0; i < steps; i++) {
+      const t0 = i / steps;
+      const t1 = (i + 1) / steps;
+      const a0 = theta0 + (theta1 - theta0) * t0;
+      const a1 = theta0 + (theta1 - theta0) * t1;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const midA = (a0 + a1) * 0.5;
+      const cm = Math.cos(midA), sm = Math.sin(midA);
+
+      const in0Top: [number, number, number] = [pivotX + c0 * rInner, yTop, pivotZ + s0 * rInner];
+      const out0Top: [number, number, number] = [pivotX + c0 * rOuter, yTop, pivotZ + s0 * rOuter];
+      const out1Top: [number, number, number] = [pivotX + c1 * rOuter, yTop, pivotZ + s1 * rOuter];
+      const in1Top: [number, number, number] = [pivotX + c1 * rInner, yTop, pivotZ + s1 * rInner];
+
+      const in0Bot: [number, number, number] = [pivotX + c0 * rInner, yBottom, pivotZ + s0 * rInner];
+      const out0Bot: [number, number, number] = [pivotX + c0 * rOuter, yBottom, pivotZ + s0 * rOuter];
+      const out1Bot: [number, number, number] = [pivotX + c1 * rOuter, yBottom, pivotZ + s1 * rOuter];
+      const in1Bot: [number, number, number] = [pivotX + c1 * rInner, yBottom, pivotZ + s1 * rInner];
+
+      const v0 = t0 * vScale;
+      const v1 = t1 * vScale;
+
+      // Top face (+Y)
+      pushQuadOriented(in0Top, [uIn, v0], out0Top, [uOut, v0], out1Top, [uOut, v1], in1Top, [uIn, v1], 0, 1, 0);
+      // Bottom face (-Y)
+      pushQuadOriented(in0Bot, [uIn, v0], out0Bot, [uOut, v0], out1Bot, [uOut, v1], in1Bot, [uIn, v1], 0, -1, 0);
+      // Outer curved wall (+radial)
+      pushQuadOriented(out0Bot, [0, v0], out0Top, [1, v0], out1Top, [1, v1], out1Bot, [0, v1], cm, 0, sm);
+      // Inner curved wall (-radial)
+      pushQuadOriented(in0Bot, [0, v0], in0Top, [1, v0], in1Top, [1, v1], in1Bot, [0, v1], -cm, 0, -sm);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   private createNodeMesh(node: ResourceNode): THREE.Group {
     const group = new THREE.Group();
 
@@ -1911,12 +2150,16 @@ export class WorldRenderer {
     return group;
   }
 
-  private createBuildingMesh(type: BuildingType): {
+  private createBuildingMesh(
+    type: BuildingType,
+    beltCurve: BeltCurveKind = 'straight'
+  ): {
     group: THREE.Group;
     type: BuildingType;
     animPart?: THREE.Object3D;
     led?: THREE.Mesh;
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
+    beltCurve?: BeltCurveKind;
   } {
     const group = new THREE.Group();
     const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
@@ -2117,82 +2360,156 @@ export class WorldRenderer {
     };
 
     if (type === 'belt') {
-      const beltLen = TILE_SIZE + 0.04; // slight 2cm overlap at each end for zero-gap docking into machine ports & belts
       const beltBedMat = new THREE.MeshStandardMaterial({ map: this.beltSurfaceTex, roughness: 0.55, metalness: 0.25 });
 
-      // Elevated scrolling Marathon chevron belt track supported on industrial pylons
-      const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
-      bed.position.y = 0.62;
-      bed.castShadow = true;
-      bed.receiveShadow = true;
-      group.add(bed);
+      if (beltCurve === 'left' || beltCurve === 'right') {
+        // Smooth C1-continuous quarter-circle curved conveyor track (R = 1.0m) matching straight belt rails & deck!
+        const pivotX = beltCurve === 'left' ? -1 : 1;
+        const pivotZ = -1;
+        const theta0 = Math.PI / 2;
+        const theta1 = beltCurve === 'left' ? 0 : Math.PI;
+        const flipU = beltCurve === 'right';
+        // Slight angular overlap (0.025 rad) at both ends guarantees zero seam against adjacent straight/curved belts & machine ports
+        const pad = beltCurve === 'left' ? 0.025 : -0.025;
+        const aStart = theta0 + pad;
+        const aEnd = theta1 - pad;
 
-      // Acid-Lime & Carbon structural side rails
-      for (const sx of [-0.52, 0.52]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, beltLen), carbonMat);
-        rail.position.set(sx, 0.68, 0);
-        rail.castShadow = true;
-        group.add(rail);
+        const curvedBed = new THREE.Mesh(
+          this.createArcRibbonGeometry(pivotX, pivotZ, 0.54, 1.46, 0.54, 0.7, aStart, aEnd, 14, flipU),
+          beltBedMat
+        );
+        curvedBed.userData.isBeltDeck = true;
+        curvedBed.castShadow = true;
+        curvedBed.receiveShadow = true;
+        group.add(curvedBed);
 
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, beltLen), limeMat);
-        cap.position.set(sx, 0.82, 0);
-        group.add(cap);
-      }
+        // Curved inner & outer carbon rails + Acid-Lime rail caps
+        for (const [rIn, rOut] of [
+          [0.425, 0.535],
+          [1.465, 1.575],
+        ]) {
+          const cRail = new THREE.Mesh(
+            this.createArcRibbonGeometry(pivotX, pivotZ, rIn, rOut, 0.55, 0.81, aStart, aEnd, 14, false),
+            carbonMat
+          );
+          cRail.castShadow = true;
+          group.add(cRail);
 
-      // Dynamic 90-degree side intake bridges (shown automatically when a machine OUT or perpendicular belt feeds this side)
-      const createSideSpur = (signX: -1 | 1): THREE.Group => {
-        const spur = new THREE.Group();
-        const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
-        spurBed.position.set(signX * 0.74, 0.618, 0);
-        spurBed.castShadow = true;
-        spurBed.receiveShadow = true;
-        spur.add(spurBed);
-
-        for (const sz of [-0.51, 0.51]) {
-          const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
-          sRail.position.set(signX * 0.74, 0.68, sz);
-          spur.add(sRail);
-
-          const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.11), limeMat);
-          sCap.position.set(signX * 0.74, 0.818, sz);
-          spur.add(sCap);
+          const cCap = new THREE.Mesh(
+            this.createArcRibbonGeometry(pivotX, pivotZ, rIn - 0.005, rOut + 0.005, 0.8, 0.845, aStart, aEnd, 14, false),
+            limeMat
+          );
+          group.add(cCap);
         }
-        spur.visible = false;
-        group.add(spur);
-        return spur;
-      };
-      beltSpurs = {
-        left: createSideSpur(-1),
-        right: createSideSpur(1),
-      };
 
-      // Twin grounded support pylons at each end of the conveyor segment
-      for (const pz of [-0.78, 0.78]) {
-        // Anchored ground footplate
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
-        foot.position.set(0, 0.04, pz);
+        // Grounded curved-midspan support pylon aligned radially at the 45° midpoint of the bend
+        const midAngle = (theta0 + theta1) * 0.5;
+        const midX = pivotX + Math.cos(midAngle);
+        const midZ = pivotZ + Math.sin(midAngle);
+        const pylon = new THREE.Group();
+        pylon.position.set(midX, 0, midZ);
+        pylon.rotation.y = beltCurve === 'left' ? -Math.PI / 4 : Math.PI / 4;
+
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.26), carbonMat);
+        foot.position.y = 0.04;
         foot.castShadow = true;
         foot.receiveShadow = true;
-        group.add(foot);
+        pylon.add(foot);
 
-        // Dual vertical pylon legs
         for (const px of [-0.46, 0.46]) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
-          leg.position.set(px, 0.32, pz);
+          leg.position.set(px, 0.32, 0);
           leg.castShadow = true;
-          group.add(leg);
+          pylon.add(leg);
 
-          // Acid-Lime structural collar band on each pylon leg
           const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
-          collar.position.set(px, 0.24, pz);
-          group.add(collar);
+          collar.position.set(px, 0.24, 0);
+          pylon.add(collar);
         }
 
-        // Crossbar cradle supporting underside of belt deck
         const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-        crossbeam.position.set(0, 0.53, pz);
+        crossbeam.position.y = 0.53;
         crossbeam.castShadow = true;
-        group.add(crossbeam);
+        pylon.add(crossbeam);
+        group.add(pylon);
+      } else {
+        const beltLen = TILE_SIZE + 0.04; // slight 2cm overlap at each end for zero-gap docking into machine ports & belts
+
+        // Elevated scrolling Marathon chevron belt track supported on industrial pylons
+        const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
+        bed.position.y = 0.62;
+        bed.userData.isBeltDeck = true;
+        bed.castShadow = true;
+        bed.receiveShadow = true;
+        group.add(bed);
+
+        // Acid-Lime & Carbon structural side rails
+        for (const sx of [-0.52, 0.52]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, beltLen), carbonMat);
+          rail.position.set(sx, 0.68, 0);
+          rail.castShadow = true;
+          group.add(rail);
+
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, beltLen), limeMat);
+          cap.position.set(sx, 0.82, 0);
+          group.add(cap);
+        }
+
+        // Dynamic 90-degree side intake bridges (shown automatically when a machine OUT or perpendicular belt feeds this side)
+        const createSideSpur = (signX: -1 | 1): THREE.Group => {
+          const spur = new THREE.Group();
+          const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
+          spurBed.position.set(signX * 0.74, 0.618, 0);
+          spurBed.castShadow = true;
+          spurBed.receiveShadow = true;
+          spur.add(spurBed);
+
+          for (const sz of [-0.51, 0.51]) {
+            const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
+            sRail.position.set(signX * 0.74, 0.68, sz);
+            spur.add(sRail);
+
+            const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.11), limeMat);
+            sCap.position.set(signX * 0.74, 0.818, sz);
+            spur.add(sCap);
+          }
+          spur.visible = false;
+          group.add(spur);
+          return spur;
+        };
+        beltSpurs = {
+          left: createSideSpur(-1),
+          right: createSideSpur(1),
+        };
+
+        // Twin grounded support pylons at each end of the conveyor segment
+        for (const pz of [-0.78, 0.78]) {
+          // Anchored ground footplate
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
+          foot.position.set(0, 0.04, pz);
+          foot.castShadow = true;
+          foot.receiveShadow = true;
+          group.add(foot);
+
+          // Dual vertical pylon legs
+          for (const px of [-0.46, 0.46]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
+            leg.position.set(px, 0.32, pz);
+            leg.castShadow = true;
+            group.add(leg);
+
+            // Acid-Lime structural collar band on each pylon leg
+            const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
+            collar.position.set(px, 0.24, pz);
+            group.add(collar);
+          }
+
+          // Crossbar cradle supporting underside of belt deck
+          const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
+          crossbeam.position.set(0, 0.53, pz);
+          crossbeam.castShadow = true;
+          group.add(crossbeam);
+        }
       }
     } else if (type === 'miner') {
       // Carbon exoskeleton legs
@@ -3551,7 +3868,7 @@ export class WorldRenderer {
       }
     }
 
-    return { group, type, animPart, led, beltSpurs };
+    return { group, type, animPart, led, beltSpurs, beltCurve: type === 'belt' ? beltCurve : undefined };
   }
 
   private createItemMesh(item: ItemId): THREE.Mesh {

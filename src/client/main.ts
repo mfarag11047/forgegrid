@@ -1,4 +1,5 @@
 import './style.css';
+import { BeltAnchor, computeBeltRunPlan } from '../shared/beltRouter';
 import {
   BeltSnapTarget,
   BUILDING_FOOTPRINTS,
@@ -17,7 +18,7 @@ import { Dir, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
-import { GhostPreview, WirePreview, WorldRenderer } from './renderer';
+import { BeltRunPreview, GhostPreview, WirePreview, WorldRenderer } from './renderer';
 import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
 import { VirtualGamepadCursor } from './virtualCursor';
 
@@ -35,6 +36,8 @@ let buildDir: Dir = 0;
 let lastBeltPreviewTileKey: string | null = null;
 let beltManualRotateTileKey: string | null = null;
 let lastBeltPreviewDir: Dir = 0;
+let beltDragStart: BeltAnchor | null = null;
+let beltCurveFlip: 0 | 1 = 0;
 let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
@@ -50,6 +53,10 @@ let dismantleWaitRelease = false;
 function selectTool(tool: ToolSelection): void {
   activeTool = tool;
   if (tool !== 'wire') wireStartTile = null;
+  if (tool !== 'belt') {
+    beltDragStart = null;
+    beltCurveFlip = 0;
+  }
   lastBeltPreviewTileKey = null;
   beltManualRotateTileKey = null;
   ui.renderHotbar(activeTool);
@@ -110,6 +117,12 @@ function cycleTool(delta: -1 | 1): void {
 }
 
 function rotateBuildDir(): void {
+  if (activeTool === 'belt' && beltDragStart) {
+    beltCurveFlip = beltCurveFlip === 0 ? 1 : 0;
+    ui.showToast(beltCurveFlip === 0 ? 'Belt curve: Default' : 'Belt curve: Flipped');
+    renderer.viewmodel.triggerAction('rotate');
+    return;
+  }
   if (activeTool === 'belt' && lastBeltPreviewTileKey) {
     if (beltManualRotateTileKey !== lastBeltPreviewTileKey) {
       buildDir = lastBeltPreviewDir;
@@ -188,6 +201,50 @@ function resolveBeltPlacement(
   return { gx: finalGx, gz: finalGz, dir, snap };
 }
 
+function resolveBeltAnchor(state: WorldState, target: TargetTile): BeltAnchor {
+  const resolved = resolveBeltPlacement(state, target);
+  if (resolved.snap) {
+    const srcName = BUILDINGS[resolved.snap.sourceBuilding.type].name;
+    const tag = resolved.snap.sourceBuilding.type === 'belt' ? 'Belt' : `${srcName} [${resolved.snap.kind.toUpperCase()}]`;
+    return {
+      gx: resolved.gx,
+      gz: resolved.gz,
+      dir: resolved.dir,
+      locked: true,
+      kind: resolved.snap.kind,
+      label: tag,
+    };
+  }
+  return {
+    gx: resolved.gx,
+    gz: resolved.gz,
+    dir: resolved.dir,
+    locked: false,
+    kind: 'ground',
+  };
+}
+
+function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { valid: boolean; reason?: string } {
+  const occ = getBuildingAtTile(state.buildings, gx, gz);
+  if (occ) return { valid: false, reason: `Occupied by ${BUILDINGS[occ.type].name}` };
+  if (state.nodes[tileKey(gx, gz)]) return { valid: false, reason: 'Cannot start belt on a Resource Node' };
+  const wx = gx * TILE_SIZE;
+  const wz = gz * TILE_SIZE;
+  if (getTerrainSlope(wx, wz) > 0.44) return { valid: false, reason: 'Terrain too steep' };
+  const obs = Object.values(state.flora).find(
+    (f) =>
+      (f.kind === 'tree' || f.kind === 'stone') &&
+      Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+  );
+  if (obs) {
+    return {
+      valid: false,
+      reason: obs.kind === 'stone' ? 'Blocked by Regolith Boulder' : 'Blocked by Tree',
+    };
+  }
+  return { valid: true };
+}
+
 function performPrimaryAction(): void {
   const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool());
   if (!target) {
@@ -248,32 +305,55 @@ function performPrimaryAction(): void {
       }
       if (res.message) ui.showToast(res.message);
     }
-  } else {
-    let placeGx = target.gx;
-    let placeGz = target.gz;
-    let placeDir = buildDir;
-    if (activeTool === 'belt') {
-      const resolved = resolveBeltPlacement(state, target);
-      placeGx = resolved.gx;
-      placeGz = resolved.gz;
-      placeDir = resolved.dir;
+  } else if (activeTool === 'belt') {
+    const anchor = resolveBeltAnchor(state, target);
+    if (!beltDragStart) {
+      const check = isSingleBeltTileValid(state, anchor.gx, anchor.gz);
+      if (!check.valid) {
+        if (check.reason) ui.showToast(check.reason);
+        return;
+      }
+      beltDragStart = anchor;
+      beltCurveFlip = 0;
+      buildDir = anchor.dir;
+      renderer.viewmodel.triggerAction('rotate');
+      ui.showToast(
+        `Belt anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip curve • ESC cancel)`
+      );
+      return;
     }
+
+    const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, anchor, beltCurveFlip);
+    if (!plan.valid) {
+      ui.showToast(plan.reason ?? 'Invalid belt run — adjust aim or press R to flip curve');
+      return;
+    }
+
+    const res = transport.sendCommand({
+      type: 'PLACE_BELT_RUN',
+      playerId: transport.localPlayerId,
+      segments: plan.segments,
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      const lastSeg = plan.segments[plan.segments.length - 1];
+      if (lastSeg) buildDir = lastSeg.dir;
+      beltDragStart = null;
+      beltCurveFlip = 0;
+      lastBeltPreviewTileKey = null;
+      beltManualRotateTileKey = null;
+    }
+    if (res.message) ui.showToast(res.message);
+  } else {
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
       playerId: transport.localPlayerId,
       buildingType: activeTool,
-      gx: placeGx,
-      gz: placeGz,
-      dir: placeDir,
+      gx: target.gx,
+      gz: target.gz,
+      dir: buildDir,
     });
-    if (res.ok) {
-      renderer.viewmodel.triggerAction('place');
-      if (activeTool === 'belt') {
-        buildDir = placeDir;
-        lastBeltPreviewTileKey = null;
-        beltManualRotateTileKey = null;
-      }
-    }
+    if (res.ok) renderer.viewmodel.triggerAction('place');
     if (res.message) ui.showToast(res.message);
   }
 }
@@ -304,6 +384,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     if (ui.isAnyModalOpen()) {
       ui.closeModals();
+    } else if (beltDragStart) {
+      beltDragStart = null;
+      beltCurveFlip = 0;
+      ui.showToast('Belt drag cancelled');
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
@@ -351,7 +435,19 @@ window.addEventListener('keyup', (e) => {
 
 // Mouse click & hold: lock pointer and perform primary action (hold LMB to continuously mine ore)
 canvas.addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || ui.isAnyModalOpen()) return;
+  if (ui.isAnyModalOpen()) return;
+  if (e.button === 2 && controller.locked) {
+    if (beltDragStart) {
+      beltDragStart = null;
+      beltCurveFlip = 0;
+      ui.showToast('Belt drag cancelled');
+    } else if (wireStartTile) {
+      wireStartTile = null;
+      ui.showToast('Cable cancelled');
+    }
+    return;
+  }
+  if (e.button !== 0) return;
   mousePrimaryHeld = true;
   if (!controller.locked) {
     controller.requestLock();
@@ -413,7 +509,11 @@ function frame(now: number): void {
       if (gp.inspectPressed) performInspectAction();
       if (gp.primaryPressed) performPrimaryAction();
       if (gp.cancelPressed) {
-        if (wireStartTile) {
+        if (beltDragStart) {
+          beltDragStart = null;
+          beltCurveFlip = 0;
+          ui.showToast('Belt drag cancelled');
+        } else if (wireStartTile) {
           wireStartTile = null;
           ui.showToast('Cable cancelled');
         } else if (activeTool !== 'interact') {
@@ -509,9 +609,10 @@ function frame(now: number): void {
   }
   ui.setDismantleRingProgress(dismantleProgress);
 
-  // 4. Compute raycast target + ghost/wire preview + input-aware HUD prompt
+  // 4. Compute raycast target + ghost/wire/belt-drag preview + input-aware HUD prompt
   let ghost: GhostPreview | null = null;
   let wirePreview: WirePreview | null = null;
+  let beltRunPreview: BeltRunPreview | null = null;
   const target = !ui.isAnyModalOpen()
     ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool())
     : null;
@@ -577,6 +678,29 @@ function frame(now: number): void {
         );
       } else {
         ui.setTargetPromptHtml('Power Cable — Aim at a Power Pole, Biomass Burner, or Machine');
+      }
+    } else if (activeTool === 'belt' && beltDragStart) {
+      const endAnchor = resolveBeltAnchor(state, target);
+      const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, endAnchor, beltCurveFlip);
+      beltRunPreview = {
+        segments: plan.segments,
+        valid: plan.valid,
+        startGx: beltDragStart.gx,
+        startGz: beltDragStart.gz,
+      };
+      if (plan.valid) {
+        const turnInfo = plan.totalTurnDegrees > 0 ? ` • ${plan.totalTurnDegrees}° curve` : '';
+        const routeLabel =
+          plan.startLabel && plan.endLabel && plan.segments.length > 1
+            ? `Connect ${plan.startLabel} → ${plan.endLabel}`
+            : `Build ${plan.segments.length}× Conveyor Belt`;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} ${routeLabel} (${plan.totalCostPlates} Plate${turnInfo}) &nbsp;•&nbsp; ${rotateGlyph} Flip Curve &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+        );
+      } else {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid belt shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Curve &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+        );
       }
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
@@ -651,8 +775,10 @@ function frame(now: number): void {
         : '';
       const snapLabel =
         valid && activeTool === 'belt' && beltSnap
-          ? `${primaryGlyph} Snap Belt → ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-          : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
+          ? `${primaryGlyph} Start Belt at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : valid && activeTool === 'belt'
+            ? `${primaryGlyph} Start Belt (${placeGx}, ${placeGz}) (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+            : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
       ui.setTargetPromptHtml(
         valid
           ? snapLabel
@@ -720,7 +846,7 @@ function frame(now: number): void {
     dismantleTargetKey && dismantleProgress > 0
       ? { key: dismantleTargetKey, progress: dismantleProgress }
       : null;
-  renderer.sync(state, transport.localPlayerId, ghost, now / 1000, wirePreview, dismantleVisual);
+  renderer.sync(state, transport.localPlayerId, ghost, now / 1000, wirePreview, dismantleVisual, beltRunPreview);
   renderer.render();
 
   // 6. Refresh HUD at ~10 Hz
