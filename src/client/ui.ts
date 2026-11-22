@@ -119,10 +119,25 @@ export const HOTBAR_TOOLS: HotbarSlot[] = [
   { key: '8', id: 'foundation', label: 'Foundation' },
 ];
 
+export interface CompassPing {
+  id: string;
+  resource: ItemId;
+  name: string;
+  purity: 'impure' | 'normal' | 'pure';
+  color: string;
+  wx: number;
+  wz: number;
+  expiresAtSec: number;
+}
+
 export class GameUI {
   private hotbarEl = document.getElementById('hotbar')!;
   private handHudEl = document.getElementById('hand-equipment-hud')!;
   private buildModeBannerEl = document.getElementById('build-mode-banner')!;
+  private compassTicksEl = document.getElementById('compass-ticks')!;
+  private compassPingsEl = document.getElementById('compass-pings')!;
+  private compassHeadingEl = document.getElementById('compass-heading-pill')!;
+  private compassLockEl = document.getElementById('compass-lock-callout')!;
   private targetPromptEl = document.getElementById('target-prompt')!;
   private dismantleRingEl = document.getElementById('dismantle-ring')!;
   private dismantleRingFillEl = document.getElementById('dismantle-ring-fill') as unknown as SVGCircleElement;
@@ -164,6 +179,10 @@ export class GameUI {
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
   private modalFocusIdx = 0;
+  private compassTicks: Array<{ deg: number; el: HTMLDivElement }> = [];
+  private compassPingEntries: Array<{ ping: CompassPing; el: HTMLDivElement; distEl: HTMLSpanElement }> = [];
+  private lastCompassHeadingStr = '';
+  private lastCompassLockHtml = '';
 
   constructor(
     private transport: GameTransport,
@@ -184,7 +203,147 @@ export class GameUI {
       this.renderBuildCatalog(this.transport.getWorldState());
     });
 
+    this.initCompassTicks();
     this.setInputMode('kbm');
+  }
+
+  private initCompassTicks(): void {
+    this.compassTicksEl.innerHTML = '';
+    this.compassTicks = [];
+    const labels: Record<number, { text: string; cardinal?: boolean; north?: boolean }> = {
+      0: { text: 'N', cardinal: true, north: true },
+      45: { text: 'NE' },
+      90: { text: 'E', cardinal: true },
+      135: { text: 'SE' },
+      180: { text: 'S', cardinal: true },
+      225: { text: 'SW' },
+      270: { text: 'W', cardinal: true },
+      315: { text: 'NW' },
+    };
+    for (let deg = 0; deg < 360; deg += 15) {
+      const info = labels[deg];
+      const tick = document.createElement('div');
+      tick.className = `compass-tick${info?.cardinal ? ' cardinal' : ''}${info?.north ? ' north' : ''}`;
+      tick.innerHTML = `<div class="compass-tick-bar"></div>${info ? `<div class="compass-tick-label">${info.text}</div>` : ''}`;
+      this.compassTicksEl.appendChild(tick);
+      this.compassTicks.push({ deg, el: tick });
+    }
+  }
+
+  /** Registers active Telemetry Scanner resource pings onto the top directional compass banner. */
+  public setScannerPings(pings: CompassPing[]): void {
+    this.compassPingsEl.innerHTML = '';
+    this.compassPingEntries = [];
+    for (const ping of pings) {
+      const el = document.createElement('div');
+      el.className = 'compass-ping';
+      el.innerHTML = `
+        <div class="compass-ping-icon-wrap" style="border-color:${ping.color}">
+          <img src="${getItemIcon(ping.resource)}" alt="${ping.name}" />
+        </div>
+        <span class="compass-ping-dist">0m</span>
+      `;
+      const distEl = el.querySelector<HTMLSpanElement>('.compass-ping-dist')!;
+      this.compassPingsEl.appendChild(el);
+      this.compassPingEntries.push({ ping, el, distEl });
+    }
+  }
+
+  /**
+   * Updates the top directional compass tape & live Telemetry Scanner resource pings at 60 FPS.
+   * `yaw = 0` faces North (-Z); turning right decreases `yaw` toward East (+X = 90°).
+   */
+  public updateCompass(playerX: number, playerZ: number, yaw: number, nowSec: number): void {
+    const pxPerDeg = 3.2;
+    const headingDeg = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
+    const headingInt = Math.round(headingDeg) % 360;
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const dirLabel = dirs[Math.round(headingDeg / 45) % 8];
+    const headingStr = `${dirLabel} • ${String(headingInt).padStart(3, '0')}°`;
+    if (headingStr !== this.lastCompassHeadingStr) {
+      this.lastCompassHeadingStr = headingStr;
+      this.compassHeadingEl.textContent = headingStr;
+    }
+
+    // 1. Scroll cardinal / intercardinal / 15° ticks smoothly with camera yaw
+    for (const t of this.compassTicks) {
+      const delta = ((t.deg - headingDeg + 540) % 360) - 180;
+      if (Math.abs(delta) > 84) {
+        t.el.style.display = 'none';
+      } else {
+        t.el.style.display = '';
+        t.el.style.transform = `translateX(calc(-50% + ${(delta * pxPerDeg).toFixed(1)}px))`;
+      }
+    }
+
+    // 2. Update active Telemetry Scanner resource pings & detect when player faces a pinged material
+    let bestAligned: { ping: CompassPing; dist: number; absDelta: number } | null = null;
+    let maxRemainingSec = 0;
+
+    for (let i = this.compassPingEntries.length - 1; i >= 0; i--) {
+      const entry = this.compassPingEntries[i];
+      const remaining = entry.ping.expiresAtSec - nowSec;
+      if (remaining <= 0) {
+        entry.el.remove();
+        this.compassPingEntries.splice(i, 1);
+        continue;
+      }
+      if (remaining > maxRemainingSec) maxRemainingSec = remaining;
+
+      const dx = entry.ping.wx - playerX;
+      const dz = entry.ping.wz - playerZ;
+      const dist = Math.round(Math.hypot(dx, dz));
+      const bearingDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+      const delta = ((bearingDeg - headingDeg + 540) % 360) - 180;
+      const absDelta = Math.abs(delta);
+
+      const clampLimit = 66;
+      const offAxis = absDelta > clampLimit;
+      const clampedDelta = Math.max(-clampLimit, Math.min(clampLimit, delta));
+      const aligned = absDelta <= 7.5;
+
+      entry.el.style.transform = `translateX(calc(-50% + ${(clampedDelta * pxPerDeg).toFixed(1)}px))`;
+      entry.el.classList.toggle('off-axis', offAxis);
+      entry.el.classList.toggle('aligned', aligned);
+
+      // Smooth fade-out in final 4 seconds of scan duration
+      if (remaining < 4) {
+        entry.el.style.opacity = String(Math.max(0.15, remaining / 4) * (offAxis ? 0.55 : 1));
+      } else {
+        entry.el.style.opacity = '';
+      }
+
+      const distLabel = offAxis ? (delta < 0 ? `◂${dist}m` : `${dist}m▸`) : `${dist}m`;
+      if (entry.distEl.textContent !== distLabel) {
+        entry.distEl.textContent = distLabel;
+      }
+
+      if (aligned && (!bestAligned || absDelta < bestAligned.absDelta)) {
+        bestAligned = { ping: entry.ping, dist, absDelta };
+      }
+    }
+
+    // 3. Render facing-alignment callout right beneath the compass needle
+    let nextLockHtml = '';
+    let isLocked = false;
+    if (bestAligned) {
+      isLocked = true;
+      const p = bestAligned.ping;
+      nextLockHtml = `<img src="${getItemIcon(p.resource)}" alt="${p.name}" /><span>◎ ${p.name} — ${bestAligned.dist}m (${p.purity.toUpperCase()})</span>`;
+    } else if (this.compassPingEntries.length > 0) {
+      nextLockHtml = `<span>SCAN ACTIVE • ${this.compassPingEntries.length} DEPOSITS ON COMPASS (${Math.ceil(maxRemainingSec)}s) — TURN TO ALIGN</span>`;
+    }
+
+    if (nextLockHtml !== this.lastCompassLockHtml) {
+      this.lastCompassLockHtml = nextLockHtml;
+      if (!nextLockHtml) {
+        this.compassLockEl.className = 'compass-lock-callout hidden';
+        this.compassLockEl.innerHTML = '';
+      } else {
+        this.compassLockEl.className = `compass-lock-callout${isLocked ? ' locked' : ''}`;
+        this.compassLockEl.innerHTML = nextLockHtml;
+      }
+    }
   }
 
   public getInputMode(): InputMode {
@@ -239,7 +398,7 @@ export class GameUI {
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle Mode &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Item Directory</div>
+        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }

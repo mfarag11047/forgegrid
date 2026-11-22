@@ -38,6 +38,7 @@ import {
   WorldRenderer,
 } from './renderer';
 import {
+  CompassPing,
   GameUI,
   HAND_EQUIPMENT,
   HAND_EQUIPMENT_BY_ID,
@@ -279,25 +280,67 @@ function performScannerPing(state: WorldState): void {
   renderer.viewmodel.triggerAction('scan');
   const px = controller.position.x;
   const pz = controller.position.z;
-  const nodes = Object.values(state.nodes)
+  const nowSec = performance.now() / 1000;
+  const SCAN_DURATION_SEC = 45;
+
+  // Sort all deposits by distance and pick the closest deposit of each distinct material (up to 8 on compass)
+  const sorted = Object.values(state.nodes)
     .map((n) => {
-      const dx = n.gx * TILE_SIZE - px;
-      const dz = n.gz * TILE_SIZE - pz;
+      const wx = n.gx * TILE_SIZE;
+      const wz = n.gz * TILE_SIZE;
+      const dx = wx - px;
+      const dz = wz - pz;
       const dist = Math.hypot(dx, dz);
       const ang = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
       const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
       const compass = dirs[Math.round(ang / 45) % 8];
-      return { name: ITEMS[n.resource]?.name ?? n.resource, dist: Math.round(dist), compass };
+      const def = ITEMS[n.resource];
+      return {
+        id: n.id,
+        resource: n.resource,
+        name: def?.name ?? n.resource,
+        purity: n.purity,
+        color: n.resource === 'fld_crude' ? '#a855f7' : def?.color ?? '#38bdf8',
+        wx,
+        wz,
+        dist,
+        compass,
+      };
     })
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, 3);
+    .filter((n) => n.dist <= 165)
+    .sort((a, b) => a.dist - b.dist);
 
-  if (nodes.length === 0) {
+  const seenResources = new Set<string>();
+  const picked: typeof sorted = [];
+  for (const item of sorted) {
+    if (seenResources.has(item.resource)) continue;
+    seenResources.add(item.resource);
+    picked.push(item);
+    if (picked.length >= 8) break;
+  }
+
+  if (picked.length === 0) {
     ui.showToast('Scanner: No deposits within telemetry sweep');
     return;
   }
-  const summary = nodes.map((n) => `${n.name} (${n.dist}m ${n.compass})`).join(' • ');
-  ui.showToast(`SCAN: ${summary}`);
+
+  const pings: CompassPing[] = picked.map((n) => ({
+    id: n.id,
+    resource: n.resource,
+    name: n.name,
+    purity: n.purity,
+    color: n.color,
+    wx: n.wx,
+    wz: n.wz,
+    expiresAtSec: nowSec + SCAN_DURATION_SEC,
+  }));
+  ui.setScannerPings(pings);
+
+  const topSummary = picked
+    .slice(0, 3)
+    .map((n) => `${n.name} (${Math.round(n.dist)}m ${n.compass})`)
+    .join(' • ');
+  ui.showToast(`COMPASS PING (${picked.length}): ${topSummary}`);
 }
 
 function resolvePipePlacement(
@@ -859,6 +902,8 @@ window.addEventListener('keydown', (e) => {
     selectTool('dismantle');
   } else if (e.code === 'KeyZ') {
     cycleHandItem(1);
+  } else if (e.code === 'KeyV') {
+    performScannerPing(transport.getWorldState());
   } else if (e.code === 'KeyR') {
     rotateBuildDir();
   } else if (e.code === 'KeyE') {
@@ -1458,7 +1503,10 @@ function frame(now: number): void {
   );
   renderer.render();
 
-  // 6. Refresh HUD at ~10 Hz
+  // 6. Update top-center directional compass & Telemetry Scanner pings at full 60 FPS
+  ui.updateCompass(controller.position.x, controller.position.z, controller.yaw, now / 1000);
+
+  // 7. Refresh numeric HUD stats at ~10 Hz
   hudTimer += dt;
   if (hudTimer >= 0.1) {
     hudTimer = 0;
