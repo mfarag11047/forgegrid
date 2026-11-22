@@ -269,3 +269,10 @@
   - Wired **Spike Carbine** (`26 dmg`, `58m` range, Acid-Lime kinetic tracer beam + impact sparks), **Arc Stun Baton** (`36 dmg`, `4.4m` melee arc cone, cyan electric zap + knockback stun), and **Kinetic Chisel** (`14 dmg` emergency melee) via `ATTACK_ENEMY` + `raycastEnemy`.
   - Added bottom-left **SHELL INTEGRITY (`100 / 100`)** HP bar with automatic out-of-combat regeneration (`+8 HP/sec` after `6s`), crimson damage vignette flash, tactical enemy HUD target readouts, and safe Drop Zone reboot (preserving `100%` of inventory) if HP hits `0`.
 - Verified with `npm.cmd run test:dag`, `npm.cmd run build`, headless AI safe-zone/perception/kill tests, and live Outpost H01 combat verification at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## AI Combat Polish — Tight Territorial Leash & Return-to-Patrol Behavior
+- Tightened territorial guarding zones for both **UESC Security Troopers** and **Arachne Spider Bots** in `src/shared/types.ts` and `src/shared/simulation.ts`:
+  - Reduced detection (`26m` Trooper / `22m` Spider Bot) and hard chase leash radii (`patrolRadius + 12m` for Troopers, `patrolRadius + 10m` for Spider Bots — ~`17–19m` from their guarded node/outpost).
+  - Added an explicit `returningHome` state: once an enemy reaches its territorial boundary or the player retreats outside the guarded zone, it immediately drops combat aggro (visor resets to White), marches/skitters directly back inside its patrol ring, and seamlessly resumes patrolling its protected node/base.
+- Verified with `npm.cmd run build` (0 errors) and a headless pull-and-leash test proving enemies strictly stop at `<= 18.5m`, drop aggro, and return to patrolling their guarded zone.

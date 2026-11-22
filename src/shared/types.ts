@@ -267,6 +267,8 @@ export interface EnemyEntity {
   attackAnim: number;
   patrolPhase: number;
   strafeDir: 1 | -1;
+  /** True when enemy hit its territorial leash boundary and is marching back to resume patrolling its guarded zone */
+  returningHome?: boolean;
   lastShotTick: number;
   lastShotTargetX?: number;
   lastShotTargetY?: number;

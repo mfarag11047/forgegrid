@@ -506,8 +506,13 @@ export class FactorySimulation {
         const dmg = Math.max(1, Math.round(cmd.damage));
         enemy.hp = Math.max(0, enemy.hp - dmg);
         enemy.hitFlash = 0.18;
-        enemy.perception = 1.0;
-        enemy.alertState = 'combat';
+        const maxChase = enemy.patrolRadius + (enemy.kind === 'trooper' ? 12 : 10);
+        const playerHomeDist = Math.hypot(p.x - enemy.homeX, p.z - enemy.homeZ);
+        if (playerHomeDist <= maxChase + (enemy.kind === 'trooper' ? 8 : 5)) {
+          enemy.returningHome = false;
+          enemy.perception = 1.0;
+          enemy.alertState = 'combat';
+        }
 
         // Turn immediately toward attacker & apply knockback (extra stun punch on Arc Stun Baton!)
         enemy.yaw = Math.atan2(p.x - enemy.x, p.z - enemy.z);
@@ -1447,20 +1452,66 @@ export class FactorySimulation {
           target = p;
         }
       }
-      if (!target || bestDist > 95) continue;
 
       const isTrooper = e.kind === 'trooper';
-      const detectRange = isTrooper ? 34 : 26;
-      const leashRange = isTrooper ? 48 : 40;
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
+      // Tight territorial tether: enemies stay near their guarded node/base, chase only a short distance (~17-18m),
+      // then disengage and return to patrolling their protected zone.
+      const detectRange = isTrooper ? 26 : 22;
+      const maxChaseRadius = e.patrolRadius + (isTrooper ? 12 : 10);
+      const zoneAggroRadius = maxChaseRadius + (isTrooper ? 8 : 5);
+
+      if (!target || (bestDist > 95 && !e.returningHome && homeDist <= e.patrolRadius + 2)) {
+        continue;
+      }
+
+      const moveStep = (mx: number, mz: number, maxSpeed: number) => {
+        const len = Math.hypot(mx, mz);
+        if (len < 0.001) return;
+        const step = Math.min(len, maxSpeed * dt);
+        const nx = e.x + (mx / len) * step;
+        const nz = e.z + (mz / len) * step;
+        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.68) {
+          e.x = nx;
+          e.z = nz;
+          e.y = getTerrainHeight(nx, nz);
+        }
+      };
+
+      const playerDistFromHome = Math.hypot(target.x - e.homeX, target.z - e.homeZ);
+
+      // Trigger territorial tether return if enemy leaves its guarded zone OR player retreats well outside the zone
+      if (
+        !e.returningHome &&
+        (homeDist >= maxChaseRadius || (e.alertState !== 'neutral' && playerDistFromHome > zoneAggroRadius))
+      ) {
+        e.returningHome = true;
+        e.perception = 0;
+        e.alertState = 'neutral';
+      }
+
+      if (e.returningHome) {
+        // March / skitter briskly back to the protected zone before resuming patrol
+        const hdx = e.homeX - e.x;
+        const hdz = e.homeZ - e.z;
+        if (homeDist <= e.patrolRadius + 0.8) {
+          e.returningHome = false;
+        } else {
+          e.perception = 0;
+          e.alertState = 'neutral';
+          e.yaw = Math.atan2(hdx, hdz);
+          moveStep(hdx, hdz, isTrooper ? 3.8 : 5.4);
+          continue;
+        }
+      }
 
       // 3-Stage Marathon Perception Score (0..0.5 Neutral White -> 0.5..0.99 Suspicious Yellow -> 1.0 Combat Red + Flare)
-      if (bestDist <= detectRange && homeDist < leashRange) {
+      if (bestDist <= detectRange && playerDistFromHome <= zoneAggroRadius) {
         const closeness = 1 - bestDist / detectRange;
         const gainRate = (isTrooper ? 0.55 : 0.72) + closeness * 1.45;
         e.perception = Math.min(1, e.perception + gainRate * dt);
       } else {
-        e.perception = Math.max(0, e.perception - 0.38 * dt);
+        e.perception = Math.max(0, e.perception - 0.55 * dt);
       }
 
       if (e.perception >= 1) {
@@ -1473,17 +1524,21 @@ export class FactorySimulation {
 
       const dxToPlayer = target.x - e.x;
       const dzToPlayer = target.z - e.z;
-      const moveStep = (mx: number, mz: number, maxSpeed: number) => {
+
+      // Helper that keeps pursuit strictly bounded inside the enemy's territorial leash radius
+      const moveWithinZone = (mx: number, mz: number, maxSpeed: number) => {
         const len = Math.hypot(mx, mz);
         if (len < 0.001) return;
         const step = Math.min(len, maxSpeed * dt);
         const nx = e.x + (mx / len) * step;
         const nz = e.z + (mz / len) * step;
-        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.68) {
-          e.x = nx;
-          e.z = nz;
-          e.y = getTerrainHeight(nx, nz);
+        if (Math.hypot(nx - e.homeX, nz - e.homeZ) > maxChaseRadius) {
+          e.returningHome = true;
+          e.perception = 0;
+          e.alertState = 'neutral';
+          return;
         }
+        moveStep(mx, mz, maxSpeed);
       };
 
       if (e.alertState === 'neutral') {
@@ -1498,17 +1553,17 @@ export class FactorySimulation {
           moveStep(pdx, pdz, isTrooper ? 1.85 : 2.9);
         }
       } else if (e.alertState === 'suspicious') {
-        // Lock gaze onto player & step cautiously forward while eye flickers yellow
+        // Lock gaze onto player & step cautiously forward within guarded zone while eye flickers yellow
         e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
         if (bestDist > (isTrooper ? 14 : 8)) {
-          moveStep(dxToPlayer, dzToPlayer, isTrooper ? 1.6 : 2.6);
+          moveWithinZone(dxToPlayer, dzToPlayer, isTrooper ? 1.6 : 2.6);
         }
       } else {
         // FULL COMBAT (Red eye sigil + anamorphic lens flare!)
         e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
 
         if (isTrooper) {
-          // Tactical ranged combatant: hold 11m–22m range while strafing and firing crimson plasma bolts
+          // Tactical ranged combatant: hold 11m–20m range while strafing inside guarded zone and firing plasma bolts
           if (this.state.tick % 90 === 0 && (e.id.charCodeAt(e.id.length - 1) + this.state.tick) % 2 === 0) {
             e.strafeDir = e.strafeDir === 1 ? -1 : 1;
           }
@@ -1518,20 +1573,19 @@ export class FactorySimulation {
           const rx = -fz * e.strafeDir;
           const rz = fx * e.strafeDir;
 
-          if (bestDist > 21) {
-            moveStep(fx + rx * 0.35, fz + rz * 0.35, 4.2);
+          if (bestDist > 19) {
+            moveWithinZone(fx + rx * 0.35, fz + rz * 0.35, 4.0);
           } else if (bestDist < 9.5) {
-            moveStep(-fx * 0.7 + rx * 0.65, -fz * 0.7 + rz * 0.65, 3.2);
+            moveWithinZone(-fx * 0.7 + rx * 0.65, -fz * 0.7 + rz * 0.65, 3.0);
           } else {
-            moveStep(rx, rz, 2.45);
+            moveWithinZone(rx, rz, 2.35);
           }
 
-          // Fire crimson plasma rifle burst every 1.35s when within 28m
-          if (bestDist <= 28 && e.attackCooldown <= 0) {
+          // Fire crimson plasma rifle burst every 1.35s when within 24m
+          if (bestDist <= 24 && e.attackCooldown <= 0) {
             e.attackCooldown = 1.35;
             e.attackAnim = 0.28;
             e.lastShotTick = this.state.tick;
-            // Slight dodgeable spread at longer range
             const spread = bestDist > 16 ? 0.55 : 0.22;
             const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
             const frac = hash - Math.floor(hash);
@@ -1539,15 +1593,14 @@ export class FactorySimulation {
             e.lastShotTargetY = target.y - 0.2;
             e.lastShotTargetZ = target.z + (0.5 - frac) * spread;
 
-            // Deal 12 plasma damage (slightly reduced chance to hit at very long range)
             if (bestDist <= 18 || frac > 0.28) {
               this.damagePlayer(target, 12);
             }
           }
         } else {
-          // Arachne Spider Bot: fast skitter rush into close melee lunge!
+          // Arachne Spider Bot: fast skitter rush into close melee lunge (bounded by protected zone leash!)
           if (bestDist > 2.15) {
-            moveStep(dxToPlayer, dzToPlayer, 6.4);
+            moveWithinZone(dxToPlayer, dzToPlayer, 6.2);
           }
           if (bestDist <= 2.75 && e.attackCooldown <= 0) {
             e.attackCooldown = 1.05;
