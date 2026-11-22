@@ -1,0 +1,250 @@
+/**
+ * Shared serializable domain types.
+ * Zero Three.js or DOM dependencies — safe to run identically in browser or Node.js authoritative server.
+ */
+
+export const TILE_SIZE = 2; // 2 meters per grid cell
+export const SIM_TICK_RATE = 20; // 20 Hz deterministic tick
+export const SIM_FIXED_DT = 1 / SIM_TICK_RATE;
+export const STORAGE_SLOT_COUNT = 24; // 6 x 4 storage crate grid
+export const STORAGE_STACK_SIZE = 50; // items per stack slot
+
+export interface ItemStack {
+  item: ItemId;
+  count: number;
+}
+
+/** Cardinal grid facing: 0=North(-Z), 1=East(+X), 2=South(+Z), 3=West(-X) */
+export type Dir = 0 | 1 | 2 | 3;
+
+export function dirDelta(dir: Dir): { dx: number; dz: number } {
+  switch (dir) {
+    case 0: return { dx: 0, dz: -1 };
+    case 1: return { dx: 1, dz: 0 };
+    case 2: return { dx: 0, dz: 1 };
+    case 3: return { dx: -1, dz: 0 };
+  }
+}
+
+export function tileKey(gx: number, gz: number): string {
+  return `${gx},${gz}`;
+}
+
+export type ItemId =
+  | 'iron_ore'
+  | 'copper_ore'
+  | 'coal'
+  | 'stone'
+  | 'leaves'
+  | 'wood'
+  | 'biomass'
+  | 'concrete'
+  | 'iron_ingot'
+  | 'copper_ingot'
+  | 'steel_ingot'
+  | 'iron_plate'
+  | 'iron_rod'
+  | 'screw'
+  | 'copper_wire'
+  | 'cable'
+  | 'reinforced_plate'
+  | 'rotor'
+  | 'circuit_board'
+  | 'modular_frame'
+  | 'motor'
+  | 'computer'
+  | 'quantum_core'
+  | 'adaptive_unit';
+
+export type BuildingType =
+  | 'miner'
+  | 'belt'
+  | 'smelter'
+  | 'constructor'
+  | 'assembler'
+  | 'storage'
+  | 'power_pole'
+  | 'biomass_burner';
+
+export type MachineCategory = 'smelter' | 'constructor' | 'assembler';
+
+export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
+
+export interface PowerLine {
+  id: string;
+  fromKey: string; // tileKey(gx, gz)
+  toKey: string; // tileKey(gx, gz)
+}
+
+export interface ItemDef {
+  id: ItemId;
+  name: string;
+  tier: number;
+  color: string; // Hex color for rendering & UI
+  shape: 'ore' | 'ingot' | 'plate' | 'rod' | 'coil' | 'board' | 'frame' | 'core';
+}
+
+export interface RecipeIngredient {
+  item: ItemId;
+  amount: number;
+}
+
+export interface RecipeDef {
+  id: string;
+  name: string;
+  tier: number;
+  machine: MachineCategory;
+  craftTime: number; // seconds
+  inputs: RecipeIngredient[];
+  output: RecipeIngredient;
+  /** Optional multi-output list (enables byproduct backpressure when any output buffer fills) */
+  outputs?: RecipeIngredient[];
+  /** Optional variable oscillating power draw across craft cycle (Synchrotron / Quantum Loom) */
+  powerMW?: { min: number; max: number };
+  /** Optional progression milestone / research node ID */
+  unlockMilestoneId?: string;
+  /** Extensible flag for future Alternate Recipes */
+  isAlternate?: boolean;
+}
+
+export type BuildingCategory = 'extraction' | 'production' | 'logistics' | 'storage' | 'power';
+
+export interface BuildingCost {
+  item: ItemId;
+  amount: number;
+}
+
+export interface BuildingDef {
+  type: BuildingType;
+  code: string;
+  name: string;
+  category: BuildingCategory;
+  tier: number;
+  specs: string;
+  shortDesc: string;
+  color: string;
+  requiresNode?: boolean;
+  costs: BuildingCost[];
+}
+
+export interface ResourceNode {
+  id: string;
+  gx: number;
+  gz: number;
+  resource: 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
+  purity: 'impure' | 'normal' | 'pure';
+}
+
+export type FloraKind = 'tree' | 'bush' | 'stone';
+
+export interface FloraEntity {
+  id: string;
+  kind: FloraKind;
+  x: number;
+  z: number;
+  height: number;
+  seed: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface BeltItem {
+  id: string;
+  item: ItemId;
+  /** Progress along this belt tile from 0.0 (entry) to 1.0 (exit) */
+  progress: number;
+}
+
+export interface BuildingEntity {
+  id: string;
+  type: BuildingType;
+  gx: number;
+  gz: number;
+  dir: Dir;
+  /** Active recipe ID for smelter/constructor/assembler */
+  recipeId: string | null;
+  /** Crafting progress in seconds */
+  craftProgress: number;
+  /** Buffered input items inside machine */
+  inputs: Partial<Record<ItemId, number>>;
+  /** Buffered output items waiting to exit front port */
+  outputs: Partial<Record<ItemId, number>>;
+  /** Items riding on conveyor belt */
+  beltItems: BeltItem[];
+  /** Slotted 6x4 storage grid (for storage crates) */
+  storageSlots: Array<ItemStack | null>;
+  /** Extraction timer for miners */
+  extractTimer: number;
+  /** Fuel inventory inside generators (leaves, wood, biomass, coal) */
+  fuelInventory: Partial<Record<ItemId, number>>;
+  /** Remaining burn time (seconds) for current fuel unit */
+  fuelBurnRemaining: number;
+  /** Total burn time (seconds) of the currently burning fuel unit */
+  fuelBurnDuration: number;
+  /** Live electrical grid state computed every tick */
+  powerStatus: PowerStatus;
+  gridCapacityMW: number;
+  gridDemandMW: number;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  inventory: Partial<Record<ItemId, number>>;
+}
+
+export interface ProgressionState {
+  orbitalPhase: 1 | 2 | 3 | 4 | 5;
+  phaseSubmitted: Record<string, number>;
+  unlockedMilestones: string[];
+  unlockedResearch: string[];
+  sinkPoints: number;
+  scripEarned: number;
+  /** Playtesting flag: tracks progression & completions while keeping all builds/recipes unlocked */
+  sandboxUnlockAll: boolean;
+}
+
+export interface WorldState {
+  tick: number;
+  nextEntityId: number;
+  nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)
+  flora: Record<string, FloraEntity>; // harvestable trees, bushes & stone boulders keyed by id
+  buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
+  powerLines: PowerLine[];
+  players: Record<string, PlayerState>;
+  progression: ProgressionState;
+}
+
+/**
+ * Typed Commands — every gameplay mutation flows through these serializable messages.
+ * Local mode dispatches directly; multiplayer mode sends these over WebSockets to the server.
+ */
+export type GameCommand =
+  | { type: 'JOIN_PLAYER'; playerId: string; name: string }
+  | { type: 'PLAYER_MOVE'; playerId: string; x: number; y: number; z: number; yaw: number; pitch: number }
+  | { type: 'HAND_MINE'; playerId: string; gx: number; gz: number }
+  | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
+  | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
+  | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
+  | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
+  | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }
+  | { type: 'TAKE_FROM_BUILDING'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }
+  | { type: 'TAKE_STORAGE_SLOT'; playerId: string; gx: number; gz: number; slotIndex: number }
+  | { type: 'TAKE_ALL_STORAGE'; playerId: string; gx: number; gz: number }
+  | { type: 'INSERT_INTO_BUILDING'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }
+  | { type: 'CONNECT_POWER'; playerId: string; fromGx: number; fromGz: number; toGx: number; toGz: number }
+  | { type: 'DISCONNECT_POWER'; playerId: string; lineId: string }
+  | { type: 'ADD_FUEL'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }
+  | { type: 'SUBMIT_ORBITAL_PART'; playerId: string; itemId: string; amount: number }
+  | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
+  | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean };
+
+export interface CommandResult {
+  ok: boolean;
+  message?: string;
+}

@@ -1,0 +1,591 @@
+import './style.css';
+import { BUILDINGS, isPowerCapable, ITEMS, POWER_SPECS } from '../shared/recipes';
+import { LocalTransport } from '../shared/transport';
+import { Dir, TILE_SIZE, tileKey } from '../shared/types';
+import { getTerrainSlope } from '../shared/worldGen';
+import { FirstPersonController } from './controller';
+import { InputDeviceManager } from './gamepad';
+import { GhostPreview, WirePreview, WorldRenderer } from './renderer';
+import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
+import { VirtualGamepadCursor } from './virtualCursor';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+
+// Boot decoupled local simulation through the network-ready transport interface
+const transport = new LocalTransport('player_local', 'Pioneer');
+const renderer = new WorldRenderer(canvas);
+const controller = new FirstPersonController(canvas, renderer.camera);
+const inputManager = new InputDeviceManager();
+const virtualCursor = new VirtualGamepadCursor();
+
+let activeTool: ToolSelection = 'interact';
+let buildDir: Dir = 0;
+let wireStartTile: { gx: number; gz: number } | null = null;
+let mousePrimaryHeld = false;
+let mineRepeatTimer = 0;
+const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
+
+// Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
+const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
+let dismantleKeyHeld = false;
+let dismantleTargetKey: string | null = null;
+let dismantleProgress = 0;
+let dismantleWaitRelease = false;
+
+function selectTool(tool: ToolSelection): void {
+  activeTool = tool;
+  if (tool !== 'wire') wireStartTile = null;
+  ui.renderHotbar(activeTool);
+  renderer.viewmodel.setTool(activeTool);
+}
+
+function toggleBuildCatalog(): void {
+  if (!ui.isBuildCatalogOpen()) {
+    renderer.viewmodel.triggerAction('inspect');
+  }
+  ui.toggleBuildCatalog(transport.getWorldState());
+}
+
+const ui = new GameUI(
+  transport,
+  (tool) => selectTool(tool),
+  (modalOpen) => {
+    if (modalOpen) {
+      mousePrimaryHeld = false;
+      dismantleKeyHeld = false;
+      dismantleProgress = 0;
+      dismantleTargetKey = null;
+      dismantleWaitRelease = false;
+      ui.setDismantleRingProgress(0);
+      controller.unlock();
+      if (inputManager.mode === 'gamepad') {
+        virtualCursor.showCentered(ui.getActiveModalElement());
+      }
+    } else {
+      virtualCursor.hide();
+    }
+  },
+  () => toggleBuildCatalog(),
+  (type) => renderer.getBuildingThumbnail(type)
+);
+
+// Automatically switch HUD prompts, PointerLock, and virtual menu cursor between KB/M and Xbox controller
+inputManager.onModeChange((mode) => {
+  ui.setInputMode(mode);
+  if (mode === 'gamepad') {
+    controller.unlock();
+    if (ui.isAnyModalOpen()) {
+      virtualCursor.showCentered(ui.getActiveModalElement());
+    }
+  } else {
+    virtualCursor.hide();
+  }
+});
+
+inputManager.onConnectionChange((connected, name) => {
+  ui.showToast(connected ? `${name} connected` : `${name} disconnected — using KB/Mouse`);
+});
+
+function cycleTool(delta: -1 | 1): void {
+  const idx = HOTBAR_TOOLS.findIndex((t) => t.id === activeTool);
+  const next = (idx + delta + HOTBAR_TOOLS.length) % HOTBAR_TOOLS.length;
+  selectTool(HOTBAR_TOOLS[next].id);
+}
+
+function rotateBuildDir(): void {
+  buildDir = ((buildDir + 1) % 4) as Dir;
+  const dirs = ['North', 'East', 'South', 'West'];
+  ui.showToast(`Rotated: ${dirs[buildDir]}`);
+  renderer.viewmodel.triggerAction('rotate');
+}
+
+function performMineStrike(gx: number, gz: number): void {
+  renderer.viewmodel.triggerAction('mine');
+  const res = transport.sendCommand({
+    type: 'HAND_MINE',
+    playerId: transport.localPlayerId,
+    gx,
+    gz,
+  });
+  if (res.ok) {
+    const state = transport.getWorldState();
+    const node = state.nodes[tileKey(gx, gz)];
+    const player = state.players[transport.localPlayerId];
+    if (node && player) {
+      const total = player.inventory[node.resource] ?? 0;
+      ui.showToast(`${res.message}  (Total: ${total})`);
+    } else if (res.message) {
+      ui.showToast(res.message);
+    }
+  } else if (res.message) {
+    ui.showToast(res.message);
+  }
+}
+
+function performFloraStrike(floraId: string): void {
+  renderer.viewmodel.triggerAction('mine');
+  const res = transport.sendCommand({
+    type: 'HARVEST_FLORA',
+    playerId: transport.localPlayerId,
+    floraId,
+  });
+  if (res.message) ui.showToast(res.message);
+}
+
+function shouldHitEntitiesForActiveTool(): boolean {
+  return activeTool === 'interact' || activeTool === 'wire' || activeTool === 'miner';
+}
+
+function performPrimaryAction(): void {
+  const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool());
+  if (!target) {
+    if (activeTool === 'interact') renderer.viewmodel.triggerAction('mine');
+    return;
+  }
+  const state = transport.getWorldState();
+  const key = tileKey(target.gx, target.gz);
+
+  if (activeTool === 'interact') {
+    if (target.floraId && state.flora[target.floraId]) {
+      performFloraStrike(target.floraId);
+      mineRepeatTimer = MINE_REPEAT_INTERVAL;
+    } else if (state.buildings[key]) {
+      renderer.viewmodel.triggerAction('inspect');
+      ui.openInspector(target.gx, target.gz, state);
+    } else if (state.nodes[key]) {
+      performMineStrike(target.gx, target.gz);
+      mineRepeatTimer = MINE_REPEAT_INTERVAL;
+    } else {
+      // Allow swinging the mining chisel even in open air so actions always feel responsive
+      renderer.viewmodel.triggerAction('mine');
+    }
+  } else if (activeTool === 'wire') {
+    const b = state.buildings[key];
+    if (!b || !isPowerCapable(b.type)) {
+      if (wireStartTile) {
+        wireStartTile = null;
+        ui.showToast('Cable cancelled');
+      } else {
+        ui.showToast('Aim at a Power Pole, Biomass Burner, or Machine to connect a cable');
+      }
+      return;
+    }
+
+    if (!wireStartTile) {
+      const used = state.powerLines.filter((l) => l.fromKey === key || l.toKey === key).length;
+      const max = POWER_SPECS[b.type].maxConnections;
+      if (used >= max) {
+        ui.showToast(`${BUILDINGS[b.type].name} ports full (${used}/${max})`);
+        return;
+      }
+      wireStartTile = { gx: target.gx, gz: target.gz };
+      renderer.viewmodel.triggerAction('rotate');
+      ui.showToast(`Cable anchored on ${BUILDINGS[b.type].code} — select target unit`);
+    } else {
+      const res = transport.sendCommand({
+        type: 'CONNECT_POWER',
+        playerId: transport.localPlayerId,
+        fromGx: wireStartTile.gx,
+        fromGz: wireStartTile.gz,
+        toGx: target.gx,
+        toGz: target.gz,
+      });
+      if (res.ok) {
+        renderer.viewmodel.triggerAction('place');
+        wireStartTile = null;
+      }
+      if (res.message) ui.showToast(res.message);
+    }
+  } else {
+    const res = transport.sendCommand({
+      type: 'PLACE_BUILDING',
+      playerId: transport.localPlayerId,
+      buildingType: activeTool,
+      gx: target.gx,
+      gz: target.gz,
+      dir: buildDir,
+    });
+    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.message) ui.showToast(res.message);
+  }
+}
+
+function performInspectAction(): void {
+  const target = controller.getTargetTile(renderer, true);
+  if (!target) return;
+  const state = transport.getWorldState();
+  if (state.buildings[tileKey(target.gx, target.gz)]) {
+    renderer.viewmodel.triggerAction('inspect');
+    ui.openInspector(target.gx, target.gz, state);
+  }
+}
+
+function performDismantleAction(gx: number, gz: number): void {
+  const res = transport.sendCommand({
+    type: 'REMOVE_BUILDING',
+    playerId: transport.localPlayerId,
+    gx,
+    gz,
+  });
+  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.message) ui.showToast(res.message);
+}
+
+// Keyboard bindings
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') {
+    if (ui.isAnyModalOpen()) {
+      ui.closeModals();
+    } else if (wireStartTile) {
+      wireStartTile = null;
+      ui.showToast('Cable cancelled');
+    }
+    return;
+  }
+
+  // Allow typing freely inside the Build Catalog search input
+  if (ui.isSearchFocused()) return;
+
+  if (e.code === 'KeyQ') {
+    e.preventDefault();
+    toggleBuildCatalog();
+    return;
+  }
+
+  if (e.code === 'Tab' || e.code === 'KeyC') {
+    e.preventDefault();
+    ui.toggleCraftModal(transport.getWorldState());
+    return;
+  }
+
+  if (ui.isAnyModalOpen()) return;
+
+  const slot = HOTBAR_TOOLS.find((t) => `Digit${t.key}` === e.code);
+  if (slot) {
+    selectTool(slot.id);
+    return;
+  }
+
+  if (e.code === 'KeyR') {
+    rotateBuildDir();
+  } else if (e.code === 'KeyE') {
+    performInspectAction();
+  } else if (e.code === 'KeyX') {
+    dismantleKeyHeld = true;
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyX') {
+    dismantleKeyHeld = false;
+  }
+});
+
+// Mouse click & hold: lock pointer and perform primary action (hold LMB to continuously mine ore)
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || ui.isAnyModalOpen()) return;
+  mousePrimaryHeld = true;
+  if (!controller.locked) {
+    controller.requestLock();
+  }
+  performPrimaryAction();
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) mousePrimaryHeld = false;
+});
+
+window.addEventListener('blur', () => {
+  mousePrimaryHeld = false;
+  dismantleKeyHeld = false;
+  dismantleProgress = 0;
+  dismantleTargetKey = null;
+  dismantleWaitRelease = false;
+});
+
+// Main loop: gamepad poll + fixed-step simulation + variable-rate 3D rendering
+let lastTime = performance.now();
+let hudTimer = 0;
+
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+
+  const dt = Math.min((now - lastTime) / 1000, 0.1);
+  lastTime = now;
+
+  // 1. Poll Xbox / standard gamepad & handle controller button actions
+  const gp = inputManager.poll(dt);
+
+  if (gp.buildTogglePressed) {
+    toggleBuildCatalog();
+  } else if (gp.craftTogglePressed) {
+    ui.toggleCraftModal(transport.getWorldState());
+  } else if (ui.isAnyModalOpen()) {
+    if (gp.cancelPressed) {
+      ui.closeModals();
+    } else if (ui.isBuildCatalogOpen() && gp.tabPrevPressed) {
+      ui.cycleBuildCategory(-1, transport.getWorldState());
+    } else if (ui.isBuildCatalogOpen() && gp.tabNextPressed) {
+      ui.cycleBuildCategory(1, transport.getWorldState());
+    } else if (inputManager.mode === 'gamepad') {
+      if (!virtualCursor.isVisible()) {
+        virtualCursor.showCentered(ui.getActiveModalElement());
+      }
+      virtualCursor.update(dt, gp, ui.getActiveModalElement());
+    }
+  } else {
+    if (gp.dpadUpPressed) {
+      toggleBuildCatalog();
+    } else if (gp.dpadDownPressed) {
+      ui.toggleCraftModal(transport.getWorldState());
+    } else {
+      if (gp.prevToolPressed) cycleTool(-1);
+      if (gp.nextToolPressed) cycleTool(1);
+      if (gp.rotatePressed) rotateBuildDir();
+      if (gp.inspectPressed) performInspectAction();
+      if (gp.primaryPressed) performPrimaryAction();
+      if (gp.cancelPressed) {
+        if (wireStartTile) {
+          wireStartTile = null;
+          ui.showToast('Cable cancelled');
+        } else if (activeTool !== 'interact') {
+          selectTool('interact');
+        }
+      }
+    }
+  }
+
+  // Continuous hold-to-mine while holding LMB or Xbox RT aimed at an ore node OR tree/bush
+  const isHoldingMine = !ui.isAnyModalOpen() && activeTool === 'interact' && (mousePrimaryHeld || gp.primaryHeld);
+  if (isHoldingMine) {
+    const mineTarget = controller.getTargetTile(renderer, true);
+    const mineState = transport.getWorldState();
+    const hitFlora = mineTarget?.floraId ? mineState.flora[mineTarget.floraId] : undefined;
+    const hitNode = mineTarget && !hitFlora ? mineState.nodes[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
+    const hitBuilding = mineTarget && !hitFlora ? mineState.buildings[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
+
+    if (hitFlora) {
+      mineRepeatTimer -= dt;
+      if (mineRepeatTimer <= 0) {
+        performFloraStrike(hitFlora.id);
+        mineRepeatTimer = MINE_REPEAT_INTERVAL;
+      }
+    } else if (mineTarget && hitNode && !hitBuilding) {
+      mineRepeatTimer -= dt;
+      if (mineRepeatTimer <= 0) {
+        performMineStrike(mineTarget.gx, mineTarget.gz);
+        mineRepeatTimer = MINE_REPEAT_INTERVAL;
+      }
+    } else {
+      mineRepeatTimer = 0.08;
+    }
+  } else {
+    mineRepeatTimer = 0;
+  }
+
+  // 2. Update FPS camera with physical collisions against machines & trees, then dispatch player transform
+  const prevYaw = controller.yaw;
+  const prevPitch = controller.pitch;
+  controller.update(dt, ui.isAnyModalOpen(), transport.getWorldState(), gp);
+  const yawDelta = controller.yaw - prevYaw;
+  const pitchDelta = controller.pitch - prevPitch;
+
+  renderer.viewmodel.update(dt, now / 1000, {
+    moveSpeed: controller.lastMoveSpeed,
+    onGround: controller.grounded,
+    yawDelta,
+    pitchDelta,
+    modalOpen: ui.isAnyModalOpen(),
+  });
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: controller.position.x,
+    y: controller.position.y,
+    z: controller.position.z,
+    yaw: controller.yaw,
+    pitch: controller.pitch,
+  });
+
+  // 3. Step simulation at fixed 20 Hz tick
+  transport.step(dt);
+  let state = transport.getWorldState();
+
+  // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller)
+  const dismantleInputHeld = !ui.isAnyModalOpen() && (dismantleKeyHeld || gp.dismantleHeld);
+  if (!dismantleInputHeld) {
+    dismantleWaitRelease = false;
+    dismantleProgress = 0;
+    dismantleTargetKey = null;
+  } else if (!dismantleWaitRelease) {
+    const dTarget = controller.getTargetTile(renderer, true);
+    const dKey = dTarget && !dTarget.floraId ? tileKey(dTarget.gx, dTarget.gz) : null;
+    const dBuilding = dKey ? state.buildings[dKey] : undefined;
+    if (dTarget && dKey && dBuilding) {
+      if (dismantleTargetKey !== dKey) {
+        dismantleTargetKey = dKey;
+        dismantleProgress = 0;
+      }
+      dismantleProgress = Math.min(1, dismantleProgress + dt / DISMANTLE_HOLD_DURATION);
+      if (dismantleProgress >= 1) {
+        performDismantleAction(dTarget.gx, dTarget.gz);
+        state = transport.getWorldState();
+        dismantleProgress = 0;
+        dismantleTargetKey = null;
+        dismantleWaitRelease = true;
+      }
+    } else {
+      dismantleProgress = 0;
+      dismantleTargetKey = null;
+    }
+  }
+  ui.setDismantleRingProgress(dismantleProgress);
+
+  // 4. Compute raycast target + ghost/wire preview + input-aware HUD prompt
+  let ghost: GhostPreview | null = null;
+  let wirePreview: WirePreview | null = null;
+  const target = !ui.isAnyModalOpen()
+    ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool())
+    : null;
+  const isGp = inputManager.mode === 'gamepad';
+  const dismantleGlyph = isGp ? '<span class="xb-shoulder">HOLD LT</span>' : '<kbd>HOLD X</kbd>';
+
+  const activeDismantleBuilding = dismantleTargetKey ? state.buildings[dismantleTargetKey] : undefined;
+  if (dismantleProgress > 0 && dismantleTargetKey && activeDismantleBuilding) {
+    const pct = Math.min(100, Math.round(dismantleProgress * 100));
+    ui.setTargetPromptHtml(
+      `<div>${dismantleGlyph} Dismantling ${BUILDINGS[activeDismantleBuilding.type].name} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,
+      true
+    );
+  } else if (target) {
+    const key = tileKey(target.gx, target.gz);
+    const existing = state.buildings[key];
+    const node = state.nodes[key];
+
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const rotateGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
+    const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+    const cancelGlyph = isGp ? '<span class="xb-btn xb-b">B</span>' : '<kbd>ESC</kbd>';
+
+    if (activeTool === 'wire') {
+      const countPorts = (k: string) => state.powerLines.filter((l) => l.fromKey === k || l.toKey === k).length;
+      if (wireStartTile) {
+        const startKey = tileKey(wireStartTile.gx, wireStartTile.gz);
+        const startB = state.buildings[startKey];
+        if (!startB) {
+          wireStartTile = null;
+        } else {
+          const dist = Math.hypot(target.gx - wireStartTile.gx, target.gz - wireStartTile.gz);
+          const already = state.powerLines.some(
+            (l) => (l.fromKey === startKey && l.toKey === key) || (l.fromKey === key && l.toKey === startKey)
+          );
+          const targetCapable = Boolean(existing && isPowerCapable(existing.type));
+          const targetOpen = targetCapable && existing ? countPorts(key) < POWER_SPECS[existing.type].maxConnections : false;
+          const validWire = Boolean(
+            existing && key !== startKey && targetCapable && targetOpen && !already && dist <= 16
+          );
+          wirePreview = {
+            fromGx: wireStartTile.gx,
+            fromGz: wireStartTile.gz,
+            toGx: target.gx,
+            toGz: target.gz,
+            valid: validWire,
+          };
+          if (validWire && existing) {
+            ui.setTargetPromptHtml(
+              `${primaryGlyph} Connect Cable ${BUILDINGS[startB.type].code} ↔ ${BUILDINGS[existing.type].code} (1 Copper Wire) &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+            );
+          } else {
+            ui.setTargetPromptHtml(
+              `Wiring from ${BUILDINGS[startB.type].code} — Aim at another Pole/Machine/Burner &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+            );
+          }
+        }
+      } else if (existing && isPowerCapable(existing.type)) {
+        const used = countPorts(key);
+        const max = POWER_SPECS[existing.type].maxConnections;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Start Power Cable on ${BUILDINGS[existing.type].name} (${used}/${max} ports)`
+        );
+      } else {
+        ui.setTargetPromptHtml('Power Cable — Aim at a Power Pole, Biomass Burner, or Machine');
+      }
+    } else if (activeTool !== 'interact') {
+      const def = BUILDINGS[activeTool];
+      const wx = target.gx * TILE_SIZE;
+      const wz = target.gz * TILE_SIZE;
+      const tooSteep = getTerrainSlope(wx, wz) > 0.44;
+      const blockingObstacle = Object.values(state.flora).find(
+        (f) => (f.kind === 'tree' || f.kind === 'stone') && Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+      );
+      const isMineralNode = Boolean(
+        node && (node.resource === 'iron_ore' || node.resource === 'copper_ore' || node.resource === 'coal' || node.resource === 'stone')
+      );
+      const valid = !existing && !tooSteep && !blockingObstacle && (def.requiresNode ? isMineralNode : !node);
+      ghost = {
+        buildingType: activeTool,
+        gx: target.gx,
+        gz: target.gz,
+        dir: buildDir,
+        valid,
+      };
+      ui.setTargetPromptHtml(
+        valid
+          ? `${primaryGlyph} Place ${def.name} (${target.gx}, ${target.gz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : tooSteep
+            ? 'Terrain too steep — build on flatter ground'
+            : blockingObstacle
+              ? blockingObstacle.kind === 'stone'
+                ? 'Blocked by Stone Boulder — Mine with [1] to clear space'
+                : 'Blocked by Tree — Chop with [1] Mine to clear space'
+              : existing
+                ? `Occupied by ${BUILDINGS[existing.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+                : def.requiresNode
+                  ? 'Miner must be placed on a Resource Node (Iron, Copper, Coal, or Stone)'
+                  : 'Cannot place here (Resource Node on tile)'
+      );
+    } else if (target.floraId && state.flora[target.floraId]) {
+      const fl = state.flora[target.floraId];
+      const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
+      if (fl.kind === 'tree') {
+        ui.setTargetPromptHtml(`${holdGlyph} Chop Tree (${fl.hp}/${fl.maxHp}) — Yields Wood &amp; Leaves`);
+      } else if (fl.kind === 'stone') {
+        ui.setTargetPromptHtml(`${holdGlyph} Mine Stone Boulder (${fl.hp}/${fl.maxHp}) — Yields Stone`);
+      } else {
+        ui.setTargetPromptHtml(`${holdGlyph} Harvest Bush (${fl.hp}/${fl.maxHp}) — Yields Leaves`);
+      }
+    } else if (existing) {
+      const pwrWarn =
+        existing.powerStatus === 'unpowered'
+          ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ NO POWER</span>'
+          : existing.powerStatus === 'overloaded'
+            ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ OVERLOAD</span>'
+            : '';
+      ui.setTargetPromptHtml(`${inspectGlyph} Inspect ${BUILDINGS[existing.type].name}${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+    } else if (node) {
+      const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
+      ui.setTargetPromptHtml(`${holdGlyph} Mine ${ITEMS[node.resource].name} (${node.purity} node)`);
+    } else {
+      ui.setTargetPromptHtml(null);
+    }
+  } else {
+    ui.setTargetPromptHtml(null);
+  }
+
+  // 5. Render 3D scene from immutable snapshot
+  const dismantleVisual =
+    dismantleTargetKey && dismantleProgress > 0
+      ? { key: dismantleTargetKey, progress: dismantleProgress }
+      : null;
+  renderer.sync(state, transport.localPlayerId, ghost, now / 1000, wirePreview, dismantleVisual);
+  renderer.render();
+
+  // 6. Refresh HUD at ~10 Hz
+  hudTimer += dt;
+  if (hudTimer >= 0.1) {
+    hudTimer = 0;
+    ui.updateHUD(state, renderer.chunkStreamer.stats);
+  }
+}
+
+requestAnimationFrame(frame);

@@ -1,0 +1,946 @@
+import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
+import {
+  BUILDINGS,
+  FUEL_BURN_SECONDS,
+  getRecipesForMachine,
+  isPowerCapable,
+  POWER_SPECS,
+  RECIPES_BY_ID,
+} from './recipes';
+import {
+  BuildingEntity,
+  BuildingType,
+  CommandResult,
+  Dir,
+  dirDelta,
+  GameCommand,
+  ItemId,
+  ItemStack,
+  MachineCategory,
+  PlayerState,
+  PowerStatus,
+  STORAGE_SLOT_COUNT,
+  STORAGE_STACK_SIZE,
+  TILE_SIZE,
+  tileKey,
+  WorldState,
+} from './types';
+import { generateWorldFlora, getTerrainSlope, getWorldOreNodes } from './worldGen';
+
+const BELT_SPEED = 0.85; // tiles per second
+const BELT_SPACING = 0.45; // minimum spacing between items on a belt
+const MAX_MACHINE_BUFFER = 50;
+const MAX_CABLE_RANGE_TILES = 16; // 32 meters max cable span
+const FUEL_PRIORITY: ItemId[] = ['leaves', 'wood', 'biomass', 'coal'];
+
+/**
+ * Checks whether a milestone or Cradle Telemetry research node is accessible.
+ * When `state.progression.sandboxUnlockAll` is true (default during playtesting),
+ * everything remains unlocked while milestone completions are still tracked normally.
+ */
+export function isMilestoneUnlocked(state: WorldState, milestoneId?: string): boolean {
+  if (!milestoneId || state.progression.sandboxUnlockAll) return true;
+  return (
+    state.progression.unlockedMilestones.includes(milestoneId) ||
+    state.progression.unlockedResearch.includes(milestoneId)
+  );
+}
+
+/**
+ * Headless deterministic factory simulation with connected-component electrical power grids.
+ * Runs identically inside a browser client (single-player prototype)
+ * or inside a Node.js authoritative server (multiplayer).
+ */
+export class FactorySimulation {
+  public state: WorldState;
+
+  constructor(initialState?: WorldState) {
+    this.state = initialState ?? this.createDefaultWorld();
+  }
+
+  private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
+    return type === 'storage' ? Array.from({ length: STORAGE_SLOT_COUNT }, () => null) : [];
+  }
+
+  private createBuildingEntity(
+    state: WorldState,
+    type: BuildingType,
+    gx: number,
+    gz: number,
+    dir: Dir,
+    recipeId: string | null = null
+  ): BuildingEntity {
+    const id = `bld_${state.nextEntityId++}`;
+    return {
+      id,
+      type,
+      gx,
+      gz,
+      dir,
+      recipeId,
+      craftProgress: 0,
+      inputs: {},
+      outputs: {},
+      beltItems: [],
+      storageSlots: this.createEmptyStorageSlots(type),
+      extractTimer: 0,
+      fuelInventory: {},
+      fuelBurnRemaining: 0,
+      fuelBurnDuration: 0,
+      powerStatus: isPowerCapable(type) ? 'unpowered' : 'none',
+      gridCapacityMW: 0,
+      gridDemandMW: 0,
+    };
+  }
+
+  private createDefaultWorld(): WorldState {
+    const state: WorldState = {
+      tick: 0,
+      nextEntityId: 1,
+      nodes: {},
+      flora: {},
+      buildings: {},
+      powerLines: [],
+      players: {},
+      progression: {
+        orbitalPhase: 1,
+        phaseSubmitted: {},
+        unlockedMilestones: [],
+        unlockedResearch: [],
+        sinkPoints: 0,
+        scripEarned: 0,
+        sandboxUnlockAll: DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION,
+      },
+    };
+
+    // Starter + frontier mineral ore nodes across the Tau Ceti IV map
+    const worldNodes = getWorldOreNodes();
+    for (const n of worldNodes) {
+      const id = `node_${state.nextEntityId++}`;
+      state.nodes[tileKey(n.gx, n.gz)] = { id, ...n };
+    }
+
+    // Populate authoritative harvestable Tau Ceti trees & organic bushes across spawn & frontier
+    state.flora = generateWorldFlora(worldNodes, () => `flora_${state.nextEntityId++}`);
+
+    const addInitial = (type: BuildingType, gx: number, gz: number, dir: Dir, recipeId: string | null = null) => {
+      const ent = this.createBuildingEntity(state, type, gx, gz, dir, recipeId);
+      state.buildings[tileKey(gx, gz)] = ent;
+      return ent;
+    };
+
+    // Starter automation line:
+    // Miner (-4,-6) -> Belt (-3,-6) -> Smelter (-2,-6) -> Belt (-1,-6) -> Constructor (0,-6) -> Belt (1,-6) -> Storage (2,-6)
+    addInitial('miner', -4, -6, 1);
+    addInitial('belt', -3, -6, 1);
+    addInitial('smelter', -2, -6, 1, 'smelt_iron');
+    addInitial('belt', -1, -6, 1);
+    addInitial('constructor', 0, -6, 1, 'make_iron_plate');
+    addInitial('belt', 1, -6, 1);
+    addInitial('storage', 2, -6, 1);
+
+    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (0,-4) powering Miner, Smelter & Fabricator
+    const burner = addInitial('biomass_burner', -4, -4, 1);
+    burner.fuelInventory.wood = 25;
+    burner.fuelInventory.leaves = 20;
+    addInitial('power_pole', -2, -4, 0);
+    addInitial('power_pole', 0, -4, 0);
+
+    const addWire = (ax: number, az: number, bx: number, bz: number) => {
+      state.powerLines.push({
+        id: `wire_${state.nextEntityId++}`,
+        fromKey: tileKey(ax, az),
+        toKey: tileKey(bx, bz),
+      });
+    };
+
+    addWire(-4, -4, -2, -4); // Burner -> Pole 1
+    addWire(-2, -4, -4, -6); // Pole 1 -> Miner
+    addWire(-2, -4, -2, -6); // Pole 1 -> Smelter
+    addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
+    addWire(0, -4, 0, -6);   // Pole 2 -> Fabricator
+
+    // Run one initial power evaluation so initial HUD/LED state is immediately accurate
+    this.state = state;
+    this.solvePowerGrids(0);
+    return state;
+  }
+
+  public getConnectionCount(key: string): number {
+    let count = 0;
+    for (const line of this.state.powerLines) {
+      if (line.fromKey === key || line.toKey === key) count++;
+    }
+    return count;
+  }
+
+  public dispatch(cmd: GameCommand): CommandResult {
+    switch (cmd.type) {
+      case 'JOIN_PLAYER': {
+        if (!this.state.players[cmd.playerId]) {
+          this.state.players[cmd.playerId] = {
+            id: cmd.playerId,
+            name: cmd.name,
+            x: 0,
+            y: 1.7,
+            z: 6,
+            yaw: 0,
+            pitch: -0.15,
+            inventory: {
+              iron_plate: 28,
+              iron_rod: 20,
+              copper_wire: 32,
+              reinforced_plate: 6,
+              leaves: 20,
+              wood: 10,
+            },
+          };
+        }
+        return { ok: true };
+      }
+
+      case 'PLAYER_MOVE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        p.x = cmd.x;
+        p.y = cmd.y;
+        p.z = cmd.z;
+        p.yaw = cmd.yaw;
+        p.pitch = cmd.pitch;
+        return { ok: true };
+      }
+
+      case 'HAND_MINE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const node = this.state.nodes[tileKey(cmd.gx, cmd.gz)];
+        if (!node) return { ok: false, message: 'No ore deposit here' };
+        const yieldAmt = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
+        this.addItem(p.inventory, node.resource, yieldAmt);
+        return { ok: true, message: `+${yieldAmt} ${node.resource.replace('_', ' ')}` };
+      }
+
+      case 'HARVEST_FLORA': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const flora = this.state.flora[cmd.floraId];
+        if (!flora) return { ok: false, message: 'Already cleared' };
+
+        flora.hp = Math.max(0, flora.hp - 1);
+
+        if (flora.kind === 'tree') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'wood', 6);
+            this.addItem(p.inventory, 'leaves', 4);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Tree felled! +6 Wood, +4 Leaves (Wood: ${p.inventory.wood ?? 0})`,
+            };
+          }
+          this.addItem(p.inventory, 'wood', 2);
+          this.addItem(p.inventory, 'leaves', 1);
+          return {
+            ok: true,
+            message: `+2 Wood, +1 Leaves (${flora.hp}/${flora.maxHp} left)`,
+          };
+        } else if (flora.kind === 'stone') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'stone', 5);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Boulder cleared! +5 Stone (Stone: ${p.inventory.stone ?? 0})`,
+            };
+          }
+          this.addItem(p.inventory, 'stone', 2);
+          return {
+            ok: true,
+            message: `+2 Stone (${flora.hp}/${flora.maxHp} left)`,
+          };
+        } else {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'leaves', 4);
+            this.addItem(p.inventory, 'wood', 1);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Bush cleared! +4 Leaves, +1 Wood (Leaves: ${p.inventory.leaves ?? 0})`,
+            };
+          }
+          this.addItem(p.inventory, 'leaves', 3);
+          return {
+            ok: true,
+            message: `+3 Leaves (${flora.hp}/${flora.maxHp} left)`,
+          };
+        }
+      }
+
+      case 'PLACE_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const key = tileKey(cmd.gx, cmd.gz);
+        if (this.state.buildings[key]) {
+          return { ok: false, message: 'Tile already occupied' };
+        }
+        const wx = cmd.gx * TILE_SIZE;
+        const wz = cmd.gz * TILE_SIZE;
+        if (getTerrainSlope(wx, wz) > 0.44) {
+          return { ok: false, message: 'Terrain too steep — build on flatter ground' };
+        }
+        const blockingObstacle = Object.values(this.state.flora).find(
+          (f) =>
+            (f.kind === 'tree' || f.kind === 'stone') &&
+            Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+        );
+        if (blockingObstacle) {
+          return {
+            ok: false,
+            message:
+              blockingObstacle.kind === 'stone'
+                ? 'Stone boulder in the way — mine it with [1] Mine first'
+                : 'Tree in the way — chop it down with [1] Mine first',
+          };
+        }
+        const def = BUILDINGS[cmd.buildingType];
+        const node = this.state.nodes[key];
+        const isMineralNode = Boolean(
+          node &&
+            (node.resource === 'iron_ore' ||
+              node.resource === 'copper_ore' ||
+              node.resource === 'coal' ||
+              node.resource === 'stone')
+        );
+        if (def.requiresNode && !isMineralNode) {
+          return { ok: false, message: 'Miner must be placed on a Resource Node (Iron, Copper, Coal, or Stone)' };
+        }
+        if (!def.requiresNode && node) {
+          return { ok: false, message: 'Cannot place here — ore node on tile' };
+        }
+        for (const cost of def.costs) {
+          if ((p.inventory[cost.item] ?? 0) < cost.amount) {
+            return { ok: false, message: `Need ${cost.amount}x ${cost.item.replace('_', ' ')}` };
+          }
+        }
+        for (const cost of def.costs) {
+          this.removeItem(p.inventory, cost.item, cost.amount);
+        }
+
+        let defaultRecipe: string | null = null;
+        if (cmd.buildingType === 'smelter' || cmd.buildingType === 'constructor' || cmd.buildingType === 'assembler') {
+          const list = getRecipesForMachine(cmd.buildingType as MachineCategory);
+          defaultRecipe = list[0]?.id ?? null;
+        }
+
+        this.state.buildings[key] = this.createBuildingEntity(
+          this.state,
+          cmd.buildingType,
+          cmd.gx,
+          cmd.gz,
+          cmd.dir,
+          defaultRecipe
+        );
+        this.solvePowerGrids(0);
+        return { ok: true, message: `Placed ${def.name}` };
+      }
+
+      case 'REMOVE_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const key = tileKey(cmd.gx, cmd.gz);
+        const b = this.state.buildings[key];
+        if (!b) return { ok: false, message: 'Nothing to dismantle' };
+
+        const def = BUILDINGS[b.type];
+        for (const cost of def.costs) {
+          this.addItem(p.inventory, cost.item, cost.amount);
+        }
+        for (const [item, count] of Object.entries(b.inputs)) {
+          if (count) this.addItem(p.inventory, item as ItemId, count);
+        }
+        for (const [item, count] of Object.entries(b.outputs)) {
+          if (count) this.addItem(p.inventory, item as ItemId, count);
+        }
+        for (const [item, count] of Object.entries(b.fuelInventory)) {
+          if (count) this.addItem(p.inventory, item as ItemId, count);
+        }
+        for (const slot of b.storageSlots) {
+          if (slot && slot.count > 0) this.addItem(p.inventory, slot.item, slot.count);
+        }
+        for (const bi of b.beltItems) {
+          this.addItem(p.inventory, bi.item, 1);
+        }
+
+        // Remove and refund any power cables connected to this building
+        let refundedWires = 0;
+        this.state.powerLines = this.state.powerLines.filter((line) => {
+          if (line.fromKey === key || line.toKey === key) {
+            refundedWires++;
+            return false;
+          }
+          return true;
+        });
+        if (refundedWires > 0) {
+          this.addItem(p.inventory, 'copper_wire', refundedWires);
+        }
+
+        delete this.state.buildings[key];
+        this.solvePowerGrids(0);
+        return { ok: true, message: `Dismantled ${def.name}` };
+      }
+
+      case 'CONNECT_POWER': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const fromKey = tileKey(cmd.fromGx, cmd.fromGz);
+        const toKey = tileKey(cmd.toGx, cmd.toGz);
+        if (fromKey === toKey) return { ok: false, message: 'Select a different building to connect' };
+
+        const a = this.state.buildings[fromKey];
+        const b = this.state.buildings[toKey];
+        if (!a || !b) return { ok: false, message: 'Both endpoints must be valid buildings' };
+        if (!isPowerCapable(a.type) || !isPowerCapable(b.type)) {
+          return { ok: false, message: 'This unit does not support power cables' };
+        }
+
+        const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
+        if (dist > MAX_CABLE_RANGE_TILES) {
+          return { ok: false, message: `Cable too long (max ${MAX_CABLE_RANGE_TILES} tiles) — place a Power Pole closer` };
+        }
+
+        const already = this.state.powerLines.some(
+          (l) => (l.fromKey === fromKey && l.toKey === toKey) || (l.fromKey === toKey && l.toKey === fromKey)
+        );
+        if (already) return { ok: false, message: 'Already connected by power cable' };
+
+        const maxA = POWER_SPECS[a.type].maxConnections;
+        const maxB = POWER_SPECS[b.type].maxConnections;
+        if (this.getConnectionCount(fromKey) >= maxA) {
+          return { ok: false, message: `${BUILDINGS[a.type].name} ports full (${maxA}/${maxA})` };
+        }
+        if (this.getConnectionCount(toKey) >= maxB) {
+          return { ok: false, message: `${BUILDINGS[b.type].name} ports full (${maxB}/${maxB})` };
+        }
+
+        if ((p.inventory.copper_wire ?? 0) < 1) {
+          return { ok: false, message: 'Need 1x Copper Wire to run power cable' };
+        }
+        this.removeItem(p.inventory, 'copper_wire', 1);
+
+        this.state.powerLines.push({
+          id: `wire_${this.state.nextEntityId++}`,
+          fromKey,
+          toKey,
+        });
+        this.solvePowerGrids(0);
+        return { ok: true, message: `Connected ${BUILDINGS[a.type].code} ↔ ${BUILDINGS[b.type].code}` };
+      }
+
+      case 'DISCONNECT_POWER': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const idx = this.state.powerLines.findIndex((l) => l.id === cmd.lineId);
+        if (idx === -1) return { ok: false, message: 'Cable not found' };
+        this.state.powerLines.splice(idx, 1);
+        this.addItem(p.inventory, 'copper_wire', 1);
+        this.solvePowerGrids(0);
+        return { ok: true, message: 'Disconnected power cable (+1 Copper Wire)' };
+      }
+
+      case 'ADD_FUEL': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || b.type !== 'biomass_burner') {
+          return { ok: false, message: 'Target is not a Biomass Burner' };
+        }
+        if (!FUEL_BURN_SECONDS[cmd.item]) {
+          return { ok: false, message: 'Not a valid organic/combustible fuel' };
+        }
+        const have = p.inventory[cmd.item] ?? 0;
+        const amt = Math.min(have, cmd.amount);
+        if (amt <= 0) return { ok: false, message: 'No fuel in inventory' };
+        this.removeItem(p.inventory, cmd.item, amt);
+        this.addItem(b.fuelInventory, cmd.item, amt);
+        this.solvePowerGrids(0);
+        return { ok: true, message: `Loaded ${amt}x ${cmd.item.replace('_', ' ')} into burner` };
+      }
+
+      case 'SET_RECIPE': {
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!b) return { ok: false, message: 'No building found' };
+        if (b.type !== 'smelter' && b.type !== 'constructor' && b.type !== 'assembler') {
+          return { ok: false, message: 'This building does not use recipes' };
+        }
+        if (cmd.recipeId !== null) {
+          const recipe = RECIPES_BY_ID[cmd.recipeId];
+          if (!recipe || recipe.machine !== b.type) {
+            return { ok: false, message: 'Invalid recipe for this machine' };
+          }
+        }
+        b.recipeId = cmd.recipeId;
+        b.craftProgress = 0;
+        return { ok: true, message: cmd.recipeId ? `Recipe set to ${RECIPES_BY_ID[cmd.recipeId].name}` : 'Recipe cleared' };
+      }
+
+      case 'HAND_CRAFT': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const recipe = RECIPES_BY_ID[cmd.recipeId];
+        if (!recipe) return { ok: false, message: 'Unknown recipe' };
+        for (const ing of recipe.inputs) {
+          if ((p.inventory[ing.item] ?? 0) < ing.amount) {
+            return { ok: false, message: `Missing ${ing.item.replace('_', ' ')}` };
+          }
+        }
+        for (const ing of recipe.inputs) {
+          this.removeItem(p.inventory, ing.item, ing.amount);
+        }
+        this.addItem(p.inventory, recipe.output.item, recipe.output.amount);
+        return { ok: true, message: `Crafted ${recipe.output.amount}x ${recipe.name}` };
+      }
+
+      case 'TAKE_FROM_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b) return { ok: false, message: 'Invalid target' };
+        const available = b.outputs[cmd.item] ?? 0;
+        const take = Math.min(available, cmd.amount);
+        if (take <= 0) return { ok: false, message: 'No items to take' };
+        this.removeItem(b.outputs, cmd.item, take);
+        this.addItem(p.inventory, cmd.item, take);
+        return { ok: true, message: `Took ${take}x ${cmd.item.replace('_', ' ')}` };
+      }
+
+      case 'TAKE_STORAGE_SLOT': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || b.type !== 'storage') return { ok: false, message: 'Invalid storage crate' };
+        const slot = b.storageSlots[cmd.slotIndex];
+        if (!slot || slot.count <= 0) return { ok: false, message: 'Slot is empty' };
+        this.addItem(p.inventory, slot.item, slot.count);
+        const msg = `Took ${slot.count}x ${slot.item.replace('_', ' ')}`;
+        b.storageSlots[cmd.slotIndex] = null;
+        return { ok: true, message: msg };
+      }
+
+      case 'TAKE_ALL_STORAGE': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || b.type !== 'storage') return { ok: false, message: 'Invalid storage crate' };
+        let totalTaken = 0;
+        for (let i = 0; i < b.storageSlots.length; i++) {
+          const slot = b.storageSlots[i];
+          if (slot && slot.count > 0) {
+            this.addItem(p.inventory, slot.item, slot.count);
+            totalTaken += slot.count;
+            b.storageSlots[i] = null;
+          }
+        }
+        return totalTaken > 0
+          ? { ok: true, message: `Collected ${totalTaken} item(s)` }
+          : { ok: false, message: 'Crate is empty' };
+      }
+
+      case 'INSERT_INTO_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b) return { ok: false, message: 'Invalid target' };
+        const have = p.inventory[cmd.item] ?? 0;
+        const amt = Math.min(have, cmd.amount);
+        if (amt <= 0) return { ok: false, message: 'Not enough items' };
+
+        if (b.type === 'storage') {
+          const inserted = this.insertIntoStorageSlots(b, cmd.item, amt);
+          if (inserted <= 0) return { ok: false, message: 'Storage crate is full' };
+          this.removeItem(p.inventory, cmd.item, inserted);
+          return { ok: true, message: `Stored ${inserted}x ${cmd.item.replace('_', ' ')}` };
+        }
+
+        if (b.type === 'biomass_burner') {
+          if (!FUEL_BURN_SECONDS[cmd.item]) return { ok: false, message: 'Burner requires organic fuel or coal' };
+          this.removeItem(p.inventory, cmd.item, amt);
+          this.addItem(b.fuelInventory, cmd.item, amt);
+          this.solvePowerGrids(0);
+          return { ok: true, message: `Loaded ${amt}x ${cmd.item.replace('_', ' ')}` };
+        }
+
+        this.removeItem(p.inventory, cmd.item, amt);
+        this.addItem(b.inputs, cmd.item, amt);
+        return { ok: true, message: `Inserted ${amt}x ${cmd.item.replace('_', ' ')}` };
+      }
+
+      case 'SUBMIT_ORBITAL_PART': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === this.state.progression.orbitalPhase);
+        if (!phaseDef) return { ok: false, message: 'All Orbital DCON Phases already completed' };
+        const req = phaseDef.requirements.find((r) => r.itemId === cmd.itemId);
+        if (!req) return { ok: false, message: 'Not required for current Orbital DCON Phase' };
+
+        const targetAmt = getScaledPhaseTarget(req.fullCharterCount);
+        const already = this.state.progression.phaseSubmitted[cmd.itemId] ?? 0;
+        const needed = Math.max(0, targetAmt - already);
+        const have = (p.inventory as Record<string, number | undefined>)[cmd.itemId] ?? 0;
+        const deliver = Math.min(needed, have, cmd.amount);
+        if (deliver <= 0) return { ok: false, message: needed <= 0 ? 'Requirement already fulfilled' : 'Not enough items' };
+
+        (p.inventory as Record<string, number | undefined>)[cmd.itemId] = have - deliver;
+        if (((p.inventory as Record<string, number | undefined>)[cmd.itemId] ?? 0) <= 0) {
+          delete (p.inventory as Record<string, number | undefined>)[cmd.itemId];
+        }
+        this.state.progression.phaseSubmitted[cmd.itemId] = already + deliver;
+
+        const phaseDone = phaseDef.requirements.every(
+          (r) => (this.state.progression.phaseSubmitted[r.itemId] ?? 0) >= getScaledPhaseTarget(r.fullCharterCount)
+        );
+        if (phaseDone && this.state.progression.orbitalPhase < 5) {
+          const completed = this.state.progression.orbitalPhase;
+          this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
+          this.state.progression.phaseSubmitted = {};
+          return { ok: true, message: `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}` };
+        }
+        return { ok: true, message: `Delivered ${deliver}x ${cmd.itemId} to ${phaseDef.code}` };
+      }
+
+      case 'UNLOCK_MILESTONE': {
+        const list =
+          cmd.kind === 'research'
+            ? this.state.progression.unlockedResearch
+            : this.state.progression.unlockedMilestones;
+        if (!list.includes(cmd.milestoneId)) {
+          list.push(cmd.milestoneId);
+        }
+        return { ok: true, message: `Recorded ${cmd.kind}: ${cmd.milestoneId}` };
+      }
+
+      case 'SET_SANDBOX_UNLOCK_ALL': {
+        this.state.progression.sandboxUnlockAll = cmd.enabled;
+        return {
+          ok: true,
+          message: cmd.enabled
+            ? 'Sandbox Unlock-All enabled (all tech unlocked for testing)'
+            : 'Progression Milestone gating enabled',
+        };
+      }
+    }
+  }
+
+  /** Advance simulation by one fixed step (dt in seconds). */
+  public tick(dt: number): void {
+    this.state.tick++;
+
+    // 1. Solve connected electrical power networks & burn generator fuel
+    this.solvePowerGrids(dt);
+
+    const allBuildings = Object.values(this.state.buildings);
+
+    // 2. Update Miners, Production Machines & Storage Crates
+    for (const b of allBuildings) {
+      if (b.type === 'miner') {
+        this.tickMiner(b, dt);
+      } else if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+        this.tickProcessor(b, dt);
+      } else if (b.type === 'storage') {
+        this.tickStorage(b);
+      }
+    }
+
+    // 3. Update Conveyor Belts
+    for (const b of allBuildings) {
+      if (b.type === 'belt') {
+        this.tickBelt(b, dt);
+      }
+    }
+  }
+
+  private solvePowerGrids(dt: number): void {
+    // 1. Prime any biomass burner that has fuel queued and isn't currently mid-burn
+    for (const b of Object.values(this.state.buildings)) {
+      if (b.type === 'biomass_burner' && b.fuelBurnRemaining <= 0) {
+        for (const fuelId of FUEL_PRIORITY) {
+          const count = b.fuelInventory[fuelId] ?? 0;
+          const dur = FUEL_BURN_SECONDS[fuelId];
+          if (count > 0 && dur) {
+            this.removeItem(b.fuelInventory, fuelId, 1);
+            b.fuelBurnDuration = dur;
+            b.fuelBurnRemaining = dur;
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Build undirected adjacency map across powerLines
+    const adj = new Map<string, string[]>();
+    for (const [key, b] of Object.entries(this.state.buildings)) {
+      if (isPowerCapable(b.type)) {
+        adj.set(key, []);
+      } else {
+        b.powerStatus = 'none';
+        b.gridCapacityMW = 0;
+        b.gridDemandMW = 0;
+      }
+    }
+
+    for (const line of this.state.powerLines) {
+      if (adj.has(line.fromKey) && adj.has(line.toKey)) {
+        adj.get(line.fromKey)!.push(line.toKey);
+        adj.get(line.toKey)!.push(line.fromKey);
+      }
+    }
+
+    // 3. BFS over each independent connected electrical grid
+    const visited = new Set<string>();
+    for (const startKey of adj.keys()) {
+      if (visited.has(startKey)) continue;
+
+      const component: BuildingEntity[] = [];
+      const queue = [startKey];
+      visited.add(startKey);
+
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        const b = this.state.buildings[curr];
+        if (b) component.push(b);
+        for (const nb of adj.get(curr) ?? []) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            queue.push(nb);
+          }
+        }
+      }
+
+      let capacityMW = 0;
+      let demandMW = 0;
+
+      for (const b of component) {
+        const spec = POWER_SPECS[b.type];
+        let machineDemand = spec.demandMW;
+        // Support variable oscillating power loads (Synchrotron Collider / Quantum Loom)
+        if (b.recipeId) {
+          const activeRec = RECIPES_BY_ID[b.recipeId];
+          if (activeRec?.powerMW && b.craftProgress > 0) {
+            const phase = Math.min(1, b.craftProgress / Math.max(0.01, activeRec.craftTime));
+            const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+            machineDemand = Math.round(activeRec.powerMW.min + (activeRec.powerMW.max - activeRec.powerMW.min) * wave);
+          }
+        }
+        demandMW += machineDemand;
+        if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
+          capacityMW += spec.capacityMW;
+        }
+      }
+
+      const status: PowerStatus =
+        capacityMW <= 0 ? 'unpowered' : demandMW > capacityMW ? 'overloaded' : 'powered';
+
+      const loadFactor =
+        status === 'powered' && capacityMW > 0 ? Math.max(0.15, Math.min(1, demandMW / capacityMW)) : 0;
+
+      for (const b of component) {
+        b.powerStatus = status;
+        b.gridCapacityMW = capacityMW;
+        b.gridDemandMW = demandMW;
+
+        // Burn active generator fuel proportionally to grid load (don't waste fuel if grid is tripped/idle-disconnected)
+        if (dt > 0 && b.type === 'biomass_burner' && b.fuelBurnRemaining > 0 && status === 'powered') {
+          b.fuelBurnRemaining = Math.max(0, b.fuelBurnRemaining - dt * loadFactor);
+        }
+      }
+    }
+  }
+
+  /** Prevents any building/crate/belt from pushing an item backward into a belt pointing straight at it. */
+  private canPushDirectionally(source: BuildingEntity, target: BuildingEntity): boolean {
+    if (target.type === 'belt') {
+      const oppositeDir = ((source.dir + 2) % 4) as Dir;
+      if (target.dir === oppositeDir) return false;
+    }
+    return true;
+  }
+
+  private tickMiner(b: BuildingEntity, dt: number): void {
+    const node = this.state.nodes[tileKey(b.gx, b.gz)];
+    if (!node) return;
+
+    if (b.powerStatus === 'powered') {
+      const interval = node.purity === 'pure' ? 0.9 : node.purity === 'normal' ? 1.4 : 2.1;
+      b.extractTimer += dt;
+      if (b.extractTimer >= interval) {
+        const currentOut = b.outputs[node.resource] ?? 0;
+        if (currentOut < MAX_MACHINE_BUFFER) {
+          b.extractTimer -= interval;
+          this.addItem(b.outputs, node.resource, 1);
+        } else {
+          b.extractTimer = interval;
+        }
+      }
+    }
+
+    this.tryPushOutput(b);
+  }
+
+  private tickProcessor(b: BuildingEntity, dt: number): void {
+    const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+    if (recipe && b.powerStatus === 'powered') {
+      const outputs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
+      // Multi-output backpressure: if ANY output buffer is full, the machine stalls cleanly
+      const canStoreAllOutputs = outputs.every(
+        (out) => (b.outputs[out.item] ?? 0) + out.amount <= MAX_MACHINE_BUFFER
+      );
+      const hasInputs = recipe.inputs.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount);
+
+      if (hasInputs && canStoreAllOutputs) {
+        b.craftProgress += dt;
+        if (b.craftProgress >= recipe.craftTime) {
+          b.craftProgress -= recipe.craftTime;
+          for (const ing of recipe.inputs) {
+            this.removeItem(b.inputs, ing.item, ing.amount);
+          }
+          for (const out of outputs) {
+            this.addItem(b.outputs, out.item, out.amount);
+          }
+        }
+      } else {
+        b.craftProgress = Math.min(b.craftProgress, recipe.craftTime);
+      }
+    }
+
+    this.tryPushOutput(b);
+  }
+
+  private tickStorage(b: BuildingEntity): void {
+    const { dx, dz } = dirDelta(b.dir);
+    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+    if (!front || !this.canPushDirectionally(b, front)) return;
+
+    for (let i = b.storageSlots.length - 1; i >= 0; i--) {
+      const slot = b.storageSlots[i];
+      if (slot && slot.count > 0) {
+        if (this.tryAcceptItem(front, slot.item)) {
+          slot.count--;
+          if (slot.count <= 0) b.storageSlots[i] = null;
+          return;
+        }
+      }
+    }
+  }
+
+  private tickBelt(b: BuildingEntity, dt: number): void {
+    b.beltItems.sort((a, c) => c.progress - a.progress);
+
+    const { dx, dz } = dirDelta(b.dir);
+    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+
+    for (let i = 0; i < b.beltItems.length; i++) {
+      const item = b.beltItems[i];
+      const maxProgress = i === 0 ? 1.0 : Math.max(0, b.beltItems[i - 1].progress - BELT_SPACING);
+      item.progress = Math.min(maxProgress, item.progress + BELT_SPEED * dt);
+
+      if (i === 0 && item.progress >= 0.999 && front && this.canPushDirectionally(b, front)) {
+        if (this.tryAcceptItem(front, item.item)) {
+          b.beltItems.shift();
+          i--;
+        }
+      }
+    }
+  }
+
+  private tryPushOutput(b: BuildingEntity): void {
+    const { dx, dz } = dirDelta(b.dir);
+    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+    if (!front || !this.canPushDirectionally(b, front)) return;
+
+    for (const [itemKey, count] of Object.entries(b.outputs)) {
+      if (count && count > 0) {
+        const item = itemKey as ItemId;
+        if (this.tryAcceptItem(front, item)) {
+          this.removeItem(b.outputs, item, 1);
+          return;
+        }
+      }
+    }
+  }
+
+  private insertIntoStorageSlots(b: BuildingEntity, item: ItemId, amount: number): number {
+    let remaining = amount;
+
+    for (let i = 0; i < b.storageSlots.length && remaining > 0; i++) {
+      const slot = b.storageSlots[i];
+      if (slot && slot.item === item && slot.count < STORAGE_STACK_SIZE) {
+        const add = Math.min(remaining, STORAGE_STACK_SIZE - slot.count);
+        slot.count += add;
+        remaining -= add;
+      }
+    }
+
+    for (let i = 0; i < b.storageSlots.length && remaining > 0; i++) {
+      if (b.storageSlots[i] === null) {
+        const add = Math.min(remaining, STORAGE_STACK_SIZE);
+        b.storageSlots[i] = { item, count: add };
+        remaining -= add;
+      }
+    }
+
+    return amount - remaining;
+  }
+
+  private tryAcceptItem(target: BuildingEntity, item: ItemId): boolean {
+    if (target.type === 'belt') {
+      const hasRoom = target.beltItems.every((bi) => bi.progress >= BELT_SPACING);
+      if (!hasRoom || target.beltItems.length >= 2) return false;
+      target.beltItems.push({
+        id: `bi_${this.state.nextEntityId++}`,
+        item,
+        progress: 0.0,
+      });
+      return true;
+    }
+
+    if (target.type === 'storage') {
+      return this.insertIntoStorageSlots(target, item, 1) === 1;
+    }
+
+    if (target.type === 'biomass_burner') {
+      if (!FUEL_BURN_SECONDS[item]) return false;
+      const current = target.fuelInventory[item] ?? 0;
+      if (current >= MAX_MACHINE_BUFFER) return false;
+      this.addItem(target.fuelInventory, item, 1);
+      return true;
+    }
+
+    if (target.type === 'smelter' || target.type === 'constructor' || target.type === 'assembler') {
+      const recipe = target.recipeId ? RECIPES_BY_ID[target.recipeId] : null;
+      if (!recipe) return false;
+      const accepts = recipe.inputs.some((ing) => ing.item === item);
+      if (!accepts) return false;
+      const current = target.inputs[item] ?? 0;
+      if (current >= MAX_MACHINE_BUFFER) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
+    }
+
+    return false;
+  }
+
+  public getPlayer(playerId: string): PlayerState | undefined {
+    return this.state.players[playerId];
+  }
+
+  public getSnapshot(): WorldState {
+    return this.state;
+  }
+
+  private addItem(bag: Partial<Record<ItemId, number>>, item: ItemId, amount: number): void {
+    bag[item] = (bag[item] ?? 0) + amount;
+  }
+
+  private removeItem(bag: Partial<Record<ItemId, number>>, item: ItemId, amount: number): void {
+    const next = (bag[item] ?? 0) - amount;
+    if (next <= 0) {
+      delete bag[item];
+    } else {
+      bag[item] = next;
+    }
+  }
+}

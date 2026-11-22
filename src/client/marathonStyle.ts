@@ -1,0 +1,444 @@
+import * as THREE from 'three';
+
+/**
+ * Shared Marathon-inspired "Graphic Realism" palette & procedural decal/texture factory.
+ * All current and future 3D assets should pull colors and graphic textures from this module
+ * to keep visual cohesion across the world, buildings, props, and runner viewmodel.
+ */
+export const MARATHON_PALETTE = {
+  carbon: '#14181f',
+  slateDark: '#232933',
+  concrete: '#6e7780',
+  concreteLight: '#9aa4ae',
+  chalkWhite: '#eceff2',
+  acidLime: '#b8e617',
+  crimson: '#e62e4d',
+  magenta: '#eb3678',
+  bioTeal: '#15d4b6',
+  cobalt: '#2e6bff',
+  skyHorizon: '#c5d4c0',
+  skyZenith: '#72909c',
+  fogColor: '#b9cbb8',
+  waterTint: '#2b4a42',
+  mossDark: '#2e4028',
+  mossMid: '#485e36',
+  mossBright: '#6b823c',
+  earthLoam: '#3c362a',
+} as const;
+
+const textureCache = new Map<string, THREE.CanvasTexture>();
+
+export interface StencilPanelOptions {
+  bg: string;
+  fg: string;
+  accent?: string;
+  code: string;
+  subcode?: string;
+  stripes?: boolean;
+  dotGrid?: boolean;
+}
+
+/**
+ * Generates crisp Swiss-brutalist industrial graphic panels (oversized stencil codes,
+ * diagonal hazard stripes, registration crosshairs, and dot-matrix tech glyphs).
+ */
+export function createMarathonPanelTexture(opts: StencilPanelOptions): THREE.CanvasTexture {
+  const key = JSON.stringify(opts);
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base flat graphic coat
+  ctx.fillStyle = opts.bg;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle surface micro-wear / brushed panel seams
+  ctx.fillStyle = 'rgba(0,0,0,0.06)';
+  for (let i = 0; i < 180; i++) {
+    const x = (i * 73) % size;
+    const y = (i * 137) % size;
+    ctx.fillRect(x, y, 8, 2);
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, size - 16, size - 16);
+
+  // Optional diagonal hazard stripes along top band
+  if (opts.stripes) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(24, 24, size - 48, 52);
+    ctx.clip();
+    ctx.fillStyle = opts.accent ?? MARATHON_PALETTE.carbon;
+    for (let x = -size; x < size * 2; x += 38) {
+      ctx.beginPath();
+      ctx.moveTo(x, 24);
+      ctx.lineTo(x + 20, 24);
+      ctx.lineTo(x - 18, 76);
+      ctx.lineTo(x - 38, 76);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Registration "+" crosshairs in corners
+  ctx.fillStyle = opts.fg;
+  const drawPlus = (cx: number, cy: number, r = 10) => {
+    ctx.fillRect(cx - r, cy - 2, r * 2, 4);
+    ctx.fillRect(cx - 2, cy - r, 4, r * 2);
+  };
+  drawPlus(42, size - 42, 11);
+  drawPlus(size - 42, size - 42, 11);
+
+  // Oversized bold Swiss stencil code
+  ctx.fillStyle = opts.fg;
+  ctx.font = '900 132px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(opts.code, 34, size * 0.48);
+
+  // Secondary technical monospace label
+  if (opts.subcode) {
+    ctx.font = '700 32px Consolas, "Courier New", monospace';
+    ctx.fillStyle = opts.accent ?? opts.fg;
+    ctx.fillText(opts.subcode, 38, size * 0.72);
+  }
+
+  // Optional Marathon geometric node/dot matrix icon
+  if (opts.dotGrid) {
+    const gx = size - 122;
+    const gy = size - 160;
+    ctx.fillStyle = opts.accent ?? opts.fg;
+    ctx.strokeStyle = opts.accent ?? opts.fg;
+    ctx.lineWidth = 4;
+    const pattern = [
+      [1, 0, 1],
+      [1, 1, 0],
+      [0, 1, 1],
+    ];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        if (pattern[r][c]) {
+          ctx.beginPath();
+          ctx.arc(gx + c * 28, gy + r * 28, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.beginPath();
+    ctx.moveTo(gx, gy);
+    ctx.lineTo(gx, gy + 28);
+    ctx.lineTo(gx + 28, gy + 28);
+    ctx.lineTo(gx + 28, gy + 56);
+    ctx.lineTo(gx + 56, gy + 56);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Rich organic Tau Ceti IV mossy grass & damp marsh soil terrain texture (zero artificial grid lines).
+ */
+export function createNaturalTerrainTexture(): THREE.CanvasTexture {
+  const key = 'marathon_natural_terrain';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich muted olive-moss base
+  ctx.fillStyle = '#475938';
+  ctx.fillRect(0, 0, size, size);
+
+  // Seamless organic moss, loam earth, and damp grass patches (wrapped across tile edges)
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  const patchColors = ['#3b4c2d', '#54693b', '#3f3b2c', '#5f7340', '#2f3f26', '#4c5234'];
+  for (let i = 0; i < 220; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 18 + rand() * 54;
+    const color = patchColors[Math.floor(rand() * patchColors.length)];
+    ctx.globalAlpha = 0.22 + rand() * 0.24;
+    ctx.fillStyle = color;
+    // Draw wrapped copies so tiling is seamless
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Fine organic turf blades & earthy soil speckles
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = i % 3 === 0 ? '#748a46' : i % 3 === 1 ? '#293320' : '#4a4332';
+    ctx.fillRect(x, y, 2 + rand() * 3, 4 + rand() * 6);
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Radial-faded holographic placement snap grid shown ONLY under the build cursor when placing units.
+ */
+export function createBuildHoloGridTexture(): THREE.CanvasTexture {
+  const key = 'marathon_build_holo_grid';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const cells = 5;
+  const cellPx = size / cells;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Grid lines
+  ctx.strokeStyle = 'rgba(21, 212, 182, 0.85)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= cells; i++) {
+    const p = i * cellPx;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  // Highlight center target cell in acid lime
+  ctx.strokeStyle = MARATHON_PALETTE.acidLime;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2 * cellPx + 3, 2 * cellPx + 3, cellPx - 6, cellPx - 6);
+
+  // Soft circular radial fade so edges blend seamlessly into natural terrain
+  ctx.globalCompositeOperation = 'destination-in';
+  const rad = ctx.createRadialGradient(size / 2, size / 2, cellPx * 0.6, size / 2, size / 2, size * 0.49);
+  rad.addColorStop(0, 'rgba(255,255,255,1)');
+  rad.addColorStop(0.65, 'rgba(255,255,255,0.6)');
+  rad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Concrete industrial deck grid tile texture with painted lane markings,
+ * panel joints, and subtle Marathon technical crosshairs.
+ */
+export function createMarathonDeckTexture(): THREE.CanvasTexture {
+  const key = 'marathon_deck_tile';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Cool industrial weathered concrete base
+  ctx.fillStyle = '#5c6670';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle concrete grain variation
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 59) % size;
+    const y = (i * 97) % size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(10,14,18,0.05)';
+    ctx.fillRect(x, y, 10, 6);
+  }
+
+  // Dark expansion seam border
+  ctx.strokeStyle = 'rgba(18, 22, 28, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+
+  // Crisp subtle inner painted white deck guideline
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, size - 20, size - 20);
+
+  // Corner registration ticks (acid lime micro-accent)
+  ctx.fillStyle = 'rgba(184, 230, 23, 0.45)';
+  ctx.fillRect(10, 10, 14, 3);
+  ctx.fillRect(10, 10, 3, 14);
+
+  // Subtle center "+" alignment mark
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.22)';
+  ctx.fillRect(size / 2 - 8, size / 2 - 1, 16, 2);
+  ctx.fillRect(size / 2 - 1, size / 2 - 8, 2, 16);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Conveyor belt surface texture with bold acid-lime / carbon directional chevrons.
+ */
+export function createMarathonBeltTexture(): THREE.CanvasTexture {
+  const key = 'marathon_belt_surface';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(0, 0, size, size);
+
+  // Side white stencil guide strips
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.55)';
+  ctx.fillRect(12, 0, 8, size);
+  ctx.fillRect(size - 20, 0, 8, size);
+
+  // Bold acid-lime forward chevrons (pointing toward -Z / top of texture)
+  ctx.strokeStyle = MARATHON_PALETTE.acidLime;
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'square';
+  for (let y = 52; y < size + 40; y += 84) {
+    ctx.beginPath();
+    ctx.moveTo(46, y + 36);
+    ctx.lineTo(size / 2, y);
+    ctx.lineTo(size - 46, y + 36);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Diagonal Crimson + Acid-Lime hazard ramp stripe texture (directly inspired by Marathon's dock ramps).
+ */
+export function createHazardChevronTexture(
+  colorA: string = MARATHON_PALETTE.crimson,
+  colorB: string = MARATHON_PALETTE.acidLime
+): THREE.CanvasTexture {
+  const key = `hazard_${colorA}_${colorB}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = colorA;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = colorB;
+  for (let x = -size; x < size * 2; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 30, 0);
+    ctx.lineTo(x - 90, size);
+    ctx.lineTo(x - 120, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Procedural atmospheric alien planet texture for the Tau Ceti skybox backdrop.
+ */
+export function createPlanetTexture(baseHex: string, bandHex: string, highlightHex: string): THREE.CanvasTexture {
+  const key = `planet_${baseHex}_${bandHex}_${highlightHex}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, highlightHex);
+  grad.addColorStop(0.55, baseHex);
+  grad.addColorStop(1, bandHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle atmospheric cloud bands & craters
+  ctx.globalAlpha = 0.22;
+  for (let i = 0; i < 16; i++) {
+    ctx.fillStyle = i % 2 === 0 ? highlightHex : bandHex;
+    ctx.fillRect(0, (i * 37) % size, size, 12 + (i % 3) * 10);
+  }
+  ctx.globalAlpha = 0.16;
+  for (let i = 0; i < 14; i++) {
+    const cx = (i * 113 + 40) % size;
+    const cy = (i * 71 + 30) % size;
+    const r = 12 + (i % 5) * 14;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = bandHex;
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  textureCache.set(key, tex);
+  return tex;
+}

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ForgeGrid — First-Person Factory Prototype</title>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="hud">
+      <div id="top-bar">
+        <div class="brand">
+          <span class="dot"></span>
+          <strong>FORGEGRID</strong>
+          <span class="badge">LOCAL SIM • 20Hz</span>
+          <span id="input-mode-badge" class="badge input-badge kbm">KB/M</span>
+        </div>
+        <div id="stats-bar">
+          <span id="stat-power" class="power-stat">⚡ 0 / 0 MW</span>
+          <span id="stat-chunks">View: 0 Chunks</span>
+          <span id="stat-buildings">Buildings: 0</span>
+          <span id="stat-items">On Belts: 0</span>
+          <span id="stat-tick">Tick: 0</span>
+        </div>
+      </div>
+
+      <div id="crosshair">+</div>
+      <svg id="dismantle-ring" class="hidden" viewBox="0 0 48 48" aria-hidden="true">
+        <circle class="dismantle-ring-track" cx="24" cy="24" r="19" />
+        <circle id="dismantle-ring-fill" class="dismantle-ring-fill" cx="24" cy="24" r="19" />
+      </svg>
+      <div id="target-prompt" class="hidden"></div>
+
+      <div id="controls-help">
+        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Mouse</kbd> Look (Click / Right-Drag)</div>
+        <div><kbd>1-8</kbd> Tools &nbsp; <kbd>LMB</kbd> Place / Mine &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>HOLD X</kbd> Dismantle &nbsp; <kbd>Tab</kbd> Craft / Tech Tree</div>
+      </div>
+
+      <div id="toast" class="hidden"></div>
+
+      <div id="hotbar"></div>
+    </div>
+
+    <!-- Pull-Upable Build Catalog / Blueprint Menu -->
+    <div id="build-modal" class="modal hidden">
+      <div class="modal-card wide build-drawer">
+        <div class="modal-header">
+          <div class="build-header-left">
+            <h2>// BUILD CATALOG</h2>
+            <span id="build-count-badge" class="badge">0 UNITS</span>
+          </div>
+          <div class="build-header-right">
+            <input id="build-search" type="text" placeholder="Filter blueprints..." autocomplete="off" />
+            <button id="build-close" class="icon-btn">&times;</button>
+          </div>
+        </div>
+        <div id="build-categories" class="cat-tabs"></div>
+        <div id="build-grid" class="build-grid"></div>
+      </div>
+    </div>
+
+    <!-- Machine Inspector Modal -->
+    <div id="inspector-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="inspector-title">Machine</h2>
+          <button id="inspector-close" class="icon-btn">&times;</button>
+        </div>
+        <div id="inspector-body"></div>
+      </div>
+    </div>
+
+    <!-- Hand Craft / Inventory / Production Chain Modal -->
+    <div id="craft-modal" class="modal hidden">
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <h2>Inventory &amp; Multi-Tier Tech Tree</h2>
+          <button id="craft-close" class="icon-btn">&times;</button>
+        </div>
+        <div class="craft-layout">
+          <div class="craft-col">
+            <h3>Your Inventory</h3>
+            <div id="inventory-list" class="item-grid"></div>
+          </div>
+          <div class="craft-col wide-col">
+            <h3>Recipes (Click to Hand-Craft)</h3>
+            <div id="recipe-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Virtual Analog Gamepad Cursor & Floating Tooltip (Xbox Controller Menu Parity) -->
+    <div id="gp-cursor" class="hidden">
+      <div class="gp-cursor-ring"></div>
+      <div class="gp-cursor-dot"></div>
+    </div>
+    <div id="gp-tooltip" class="hidden"></div>
+
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

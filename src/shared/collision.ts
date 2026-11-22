@@ -1,0 +1,471 @@
+import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
+import { BuildingEntity, TILE_SIZE, WorldState } from './types';
+import {
+  CHUNK_SIZE,
+  generateChunkContent,
+  getTerrainHeight,
+  MARATHON_OUTPOSTS,
+  WORLD_PLAYABLE_RADIUS,
+} from './worldGen';
+
+export const PLAYER_RADIUS = 0.38;
+export const PLAYER_EYE_HEIGHT = 1.7;
+export const PLAYER_HEIGHT = 1.85;
+const STEP_TOLERANCE = 0.36; // auto-climbable 0.25m POI stairs + clean landing on belts, crates & boulders
+const DOWNHILL_SNAP_MAX = 0.5; // keeps player smoothly glued to downhill slopes so jumping always works
+
+export interface OBBCollider {
+  cx: number;
+  cz: number;
+  halfX: number;
+  halfZ: number;
+  rotY: number; // matches Three.js rotation.y
+  minY: number;
+  maxY: number;
+  /** Automatic proximity sliding door collider — opens cleanly when player approaches */
+  isSlidingDoor?: boolean;
+}
+
+export interface CylinderCollider {
+  x: number;
+  z: number;
+  radius: number;
+  minY: number;
+  maxY: number;
+}
+
+/** Transforms a local point inside a Three.js Y-rotated group into world (x, z). */
+function localToWorldXZ(
+  originX: number,
+  originZ: number,
+  rotY: number,
+  lx: number,
+  lz: number
+): { x: number; z: number } {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  return {
+    x: originX + lx * c + lz * s,
+    z: originZ - lx * s + lz * c,
+  };
+}
+
+function buildStaticOBBs(): OBBCollider[] {
+  const list: OBBCollider[] = [];
+
+  // 1. Starter salvage crate at (-14.5, -2.5), box 2.2 x 1.6, rotY = 0.42
+  list.push({
+    cx: -14.5,
+    cz: -2.5,
+    halfX: 1.1,
+    halfZ: 0.8,
+    rotY: 0.42,
+    minY: 0,
+    maxY: 1.38,
+  });
+
+  // 2. Starter striped concrete barrier at (-14.5 - 2.4, -2.5 - 2.2), box 4.2 x 0.48, rotY = 0.55
+  list.push({
+    cx: -16.9,
+    cz: -4.7,
+    halfX: 2.1,
+    halfZ: 0.28,
+    rotY: 0.55,
+    minY: 0,
+    maxY: 1.18,
+  });
+
+  // 3. Trio of towering Acid-Lime-capped grey monoliths inside the valley
+  for (let i = 0; i < 3; i++) {
+    const mx = -16 + i * 11.5;
+    const mz = -78 - i * 4;
+    const mh = 34 + (i === 1 ? 3 : 0);
+    list.push({
+      cx: mx,
+      cz: mz,
+      halfX: 3.15,
+      halfZ: 2.35,
+      rotY: 0,
+      minY: -2,
+      maxY: mh,
+    });
+  }
+
+  // 4. All Enterable Marathon POI Buildings (walls, openable sliding doors, 16-step stairs, catwalks, railings, interior consoles & rooftop tanks)
+  for (const op of MARATHON_OUTPOSTS) {
+    const baseY = getTerrainHeight(op.x, op.z);
+    for (const box of getPoiLocalBoxes(op)) {
+      const worldPos = localToWorldXZ(op.x, op.z, op.rotY, box.lx, box.lz);
+      list.push({
+        cx: worldPos.x,
+        cz: worldPos.z,
+        halfX: box.halfX,
+        halfZ: box.halfZ,
+        rotY: op.rotY + (box.rotOffset ?? 0),
+        minY: baseY + box.minY,
+        maxY: baseY + box.maxY,
+        isSlidingDoor: box.isSlidingDoor,
+      });
+    }
+  }
+
+  return list;
+}
+
+const STATIC_OBB_COLLIDERS: OBBCollider[] = buildStaticOBBs();
+
+/** Lightweight cache of deterministic boulder colliders per 32m chunk (matches WorldChunkStreamer). */
+const chunkBoulderCache = new Map<string, CylinderCollider[]>();
+
+function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCollider[] {
+  const key = `${cx},${cz}`;
+  const cached = chunkBoulderCache.get(key);
+  if (cached) return cached;
+
+  const oreNodes = Object.values(state.nodes);
+  const content = generateChunkContent(cx, cz, oreNodes);
+  const colliders: CylinderCollider[] = content.boulders.map((b) => ({
+    x: b.x,
+    z: b.z,
+    radius: Math.max(b.sx, b.sz) * 0.72,
+    minY: b.y - b.sy,
+    maxY: b.y + b.sy * 0.72,
+  }));
+
+  // Cap cache size cleanly so memory stays tiny during huge exploration
+  if (chunkBoulderCache.size > 48) {
+    const oldest = chunkBoulderCache.keys().next().value;
+    if (oldest) chunkBoulderCache.delete(oldest);
+  }
+  chunkBoulderCache.set(key, colliders);
+  return colliders;
+}
+
+function getBuildingCollider(b: BuildingEntity): OBBCollider {
+  const cx = b.gx * TILE_SIZE;
+  const cz = b.gz * TILE_SIZE;
+  const baseY = getTerrainHeight(cx, cz);
+
+  let halfX = 0.9;
+  let halfZ = 0.9;
+  let height = 1.7;
+
+  switch (b.type) {
+    case 'belt': {
+      const northSouth = b.dir === 0 || b.dir === 2;
+      halfX = northSouth ? 0.56 : 1.0;
+      halfZ = northSouth ? 1.0 : 0.56;
+      height = 0.82;
+      break;
+    }
+    case 'power_pole':
+      halfX = 0.44;
+      halfZ = 0.44;
+      height = 3.7;
+      break;
+    case 'miner':
+      halfX = 0.88;
+      halfZ = 0.88;
+      height = 2.0;
+      break;
+    case 'smelter':
+      halfX = 0.9;
+      halfZ = 0.9;
+      height = 1.7;
+      break;
+    case 'constructor':
+      halfX = 0.9;
+      halfZ = 0.9;
+      height = 1.92;
+      break;
+    case 'assembler':
+      halfX = 0.94;
+      halfZ = 0.94;
+      height = 1.4;
+      break;
+    case 'storage':
+      halfX = 0.9;
+      halfZ = 0.9;
+      height = 1.63;
+      break;
+    case 'biomass_burner':
+      halfX = 0.92;
+      halfZ = 0.92;
+      height = 1.72;
+      break;
+  }
+
+  return {
+    cx,
+    cz,
+    halfX,
+    halfZ,
+    rotY: 0,
+    minY: baseY,
+    maxY: baseY + height,
+  };
+}
+
+/** Resolves horizontal circle vs oriented 2D box cleanly in the box's local space. */
+function pushCircleOutOfOBB(
+  px: number,
+  pz: number,
+  radius: number,
+  obb: OBBCollider
+): { x: number; z: number } {
+  const c = Math.cos(obb.rotY);
+  const s = Math.sin(obb.rotY);
+  const dx = px - obb.cx;
+  const dz = pz - obb.cz;
+
+  // World -> local OBB coordinates
+  let lx = dx * c - dz * s;
+  let lz = dx * s + dz * c;
+
+  const closestX = Math.max(-obb.halfX, Math.min(lx, obb.halfX));
+  const closestZ = Math.max(-obb.halfZ, Math.min(lz, obb.halfZ));
+  const ox = lx - closestX;
+  const oz = lz - closestZ;
+  const distSq = ox * ox + oz * oz;
+
+  if (distSq >= radius * radius) {
+    return { x: px, z: pz };
+  }
+
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const overlap = radius - dist;
+    lx += (ox / dist) * overlap;
+    lz += (oz / dist) * overlap;
+  } else {
+    // Center inside box: eject via nearest face
+    const penL = Math.abs(lx + obb.halfX);
+    const penR = Math.abs(obb.halfX - lx);
+    const penF = Math.abs(lz + obb.halfZ);
+    const penB = Math.abs(obb.halfZ - lz);
+    const m = Math.min(penL, penR, penF, penB);
+    if (m === penL) lx = -obb.halfX - radius;
+    else if (m === penR) lx = obb.halfX + radius;
+    else if (m === penF) lz = -obb.halfZ - radius;
+    else lz = obb.halfZ + radius;
+  }
+
+  // Local -> world coordinates
+  return {
+    x: obb.cx + lx * c + lz * s,
+    z: obb.cz - lx * s + lz * c,
+  };
+}
+
+function isCircleOverOBB(px: number, pz: number, radius: number, obb: OBBCollider): boolean {
+  const c = Math.cos(obb.rotY);
+  const s = Math.sin(obb.rotY);
+  const dx = px - obb.cx;
+  const dz = pz - obb.cz;
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const closestX = Math.max(-obb.halfX, Math.min(lx, obb.halfX));
+  const closestZ = Math.max(-obb.halfZ, Math.min(lz, obb.halfZ));
+  const ox = lx - closestX;
+  const oz = lz - closestZ;
+  return ox * ox + oz * oz < radius * radius;
+}
+
+export interface PlayerMotionResult {
+  x: number;
+  y: number; // eye height (feetY + PLAYER_EYE_HEIGHT)
+  z: number;
+  velocityY: number;
+  onGround: boolean;
+}
+
+/**
+ * Resolves physical player collisions against:
+ * - Rolling Tau Ceti hills (with downhill ground snapping so movement is smooth and jump always works)
+ * - Steep outer mountain cliff walls (smooth sideways sliding, never invisible brick stops on normal hills)
+ * - Placed factory buildings (exact AABBs, jumpable tops)
+ * - Frontier Marathon outposts, stacked crates, hydro pontoons & valley monoliths (exact rotated OBBs)
+ * - Standing tree trunks & streamed boulders (smooth cylinder sliding + jumpable boulders)
+ */
+export function resolvePlayerCollisions(
+  state: WorldState,
+  prevX: number,
+  prevEyeY: number,
+  prevZ: number,
+  nextX: number,
+  nextEyeY: number,
+  nextZ: number,
+  velocityY: number,
+  wasOnGround: boolean
+): PlayerMotionResult {
+  let px = nextX;
+  let pz = nextZ;
+
+  // Keep player smoothly inside the outer mountain valley boundary
+  const distFromOrigin = Math.hypot(px, pz);
+  if (distFromOrigin > WORLD_PLAYABLE_RADIUS) {
+    const scale = WORLD_PLAYABLE_RADIUS / distFromOrigin;
+    px *= scale;
+    pz *= scale;
+  }
+
+  // Smooth sideways cliff sliding ONLY on genuine steep mountain cliffs (normal valley hills are always climbable!)
+  const eps = 0.8;
+  const gradX = (getTerrainHeight(px + eps, pz) - getTerrainHeight(px - eps, pz)) / (2 * eps);
+  const gradZ = (getTerrainHeight(px, pz + eps) - getTerrainHeight(px, pz - eps)) / (2 * eps);
+  const slope = Math.hypot(gradX, gradZ);
+  if (slope > 0.95) {
+    const mvx = px - prevX;
+    const mvz = pz - prevZ;
+    const nx = gradX / slope;
+    const nz = gradZ / slope;
+    const uphillDot = mvx * nx + mvz * nz;
+    if (uphillDot > 0) {
+      // Remove only the uphill component so the player slides cleanly along the mountain face
+      px -= nx * uphillDot;
+      pz -= nz * uphillDot;
+    }
+  }
+
+  // 1. Gather nearby OBBs (buildings + enterable POI structures + valley monoliths + salvage props)
+  const obbs: OBBCollider[] = [];
+  for (const sb of STATIC_OBB_COLLIDERS) {
+    // Automatic proximity sliding doors open smoothly when player is within trigger range
+    if (sb.isSlidingDoor) {
+      const doorDist = Math.hypot(sb.cx - px, sb.cz - pz);
+      if (doorDist < POI_DOOR_TRIGGER_RADIUS) continue;
+    }
+    const maxR = Math.hypot(sb.halfX, sb.halfZ) + 2;
+    if (Math.abs(sb.cx - px) <= maxR && Math.abs(sb.cz - pz) <= maxR) {
+      obbs.push(sb);
+    }
+  }
+  for (const b of Object.values(state.buildings)) {
+    const wx = b.gx * TILE_SIZE;
+    const wz = b.gz * TILE_SIZE;
+    if (Math.abs(wx - px) <= 4 && Math.abs(wz - pz) <= 4) {
+      obbs.push(getBuildingCollider(b));
+    }
+  }
+
+  // 2. Gather nearby Cylinders (standing trees + mineable stone boulders + outer rim boulders)
+  const cylinders: CylinderCollider[] = [];
+  for (const f of Object.values(state.flora)) {
+    if (f.kind === 'tree') {
+      if (Math.abs(f.x - px) <= 3.5 && Math.abs(f.z - pz) <= 3.5) {
+        const ty = getTerrainHeight(f.x, f.z);
+        cylinders.push({ x: f.x, z: f.z, radius: 0.38, minY: ty, maxY: ty + f.height });
+      }
+    } else if (f.kind === 'stone') {
+      const r = f.height * 0.88;
+      if (Math.abs(f.x - px) <= r + 2.2 && Math.abs(f.z - pz) <= r + 2.2) {
+        const ty = getTerrainHeight(f.x, f.z);
+        cylinders.push({ x: f.x, z: f.z, radius: r, minY: ty, maxY: ty + f.height * 0.72 });
+      }
+    }
+  }
+
+  // Query deterministic chunk boulders for the player's chunk + immediate bordering chunks
+  const pcx = Math.floor(px / CHUNK_SIZE);
+  const pcz = Math.floor(pz / CHUNK_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cMinX = (pcx + dx) * CHUNK_SIZE;
+      const cMinZ = (pcz + dz) * CHUNK_SIZE;
+      if (px < cMinX - 5 || px > cMinX + CHUNK_SIZE + 5 || pz < cMinZ - 5 || pz > cMinZ + CHUNK_SIZE + 5) {
+        continue;
+      }
+      const boulders = getChunkBoulders(pcx + dx, pcz + dz, state);
+      for (const b of boulders) {
+        if (Math.abs(b.x - px) <= b.radius + 2 && Math.abs(b.z - pz) <= b.radius + 2) {
+          cylinders.push(b);
+        }
+      }
+    }
+  }
+
+  const prevFeetY = prevEyeY - PLAYER_EYE_HEIGHT;
+  let feetY = nextEyeY - PLAYER_EYE_HEIGHT;
+
+  // 3. Horizontal collision push-out (2 iterations for silky corner sliding)
+  for (let pass = 0; pass < 2; pass++) {
+    for (const obb of obbs) {
+      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY >= obb.maxY - STEP_TOLERANCE) {
+        continue;
+      }
+      if (feetY >= obb.maxY || feetY + PLAYER_HEIGHT <= obb.minY) continue;
+      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, obb);
+      px = pushed.x;
+      pz = pushed.z;
+    }
+
+    for (const cyl of cylinders) {
+      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY >= cyl.maxY - STEP_TOLERANCE) {
+        continue;
+      }
+      if (feetY >= cyl.maxY || feetY + PLAYER_HEIGHT <= cyl.minY) continue;
+      const dx = px - cyl.x;
+      const dz = pz - cyl.z;
+      const minDist = PLAYER_RADIUS + cyl.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        if (distSq > 1e-8) {
+          const dist = Math.sqrt(distSq);
+          const overlap = minDist - dist;
+          px += (dx / dist) * overlap;
+          pz += (dz / dist) * overlap;
+        } else {
+          const bdx = prevX - cyl.x || 1;
+          const bdz = prevZ - cyl.z;
+          const len = Math.hypot(bdx, bdz) || 1;
+          px = cyl.x + (bdx / len) * minDist;
+          pz = cyl.z + (bdz / len) * minDist;
+        }
+      }
+    }
+  }
+
+  // 4. Vertical terrain + machine/crate/boulder top landing + downhill ground snapping!
+  let supportY = getTerrainHeight(px, pz);
+
+  for (const obb of obbs) {
+    if (isCircleOverOBB(px, pz, PLAYER_RADIUS * 0.9, obb)) {
+      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY <= obb.maxY + 0.12) {
+        supportY = Math.max(supportY, obb.maxY);
+      }
+    }
+  }
+
+  for (const cyl of cylinders) {
+    const distSq = (px - cyl.x) * (px - cyl.x) + (pz - cyl.z) * (pz - cyl.z);
+    const standR = cyl.radius + PLAYER_RADIUS * 0.65;
+    if (distSq < standR * standR && cyl.maxY < getTerrainHeight(cyl.x, cyl.z) + 4) {
+      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY <= cyl.maxY + 0.12) {
+        supportY = Math.max(supportY, cyl.maxY);
+      }
+    }
+  }
+
+  let onGround = false;
+  let nextVelY = velocityY;
+
+  if (feetY <= supportY) {
+    // Landed on terrain / machine / boulder
+    feetY = supportY;
+    nextVelY = 0;
+    onGround = true;
+  } else if (wasOnGround && velocityY <= 0 && feetY - supportY <= DOWNHILL_SNAP_MAX) {
+    // Smooth downhill ground-snap: keeps player planted when sprinting downhill (no shaking, jump always works!)
+    feetY = supportY;
+    nextVelY = 0;
+    onGround = true;
+  }
+
+  return {
+    x: px,
+    y: feetY + PLAYER_EYE_HEIGHT,
+    z: pz,
+    velocityY: nextVelY,
+    onGround,
+  };
+}

@@ -1,0 +1,1891 @@
+import * as THREE from 'three';
+import { BUILDINGS, ITEMS, RECIPES_BY_ID } from '../shared/recipes';
+import {
+  BuildingEntity,
+  BuildingType,
+  Dir,
+  dirDelta,
+  FloraEntity,
+  FloraKind,
+  ItemId,
+  ResourceNode,
+  STORAGE_SLOT_COUNT,
+  STORAGE_STACK_SIZE,
+  TILE_SIZE,
+  WorldState,
+} from '../shared/types';
+import { getTerrainHeight } from '../shared/worldGen';
+import { WorldChunkStreamer } from './chunkStreamer';
+import {
+  createBuildHoloGridTexture,
+  createHazardChevronTexture,
+  createMarathonBeltTexture,
+  createMarathonDeckTexture,
+  createMarathonPanelTexture,
+  createNaturalTerrainTexture,
+  createPlanetTexture,
+  MARATHON_PALETTE,
+} from './marathonStyle';
+import { FirstPersonViewmodel } from './viewmodel';
+
+export interface GhostPreview {
+  buildingType: BuildingType;
+  gx: number;
+  gz: number;
+  dir: Dir;
+  valid: boolean;
+}
+
+export interface WirePreview {
+  fromGx: number;
+  fromGz: number;
+  toGx: number;
+  toGz: number;
+  valid: boolean;
+}
+
+/**
+ * Pure presentation layer styled in Marathon's "Graphic Realism" aesthetic:
+ * stark carbon/chalk-white industrial blocks, hyper-saturated acid-lime/crimson/bio-teal accents,
+ * bold Swiss stencil graphics, hazy Tau Ceti atmosphere, and planetary backdrop.
+ */
+export class WorldRenderer {
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly groundPlane: THREE.Mesh;
+  public readonly viewmodel: FirstPersonViewmodel;
+  public readonly chunkStreamer: WorldChunkStreamer;
+
+  private nodeMeshes = new Map<string, THREE.Group>();
+  private floraMeshes = new Map<
+    string,
+    { group: THREE.Group; kind: FloraKind; x: number; y: number; z: number; radius: number; hp: number; shakeTimer: number }
+  >();
+  private floraSphere = new THREE.Sphere();
+  private fallingFlora: Array<{
+    group: THREE.Group;
+    kind: FloraKind;
+    fallAxis: THREE.Vector3;
+    timer: number;
+  }> = [];
+  private lastSyncTime = 0;
+  private buildingMeshes = new Map<
+    string,
+    { group: THREE.Group; type: BuildingType; animPart?: THREE.Object3D; led?: THREE.Mesh }
+  >();
+  private beltItemMeshes = new Map<string, THREE.Mesh>();
+  private powerLineMeshes = new Map<string, THREE.Mesh>();
+  private wirePreviewMesh: THREE.Mesh | null = null;
+  private lastWirePreviewSig = '';
+  private remotePlayerMeshes = new Map<string, THREE.Group>();
+
+  private ghostGroup: THREE.Group | null = null;
+  private ghostType: BuildingType | null = null;
+  private buildGridOverlay: THREE.Mesh;
+  private itemGeoCache = new Map<string, THREE.BufferGeometry>();
+  private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private thumbnailCache = new Map<BuildingType, string>();
+  private beltSurfaceTex: THREE.CanvasTexture;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(MARATHON_PALETTE.skyHorizon);
+    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0135);
+
+    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 380);
+    this.viewmodel = new FirstPersonViewmodel();
+    this.camera.add(this.viewmodel.root);
+    this.scene.add(this.camera);
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+
+    this.beltSurfaceTex = createMarathonBeltTexture();
+
+    // Golden-mist Tau Ceti forest sunlight + cool marsh skylight bounce
+    const hemi = new THREE.HemisphereLight('#dcead6', '#283629', 0.92);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight('#ffefd1', 1.6);
+    sun.position.set(36, 32, -24);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 140;
+    const d = 48;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+
+    // Subtle cool sky/marsh fill from opposite angle
+    const rim = new THREE.DirectionalLight('#6dd5c7', 0.35);
+    rim.position.set(-28, 16, 22);
+    this.scene.add(rim);
+
+    // Sculpted 3D Tau Ceti IV heightfield terrain (flat starter valley & outpost plateaus, rolling hills, outer mountain ring)
+    this.groundPlane = this.createSculptedTerrainMesh();
+    this.scene.add(this.groundPlane);
+
+    // Spatial active-view chunk streamer (loads/renders grass, ferns, rocks, marsh lagoons & frontier outposts only where viewed)
+    this.chunkStreamer = new WorldChunkStreamer(this.scene);
+
+    // Local holographic placement grid — appears ONLY under cursor in Build Mode
+    this.buildGridOverlay = new THREE.Mesh(
+      new THREE.PlaneGeometry(5 * TILE_SIZE, 5 * TILE_SIZE),
+      new THREE.MeshBasicMaterial({
+        map: createBuildHoloGridTexture(),
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      })
+    );
+    this.buildGridOverlay.rotation.x = -Math.PI / 2;
+    this.buildGridOverlay.position.y = 0.035;
+    this.buildGridOverlay.visible = false;
+    this.scene.add(this.buildGridOverlay);
+
+    // Build starter concrete outpost pad, salvage props, skybox planets & distant horizon silhouettes
+    this.buildMarathonWilderness();
+
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  }
+
+  private createSculptedTerrainMesh(): THREE.Mesh {
+    const size = 384;
+    const segments = 128;
+    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const colValley = new THREE.Color('#d2dec8');
+    const colHill = new THREE.Color('#b4b898');
+    const colMountain = new THREE.Color('#6a767d');
+    const colPeak = new THREE.Color('#95a3aa');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      const vy = getTerrainHeight(vx, vz);
+      pos.setY(i, vy);
+
+      // Subtle elevation-based vertex tinting blended with natural mossy turf texture
+      if (vy < 3.5) {
+        tmp.copy(colValley);
+      } else if (vy < 12) {
+        tmp.copy(colValley).lerp(colHill, (vy - 3.5) / 8.5);
+      } else if (vy < 28) {
+        tmp.copy(colHill).lerp(colMountain, (vy - 12) / 16);
+      } else {
+        tmp.copy(colMountain).lerp(colPeak, Math.min(1, (vy - 28) / 20));
+      }
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const terrainTex = createNaturalTerrainTexture();
+    terrainTex.repeat.set(38, 38);
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: terrainTex,
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.03,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildMarathonWilderness(): void {
+    // Starter factory concrete outpost pad + weathered salvage ruins
+    this.addIndustrialOutpostPad(-2, -12, 16, 5.2, true);
+    this.addSalvageRuins(-14.5, -2.5);
+
+    // Skybox planets, orbital beam & outer-horizon megastructure silhouettes
+    this.buildSkyAndHorizon();
+  }
+
+  private addIndustrialOutpostPad(x: number, z: number, width: number, depth: number, withDetails: boolean): void {
+    const group = new THREE.Group();
+    const deckTex = createMarathonDeckTexture();
+    deckTex.repeat.set(Math.round(width / TILE_SIZE), Math.round(depth / TILE_SIZE));
+
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(width, 0.06, depth),
+      new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.85, metalness: 0.08 })
+    );
+    slab.position.y = 0.015;
+    slab.receiveShadow = true;
+    group.add(slab);
+
+    // Dark carbon curb framing the concrete pad
+    const curbMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.7 });
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 0.32, 0.05, depth + 0.32), curbMat);
+    curb.position.y = 0.005;
+    group.add(curb);
+
+    if (withDetails) {
+      // Crimson + Acid-Lime hazard chevron strip along front dock edge
+      const hazardTex = createHazardChevronTexture();
+      hazardTex.repeat.set(4, 1);
+      const strip = new THREE.Mesh(
+        new THREE.PlaneGeometry(width * 0.45, 0.65),
+        new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.65 })
+      );
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(0, 0.048, depth / 2 - 0.38);
+      group.add(strip);
+
+      // Bio-teal containment bumper tubes tucked neatly on one back edge
+      const tealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.35 });
+      const tube = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 3.2, 6, 10), tealMat);
+      tube.rotation.z = Math.PI / 2;
+      tube.position.set(width / 2 - 2.4, 0.26, -depth / 2 - 0.35);
+      tube.castShadow = true;
+      group.add(tube);
+    }
+
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+  }
+
+  private addSalvageRuins(x: number, z: number): void {
+    // Half-reclaimed Marathon salvage crate + striped concrete barrier peeking out of ferns (Image 2!)
+    const g = new THREE.Group();
+
+    const crateTex = createMarathonPanelTexture({
+      bg: MARATHON_PALETTE.chalkWhite,
+      fg: MARATHON_PALETTE.carbon,
+      accent: MARATHON_PALETTE.carbon,
+      code: '21',
+      subcode: 'TAU CETI // LOG',
+      dotGrid: true,
+    });
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 1.5, 1.6),
+      new THREE.MeshStandardMaterial({ map: crateTex, roughness: 0.58 })
+    );
+    crate.position.set(0, 0.62, 0);
+    crate.rotation.set(0.08, 0.42, -0.1);
+    crate.castShadow = true;
+    crate.receiveShadow = true;
+    g.add(crate);
+
+    // Striped hazard concrete barrier partially angled into the grass
+    const barrierTex = createHazardChevronTexture(MARATHON_PALETTE.chalkWhite, MARATHON_PALETTE.carbon);
+    barrierTex.repeat.set(3, 1);
+    const barrier = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 1.15, 0.45),
+      new THREE.MeshStandardMaterial({ map: barrierTex, roughness: 0.72 })
+    );
+    barrier.position.set(-2.4, 0.48, -2.2);
+    barrier.rotation.y = 0.55;
+    barrier.castShadow = true;
+    barrier.receiveShadow = true;
+    g.add(barrier);
+
+    const crimsonTop = new THREE.Mesh(
+      new THREE.BoxGeometry(4.22, 0.14, 0.48),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.5 })
+    );
+    crimsonTop.position.set(-2.4, 1.08, -2.2);
+    crimsonTop.rotation.y = 0.55;
+    g.add(crimsonTop);
+
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+  }
+
+  private buildSkyAndHorizon(): void {
+    const skyGroup = new THREE.Group();
+
+    // Giant faint ringed gas planet + pink moon looming in the hazy sky
+    const giantPlanet = new THREE.Mesh(
+      new THREE.SphereGeometry(56, 32, 24),
+      new THREE.MeshBasicMaterial({
+        map: createPlanetTexture('#9bb0b8', '#687e88', '#d6e3df'),
+        transparent: true,
+        opacity: 0.32,
+        fog: false,
+      })
+    );
+    giantPlanet.position.set(-88, 86, -200);
+    skyGroup.add(giantPlanet);
+
+    const planetRing = new THREE.Mesh(
+      new THREE.RingGeometry(66, 86, 64),
+      new THREE.MeshBasicMaterial({
+        color: '#dce8e0',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.18,
+        fog: false,
+      })
+    );
+    planetRing.position.copy(giantPlanet.position);
+    planetRing.rotation.set(1.25, 0.35, -0.25);
+    skyGroup.add(planetRing);
+
+    const pinkMoon = new THREE.Mesh(
+      new THREE.SphereGeometry(17, 28, 20),
+      new THREE.MeshBasicMaterial({
+        map: createPlanetTexture('#d48aa9', '#7d739e', '#f3c6d8'),
+        transparent: true,
+        opacity: 0.78,
+        fog: false,
+      })
+    );
+    pinkMoon.position.set(-24, 70, -170);
+    skyGroup.add(pinkMoon);
+
+    // Warm golden morning sun glow peeking behind the eastern forest grove (Image 1!)
+    const sunGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(18, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: '#fff6d6',
+        transparent: true,
+        opacity: 0.55,
+        fog: false,
+      })
+    );
+    sunGlow.position.set(95, 44, -125);
+    skyGroup.add(sunGlow);
+
+    // Diagonal glowing orbital sky beam piercing the mist (Image 2!)
+    const orbitalBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.9, 260, 8),
+      new THREE.MeshBasicMaterial({
+        color: '#d8f8ff',
+        transparent: true,
+        opacity: 0.38,
+        fog: false,
+      })
+    );
+    orbitalBeam.position.set(-4, 110, -145);
+    orbitalBeam.rotation.z = 0.22;
+    skyGroup.add(orbitalBeam);
+
+    this.scene.add(skyGroup);
+
+    // Iconic trio of towering sloped grey monoliths with Acid-Lime top caps in the mist (Image 1!)
+    const monolithMat = new THREE.MeshStandardMaterial({ color: '#6b7578', roughness: 0.8 });
+    const limeCapMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: MARATHON_PALETTE.acidLime,
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+    });
+    for (let i = 0; i < 3; i++) {
+      const mx = -16 + i * 11.5;
+      const mz = -78 - i * 4;
+      const mh = 34 + (i === 1 ? 3 : 0);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(6.2, mh, 4.6), monolithMat);
+      tower.position.set(mx, mh / 2 - 2, mz);
+      this.scene.add(tower);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(6.3, 1.4, 4.7), limeCapMat);
+      cap.position.set(mx, mh - 1.5, mz);
+      this.scene.add(cap);
+    }
+
+    // Distant corporate colony megastructures perched on the far horizon ridges
+    this.addColonyMonolith(-114, -108, 18, 28, 15, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
+    this.addColonyComplex(112, -104);
+  }
+
+  private addColonyMonolith(
+    x: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    bg: string,
+    fg: string,
+    code: string,
+    subcode: string
+  ): void {
+    const group = new THREE.Group();
+    const tex = createMarathonPanelTexture({
+      bg,
+      fg,
+      accent: MARATHON_PALETTE.carbon,
+      code,
+      subcode,
+      stripes: true,
+      dotGrid: true,
+    });
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.2 })
+    );
+    body.position.y = h / 2 - 0.5;
+    group.add(body);
+
+    // Rooftop antenna spires
+    const spireMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.7 });
+    for (const sx of [-w * 0.25, w * 0.25]) {
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 12, 6), spireMat);
+      spire.position.set(sx, h + 5.5, 0);
+      group.add(spire);
+    }
+
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+  }
+
+  private addColonyComplex(x: number, z: number): void {
+    const g = new THREE.Group();
+    const hullTex = createMarathonPanelTexture({
+      bg: MARATHON_PALETTE.carbon,
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: MARATHON_PALETTE.acidLime,
+      code: 'C35',
+      subcode: 'UNIT 01 // 02 // 03',
+      stripes: true,
+      dotGrid: true,
+    });
+    const main = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 11, 12),
+      new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.55, metalness: 0.25 })
+    );
+    main.position.y = 5;
+    g.add(main);
+
+    // Acid-Lime catwalk band wrapping the front facade (Image 1)
+    const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.4 });
+    const band = new THREE.Mesh(new THREE.BoxGeometry(27, 1.3, 1.4), limeMat);
+    band.position.set(0, 4.2, 6.2);
+    g.add(band);
+
+    // Iconic two-tone Magenta + Acid-Lime pressurized rooftop tank (Image 1!)
+    const tankLeft = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.1, 2.1, 5.2, 16),
+      limeMat
+    );
+    tankLeft.rotation.z = Math.PI / 2;
+    tankLeft.position.set(-4.5, 12.6, 0);
+    g.add(tankLeft);
+
+    const tankRight = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.1, 2.1, 5.2, 16),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.35 })
+    );
+    tankRight.rotation.z = Math.PI / 2;
+    tankRight.position.set(0.7, 12.6, 0);
+    g.add(tankRight);
+
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+  }
+
+  public sync(
+    state: WorldState,
+    localPlayerId: string,
+    ghost: GhostPreview | null,
+    timeSec: number,
+    wirePreview: WirePreview | null = null,
+    dismantleTarget: { key: string; progress: number } | null = null
+  ): void {
+    // Animate scrolling Marathon chevron belt surface smoothly
+    const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
+    this.lastSyncTime = timeSec;
+    this.beltSurfaceTex.offset.y = -(timeSec * 0.85) % 1;
+
+    // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors
+    const oreList = Object.values(state.nodes);
+    this.chunkStreamer.update(this.camera, oreList, syncDt);
+    const viewFrustum = this.chunkStreamer.getFrustum(this.camera);
+
+    // 1. Sync resource nodes (mineral ore deposits seated on terrain + frustum culled)
+    for (const [key, node] of Object.entries(state.nodes)) {
+      let mesh = this.nodeMeshes.get(key);
+      const wx = node.gx * TILE_SIZE;
+      const wz = node.gz * TILE_SIZE;
+      const dist = Math.hypot(wx - this.camera.position.x, wz - this.camera.position.z);
+      if (!mesh && dist <= 135) {
+        mesh = this.createNodeMesh(node);
+        mesh.position.set(wx, getTerrainHeight(wx, wz), wz);
+        mesh.userData.tile = { gx: node.gx, gz: node.gz };
+        this.scene.add(mesh);
+        this.nodeMeshes.set(key, mesh);
+      }
+      if (mesh) {
+        this.floraSphere.set(mesh.position, 2.2);
+        mesh.visible = dist <= 135 && viewFrustum.intersectsSphere(this.floraSphere);
+      }
+    }
+
+    // 1b. Stream & frustum-cull harvestable trees & bushes + animate chop-shake and felled tree collapse
+    this.syncFlora(state, localPlayerId, syncDt, viewFrustum);
+
+    // 2. Sync buildings
+    const activeBuildingKeys = new Set(Object.keys(state.buildings));
+    for (const [key, entry] of this.buildingMeshes) {
+      if (!activeBuildingKeys.has(key)) {
+        this.scene.remove(entry.group);
+        this.buildingMeshes.delete(key);
+      }
+    }
+
+    const activeBeltItemIds = new Set<string>();
+
+    for (const [key, b] of Object.entries(state.buildings)) {
+      let entry = this.buildingMeshes.get(key);
+      const bwx = b.gx * TILE_SIZE;
+      const bwz = b.gz * TILE_SIZE;
+      const baseY = getTerrainHeight(bwx, bwz);
+      if (!entry) {
+        entry = this.createBuildingMesh(b.type);
+        entry.group.position.set(bwx, baseY, bwz);
+        entry.group.rotation.y = -b.dir * (Math.PI / 2);
+        entry.group.userData.tile = { gx: b.gx, gz: b.gz };
+        this.scene.add(entry.group);
+        this.buildingMeshes.set(key, entry);
+      }
+
+      // Subtle tactile tremor while the player holds Dismantle on this building
+      if (dismantleTarget && dismantleTarget.key === key && dismantleTarget.progress > 0.01) {
+        const amp = 0.02 + dismantleTarget.progress * 0.045;
+        entry.group.position.set(
+          bwx + Math.sin(timeSec * 58) * amp,
+          baseY,
+          bwz + Math.cos(timeSec * 52) * amp
+        );
+      } else {
+        entry.group.position.set(bwx, baseY, bwz);
+      }
+
+      const isWorking = this.isBuildingActive(b);
+      if (entry.led) {
+        const mat = entry.led.material as THREE.MeshStandardMaterial;
+        if (b.type === 'storage') {
+          const totalStored = b.storageSlots.reduce((sum, s) => sum + (s?.count ?? 0), 0);
+          const maxCap = STORAGE_SLOT_COUNT * STORAGE_STACK_SIZE;
+          const fillColor =
+            totalStored === 0
+              ? '#475569'
+              : totalStored >= maxCap
+                ? MARATHON_PALETTE.crimson
+                : totalStored >= maxCap * 0.5
+                  ? MARATHON_PALETTE.acidLime
+                  : MARATHON_PALETTE.bioTeal;
+          mat.emissive.set(fillColor);
+          mat.color.set(fillColor);
+        } else if (b.type === 'power_pole' || b.type === 'biomass_burner') {
+          const ledColor =
+            b.powerStatus === 'powered'
+              ? MARATHON_PALETTE.acidLime
+              : b.powerStatus === 'overloaded'
+                ? MARATHON_PALETTE.crimson
+                : '#475569';
+          mat.emissive.set(ledColor);
+          mat.color.set(ledColor);
+        } else {
+          const ledColor =
+            b.powerStatus !== 'powered'
+              ? MARATHON_PALETTE.crimson
+              : isWorking
+                ? MARATHON_PALETTE.acidLime
+                : MARATHON_PALETTE.bioTeal;
+          mat.emissive.set(ledColor);
+          mat.color.set(ledColor);
+        }
+      }
+      if (entry.animPart && isWorking) {
+        if (b.type === 'miner') {
+          entry.animPart.rotation.y = timeSec * 5.2;
+        } else if (b.type === 'constructor') {
+          entry.animPart.position.y = 1.18 + Math.sin(timeSec * 6.5) * 0.14;
+        } else if (b.type === 'assembler') {
+          entry.animPart.rotation.y = timeSec * 2.8;
+          entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
+        } else if (b.type === 'biomass_burner') {
+          entry.animPart.rotation.y = timeSec * 7.5;
+        }
+      }
+
+      if (b.type === 'belt') {
+        const { dx, dz } = dirDelta(b.dir);
+        for (const bi of b.beltItems) {
+          activeBeltItemIds.add(bi.id);
+          let itemMesh = this.beltItemMeshes.get(bi.id);
+          if (!itemMesh) {
+            itemMesh = this.createItemMesh(bi.item);
+            this.scene.add(itemMesh);
+            this.beltItemMeshes.set(bi.id, itemMesh);
+          }
+          const offset = (bi.progress - 0.5) * TILE_SIZE;
+          const ix = bwx + dx * offset;
+          const iz = bwz + dz * offset;
+          itemMesh.position.set(ix, baseY + 0.85, iz);
+          itemMesh.rotation.y = timeSec * 1.4;
+        }
+      }
+    }
+
+    for (const [id, mesh] of this.beltItemMeshes) {
+      if (!activeBeltItemIds.has(id)) {
+        this.scene.remove(mesh);
+        this.beltItemMeshes.delete(id);
+      }
+    }
+
+    // 3. Sync remote players (Marathon Runner silhouettes for multiplayer!)
+    const activeRemoteIds = new Set<string>();
+    for (const p of Object.values(state.players)) {
+      if (p.id === localPlayerId) continue;
+      activeRemoteIds.add(p.id);
+      let mesh = this.remotePlayerMeshes.get(p.id);
+      if (!mesh) {
+        mesh = this.createRemotePlayerMesh();
+        this.scene.add(mesh);
+        this.remotePlayerMeshes.set(p.id, mesh);
+      }
+      mesh.position.set(p.x, p.y - 1.7, p.z);
+      mesh.rotation.y = p.yaw;
+    }
+    for (const [id, mesh] of this.remotePlayerMeshes) {
+      if (!activeRemoteIds.has(id)) {
+        this.scene.remove(mesh);
+        this.remotePlayerMeshes.delete(id);
+      }
+    }
+
+    // 4. Sync 3D catenary power cables + live wire drag preview
+    this.syncPowerLines(state, wirePreview);
+
+    // 5. Sync ghost placement hologram
+    this.syncGhost(ghost);
+  }
+
+  private getPowerPinPos(b: BuildingEntity): THREE.Vector3 {
+    const heights: Record<BuildingType, number> = {
+      power_pole: 3.72,
+      biomass_burner: 2.68,
+      miner: 2.35,
+      smelter: 2.65,
+      constructor: 2.15,
+      assembler: 2.08,
+      belt: 0.8,
+      storage: 1.7,
+    };
+    const wx = b.gx * TILE_SIZE;
+    const wz = b.gz * TILE_SIZE;
+    return new THREE.Vector3(wx, getTerrainHeight(wx, wz) + heights[b.type], wz);
+  }
+
+  private createCableGeometry(start: THREE.Vector3, end: THREE.Vector3, radius = 0.032): THREE.TubeGeometry {
+    const mid = start.clone().lerp(end, 0.5);
+    const dist = start.distanceTo(end);
+    // Natural catenary droop proportional to cable span
+    mid.y -= Math.min(1.6, 0.25 + dist * 0.08);
+    const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+    return new THREE.TubeGeometry(curve, 14, radius, 6, false);
+  }
+
+  private syncPowerLines(state: WorldState, wirePreview: WirePreview | null): void {
+    const activeIds = new Set<string>();
+
+    for (const line of state.powerLines) {
+      const a = state.buildings[line.fromKey];
+      const b = state.buildings[line.toKey];
+      if (!a || !b) continue;
+      activeIds.add(line.id);
+
+      let mesh = this.powerLineMeshes.get(line.id);
+      if (!mesh) {
+        const geo = this.createCableGeometry(this.getPowerPinPos(a), this.getPowerPinPos(b), 0.034);
+        const mat = new THREE.MeshStandardMaterial({
+          color: '#1e293b',
+          emissive: '#000000',
+          emissiveIntensity: 0.5,
+          roughness: 0.4,
+          metalness: 0.5,
+        });
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true;
+        this.scene.add(mesh);
+        this.powerLineMeshes.set(line.id, mesh);
+      }
+
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (a.powerStatus === 'powered' || b.powerStatus === 'powered') {
+        mat.color.set('#273322');
+        mat.emissive.set(MARATHON_PALETTE.acidLime);
+        mat.emissiveIntensity = 0.35;
+      } else if (a.powerStatus === 'overloaded' || b.powerStatus === 'overloaded') {
+        mat.color.set('#471923');
+        mat.emissive.set(MARATHON_PALETTE.crimson);
+        mat.emissiveIntensity = 0.7;
+      } else {
+        mat.color.set('#1e242c');
+        mat.emissive.set('#000000');
+        mat.emissiveIntensity = 0;
+      }
+    }
+
+    for (const [id, mesh] of this.powerLineMeshes) {
+      if (!activeIds.has(id)) {
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+        this.scene.remove(mesh);
+        this.powerLineMeshes.delete(id);
+      }
+    }
+
+    // Live interactive cable drag preview
+    if (!wirePreview) {
+      if (this.wirePreviewMesh) {
+        this.wirePreviewMesh.visible = false;
+      }
+      this.lastWirePreviewSig = '';
+      return;
+    }
+
+    const fromB = state.buildings[`${wirePreview.fromGx},${wirePreview.fromGz}`];
+    if (!fromB) return;
+
+    const toB = state.buildings[`${wirePreview.toGx},${wirePreview.toGz}`];
+    const sig = `${wirePreview.fromGx},${wirePreview.fromGz}->${wirePreview.toGx},${wirePreview.toGz}|${wirePreview.valid}|${toB?.type ?? 'ground'}`;
+
+    if (sig !== this.lastWirePreviewSig) {
+      this.lastWirePreviewSig = sig;
+      if (this.wirePreviewMesh) {
+        this.wirePreviewMesh.geometry.dispose();
+        this.scene.remove(this.wirePreviewMesh);
+      }
+      const startPos = this.getPowerPinPos(fromB);
+      const endPos = toB
+        ? this.getPowerPinPos(toB)
+        : new THREE.Vector3(wirePreview.toGx * TILE_SIZE, 0.8, wirePreview.toGz * TILE_SIZE);
+      const geo = this.createCableGeometry(startPos, endPos, 0.042);
+      const color = wirePreview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
+      this.wirePreviewMesh = new THREE.Mesh(geo, mat);
+      this.scene.add(this.wirePreviewMesh);
+    }
+    if (this.wirePreviewMesh) this.wirePreviewMesh.visible = true;
+  }
+
+  public render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Raycasts directly against 3D building & resource node meshes first (so tall units like
+   * Biomass Burners and Power Poles can be aimed at eye-level!), falling back to the ground grid.
+   */
+  private syncFlora(state: WorldState, localPlayerId: string, dt: number, frustum: THREE.Frustum): void {
+    const activeIds = new Set(Object.keys(state.flora));
+    const localPlayer = state.players[localPlayerId];
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+
+    const FLORA_LOAD_DIST = 108;
+    const FLORA_UNLOAD_DIST = 124;
+    let spawnedThisFrame = 0;
+    const MAX_FLORA_PER_FRAME = 10;
+
+    // 1. Stream in nearby viewed flora (budgeted per frame), update chop-shake & frustum visibility
+    for (const f of Object.values(state.flora)) {
+      const dist = Math.hypot(f.x - camX, f.z - camZ);
+      let entry = this.floraMeshes.get(f.id);
+
+      if (!entry) {
+        if (dist > FLORA_LOAD_DIST || spawnedThisFrame >= MAX_FLORA_PER_FRAME) continue;
+        const fy = getTerrainHeight(f.x, f.z);
+        const radius = f.kind === 'tree' ? f.height * 0.72 : f.kind === 'stone' ? Math.max(1.8, f.height * 1.45) : 1.8;
+        this.floraSphere.set(new THREE.Vector3(f.x, fy + radius * 0.5, f.z), radius);
+        if (dist > 36 && !frustum.intersectsSphere(this.floraSphere)) continue;
+
+        const group = this.createFloraMesh(f);
+        group.position.set(f.x, fy, f.z);
+        group.userData.floraId = f.id;
+        this.scene.add(group);
+        entry = { group, kind: f.kind, x: f.x, y: fy, z: f.z, radius, hp: f.hp, shakeTimer: 0 };
+        this.floraMeshes.set(f.id, entry);
+        spawnedThisFrame++;
+      } else {
+        if (dist > FLORA_UNLOAD_DIST) {
+          this.scene.remove(entry.group);
+          this.floraMeshes.delete(f.id);
+          continue;
+        }
+
+        if (f.hp < entry.hp) {
+          entry.shakeTimer = 0.24;
+          entry.hp = f.hp;
+        }
+        if (entry.shakeTimer > 0) {
+          entry.shakeTimer = Math.max(0, entry.shakeTimer - dt);
+          const amp = (entry.shakeTimer / 0.24) * (entry.kind === 'tree' ? 0.065 : entry.kind === 'stone' ? 0.095 : 0.14);
+          entry.group.rotation.z = Math.sin(entry.shakeTimer * 52) * amp;
+          entry.group.rotation.x = Math.cos(entry.shakeTimer * 44) * amp * 0.6;
+        } else {
+          entry.group.rotation.z = 0;
+          entry.group.rotation.x = 0;
+        }
+
+        // Active camera frustum culling so trees behind the player cost zero GPU work
+        this.floraSphere.set(new THREE.Vector3(entry.x, entry.y + entry.radius * 0.5, entry.z), entry.radius);
+        entry.group.visible = frustum.intersectsSphere(this.floraSphere);
+      }
+    }
+
+    // 2. Move felled/cleared flora into falling animation queue so trees topple and disappear cleanly
+    for (const [id, entry] of this.floraMeshes) {
+      if (!activeIds.has(id)) {
+        delete entry.group.userData.floraId;
+        entry.group.visible = true;
+        entry.group.rotation.set(0, 0, 0);
+
+        // Fall away from the player for dramatic timber felling
+        const dx = localPlayer ? entry.x - localPlayer.x : 1;
+        const dz = localPlayer ? entry.z - localPlayer.z : 0;
+        const dir = new THREE.Vector3(dx, 0, dz);
+        if (dir.lengthSq() < 0.001) dir.set(1, 0, 0);
+        dir.normalize();
+        const fallAxis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+
+        this.fallingFlora.push({
+          group: entry.group,
+          kind: entry.kind,
+          fallAxis,
+          timer: 0,
+        });
+        this.floraMeshes.delete(id);
+      }
+    }
+
+    // 3. Step falling & disappearing animations
+    for (let i = this.fallingFlora.length - 1; i >= 0; i--) {
+      const f = this.fallingFlora[i];
+      f.timer += dt;
+
+      if (f.kind === 'tree') {
+        const fallDur = 1.15;
+        const settleDur = 0.25;
+        const fadeDur = 0.55;
+        if (f.timer < fallDur) {
+          const t = f.timer / fallDur;
+          const ease = t < 0.88 ? Math.pow(t / 0.88, 2.2) : 1.0 - Math.sin(((t - 0.88) / 0.12) * Math.PI) * 0.04;
+          f.group.setRotationFromAxisAngle(f.fallAxis, ease * (Math.PI * 0.485));
+        } else if (f.timer < fallDur + settleDur) {
+          f.group.setRotationFromAxisAngle(f.fallAxis, Math.PI * 0.485);
+        } else {
+          const ft = Math.min(1, (f.timer - fallDur - settleDur) / fadeDur);
+          const sc = Math.max(0.01, 1 - ft * ft);
+          f.group.setRotationFromAxisAngle(f.fallAxis, Math.PI * 0.485);
+          f.group.scale.setScalar(sc);
+          f.group.position.y -= dt * 0.55;
+          if (ft >= 1) {
+            this.scene.remove(f.group);
+            this.fallingFlora.splice(i, 1);
+          }
+        }
+      } else if (f.kind === 'stone') {
+        // Crisp rock fracture & crumble animation into the soil
+        const dur = 0.42;
+        const t = Math.min(1, f.timer / dur);
+        const wobble = (1 - t) * 0.18;
+        f.group.rotation.z = Math.sin(f.timer * 48) * wobble;
+        f.group.rotation.x = Math.cos(f.timer * 42) * wobble;
+        const spread = 1 + t * 0.22;
+        const shrink = Math.max(0.01, 1 - t * t);
+        f.group.scale.set(shrink * spread, shrink * 0.55, shrink * spread);
+        f.group.position.y -= dt * 0.75;
+        if (t >= 1) {
+          this.scene.remove(f.group);
+          this.fallingFlora.splice(i, 1);
+        }
+      } else {
+        const dur = 0.35;
+        const t = Math.min(1, f.timer / dur);
+        const sc = Math.max(0.01, 1 - t * t);
+        f.group.scale.set(sc * 1.1, sc * 0.7, sc * 1.1);
+        f.group.position.y -= dt * 0.4;
+        if (t >= 1) {
+          this.scene.remove(f.group);
+          this.fallingFlora.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private createFloraMesh(f: FloraEntity): THREE.Group {
+    let s = f.seed + 17;
+    const rand = () => {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+
+    if (f.kind === 'tree') {
+      const g = new THREE.Group();
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#3b2e23', roughness: 0.92 });
+      const leafDark = new THREE.MeshStandardMaterial({ color: '#273c24', roughness: 0.85 });
+      const leafBright = new THREE.MeshStandardMaterial({ color: '#4c6932', roughness: 0.82 });
+
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.17, 0.36, f.height, 7),
+        trunkMat
+      );
+      trunk.position.y = f.height / 2;
+      trunk.rotation.z = (rand() - 0.5) * 0.06;
+      trunk.rotation.x = (rand() - 0.5) * 0.06;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      g.add(trunk);
+
+      const clusterCount = 3 + Math.floor(rand() * 2);
+      for (let i = 0; i < clusterCount; i++) {
+        const rad = 2.0 + rand() * 2.1;
+        const mat = i === clusterCount - 1 ? leafBright : leafDark;
+        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), mat);
+        crown.scale.set(1.25, 0.48 + rand() * 0.2, 1.15);
+        crown.position.set(
+          (rand() - 0.5) * 2.3,
+          f.height * (0.76 + i * 0.09),
+          (rand() - 0.5) * 2.3
+        );
+        crown.rotation.y = rand() * Math.PI * 2;
+        crown.castShadow = true;
+        g.add(crown);
+      }
+      return g;
+    }
+
+    if (f.kind === 'stone') {
+      // Natural Tau Ceti IV mineable granite/limestone boulder with layered rock facets & occasional moss
+      const g = new THREE.Group();
+      const shadeRoll = rand();
+      const baseHex = shadeRoll < 0.33 ? '#6f736b' : shadeRoll < 0.66 ? '#7b7870' : '#656968';
+      const subHex = shadeRoll < 0.5 ? '#5b5e57' : '#8a867c';
+      const rockMat = new THREE.MeshStandardMaterial({ color: baseHex, roughness: 0.9, metalness: 0.06 });
+      const subMat = new THREE.MeshStandardMaterial({ color: subHex, roughness: 0.92, metalness: 0.05 });
+
+      const main = new THREE.Mesh(new THREE.DodecahedronGeometry(f.height, 0), rockMat);
+      main.scale.set(1.06 + rand() * 0.34, 0.58 + rand() * 0.24, 0.96 + rand() * 0.34);
+      main.position.y = f.height * 0.3;
+      main.rotation.set((rand() - 0.5) * 0.4, rand() * Math.PI * 2, (rand() - 0.5) * 0.4);
+      main.castShadow = true;
+      main.receiveShadow = true;
+      g.add(main);
+
+      // Secondary buttress stone chunk nestled at the base so boulders feel naturally grounded
+      const sub = new THREE.Mesh(new THREE.DodecahedronGeometry(f.height * (0.48 + rand() * 0.16), 0), subMat);
+      const ang = rand() * Math.PI * 2;
+      sub.scale.set(1.1, 0.65, 0.95);
+      sub.position.set(Math.cos(ang) * f.height * 0.62, f.height * 0.18, Math.sin(ang) * f.height * 0.62);
+      sub.rotation.set(rand(), rand() * 3, rand());
+      sub.castShadow = true;
+      sub.receiveShadow = true;
+      g.add(sub);
+
+      // Subtle lichen / moss patch on larger boulders
+      if (f.height > 0.85 && rand() > 0.35) {
+        const moss = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(f.height * 0.45, 0),
+          new THREE.MeshStandardMaterial({ color: '#4d6636', roughness: 0.95 })
+        );
+        moss.scale.set(1.25, 0.22, 1.1);
+        moss.position.set(0, f.height * 0.72, 0);
+        moss.rotation.y = rand() * Math.PI;
+        g.add(moss);
+      }
+
+      return g;
+    }
+
+    // Natural harvestable Tau Ceti woodland bush (rich olive/emerald leafy clusters + woody stems)
+    const g = new THREE.Group();
+    const leafA = new THREE.MeshStandardMaterial({ color: '#3f6e27', roughness: 0.8 });
+    const leafB = new THREE.MeshStandardMaterial({ color: '#5c8c2e', roughness: 0.76 });
+    const stemMat = new THREE.MeshStandardMaterial({ color: '#4a3828', roughness: 0.9 });
+
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.35 * f.height, 5), stemMat);
+    stem.position.y = 0.16 * f.height;
+    g.add(stem);
+
+    const puffs = [
+      [0, 0.48 * f.height, 0, 0.58 * f.height],
+      [-0.36 * f.height, 0.34 * f.height, 0.24 * f.height, 0.42 * f.height],
+      [0.34 * f.height, 0.36 * f.height, -0.22 * f.height, 0.44 * f.height],
+      [0.16 * f.height, 0.32 * f.height, 0.36 * f.height, 0.36 * f.height],
+    ];
+    puffs.forEach(([x, y, z, r], idx) => {
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), idx % 2 === 0 ? leafA : leafB);
+      puff.scale.set(1.15, 0.78, 1.15);
+      puff.position.set(x, y, z);
+      puff.rotation.set(rand(), rand() * 3, rand());
+      puff.castShadow = true;
+      puff.receiveShadow = true;
+      g.add(puff);
+    });
+
+    return g;
+  }
+
+  public raycastTile(
+    raycaster: THREE.Raycaster,
+    includeEntities: boolean,
+    maxReach = 26
+  ): { gx: number; gz: number; distance: number; floraId?: string } | null {
+    if (includeEntities) {
+      const targets: THREE.Object3D[] = [];
+      for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
+      for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
+      for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
+
+      const entityHits = raycaster.intersectObjects(targets, true);
+      for (const hit of entityHits) {
+        if (hit.distance > maxReach) break;
+        let cur: THREE.Object3D | null = hit.object;
+        while (cur) {
+          if (cur.userData?.tile) {
+            const { gx, gz } = cur.userData.tile as { gx: number; gz: number };
+            return { gx, gz, distance: hit.distance };
+          }
+          if (cur.userData?.floraId) {
+            // Only allow chopping trees/bushes within comfortable melee/chisel reach (15m)
+            if (hit.distance <= 15) {
+              return {
+                gx: Math.round(hit.point.x / TILE_SIZE),
+                gz: Math.round(hit.point.z / TILE_SIZE),
+                distance: hit.distance,
+                floraId: cur.userData.floraId as string,
+              };
+            }
+            break;
+          }
+          cur = cur.parent;
+        }
+      }
+    }
+
+    const groundHits = raycaster.intersectObject(this.groundPlane);
+    if (groundHits.length === 0) return null;
+    const gHit = groundHits[0];
+    if (gHit.distance > maxReach) return null;
+    return {
+      gx: Math.round(gHit.point.x / TILE_SIZE),
+      gz: Math.round(gHit.point.z / TILE_SIZE),
+      distance: gHit.distance,
+    };
+  }
+
+  private isBuildingActive(b: BuildingEntity): boolean {
+    if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
+    if (b.type === 'miner') return b.powerStatus === 'powered';
+    if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+      if (b.powerStatus !== 'powered') return false;
+      const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+      if (!recipe) return false;
+      return recipe.inputs.every((i) => (b.inputs[i.item] ?? 0) >= i.amount) || b.craftProgress > 0.01;
+    }
+    return false;
+  }
+
+  private syncGhost(ghost: GhostPreview | null): void {
+    if (!ghost) {
+      if (this.ghostGroup) this.ghostGroup.visible = false;
+      this.buildGridOverlay.visible = false;
+      return;
+    }
+    if (this.ghostType !== ghost.buildingType || !this.ghostGroup) {
+      if (this.ghostGroup) this.scene.remove(this.ghostGroup);
+      const created = this.createBuildingMesh(ghost.buildingType);
+      this.ghostGroup = created.group;
+      this.ghostGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.castShadow = false;
+          m.receiveShadow = false;
+          m.material = new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.bioTeal,
+            transparent: true,
+            opacity: 0.48,
+            emissive: MARATHON_PALETTE.bioTeal,
+            emissiveIntensity: 0.55,
+          });
+        }
+      });
+      this.ghostType = ghost.buildingType;
+      this.scene.add(this.ghostGroup);
+    }
+
+    const wx = ghost.gx * TILE_SIZE;
+    const wz = ghost.gz * TILE_SIZE;
+    const gy = getTerrainHeight(wx, wz);
+
+    this.ghostGroup.visible = true;
+    this.ghostGroup.position.set(wx, gy + 0.03, wz);
+    this.ghostGroup.rotation.y = -ghost.dir * (Math.PI / 2);
+
+    // Show subtle local holographic snap grid right beneath the build cursor
+    this.buildGridOverlay.visible = true;
+    this.buildGridOverlay.position.set(wx, gy + 0.055, wz);
+
+    const tint = ghost.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+    this.ghostGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        mat.color.set(tint);
+        mat.emissive.set(tint);
+      }
+    });
+  }
+
+  private createNodeMesh(node: ResourceNode): THREE.Group {
+    const group = new THREE.Group();
+
+    // True-to-mineral visual profiles so Iron, Copper, Coal, and Stone are unmistakable at a glance
+    const profiles: Record<
+      'iron_ore' | 'copper_ore' | 'coal' | 'stone',
+      { rockBase: string; oreColor: string; metalness: number; roughness: number; emissive: string; badge: string; label: string }
+    > = {
+      iron_ore: {
+        rockBase: '#4c535e',
+        oreColor: '#9aa6b5',
+        metalness: 0.78,
+        roughness: 0.32,
+        emissive: '#2a3442',
+        badge: '#b8c4d4',
+        label: 'FE',
+      },
+      copper_ore: {
+        rockBase: '#5c4234',
+        oreColor: '#e07638',
+        metalness: 0.72,
+        roughness: 0.28,
+        emissive: '#4d2208',
+        badge: '#f08c4b',
+        label: 'CU',
+      },
+      coal: {
+        rockBase: '#2a2c30',
+        oreColor: '#15171b',
+        metalness: 0.18,
+        roughness: 0.42,
+        emissive: '#050608',
+        badge: '#525866',
+        label: 'C',
+      },
+      stone: {
+        rockBase: '#69665e',
+        oreColor: '#bdb9ac',
+        metalness: 0.1,
+        roughness: 0.86,
+        emissive: '#3d3b34',
+        badge: '#d6d2c4',
+        label: 'ST',
+      },
+    };
+    const prof = profiles[node.resource];
+
+    // Natural stony mineral seam embedded into the ground
+    const baseRock = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.92, 1.06, 0.14, 9),
+      new THREE.MeshStandardMaterial({ color: prof.rockBase, roughness: 0.9, metalness: 0.12 })
+    );
+    baseRock.position.y = 0.06;
+    baseRock.receiveShadow = true;
+    group.add(baseRock);
+
+    // Subtle color-matched mineral border ring
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.92, 0.028, 6, 9),
+      new THREE.MeshStandardMaterial({ color: prof.badge, roughness: 0.5, metalness: 0.4 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.13;
+    group.add(ring);
+
+    // Distinct raw ore chunks matching the true ore color & sheen
+    const oreMat = new THREE.MeshStandardMaterial({
+      color: prof.oreColor,
+      roughness: prof.roughness,
+      metalness: prof.metalness,
+      emissive: prof.emissive,
+      emissiveIntensity: 0.22,
+    });
+
+    const clusterOffsets = [
+      [0, 0.4, 0, 0.46],
+      [-0.38, 0.26, 0.25, 0.3],
+      [0.37, 0.28, -0.22, 0.33],
+      [0.2, 0.22, 0.38, 0.24],
+      [-0.25, 0.22, -0.34, 0.25],
+    ];
+    for (const [x, y, z, r] of clusterOffsets) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), oreMat);
+      rock.position.set(x, y, z);
+      rock.rotation.set(x * 2.1, y * 3.2, z * 2.4);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+    }
+
+    // Small Marathon survey stake with element stencil plate (FE / CU / C)
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.85, 6),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.6 })
+    );
+    pole.position.set(0.76, 0.42, 0.72);
+    group.add(pole);
+
+    const signTex = createMarathonPanelTexture({
+      bg: prof.oreColor,
+      fg: node.resource === 'coal' ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon,
+      accent: MARATHON_PALETTE.carbon,
+      code: prof.label,
+      subcode: node.purity.toUpperCase(),
+    });
+    const signPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.24, 0.04),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.45 })
+    );
+    signPlate.position.set(0.76, 0.82, 0.72);
+    signPlate.rotation.y = -0.35;
+    group.add(signPlate);
+
+    return group;
+  }
+
+  private createBuildingMesh(type: BuildingType): {
+    group: THREE.Group;
+    type: BuildingType;
+    animPart?: THREE.Object3D;
+    led?: THREE.Mesh;
+  } {
+    const group = new THREE.Group();
+    const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.42, metalness: 0.15 });
+    const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.38, metalness: 0.2 });
+    const crimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.42, metalness: 0.18 });
+    const magentaMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.35, metalness: 0.2 });
+    const tealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.35, metalness: 0.25 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: '#d8e0e8', roughness: 0.22, metalness: 0.82 });
+    const outPortMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: MARATHON_PALETTE.acidLime,
+      emissiveIntensity: 0.5,
+    });
+
+    let animPart: THREE.Object3D | undefined;
+    let led: THREE.Mesh | undefined;
+
+    const addOutputPort = (y = 0.62) => {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.14), carbonMat);
+      frame.position.set(0, y, -0.92);
+      group.add(frame);
+      const port = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 0.18), outPortMat);
+      port.position.set(0, y, -0.94);
+      group.add(port);
+    };
+
+    const addStatusLed = (y: number) => {
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.08, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 0.95,
+        })
+      );
+      bar.position.set(0.58, y, 0.72);
+      group.add(bar);
+      led = bar;
+    };
+
+    if (type === 'belt') {
+      // Elevated scrolling Marathon chevron belt track supported on industrial pylons
+      const bed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.92, 0.16, TILE_SIZE),
+        new THREE.MeshStandardMaterial({ map: this.beltSurfaceTex, roughness: 0.55, metalness: 0.25 })
+      );
+      bed.position.y = 0.62;
+      bed.castShadow = true;
+      bed.receiveShadow = true;
+      group.add(bed);
+
+      // Acid-Lime & Carbon structural side rails
+      for (const sx of [-0.52, 0.52]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, TILE_SIZE), carbonMat);
+        rail.position.set(sx, 0.68, 0);
+        rail.castShadow = true;
+        group.add(rail);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, TILE_SIZE), limeMat);
+        cap.position.set(sx, 0.82, 0);
+        group.add(cap);
+      }
+
+      // Twin grounded support pylons at each end of the conveyor segment
+      for (const pz of [-0.78, 0.78]) {
+        // Anchored ground footplate
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
+        foot.position.set(0, 0.04, pz);
+        foot.castShadow = true;
+        foot.receiveShadow = true;
+        group.add(foot);
+
+        // Dual vertical pylon legs
+        for (const px of [-0.46, 0.46]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
+          leg.position.set(px, 0.32, pz);
+          leg.castShadow = true;
+          group.add(leg);
+
+          // Acid-Lime structural collar band on each pylon leg
+          const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
+          collar.position.set(px, 0.24, pz);
+          group.add(collar);
+        }
+
+        // Crossbar cradle supporting underside of belt deck
+        const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
+        crossbeam.position.set(0, 0.53, pz);
+        crossbeam.castShadow = true;
+        group.add(crossbeam);
+      }
+    } else if (type === 'miner') {
+      // Carbon exoskeleton legs
+      for (const [lx, lz] of [[-0.72, -0.72], [0.72, -0.72], [-0.72, 0.72], [0.72, 0.72]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.55, 0.22), carbonMat);
+        leg.position.set(lx, 0.78, lz);
+        leg.castShadow = true;
+        group.add(leg);
+      }
+
+      // Acid-Lime graphic upper block with M01 stencil decal
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.acidLime,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'M01',
+        subcode: 'EXTRACT // MK1',
+        stripes: true,
+      });
+      const housing = new THREE.Mesh(
+        new THREE.BoxGeometry(1.72, 0.72, 1.72),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.2 })
+      );
+      housing.position.y = 1.65;
+      housing.castShadow = true;
+      group.add(housing);
+
+      // Exterior roof pipe (Marathon signature piping!)
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.6, 10), magentaMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(0, 2.12, 0.45);
+      group.add(pipe);
+
+      // Rotating chrome auger
+      const drill = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.25, 6), chromeMat);
+      drill.rotation.x = Math.PI;
+      drill.position.y = 0.72;
+      drill.castShadow = true;
+      group.add(drill);
+      animPart = drill;
+
+      // Feeder chute connecting auger to elevated belt height
+      const chute = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.38, 0.58), carbonMat);
+      chute.position.set(0, 0.62, -0.62);
+      group.add(chute);
+
+      addOutputPort(0.62);
+      addStatusLed(2.06);
+    } else if (type === 'smelter') {
+      // Iconic Signal Crimson monolithic tower (echoing S ED09 in Image 2!)
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.crimson,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'S09',
+        subcode: 'THERMAL // T1',
+        stripes: true,
+      });
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(1.78, 1.5, 1.78),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.18 })
+      );
+      body.position.y = 0.75;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      // Matte carbon rooftop plinth + twin pressurized pink/carbon cylinder tank (Image 1!)
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.18, 1.68), carbonMat);
+      cap.position.y = 1.59;
+      group.add(cap);
+
+      const tankA = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.72, 14), magentaMat);
+      tankA.rotation.z = Math.PI / 2;
+      tankA.position.set(-0.34, 1.94, 0.18);
+      tankA.castShadow = true;
+      group.add(tankA);
+
+      const tankB = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.72, 14), carbonMat);
+      tankB.rotation.z = Math.PI / 2;
+      tankB.position.set(0.36, 1.94, 0.18);
+      tankB.castShadow = true;
+      group.add(tankB);
+
+      // Vertical exhaust stack
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.15, 10), carbonMat);
+      stack.position.set(-0.5, 2.15, -0.45);
+      stack.castShadow = true;
+      group.add(stack);
+
+      // Glowing thermal slit window
+      const glow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.18, 0.08),
+        new THREE.MeshStandardMaterial({ color: '#ff5c7c', emissive: '#ff1f5a', emissiveIntensity: 1.2 })
+      );
+      glow.position.set(0, 0.65, 0.89);
+      group.add(glow);
+
+      addOutputPort(0.62);
+      addStatusLed(1.72);
+    } else if (type === 'constructor') {
+      // Stark Chalk White + Carbon Black graphic modular fabricator (`C35`!)
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'C35',
+        subcode: 'FAB // T2',
+        dotGrid: true,
+      });
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.78, 0.78, 1.78),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.12 })
+      );
+      base.position.y = 0.39;
+      base.castShadow = true;
+      group.add(base);
+
+      // Overhead carbon gantry + acid-lime trim rail
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.34, 1.46), carbonMat);
+      arch.position.y = 1.72;
+      arch.castShadow = true;
+      group.add(arch);
+
+      const limeBar = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 1.5), limeMat);
+      limeBar.position.y = 1.92;
+      group.add(limeBar);
+
+      for (const sx of [-0.68, 0.68]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.0, 0.38), whiteMat);
+        col.position.set(sx, 1.2, 0);
+        col.castShadow = true;
+        group.add(col);
+      }
+
+      // Animated press head
+      const press = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.32, 0.84), limeMat);
+      press.position.y = 1.18;
+      press.castShadow = true;
+      group.add(press);
+      animPart = press;
+
+      addOutputPort(0.62);
+      addStatusLed(2.0);
+    } else if (type === 'assembler') {
+      // Carbon Black + Bio-Teal + Magenta dual-input cybernetic assembly unit (`A77`)
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.bioTeal,
+        code: 'A77',
+        subcode: 'SYNTH // T3-T5',
+        stripes: true,
+        dotGrid: true,
+      });
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.86, 1.02, 1.86),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.3 })
+      );
+      base.position.y = 0.51;
+      base.castShadow = true;
+      group.add(base);
+
+      // Twin exterior teal/crimson conduit pipes
+      for (const sx of [-0.95, 0.95]) {
+        const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.4, 8), sx < 0 ? tealMat : crimsonMat);
+        conduit.rotation.x = Math.PI / 2;
+        conduit.position.set(sx, 0.65, 0);
+        group.add(conduit);
+      }
+
+      // Dual intake ports on back (+Z) aligned to elevated belts
+      for (const sx of [-0.48, 0.48]) {
+        const intake = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.24), tealMat);
+        intake.position.set(sx, 0.62, 0.96);
+        group.add(intake);
+      }
+
+      // Floating rotating bio-teal cybernetic synthesis core
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.44, 0),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.bioTeal,
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 0.55,
+          roughness: 0.2,
+          metalness: 0.6,
+        })
+      );
+      core.position.y = 1.56;
+      core.castShadow = true;
+      group.add(core);
+      animPart = core;
+
+      addOutputPort(0.62);
+      addStatusLed(1.1);
+    } else if (type === 'storage') {
+      // Stark Chalk White `ST8` cargo container with Bio-Teal bumper frame (Image 1 crates!)
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.bioTeal,
+        code: 'ST8',
+        subcode: 'CARGO // C35',
+        stripes: true,
+      });
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(1.74, 1.46, 1.74),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.48, metalness: 0.12 })
+      );
+      body.position.y = 0.73;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.18, 1.82), carbonMat);
+      lid.position.y = 1.54;
+      lid.castShadow = true;
+      group.add(lid);
+
+      // Bio-Teal vertical corner guards
+      for (const [cx, cz] of [[-0.86, -0.86], [0.86, -0.86], [-0.86, 0.86], [0.86, 0.86]]) {
+        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), tealMat);
+        guard.position.set(cx, 0.75, cz);
+        group.add(guard);
+      }
+
+      // Bio-Teal intake chute on back (+Z) + Acid-Lime output port on front (-Z), both aligned to elevated belts
+      const intakeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.14), carbonMat);
+      intakeFrame.position.set(0, 0.62, 0.9);
+      group.add(intakeFrame);
+      const intakePort = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 0.18), tealMat);
+      intakePort.position.set(0, 0.62, 0.92);
+      group.add(intakePort);
+
+      addOutputPort(0.62);
+      addStatusLed(1.68);
+    } else if (type === 'power_pole') {
+      // Sleek Marathon Power Pole P-01: bolted carbon base, chalk-white mast, acid-lime collars, bio-teal crown
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.86), carbonMat);
+      base.position.y = 0.12;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      const lowerMast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 1.5, 8), carbonMat);
+      lowerMast.position.y = 0.95;
+      lowerMast.castShadow = true;
+      group.add(lowerMast);
+
+      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.22, 8), limeMat);
+      limeBand.position.y = 1.65;
+      group.add(limeBand);
+
+      const upperMast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 1.95, 8), whiteMat);
+      upperMast.position.y = 2.72;
+      upperMast.castShadow = true;
+      group.add(upperMast);
+
+      // Crossarm insulator assembly at top
+      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.14), carbonMat);
+      crossarm.position.y = 3.58;
+      crossarm.castShadow = true;
+      group.add(crossarm);
+
+      for (const ix of [-0.46, 0.46]) {
+        const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.22, 8), tealMat);
+        insulator.position.set(ix, 3.72, 0);
+        group.add(insulator);
+      }
+
+      // Top status crown LED (also cable attach pin!)
+      const crown = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 0.9,
+        })
+      );
+      crown.position.y = 3.82;
+      group.add(crown);
+      led = crown;
+    } else if (type === 'biomass_burner') {
+      // Marathon Biomass Burner G-01: Acid-Lime & Carbon generator with combustion window & spinning turbine
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.acidLime,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'G01',
+        subcode: '30MW // BIO-GEN',
+        stripes: true,
+        dotGrid: true,
+      });
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(1.82, 1.48, 1.82),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.3 })
+      );
+      body.position.y = 0.74;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      // Acid-Lime top housing cowl
+      const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.24, 1.74), limeMat);
+      cowl.position.y = 1.6;
+      cowl.castShadow = true;
+      group.add(cowl);
+
+      // Glowing organic combustion chamber window on front (-Z)
+      const fireWindow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.92, 0.36, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: '#b8e617',
+          emissive: '#84cc16',
+          emissiveIntensity: 1.1,
+        })
+      );
+      fireWindow.position.set(0, 0.82, -0.92);
+      group.add(fireWindow);
+
+      // Back fuel intake hopper (+Z aligned to belt height so belts can auto-feed Biomass/Coal!)
+      const hopper = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.22), tealMat);
+      hopper.position.set(0, 0.62, 0.94);
+      group.add(hopper);
+
+      // Twin exhaust stacks
+      for (const sx of [-0.55, 0.55]) {
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.95, 8), carbonMat);
+        stack.position.set(sx, 2.15, 0.45);
+        stack.castShadow = true;
+        group.add(stack);
+      }
+
+      // Spinning chrome/lime turbine rotor on top
+      const rotorGroup = new THREE.Group();
+      rotorGroup.position.set(0, 1.92, -0.15);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 10), chromeMat);
+      rotorGroup.add(hub);
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.16), limeMat);
+        blade.rotation.y = (i * Math.PI) / 4;
+        rotorGroup.add(blade);
+      }
+      group.add(rotorGroup);
+      animPart = rotorGroup;
+
+      // Overhead cable mast pin on generator
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.95, 6), whiteMat);
+      pinMast.position.set(0, 2.2, -0.55);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), tealMat);
+      pinCap.position.set(0, 2.68, -0.55);
+      group.add(pinCap);
+
+      addStatusLed(1.78);
+    }
+
+    return { group, type, animPart, led };
+  }
+
+  private createItemMesh(item: ItemId): THREE.Mesh {
+    const def = ITEMS[item];
+    let geo = this.itemGeoCache.get(def.shape);
+    if (!geo) {
+      switch (def.shape) {
+        case 'ore': geo = new THREE.OctahedronGeometry(0.18, 0); break;
+        case 'ingot': geo = new THREE.BoxGeometry(0.32, 0.14, 0.2); break;
+        case 'plate': geo = new THREE.BoxGeometry(0.32, 0.08, 0.32); break;
+        case 'rod': geo = new THREE.CylinderGeometry(0.06, 0.06, 0.38, 8); geo.rotateZ(Math.PI / 2); break;
+        case 'coil': geo = new THREE.TorusGeometry(0.14, 0.055, 8, 14); geo.rotateX(Math.PI / 2); break;
+        case 'board': geo = new THREE.BoxGeometry(0.3, 0.07, 0.24); break;
+        case 'frame': geo = new THREE.BoxGeometry(0.28, 0.28, 0.28); break;
+        case 'core': geo = new THREE.OctahedronGeometry(0.2, 0); break;
+      }
+      this.itemGeoCache.set(def.shape, geo);
+    }
+
+    let mat = this.itemMatCache.get(item);
+    if (!mat) {
+      const isMineralMatte = item === 'stone' || item === 'concrete' || item === 'wood' || item === 'leaves' || item === 'biomass';
+      mat = new THREE.MeshStandardMaterial({
+        color: def.color,
+        roughness: isMineralMatte ? 0.84 : 0.3,
+        metalness: isMineralMatte ? 0.08 : 0.55,
+        emissive: def.tier >= 4 ? def.color : '#000000',
+        emissiveIntensity: def.tier >= 4 ? 0.45 : 0,
+      });
+      this.itemMatCache.set(item, mat);
+    }
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    return mesh;
+  }
+
+  private createRemotePlayerMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const shell = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.34, 1.0, 4, 8),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.35 })
+    );
+    shell.position.y = 0.9;
+    shell.castShadow = true;
+    g.add(shell);
+
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.16, 0.22),
+      new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 0.8,
+      })
+    );
+    visor.position.set(0, 1.48, -0.24);
+    g.add(visor);
+    return g;
+  }
+
+  /**
+   * Renders a crisp offscreen 3D studio portrait of any BuildingType directly from its actual
+   * Marathon mesh and caches it as a PNG data URL for the Build Catalog cards.
+   */
+  public getBuildingThumbnail(type: BuildingType): string {
+    const cached = this.thumbnailCache.get(type);
+    if (cached) return cached;
+
+    const width = 320;
+    const height = 200;
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+
+    const thumbScene = new THREE.Scene();
+    thumbScene.background = new THREE.Color('#10151c');
+
+    // Studio 3-point Marathon lighting
+    thumbScene.add(new THREE.HemisphereLight('#e6f0f8', '#1d2730', 1.15));
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.65);
+    keyLight.position.set(4, 7, 5);
+    thumbScene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.75);
+    rimLight.position.set(-5, 3, -4);
+    thumbScene.add(rimLight);
+
+    // Subtle dark blueprint pedestal plate beneath the unit
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 3.2),
+      new THREE.MeshStandardMaterial({ color: '#1a212b', roughness: 0.9 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.01;
+    thumbScene.add(floor);
+
+    const grid = new THREE.GridHelper(3.2, 4, 0x15d4b6, 0x2a3442);
+    grid.position.y = 0.0;
+    thumbScene.add(grid);
+
+    const { group } = this.createBuildingMesh(type);
+    // Slight angle so both front/side decals and top silhouettes read cleanly
+    group.rotation.y = type === 'belt' ? 0.35 : 0.15;
+    thumbScene.add(group);
+
+    // Auto-frame the bounding box so every current & future unit fills the thumbnail cleanly
+    const box = new THREE.Box3().setFromObject(group);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1.2);
+    const zoom = type === 'belt' ? 1.45 : 1.72;
+    const dist = maxDim * zoom;
+
+    const thumbCam = new THREE.PerspectiveCamera(34, width / height, 0.1, 50);
+    thumbCam.position.set(center.x + dist * 0.78, center.y + dist * 0.62, center.z + dist * 0.85);
+    thumbCam.lookAt(center.x, center.y * 0.92, center.z);
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevToneMapping = this.renderer.toneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.setRenderTarget(rt);
+    this.renderer.clear();
+    this.renderer.render(thumbScene, thumbCam);
+
+    const pixels = new Uint8Array(width * height * 4);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.toneMapping = prevToneMapping;
+    rt.dispose();
+
+    // Linear -> sRGB LUT + vertical flip into PNG data URL
+    const srgbLut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const lin = i / 255;
+      const enc = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+      srgbLut[i] = Math.min(255, Math.max(0, Math.round(enc * 255)));
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = width;
+    outCanvas.height = height;
+    const ctx = outCanvas.getContext('2d')!;
+    const imgData = ctx.createImageData(width, height);
+    const dst = imgData.data;
+
+    for (let y = 0; y < height; y++) {
+      const srcRow = (height - 1 - y) * width * 4;
+      const dstRow = y * width * 4;
+      for (let x = 0; x < width * 4; x += 4) {
+        dst[dstRow + x] = srgbLut[pixels[srcRow + x]];
+        dst[dstRow + x + 1] = srgbLut[pixels[srcRow + x + 1]];
+        dst[dstRow + x + 2] = srgbLut[pixels[srcRow + x + 2]];
+        dst[dstRow + x + 3] = 255;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const url = outCanvas.toDataURL('image/png');
+    this.thumbnailCache.set(type, url);
+    return url;
+  }
+}

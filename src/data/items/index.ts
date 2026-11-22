@@ -1,0 +1,13 @@
+import { ItemDefinition } from '../schema';
+
+/**
+ * Merged Project Tau Ceti Item Registry.
+ * Populated layer-by-layer (layer_0.ts .. layer_8.ts) and gated by `npm run test:dag`.
+ */
+export const ITEM_LAYERS: readonly (readonly ItemDefinition[])[] = [];
+
+export const ALL_TAU_CETI_ITEMS: ItemDefinition[] = ITEM_LAYERS.flat();
+
+export const TAU_CETI_ITEMS_BY_ID: Record<string, ItemDefinition> = Object.fromEntries(
+  ALL_TAU_CETI_ITEMS.map((item) => [item.id, item])
+);

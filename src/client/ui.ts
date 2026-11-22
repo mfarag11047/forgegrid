@@ -1,0 +1,1246 @@
+import {
+  BUILDING_CATEGORIES,
+  BUILDING_LIST,
+  BUILDINGS,
+  FUEL_BURN_SECONDS,
+  getRecipesForMachine,
+  ITEMS,
+  POWER_SPECS,
+  RECIPES,
+  RECIPES_BY_ID,
+} from '../shared/recipes';
+import { GameTransport } from '../shared/transport';
+import {
+  BuildingCategory,
+  BuildingEntity,
+  BuildingType,
+  ItemId,
+  ItemStack,
+  MachineCategory,
+  STORAGE_SLOT_COUNT,
+  STORAGE_STACK_SIZE,
+  tileKey,
+  WorldState,
+} from '../shared/types';
+import { StreamingStats } from './chunkStreamer';
+import { InputMode } from './gamepad';
+import { getItemIcon } from './itemIcons';
+
+export type ToolSelection = 'interact' | 'wire' | BuildingType;
+
+export interface HotbarSlot {
+  key: string;
+  id: ToolSelection;
+  label: string;
+}
+
+export const HOTBAR_TOOLS: HotbarSlot[] = [
+  { key: '1', id: 'interact', label: 'Mine / Use' },
+  { key: '2', id: 'wire', label: 'Cable' },
+  { key: '3', id: 'miner', label: 'Miner' },
+  { key: '4', id: 'belt', label: 'Belt' },
+  { key: '5', id: 'smelter', label: 'Smelter' },
+  { key: '6', id: 'constructor', label: 'Fabricator' },
+  { key: '7', id: 'power_pole', label: 'Power Pole' },
+  { key: '8', id: 'biomass_burner', label: 'Bio Burner' },
+];
+
+export class GameUI {
+  private hotbarEl = document.getElementById('hotbar')!;
+  private targetPromptEl = document.getElementById('target-prompt')!;
+  private dismantleRingEl = document.getElementById('dismantle-ring')!;
+  private dismantleRingFillEl = document.getElementById('dismantle-ring-fill') as unknown as SVGCircleElement;
+  private controlsHelpEl = document.getElementById('controls-help')!;
+  private inputBadgeEl = document.getElementById('input-mode-badge')!;
+  private toastEl = document.getElementById('toast')!;
+  private statPowerEl = document.getElementById('stat-power')!;
+  private statChunksEl = document.getElementById('stat-chunks')!;
+  private statTickEl = document.getElementById('stat-tick')!;
+  private statBuildingsEl = document.getElementById('stat-buildings')!;
+  private statItemsEl = document.getElementById('stat-items')!;
+
+  private buildModal = document.getElementById('build-modal')!;
+  private buildCategoriesEl = document.getElementById('build-categories')!;
+  private buildGridEl = document.getElementById('build-grid')!;
+  private buildSearchEl = document.getElementById('build-search') as HTMLInputElement;
+  private buildCountBadgeEl = document.getElementById('build-count-badge')!;
+
+  private inspectorModal = document.getElementById('inspector-modal')!;
+  private inspectorTitle = document.getElementById('inspector-title')!;
+  private inspectorBody = document.getElementById('inspector-body')!;
+
+  private craftModal = document.getElementById('craft-modal')!;
+  private inventoryListEl = document.getElementById('inventory-list')!;
+  private recipeListEl = document.getElementById('recipe-list')!;
+
+  private toastTimer: number | null = null;
+  private inspectedTile: { gx: number; gz: number } | null = null;
+  private craftOpen = false;
+  private buildOpen = false;
+  private buildCategory: 'all' | BuildingCategory = 'all';
+  private buildSearchQuery = '';
+  private lastBuildInvSig = '';
+  private lastInspectorSig = '';
+  private lastCraftInvSig = '';
+  private inputMode: InputMode = 'kbm';
+  private activeTool: ToolSelection = 'interact';
+  private modalFocusIdx = 0;
+
+  constructor(
+    private transport: GameTransport,
+    private onSelectTool: (tool: ToolSelection) => void,
+    private onModalChange: (open: boolean) => void,
+    private onRequestBuildCatalog: () => void,
+    private getBuildingThumbnail: (type: BuildingType) => string
+  ) {
+    document.getElementById('build-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('inspector-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('craft-close')!.addEventListener('click', () => this.closeModals());
+
+    this.buildSearchEl.addEventListener('input', () => {
+      this.buildSearchQuery = this.buildSearchEl.value.trim().toLowerCase();
+      this.modalFocusIdx = 0;
+      this.renderBuildCatalog(this.transport.getWorldState());
+    });
+
+    this.setInputMode('kbm');
+  }
+
+  public getInputMode(): InputMode {
+    return this.inputMode;
+  }
+
+  public isBuildCatalogOpen(): boolean {
+    return this.buildOpen;
+  }
+
+  public getActiveModalElement(): HTMLElement | null {
+    if (this.buildOpen) return this.buildModal;
+    if (this.inspectedTile) return this.inspectorModal;
+    if (this.craftOpen) return this.craftModal;
+    return null;
+  }
+
+  public isSearchFocused(): boolean {
+    return document.activeElement === this.buildSearchEl;
+  }
+
+  public setInputMode(mode: InputMode): void {
+    this.inputMode = mode;
+
+    this.inputBadgeEl.textContent = mode === 'gamepad' ? 'XBOX CONTROLLER' : 'KB / MOUSE';
+    this.inputBadgeEl.className = `badge input-badge ${mode}`;
+
+    this.renderControlsHelp();
+    this.renderHotbar(this.activeTool);
+    if (this.isAnyModalOpen()) {
+      if (this.buildOpen) this.renderBuildCategories();
+      this.applyModalFocus();
+    }
+  }
+
+  private renderControlsHelp(): void {
+    if (this.inputMode === 'gamepad') {
+      if (this.buildOpen) {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Category &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
+      } else if (this.isAnyModalOpen()) {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Click Slot / Craft &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
+      } else {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Move &nbsp; <span class="xb-shoulder">L3</span> Sprint &nbsp; <span class="xb-shoulder">RS</span> Look &nbsp; <span class="xb-btn xb-a">A</span> Jump &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Hotbar &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Catalog &nbsp; <span class="xb-shoulder">Menu</span>/<span class="xb-shoulder">D-Dn</span> Inventory</div>
+          <div><span class="xb-shoulder">RT</span> Mine / Place / Wire &nbsp; <span class="xb-shoulder">HOLD LT</span> Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-btn xb-b">B</span> Reset / Cancel</div>
+        `;
+      }
+    } else {
+      this.controlsHelpEl.innerHTML = `
+        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Mouse</kbd> Look &nbsp; <kbd>Q</kbd> Build Catalog &nbsp; <kbd>Tab</kbd> Craft / Tech Tree</div>
+        <div><kbd>1-8</kbd> Hotbar (<kbd>2</kbd> Cable) &nbsp; <kbd>LMB</kbd> Mine / Place / Wire &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>HOLD X</kbd> Dismantle</div>
+      `;
+    }
+  }
+
+  public isAnyModalOpen(): boolean {
+    return this.inspectedTile !== null || this.craftOpen || this.buildOpen;
+  }
+
+  public closeModals(): void {
+    this.inspectedTile = null;
+    this.craftOpen = false;
+    this.buildOpen = false;
+    this.modalFocusIdx = 0;
+    this.buildSearchEl.blur();
+    this.buildModal.classList.add('hidden');
+    this.inspectorModal.classList.add('hidden');
+    this.craftModal.classList.add('hidden');
+    this.renderControlsHelp();
+    this.onModalChange(false);
+  }
+
+  public toggleBuildCatalog(state: WorldState): void {
+    if (this.buildOpen) {
+      this.closeModals();
+    } else {
+      this.inspectedTile = null;
+      this.craftOpen = false;
+      this.modalFocusIdx = 0;
+      this.inspectorModal.classList.add('hidden');
+      this.craftModal.classList.add('hidden');
+      this.buildOpen = true;
+      this.buildModal.classList.remove('hidden');
+      this.renderControlsHelp();
+      this.onModalChange(true);
+      this.renderBuildCatalog(state);
+    }
+  }
+
+  public cycleBuildCategory(delta: -1 | 1, state: WorldState): void {
+    if (!this.buildOpen) return;
+    const idx = BUILDING_CATEGORIES.findIndex((c) => c.id === this.buildCategory);
+    const next = (idx + delta + BUILDING_CATEGORIES.length) % BUILDING_CATEGORIES.length;
+    this.buildCategory = BUILDING_CATEGORIES[next].id;
+    this.modalFocusIdx = 0;
+    this.renderBuildCatalog(state);
+  }
+
+  public toggleCraftModal(state: WorldState): void {
+    if (this.craftOpen) {
+      this.closeModals();
+    } else {
+      this.inspectedTile = null;
+      this.buildOpen = false;
+      this.modalFocusIdx = 0;
+      this.inspectorModal.classList.add('hidden');
+      this.buildModal.classList.add('hidden');
+      this.craftOpen = true;
+      this.lastCraftInvSig = '';
+      this.craftModal.classList.remove('hidden');
+      this.renderControlsHelp();
+      this.onModalChange(true);
+      this.renderCraftModal(state);
+    }
+  }
+
+  public openInspector(gx: number, gz: number, state: WorldState): void {
+    const b = state.buildings[tileKey(gx, gz)];
+    if (!b) return;
+    this.craftOpen = false;
+    this.buildOpen = false;
+    this.modalFocusIdx = 0;
+    this.craftModal.classList.add('hidden');
+    this.buildModal.classList.add('hidden');
+    this.inspectedTile = { gx, gz };
+    this.lastInspectorSig = '';
+    this.inspectorModal.classList.remove('hidden');
+    this.renderControlsHelp();
+    this.onModalChange(true);
+    this.renderInspector(state);
+  }
+
+  public navigateModal(delta: -1 | 1): void {
+    const buttons = this.getModalActionButtons();
+    if (buttons.length === 0) return;
+    this.modalFocusIdx = (this.modalFocusIdx + delta + buttons.length) % buttons.length;
+    this.applyModalFocus(true);
+  }
+
+  public confirmModalSelection(): void {
+    const buttons = this.getModalActionButtons();
+    if (buttons.length === 0) return;
+    const clamped = Math.max(0, Math.min(this.modalFocusIdx, buttons.length - 1));
+    buttons[clamped]?.click();
+  }
+
+  private getModalActionButtons(): HTMLButtonElement[] {
+    if (this.buildOpen) {
+      return Array.from(this.buildGridEl.querySelectorAll<HTMLButtonElement>('button.btn-equip'));
+    }
+    const root = this.inspectedTile ? this.inspectorBody : this.craftOpen ? this.recipeListEl : null;
+    if (!root) return [];
+    return Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn:not(:disabled)'));
+  }
+
+  private applyModalFocus(_scrollIntoView = false): void {
+    // Menu focus & hover highlights are driven directly by VirtualGamepadCursor in gamepad mode
+  }
+
+  public renderHotbar(activeTool: ToolSelection): void {
+    this.activeTool = activeTool;
+    this.hotbarEl.innerHTML = '';
+
+    // Quick clickable Build Catalog trigger on left of hotbar
+    const catBtn = document.createElement('div');
+    catBtn.className = 'hotbar-catalog-btn';
+    catBtn.innerHTML = `
+      <div class="slot-key">${this.inputMode === 'gamepad' ? 'VIEW' : '[Q]'}</div>
+      <div class="slot-name">Catalog</div>
+      <div class="slot-cost">${BUILDING_LIST.length} Units</div>
+    `;
+    catBtn.addEventListener('click', () => this.onRequestBuildCatalog());
+    this.hotbarEl.appendChild(catBtn);
+
+    if (this.inputMode === 'gamepad') {
+      const lb = document.createElement('div');
+      lb.className = 'hotbar-bumper';
+      lb.textContent = '◀ LB';
+      this.hotbarEl.appendChild(lb);
+    }
+
+    for (const slot of HOTBAR_TOOLS) {
+      const div = document.createElement('div');
+      div.className = `hotbar-slot${slot.id === activeTool ? ' active' : ''}`;
+
+      let costText = this.inputMode === 'gamepad' ? 'RT Mine / Y Use' : 'LMB Mine / E Use';
+      if (slot.id === 'wire') {
+        costText = '1 Copper Wire';
+      } else if (slot.id !== 'interact') {
+        const def = BUILDINGS[slot.id];
+        costText = def.costs.map((c) => `${c.amount} ${ITEMS[c.item].name.split(' ')[0]}`).join(', ');
+      }
+
+      const keyLabel = this.inputMode === 'gamepad'
+        ? (slot.id === activeTool ? 'ACTIVE' : '•')
+        : `[${slot.key}]`;
+
+      div.innerHTML = `
+        <div class="slot-key">${keyLabel}</div>
+        <div class="slot-name">${slot.label}</div>
+        <div class="slot-cost">${costText}</div>
+      `;
+      div.addEventListener('click', () => this.onSelectTool(slot.id));
+      this.hotbarEl.appendChild(div);
+    }
+
+    if (this.inputMode === 'gamepad') {
+      const rb = document.createElement('div');
+      rb.className = 'hotbar-bumper';
+      rb.textContent = 'RB ▶';
+      this.hotbarEl.appendChild(rb);
+    }
+  }
+
+  public showToast(msg: string): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.remove('hidden');
+    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+    }, 2000);
+  }
+
+  public setTargetPromptHtml(html: string | null, dismantling = false): void {
+    if (!html) {
+      this.targetPromptEl.classList.add('hidden');
+      this.targetPromptEl.classList.remove('dismantling');
+    } else {
+      this.targetPromptEl.innerHTML = html;
+      this.targetPromptEl.classList.remove('hidden');
+      this.targetPromptEl.classList.toggle('dismantling', dismantling);
+    }
+  }
+
+  public setDismantleRingProgress(progress: number): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    if (clamped <= 0.001) {
+      this.dismantleRingEl.classList.add('hidden');
+      return;
+    }
+    const circumference = 2 * Math.PI * 19; // matches r="19" in index.html
+    this.dismantleRingFillEl.style.strokeDasharray = `${circumference.toFixed(2)}`;
+    this.dismantleRingFillEl.style.strokeDashoffset = `${(circumference * (1 - clamped)).toFixed(2)}`;
+    this.dismantleRingEl.classList.remove('hidden');
+  }
+
+  public updateHUD(state: WorldState, streamStats?: StreamingStats): void {
+    const buildings = Object.values(state.buildings);
+    const inTransit = buildings.reduce((sum, b) => sum + b.beltItems.length, 0);
+
+    // Aggregate total world generation & demand for top telemetry pill
+    let totalCap = 0;
+    let totalDemand = 0;
+    let anyOverload = false;
+    for (const b of buildings) {
+      totalDemand += POWER_SPECS[b.type].demandMW;
+      if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
+        totalCap += POWER_SPECS[b.type].capacityMW;
+      }
+      if (b.powerStatus === 'overloaded') anyOverload = true;
+    }
+
+    this.statPowerEl.textContent = anyOverload
+      ? `⚡ OVERLOAD ${totalDemand}/${totalCap} MW`
+      : `⚡ ${totalDemand} / ${totalCap} MW`;
+    this.statPowerEl.className = `power-stat${anyOverload || (totalDemand > 0 && totalCap === 0) ? ' warn' : ''}`;
+
+    if (streamStats) {
+      this.statChunksEl.textContent = `View: ${streamStats.visibleChunks}/${streamStats.loadedChunks} Chunks`;
+    }
+    this.statTickEl.textContent = `Tick: ${state.tick}`;
+    this.statBuildingsEl.textContent = `Buildings: ${buildings.length}`;
+    this.statItemsEl.textContent = `On Belts: ${inTransit}`;
+
+    if (this.inspectedTile) {
+      this.renderInspector(state);
+    } else if (this.craftOpen) {
+      this.renderCraftModal(state);
+    } else if (this.buildOpen) {
+      const invSig = JSON.stringify(state.players[this.transport.localPlayerId]?.inventory ?? {});
+      if (invSig !== this.lastBuildInvSig) {
+        this.lastBuildInvSig = invSig;
+        this.renderBuildCatalog(state);
+      }
+    }
+  }
+
+  private renderBuildCategories(): void {
+    this.buildCategoriesEl.innerHTML = '';
+
+    if (this.inputMode === 'gamepad') {
+      const lb = document.createElement('span');
+      lb.className = 'xb-shoulder';
+      lb.textContent = 'LB';
+      this.buildCategoriesEl.appendChild(lb);
+    }
+
+    for (const cat of BUILDING_CATEGORIES) {
+      const count = cat.id === 'all'
+        ? BUILDING_LIST.length
+        : BUILDING_LIST.filter((b) => b.category === cat.id).length;
+
+      const btn = document.createElement('button');
+      btn.className = `cat-tab${this.buildCategory === cat.id ? ' active' : ''}`;
+      btn.textContent = `${cat.label} (${count})`;
+      btn.addEventListener('click', () => {
+        this.buildCategory = cat.id;
+        this.modalFocusIdx = 0;
+        this.renderBuildCatalog(this.transport.getWorldState());
+      });
+      this.buildCategoriesEl.appendChild(btn);
+    }
+
+    if (this.inputMode === 'gamepad') {
+      const rb = document.createElement('span');
+      rb.className = 'xb-shoulder';
+      rb.textContent = 'RB';
+      this.buildCategoriesEl.appendChild(rb);
+    }
+  }
+
+  private renderBuildCatalog(state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    this.lastBuildInvSig = JSON.stringify(player?.inventory ?? {});
+    this.renderBuildCategories();
+
+    const filtered = BUILDING_LIST.filter((b) => {
+      if (this.buildCategory !== 'all' && b.category !== this.buildCategory) return false;
+      if (this.buildSearchQuery) {
+        const hay = `${b.name} ${b.code} ${b.category} ${b.specs} ${b.shortDesc}`.toLowerCase();
+        return hay.includes(this.buildSearchQuery);
+      }
+      return true;
+    });
+
+    this.buildCountBadgeEl.textContent = `${filtered.length} / ${BUILDING_LIST.length} UNITS`;
+    this.buildGridEl.innerHTML = '';
+
+    if (filtered.length === 0) {
+      this.buildGridEl.innerHTML = '<div class="recipe-meta">No blueprints match your filter.</div>';
+      return;
+    }
+
+    for (const def of filtered) {
+      const card = document.createElement('div');
+      const isEquipped = this.activeTool === def.type;
+      card.className = `build-card${isEquipped ? ' equipped' : ''}`;
+
+      const stripeColor = def.type === 'belt' ? '#b8e617' : def.color;
+      const thumbUrl = this.getBuildingThumbnail(def.type);
+      const costsHtml = def.costs
+        .map((c) => {
+          const have = player?.inventory[c.item] ?? 0;
+          const ok = have >= c.amount;
+          return `<span class="cost-chip ${ok ? 'ok' : 'short'}">${ITEMS[c.item].name} ${have}/${c.amount}</span>`;
+        })
+        .join('');
+
+      card.innerHTML = `
+        <div class="build-card-stripe" style="background:${stripeColor}"></div>
+        <div>
+          <div class="build-card-top">
+            <div class="build-name">${def.name}</div>
+            <span class="build-tier">T${def.tier}</span>
+          </div>
+          <div class="build-thumb-wrap">
+            <img class="build-thumb" src="${thumbUrl}" alt="${def.name}" />
+            <span class="build-thumb-code">${def.code}</span>
+            <span class="build-thumb-cat">${def.category}</span>
+          </div>
+          <div class="build-specs">${def.specs}</div>
+          <div class="build-desc">${def.shortDesc}</div>
+        </div>
+        <div class="build-costs">${costsHtml}</div>
+      `;
+
+      const actions = document.createElement('div');
+      actions.className = 'build-actions';
+
+      const equipBtn = document.createElement('button');
+      equipBtn.className = 'btn btn-equip';
+      equipBtn.textContent = isEquipped ? 'Equipped — Place' : 'Equip & Place';
+      equipBtn.addEventListener('click', () => {
+        this.onSelectTool(def.type);
+        this.closeModals();
+        this.showToast(`Equipped ${def.name}`);
+      });
+      actions.appendChild(equipBtn);
+
+      const pinBtn = document.createElement('button');
+      pinBtn.className = 'btn secondary';
+      const existingSlot = HOTBAR_TOOLS.find((s) => s.id === def.type);
+      pinBtn.textContent = existingSlot ? `Slot ${existingSlot.key}` : 'Pin Slot';
+      pinBtn.title = 'Pin this blueprint into your active build hotbar slot';
+      pinBtn.addEventListener('click', () => {
+        this.pinBuildingToHotbar(def.type);
+        this.renderBuildCatalog(state);
+      });
+      actions.appendChild(pinBtn);
+
+      card.appendChild(actions);
+      this.buildGridEl.appendChild(card);
+    }
+
+    this.applyModalFocus();
+  }
+
+  private pinBuildingToHotbar(type: BuildingType): void {
+    const existing = HOTBAR_TOOLS.find((s) => s.id === type);
+    if (existing) {
+      this.onSelectTool(type);
+      this.showToast(`${BUILDINGS[type].name} is on Slot [${existing.key}]`);
+      return;
+    }
+    // Pin into active build slot (3..8), defaulting to slot 8 if on Mine/Cable
+    const activeIdx = HOTBAR_TOOLS.findIndex((s) => s.id === this.activeTool);
+    const targetIdx = activeIdx >= 2 ? activeIdx : HOTBAR_TOOLS.length - 1;
+    HOTBAR_TOOLS[targetIdx] = {
+      key: HOTBAR_TOOLS[targetIdx].key,
+      id: type,
+      label: BUILDINGS[type].name.split(' ')[0],
+    };
+    this.onSelectTool(type);
+    this.showToast(`Pinned ${BUILDINGS[type].name} to Slot [${HOTBAR_TOOLS[targetIdx].key}]`);
+  }
+
+  private bagToStacks(bag: Partial<Record<ItemId, number>>, slotCount: number, stackSize = STORAGE_STACK_SIZE): Array<ItemStack | null> {
+    const slots: Array<ItemStack | null> = [];
+    for (const [k, rawCount] of Object.entries(bag)) {
+      let remaining = rawCount ?? 0;
+      const item = k as ItemId;
+      while (remaining > 0 && slots.length < slotCount) {
+        const count = Math.min(remaining, stackSize);
+        slots.push({ item, count });
+        remaining -= count;
+      }
+    }
+    while (slots.length < slotCount) {
+      slots.push(null);
+    }
+    return slots;
+  }
+
+  /**
+   * Builds a single visual icon slot for any grid inventory (Player, Crate, Smelter, Fabricator,
+   * Assembler, Miner, or Biomass Burner) — picture + corner count + fill bar, zero cluttering words.
+   */
+  private createIconSlot(opts: {
+    index: number;
+    stack: ItemStack | null;
+    maxStack?: number;
+    ghostItem?: ItemId;
+    disabled?: boolean;
+    hint?: string;
+    onClick?: () => void;
+  }): HTMLElement {
+    const maxStack = opts.maxStack ?? STORAGE_STACK_SIZE;
+    const idxStr = String(opts.index + 1).padStart(2, '0');
+
+    if (opts.stack && opts.stack.count > 0) {
+      const def = ITEMS[opts.stack.item];
+      const pct = Math.min(100, (opts.stack.count / maxStack) * 100);
+      const el = document.createElement(opts.onClick ? 'button' : 'div');
+      el.className = `${opts.onClick ? 'btn ' : ''}inv-slot filled`;
+      if (opts.onClick && opts.disabled) {
+        (el as HTMLButtonElement).disabled = true;
+      }
+      el.title = `${def.name} (${opts.stack.count}/${maxStack})${opts.hint ? ` — ${opts.hint}` : ''}`;
+      el.innerHTML = `
+        <span class="slot-idx">${idxStr}</span>
+        <img class="inv-slot-img" src="${getItemIcon(opts.stack.item)}" alt="${def.name}" />
+        <span class="inv-slot-count">${opts.stack.count}</span>
+        <span class="storage-stack-bar"><span style="width:${pct}%"></span></span>
+      `;
+      if (opts.onClick) {
+        el.addEventListener('click', opts.onClick);
+      }
+      return el;
+    }
+
+    const empty = document.createElement('div');
+    empty.className = `inv-slot empty${opts.ghostItem ? ' has-ghost' : ''}`;
+    if (opts.ghostItem) {
+      const gDef = ITEMS[opts.ghostItem];
+      empty.title = `Empty slot — accepts ${gDef.name}`;
+      empty.innerHTML = `
+        <span class="slot-idx">${idxStr}</span>
+        <img class="inv-slot-img ghost" src="${getItemIcon(opts.ghostItem)}" alt="${gDef.name}" />
+      `;
+    } else {
+      empty.innerHTML = `<span class="slot-idx">${idxStr}</span>`;
+    }
+    return empty;
+  }
+
+  private renderInspector(state: WorldState): void {
+    if (!this.inspectedTile) return;
+    const { gx, gz } = this.inspectedTile;
+    const b = state.buildings[tileKey(gx, gz)];
+    if (!b) {
+      this.closeModals();
+      return;
+    }
+    const def = BUILDINGS[b.type];
+    this.inspectorTitle.textContent = `${def.name} (${gx}, ${gz})`;
+
+    const player = state.players[this.transport.localPlayerId];
+    const sig = JSON.stringify({
+      type: b.type,
+      recipeId: b.recipeId,
+      inputs: b.inputs,
+      outputs: b.outputs,
+      storageSlots: b.storageSlots,
+      fuelInventory: b.fuelInventory,
+      powerStatus: b.powerStatus,
+      gridCapacityMW: b.gridCapacityMW,
+      gridDemandMW: b.gridDemandMW,
+      fuelActive: b.fuelBurnRemaining > 0,
+      powerLines: b.type === 'power_pole' ? state.powerLines.length : 0,
+      playerInv: player?.inventory ?? {},
+    });
+
+    // Update live progress/burn bars in-place without rebuilding DOM while user clicks slots
+    if (sig === this.lastInspectorSig && this.inspectorBody.children.length > 0) {
+      this.updateInspectorLiveBars(b);
+      return;
+    }
+    this.lastInspectorSig = sig;
+
+    const container = document.createElement('div');
+
+    // Power status banner for powered production/extraction machines
+    if (b.type === 'miner' || b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+      const drawMW = POWER_SPECS[b.type].demandMW;
+      const banner = document.createElement('div');
+      const statusClass = b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered';
+      banner.className = `power-banner ${statusClass}`;
+      const statusText =
+        b.powerStatus === 'powered'
+          ? `⚡ ONLINE • DRAW ${drawMW} MW`
+          : b.powerStatus === 'overloaded'
+            ? `⚠ GRID OVERLOAD (${b.gridDemandMW}/${b.gridCapacityMW} MW)`
+            : `⚠ NO POWER (${drawMW} MW REQ) — WIRE WITH [2] CABLE`;
+      banner.innerHTML = `<span>${statusText}</span><span>GRID ${b.gridDemandMW}/${b.gridCapacityMW} MW</span>`;
+      container.appendChild(banner);
+    }
+
+    if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+      this.renderProcessorPanel(container, b, state);
+    } else if (b.type === 'storage') {
+      this.renderStorageGrid(container, b, state);
+    } else if (b.type === 'miner') {
+      const node = state.nodes[tileKey(gx, gz)];
+      const info = document.createElement('p');
+      info.className = 'recipe-meta';
+      info.style.marginBottom = '10px';
+      info.textContent = node
+        ? `Extracting ${ITEMS[node.resource].name} (${node.purity} node) automatically.`
+        : 'No ore node detected beneath miner.';
+      container.appendChild(info);
+
+      const outLabel = document.createElement('div');
+      outLabel.className = 'section-label';
+      outLabel.textContent = 'Output Slots (Click Icon to Collect)';
+      container.appendChild(outLabel);
+
+      const outGrid = document.createElement('div');
+      outGrid.className = 'inv-grid cols-4';
+      const outStacks = this.bagToStacks(b.outputs, 4, 50);
+      outStacks.forEach((stack, i) => {
+        outGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack,
+            ghostItem: !stack && i === 0 && node ? node.resource : undefined,
+            hint: 'Click to take',
+            onClick: stack
+              ? () => {
+                  const res = this.transport.sendCommand({
+                    type: 'TAKE_FROM_BUILDING',
+                    playerId: this.transport.localPlayerId,
+                    gx: b.gx,
+                    gz: b.gz,
+                    item: stack.item,
+                    amount: stack.count,
+                  });
+                  if (res.message) this.showToast(res.message);
+                  this.lastInspectorSig = '';
+                  this.renderInspector(this.transport.getWorldState());
+                }
+              : undefined,
+          })
+        );
+      });
+      container.appendChild(outGrid);
+    } else if (b.type === 'biomass_burner') {
+      this.renderBiomassBurnerPanel(container, b, state);
+    } else if (b.type === 'power_pole') {
+      this.renderPowerPolePanel(container, b, state);
+    } else {
+      const p = document.createElement('p');
+      p.className = 'recipe-meta';
+      p.textContent = `Conveyor Belt carrying ${b.beltItems.length} item(s).`;
+      container.appendChild(p);
+    }
+
+    this.inspectorBody.innerHTML = '';
+    this.inspectorBody.appendChild(container);
+    this.applyModalFocus();
+  }
+
+  private updateInspectorLiveBars(b: BuildingEntity): void {
+    const fill = this.inspectorBody.querySelector<HTMLElement>('[data-live-fill]');
+    const label = this.inspectorBody.querySelector<HTMLElement>('[data-live-label]');
+    if (!fill || !label) return;
+
+    if (b.type === 'biomass_burner') {
+      const active = b.fuelBurnRemaining > 0;
+      const pct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
+      fill.style.width = `${pct}%`;
+      label.textContent = `Active Fuel Burn — ${active ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}`;
+    } else if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+      const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+      const pct = recipe ? Math.min(100, (b.craftProgress / recipe.craftTime) * 100) : 0;
+      fill.style.width = `${pct}%`;
+      label.textContent = `Crafting Progress ${recipe ? `— ${recipe.name} (${pct.toFixed(0)}%)` : '(Idle)'}`;
+    }
+  }
+
+  private renderProcessorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+    const pct = recipe ? Math.min(100, (b.craftProgress / recipe.craftTime) * 100) : 0;
+
+    // Live Crafting Progress Bar
+    const progWrap = document.createElement('div');
+    progWrap.innerHTML = `
+      <div class="section-label" data-live-label>Crafting Progress ${recipe ? `— ${recipe.name} (${pct.toFixed(0)}%)` : '(Idle)'}</div>
+      <div class="progress-bar"><div class="progress-fill" data-live-fill style="width:${pct}%"></div></div>
+    `;
+    parent.appendChild(progWrap);
+
+    // Side-by-side Input Grid -> Output Grid (with ghosted expected item icons!)
+    const ioRow = document.createElement('div');
+    ioRow.className = 'machine-io-row';
+
+    // Input Slots Grid
+    const inCol = document.createElement('div');
+    const inHeader = document.createElement('div');
+    inHeader.className = 'section-label';
+    inHeader.textContent = 'Input Slots';
+    inCol.appendChild(inHeader);
+
+    const inGrid = document.createElement('div');
+    inGrid.className = 'inv-grid cols-2';
+    const inSlotCount = recipe ? Math.max(2, recipe.inputs.length) : 2;
+    const inStacks = this.bagToStacks(b.inputs, inSlotCount, 50);
+    // Align recipe inputs cleanly with ghost hints so player immediately sees which ore/part goes in!
+    for (let i = 0; i < inSlotCount; i++) {
+      const expectedItem = recipe?.inputs[i]?.item;
+      let stack: ItemStack | null = null;
+      if (expectedItem && (b.inputs[expectedItem] ?? 0) > 0) {
+        stack = { item: expectedItem, count: b.inputs[expectedItem]! };
+      } else if (!expectedItem) {
+        stack = inStacks[i];
+      }
+      inGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack ? expectedItem : undefined,
+        })
+      );
+    }
+    inCol.appendChild(inGrid);
+    ioRow.appendChild(inCol);
+
+    const arrow = document.createElement('div');
+    arrow.className = 'machine-io-arrow';
+    arrow.textContent = '→';
+    ioRow.appendChild(arrow);
+
+    // Output Slots Grid (Click to collect!)
+    const outCol = document.createElement('div');
+    const outHeader = document.createElement('div');
+    outHeader.className = 'section-label';
+    outHeader.textContent = 'Output (Click to Take)';
+    outCol.appendChild(outHeader);
+
+    const outGrid = document.createElement('div');
+    outGrid.className = 'inv-grid cols-2';
+    const outStacks = this.bagToStacks(b.outputs, 2, 50);
+    for (let i = 0; i < 2; i++) {
+      const stack = outStacks[i];
+      outGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack && i === 0 ? recipe?.output.item : undefined,
+          hint: 'Click to collect',
+          onClick: stack
+            ? () => {
+                const res = this.transport.sendCommand({
+                  type: 'TAKE_FROM_BUILDING',
+                  playerId: this.transport.localPlayerId,
+                  gx: b.gx,
+                  gz: b.gz,
+                  item: stack.item,
+                  amount: stack.count,
+                });
+                if (res.message) this.showToast(res.message);
+                this.lastInspectorSig = '';
+                this.renderInspector(this.transport.getWorldState());
+              }
+            : undefined,
+        })
+      );
+    }
+    outCol.appendChild(outGrid);
+    ioRow.appendChild(outCol);
+    parent.appendChild(ioRow);
+
+    // Quick Load from Player Inventory Visual Grid (click matching ore/part icon to feed into machine!)
+    const player = state.players[this.transport.localPlayerId];
+    const insertableIds = recipe
+      ? recipe.inputs.map((ing) => ing.item).filter((id) => (player?.inventory[id] ?? 0) > 0)
+      : [];
+    if (insertableIds.length > 0 && player) {
+      const feedLabel = document.createElement('div');
+      feedLabel.className = 'section-label';
+      feedLabel.style.marginTop = '10px';
+      feedLabel.textContent = 'Load From Your Inventory (Click Icon to Insert)';
+      parent.appendChild(feedLabel);
+
+      const feedGrid = document.createElement('div');
+      feedGrid.className = 'inv-grid cols-6';
+      insertableIds.forEach((itemId, i) => {
+        const count = player.inventory[itemId] ?? 0;
+        feedGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: itemId, count },
+            hint: 'Click to load into machine',
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'INSERT_INTO_BUILDING',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: itemId,
+                amount: Math.min(count, 25),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(feedGrid);
+    }
+
+    // Recipe Picker with mini item icons
+    const recHeader = document.createElement('div');
+    recHeader.className = 'section-label';
+    recHeader.style.marginTop = '14px';
+    recHeader.textContent = 'Select Recipe';
+    parent.appendChild(recHeader);
+
+    const recipes = getRecipesForMachine(b.type as MachineCategory);
+    for (const r of recipes) {
+      const row = document.createElement('div');
+      row.className = `recipe-row${b.recipeId === r.id ? ' selected' : ''}`;
+      const inBadges = r.inputs
+        .map(
+          (i) =>
+            `<span class="mini-item-chip" title="${ITEMS[i.item].name}"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
+        )
+        .join(' + ');
+      const outBadge = `<span class="mini-item-chip" title="${ITEMS[r.output.item].name}"><img src="${getItemIcon(r.output.item)}" alt="${ITEMS[r.output.item].name}" />${r.output.amount}</span>`;
+
+      row.innerHTML = `
+        <div class="recipe-meta">
+          <strong>${r.name}</strong> <span style="color:#9aa4ae">(T${r.tier} • ${r.craftTime}s)</span>
+          <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = `btn${b.recipeId === r.id ? ' secondary' : ''}`;
+      btn.textContent = b.recipeId === r.id ? 'Active' : 'Select';
+      btn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'SET_RECIPE',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          recipeId: r.id,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      row.appendChild(btn);
+      parent.appendChild(row);
+    }
+  }
+
+  private renderBiomassBurnerPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const active = b.fuelBurnRemaining > 0;
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${active && b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>${active ? '⚡ GENERATING 30 MW' : '⚠ OFFLINE — LOAD ORGANIC FUEL'}</span>
+      <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
+    `;
+    parent.appendChild(banner);
+
+    const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
+    const burnWrap = document.createElement('div');
+    burnWrap.innerHTML = `
+      <div class="section-label" data-live-label>Active Fuel Burn — ${active ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}</div>
+      <div class="progress-bar"><div class="progress-fill" data-live-fill style="width:${burnPct}%"></div></div>
+    `;
+    parent.appendChild(burnWrap);
+
+    // Visual 4-slot Fuel Hopper Grid
+    const qLabel = document.createElement('div');
+    qLabel.className = 'section-label';
+    qLabel.textContent = 'Fuel Hopper Grid (Leaves / Wood / Biomass / Coal)';
+    parent.appendChild(qLabel);
+
+    const hopperGrid = document.createElement('div');
+    hopperGrid.className = 'inv-grid cols-4';
+    hopperGrid.style.marginBottom = '12px';
+    const fuelStacks = this.bagToStacks(b.fuelInventory, 4, 50);
+    const ghostFuels: ItemId[] = ['wood', 'leaves', 'biomass', 'coal'];
+    fuelStacks.forEach((stack, i) => {
+      hopperGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack ? ghostFuels[i] : undefined,
+        })
+      );
+    });
+    parent.appendChild(hopperGrid);
+
+    // Visual Organic Fuel Inventory Grid (Click fuel picture to load!)
+    const player = state.players[this.transport.localPlayerId];
+    const fuelChoices = (Object.keys(FUEL_BURN_SECONDS) as ItemId[]).filter(
+      (id) => (player?.inventory[id] ?? 0) > 0
+    );
+
+    const addLabel = document.createElement('div');
+    addLabel.className = 'section-label';
+    addLabel.textContent = 'Load Organic Fuel (Click Icon From Your Inventory)';
+    parent.appendChild(addLabel);
+
+    if (fuelChoices.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'recipe-meta';
+      hint.textContent = 'No fuel in inventory — chop nearby trees or harvest bushes with [1] Mine to gather Wood & Leaves!';
+      parent.appendChild(hint);
+    } else {
+      const loadGrid = document.createElement('div');
+      loadGrid.className = 'inv-grid cols-4';
+      fuelChoices.forEach((fuelId, i) => {
+        const have = player!.inventory[fuelId] ?? 0;
+        loadGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: fuelId, count: have },
+            hint: `Click to load up to 10 (${FUEL_BURN_SECONDS[fuelId]}s burn each)`,
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'ADD_FUEL',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: fuelId,
+                amount: Math.min(have, 10),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(loadGrid);
+    }
+  }
+
+  private renderPowerPolePanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const key = tileKey(b.gx, b.gz);
+    const lines = state.powerLines.filter((l) => l.fromKey === key || l.toKey === key);
+    const maxPorts = POWER_SPECS.power_pole.maxConnections;
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>⚡ GRID ${b.powerStatus.toUpperCase()}</span>
+      <span>${b.gridDemandMW} / ${b.gridCapacityMW} MW • PORTS ${lines.length}/${maxPorts}</span>
+    `;
+    parent.appendChild(banner);
+
+    const loadPct = b.gridCapacityMW > 0 ? Math.min(100, (b.gridDemandMW / b.gridCapacityMW) * 100) : 0;
+    const prog = document.createElement('div');
+    prog.innerHTML = `
+      <div class="section-label">Grid Load (${loadPct.toFixed(0)}%)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${loadPct}%"></div></div>
+    `;
+    parent.appendChild(prog);
+
+    const connLabel = document.createElement('div');
+    connLabel.className = 'section-label';
+    connLabel.textContent = 'Connected Power Cables';
+    parent.appendChild(connLabel);
+
+    const list = document.createElement('div');
+    list.className = 'item-grid';
+    if (lines.length === 0) {
+      list.innerHTML = '<div class="recipe-meta">No cables attached. Equip [2] Cable to connect generators and machines.</div>';
+    } else {
+      for (const line of lines) {
+        const otherKey = line.fromKey === key ? line.toKey : line.fromKey;
+        const other = state.buildings[otherKey];
+        const row = document.createElement('div');
+        row.className = 'item-pill';
+        row.innerHTML = `<span>${other ? `${BUILDINGS[other.type].name} (${other.gx}, ${other.gz})` : otherKey}</span>`;
+        const btn = document.createElement('button');
+        btn.className = 'btn secondary';
+        btn.textContent = 'Disconnect';
+        btn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'DISCONNECT_POWER',
+            playerId: this.transport.localPlayerId,
+            lineId: line.id,
+          });
+          if (res.message) this.showToast(res.message);
+        });
+        row.appendChild(btn);
+        list.appendChild(row);
+      }
+    }
+    parent.appendChild(list);
+  }
+
+  private renderStorageGrid(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const usedSlots = b.storageSlots.filter((s) => s !== null && s.count > 0).length;
+    const totalItems = b.storageSlots.reduce((sum, s) => sum + (s?.count ?? 0), 0);
+    const maxItems = STORAGE_SLOT_COUNT * STORAGE_STACK_SIZE;
+    const fillPct = Math.min(100, (totalItems / maxItems) * 100);
+    const isFull = totalItems >= maxItems;
+
+    // Header stats + Take All button
+    const topBar = document.createElement('div');
+    topBar.className = 'storage-topbar';
+    topBar.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          STORAGE GRID // ${usedSlots} / ${STORAGE_SLOT_COUNT} SLOTS
+          ${isFull ? '<span class="storage-full-pill">FULL</span>' : ''}
+        </div>
+        <div class="recipe-meta">${totalItems} / ${maxItems} items (${STORAGE_STACK_SIZE} per stack)</div>
+      </div>
+    `;
+
+    const takeAllBtn = document.createElement('button');
+    takeAllBtn.className = 'btn';
+    takeAllBtn.textContent = 'Take All';
+    takeAllBtn.disabled = totalItems === 0;
+    takeAllBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'TAKE_ALL_STORAGE',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+    topBar.appendChild(takeAllBtn);
+    parent.appendChild(topBar);
+
+    const prog = document.createElement('div');
+    prog.className = 'progress-bar';
+    prog.innerHTML = `<div class="progress-fill" style="width:${fillPct}%"></div>`;
+    parent.appendChild(prog);
+
+    // 6x4 Visual Storage Slot Grid (pictures only + count badge)
+    const grid = document.createElement('div');
+    grid.className = 'inv-grid cols-6';
+
+    for (let i = 0; i < STORAGE_SLOT_COUNT; i++) {
+      const stack = b.storageSlots[i];
+      grid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          hint: 'Click to take stack',
+          onClick: stack
+            ? () => {
+                const res = this.transport.sendCommand({
+                  type: 'TAKE_STORAGE_SLOT',
+                  playerId: this.transport.localPlayerId,
+                  gx: b.gx,
+                  gz: b.gz,
+                  slotIndex: i,
+                });
+                if (res.message) this.showToast(res.message);
+                this.lastInspectorSig = '';
+                this.renderInspector(this.transport.getWorldState());
+              }
+            : undefined,
+        })
+      );
+    }
+    parent.appendChild(grid);
+
+    // Visual Player Inventory Grid below crate (click any item icon to deposit a stack!)
+    const player = state.players[this.transport.localPlayerId];
+    const playerStacks = this.bagToStacks(player?.inventory ?? {}, 12, STORAGE_STACK_SIZE);
+    const hasPlayerItems = playerStacks.some((s) => s !== null);
+    if (hasPlayerItems) {
+      const depLabel = document.createElement('div');
+      depLabel.className = 'section-label';
+      depLabel.style.marginTop = '12px';
+      depLabel.textContent = 'Your Inventory (Click Icon to Deposit)';
+      parent.appendChild(depLabel);
+
+      const depGrid = document.createElement('div');
+      depGrid.className = 'inv-grid cols-6';
+      playerStacks.forEach((stack, i) => {
+        depGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack,
+            disabled: isFull,
+            hint: 'Click to deposit into crate',
+            onClick: stack
+              ? () => {
+                  const res = this.transport.sendCommand({
+                    type: 'INSERT_INTO_BUILDING',
+                    playerId: this.transport.localPlayerId,
+                    gx: b.gx,
+                    gz: b.gz,
+                    item: stack.item,
+                    amount: stack.count,
+                  });
+                  if (res.message) this.showToast(res.message);
+                  this.lastInspectorSig = '';
+                  this.renderInspector(this.transport.getWorldState());
+                }
+              : undefined,
+          })
+        );
+      });
+      parent.appendChild(depGrid);
+    }
+  }
+
+  private renderCraftModal(state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    if (!player) return;
+
+    const sig = JSON.stringify(player.inventory);
+    if (sig === this.lastCraftInvSig && this.inventoryListEl.children.length > 0) {
+      return;
+    }
+    this.lastCraftInvSig = sig;
+
+    // 4x6 (24-slot) Visual Player Inventory Icon Grid
+    this.inventoryListEl.innerHTML = '';
+    this.inventoryListEl.className = 'inv-grid cols-4';
+    const invStacks = this.bagToStacks(player.inventory, 24, STORAGE_STACK_SIZE);
+    invStacks.forEach((stack, i) => {
+      this.inventoryListEl.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+        })
+      );
+    });
+
+    // Multi-Tier Crafting Recipes with crisp mini item icons
+    this.recipeListEl.innerHTML = '';
+    for (let tier = 1; tier <= 5; tier++) {
+      const tierRecipes = RECIPES.filter((r) => r.tier === tier);
+      if (tierRecipes.length === 0) continue;
+
+      const h = document.createElement('div');
+      h.className = 'tier-heading';
+      h.textContent = `Tier ${tier}`;
+      this.recipeListEl.appendChild(h);
+
+      for (const r of tierRecipes) {
+        const canCraft = r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
+        const row = document.createElement('div');
+        row.className = 'recipe-row';
+        const inBadges = r.inputs
+          .map(
+            (i) =>
+              `<span class="mini-item-chip" title="${ITEMS[i.item].name}"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
+          )
+          .join(' + ');
+        const outDef = ITEMS[r.output.item];
+        const outBadge = `<span class="mini-item-chip" title="${outDef.name}"><img src="${getItemIcon(r.output.item)}" alt="${outDef.name}" />${r.output.amount}</span>`;
+        row.innerHTML = `
+          <div class="recipe-meta">
+            <strong>${r.name}</strong> <span style="color:#94a3b8">[${r.machine}]</span>
+            <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = 'Craft';
+        btn.disabled = !canCraft;
+        btn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'HAND_CRAFT',
+            playerId: this.transport.localPlayerId,
+            recipeId: r.id,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastCraftInvSig = '';
+          this.renderCraftModal(this.transport.getWorldState());
+        });
+        row.appendChild(btn);
+        this.recipeListEl.appendChild(row);
+      }
+    }
+
+    this.applyModalFocus();
+  }
+}
