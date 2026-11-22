@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shared/poiLayout';
+import { TILE_SIZE } from '../shared/types';
 import {
   CHUNK_SIZE,
   createSeededRandom,
@@ -378,6 +379,11 @@ export class WorldChunkStreamer {
           const s = Math.sin(p.rot);
           const wx = p.x + lx * c - lz * s;
           const wz = p.z + lx * s + lz * c;
+
+          // Keep lily pads clear of elevated liquid fissure mounds inside marsh pools
+          if (oreNodes.some((n) => Math.hypot(wx - n.gx * TILE_SIZE, wz - n.gz * TILE_SIZE) < 1.95)) {
+            continue;
+          }
 
           const sc = 0.65 + rand() * 1.2;
           this.dummy.position.set(wx, y + 0.038, wz);

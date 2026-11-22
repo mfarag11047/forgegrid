@@ -515,7 +515,7 @@ export class WorldRenderer {
     this.chunkStreamer.update(this.camera, oreList, syncDt);
     const viewFrustum = this.chunkStreamer.getFrustum(this.camera);
 
-    // 1. Sync resource nodes (mineral ore deposits seated on terrain + frustum culled)
+    // 1. Sync resource nodes (solid mineral deposits & ground liquid/gas fissures + frustum culled)
     for (const [key, node] of Object.entries(state.nodes)) {
       let mesh = this.nodeMeshes.get(key);
       const wx = node.gx * TILE_SIZE;
@@ -529,8 +529,42 @@ export class WorldRenderer {
         this.nodeMeshes.set(key, mesh);
       }
       if (mesh) {
-        this.floraSphere.set(mesh.position, 2.2);
+        this.floraSphere.set(mesh.position, 2.4);
         mesh.visible = dist <= 135 && viewFrustum.intersectsSphere(this.floraSphere);
+
+        // Animate liquid seepage swell / surface ripples or gas vent mist rings inside ground fissures
+        const fluidAnim = mesh.userData.fluidAnim as
+          | {
+              isGas: boolean;
+              phase: number;
+              liquidMesh: THREE.Mesh;
+              liquidBaseY: number;
+              liquidMat: THREE.MeshStandardMaterial;
+              baseEmissive: number;
+              ripples: THREE.Mesh[];
+            }
+          | undefined;
+        if (mesh.visible && fluidAnim) {
+          fluidAnim.liquidMesh.position.y =
+            fluidAnim.liquidBaseY + Math.sin(timeSec * 2.1 + fluidAnim.phase) * 0.011;
+          fluidAnim.liquidMat.emissiveIntensity =
+            fluidAnim.baseEmissive + Math.sin(timeSec * 1.85 + fluidAnim.phase) * 0.14;
+
+          fluidAnim.ripples.forEach((rMesh, idx) => {
+            const mat = rMesh.material as THREE.MeshBasicMaterial;
+            if (fluidAnim.isGas) {
+              const t = (timeSec * 0.34 + fluidAnim.phase * 0.25 + idx / fluidAnim.ripples.length) % 1;
+              rMesh.position.y = 0.24 + t * 1.32;
+              rMesh.scale.setScalar(0.5 + t * 1.35);
+              mat.opacity = Math.sin(t * Math.PI) * 0.42;
+            } else {
+              const t = (timeSec * 0.4 + fluidAnim.phase * 0.25 + idx / fluidAnim.ripples.length) % 1;
+              rMesh.position.y = 0.256 + fluidAnim.liquidMesh.position.y;
+              rMesh.scale.setScalar(0.38 + t * 1.25);
+              mat.opacity = (1 - t) * (1 - t) * 0.52;
+            }
+          });
+        }
       }
     }
 
@@ -1455,6 +1489,13 @@ export class WorldRenderer {
       label: (itemDef?.name ?? node.resource).slice(0, 2).toUpperCase(),
     };
 
+    // Liquid & Gas resource nodes emerge organically from the ground as a slightly elevated
+    // cracked mound revealing the specific fluid color inside the fissure (not solid ore rocks).
+    const resourceForm = itemDef?.form ?? 'SOLID';
+    if (resourceForm === 'LIQUID' || resourceForm === 'GAS') {
+      return this.createFluidFissureNodeMesh(node, prof, resourceForm === 'GAS');
+    }
+
     // Natural stony mineral seam embedded into the ground
     const baseRock = new THREE.Mesh(
       new THREE.CylinderGeometry(0.92, 1.06, 0.14, 9),
@@ -1520,6 +1561,287 @@ export class WorldRenderer {
     signPlate.position.set(0.76, 0.82, 0.72);
     signPlate.rotation.y = -0.35;
     group.add(signPlate);
+
+    return group;
+  }
+
+  /**
+   * Sculpted elevated earthen ground mound split open by a branching fissure crack
+   * revealing the glossy colored liquid (Water, Synthetic Crude Oil, etc.) or pressurized gas beneath.
+   */
+  private createFluidFissureNodeMesh(
+    node: ResourceNode,
+    prof: {
+      rockBase: string;
+      oreColor: string;
+      metalness: number;
+      roughness: number;
+      emissive: string;
+      badge: string;
+      label: string;
+      darkSign?: boolean;
+    },
+    isGas: boolean
+  ): THREE.Group {
+    const group = new THREE.Group();
+    const moundRoot = new THREE.Group();
+
+    // Deterministic per-node organic seed & rotation so each ground fissure looks unique
+    const seed = Math.abs((node.gx * 73856093) ^ (node.gz * 19349663)) % 997;
+    const phase = (seed % 628) / 100;
+    moundRoot.rotation.y = (seed % 360) * (Math.PI / 180);
+    group.add(moundRoot);
+
+    // Branching 3-arm + 1-spur tectonic fissure skeleton inside local XZ coordinates
+    // [ax, az, bx, bz, halfWidthA, halfWidthB]
+    const crackSegments: Array<[number, number, number, number, number, number]> = [
+      [0.0, 0.0, 0.4, 0.12, 0.19, 0.115],
+      [0.4, 0.12, 0.82, 0.04, 0.115, 0.04],
+      [0.0, 0.0, -0.3, 0.36, 0.19, 0.11],
+      [-0.3, 0.36, -0.7, 0.58, 0.11, 0.04],
+      [0.0, 0.0, -0.24, -0.4, 0.19, 0.11],
+      [-0.24, -0.4, -0.52, -0.74, 0.11, 0.04],
+      [0.4, 0.12, 0.6, -0.26, 0.095, 0.038],
+    ];
+
+    const smoothstep = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const getCrackFactor = (px: number, pz: number): number => {
+      // Central seepage chamber where all cracks converge
+      let minFactor = Math.hypot(px, pz) / 0.27;
+      for (const [ax, az, bx, bz, wa, wb] of crackSegments) {
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz;
+        const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+        const cx = ax + dx * t;
+        const cz = az + dz * t;
+        const dist = Math.hypot(px - cx, pz - cz);
+        const halfW = wa + (wb - wa) * t;
+        const f = dist / halfW;
+        if (f < minFactor) minFactor = f;
+      }
+      return minFactor;
+    };
+
+    const getBaseMoundY = (vx: number, vz: number): number => {
+      const r = Math.hypot(vx, vz);
+      const nr = Math.min(1, r / 1.56);
+      const bell = Math.pow(Math.max(0, 1 - nr * nr), 1.45);
+      const ang = Math.atan2(vz, vx);
+      const lump =
+        1 +
+        0.11 * Math.sin(ang * 3 + phase) +
+        0.065 * Math.cos(ang * 5 - phase * 1.3);
+      return -0.045 + 0.44 * bell * lump;
+    };
+
+    // 1. Sculpted Elevated Ground Mound with Deep Carved Crack Channel
+    const moundGeo = new THREE.PlaneGeometry(3.2, 3.2, 44, 44);
+    moundGeo.rotateX(-Math.PI / 2);
+    const mPos = moundGeo.attributes.position;
+    const mColors = new Float32Array(mPos.count * 3);
+
+    // Note: vertexColors multiply against createNaturalTerrainTexture(), so use bright terrain-matched
+    // tint values (matching createSculptedTerrainMesh) so the mound reads clearly in daylight!
+    const colTurf = new THREE.Color('#cfdcc2');
+    const colSoil = new THREE.Color('#c2bfa6');
+    const colWetRock = new THREE.Color('#747b7e');
+    const colFluidTint = new THREE.Color(node.resource === 'fld_crude' ? '#8b5cf6' : prof.oreColor);
+    const colRimStain = colWetRock.clone().lerp(colFluidTint, 0.24);
+    const colWallGlow = new THREE.Color('#3b4248').lerp(new THREE.Color(prof.emissive), 0.36);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < mPos.count; i++) {
+      const vx = mPos.getX(i);
+      const vz = mPos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      const baseY = getBaseMoundY(vx, vz);
+      const cf = getCrackFactor(vx, vz);
+
+      let vy = baseY;
+      if (cf < 1.08) {
+        // Carve steep rocky fissure walls straight down into the mound
+        const wallT = smoothstep(0.58, 1.08, cf);
+        const floorY = 0.055;
+        vy = floorY + (baseY - floorY) * wallT;
+      } else if (cf < 1.7 && r < 1.3) {
+        // Slightly heaved fractured earth lip bordering the crack
+        const lipWave = Math.sin(((cf - 1.08) / 0.62) * Math.PI);
+        vy = baseY + 0.055 * lipWave * Math.max(0, 1 - r / 1.3);
+      }
+      mPos.setY(i, vy);
+
+      // Blend mossy Tau Ceti turf at the outer skirt -> earthy stone -> wet stained fissure lip
+      if (cf < 1.02) {
+        tmpCol.copy(colWallGlow);
+      } else if (cf < 1.55) {
+        const t = smoothstep(1.02, 1.55, cf);
+        tmpCol.copy(colRimStain).lerp(colSoil, t);
+      } else {
+        const slopeT = smoothstep(0.55, 1.35, r);
+        tmpCol.copy(colSoil).lerp(colTurf, slopeT);
+      }
+      mColors[i * 3] = tmpCol.r;
+      mColors[i * 3 + 1] = tmpCol.g;
+      mColors[i * 3 + 2] = tmpCol.b;
+    }
+
+    moundGeo.setAttribute('color', new THREE.BufferAttribute(mColors, 3));
+    moundGeo.computeVertexNormals();
+
+    const terrainTex = createNaturalTerrainTexture();
+    const moundMat = new THREE.MeshStandardMaterial({
+      map: terrainTex,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+    const moundMesh = new THREE.Mesh(moundGeo, moundMat);
+    moundMesh.castShadow = true;
+    moundMesh.receiveShadow = true;
+    moundRoot.add(moundMesh);
+
+    // 2. Resource-Colored Liquid / Gas Surface Seated Inside the Cracked Fissure
+    const liquidGeo = new THREE.PlaneGeometry(2.4, 2.4, 42, 42);
+    liquidGeo.rotateX(-Math.PI / 2);
+    const lPos = liquidGeo.attributes.position;
+
+    for (let i = 0; i < lPos.count; i++) {
+      const vx = lPos.getX(i);
+      const vz = lPos.getZ(i);
+      const cf = getCrackFactor(vx, vz);
+      const baseY = getBaseMoundY(vx, vz);
+
+      if (cf < 1.18) {
+        // Sit visibly recessed inside the carved crack, always cleanly below the fractured mound lip
+        const surfaceY = Math.max(0.085, Math.min(0.245, baseY - 0.075));
+        lPos.setY(i, surfaceY);
+      } else {
+        // Tuck cleanly beneath the earthen mound outside the crack (zero poke-through)
+        lPos.setY(i, -0.07);
+      }
+    }
+    liquidGeo.computeVertexNormals();
+
+    // Rich resource-specific fluid shader appearance so Water, Crude Oil, and Cryo-N2 read unmistakably
+    const isOil = node.resource === 'fld_crude';
+    const isWater = node.resource === 'fld_coolant';
+    const liquidColor = isOil ? '#231136' : isWater ? '#38bdf8' : prof.oreColor;
+    const liquidEmissive = isOil ? '#7e22ce' : isWater ? '#0284c7' : prof.emissive;
+    const baseEmissive = isGas ? 0.95 : isOil ? 0.85 : isWater ? 0.72 : 0.7;
+
+    const liquidMat = new THREE.MeshStandardMaterial({
+      color: liquidColor,
+      emissive: liquidEmissive,
+      emissiveIntensity: baseEmissive,
+      roughness: isGas ? 0.14 : isOil ? 0.04 : 0.07,
+      metalness: isOil ? 0.74 : isGas ? 0.2 : 0.14,
+    });
+    const liquidMesh = new THREE.Mesh(liquidGeo, liquidMat);
+    liquidMesh.receiveShadow = true;
+    moundRoot.add(liquidMesh);
+
+    // 3. Subtle Fractured Earth/Crust Rim Plates Tilted Outward Along the Fissure Lips
+    const crustMat = new THREE.MeshStandardMaterial({
+      color: '#5c6055',
+      roughness: 0.88,
+      metalness: 0.06,
+    });
+    const crustRimShards: Array<[number, number, number, number]> = [
+      [0.34, 0.34, 0.21, 0.4],
+      [-0.48, 0.18, 0.2, 1.9],
+      [-0.08, -0.42, 0.19, 3.2],
+      [0.42, -0.18, 0.17, -0.9],
+      [-0.44, -0.34, 0.18, 2.5],
+      [0.06, 0.42, 0.17, 1.1],
+    ];
+    for (const [sx, sz, sr, srot] of crustRimShards) {
+      const shard = new THREE.Mesh(new THREE.DodecahedronGeometry(sr, 0), crustMat);
+      const sy = Math.max(0.14, getBaseMoundY(sx, sz) - 0.02);
+      shard.scale.set(1.25, 0.32, 0.82);
+      shard.position.set(sx, sy, sz);
+      // Tilt slightly outward away from the central fissure
+      const outAng = Math.atan2(sz, sx);
+      shard.rotation.set(Math.sin(outAng) * 0.28, srot, -Math.cos(outAng) * 0.28);
+      shard.castShadow = true;
+      shard.receiveShadow = true;
+      moundRoot.add(shard);
+    }
+
+    // 4. Subtle Living Seepage Ripples (Liquids) or Rising Cryo-Vapor Rings (Gas)
+    const ripples: THREE.Mesh[] = [];
+    const rippleColor = isOil ? '#c084fc' : prof.badge;
+    if (isGas) {
+      for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.2, 0.032, 8, 18),
+          new THREE.MeshBasicMaterial({
+            color: rippleColor,
+            transparent: true,
+            opacity: 0.38,
+            depthWrite: false,
+          })
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.28 + i * 0.4;
+        moundRoot.add(ring);
+        ripples.push(ring);
+      }
+    } else {
+      for (let i = 0; i < 2; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.08, 0.125, 20),
+          new THREE.MeshBasicMaterial({
+            color: rippleColor,
+            transparent: true,
+            opacity: 0.48,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.26;
+        moundRoot.add(ring);
+        ripples.push(ring);
+      }
+    }
+
+    // 5. Offset Marathon Survey Stake (H2O / OIL / N2 + Purity) on the mound's outer shoulder
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.85, 6),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.6 })
+    );
+    pole.position.set(1.02, 0.42, 0.92);
+    group.add(pole);
+
+    const signTex = createMarathonPanelTexture({
+      bg: prof.oreColor,
+      fg: prof.darkSign ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon,
+      accent: MARATHON_PALETTE.carbon,
+      code: prof.label,
+      subcode: node.purity.toUpperCase(),
+    });
+    const signPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.24, 0.04),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.45 })
+    );
+    signPlate.position.set(1.02, 0.82, 0.92);
+    signPlate.rotation.y = -0.35;
+    group.add(signPlate);
+
+    group.userData.fluidAnim = {
+      isGas,
+      phase,
+      liquidMesh,
+      liquidBaseY: 0,
+      liquidMat,
+      baseEmissive,
+      ripples,
+    };
 
     return group;
   }

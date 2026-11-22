@@ -555,7 +555,7 @@ function frame(now: number): void {
                 : def.requiresNode
                   ? 'Extractor must be placed on a Solid Resource Node'
                   : def.requiresFluidNode
-                    ? 'Fluid Extractor FE-02 must be placed on a Liquid Basin or Marsh Pool'
+                    ? 'Fluid Extractor FE-02 must be placed on a Liquid Fissure or Marsh Pool'
                     : def.requiresGasWell
                       ? 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)'
                       : 'Cannot place here (Resource Node on tile)'
@@ -590,9 +590,9 @@ function frame(now: number): void {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
       const nDef = ITEMS[node.resource];
       if (nDef?.form === 'GAS') {
-        ui.setTargetPromptHtml(`${nDef.name} Well (${node.purity}) — Place Resource Well Pressurizer WP-150`);
+        ui.setTargetPromptHtml(`${nDef.name} Fissure Well (${node.purity}) — Place Resource Well Pressurizer WP-150`);
       } else if (nDef?.form !== 'SOLID') {
-        ui.setTargetPromptHtml(`${nDef?.name ?? node.resource} Basin (${node.purity}) — Place Fluid Extractor FE-02`);
+        ui.setTargetPromptHtml(`${nDef?.name ?? node.resource} Fissure (${node.purity}) — Place Fluid Extractor FE-02`);
       } else {
         ui.setTargetPromptHtml(`${holdGlyph} Mine ${nDef.name} (${node.purity} node)`);
       }

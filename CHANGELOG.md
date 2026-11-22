@@ -101,3 +101,10 @@
   - `npm.cmd run test:dag`: **0 errors & 0 warnings** (100% strict zero-orphan) in BOTH `ENABLE_FISSION_MODULE=true` (**155 items / 150 recipes**) and `ENABLE_FISSION_MODULE=false` (**142 items / 138 recipes**).
   - `npm.cmd run build`: `tsc --noEmit && vite build` passed with **0 errors**.
   - Live browser test at `http://127.0.0.1:5173/`: **0 console errors**, all `26 / 26` Build Catalog units and all 22 Layer 8 recipes verified live.
+
+
+## Visual Polish — Ground-Emerged Liquid & Gas Fissure Mounds
+- Redesigned liquid (`fld_coolant`, `fld_crude`) and gas (`gas_cryo_n2`) resource nodes in `src/client/renderer.ts` (`createFluidFissureNodeMesh`) so they emerge organically from the ground as sculpted, slightly elevated earthen mounds split open by a branching fissure crack instead of solid ore clusters.
+- Each fissure reveals the specific liquid/gas resource color inside the carved crack with wet mineral-stained rims, fractured rock crust lips, gentle animated seepage swell & concentric liquid surface ripples (or rising cryo-vapor rings for gas wells), and an offset Marathon survey stake (`H2O`, `OIL`, `N2`).
+- Updated `src/client/chunkStreamer.ts` to keep marsh lily pads and lotus buds clear of fluid fissure mound perimeters, and updated crosshair prompts in `src/client/main.ts` to describe them as fissures.
+- Verified with `npm.cmd run test:dag`, `npm.cmd run build`, and live browser inspection at `http://127.0.0.1:5173/` (0 console errors).
