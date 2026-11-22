@@ -70,3 +70,13 @@
   - **Phase-Mix Reactor PM-75 (`SEKIGUCHI`, 75 MW)**: 2-solid + 2-fluid high-pressure mixer automating Volt Batteries with closed-loop water return (and ready for Layer 6–7 Cryo/Isotope mixes).
 - Added 4 **Cetinite Ore (`CT`)** high-altitude/frontier deposits in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
 - Verified with `npm.cmd run test:dag` (102 items, 97 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 7 — Layer 6: Tier 8 Cryo-Gases, Synchrotron Mechanics & Orbital Phase 4 (19 Items, 21 Recipes)
+- Added `src/data/items/layer_6.ts` with all 19 authoritative Layer 6 items (`gas_cryo_n2`, `pkg_cryo_n2`, `fld_nitric`, `pkg_nitric`, `gas_rocket_fuel`, `pkg_rocket_fuel`, `part_cryo_cool`, `part_fused_frame`, `part_turb_motor`, `part_cup_powder`, `part_press_cube`, `part_em_rod`, `orb_dir_ai`, `orb_mag_gen`, `orb_thruster`, `orb_neutron`, `eq_hover_rig`, `ammo_pulse`, `ammo_smart`) and registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_6.ts` with 21 forward-only Layer 6 recipes including zero-head-lift Cryo-Nitrogen Gas processing, Rocket Propellant (`isByproductLoop: true`), reversible Gas Cylinder packaging (`isUnpackageInversion: true`), Synchrotron oscillating `500–1,500 MW` Degenerate Neutron Core synthesis, Orbital Phase 4 payloads, and Mag-Lev Hover Rig / Pulse & Smart munitions.
+- Added 2 new playable Marathon 3D structures (`23` total units in `[Q]` Build Catalog):
+  - **Resource Well Pressurizer WP-150 (`ARACHNE`, 150 MW)**: Extracts 240 m³/min zero-head-lift Cryo-Nitrogen Gas straight into Fluid Pipes (`P-04`).
+  - **Synchrotron Collider SC-500 (`ARACHNE`, 250–1,500 MW oscillating)**: High-energy particle accelerator torus with live oscillating MW sine-wave load display.
+- Added 3 **Cryo-Nitrogen Gas Wells (`N2`)** across the valley perimeter & frontier in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
+- Verified with `npm.cmd run test:dag` (121 items, 118 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.

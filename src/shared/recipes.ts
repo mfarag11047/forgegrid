@@ -52,6 +52,8 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'packager';
     case 'phase_reactor':
       return 'blender';
+    case 'synchrotron':
+      return 'synchrotron';
     case 'shell_armory':
       return 'shell_armory';
     default:
@@ -149,11 +151,13 @@ export const THERMAL_FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = {
 export function isFluidBuilding(type: BuildingType): boolean {
   return (
     type === 'fluid_extractor' ||
+    type === 'well_pressurizer' ||
     type === 'pipe' ||
     type === 'coal_generator' ||
     type === 'refinery' ||
     type === 'packager' ||
     type === 'blender' ||
+    type === 'synchrotron' ||
     type === 'fuel_generator'
   );
 }
@@ -167,7 +171,8 @@ export function isProcessorBuilding(type: BuildingType): boolean {
     type === 'manufacturer' ||
     type === 'refinery' ||
     type === 'packager' ||
-    type === 'blender'
+    type === 'blender' ||
+    type === 'synchrotron'
   );
 }
 
@@ -175,6 +180,7 @@ export function isOverclockable(type: BuildingType): boolean {
   return (
     type === 'miner' ||
     type === 'fluid_extractor' ||
+    type === 'well_pressurizer' ||
     isProcessorBuilding(type)
   );
 }
@@ -301,6 +307,7 @@ export interface PowerSpec {
 export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   miner: { demandMW: 5, capacityMW: 0, maxConnections: 1 },
   fluid_extractor: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
+  well_pressurizer: { demandMW: 150, capacityMW: 0, maxConnections: 1 },
   smelter: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
   foundry: { demandMW: 16, capacityMW: 0, maxConnections: 1 },
   constructor: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
@@ -309,6 +316,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   refinery: { demandMW: 30, capacityMW: 0, maxConnections: 1 },
   packager: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   blender: { demandMW: 75, capacityMW: 0, maxConnections: 1 },
+  synchrotron: { demandMW: 500, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -358,12 +366,29 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     category: 'extraction',
     tier: 2,
     specs: '20 MW • Basin/Fluid Node • 120 m³/m',
-    shortDesc: 'Place on a Coolant Water Basin or marsh pool to pump pressurized liquid into Fluid Pipes.',
+    shortDesc: 'Place on a Coolant Water Basin, Oil Seepage, or marsh pool to pump pressurized liquid.',
     color: '#38bdf8',
     requiresFluidNode: true,
     costs: [
       { item: 'part_cuprite_foil', amount: 4 },
       { item: 'part_reinf_plate', amount: 2 },
+    ],
+  },
+  well_pressurizer: {
+    type: 'well_pressurizer',
+    code: 'WP-150',
+    name: 'Resource Well Pressurizer WP-150',
+    faction: 'ARACHNE',
+    category: 'extraction',
+    tier: 6,
+    specs: '150 MW • Gas Well • 240 m³/m Zero-Lift',
+    shortDesc: 'Place on a Cryo-Nitrogen Gas Well (N2) to pump zero-head-lift gas straight into Fluid Pipes.',
+    color: '#c084fc',
+    requiresGasWell: true,
+    costs: [
+      { item: 'elec_relay', amount: 2 },
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'part_servo_motor', amount: 4 },
     ],
   },
   belt: {
@@ -511,6 +536,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_heavy_frame', amount: 2 },
       { item: 'elec_compute', amount: 2 },
       { item: 'part_clad_cet', amount: 8 },
+    ],
+  },
+  synchrotron: {
+    type: 'synchrotron',
+    code: 'SC-500',
+    name: 'Synchrotron Collider SC-500',
+    faction: 'ARACHNE',
+    category: 'production',
+    tier: 6,
+    specs: '250–1,500 MW Oscillating • 2S+1F In',
+    shortDesc: 'High-energy particle accelerator synthesizing Neutron Cores, Carbon-Diamonds & Dark-Space Crystals.',
+    color: '#d946ef',
+    costs: [
+      { item: 'part_fused_frame', amount: 2 },
+      { item: 'part_cryo_cool', amount: 4 },
+      { item: 'elec_paradox', amount: 2 },
     ],
   },
   storage: {

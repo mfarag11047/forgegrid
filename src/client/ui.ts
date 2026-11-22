@@ -685,18 +685,31 @@ export class GameUI {
     const container = document.createElement('div');
 
     // Power status banner for powered production/extraction/sink machines
-    if (b.type === 'miner' || b.type === 'fluid_extractor' || isProcessorBuilding(b.type) || b.type === 'sink') {
-      const baseMW = POWER_SPECS[b.type].demandMW;
+    if (
+      b.type === 'miner' ||
+      b.type === 'fluid_extractor' ||
+      b.type === 'well_pressurizer' ||
+      isProcessorBuilding(b.type) ||
+      b.type === 'sink'
+    ) {
+      let baseMW = POWER_SPECS[b.type].demandMW;
+      const activeRec = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+      const powerRangeTag = activeRec?.powerMW ? ` (${activeRec.powerMW.min}–${activeRec.powerMW.max} MW WAVE)` : '';
+      if (activeRec?.powerMW && b.craftProgress > 0) {
+        const phase = Math.min(1, b.craftProgress / Math.max(0.01, activeRec.craftTime));
+        const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+        baseMW = Math.round(activeRec.powerMW.min + (activeRec.powerMW.max - activeRec.powerMW.min) * wave);
+      }
       const drawMW = b.overclockCores > 0 ? Math.round(baseMW * getOverclockPowerMult(b.overclockCores)) : baseMW;
       const banner = document.createElement('div');
       const statusClass = b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered';
       banner.className = `power-banner ${statusClass}`;
       const statusText =
         b.powerStatus === 'powered'
-          ? `⚡ ONLINE • DRAW ${drawMW} MW`
+          ? `⚡ ONLINE • DRAW ${drawMW} MW${powerRangeTag}`
           : b.powerStatus === 'overloaded'
             ? `⚠ GRID OVERLOAD (${b.gridDemandMW}/${b.gridCapacityMW} MW)`
-            : `⚠ NO POWER (${drawMW} MW REQ) — WIRE WITH [2] CABLE`;
+            : `⚠ NO POWER (${drawMW} MW REQ${powerRangeTag}) — WIRE WITH [2] CABLE`;
       banner.innerHTML = `<span>${statusText}</span><span>GRID ${b.gridDemandMW}/${b.gridCapacityMW} MW</span>`;
       container.appendChild(banner);
     }
@@ -717,7 +730,7 @@ export class GameUI {
       this.renderShellArmoryPanel(container, state);
     } else if (b.type === 'telemetry_lab') {
       this.renderTelemetryLabPanel(container, state);
-    } else if (b.type === 'fluid_extractor') {
+    } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
       this.renderPipePanel(container, b);
@@ -1594,15 +1607,17 @@ export class GameUI {
 
   private renderFluidExtractorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
     const node = state.nodes[tileKey(b.gx, b.gz)];
-    const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
+    const fallbackFluid: ItemId = b.type === 'well_pressurizer' ? 'gas_cryo_n2' : 'fld_coolant';
+    const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : fallbackFluid;
     const fluidDef = ITEMS[fluidId];
     const amt = b.fluidBuffers[fluidId] ?? 0;
     const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+    const rateStr = b.type === 'well_pressurizer' ? '240 m³/min (Zero Head-Lift Gas)' : '120 m³/min';
 
     const info = document.createElement('p');
     info.className = 'recipe-meta';
     info.style.marginBottom = '10px';
-    info.textContent = `Pumping ${fluidDef?.name ?? fluidId} at 120 m³/min. Connect Fluid Pipes (P-04) to any side to route pressurized liquid.`;
+    info.textContent = `Extracting ${fluidDef?.name ?? fluidId} at ${rateStr}. Connect Fluid Pipes (P-04) to any side to route pressurized flow.`;
     parent.appendChild(info);
 
     const tankWrap = document.createElement('div');

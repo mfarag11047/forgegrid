@@ -627,12 +627,14 @@ export class WorldRenderer {
       if (entry.animPart && isWorking) {
         if (b.type === 'miner') {
           entry.animPart.rotation.y = timeSec * 5.2;
-        } else if (b.type === 'fluid_extractor') {
+        } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
           entry.animPart.position.y = 1.45 + Math.sin(timeSec * 4.5) * 0.22;
         } else if (b.type === 'constructor') {
           entry.animPart.position.y = 1.18 + Math.sin(timeSec * 6.5) * 0.14;
         } else if (b.type === 'foundry' || b.type === 'refinery' || b.type === 'blender') {
           entry.animPart.rotation.y = timeSec * 3.2;
+        } else if (b.type === 'synchrotron') {
+          entry.animPart.rotation.y = timeSec * 9.5;
         } else if (b.type === 'packager') {
           entry.animPart.position.y = 1.05 + Math.sin(timeSec * 7.5) * 0.14;
         } else if (b.type === 'assembler' || b.type === 'manufacturer') {
@@ -711,6 +713,7 @@ export class WorldRenderer {
       fuel_generator: 3.35,
       miner: 2.35,
       fluid_extractor: 2.55,
+      well_pressurizer: 3.15,
       smelter: 2.65,
       foundry: 2.75,
       constructor: 2.15,
@@ -719,6 +722,7 @@ export class WorldRenderer {
       refinery: 3.45,
       packager: 2.18,
       blender: 3.05,
+      synchrotron: 3.35,
       belt: 0.8,
       pipe: 0.72,
       storage: 1.7,
@@ -1189,7 +1193,9 @@ export class WorldRenderer {
       return Object.keys(LIQUID_GENERATOR_FUELS).some((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
     }
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
-    if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'sink') return b.powerStatus === 'powered';
+    if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'well_pressurizer' || b.type === 'sink') {
+      return b.powerStatus === 'powered';
+    }
     if (isProcessorBuilding(b.type)) {
       if (b.powerStatus !== 'powered') return false;
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
@@ -1352,6 +1358,15 @@ export class WorldRenderer {
         emissive: '#9a3412',
         badge: '#fdba74',
         label: 'CT',
+      },
+      gas_cryo_n2: {
+        rockBase: '#2d1c3d',
+        oreColor: '#c084fc',
+        metalness: 0.25,
+        roughness: 0.14,
+        emissive: '#7e22ce',
+        badge: '#e9d5ff',
+        label: 'N2',
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2600,6 +2615,110 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(2.48);
+    } else if (type === 'well_pressurizer') {
+      // Arachne Resource Well Pressurizer (WP-150): Sonic cryo-gas well extractor with glowing violet pressure column
+      const violetMat = new THREE.MeshStandardMaterial({
+        color: '#c084fc',
+        emissive: '#9333ea',
+        emissiveIntensity: 0.9,
+        roughness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#1d1429',
+        fg: '#e9d5ff',
+        accent: '#c084fc',
+        code: 'WP150',
+        subcode: 'ARACHNE // CRYO-WELL',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 1.05, 1.9),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
+      );
+      base.position.y = 0.52;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Glowing cryo-gas pressurized core cylinder
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 1.4, 14), violetMat);
+      core.position.y = 1.65;
+      group.add(core);
+
+      // Reciprocating sonic pressurizer ring
+      const thumper = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.1, 8, 18), chromeMat);
+      thumper.rotation.x = Math.PI / 2;
+      thumper.position.y = 1.45;
+      group.add(thumper);
+      animPart = thumper;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.25, 6), whiteMat);
+      pinMast.position.set(0, 2.52, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), violetMat);
+      pinCap.position.set(0, 3.15, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(2.45);
+    } else if (type === 'synchrotron') {
+      // Arachne Synchrotron Collider (SC-500): High-energy particle accelerator torus with spinning magenta plasma beam
+      const plasmaMat = new THREE.MeshStandardMaterial({
+        color: '#f0abfc',
+        emissive: '#d946ef',
+        emissiveIntensity: 1.4,
+        roughness: 0.15,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#181024',
+        fg: '#f0abfc',
+        accent: '#d946ef',
+        code: 'SC500',
+        subcode: 'SYNCHROTRON // 1.5GW',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(1.96, 1.15, 1.96),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.45 })
+      );
+      plinth.position.y = 0.58;
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      // Heavy accelerator containment torus
+      const torusHousing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.24, 12, 24), carbonMat);
+      torusHousing.rotation.x = Math.PI / 2;
+      torusHousing.position.y = 1.62;
+      torusHousing.castShadow = true;
+      group.add(torusHousing);
+
+      // High-speed spinning plasma accelerator ring & energy nodes
+      const beamGroup = new THREE.Group();
+      beamGroup.position.y = 1.62;
+      const beamRing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.1, 8, 24), plasmaMat);
+      beamRing.rotation.x = Math.PI / 2;
+      beamGroup.add(beamRing);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const coil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 0.22), plasmaMat);
+        coil.position.set(Math.cos(a) * 0.84, 0.14, Math.sin(a) * 0.84);
+        beamGroup.add(coil);
+      }
+      group.add(beamGroup);
+      animPart = beamGroup;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.4, 6), whiteMat);
+      pinMast.position.set(0, 2.65, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), plasmaMat);
+      pinCap.position.set(0, 3.35, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(2.32);
     }
 
     return { group, type, animPart, led };

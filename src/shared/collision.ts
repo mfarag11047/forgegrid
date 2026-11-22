@@ -218,6 +218,16 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       halfZ = 0.96;
       height = 2.85;
       break;
+    case 'well_pressurizer':
+      halfX = 0.96;
+      halfZ = 0.96;
+      height = 2.95;
+      break;
+    case 'synchrotron':
+      halfX = 0.98;
+      halfZ = 0.98;
+      height = 3.1;
+      break;
     case 'constructor':
       halfX = 0.9;
       halfZ = 0.9;

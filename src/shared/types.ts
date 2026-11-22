@@ -38,6 +38,7 @@ export type ItemId = string;
 export type BuildingType =
   | 'miner'
   | 'fluid_extractor'
+  | 'well_pressurizer'
   | 'belt'
   | 'pipe'
   | 'smelter'
@@ -48,6 +49,7 @@ export type BuildingType =
   | 'refinery'
   | 'packager'
   | 'blender'
+  | 'synchrotron'
   | 'storage'
   | 'power_pole'
   | 'biomass_burner'
@@ -67,6 +69,7 @@ export type MachineCategory =
   | 'refinery'
   | 'packager'
   | 'blender'
+  | 'synchrotron'
   | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
@@ -139,6 +142,7 @@ export interface BuildingDef {
   color: string;
   requiresNode?: boolean;
   requiresFluidNode?: boolean;
+  requiresGasWell?: boolean;
   costs: BuildingCost[];
 }
 

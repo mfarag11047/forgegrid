@@ -522,11 +522,18 @@ function frame(now: number): void {
       const isFluidSource = Boolean(
         (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
       );
+      const isGasWell = Boolean(node && ITEMS[node.resource]?.acquisition === 'gas_well');
       const valid =
         !existing &&
         !tooSteep &&
         !blockingObstacle &&
-        (def.requiresNode ? isMineralNode : def.requiresFluidNode ? isFluidSource : !node);
+        (def.requiresNode
+          ? isMineralNode
+          : def.requiresFluidNode
+            ? isFluidSource
+            : def.requiresGasWell
+              ? isGasWell
+              : !node);
       ghost = {
         buildingType: activeTool,
         gx: target.gx,
@@ -546,10 +553,12 @@ function frame(now: number): void {
               : existing
                 ? `Occupied by ${BUILDINGS[existing.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
                 : def.requiresNode
-                  ? 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, Regolith, or Carbonite)'
+                  ? 'Extractor must be placed on a Solid Resource Node'
                   : def.requiresFluidNode
-                    ? 'Fluid Extractor FE-02 must be placed on a Coolant Water Basin or Marsh Pool'
-                    : 'Cannot place here (Resource Node on tile)'
+                    ? 'Fluid Extractor FE-02 must be placed on a Liquid Basin or Marsh Pool'
+                    : def.requiresGasWell
+                      ? 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)'
+                      : 'Cannot place here (Resource Node on tile)'
       );
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
@@ -576,7 +585,9 @@ function frame(now: number): void {
     } else if (node) {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
       const nDef = ITEMS[node.resource];
-      if (nDef?.form !== 'SOLID') {
+      if (nDef?.form === 'GAS') {
+        ui.setTargetPromptHtml(`${nDef.name} Well (${node.purity}) — Place Resource Well Pressurizer WP-150`);
+      } else if (nDef?.form !== 'SOLID') {
         ui.setTargetPromptHtml(`${nDef?.name ?? node.resource} Basin (${node.purity}) — Place Fluid Extractor FE-02`);
       } else {
         ui.setTargetPromptHtml(`${holdGlyph} Mine ${nDef.name} (${node.purity} node)`);

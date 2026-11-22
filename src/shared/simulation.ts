@@ -244,7 +244,13 @@ export class FactorySimulation {
         const node = this.state.nodes[tileKey(cmd.gx, cmd.gz)];
         if (!node) return { ok: false, message: 'No ore deposit here' };
         if (ITEMS[node.resource]?.form !== 'SOLID') {
-          return { ok: false, message: `Use Fluid Extractor FE-02 to pump ${itemLabel(node.resource)}` };
+          const isGas = ITEMS[node.resource]?.form === 'GAS';
+          return {
+            ok: false,
+            message: isGas
+              ? `Use Resource Well Pressurizer WP-150 to extract ${itemLabel(node.resource)}`
+              : `Use Fluid Extractor FE-02 to pump ${itemLabel(node.resource)}`,
+          };
         }
         const yieldAmt = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
         this.addItem(p.inventory, node.resource, yieldAmt);
@@ -367,13 +373,17 @@ export class FactorySimulation {
         const isFluidSource = Boolean(
           (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
         );
+        const isGasWell = Boolean(node && ITEMS[node.resource]?.acquisition === 'gas_well');
         if (def.requiresNode && !isMineralNode) {
-          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, Regolith, or Carbonite)' };
+          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node' };
         }
         if (def.requiresFluidNode && !isFluidSource) {
-          return { ok: false, message: 'Fluid Extractor FE-02 must be placed on a Coolant Water Basin or Marsh Pool' };
+          return { ok: false, message: 'Fluid Extractor FE-02 must be placed on a Liquid Node or Marsh Pool' };
         }
-        if (!def.requiresNode && !def.requiresFluidNode && node) {
+        if (def.requiresGasWell && !isGasWell) {
+          return { ok: false, message: 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)' };
+        }
+        if (!def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell && node) {
           return { ok: false, message: 'Cannot place here — resource node on tile' };
         }
         for (const cost of def.costs) {
@@ -966,16 +976,18 @@ export class FactorySimulation {
     ];
     const allBuildings = Object.values(this.state.buildings);
 
-    // 1. Pump Fluid Extractors when powered & push fluid outputs from fluid-producing machines into adjacent pipes
+    // 1. Pump Fluid Extractors & Gas Well Pressurizers when powered & push fluid/gas outputs from processors into adjacent pipes
     for (const b of allBuildings) {
-      if (b.type === 'fluid_extractor') {
+      if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
         const node = this.state.nodes[tileKey(b.gx, b.gz)];
-        const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
+        const fallbackFluid: ItemId = b.type === 'well_pressurizer' ? 'gas_cryo_n2' : 'fld_coolant';
+        const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : fallbackFluid;
+        const baseRate = b.type === 'well_pressurizer' ? FLUID_EXTRACTOR_PER_SEC * 2 : FLUID_EXTRACTOR_PER_SEC; // 240 m³/min vs 120 m³/min
 
         if (b.powerStatus === 'powered') {
           const cur = b.fluidBuffers[fluidId] ?? 0;
           const speedMult = getOverclockSpeedMult(b.overclockCores);
-          b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * speedMult * dt);
+          b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + baseRate * speedMult * dt);
         }
 
         const avail = b.fluidBuffers[fluidId] ?? 0;

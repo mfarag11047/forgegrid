@@ -249,6 +249,11 @@ export function getWorldOreNodes(): Array<{
     { gx: -26, gz: -14, resource: 'ore_cetinite', purity: 'pure' },
     { gx: 46, gz: -12, resource: 'ore_cetinite', purity: 'pure' },
     { gx: -20, gz: 42, resource: 'ore_cetinite', purity: 'normal' },
+
+    // Layer 6 Pressurized Cryo-Nitrogen Gas Wells (zero head-lift, extracted via Resource Well Pressurizer WP-150)
+    { gx: 16, gz: 12, resource: 'gas_cryo_n2', purity: 'normal' },
+    { gx: -32, gz: -32, resource: 'gas_cryo_n2', purity: 'pure' },
+    { gx: 44, gz: -24, resource: 'gas_cryo_n2', purity: 'pure' },
   ];
 }
 
