@@ -443,12 +443,12 @@ export function createPlanetTexture(baseHex: string, bandHex: string, highlightH
   return tex;
 }
 
-/** Uniform factory-wide conveyor port color coding (Orange = IN, Acid-Lime Green = OUT). */
+/** Uniform factory-wide conveyor & pipe port color coding (Signal Orange = IN, Emerald Green = OUT — Satisfactory style). */
 export const BELT_PORT_COLORS = {
   in: '#ff8a00',
-  inEmissive: '#ff5e00',
-  out: '#b8e617',
-  outEmissive: '#84cc16',
+  inEmissive: '#ff5500',
+  out: '#22e568',
+  outEmissive: '#16a34a',
 } as const;
 
 /**

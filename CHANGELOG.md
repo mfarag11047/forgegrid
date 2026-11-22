@@ -117,3 +117,15 @@
 - Upgraded `belt` segments with zero-gap docking overlaps and dynamic 90-degree side intake bridges (`beltSpurs`) whenever an adjacent machine output or perpendicular belt feeds from the side.
 - Wired magnetic belt placement snapping in `src/client/main.ts` (`resolveBeltPlacement`) and `src/client/controller.ts` / `renderer.ts` (`raycastTile` `'buildings'` mode with hit coordinates) so aiming at a machine port or adjacent tile automatically snaps and aligns conveyor belts cleanly (`LMB Snap Belt → [Unit] [IN/OUT]`).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live visual inspection at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Logistics Redesign — Satisfactory-Style Side-by-Side I/O Ports & Multi-Tile Machine Footprints
+- Replaced multi-side ports with strict **Satisfactory linear flow** (`BUILDING_PORTS` & `BUILDING_FOOTPRINTS` in `src/shared/recipes.ts`): all inputs sit side-by-side on the machine's **Back (`+Z`)** face and all outputs sit side-by-side on the **Front (`-Z`)** face, with clean solid left/right hull walls.
+- Scaled multi-input & dual belt+pipe machines to full **multi-tile footprints** so parallel belts and pipes fit cleanly side-by-side without overlapping:
+  - `1×1` (2m): `Extractor M-01`, `Thermal Kiln S-09`, `Auto-Fabricator C-35`, `Crate ST-08`, `Biomass Burner G-01`, `Black Market Deconstructor BM-09`.
+  - `2×1` (4m): `Alloy Crucible AC-16` (2× Belt IN), `Dual-Feed Integrator A-77` (2× Belt IN), `Orbital DCON Uplink DCON-01` (2× Belt IN), `Petro-Bio Separator PB-30` (Belt + Pipe IN/OUT), `Canister Sealer CS-10` (Belt + Pipe IN/OUT), `Thermal Generator TG-75` (Belt + Pipe IN), `Fission Reactor FR-2500` (Belt + Pipe IN, Belt OUT), `Anomaly Transmuter AT-250` (2× Belt IN, Belt + Pipe OUT).
+  - `3×1` (6m): `Synchrotron Collider SC-500` (2× Belt + Pipe IN, centered Belt OUT).
+  - `4×1` (8m): `Quad-Core Assembler QA-55` (4× Belt IN), `Phase-Mix Reactor PM-75` (2× Belt + 2× Pipe IN, Belt + Pipe OUT), `Quantum Loom QL-1000` (3× Belt + Pipe IN, Belt + Pipe OUT).
+- Upgraded `src/shared/simulation.ts` (`PLACE_BUILDING`, `REMOVE_BUILDING`, `tickBelt`, `tryPushOutput`, `tickStorage`, `tickFluidNetwork`), `src/shared/collision.ts` (full-width rotated OBB colliders), and `src/client/main.ts` (full-footprint validation & per-slot magnetic belt snapping) for true multi-tile buildings.
+- Redesigned 3D port housings in `src/client/renderer.ts` (`addPortSlot`) with brushed-steel beveled frames, grounded hazard-chevron anchor feet, recessed matte-black chute tunnels, circular flanged pipe sockets, and uniform **Signal Orange (`#ff8a00` = IN)** / **Emerald Green (`#22e568` = OUT)** directional brackets.
+- Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live visual inspection at `http://127.0.0.1:5173/` (0 console errors).

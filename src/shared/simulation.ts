@@ -5,7 +5,10 @@ import {
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
-  getBuildingBeltPortOnWorldSide,
+  getBuildingAtTile,
+  getBuildingBeltPortAtTile,
+  getBuildingOccupiedTiles,
+  getBuildingWorldPorts,
   getNextScripThreshold,
   getOverclockPowerMult,
   getOverclockSpeedMult,
@@ -186,8 +189,8 @@ export class FactorySimulation {
     addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
     addWire(0, -4, 0, -6);   // Pole 2 -> Fabricator
 
-    // Pre-placed Orbital DCON Uplink & Cradle Telemetry Lab framing the starter ops plaza
-    addInitial('orbital_uplink', 6, -10, 2);
+    // Pre-placed Orbital DCON Uplink (2x1 facing North so twin Orange IN bays face the starter factory) & Cradle Telemetry Lab
+    addInitial('orbital_uplink', 6, -10, 0);
     addInitial('telemetry_lab', -6, -10, 2);
 
     // Run one initial power evaluation so initial HUD/LED state is immediately accurate
@@ -375,46 +378,55 @@ export class FactorySimulation {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
         const key = tileKey(cmd.gx, cmd.gz);
-        if (this.state.buildings[key]) {
-          return { ok: false, message: 'Tile already occupied' };
-        }
-        const wx = cmd.gx * TILE_SIZE;
-        const wz = cmd.gz * TILE_SIZE;
-        if (getTerrainSlope(wx, wz) > 0.44) {
-          return { ok: false, message: 'Terrain too steep — build on flatter ground' };
-        }
-        const blockingObstacle = Object.values(this.state.flora).find(
-          (f) =>
-            (f.kind === 'tree' || f.kind === 'stone') &&
-            Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
-        );
-        if (blockingObstacle) {
-          return {
-            ok: false,
-            message:
-              blockingObstacle.kind === 'stone'
-                ? 'Stone boulder in the way — mine it with [1] Mine first'
-                : 'Tree in the way — chop it down with [1] Mine first',
-          };
-        }
         const def = BUILDINGS[cmd.buildingType];
-        const node = this.state.nodes[key];
-        const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
-        const isFluidSource = Boolean(
-          (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
-        );
-        const isGasWell = Boolean(node && ITEMS[node.resource]?.acquisition === 'gas_well');
-        if (def.requiresNode && !isMineralNode) {
-          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node' };
-        }
-        if (def.requiresFluidNode && !isFluidSource) {
-          return { ok: false, message: 'Fluid Extractor FE-02 must be placed on a Liquid Node or Marsh Pool' };
-        }
-        if (def.requiresGasWell && !isGasWell) {
-          return { ok: false, message: 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)' };
-        }
-        if (!def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell && node) {
-          return { ok: false, message: 'Cannot place here — resource node on tile' };
+        const footprintTiles = getBuildingOccupiedTiles(cmd.buildingType, cmd.gx, cmd.gz, cmd.dir);
+
+        // Validate every occupied tile in single- or multi-tile footprint
+        for (const ft of footprintTiles) {
+          if (getBuildingAtTile(this.state.buildings, ft.gx, ft.gz)) {
+            return { ok: false, message: 'Footprint blocked — tile already occupied' };
+          }
+          const twx = ft.gx * TILE_SIZE;
+          const twz = ft.gz * TILE_SIZE;
+          if (getTerrainSlope(twx, twz) > 0.44) {
+            return { ok: false, message: 'Terrain too steep — build on flatter ground' };
+          }
+          const blockingObstacle = Object.values(this.state.flora).find(
+            (f) =>
+              (f.kind === 'tree' || f.kind === 'stone') &&
+              Math.hypot(f.x - twx, f.z - twz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+          );
+          if (blockingObstacle) {
+            return {
+              ok: false,
+              message:
+                blockingObstacle.kind === 'stone'
+                  ? 'Stone boulder in the way — mine it with [1] Mine first'
+                  : 'Tree in the way — chop it down with [1] Mine first',
+            };
+          }
+          const ftNode = this.state.nodes[tileKey(ft.gx, ft.gz)];
+          if (ft.lx === 0 && ft.lz === 0) {
+            const isMineralNode = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'raw_node');
+            const isFluidSource = Boolean(
+              (ftNode && ITEMS[ftNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(twx, twz, 0.8)
+            );
+            const isGasWell = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'gas_well');
+            if (def.requiresNode && !isMineralNode) {
+              return { ok: false, message: 'Extractor must be placed on a Solid Resource Node' };
+            }
+            if (def.requiresFluidNode && !isFluidSource) {
+              return { ok: false, message: 'Fluid Extractor FE-02 must be placed on a Liquid Node or Marsh Pool' };
+            }
+            if (def.requiresGasWell && !isGasWell) {
+              return { ok: false, message: 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)' };
+            }
+            if (!def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell && ftNode) {
+              return { ok: false, message: 'Cannot place here — resource node on tile' };
+            }
+          } else if (ftNode) {
+            return { ok: false, message: 'Cannot place here — resource node inside footprint' };
+          }
         }
         for (const cost of def.costs) {
           if ((p.inventory[cost.item] ?? 0) < cost.amount) {
@@ -446,9 +458,9 @@ export class FactorySimulation {
       case 'REMOVE_BUILDING': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
-        const key = tileKey(cmd.gx, cmd.gz);
-        const b = this.state.buildings[key];
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
         if (!b) return { ok: false, message: 'Nothing to dismantle' };
+        const key = tileKey(b.gx, b.gz);
 
         const def = BUILDINGS[b.type];
         for (const cost of def.costs) {
@@ -1071,8 +1083,8 @@ export class FactorySimulation {
         const avail = b.fluidBuffers[fluidId] ?? 0;
         if (avail <= 0.001) continue;
         for (const [dx, dz] of dirs) {
-          const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-          if (!nb) continue;
+          const nb = getBuildingAtTile(this.state.buildings, b.gx + dx, b.gz + dz);
+          if (!nb || nb.id === b.id) continue;
           if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, fluidId)) {
             this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
           }
@@ -1082,21 +1094,24 @@ export class FactorySimulation {
         const rec = RECIPES_BY_ID[b.recipeId];
         if (!rec) continue;
         const outs = rec.outputs && rec.outputs.length > 0 ? rec.outputs : [rec.output];
+        const footprint = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
         for (const out of outs) {
           if (ITEMS[out.item]?.form === 'SOLID') continue;
           if ((b.fluidBuffers[out.item] ?? 0) <= 0.001) continue;
-          for (const [dx, dz] of dirs) {
-            const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-            if (!nb) continue;
-            if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, out.item)) {
-              this.transferFluid(b, nb, out.item, PIPE_FLOW_PER_SEC * dt);
+          for (const ft of footprint) {
+            for (const [dx, dz] of dirs) {
+              const nb = getBuildingAtTile(this.state.buildings, ft.gx + dx, ft.gz + dz);
+              if (!nb || nb.id === b.id) continue;
+              if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, out.item)) {
+                this.transferFluid(b, nb, out.item, PIPE_FLOW_PER_SEC * dt);
+              }
             }
           }
         }
       }
     }
 
-    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers (Thermal Gen, Fuel Gen, Refinery, Packager)
+    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers (Thermal Gen, Fuel Gen, Refinery, Packager, Blender, etc.)
     for (const b of allBuildings) {
       if (b.type !== 'pipe') continue;
       const entries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.001);
@@ -1104,8 +1119,8 @@ export class FactorySimulation {
       const [fluidId] = entries[0];
 
       for (const [dx, dz] of dirs) {
-        const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-        if (!nb) continue;
+        const nb = getBuildingAtTile(this.state.buildings, b.gx + dx, b.gz + dz);
+        if (!nb || nb.id === b.id) continue;
         if (this.buildingAcceptsFluid(nb, fluidId)) {
           this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
         } else if (nb.type === 'pipe') {
@@ -1151,17 +1166,22 @@ export class FactorySimulation {
   }
 
   /**
-   * Enforces dedicated conveyor belt port directionality:
-   * - Prevents pushing backward into a belt pointing straight at `source`.
-   * - Ensures belts/machines only feed into sides of `target` that have a dedicated INPUT port.
+   * Enforces Satisfactory-style dedicated conveyor belt port directionality:
+   * - Prevents pushing backward into a belt pointing straight at the source.
+   * - Ensures belts/machines only feed into exact tile slots of `target` that host a dedicated INPUT belt port.
    */
-  private canPushDirectionally(source: BuildingEntity, target: BuildingEntity): boolean {
-    const entrySideOnTarget = ((source.dir + 2) % 4) as Dir;
+  private canPushIntoTile(
+    pushDir: Dir,
+    target: BuildingEntity,
+    targetGx: number,
+    targetGz: number
+  ): boolean {
+    const entrySideOnTarget = ((pushDir + 2) % 4) as Dir;
     if (target.type === 'belt') {
       if (target.dir === entrySideOnTarget) return false;
       return true;
     }
-    return getBuildingBeltPortOnWorldSide(target, entrySideOnTarget) === 'in';
+    return getBuildingBeltPortAtTile(target, targetGx, targetGz, entrySideOnTarget) === 'in';
   }
 
   private tickMiner(b: BuildingEntity, dt: number): void {
@@ -1234,17 +1254,19 @@ export class FactorySimulation {
   }
 
   private tickStorage(b: BuildingEntity): void {
-    const { dx, dz } = dirDelta(b.dir);
-    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-    if (!front || !this.canPushDirectionally(b, front)) return;
+    const outPorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'belt' && wp.slot.kind === 'out');
+    for (const wp of outPorts) {
+      const front = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+      if (!front || !this.canPushIntoTile(wp.outwardDir, front, wp.outsideGx, wp.outsideGz)) continue;
 
-    for (let i = b.storageSlots.length - 1; i >= 0; i--) {
-      const slot = b.storageSlots[i];
-      if (slot && slot.count > 0) {
-        if (this.tryAcceptItem(front, slot.item)) {
-          slot.count--;
-          if (slot.count <= 0) b.storageSlots[i] = null;
-          return;
+      for (let i = b.storageSlots.length - 1; i >= 0; i--) {
+        const slot = b.storageSlots[i];
+        if (slot && slot.count > 0) {
+          if (this.tryAcceptItem(front, slot.item)) {
+            slot.count--;
+            if (slot.count <= 0) b.storageSlots[i] = null;
+            return;
+          }
         }
       }
     }
@@ -1254,14 +1276,16 @@ export class FactorySimulation {
     b.beltItems.sort((a, c) => c.progress - a.progress);
 
     const { dx, dz } = dirDelta(b.dir);
-    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+    const frontGx = b.gx + dx;
+    const frontGz = b.gz + dz;
+    const front = getBuildingAtTile(this.state.buildings, frontGx, frontGz);
 
     for (let i = 0; i < b.beltItems.length; i++) {
       const item = b.beltItems[i];
       const maxProgress = i === 0 ? 1.0 : Math.max(0, b.beltItems[i - 1].progress - BELT_SPACING);
       item.progress = Math.min(maxProgress, item.progress + BELT_SPEED * dt);
 
-      if (i === 0 && item.progress >= 0.999 && front && this.canPushDirectionally(b, front)) {
+      if (i === 0 && item.progress >= 0.999 && front && this.canPushIntoTile(b.dir, front, frontGx, frontGz)) {
         if (this.tryAcceptItem(front, item.item)) {
           b.beltItems.shift();
           i--;
@@ -1271,16 +1295,18 @@ export class FactorySimulation {
   }
 
   private tryPushOutput(b: BuildingEntity): void {
-    const { dx, dz } = dirDelta(b.dir);
-    const front = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-    if (!front || !this.canPushDirectionally(b, front)) return;
+    const outPorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'belt' && wp.slot.kind === 'out');
+    for (const wp of outPorts) {
+      const front = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+      if (!front || !this.canPushIntoTile(wp.outwardDir, front, wp.outsideGx, wp.outsideGz)) continue;
 
-    for (const [itemKey, count] of Object.entries(b.outputs)) {
-      if (count && count > 0) {
-        const item = itemKey as ItemId;
-        if (this.tryAcceptItem(front, item)) {
-          this.removeItem(b.outputs, item, 1);
-          return;
+      for (const [itemKey, count] of Object.entries(b.outputs)) {
+        if (count && count > 0) {
+          const item = itemKey as ItemId;
+          if (this.tryAcceptItem(front, item)) {
+            this.removeItem(b.outputs, item, 1);
+            return;
+          }
         }
       }
     }

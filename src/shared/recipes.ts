@@ -784,44 +784,157 @@ export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
 /** Local side relative to a building's facing (`front` = `dir` = local -Z). */
 export type LocalSide = 'front' | 'right' | 'back' | 'left';
 export type BeltPortKind = 'in' | 'out';
+export type PortMedia = 'belt' | 'pipe';
 
-export interface BuildingBeltPortSpec {
-  inputs: LocalSide[];
-  outputs: LocalSide[];
+export interface BuildingFootprint {
+  /** Number of grid tiles along local +X (right) — scales so parallel belts/pipes sit side-by-side. */
+  width: number;
+  /** Number of grid tiles along local +Z (back). */
+  depth: number;
+}
+
+export interface BuildingPortSlot {
+  /** Satisfactory linear flow: all INPUTS on `back` (+Z), all OUTPUTS on `front` (-Z). */
+  side: 'front' | 'back';
+  /** Local tile column index along width (`0 .. width - 1`) so parallel belts/pipes never overlap. */
+  lx: number;
+  kind: BeltPortKind;
+  media: PortMedia;
 }
 
 /**
- * Authoritative conveyor belt port layout for every building in ForgeGrid / Project Tau Ceti.
- * Shared by headless simulation (directional port validation) and 3D client (dedicated color-coded
- * IN/OUT docking slots + zero-gap magnetic belt snapping).
+ * Authoritative multi-tile footprints matching each machine's side-by-side port budget
+ * (just like Satisfactory: 1-wide Smelter/Constructor, 2-wide Foundry/Assembler/Refinery,
+ * 3-wide Synchrotron, 4-wide Manufacturer/Blender/Quantum Loom).
  */
-export const BUILDING_BELT_PORTS: Record<BuildingType, BuildingBeltPortSpec> = {
-  miner: { inputs: [], outputs: ['front'] },
-  fluid_extractor: { inputs: [], outputs: [] },
-  well_pressurizer: { inputs: [], outputs: [] },
-  belt: { inputs: [], outputs: [] },
-  pipe: { inputs: [], outputs: [] },
-  smelter: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  foundry: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  constructor: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  assembler: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  manufacturer: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  refinery: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  packager: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  blender: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  synchrotron: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  transmuter: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  quantum_loom: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  storage: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  power_pole: { inputs: [], outputs: [] },
-  biomass_burner: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
-  coal_generator: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
-  fuel_generator: { inputs: [], outputs: [] },
-  fission_reactor: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
-  orbital_uplink: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
-  sink: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
-  shell_armory: { inputs: [], outputs: [] },
-  telemetry_lab: { inputs: [], outputs: [] },
+export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
+  miner: { width: 1, depth: 1 },
+  fluid_extractor: { width: 1, depth: 1 },
+  well_pressurizer: { width: 1, depth: 1 },
+  belt: { width: 1, depth: 1 },
+  pipe: { width: 1, depth: 1 },
+  smelter: { width: 1, depth: 1 },
+  foundry: { width: 2, depth: 1 },
+  constructor: { width: 1, depth: 1 },
+  assembler: { width: 2, depth: 1 },
+  manufacturer: { width: 4, depth: 1 },
+  refinery: { width: 2, depth: 1 },
+  packager: { width: 2, depth: 1 },
+  blender: { width: 4, depth: 1 },
+  synchrotron: { width: 3, depth: 1 },
+  transmuter: { width: 2, depth: 1 },
+  quantum_loom: { width: 4, depth: 1 },
+  storage: { width: 1, depth: 1 },
+  power_pole: { width: 1, depth: 1 },
+  biomass_burner: { width: 1, depth: 1 },
+  coal_generator: { width: 2, depth: 1 },
+  fuel_generator: { width: 1, depth: 1 },
+  fission_reactor: { width: 2, depth: 1 },
+  orbital_uplink: { width: 2, depth: 1 },
+  sink: { width: 1, depth: 1 },
+  shell_armory: { width: 1, depth: 1 },
+  telemetry_lab: { width: 1, depth: 1 },
+};
+
+/**
+ * Authoritative Satisfactory-style side-by-side I/O port layout for every building.
+ * Every input sits on `back` (+Z) and every output sits on `front` (-Z), each aligned dead-center
+ * to its own grid tile column (`lx`) so parallel conveyor belts & pipes fit cleanly side-by-side.
+ */
+export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> = {
+  miner: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
+  fluid_extractor: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
+  well_pressurizer: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
+  belt: [],
+  pipe: [],
+  smelter: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  foundry: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  constructor: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  assembler: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  manufacturer: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 3, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 1, kind: 'out', media: 'belt' },
+  ],
+  refinery: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 1, kind: 'out', media: 'pipe' },
+  ],
+  packager: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 1, kind: 'out', media: 'pipe' },
+  ],
+  blender: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'pipe' },
+    { side: 'back', lx: 3, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 3, kind: 'out', media: 'pipe' },
+  ],
+  synchrotron: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 1, kind: 'out', media: 'belt' },
+  ],
+  transmuter: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 1, kind: 'out', media: 'pipe' },
+  ],
+  quantum_loom: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 3, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 1, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 2, kind: 'out', media: 'pipe' },
+  ],
+  storage: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  power_pole: [],
+  biomass_burner: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
+  coal_generator: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'pipe' },
+  ],
+  fuel_generator: [{ side: 'back', lx: 0, kind: 'in', media: 'pipe' }],
+  fission_reactor: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  orbital_uplink: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+  ],
+  sink: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
+  shell_armory: [],
+  telemetry_lab: [],
 };
 
 export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {
@@ -829,20 +942,127 @@ export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {
   return ((buildingDir + offset) % 4) as Dir;
 }
 
-export function worldDirToLocalSide(buildingDir: Dir, worldDir: Dir): LocalSide {
-  const rel = (worldDir - buildingDir + 4) % 4;
-  return rel === 0 ? 'front' : rel === 1 ? 'right' : rel === 2 ? 'back' : 'left';
+/** Returns every grid tile occupied by a building anchored at `(gx, gz)` facing `dir`. */
+export function getBuildingOccupiedTiles(
+  type: BuildingType,
+  gx: number,
+  gz: number,
+  dir: Dir
+): Array<{ gx: number; gz: number; lx: number; lz: number }> {
+  const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
+  const right = dirDelta(((dir + 1) % 4) as Dir);
+  const back = dirDelta(((dir + 2) % 4) as Dir);
+  const tiles: Array<{ gx: number; gz: number; lx: number; lz: number }> = [];
+  for (let lz = 0; lz < fp.depth; lz++) {
+    for (let lx = 0; lx < fp.width; lx++) {
+      tiles.push({
+        gx: gx + right.dx * lx + back.dx * lz,
+        gz: gz + right.dz * lx + back.dz * lz,
+        lx,
+        lz,
+      });
+    }
+  }
+  return tiles;
 }
 
-export function getBuildingBeltPortOnWorldSide(
-  b: { type: BuildingType; dir: Dir },
-  worldSideDir: Dir
+/** Returns the world-space geometric center `(cx, cz)` of a building's footprint. */
+export function getBuildingCenterWorld(
+  type: BuildingType,
+  gx: number,
+  gz: number,
+  dir: Dir
+): { cx: number; cz: number } {
+  const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
+  const right = dirDelta(((dir + 1) % 4) as Dir);
+  const back = dirDelta(((dir + 2) % 4) as Dir);
+  const halfRight = ((fp.width - 1) * TILE_SIZE) / 2;
+  const halfBack = ((fp.depth - 1) * TILE_SIZE) / 2;
+  return {
+    cx: gx * TILE_SIZE + right.dx * halfRight + back.dx * halfBack,
+    cz: gz * TILE_SIZE + right.dz * halfRight + back.dz * halfBack,
+  };
+}
+
+/** Resolves any tile inside a single- or multi-tile building's footprint back to its authoritative BuildingEntity. */
+export function getBuildingAtTile(
+  buildings: Record<string, BuildingEntity>,
+  gx: number,
+  gz: number
+): BuildingEntity | null {
+  const direct = buildings[tileKey(gx, gz)];
+  if (direct) return direct;
+  for (const b of Object.values(buildings)) {
+    const fp = BUILDING_FOOTPRINTS[b.type];
+    if (!fp || (fp.width === 1 && fp.depth === 1)) continue;
+    if (Math.abs(b.gx - gx) > 4 || Math.abs(b.gz - gz) > 4) continue;
+    const occupied = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
+    if (occupied.some((t) => t.gx === gx && t.gz === gz)) {
+      return b;
+    }
+  }
+  return null;
+}
+
+export interface WorldPortInfo {
+  slot: BuildingPortSlot;
+  /** The tile inside the machine hosting this port. */
+  hostGx: number;
+  hostGz: number;
+  /** The adjacent tile directly outside this port where a belt/pipe snaps flush. */
+  outsideGx: number;
+  outsideGz: number;
+  /** Cardinal direction pointing outward from the port into `(outsideGx, outsideGz)`. */
+  outwardDir: Dir;
+}
+
+/** Computes exact world-space coordinates for every belt & pipe port on building `b`. */
+export function getBuildingWorldPorts(b: {
+  type: BuildingType;
+  gx: number;
+  gz: number;
+  dir: Dir;
+}): WorldPortInfo[] {
+  const slots = BUILDING_PORTS[b.type];
+  if (!slots || slots.length === 0) return [];
+  const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+  const right = dirDelta(((b.dir + 1) % 4) as Dir);
+  const back = dirDelta(((b.dir + 2) % 4) as Dir);
+
+  return slots.map((slot) => {
+    const lz = slot.side === 'front' ? 0 : fp.depth - 1;
+    const hostGx = b.gx + right.dx * slot.lx + back.dx * lz;
+    const hostGz = b.gz + right.dz * slot.lx + back.dz * lz;
+    const outwardDir = localSideToWorldDir(b.dir, slot.side);
+    const outDelta = dirDelta(outwardDir);
+    return {
+      slot,
+      hostGx,
+      hostGz,
+      outsideGx: hostGx + outDelta.dx,
+      outsideGz: hostGz + outDelta.dz,
+      outwardDir,
+    };
+  });
+}
+
+/** Checks if tile `(hostGx, hostGz)` of building `b` has a conveyor belt port facing `outwardWorldDir`. */
+export function getBuildingBeltPortAtTile(
+  b: { type: BuildingType; gx: number; gz: number; dir: Dir },
+  hostGx: number,
+  hostGz: number,
+  outwardWorldDir: Dir
 ): BeltPortKind | null {
-  const spec = BUILDING_BELT_PORTS[b.type];
-  if (!spec) return null;
-  const side = worldDirToLocalSide(b.dir, worldSideDir);
-  if (spec.outputs.includes(side)) return 'out';
-  if (spec.inputs.includes(side)) return 'in';
+  for (const wp of getBuildingWorldPorts(b)) {
+    if (
+      wp.slot.media === 'belt' &&
+      wp.hostGx === hostGx &&
+      wp.hostGz === hostGz &&
+      wp.outwardDir === outwardWorldDir
+    ) {
+      return wp.slot.kind;
+    }
+  }
   return null;
 }
 
@@ -865,24 +1085,24 @@ export function findBeltSnapForTile(
 ): BeltSnapTarget | null {
   const allDirs: Dir[] = [0, 1, 2, 3];
 
-  // 1. Highest priority: snap directly to an adjacent machine OUTPUT port facing this tile
+  // 1. Highest priority: snap directly to an adjacent machine OUTPUT belt port facing this tile
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
-    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
     if (!nb || nb.type === 'belt') continue;
     const facingMe = ((d + 2) % 4) as Dir;
-    if (getBuildingBeltPortOnWorldSide(nb, facingMe) === 'out') {
+    if (getBuildingBeltPortAtTile(nb, gx + dx, gz + dz, facingMe) === 'out') {
       return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
     }
   }
 
-  // 2. Second priority: snap directly into an adjacent machine INPUT port facing this tile
+  // 2. Second priority: snap directly into an adjacent machine INPUT belt port facing this tile
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
-    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
     if (!nb || nb.type === 'belt') continue;
     const facingMe = ((d + 2) % 4) as Dir;
-    if (getBuildingBeltPortOnWorldSide(nb, facingMe) === 'in') {
+    if (getBuildingBeltPortAtTile(nb, gx + dx, gz + dz, facingMe) === 'in') {
       return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
     }
   }
@@ -912,8 +1132,8 @@ export function findBeltSnapForTile(
 }
 
 /**
- * When the player aims directly at a machine (or belt) while holding the Belt tool,
- * magnetically snaps the new belt onto the closest open INPUT or OUTPUT port side.
+ * When the player aims directly at a machine (single- or multi-tile) or belt while holding the Belt tool,
+ * magnetically snaps the new belt onto the closest open INPUT or OUTPUT belt slot.
  */
 export function findBeltSnapFromAimedBuilding(
   buildings: Record<string, BuildingEntity>,
@@ -922,17 +1142,17 @@ export function findBeltSnapFromAimedBuilding(
   hitZ?: number
 ): BeltSnapTarget | null {
   const candidates: Array<BeltSnapTarget & { distSq: number }> = [];
-  const centerX = b.gx * TILE_SIZE;
-  const centerZ = b.gz * TILE_SIZE;
-  const hx = hitX ?? centerX;
-  const hz = hitZ ?? centerZ;
+  const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+  const hx = hitX ?? center.cx;
+  const hz = hitZ ?? center.cz;
 
   if (b.type === 'belt') {
-    // Allow snapping straight ahead of a belt's front or behind its tail when aiming directly at a belt
+    const centerX = b.gx * TILE_SIZE;
+    const centerZ = b.gz * TILE_SIZE;
     const frontDelta = dirDelta(b.dir);
     const fx = b.gx + frontDelta.dx;
     const fz = b.gz + frontDelta.dz;
-    if (!buildings[tileKey(fx, fz)]) {
+    if (!getBuildingAtTile(buildings, fx, fz)) {
       const portX = centerX + frontDelta.dx * (TILE_SIZE * 0.5);
       const portZ = centerZ + frontDelta.dz * (TILE_SIZE * 0.5);
       candidates.push({
@@ -947,7 +1167,7 @@ export function findBeltSnapFromAimedBuilding(
     const backDelta = dirDelta(((b.dir + 2) % 4) as Dir);
     const bx = b.gx + backDelta.dx;
     const bz = b.gz + backDelta.dz;
-    if (!buildings[tileKey(bx, bz)]) {
+    if (!getBuildingAtTile(buildings, bx, bz)) {
       const portX = centerX + backDelta.dx * (TILE_SIZE * 0.5);
       const portZ = centerZ + backDelta.dz * (TILE_SIZE * 0.5);
       candidates.push({
@@ -960,27 +1180,19 @@ export function findBeltSnapFromAimedBuilding(
       });
     }
   } else {
-    const spec = BUILDING_BELT_PORTS[b.type];
-    if (!spec) return null;
-    const allSides: Array<{ side: LocalSide; kind: BeltPortKind }> = [
-      ...spec.outputs.map((side) => ({ side, kind: 'out' as const })),
-      ...spec.inputs.map((side) => ({ side, kind: 'in' as const })),
-    ];
-    for (const { side, kind } of allSides) {
-      const worldDir = localSideToWorldDir(b.dir, side);
-      const { dx, dz } = dirDelta(worldDir);
-      const ngx = b.gx + dx;
-      const ngz = b.gz + dz;
-      if (buildings[tileKey(ngx, ngz)]) continue;
+    for (const wp of getBuildingWorldPorts(b)) {
+      if (wp.slot.media !== 'belt') continue;
+      if (getBuildingAtTile(buildings, wp.outsideGx, wp.outsideGz)) continue;
 
-      const portX = centerX + dx * (TILE_SIZE * 0.5);
-      const portZ = centerZ + dz * (TILE_SIZE * 0.5);
-      const beltDir = kind === 'out' ? worldDir : (((worldDir + 2) % 4) as Dir);
+      const outD = dirDelta(wp.outwardDir);
+      const portX = wp.hostGx * TILE_SIZE + outD.dx * (TILE_SIZE * 0.5);
+      const portZ = wp.hostGz * TILE_SIZE + outD.dz * (TILE_SIZE * 0.5);
+      const beltDir = wp.slot.kind === 'out' ? wp.outwardDir : (((wp.outwardDir + 2) % 4) as Dir);
       candidates.push({
-        gx: ngx,
-        gz: ngz,
+        gx: wp.outsideGx,
+        gz: wp.outsideGz,
         dir: beltDir,
-        kind,
+        kind: wp.slot.kind,
         sourceBuilding: b,
         distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
       });

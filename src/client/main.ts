@@ -1,10 +1,13 @@
 import './style.css';
 import {
   BeltSnapTarget,
-  BUILDING_BELT_PORTS,
+  BUILDING_FOOTPRINTS,
+  BUILDING_PORTS,
   BUILDINGS,
   findBeltSnapForTile,
   findBeltSnapFromAimedBuilding,
+  getBuildingAtTile,
+  getBuildingOccupiedTiles,
   isPowerCapable,
   ITEMS,
   POWER_SPECS,
@@ -161,8 +164,7 @@ function resolveBeltPlacement(
   state: WorldState,
   target: TargetTile
 ): { gx: number; gz: number; dir: Dir; snap: BeltSnapTarget | null } {
-  const rawKey = tileKey(target.gx, target.gz);
-  const aimedBuilding = state.buildings[rawKey];
+  const aimedBuilding = getBuildingAtTile(state.buildings, target.gx, target.gz);
   let snap: BeltSnapTarget | null = null;
 
   if (aimedBuilding) {
@@ -170,7 +172,7 @@ function resolveBeltPlacement(
   }
   const finalGx = snap ? snap.gx : target.gx;
   const finalGz = snap ? snap.gz : target.gz;
-  if (!snap && !state.buildings[tileKey(finalGx, finalGz)]) {
+  if (!snap && !getBuildingAtTile(state.buildings, finalGx, finalGz)) {
     snap = findBeltSnapForTile(state.buildings, finalGx, finalGz);
   }
 
@@ -589,32 +591,50 @@ function frame(now: number): void {
         placeDir = resolved.dir;
         beltSnap = resolved.snap;
       }
-      const placeKey = tileKey(placeGx, placeGz);
-      const placeExisting = state.buildings[placeKey];
-      const placeNode = state.nodes[placeKey];
 
-      const wx = placeGx * TILE_SIZE;
-      const wz = placeGz * TILE_SIZE;
-      const tooSteep = getTerrainSlope(wx, wz) > 0.44;
-      const blockingObstacle = Object.values(state.flora).find(
-        (f) => (f.kind === 'tree' || f.kind === 'stone') && Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
-      );
-      const isMineralNode = Boolean(placeNode && ITEMS[placeNode.resource]?.acquisition === 'raw_node');
-      const isFluidSource = Boolean(
-        (placeNode && ITEMS[placeNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
-      );
-      const isGasWell = Boolean(placeNode && ITEMS[placeNode.resource]?.acquisition === 'gas_well');
-      const valid =
-        !placeExisting &&
-        !tooSteep &&
-        !blockingObstacle &&
-        (def.requiresNode
-          ? isMineralNode
-          : def.requiresFluidNode
-            ? isFluidSource
-            : def.requiresGasWell
-              ? isGasWell
-              : !placeNode);
+      const footprintTiles = getBuildingOccupiedTiles(activeTool, placeGx, placeGz, placeDir);
+      let placeExisting = null as ReturnType<typeof getBuildingAtTile>;
+      let tooSteep = false;
+      let blockingObstacle: (typeof state.flora)[string] | undefined;
+      let nodeBlocked = false;
+      let anchorValidNode = true;
+
+      for (const ft of footprintTiles) {
+        const occ = getBuildingAtTile(state.buildings, ft.gx, ft.gz);
+        if (occ && !placeExisting) placeExisting = occ;
+        const twx = ft.gx * TILE_SIZE;
+        const twz = ft.gz * TILE_SIZE;
+        if (getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
+        if (!blockingObstacle) {
+          blockingObstacle = Object.values(state.flora).find(
+            (f) =>
+              (f.kind === 'tree' || f.kind === 'stone') &&
+              Math.hypot(f.x - twx, f.z - twz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+          );
+        }
+        const ftNode = state.nodes[tileKey(ft.gx, ft.gz)];
+        if (ft.lx === 0 && ft.lz === 0) {
+          const isMineralNode = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'raw_node');
+          const isFluidSource = Boolean(
+            (ftNode && ITEMS[ftNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(twx, twz, 0.8)
+          );
+          const isGasWell = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'gas_well');
+          anchorValidNode = def.requiresNode
+            ? isMineralNode
+            : def.requiresFluidNode
+              ? isFluidSource
+              : def.requiresGasWell
+                ? isGasWell
+                : !ftNode;
+          if (!anchorValidNode && !def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell) {
+            nodeBlocked = true;
+          }
+        } else if (ftNode) {
+          nodeBlocked = true;
+        }
+      }
+
+      const valid = !placeExisting && !tooSteep && !blockingObstacle && anchorValidNode && !nodeBlocked;
       ghost = {
         buildingType: activeTool,
         gx: placeGx,
@@ -622,16 +642,17 @@ function frame(now: number): void {
         dir: placeDir,
         valid,
       };
-      const portSpec = BUILDING_BELT_PORTS[activeTool];
-      const hasPortLegend =
-        activeTool === 'belt' || (portSpec && (portSpec.inputs.length > 0 || portSpec.outputs.length > 0));
+      const fp = BUILDING_FOOTPRINTS[activeTool];
+      const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
+      const portSlots = BUILDING_PORTS[activeTool];
+      const hasPortLegend = activeTool === 'belt' || (portSlots && portSlots.length > 0);
       const portLegend = hasPortLegend
-        ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#b8e617">■ OUT</span>`
+        ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#22e568">■ OUT</span>`
         : '';
       const snapLabel =
         valid && activeTool === 'belt' && beltSnap
-          ? `${primaryGlyph} Snap Belt → ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#b8e617' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-          : `${primaryGlyph} Place ${def.name} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
+          ? `${primaryGlyph} Snap Belt → ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
       ui.setTargetPromptHtml(
         valid
           ? snapLabel
@@ -649,7 +670,7 @@ function frame(now: number): void {
                     ? 'Fluid Extractor FE-02 must be placed on a Liquid Fissure or Marsh Pool'
                     : def.requiresGasWell
                       ? 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)'
-                      : 'Cannot place here (Resource Node on tile)'
+                      : 'Cannot place here (Resource Node in footprint)'
       );
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];

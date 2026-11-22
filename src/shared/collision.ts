@@ -1,4 +1,5 @@
 import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
+import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
 import { BuildingEntity, TILE_SIZE, WorldState } from './types';
 import {
   CHUNK_SIZE,
@@ -142,12 +143,17 @@ function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCo
 }
 
 function getBuildingCollider(b: BuildingEntity): OBBCollider {
-  const cx = b.gx * TILE_SIZE;
-  const cz = b.gz * TILE_SIZE;
-  const baseY = getTerrainHeight(cx, cz);
+  const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+  const isMultiTile = fp.width > 1 || fp.depth > 1;
+  const center = isMultiTile
+    ? getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir)
+    : { cx: b.gx * TILE_SIZE, cz: b.gz * TILE_SIZE };
+  const cx = center.cx;
+  const cz = center.cz;
+  const baseY = getTerrainHeight(b.gx * TILE_SIZE, b.gz * TILE_SIZE);
 
-  let halfX = 0.9;
-  let halfZ = 0.9;
+  let halfX = (fp.width * TILE_SIZE) / 2 - 0.06;
+  let halfZ = (fp.depth * TILE_SIZE) / 2 - 0.06;
   let height = 1.7;
 
   switch (b.type) {
@@ -285,12 +291,16 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       break;
   }
 
+  const finalHalfX = isMultiTile ? (fp.width * TILE_SIZE) / 2 - 0.06 : halfX;
+  const finalHalfZ = isMultiTile ? (fp.depth * TILE_SIZE) / 2 - 0.06 : halfZ;
+  const rotY = isMultiTile ? -b.dir * (Math.PI / 2) : 0;
+
   return {
     cx,
     cz,
-    halfX,
-    halfZ,
-    rotY: 0,
+    halfX: finalHalfX,
+    halfZ: finalHalfZ,
+    rotY,
     minY: baseY,
     maxY: baseY + height,
   };
@@ -431,9 +441,10 @@ export function resolvePlayerCollisions(
     }
   }
   for (const b of Object.values(state.buildings)) {
-    const wx = b.gx * TILE_SIZE;
-    const wz = b.gz * TILE_SIZE;
-    if (Math.abs(wx - px) <= 4 && Math.abs(wz - pz) <= 4) {
+    const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 2.5;
+    if (Math.abs(center.cx - px) <= maxSpan && Math.abs(center.cz - pz) <= maxSpan) {
       obbs.push(getBuildingCollider(b));
     }
   }
