@@ -30,6 +30,7 @@ import {
   ItemId,
   ItemStack,
   MachineCategory,
+  RecipeDef,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   TILE_SIZE,
@@ -1034,7 +1035,7 @@ export class GameUI {
       parent.appendChild(feedGrid);
     }
 
-    // Recipe Picker with mini item icons
+    // Recipe Picker with large visual-first component icons & bold arrow
     const recHeader = document.createElement('div');
     recHeader.className = 'section-label';
     recHeader.style.marginTop = '14px';
@@ -1044,32 +1045,10 @@ export class GameUI {
     const recipes = getRecipesForMachine(b.type as MachineCategory);
     for (const r of recipes) {
       const row = document.createElement('div');
-      row.className = `recipe-row${b.recipeId === r.id ? ' selected' : ''}`;
-      const inBadges = r.inputs
-        .map(
-          (i) =>
-            `<span class="mini-item-chip" title="${ITEMS[i.item].name} (${computeRatePerMin(i.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
-        )
-        .join(' + ');
-      const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
-      const outBadges = outs
-        .map(
-          (o) =>
-            `<span class="mini-item-chip" title="${ITEMS[o.item].name} (${computeRatePerMin(o.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(o.item)}" alt="${ITEMS[o.item].name}" />${o.amount}</span>`
-        )
-        .join(' + ');
-      const outRate = computeRatePerMin(r.output.amount, r.craftTime);
-      const outFaction = ITEMS[r.output.item].faction;
-      const facColor = FACTION_COLORS[outFaction].primary;
-
-      row.innerHTML = `
-        <div class="recipe-meta">
-          <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outFaction}]</span> <span style="color:#9aa4ae">(L${r.layer} • ${r.craftTime}s • ${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min)</span>
-          <div class="recipe-icons-line">${inBadges || '<span style="color:#94a3b8">⚡ Power Only</span>'} → ${outBadges}</div>
-        </div>
-      `;
+      row.className = `recipe-row visual-recipe-row${b.recipeId === r.id ? ' selected' : ''}`;
+      row.innerHTML = this.buildVisualRecipeFlowHtml(r, { showMachine: false });
       const btn = document.createElement('button');
-      btn.className = `btn${b.recipeId === r.id ? ' secondary' : ''}`;
+      btn.className = `btn recipe-action-btn${b.recipeId === r.id ? ' secondary' : ''}`;
       btn.textContent = b.recipeId === r.id ? 'Active' : 'Select';
       btn.addEventListener('click', () => {
         const res = this.transport.sendCommand({
@@ -1086,6 +1065,78 @@ export class GameUI {
       row.appendChild(btn);
       parent.appendChild(row);
     }
+  }
+
+  /**
+   * Builds a visual-first icon-and-arrow recipe diagram (`[ICON] + [ICON] ━━▶ [OUTPUT ICON]`)
+   * so players immediately read what components combine into each item by icon, with compact
+   * text metadata tucked cleanly underneath as a secondary caption.
+   */
+  private buildVisualRecipeFlowHtml(
+    r: RecipeDef,
+    opts?: { playerInventory?: Partial<Record<ItemId, number>>; showMachine?: boolean }
+  ): string {
+    const inv = opts?.playerInventory;
+    const renderNode = (itemId: ItemId, amount: number, isOutput: boolean, borderHex?: string): string => {
+      const def = ITEMS[itemId];
+      const rate = computeRatePerMin(amount, r.craftTime);
+      const rateStr = `${rate % 1 === 0 ? rate : rate.toFixed(1)}/min`;
+      const formBadge =
+        def.form === 'LIQUID'
+          ? '<span class="recipe-node-form">LIQ</span>'
+          : def.form === 'GAS'
+            ? '<span class="recipe-node-form" style="color:#c084fc">GAS</span>'
+            : '';
+      let stockClass = '';
+      let haveTip = '';
+      if (!isOutput && inv && def.form === 'SOLID') {
+        const have = inv[itemId] ?? 0;
+        stockClass = have >= amount ? ' have-ok' : ' have-short';
+        haveTip = ` • In Bag: ${have}`;
+      }
+      const styleAttr = isOutput && borderHex ? ` style="border-color:${borderHex}"` : '';
+      const qtyText = def.form === 'SOLID' ? `×${amount}` : `${amount}m³`;
+      return `<span class="recipe-node${isOutput ? ' out' : ' in'}${stockClass}"${styleAttr} title="${def.name} (${qtyText} • ${rateStr}${haveTip})">${formBadge}<img src="${getItemIcon(itemId)}" alt="${def.name}" /><span class="recipe-node-qty">${qtyText}</span></span>`;
+    };
+
+    const inNodes =
+      r.inputs.length > 0
+        ? r.inputs
+            .map((i) => renderNode(i.item, i.amount, false))
+            .join('<span class="recipe-op-plus" aria-hidden="true">+</span>')
+        : '<span class="recipe-power-only" title="Powered directly by grid energy (no input ingredients)">⚡ POWER</span>';
+
+    const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
+    const outFaction = ITEMS[r.output.item].faction;
+    const facColor = FACTION_COLORS[outFaction].primary;
+    const outNodes = outs
+      .map((o) => renderNode(o.item, o.amount, true, FACTION_COLORS[ITEMS[o.item].faction].primary))
+      .join('<span class="recipe-op-plus" aria-hidden="true">+</span>');
+
+    const arrowSvg = `<span class="recipe-flow-arrow" aria-hidden="true"><svg viewBox="0 0 40 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12H32M32 12L22 3M32 12L22 21" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/></svg></span>`;
+
+    const outRate = computeRatePerMin(r.output.amount, r.craftTime);
+    const rateLabel = `${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min`;
+    const machineLabel = MACHINE_PORT_LIMITS[r.machineId]?.displayName ?? r.machine;
+    const metaRight =
+      opts?.showMachine === false
+        ? `L${r.layer} • ${r.craftTime}s • ${rateLabel}`
+        : `${machineLabel} • ${rateLabel}`;
+
+    return `
+      <div class="recipe-visual-col">
+        <div class="recipe-flow">
+          ${inNodes}
+          ${arrowSvg}
+          ${outNodes}
+        </div>
+        <div class="recipe-submeta">
+          <span class="recipe-title-subtle">${r.name}</span>
+          <span style="color:${facColor};font-weight:700">[${outFaction}]</span>
+          <span>• ${metaRight}</span>
+        </div>
+      </div>
+    `;
   }
 
   private renderBiomassBurnerPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
@@ -1412,32 +1463,13 @@ export class GameUI {
           (r.outputs ?? [r.output]).some((o) => ITEMS[o.item]?.form !== 'SOLID');
         const canCraft = !hasFluidIO && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
         const row = document.createElement('div');
-        row.className = 'recipe-row';
-        const inBadges = r.inputs
-          .map(
-            (i) =>
-              `<span class="mini-item-chip" title="${ITEMS[i.item].name} (${computeRatePerMin(i.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
-          )
-          .join(' + ');
-        const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
-        const outBadges = outs
-          .map((o) => {
-            const outDef = ITEMS[o.item];
-            return `<span class="mini-item-chip" title="${outDef.name} (${computeRatePerMin(o.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(o.item)}" alt="${outDef.name}" />${o.amount}</span>`;
-          })
-          .join(' + ');
-        const outFaction = ITEMS[r.output.item].faction;
-        const facColor = FACTION_COLORS[outFaction].primary;
-        const machineLabel = MACHINE_PORT_LIMITS[r.machineId]?.displayName ?? r.machine;
-        const outRate = computeRatePerMin(r.output.amount, r.craftTime);
-        row.innerHTML = `
-          <div class="recipe-meta">
-            <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outFaction}]</span> <span style="color:#94a3b8">${machineLabel} • ${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min</span>
-            <div class="recipe-icons-line">${inBadges || '<span style="color:#94a3b8">⚡ Power Only</span>'} → ${outBadges}</div>
-          </div>
-        `;
+        row.className = `recipe-row visual-recipe-row${canCraft ? ' can-craft' : ''}`;
+        row.innerHTML = this.buildVisualRecipeFlowHtml(r, {
+          playerInventory: player.inventory,
+          showMachine: true,
+        });
         const btn = document.createElement('button');
-        btn.className = 'btn';
+        btn.className = 'btn recipe-action-btn';
         btn.textContent = hasFluidIO ? 'Pipe Req' : 'Craft';
         btn.disabled = !canCraft;
         btn.addEventListener('click', () => {
@@ -1652,26 +1684,14 @@ export class GameUI {
 
     for (const r of armoryRecipes) {
       const canCraft = Boolean(player && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount));
-      const outDef = ITEMS[r.output.item];
-      const facColor = FACTION_COLORS[outDef.faction].primary;
-      const inBadges = r.inputs
-        .map(
-          (i) =>
-            `<span class="mini-item-chip" title="${ITEMS[i.item].name} (Have ${player?.inventory[i.item] ?? 0})"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
-        )
-        .join(' + ');
-      const outBadge = `<span class="mini-item-chip" title="${outDef.name}"><img src="${getItemIcon(r.output.item)}" alt="${outDef.name}" />${r.output.amount}</span>`;
-
       const row = document.createElement('div');
-      row.className = 'recipe-row';
-      row.innerHTML = `
-        <div class="recipe-meta">
-          <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outDef.faction}]</span> <span style="color:#94a3b8">(L${r.layer} • ${r.craftTime}s)</span>
-          <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
-        </div>
-      `;
+      row.className = `recipe-row visual-recipe-row${canCraft ? ' can-craft' : ''}`;
+      row.innerHTML = this.buildVisualRecipeFlowHtml(r, {
+        playerInventory: player?.inventory,
+        showMachine: false,
+      });
       const btn = document.createElement('button');
-      btn.className = 'btn';
+      btn.className = 'btn recipe-action-btn';
       btn.textContent = 'Fabricate';
       btn.disabled = !canCraft;
       btn.addEventListener('click', () => {

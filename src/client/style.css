@@ -372,6 +372,29 @@ kbd {
   width: 840px;
 }
 
+.modal-card.craft-wide {
+  width: 1040px;
+  max-width: 95vw;
+  overflow: hidden;
+}
+
+.modal-card.craft-wide .craft-layout {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.modal-card.craft-wide .craft-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.modal-card.craft-wide #recipe-list {
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -1079,6 +1102,195 @@ button.inv-slot.filled:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 4px;
+}
+
+/* Visual-First Recipe Flow (Big Component Icons + Bold Arrow) */
+.recipe-row.visual-recipe-row {
+  padding: 10px 14px;
+  gap: 14px;
+  background: #171d26;
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.recipe-row.visual-recipe-row:hover {
+  border-color: rgba(236, 239, 242, 0.4);
+  background: #1c2430;
+}
+
+.recipe-row.visual-recipe-row.can-craft {
+  border-left: 3px solid #b8e617;
+}
+
+.recipe-visual-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.recipe-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recipe-node {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 3px;
+  background: #10151d;
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.45);
+}
+
+.recipe-node img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
+}
+
+.recipe-node.have-ok {
+  border-color: rgba(184, 230, 23, 0.68);
+  background: rgba(184, 230, 23, 0.08);
+}
+
+.recipe-node.have-short {
+  border-color: rgba(230, 46, 77, 0.55);
+  background: rgba(230, 46, 77, 0.08);
+}
+
+.recipe-node.out {
+  width: 62px;
+  height: 62px;
+  border-width: 2px;
+  background: #141c27;
+  box-shadow: 0 0 14px rgba(21, 212, 182, 0.16), inset 0 0 12px rgba(0, 0, 0, 0.5);
+}
+
+.recipe-node.out img {
+  width: 48px;
+  height: 48px;
+}
+
+.recipe-node-qty {
+  position: absolute;
+  bottom: 3px;
+  right: 4px;
+  background: rgba(12, 16, 22, 0.92);
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(236, 239, 242, 0.18);
+}
+
+.recipe-node.have-ok .recipe-node-qty {
+  color: #b8e617;
+  border-color: rgba(184, 230, 23, 0.45);
+}
+
+.recipe-node.have-short .recipe-node-qty {
+  color: #ff6b81;
+  border-color: rgba(230, 46, 77, 0.5);
+}
+
+.recipe-node.out .recipe-node-qty {
+  color: #b8e617;
+  font-size: 13px;
+  border-color: rgba(184, 230, 23, 0.5);
+}
+
+.recipe-node-form {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-family: Consolas, monospace;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 1px 3px;
+  border-radius: 2px;
+  background: rgba(14, 18, 24, 0.86);
+  color: #38bdf8;
+}
+
+.recipe-op-plus {
+  font-family: Consolas, monospace;
+  font-size: 20px;
+  font-weight: 900;
+  color: #8b9bb0;
+  line-height: 1;
+  user-select: none;
+  padding: 0 1px;
+}
+
+.recipe-flow-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 30px;
+  flex-shrink: 0;
+  color: #b8e617;
+  filter: drop-shadow(0 0 6px rgba(184, 230, 23, 0.45));
+}
+
+.recipe-flow-arrow svg {
+  width: 38px;
+  height: 24px;
+  display: block;
+}
+
+.recipe-power-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0 12px;
+  border-radius: 3px;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.5);
+  color: #c4b5fd;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.recipe-submeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: #8d99a8;
+  line-height: 1.2;
+}
+
+.recipe-submeta .recipe-title-subtle {
+  color: #cfd8e3;
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+.recipe-action-btn {
+  min-width: 82px;
+  padding: 10px 14px;
+  font-size: 11.5px;
+  align-self: center;
 }
 
 .mini-item-chip {

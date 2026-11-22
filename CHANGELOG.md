@@ -179,3 +179,11 @@
   - Hovering or click-dragging a Conveyor Belt or Fluid Pipe across a Ramp automatically aligns to the ramp axis (`↗ RAMP SNAP (26.6°)`), tilts both the live holographic preview and placed 3D belt/pipe (plus sight-glass gauges, support pylons, and riding items!) by `±26.57°`, and stretches by `1.118×` (`hypot(2,1)/2`) to connect lower ground seamlessly to upper Foundation decks with zero gaps.
 - Upgraded player collision (`src/shared/collision.ts`) for smooth continuous ramp climbing/descending, walkable multi-story foundations, and crisp wall collisions.
 - Verified with `npm.cmd run test:dag` (0 errors in both fission modes), `npm.cmd run build` (0 errors), and live end-to-end showcase & inclined belt/pipe placement at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## UI Polish — Visual-First Item Crafting Directory (Large Component Icons & Bold Flow Arrows)
+- Upgraded the Item Crafting Directory (`Tab` / `C`), Machine Recipe Picker, and Runner Shell Armory in `src/client/ui.ts`, `src/client/style.css`, and `index.html` (`buildVisualRecipeFlowHtml`):
+  - Replaced tiny 18px inline badges + text-heavy headers with a **visual-first icon flow** (`56×56px` input tiles with `42×42px` icons, bold `+` operators, a `38×24px` glowing Acid-Lime SVG flow arrow, and prominent `62×62px` faction-bordered output tiles with `48×48px` icons).
+  - Added instant **green/lime vs. subtle red inventory readiness borders & quantity badges** on every ingredient icon tile so players can tell at a glance what they have and what is missing.
+  - Tucked recipe names, faction tags, machine names, and `/min` rates into a quiet secondary micro-caption beneath the visual flow, and pinned the modal header + 4×6 player inventory grid alongside the independently scrollable recipe directory.
+- Verified with `npm.cmd run build` (0 errors) and live browser inspection & hand-crafting tests at `http://127.0.0.1:5173/` (0 console errors).
