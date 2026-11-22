@@ -59,6 +59,7 @@ const virtualCursor = new VirtualGamepadCursor();
 
 let activeTool: ToolSelection = 'interact';
 let activeHandItem: HandItemId = 'chisel';
+let lastBuildTool: Exclude<ToolSelection, 'interact' | 'dismantle'> = 'belt';
 let buildDir: Dir = 0;
 let lastBeltPreviewTileKey: string | null = null;
 let beltManualRotateTileKey: string | null = null;
@@ -118,6 +119,16 @@ function cycleHandItem(delta: -1 | 1): void {
   selectHandItem(HAND_EQUIPMENT[next].id);
 }
 
+function toggleBuildBarMode(): void {
+  if (activeTool === 'interact') {
+    selectTool(lastBuildTool);
+    const label = lastBuildTool === 'wire' ? 'Power Cable' : BUILDINGS[lastBuildTool].name;
+    ui.showToast(`Build Mode — ${label}`);
+  } else {
+    exitBuildMode();
+  }
+}
+
 function selectTool(tool: ToolSelection): void {
   if (tool === 'interact') {
     exitBuildMode();
@@ -129,6 +140,9 @@ function selectTool(tool: ToolSelection): void {
     return;
   }
   activeTool = tool;
+  if (tool !== 'dismantle') {
+    lastBuildTool = tool;
+  }
   if (tool !== 'wire') wireStartTile = null;
   if (tool !== 'belt') {
     beltDragStart = null;
@@ -898,7 +912,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.code === 'KeyF') {
+  if (e.code === 'KeyB') {
+    toggleBuildBarMode();
+  } else if (e.code === 'KeyF') {
     selectTool('dismantle');
   } else if (e.code === 'KeyZ') {
     cycleHandItem(1);
@@ -1005,8 +1021,21 @@ function frame(now: number): void {
     if (gp.dpadUpPressed) {
       toggleBuildCatalog();
     } else if (gp.dpadDownPressed) {
-      ui.toggleCraftModal(transport.getWorldState());
+      selectTool('dismantle');
+    } else if (gp.dpadLeftPressed) {
+      if (activeTool !== 'interact') {
+        exitBuildMode();
+      } else {
+        cycleHandItem(1);
+      }
+    } else if (gp.dpadRightPressed) {
+      if (activeTool === 'interact') {
+        toggleBuildBarMode();
+      } else {
+        cycleTool(1);
+      }
     } else {
+      if (gp.scanPressed) performScannerPing(transport.getWorldState());
       if (gp.prevToolPressed) cycleTool(-1);
       if (gp.nextToolPressed) cycleTool(1);
       if (gp.rotatePressed) rotateBuildDir();
@@ -1024,8 +1053,9 @@ function frame(now: number): void {
         } else if (wireStartTile) {
           wireStartTile = null;
           ui.showToast('Cable cancelled');
-        } else if (activeTool !== 'interact') {
-          selectTool('interact');
+        } else {
+          // 1-button console toggle between Handheld Weapon Loadout <-> Build Hotbar!
+          toggleBuildBarMode();
         }
       }
     }

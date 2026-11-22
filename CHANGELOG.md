@@ -203,3 +203,10 @@
   - Integrated directly with the **Telemetry Scanner** (`LMB` with Scanner equipped or `[V]` quick-scan shortcut): scanning pins up to **8 nearest distinct resource deposits** (solid ores, liquid fissures, and gas wells within 165m) onto the compass tape for 45 seconds using their real item icons, color-coded borders, and live updating distances (`13m`, `16m`, etc., with `◂` / `▸` directional edge indicators when off-axis).
   - Turning to face any pinged deposit (`±7.5°` of the center needle) highlights and scales up that resource icon and illuminates a glowing Acid-Lime alignment callout beneath the compass (`◎ REGOLITH AGGREGATE — 13M (PURE)`).
 - Verified with `npm.cmd run build` (0 errors) and live rotation, scanner ping, and compass lock verification at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Controller & KB/M Ergonomics — 1-Button Weapon ↔ Build Hotbar Swap (`B` / `D-Pad Left` / `D-Pad Right`)
+- Added dedicated 1-button swapping between the bottom-left **Handheld Weapon/Utility Loadout** and bottom-center **Build Hotbar** across `src/client/gamepad.ts`, `src/client/main.ts`, and `src/client/ui.ts`:
+  - **Controller**: Press **`B`** to instantly toggle between your Handheld Weapon Loadout and your last-used Build Hotbar slot (and cancel drags/exit Dismantle Mode); use **`D-Pad Left`** for Handheld Weapons, **`D-Pad Right`** for the Build Hotbar, **`LB` / `RB`** to cycle within whichever bar is active, **`D-Pad Down`** to toggle Crimson Dismantle Mode, and **`R3`** (Right Stick Click) for a quick Telemetry Scanner compass ping.
+  - **Keyboard / Mouse**: Press **`B`** as a matching 1-button toggle between Handheld Mode and your last-used Build Hotbar blueprint (in addition to `1–8`, `Q`, `F`, `ESC`, and `RMB`).
+- Updated all on-screen Controller & KB/M HUD hints (`#hand-equipment-hud`, `#build-mode-banner`, `#hotbar`, `#controls-help`) to display the exact swap controls dynamically.

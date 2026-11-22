@@ -16,10 +16,11 @@ export interface GamepadFrameState {
   rotatePressed: boolean; // X
   inspectPressed: boolean; // Y
   cancelPressed: boolean; // B
-  prevToolPressed: boolean; // LB / D-Pad Left
-  nextToolPressed: boolean; // RB / D-Pad Right
+  prevToolPressed: boolean; // LB
+  nextToolPressed: boolean; // RB
   tabPrevPressed: boolean; // LB (for modal category tabs)
   tabNextPressed: boolean; // RB (for modal category tabs)
+  scanPressed: boolean; // R3 (Right Stick Click — Telemetry Compass Scan)
   buildTogglePressed: boolean; // View button
   dpadUpPressed: boolean; // D-Pad Up
   dpadDownPressed: boolean; // D-Pad Down
@@ -151,8 +152,8 @@ export class InputDeviceManager {
     const rbPressed = risingEdge(5);
     const dpadLeftPressed = risingEdge(14);
     const dpadRightPressed = risingEdge(15);
-    const prevToolPressed = lbPressed || dpadLeftPressed;
-    const nextToolPressed = rbPressed || dpadRightPressed;
+    const prevToolPressed = lbPressed;
+    const nextToolPressed = rbPressed;
     const dismantleHeld = isDown(6, TRIGGER_THRESHOLD);
     const dismantlePressed = risingEdge(6, TRIGGER_THRESHOLD);
     const primaryHeld = isDown(7, TRIGGER_THRESHOLD);
@@ -160,6 +161,7 @@ export class InputDeviceManager {
     const viewPressed = risingEdge(8);
     const menuPressed = risingEdge(9);
     const l3Pressed = risingEdge(10);
+    const scanPressed = risingEdge(11);
     const dpadUpPressed = risingEdge(12);
     const dpadDownPressed = risingEdge(13);
     const buildTogglePressed = viewPressed;
@@ -203,6 +205,7 @@ export class InputDeviceManager {
       nextToolPressed,
       tabPrevPressed: lbPressed,
       tabNextPressed: rbPressed,
+      scanPressed,
       buildTogglePressed,
       dpadUpPressed,
       dpadDownPressed,
@@ -256,6 +259,7 @@ export class InputDeviceManager {
       nextToolPressed: false,
       tabPrevPressed: false,
       tabNextPressed: false,
+      scanPressed: false,
       buildTogglePressed: false,
       dpadUpPressed: false,
       dpadDownPressed: false,

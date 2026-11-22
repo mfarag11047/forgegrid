@@ -392,13 +392,13 @@ export class GameUI {
         `;
       } else {
         this.controlsHelpEl.innerHTML = `
-          <div><span class="xb-shoulder">LS</span> Move &nbsp; <span class="xb-shoulder">L3</span> Sprint &nbsp; <span class="xb-shoulder">RS</span> Look &nbsp; <span class="xb-btn xb-a">A</span> Jump &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Swap Tool &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu</div>
-          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-btn xb-b">B</span> Exit Build Mode</div>
+          <div><span class="xb-btn xb-b">B</span> Swap Weapon ↔ Build &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Cycle Bar &nbsp; <span class="xb-shoulder">D-Left</span> Weapons &nbsp; <span class="xb-shoulder">D-Right</span> Build &nbsp; <span class="xb-shoulder">D-Dn</span> Dismantle &nbsp; <span class="xb-shoulder">R3</span> Scan</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Directory</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Directory</div>
+        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
@@ -514,14 +514,15 @@ export class GameUI {
     const isBuildMode = activeTool !== 'interact';
     const isDismantleMode = activeTool === 'dismantle';
 
+    const isGp = this.inputMode === 'gamepad';
     this.handHudEl.innerHTML = '';
     const hdr = document.createElement('div');
     hdr.className = `hand-hud-header${isDismantleMode ? ' locked-dismantle' : isBuildMode ? ' locked-build' : ''}`;
     hdr.innerHTML = isDismantleMode
-      ? `<span>🔒 DISMANTLE GUN</span><span class="hand-hud-hint">[F / ESC] EXIT</span>`
+      ? `<span>🔒 DISMANTLE GUN</span><span class="hand-hud-hint">${isGp ? '[B / D-DN] EXIT' : '[F / B / ESC] EXIT'}</span>`
       : isBuildMode
-        ? `<span>🔒 BUILD GUN LOCKED</span><span class="hand-hud-hint">[ESC] EXIT</span>`
-        : `<span>HANDHELD LOADOUT</span><span class="hand-hud-hint">SCROLL / Z</span>`;
+        ? `<span>🔒 BUILD GUN LOCKED</span><span class="hand-hud-hint">${isGp ? '[B / D-LEFT] EXIT' : '[B / ESC] EXIT'}</span>`
+        : `<span>HANDHELD LOADOUT</span><span class="hand-hud-hint">${isGp ? 'LB/RB • [B] BUILD' : 'SCROLL/Z • [B] BUILD'}</span>`;
     this.handHudEl.appendChild(hdr);
 
     for (const item of HAND_EQUIPMENT) {
@@ -559,7 +560,7 @@ export class GameUI {
       this.buildModeBannerEl.innerHTML = `<span>${modeTitle}</span>`;
       const exitBtn = document.createElement('button');
       exitBtn.className = 'build-exit-btn';
-      exitBtn.textContent = `ESC / RMB → ${returnDef.shortName}`;
+      exitBtn.textContent = isGp ? `B / D-LEFT → ${returnDef.shortName}` : `B / ESC / RMB → ${returnDef.shortName}`;
       exitBtn.addEventListener('click', () => this.onExitBuildMode());
       this.buildModeBannerEl.appendChild(exitBtn);
     } else {
@@ -626,13 +627,13 @@ export class GameUI {
       this.hotbarEl.appendChild(rb);
     }
 
-    // Dedicated [F] Dismantle Mode toggle button on right of hotbar
+    // Dedicated [F] / [D-DN] Dismantle Mode toggle button on right of hotbar
     const disBtn = document.createElement('div');
     disBtn.className = `hotbar-dismantle-btn${activeTool === 'dismantle' ? ' active' : ''}`;
     disBtn.innerHTML = `
-      <div class="slot-key">${this.inputMode === 'gamepad' ? 'HOLD LT' : '[F]'}</div>
+      <div class="slot-key">${this.inputMode === 'gamepad' ? 'D-DN' : '[F]'}</div>
       <div class="slot-name">Dismantle</div>
-      <div class="slot-cost">${activeTool === 'dismantle' ? 'LMB Delete' : 'Build Gun'}</div>
+      <div class="slot-cost">${activeTool === 'dismantle' ? (this.inputMode === 'gamepad' ? 'RT Delete' : 'LMB Delete') : 'Build Gun'}</div>
     `;
     disBtn.addEventListener('click', () => {
       if (this.activeTool === 'dismantle') {
