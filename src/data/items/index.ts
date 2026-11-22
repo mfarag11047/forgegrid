@@ -6,6 +6,7 @@ import { LAYER_3_ITEMS } from './layer_3';
 import { LAYER_4_ITEMS } from './layer_4';
 import { LAYER_5_ITEMS } from './layer_5';
 import { LAYER_6_ITEMS } from './layer_6';
+import { LAYER_7_ITEMS } from './layer_7';
 
 /**
  * Merged Project Tau Ceti Item Registry.
@@ -19,6 +20,7 @@ export const ITEM_LAYERS: readonly (readonly ItemDefinition[])[] = [
   LAYER_4_ITEMS,
   LAYER_5_ITEMS,
   LAYER_6_ITEMS,
+  LAYER_7_ITEMS,
 ];
 
 export const ALL_TAU_CETI_ITEMS: ItemDefinition[] = ITEM_LAYERS.flat();

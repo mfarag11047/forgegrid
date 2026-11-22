@@ -55,6 +55,7 @@ export type BuildingType =
   | 'biomass_burner'
   | 'coal_generator'
   | 'fuel_generator'
+  | 'fission_reactor'
   | 'orbital_uplink'
   | 'sink'
   | 'shell_armory'
@@ -70,6 +71,7 @@ export type MachineCategory =
   | 'packager'
   | 'blender'
   | 'synchrotron'
+  | 'fission_reactor'
   | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
@@ -92,6 +94,7 @@ export interface ItemDef {
   shape: 'ore' | 'ingot' | 'plate' | 'rod' | 'coil' | 'board' | 'frame' | 'core';
   category?: ItemCategory;
   energyMJ?: number;
+  radiationLevel?: 'NONE' | 'MODERATE' | 'HIGH' | 'EXTREME';
   sinkPoints: number | null;
   acquisition?: string;
   isOrbitalPhasePart?: 1 | 2 | 3 | 4 | 5;

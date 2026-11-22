@@ -5,6 +5,7 @@ import {
   BUILDING_LIST,
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
+  FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   getNextScripThreshold,
   getOverclockPowerMult,
@@ -31,6 +32,7 @@ import {
   MachineCategory,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
+  TILE_SIZE,
   tileKey,
   WorldState,
 } from '../shared/types';
@@ -65,6 +67,7 @@ export class GameUI {
   private controlsHelpEl = document.getElementById('controls-help')!;
   private inputBadgeEl = document.getElementById('input-mode-badge')!;
   private toastEl = document.getElementById('toast')!;
+  private statRadEl = document.getElementById('stat-rad')!;
   private statOrbitalEl = document.getElementById('stat-orbital')!;
   private statPowerEl = document.getElementById('stat-power')!;
   private statChunksEl = document.getElementById('stat-chunks')!;
@@ -396,8 +399,50 @@ export class GameUI {
         Object.keys(LIQUID_GENERATOR_FUELS).some((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05)
       ) {
         totalCap += POWER_SPECS[b.type].capacityMW;
+      } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2) {
+        totalCap += POWER_SPECS[b.type].capacityMW;
       }
       if (b.powerStatus === 'overloaded') anyOverload = true;
+    }
+
+    // Live Geiger radiation hazard detector (inventory + proximity to Isotope deposits or Fission Reactors)
+    const localPlayer = state.players[this.transport.localPlayerId];
+    let radActive = false;
+    if (localPlayer) {
+      for (const [itemId, count] of Object.entries(localPlayer.inventory)) {
+        const lvl = ITEMS[itemId]?.radiationLevel;
+        if ((count ?? 0) > 0 && lvl && lvl !== 'NONE') {
+          radActive = true;
+          break;
+        }
+      }
+      if (!radActive) {
+        for (const n of Object.values(state.nodes)) {
+          if (ITEMS[n.resource]?.radiationLevel && ITEMS[n.resource]?.radiationLevel !== 'NONE') {
+            if (Math.hypot(localPlayer.x - n.gx * TILE_SIZE, localPlayer.z - n.gz * TILE_SIZE) <= 8.5) {
+              radActive = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!radActive) {
+        for (const b of buildings) {
+          if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0) {
+            if (Math.hypot(localPlayer.x - b.gx * TILE_SIZE, localPlayer.z - b.gz * TILE_SIZE) <= 10) {
+              radActive = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (radActive) {
+      const hasSuit = (localPlayer?.inventory.eq_hazmat ?? 0) > 0;
+      this.statRadEl.textContent = hasSuit ? '☢ RAD (SUIT SHIELDED)' : '☢ RAD ZONE (CRAFT HAZARD SUIT)';
+      this.statRadEl.classList.remove('hidden');
+    } else {
+      this.statRadEl.classList.add('hidden');
     }
 
     this.statPowerEl.textContent = anyOverload
@@ -738,6 +783,8 @@ export class GameUI {
       this.renderThermalGeneratorPanel(container, b, state);
     } else if (b.type === 'fuel_generator') {
       this.renderFuelGeneratorPanel(container, b);
+    } else if (b.type === 'fission_reactor') {
+      this.renderFissionReactorPanel(container, b, state);
     } else if (b.type === 'miner') {
       const node = state.nodes[tileKey(gx, gz)];
       const info = document.createElement('p');
@@ -803,7 +850,7 @@ export class GameUI {
     const label = this.inspectorBody.querySelector<HTMLElement>('[data-live-label]');
     if (!fill || !label) return;
 
-    if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
+    if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fission_reactor') {
       const active = b.fuelBurnRemaining > 0;
       const pct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
       fill.style.width = `${pct}%`;
@@ -1782,6 +1829,124 @@ export class GameUI {
       <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${fDef?.color ?? '#f59e0b'}"></div></div>
     `;
     parent.appendChild(tank);
+  }
+
+  private renderFissionReactorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const waterAmt = b.fluidBuffers.fld_coolant ?? 0;
+    const hasWater = waterAmt >= 0.2;
+    const active = b.fuelBurnRemaining > 0 && hasWater;
+    const wasteCount = Object.values(b.outputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${active && b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>${
+        active
+          ? '☢ GENERATING 2,500 MW'
+          : wasteCount >= 50
+            ? '⚠ WASTE BUFFER FULL — BELT OUT WASTE'
+            : !hasWater
+              ? '⚠ NEEDS 240 m³/min COOLANT WATER (PIPE P-04)'
+              : '⚠ OFFLINE — LOAD NUCLEAR FUEL RODS'
+      }</span>
+      <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
+    `;
+    parent.appendChild(banner);
+
+    const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
+    const burnWrap = document.createElement('div');
+    burnWrap.innerHTML = `
+      <div class="section-label" data-live-label>Active Rod Burn — ${b.fuelBurnRemaining > 0 ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}</div>
+      <div class="progress-bar"><div class="progress-fill" data-live-fill style="width:${burnPct}%;background:#a3e635"></div></div>
+    `;
+    parent.appendChild(burnWrap);
+
+    const waterPct = Math.min(100, (waterAmt / MAX_FLUID_BUFFER) * 100);
+    const waterWrap = document.createElement('div');
+    waterWrap.style.marginTop = '10px';
+    waterWrap.innerHTML = `
+      <div class="section-label">Coolant Water Core Flow (240 m³/min) — ${waterAmt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${waterPct}%;background:#38bdf8"></div></div>
+    `;
+    parent.appendChild(waterWrap);
+
+    const wasteLabel = document.createElement('div');
+    wasteLabel.className = 'section-label';
+    wasteLabel.style.marginTop = '10px';
+    wasteLabel.textContent = 'Radioactive Waste Output (Belt Out or Click to Collect)';
+    parent.appendChild(wasteLabel);
+
+    const wasteGrid = document.createElement('div');
+    wasteGrid.className = 'inv-grid cols-4';
+    const wasteStacks = this.bagToStacks(b.outputs, 4, 50);
+    wasteStacks.forEach((stack, i) => {
+      wasteGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack && i === 0 ? 'nuc_iso_waste' : undefined,
+          hint: 'Radioactive waste — reprocess in Phase-Mix Reactor',
+          onClick: stack
+            ? () => {
+                const res = this.transport.sendCommand({
+                  type: 'TAKE_FROM_BUILDING',
+                  playerId: this.transport.localPlayerId,
+                  gx: b.gx,
+                  gz: b.gz,
+                  item: stack.item,
+                  amount: stack.count,
+                });
+                if (res.message) this.showToast(res.message);
+                this.lastInspectorSig = '';
+                this.renderInspector(this.transport.getWorldState());
+              }
+            : undefined,
+        })
+      );
+    });
+    parent.appendChild(wasteGrid);
+
+    const player = state.players[this.transport.localPlayerId];
+    const rodChoices = Object.keys(FISSION_FUEL_RODS).filter((id) => (player?.inventory[id] ?? 0) > 0);
+    const loadLabel = document.createElement('div');
+    loadLabel.className = 'section-label';
+    loadLabel.style.marginTop = '10px';
+    loadLabel.textContent = 'Load Nuclear Fuel Rods From Inventory';
+    parent.appendChild(loadLabel);
+
+    if (rodChoices.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'recipe-meta';
+      hint.textContent = 'No Fuel Rods in bag — fabricate Isotope, Breeder, or Anomaly Fuel Rods (or belt them in).';
+      parent.appendChild(hint);
+    } else {
+      const loadGrid = document.createElement('div');
+      loadGrid.className = 'inv-grid cols-4';
+      rodChoices.forEach((rodId, i) => {
+        const have = player!.inventory[rodId] ?? 0;
+        loadGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: rodId, count: have },
+            hint: `Click to load up to 5 (${FISSION_FUEL_RODS[rodId].burnSec}s burn each)`,
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'ADD_FUEL',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: rodId,
+                amount: Math.min(have, 5),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(loadGrid);
+    }
   }
 
   private renderOverclockBar(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

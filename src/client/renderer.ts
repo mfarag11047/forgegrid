@@ -590,7 +590,13 @@ export class WorldRenderer {
                   : MARATHON_PALETTE.bioTeal;
           mat.emissive.set(fillColor);
           mat.color.set(fillColor);
-        } else if (b.type === 'power_pole' || b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator') {
+        } else if (
+          b.type === 'power_pole' ||
+          b.type === 'biomass_burner' ||
+          b.type === 'coal_generator' ||
+          b.type === 'fuel_generator' ||
+          b.type === 'fission_reactor'
+        ) {
           const ledColor =
             b.powerStatus === 'powered'
               ? MARATHON_PALETTE.acidLime
@@ -640,7 +646,7 @@ export class WorldRenderer {
         } else if (b.type === 'assembler' || b.type === 'manufacturer') {
           entry.animPart.rotation.y = timeSec * 2.8;
           entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
-        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator') {
+        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator' || b.type === 'fission_reactor') {
           entry.animPart.rotation.y = timeSec * 7.5;
         } else if (b.type === 'orbital_uplink') {
           entry.animPart.rotation.y = timeSec * 0.9;
@@ -711,6 +717,7 @@ export class WorldRenderer {
       biomass_burner: 2.68,
       coal_generator: 3.15,
       fuel_generator: 3.35,
+      fission_reactor: 4.35,
       miner: 2.35,
       fluid_extractor: 2.55,
       well_pressurizer: 3.15,
@@ -1192,6 +1199,9 @@ export class WorldRenderer {
     if (b.type === 'fuel_generator') {
       return Object.keys(LIQUID_GENERATOR_FUELS).some((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
     }
+    if (b.type === 'fission_reactor') {
+      return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2;
+    }
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
     if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'well_pressurizer' || b.type === 'sink') {
       return b.powerStatus === 'powered';
@@ -1367,6 +1377,15 @@ export class WorldRenderer {
         emissive: '#7e22ce',
         badge: '#e9d5ff',
         label: 'N2',
+      },
+      ore_isotope: {
+        rockBase: '#273619',
+        oreColor: '#a3e635',
+        metalness: 0.32,
+        roughness: 0.25,
+        emissive: '#65a30d',
+        badge: '#d9f99d',
+        label: 'ISO',
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2719,6 +2738,64 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(2.32);
+    } else if (type === 'fission_reactor') {
+      // MIDA Fission Reactor (FR-2500): Towering hyperbolic nuclear cooling stack with glowing radioactive Cherenkov core
+      const radMat = new THREE.MeshStandardMaterial({
+        color: '#a3e635',
+        emissive: '#84cc16',
+        emissiveIntensity: 1.45,
+        roughness: 0.15,
+      });
+      const crimsonMat = new THREE.MeshStandardMaterial({ color: '#e62e4d', roughness: 0.4, metalness: 0.35 });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#1c1418',
+        fg: '#a3e635',
+        accent: '#e62e4d',
+        code: 'FR2500',
+        subcode: 'MIDA // 2.5GW RAD',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.96, 1.35, 1.96),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.44, metalness: 0.36 })
+      );
+      base.position.y = 0.68;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Hyperbolic concrete/carbon cooling tower cone
+      const lowerCone = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.92, 1.45, 14), carbonMat);
+      lowerCone.position.y = 2.05;
+      lowerCone.castShadow = true;
+      group.add(lowerCone);
+
+      const upperCone = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.62, 1.25, 14), whiteMat);
+      upperCone.position.y = 3.35;
+      upperCone.castShadow = true;
+      group.add(upperCone);
+
+      const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.78, 0.2, 14), crimsonMat);
+      crownBand.position.y = 3.92;
+      group.add(crownBand);
+
+      // Spinning glowing radioactive Cherenkov control ring around reactor waist
+      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.1, 8, 18), radMat);
+      coreRing.rotation.x = Math.PI / 2;
+      coreRing.position.y = 2.68;
+      group.add(coreRing);
+      animPart = coreRing;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 6), whiteMat);
+      pinMast.position.set(0, 3.55, -0.68);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), radMat);
+      pinCap.position.set(0, 4.35, -0.68);
+      group.add(pinCap);
+
+      addStatusLed(1.48);
     }
 
     return { group, type, animPart, led };

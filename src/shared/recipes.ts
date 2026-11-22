@@ -54,6 +54,8 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'blender';
     case 'synchrotron':
       return 'synchrotron';
+    case 'fission_reactor':
+      return 'fission_reactor';
     case 'shell_armory':
       return 'shell_armory';
     default:
@@ -79,6 +81,7 @@ export const ITEMS: Record<ItemId, ItemDef> = Object.fromEntries(
       shape: inferBeltShape(item),
       category: item.category,
       energyMJ: item.energyMJ,
+      radiationLevel: item.radiationLevel,
       sinkPoints: item.sinkPoints,
       acquisition: item.acquisition,
       isOrbitalPhasePart: item.isOrbitalPhasePart,
@@ -158,7 +161,8 @@ export function isFluidBuilding(type: BuildingType): boolean {
     type === 'packager' ||
     type === 'blender' ||
     type === 'synchrotron' ||
-    type === 'fuel_generator'
+    type === 'fuel_generator' ||
+    type === 'fission_reactor'
   );
 }
 
@@ -185,7 +189,15 @@ export function isOverclockable(type: BuildingType): boolean {
   );
 }
 
-/** Liquid/Gas Fuel-Powered Generator (250 MW) burn rates in m³/sec (derived from energyMJ) */
+/** Fission Reactor (2,500 MW) fuel rod profiles (burn time + waste output; zero waste for Layer 8 Anomaly Rod) */
+export const FISSION_FUEL_RODS: Record<
+  ItemId,
+  { burnSec: number; wasteItem: ItemId | null; wasteAmount: number }
+> = {
+  nuc_iso_rod: { burnSec: 300, wasteItem: 'nuc_iso_waste', wasteAmount: 50 },
+  nuc_breed_rod: { burnSec: 600, wasteItem: 'nuc_breed_waste', wasteAmount: 10 },
+  nuc_anom_rod: { burnSec: 60, wasteItem: null, wasteAmount: 0 },
+};
 export const LIQUID_GENERATOR_FUELS: Record<ItemId, number> = {
   fld_fuel: 20 / 60,       // 750 MJ -> 20 m³/min
   fld_biofuel: 20 / 60,    // 750 MJ -> 20 m³/min
@@ -324,6 +336,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   biomass_burner: { demandMW: 0, capacityMW: 30, maxConnections: 1 },
   coal_generator: { demandMW: 0, capacityMW: 75, maxConnections: 1 },
   fuel_generator: { demandMW: 0, capacityMW: 250, maxConnections: 1 },
+  fission_reactor: { demandMW: 0, capacityMW: 2500, maxConnections: 1 },
   orbital_uplink: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -626,6 +639,23 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_servo_motor', amount: 2 },
       { item: 'part_armor_beam', amount: 4 },
       { item: 'part_elastomer', amount: 6 },
+    ],
+  },
+  fission_reactor: {
+    type: 'fission_reactor',
+    code: 'FR-2500',
+    name: 'Fission Reactor FR-2500',
+    faction: 'MIDA',
+    category: 'power',
+    tier: 7,
+    specs: '2,500 MW Output • Fuel Rods + 240 m³/m H2O',
+    shortDesc: 'Hazard nuclear reactor burning Isotope, Breeder, or zero-waste Anomaly Rods. Ejects radioactive waste.',
+    color: '#a3e635',
+    costs: [
+      { item: 'part_poly_conc', amount: 25 },
+      { item: 'part_heavy_frame', amount: 4 },
+      { item: 'elec_paradox', amount: 2 },
+      { item: 'part_em_rod', amount: 6 },
     ],
   },
   orbital_uplink: {

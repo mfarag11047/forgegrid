@@ -254,6 +254,11 @@ export function getWorldOreNodes(): Array<{
     { gx: 16, gz: 12, resource: 'gas_cryo_n2', purity: 'normal' },
     { gx: -32, gz: -32, resource: 'gas_cryo_n2', purity: 'pure' },
     { gx: 44, gz: -24, resource: 'gas_cryo_n2', purity: 'pure' },
+
+    // Layer 7 Radioactive Isotope Ore Deposits (MIDA Hazard Fission)
+    { gx: -28, gz: 34, resource: 'ore_isotope', purity: 'normal' },
+    { gx: 52, gz: -32, resource: 'ore_isotope', purity: 'pure' },
+    { gx: -44, gz: -46, resource: 'ore_isotope', purity: 'normal' },
   ];
 }
 

@@ -80,3 +80,11 @@
   - **Synchrotron Collider SC-500 (`ARACHNE`, 250–1,500 MW oscillating)**: High-energy particle accelerator torus with live oscillating MW sine-wave load display.
 - Added 3 **Cryo-Nitrogen Gas Wells (`N2`)** across the valley perimeter & frontier in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
 - Verified with `npm.cmd run test:dag` (121 items, 118 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 8 — Layer 7: Optional Module — Hazard Fission Power & Waste Reprocessing (11 Items, 10 Recipes)
+- Added `src/data/items/layer_7.ts` with all 11 authoritative Layer 7 items (`ore_isotope`, `nuc_iso_cell`, `nuc_iso_rod`, `nuc_iso_waste`, `nuc_fertile`, `nuc_breed_pel`, `nuc_breed_cell`, `nuc_breed_rod`, `nuc_breed_waste`, `eq_hazmat`, `eq_rad_filter`), all gated by `requiresFeatureFlag: 'ENABLE_FISSION_MODULE'`, and registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_7.ts` with 10 forward-only Layer 7 recipes including `fission_reactor` Isotope & Breeder burn curves, closed-loop reprocessing (`rec_nuc_iso_cell` and `rec_nuc_fertile` with `isByproductLoop: true`), `250–750 MW` Synchrotron Breeder Pellets, Hazard Suit (woven with Synthsilk), and Rad-Shield Filters.
+- Added **Fission Reactor FR-2500 (`MIDA`, 2,500 MW output)** (`24` total units in `[Q]` Build Catalog): towering hyperbolic nuclear cooling stack burning Isotope, Breeder, or zero-waste Anomaly Fuel Rods + 240 m³/min piped Coolant Water, with live radioactive waste ejection & waste-buffer backpressure.
+- Added 3 **Isotope Ore (`ISO`)** frontier deposits in `src/shared/worldGen.ts` and a live top-HUD **Geiger Radiation Hazard Detector** (`#stat-rad`) reacting to radioactive inventory items, Isotope deposits, and active Fission Reactors (recognizing Hazard Suit shielding).
+- Verified with `npm.cmd run test:dag` (0 errors in BOTH `ENABLE_FISSION_MODULE=true` [132 items / 128 recipes] and `ENABLE_FISSION_MODULE=false` [121 items / 118 recipes] modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.

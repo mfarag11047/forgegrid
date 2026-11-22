@@ -2,6 +2,7 @@ import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from
 import {
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
+  FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
   getNextScripThreshold,
@@ -46,7 +47,9 @@ const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
 const PIPE_FLOW_PER_SEC = 5.0; // 300 m³/min fluid pipe throughput
 const FLUID_EXTRACTOR_PER_SEC = 2.0; // 120 m³/min Coolant Water extraction
 const THERMAL_GEN_WATER_PER_SEC = 0.75; // 45 m³/min Coolant Water at 75 MW
+const FISSION_WATER_PER_SEC = 4.0; // 240 m³/min Coolant Water at 2,500 MW
 const THERMAL_FUEL_PRIORITY: ItemId[] = ['ore_carbonite', 'part_coke', 'fuel_comp_carb'];
+const FISSION_FUEL_PRIORITY: ItemId[] = ['nuc_iso_rod', 'nuc_breed_rod', 'nuc_anom_rod'];
 
 function itemLabel(itemId: ItemId): string {
   return ITEMS[itemId]?.name ?? itemId.replace(/_/g, ' ');
@@ -522,17 +525,24 @@ export class FactorySimulation {
       case 'ADD_FUEL': {
         const p = this.state.players[cmd.playerId];
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
-        if (!p || !b || (b.type !== 'biomass_burner' && b.type !== 'coal_generator')) {
+        if (!p || !b || (b.type !== 'biomass_burner' && b.type !== 'coal_generator' && b.type !== 'fission_reactor')) {
           return { ok: false, message: 'Target is not a Power Generator' };
         }
-        const fuelTable = b.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
-        if (!fuelTable[cmd.item]) {
+        const validFuel =
+          b.type === 'fission_reactor'
+            ? Boolean(FISSION_FUEL_RODS[cmd.item])
+            : b.type === 'coal_generator'
+              ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
+              : Boolean(FUEL_BURN_SECONDS[cmd.item]);
+        if (!validFuel) {
           return {
             ok: false,
             message:
-              b.type === 'coal_generator'
-                ? 'Thermal Generator requires Carbonite Ore, Compacted Carbonite, or Carbide Coke'
-                : 'Not a valid organic/combustible fuel',
+              b.type === 'fission_reactor'
+                ? 'Fission Reactor requires Isotope, Breeder, or Anomaly Fuel Rods'
+                : b.type === 'coal_generator'
+                  ? 'Thermal Generator requires Carbonite Ore, Compacted Carbonite, or Carbide Coke'
+                  : 'Not a valid organic/combustible fuel',
           };
         }
         const have = p.inventory[cmd.item] ?? 0;
@@ -644,15 +654,22 @@ export class FactorySimulation {
           return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
 
-        if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
-          const fuelTable = b.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
-          if (!fuelTable[cmd.item]) {
+        if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fission_reactor') {
+          const validFuel =
+            b.type === 'fission_reactor'
+              ? Boolean(FISSION_FUEL_RODS[cmd.item])
+              : b.type === 'coal_generator'
+                ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
+                : Boolean(FUEL_BURN_SECONDS[cmd.item]);
+          if (!validFuel) {
             return {
               ok: false,
               message:
-                b.type === 'coal_generator'
-                  ? 'Thermal Generator requires Carbonite Ore or thermal solid fuel'
-                  : 'Burner requires solid organic or combustible fuel',
+                b.type === 'fission_reactor'
+                  ? 'Fission Reactor requires Nuclear Fuel Rods'
+                  : b.type === 'coal_generator'
+                    ? 'Thermal Generator requires Carbonite Ore or thermal solid fuel'
+                    : 'Burner requires solid organic or combustible fuel',
             };
           }
           this.removeItem(p.inventory, cmd.item, amt);
@@ -816,6 +833,8 @@ export class FactorySimulation {
         this.tickProcessor(b, dt);
       } else if (b.type === 'storage') {
         this.tickStorage(b);
+      } else if (b.type === 'fission_reactor') {
+        this.tryPushOutput(b);
       }
     }
 
@@ -851,6 +870,25 @@ export class FactorySimulation {
               this.removeItem(b.fuelInventory, fuelId, 1);
               b.fuelBurnDuration = dur;
               b.fuelBurnRemaining = dur;
+              break;
+            }
+          }
+        }
+      } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining <= 0) {
+        const hasWater = (b.fluidBuffers.fld_coolant ?? 0) >= 0.2;
+        const wasteCount = Object.values(b.outputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+        if (hasWater && wasteCount < MAX_MACHINE_BUFFER) {
+          for (const rodId of FISSION_FUEL_PRIORITY) {
+            const count = b.fuelInventory[rodId] ?? 0;
+            const spec = FISSION_FUEL_RODS[rodId];
+            if (count > 0 && spec) {
+              this.removeItem(b.fuelInventory, rodId, 1);
+              b.fuelBurnDuration = spec.burnSec;
+              b.fuelBurnRemaining = spec.burnSec;
+              b.recipeId = rodId; // tracks active rod type so waste output matches
+              if (spec.wasteItem && spec.wasteAmount > 0) {
+                this.addItem(b.outputs, spec.wasteItem, Math.min(spec.wasteAmount, MAX_MACHINE_BUFFER - wasteCount));
+              }
               break;
             }
           }
@@ -924,6 +962,8 @@ export class FactorySimulation {
         } else if (b.type === 'fuel_generator') {
           const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
           if (activeFuel) capacityMW += spec.capacityMW;
+        } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2) {
+          capacityMW += spec.capacityMW;
         }
       }
 
@@ -961,6 +1001,17 @@ export class FactorySimulation {
             if (nextFuel <= 0.001) delete b.fluidBuffers[activeFuel];
             else b.fluidBuffers[activeFuel] = nextFuel;
           }
+        } else if (
+          dt > 0 &&
+          b.type === 'fission_reactor' &&
+          b.fuelBurnRemaining > 0 &&
+          (b.fluidBuffers.fld_coolant ?? 0) >= 0.2 &&
+          status === 'powered'
+        ) {
+          b.fuelBurnRemaining = Math.max(0, b.fuelBurnRemaining - dt);
+          const nextWater = Math.max(0, (b.fluidBuffers.fld_coolant ?? 0) - FISSION_WATER_PER_SEC * dt);
+          if (nextWater <= 0.001) delete b.fluidBuffers.fld_coolant;
+          else b.fluidBuffers.fld_coolant = nextWater;
         }
       }
     }
@@ -1043,7 +1094,7 @@ export class FactorySimulation {
   }
 
   private buildingAcceptsFluid(b: BuildingEntity, fluidId: ItemId): boolean {
-    if (b.type === 'coal_generator') return fluidId === 'fld_coolant';
+    if (b.type === 'coal_generator' || b.type === 'fission_reactor') return fluidId === 'fld_coolant';
     if (b.type === 'fuel_generator') return LIQUID_GENERATOR_FUELS[fluidId] !== undefined;
     if (isProcessorBuilding(b.type) && b.recipeId) {
       const rec = RECIPES_BY_ID[b.recipeId];
@@ -1242,9 +1293,14 @@ export class FactorySimulation {
       return this.insertIntoStorageSlots(target, item, 1) === 1;
     }
 
-    if (target.type === 'biomass_burner' || target.type === 'coal_generator') {
-      const fuelTable = target.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
-      if (!fuelTable[item]) return false;
+    if (target.type === 'biomass_burner' || target.type === 'coal_generator' || target.type === 'fission_reactor') {
+      const valid =
+        target.type === 'fission_reactor'
+          ? Boolean(FISSION_FUEL_RODS[item])
+          : target.type === 'coal_generator'
+            ? Boolean(THERMAL_FUEL_BURN_SECONDS[item])
+            : Boolean(FUEL_BURN_SECONDS[item]);
+      if (!valid) return false;
       const current = target.fuelInventory[item] ?? 0;
       if (current >= MAX_MACHINE_BUFFER) return false;
       this.addItem(target.fuelInventory, item, 1);
