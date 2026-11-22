@@ -12,7 +12,9 @@ import {
   generateChunkContent,
   getTerrainHeight,
   MARATHON_OUTPOSTS,
+  WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
+  WORLD_STRUCTURES,
 } from './worldGen';
 
 export const PLAYER_RADIUS = 0.38;
@@ -82,19 +84,20 @@ function buildStaticOBBs(): OBBCollider[] {
     maxY: 1.18,
   });
 
-  // 3. Trio of towering Acid-Lime-capped grey monoliths inside the valley
+  // 3. Trio of towering Acid-Lime-capped grey monoliths framing the northern valley vista
   for (let i = 0; i < 3; i++) {
     const mx = -16 + i * 11.5;
-    const mz = -78 - i * 4;
-    const mh = 34 + (i === 1 ? 3 : 0);
+    const mz = -116 - i * 4;
+    const mh = 36 + (i === 1 ? 4 : 0);
+    const by = getTerrainHeight(mx, mz);
     list.push({
       cx: mx,
       cz: mz,
       halfX: 3.15,
       halfZ: 2.35,
       rotY: 0,
-      minY: -2,
-      maxY: mh,
+      minY: by - 2,
+      maxY: by + mh,
     });
   }
 
@@ -113,6 +116,78 @@ function buildStaticOBBs(): OBBCollider[] {
         maxY: baseY + box.maxY,
         isSlidingDoor: box.isSlidingDoor,
       });
+    }
+  }
+
+  // 5. Man-Made Frontier Infrastructure (walk-under viaducts, comms arrays, silos, crash hulls, solar ruins, walk-through monolith gates)
+  const pushLocalOBB = (
+    ox: number,
+    oz: number,
+    rotY: number,
+    scale: number,
+    baseY: number,
+    lx: number,
+    lz: number,
+    halfX: number,
+    halfZ: number,
+    minY: number,
+    maxY: number
+  ) => {
+    const wp = localToWorldXZ(ox, oz, rotY, lx * scale, lz * scale);
+    list.push({
+      cx: wp.x,
+      cz: wp.z,
+      halfX: halfX * scale,
+      halfZ: halfZ * scale,
+      rotY,
+      minY: baseY + minY * scale,
+      maxY: baseY + maxY * scale,
+    });
+  };
+
+  for (const st of WORLD_STRUCTURES) {
+    const baseY = getTerrainHeight(st.x, st.z);
+    if (st.kind === 'viaduct_pylon') {
+      // Two solid concrete piers with clear walk-under passage between them + walkable elevated deck
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, -5.8, 0, 1.55, 2.35, -1, 11.2);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 5.8, 0, 1.55, 2.35, -1, 11.2);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 0, 0, 9.8, 2.85, 10.8, 12.0);
+    } else if (st.kind === 'comms_array') {
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 0, 0, 4.4, 4.4, -1, 2.5);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 0, 0, 2.2, 2.2, 2.4, 22.0);
+    } else if (st.kind === 'silo_cluster') {
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, -4.8, 0, 2.3, 2.3, 0, 11.2);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 0, 0, 2.6, 2.6, 0, 14.0);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 4.8, 0, 2.2, 2.2, 0, 10.2);
+    } else if (st.kind === 'crash_hull') {
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 0, 0.5, 3.2, 8.2, -1, 5.2);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 6.2, -1.0, 4.8, 2.8, 0.4, 4.2);
+    } else if (st.kind === 'solar_ruin') {
+      for (const sx of [-4.8, 0, 4.8]) {
+        pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, sx, 0, 1.8, 2.4, 0, 5.2);
+      }
+    } else if (st.kind === 'monolith_gate') {
+      // Walk-through central gate with two towering obsidian pillars
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, -5.8, 0, 1.9, 2.3, -1, 21.5);
+      pushLocalOBB(st.x, st.z, st.rotY, st.scale, baseY, 5.8, 0, 1.9, 2.3, -1, 21.5);
+    }
+  }
+
+  // 6. Natural Environmental Landmarks (walk-under stone arches, basalt columns, crystal spires, sandstone mesas)
+  for (const lm of WORLD_LANDMARKS) {
+    const baseY = getTerrainHeight(lm.x, lm.z);
+    if (lm.kind === 'rock_arch') {
+      // Two solid rock buttresses with clear walk-under arch passage in center
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, -6.8, 0, 3.1, 3.1, -1, 8.5);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 6.8, 0, 3.1, 3.1, -1, 8.5);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 5.2, 2.2, 8.2, 11.2);
+    } else if (lm.kind === 'basalt_columns') {
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 4.4, 4.2, -1, 13.0);
+    } else if (lm.kind === 'crystal_spire') {
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 3.8, 3.6, -1, 14.0);
+    } else if (lm.kind === 'mesa_butte') {
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 7.2, 7.2, -1, 4.0);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0.3, -0.2, 5.4, 5.4, 3.8, 10.8);
     }
   }
 

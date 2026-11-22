@@ -40,7 +40,7 @@ import {
   tileKey,
   WorldState,
 } from '../shared/types';
-import { getTerrainHeight } from '../shared/worldGen';
+import { getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
 import {
@@ -119,6 +119,7 @@ export class WorldRenderer {
   public readonly groundPlane: THREE.Mesh;
   public readonly viewmodel: FirstPersonViewmodel;
   public readonly chunkStreamer: WorldChunkStreamer;
+  private sunLight: THREE.DirectionalLight;
 
   private nodeMeshes = new Map<string, THREE.Group>();
   private floraMeshes = new Map<
@@ -171,9 +172,9 @@ export class WorldRenderer {
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(MARATHON_PALETTE.skyHorizon);
-    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0135);
+    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0082);
 
-    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 380);
+    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 650);
     this.viewmodel = new FirstPersonViewmodel();
     this.camera.add(this.viewmodel.root);
     this.scene.add(this.camera);
@@ -193,18 +194,20 @@ export class WorldRenderer {
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight('#ffefd1', 1.6);
-    sun.position.set(36, 32, -24);
+    sun.position.set(42, 42, -28);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 140;
-    const d = 48;
+    sun.shadow.camera.far = 170;
+    const d = 58;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
+    this.scene.add(sun.target);
+    this.sunLight = sun;
 
     // Subtle cool sky/marsh fill from opposite angle
     const rim = new THREE.DirectionalLight('#6dd5c7', 0.35);
@@ -244,17 +247,21 @@ export class WorldRenderer {
   }
 
   private createSculptedTerrainMesh(): THREE.Mesh {
-    const size = 384;
-    const segments = 128;
+    const size = 768;
+    const segments = 224;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const colValley = new THREE.Color('#d2dec8');
-    const colHill = new THREE.Color('#b4b898');
-    const colMountain = new THREE.Color('#6a767d');
-    const colPeak = new THREE.Color('#95a3aa');
+    const colStarter = new THREE.Color('#d2dec8'); // Lush mossy Tau Ceti valley
+    const colBasalt = new THREE.Color('#6b727c');  // NW Obsidian Basalt Ridge
+    const colMarsh = new THREE.Color('#8cb5a8');   // NE Bio-Teal Marsh Lagoons
+    const colAmber = new THREE.Color('#d69a68');   // SE Amber Canyon Badlands
+    const colCryo = new THREE.Color('#9ab2c0');    // SW Cryo-Mist Timberlands
+    const colHill = new THREE.Color('#9ea48b');
+    const colMountain = new THREE.Color('#5f6b73');
+    const colPeak = new THREE.Color('#9aa8b0');
     const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -263,16 +270,35 @@ export class WorldRenderer {
       const vy = getTerrainHeight(vx, vz);
       pos.setY(i, vy);
 
-      // Subtle elevation-based vertex tinting blended with natural mossy turf texture
-      if (vy < 3.5) {
-        tmp.copy(colValley);
-      } else if (vy < 12) {
-        tmp.copy(colValley).lerp(colHill, (vy - 3.5) / 8.5);
-      } else if (vy < 28) {
-        tmp.copy(colHill).lerp(colMountain, (vy - 12) / 16);
-      } else {
-        tmp.copy(colMountain).lerp(colPeak, Math.min(1, (vy - 28) / 20));
+      // Smooth biome-blended base turf color
+      const bw = getBiomeWeights(vx, vz);
+      tmp.setRGB(
+        colStarter.r * bw.starter_meadow +
+          colBasalt.r * bw.basalt_ridge +
+          colMarsh.r * bw.marsh_lagoon +
+          colAmber.r * bw.amber_canyon +
+          colCryo.r * bw.cryo_timber,
+        colStarter.g * bw.starter_meadow +
+          colBasalt.g * bw.basalt_ridge +
+          colMarsh.g * bw.marsh_lagoon +
+          colAmber.g * bw.amber_canyon +
+          colCryo.g * bw.cryo_timber,
+        colStarter.b * bw.starter_meadow +
+          colBasalt.b * bw.basalt_ridge +
+          colMarsh.b * bw.marsh_lagoon +
+          colAmber.b * bw.amber_canyon +
+          colCryo.b * bw.cryo_timber
+      );
+
+      // Elevation-based ridge & alpine peak blending on outer mountain rim
+      if (vy >= 8 && vy < 20) {
+        tmp.lerp(colHill, ((vy - 8) / 12) * 0.45);
+      } else if (vy >= 20 && vy < 42) {
+        tmp.lerp(colMountain, (vy - 20) / 22);
+      } else if (vy >= 42) {
+        tmp.copy(colMountain).lerp(colPeak, Math.min(1, (vy - 42) / 26));
       }
+
       colors[i * 3] = tmp.r;
       colors[i * 3 + 1] = tmp.g;
       colors[i * 3 + 2] = tmp.b;
@@ -282,7 +308,7 @@ export class WorldRenderer {
     geo.computeVertexNormals();
 
     const terrainTex = createNaturalTerrainTexture();
-    terrainTex.repeat.set(38, 38);
+    terrainTex.repeat.set(76, 76);
 
     const mat = new THREE.MeshStandardMaterial({
       map: terrainTex,
@@ -344,7 +370,7 @@ export class WorldRenderer {
       group.add(tube);
     }
 
-    group.position.set(x, 0, z);
+    group.position.set(x, getTerrainHeight(x, z), z);
     this.scene.add(group);
   }
 
@@ -391,16 +417,16 @@ export class WorldRenderer {
     crimsonTop.rotation.y = 0.55;
     g.add(crimsonTop);
 
-    g.position.set(x, 0, z);
+    g.position.set(x, getTerrainHeight(x, z), z);
     this.scene.add(g);
   }
 
   private buildSkyAndHorizon(): void {
     const skyGroup = new THREE.Group();
 
-    // Giant faint ringed gas planet + pink moon looming in the hazy sky
+    // Giant faint ringed gas planet + pink moon looming in the hazy sky (scaled for doubled 648m map)
     const giantPlanet = new THREE.Mesh(
-      new THREE.SphereGeometry(56, 32, 24),
+      new THREE.SphereGeometry(88, 32, 24),
       new THREE.MeshBasicMaterial({
         map: createPlanetTexture('#9bb0b8', '#687e88', '#d6e3df'),
         transparent: true,
@@ -408,11 +434,11 @@ export class WorldRenderer {
         fog: false,
       })
     );
-    giantPlanet.position.set(-88, 86, -200);
+    giantPlanet.position.set(-160, 145, -365);
     skyGroup.add(giantPlanet);
 
     const planetRing = new THREE.Mesh(
-      new THREE.RingGeometry(66, 86, 64),
+      new THREE.RingGeometry(102, 134, 64),
       new THREE.MeshBasicMaterial({
         color: '#dce8e0',
         side: THREE.DoubleSide,
@@ -426,7 +452,7 @@ export class WorldRenderer {
     skyGroup.add(planetRing);
 
     const pinkMoon = new THREE.Mesh(
-      new THREE.SphereGeometry(17, 28, 20),
+      new THREE.SphereGeometry(26, 28, 20),
       new THREE.MeshBasicMaterial({
         map: createPlanetTexture('#d48aa9', '#7d739e', '#f3c6d8'),
         transparent: true,
@@ -434,12 +460,12 @@ export class WorldRenderer {
         fog: false,
       })
     );
-    pinkMoon.position.set(-24, 70, -170);
+    pinkMoon.position.set(-48, 120, -320);
     skyGroup.add(pinkMoon);
 
-    // Warm golden morning sun glow peeking behind the eastern forest grove (Image 1!)
+    // Warm golden morning sun glow peeking behind the eastern frontier horizon
     const sunGlow = new THREE.Mesh(
-      new THREE.SphereGeometry(18, 20, 16),
+      new THREE.SphereGeometry(28, 20, 16),
       new THREE.MeshBasicMaterial({
         color: '#fff6d6',
         transparent: true,
@@ -447,26 +473,26 @@ export class WorldRenderer {
         fog: false,
       })
     );
-    sunGlow.position.set(95, 44, -125);
+    sunGlow.position.set(190, 82, -260);
     skyGroup.add(sunGlow);
 
-    // Diagonal glowing orbital sky beam piercing the mist (Image 2!)
+    // Diagonal glowing orbital sky beam piercing the mist
     const orbitalBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.9, 260, 8),
+      new THREE.CylinderGeometry(0.75, 1.4, 420, 8),
       new THREE.MeshBasicMaterial({
         color: '#d8f8ff',
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.36,
         fog: false,
       })
     );
-    orbitalBeam.position.set(-4, 110, -145);
+    orbitalBeam.position.set(-10, 180, -295);
     orbitalBeam.rotation.z = 0.22;
     skyGroup.add(orbitalBeam);
 
     this.scene.add(skyGroup);
 
-    // Iconic trio of towering sloped grey monoliths with Acid-Lime top caps in the mist (Image 1!)
+    // Iconic trio of towering sloped grey monoliths with Acid-Lime top caps framing the northern vista
     const monolithMat = new THREE.MeshStandardMaterial({ color: '#6b7578', roughness: 0.8 });
     const limeCapMat = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.acidLime,
@@ -476,20 +502,23 @@ export class WorldRenderer {
     });
     for (let i = 0; i < 3; i++) {
       const mx = -16 + i * 11.5;
-      const mz = -78 - i * 4;
-      const mh = 34 + (i === 1 ? 3 : 0);
+      const mz = -116 - i * 4;
+      const by = getTerrainHeight(mx, mz);
+      const mh = 36 + (i === 1 ? 4 : 0);
       const tower = new THREE.Mesh(new THREE.BoxGeometry(6.2, mh, 4.6), monolithMat);
-      tower.position.set(mx, mh / 2 - 2, mz);
+      tower.position.set(mx, by + mh / 2 - 2, mz);
       this.scene.add(tower);
 
       const cap = new THREE.Mesh(new THREE.BoxGeometry(6.3, 1.4, 4.7), limeCapMat);
-      cap.position.set(mx, mh - 1.5, mz);
+      cap.position.set(mx, by + mh - 1.5, mz);
       this.scene.add(cap);
     }
 
-    // Distant corporate colony megastructures perched on the far horizon ridges
-    this.addColonyMonolith(-114, -108, 18, 28, 15, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
-    this.addColonyComplex(112, -104);
+    // Distant corporate colony megastructures perched along the outer 300m mountain ridges
+    this.addColonyMonolith(-242, -228, 26, 42, 22, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
+    this.addColonyComplex(244, -216);
+    this.addColonyMonolith(236, 224, 24, 38, 20, MARATHON_PALETTE.acidLime, MARATHON_PALETTE.carbon, 'M40', 'AMBER // SE');
+    this.addColonyMonolith(-234, 226, 24, 40, 20, MARATHON_PALETTE.bioTeal, MARATHON_PALETTE.carbon, 'K12', 'CRYO // SW');
   }
 
   private addColonyMonolith(
@@ -520,6 +549,14 @@ export class WorldRenderer {
     body.position.y = h / 2 - 0.5;
     group.add(body);
 
+    // Deep concrete cliff-anchor plinth so ridge megastructures sit solidly embedded into steep mountain slopes
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 1.06, 28, d * 1.06),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.85, metalness: 0.15 })
+    );
+    plinth.position.y = -14.2;
+    group.add(plinth);
+
     // Rooftop antenna spires
     const spireMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.7 });
     for (const sx of [-w * 0.25, w * 0.25]) {
@@ -528,7 +565,7 @@ export class WorldRenderer {
       group.add(spire);
     }
 
-    group.position.set(x, 0, z);
+    group.position.set(x, getTerrainHeight(x, z), z);
     this.scene.add(group);
   }
 
@@ -549,6 +586,14 @@ export class WorldRenderer {
     );
     main.position.y = 5;
     g.add(main);
+
+    // Deep concrete cliff-anchor plinth so the complex sits solidly grounded on mountain ridges
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(27, 26, 13),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.85, metalness: 0.15 })
+    );
+    plinth.position.y = -13.2;
+    g.add(plinth);
 
     // Acid-Lime catwalk band wrapping the front facade (Image 1)
     const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.4 });
@@ -573,7 +618,7 @@ export class WorldRenderer {
     tankRight.position.set(0.7, 12.6, 0);
     g.add(tankRight);
 
-    g.position.set(x, 0, z);
+    g.position.set(x, getTerrainHeight(x, z), z);
     this.scene.add(g);
   }
 
@@ -593,6 +638,13 @@ export class WorldRenderer {
     this.lastSyncTime = timeSec;
     this.beltSurfaceTex.offset.y = -(timeSec * 0.85) % 1;
 
+    // Keep directional sunlight shadow frustum centered around player across the entire 648m map (quantized to 2m to prevent shimmer)
+    const snapX = Math.round(this.camera.position.x / 2) * 2;
+    const snapZ = Math.round(this.camera.position.z / 2) * 2;
+    const snapY = Math.round(this.camera.position.y / 2) * 2;
+    this.sunLight.target.position.set(snapX, snapY, snapZ);
+    this.sunLight.position.set(snapX + 42, snapY + 42, snapZ - 28);
+
     // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors
     const oreList = Object.values(state.nodes);
     this.chunkStreamer.update(this.camera, oreList, syncDt);
@@ -604,7 +656,7 @@ export class WorldRenderer {
       const wx = node.gx * TILE_SIZE;
       const wz = node.gz * TILE_SIZE;
       const dist = Math.hypot(wx - this.camera.position.x, wz - this.camera.position.z);
-      if (!mesh && dist <= 135) {
+      if (!mesh && dist <= 165) {
         mesh = this.createNodeMesh(node);
         mesh.position.set(wx, getTerrainHeight(wx, wz), wz);
         mesh.userData.tile = { gx: node.gx, gz: node.gz };
@@ -613,7 +665,7 @@ export class WorldRenderer {
       }
       if (mesh) {
         this.floraSphere.set(mesh.position, 2.4);
-        mesh.visible = dist <= 135 && viewFrustum.intersectsSphere(this.floraSphere);
+        mesh.visible = dist <= 165 && viewFrustum.intersectsSphere(this.floraSphere);
 
         // Animate liquid seepage swell / surface ripples or gas vent mist rings inside ground fissures
         const fluidAnim = mesh.userData.fluidAnim as

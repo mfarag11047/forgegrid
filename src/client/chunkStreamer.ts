@@ -5,20 +5,24 @@ import {
   CHUNK_SIZE,
   createSeededRandom,
   generateChunkContent,
+  getBiomeAt,
   getTerrainHeight,
+  NaturalLandmarkDef,
   OutpostDef,
+  WorldStructureDef,
 } from '../shared/worldGen';
 import {
   createHazardChevronTexture,
   createMarathonDeckTexture,
   createMarathonPanelTexture,
+  createSolarCellTexture,
   MARATHON_PALETTE,
 } from './marathonStyle';
 
-const LOAD_RADIUS_CHUNKS = 4; // ~128-145m around player
-const DETAIL_LOD_DIST = 88;   // grass, ferns, lily pads & fine props visible only inside active view <= 88m
-const MACRO_LOD_DIST = 165;   // outpost megastructures & marsh lagoons visible inside view <= 165m
-const UNLOAD_DIST = 178;      // chunks beyond 178m are disposed from GPU memory
+const LOAD_RADIUS_CHUNKS = 5; // ~160-180m around player across doubled map
+const DETAIL_LOD_DIST = 92;   // grass, ferns, lily pads & fine props visible only inside active view <= 92m
+const MACRO_LOD_DIST = 195;   // outpost megastructures, viaducts, arches & lagoons visible inside view <= 195m
+const UNLOAD_DIST = 215;      // chunks beyond 215m are disposed from GPU memory
 const MAX_CHUNKS_PER_FRAME = 2; // frame-budgeted streaming to prevent frame hitches
 
 interface AnimatedPoiDoor {
@@ -93,6 +97,14 @@ export class WorldChunkStreamer {
   private glassMat: THREE.MeshStandardMaterial;
   private doorHazardMat: THREE.MeshStandardMaterial;
   private hazardMat: THREE.MeshStandardMaterial;
+  private concreteMat: THREE.MeshStandardMaterial;
+  private basaltMat: THREE.MeshStandardMaterial;
+  private sandstoneMat: THREE.MeshStandardMaterial;
+  private sandstoneDarkMat: THREE.MeshStandardMaterial;
+  private crystalMat: THREE.MeshStandardMaterial;
+  private crystalVioletMat: THREE.MeshStandardMaterial;
+  private solarPanelMat: THREE.MeshStandardMaterial;
+  private scorchedHullMat: THREE.MeshStandardMaterial;
 
   public stats: StreamingStats = { loadedChunks: 0, visibleChunks: 0, detailChunks: 0 };
 
@@ -159,6 +171,33 @@ export class WorldChunkStreamer {
     const hazardTex = createHazardChevronTexture();
     hazardTex.repeat.set(4, 1);
     this.hazardMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.65 });
+
+    this.concreteMat = new THREE.MeshStandardMaterial({ color: '#7d848a', roughness: 0.88, metalness: 0.08 });
+    this.basaltMat = new THREE.MeshStandardMaterial({ color: '#2b3138', roughness: 0.9, metalness: 0.14 });
+    this.sandstoneMat = new THREE.MeshStandardMaterial({ color: '#b56e45', roughness: 0.92, metalness: 0.04 });
+    this.sandstoneDarkMat = new THREE.MeshStandardMaterial({ color: '#87492b', roughness: 0.94, metalness: 0.04 });
+    this.crystalMat = new THREE.MeshStandardMaterial({
+      color: '#22d3ee',
+      emissive: '#0891b2',
+      emissiveIntensity: 0.45,
+      roughness: 0.18,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.86,
+    });
+    this.crystalVioletMat = new THREE.MeshStandardMaterial({
+      color: '#c084fc',
+      emissive: '#7e22ce',
+      emissiveIntensity: 0.48,
+      roughness: 0.18,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const solarTex = createSolarCellTexture();
+    solarTex.repeat.set(2, 1);
+    this.solarPanelMat = new THREE.MeshStandardMaterial({ map: solarTex, roughness: 0.25, metalness: 0.55 });
+    this.scorchedHullMat = new THREE.MeshStandardMaterial({ color: '#39414a', roughness: 0.72, metalness: 0.42 });
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -191,8 +230,8 @@ export class WorldChunkStreamer {
         if (dist > MACRO_LOD_DIST) continue;
 
         this.scratchBox.set(
-          new THREE.Vector3(cx * CHUNK_SIZE - 4, -2, cz * CHUNK_SIZE - 4),
-          new THREE.Vector3((cx + 1) * CHUNK_SIZE + 4, 28, (cz + 1) * CHUNK_SIZE + 4)
+          new THREE.Vector3(cx * CHUNK_SIZE - 8, -4, cz * CHUNK_SIZE - 8),
+          new THREE.Vector3((cx + 1) * CHUNK_SIZE + 8, 44, (cz + 1) * CHUNK_SIZE + 8)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
 
@@ -429,11 +468,25 @@ export class WorldChunkStreamer {
       doors.push(door);
     }
 
-    const minX = cx * CHUNK_SIZE - 4;
-    const maxX = (cx + 1) * CHUNK_SIZE + 4;
-    const minZ = cz * CHUNK_SIZE - 4;
-    const maxZ = (cz + 1) * CHUNK_SIZE + 4;
-    const bounds = new THREE.Box3(new THREE.Vector3(minX, -2, minZ), new THREE.Vector3(maxX, 30, maxZ));
+    // --- Man-Made Frontier Infrastructure (Viaducts, Comms Arrays, Silo Farms, Crash Hulls, Solar Ruins, Monolith Gates) ---
+    for (const st of content.structures) {
+      const { macro, detail } = this.buildWorldStructure(st);
+      macroGroup.add(macro);
+      detailGroup.add(detail);
+    }
+
+    // --- Unique Natural Environmental Geometry (Stone Arches, Basalt Columns, Crystal Spires, Sandstone Mesas) ---
+    for (const lm of content.landmarks) {
+      const { macro, detail } = this.buildNaturalLandmark(lm);
+      macroGroup.add(macro);
+      detailGroup.add(detail);
+    }
+
+    const minX = cx * CHUNK_SIZE - 8;
+    const maxX = (cx + 1) * CHUNK_SIZE + 8;
+    const minZ = cz * CHUNK_SIZE - 8;
+    const maxZ = (cz + 1) * CHUNK_SIZE + 8;
+    const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 44, maxZ));
 
     this.scene.add(root);
     this.chunks.set(key, {
@@ -879,5 +932,482 @@ export class WorldChunkStreamer {
         openAmount: 0,
       },
     };
+  }
+
+  /**
+   * Builds one of 6 unique Marathon / UESC frontier infrastructure landmarks:
+   * broken transit viaduct spans, deep-space comms arrays, industrial silo clusters,
+   * derelict orbital dropship wrecks, abandoned megacorp solar ruins & Compiler monolith gates.
+   */
+  private buildWorldStructure(st: WorldStructureDef): { macro: THREE.Group; detail: THREE.Group } {
+    const macro = new THREE.Group();
+    const detail = new THREE.Group();
+    const y = getTerrainHeight(st.x, st.z);
+
+    macro.position.set(st.x, y, st.z);
+    macro.rotation.y = st.rotY;
+    macro.scale.setScalar(st.scale);
+    detail.position.set(st.x, y, st.z);
+    detail.rotation.y = st.rotY;
+    detail.scale.setScalar(st.scale);
+
+    const accentHex =
+      st.accent === 'crimson'
+        ? MARATHON_PALETTE.crimson
+        : st.accent === 'bioTeal'
+          ? MARATHON_PALETTE.bioTeal
+          : st.accent === 'magenta'
+            ? MARATHON_PALETTE.magenta
+            : MARATHON_PALETTE.acidLime;
+    const accentMat =
+      st.accent === 'crimson'
+        ? this.crimsonMat
+        : st.accent === 'bioTeal'
+          ? this.tealMat
+          : st.accent === 'magenta'
+            ? this.magentaMat
+            : this.limeMat;
+
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 1.15,
+      roughness: 0.35,
+    });
+
+    if (st.kind === 'viaduct_pylon') {
+      // Twin massive brutalist piers with clear walk-under arch + fractured elevated transit deck
+      for (const px of [-5.8, 5.8]) {
+        const footing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 5.0), this.carbonMat);
+        footing.position.set(px, 0.5, 0);
+        footing.castShadow = true;
+        footing.receiveShadow = true;
+        macro.add(footing);
+
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(2.1, 10.6, 3.8), this.concreteMat);
+        pier.position.set(px, 5.8, 0);
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        macro.add(pier);
+
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 3.9), accentMat);
+        stripe.position.set(px, 8.8, 0);
+        macro.add(stripe);
+
+        // Angled concrete capital flares under the bridge deck
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.1, 4.6), this.carbonMat);
+        cap.position.set(px, 10.6, 0);
+        macro.add(cap);
+      }
+
+      // Elevated fractured concrete road/rail deck (19.5m long x 5.6m wide)
+      const deckTex = createMarathonDeckTexture();
+      deckTex.repeat.set(9, 3);
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(19.5, 1.15, 5.6),
+        new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.85 })
+      );
+      deck.position.set(0, 11.4, 0);
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      macro.add(deck);
+
+      // Guardrails & bright Marathon side trims along the viaduct deck
+      for (const rz of [-2.7, 2.7]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(19.4, 0.72, 0.24), this.carbonMat);
+        rail.position.set(0, 12.25, rz);
+        macro.add(rail);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(19.5, 0.22, 0.28), accentMat);
+        trim.position.set(0, 11.55, rz);
+        macro.add(trim);
+      }
+
+      // Overhead steel gantry arch + exposed broken steel I-beams jutting from ends
+      for (const gx of [-5.8, 5.8]) {
+        const postL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.8, 0.28), this.carbonMat);
+        postL.position.set(gx, 13.8, -2.55);
+        detail.add(postL);
+        const postR = postL.clone();
+        postR.position.z = 2.55;
+        detail.add(postR);
+        const cross = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 5.4), accentMat);
+        cross.position.set(gx, 15.6, 0);
+        detail.add(cross);
+      }
+      for (const side of [-1, 1]) {
+        for (const bz of [-1.6, 0, 1.6]) {
+          const girder = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.24), this.scorchedHullMat);
+          girder.position.set(side * 10.6, 11.25, bz);
+          girder.rotation.z = side * -0.18;
+          detail.add(girder);
+        }
+      }
+    } else if (st.kind === 'comms_array') {
+      // Heavy concrete bunker base + 24m steel lattice mast + giant tilted parabolic dish + beacon
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 5.2, 2.6, 8), this.concreteMat);
+      base.position.y = 1.1;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      macro.add(base);
+
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(4.55, 4.55, 0.42, 8), accentMat);
+      collar.position.y = 2.25;
+      macro.add(collar);
+
+      // 4 tapered steel lattice corner legs rising to 22m
+      const legOffsets: Array<[number, number]> = [
+        [-1.9, -1.9],
+        [1.9, -1.9],
+        [-1.9, 1.9],
+        [1.9, 1.9],
+      ];
+      for (const [lx, lz] of legOffsets) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 21.5, 6), this.carbonMat);
+        leg.position.set(lx * 0.62, 12.6, lz * 0.62);
+        leg.rotation.z = lx > 0 ? 0.065 : -0.065;
+        leg.rotation.x = lz > 0 ? -0.065 : 0.065;
+        leg.castShadow = true;
+        macro.add(leg);
+      }
+
+      // Horizontal steel cross-platforms up the tower
+      for (const ty of [6.5, 11.5, 16.5, 21.5]) {
+        const span = 3.8 - (ty / 22) * 1.4;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(span, 0.26, span), this.slateInteriorMat);
+        deck.position.y = ty;
+        macro.add(deck);
+      }
+
+      // Giant tilted deep-space parabolic relay dish at y = 23.5m
+      const dishGroup = new THREE.Group();
+      dishGroup.position.set(0, 23.4, 0.6);
+      dishGroup.rotation.x = -0.52;
+      const dishShell = new THREE.Mesh(
+        new THREE.CylinderGeometry(4.6, 1.2, 1.5, 16, 1, true),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.42, metalness: 0.22, side: THREE.DoubleSide })
+      );
+      dishShell.rotation.x = Math.PI / 2;
+      dishGroup.add(dishShell);
+
+      const dishRim = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.16, 8, 24), accentMat);
+      dishRim.position.z = 0.72;
+      dishGroup.add(dishRim);
+
+      const feedHorn = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 3.6, 8), this.carbonMat);
+      feedHorn.rotation.x = Math.PI / 2;
+      feedHorn.position.z = 2.0;
+      dishGroup.add(feedHorn);
+
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), beaconMat);
+      beacon.position.z = 3.9;
+      dishGroup.add(beacon);
+      macro.add(dishGroup);
+    } else if (st.kind === 'silo_cluster') {
+      // Concrete industrial pad + 3 towering cylindrical chemical silos + overhead pipe bridge
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.5, 11.5), this.concreteMat);
+      pad.position.y = 0.15;
+      pad.receiveShadow = true;
+      macro.add(pad);
+
+      const siloSpecs: Array<[number, number, number]> = [
+        [-4.8, 10.2, 2.3],
+        [0, 12.8, 2.6],
+        [4.8, 9.2, 2.2],
+      ];
+      for (let i = 0; i < siloSpecs.length; i++) {
+        const [sx, sh, sr] = siloSpecs[i];
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(sr, sr, sh, 16),
+          i === 1 ? this.whiteMat : this.carbonMat
+        );
+        body.position.set(sx, sh / 2 + 0.35, 0);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        macro.add(body);
+
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(sr, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), this.carbonMat);
+        dome.position.set(sx, sh + 0.35, 0);
+        macro.add(dome);
+
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(sr + 0.08, sr + 0.08, 1.1, 16), accentMat);
+        band.position.set(sx, sh * 0.68, 0);
+        macro.add(band);
+
+        // Glowing vertical fluid level strip on front of each silo
+        const gauge = new THREE.Mesh(new THREE.BoxGeometry(0.28, sh * 0.52, 0.2), beaconMat);
+        gauge.position.set(sx, sh * 0.45, sr + 0.02);
+        detail.add(gauge);
+      }
+
+      // Elevated connecting pipe manifold bridge between silos
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.35, 1.3), this.slateInteriorMat);
+      bridge.position.set(0, 8.8, 0);
+      macro.add(bridge);
+
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 12.0, 10), accentMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(0, 9.5, 0.4);
+      detail.add(pipe);
+    } else if (st.kind === 'crash_hull') {
+      // Massive angled derelict UESC orbital dropship fuselage + swept delta wing half-buried in dirt
+      const hullTex = createMarathonPanelTexture({
+        bg: '#48525c',
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: accentHex,
+        code: st.code,
+        subcode: 'UESC // DERELICT',
+        stripes: true,
+      });
+      const hullMat = new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.62, metalness: 0.38 });
+
+      const wreck = new THREE.Group();
+      wreck.position.set(0, 1.6, 0);
+      wreck.rotation.set(0.22, 0, -0.34);
+
+      const fuselage = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.4, 15.5), hullMat);
+      fuselage.castShadow = true;
+      fuselage.receiveShadow = true;
+      wreck.add(fuselage);
+
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(3.4, 5.8, 4), this.scorchedHullMat);
+      nose.rotation.x = Math.PI / 2;
+      nose.rotation.y = Math.PI / 4;
+      nose.position.set(0, -0.2, 10.4);
+      wreck.add(nose);
+
+      // Swept starboard delta wing jutting dramatically skyward!
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.72, 6.4), this.whiteMat);
+      wing.position.set(6.8, 0.9, -1.2);
+      wing.rotation.z = 0.24;
+      wing.rotation.y = -0.28;
+      wing.castShadow = true;
+      wreck.add(wing);
+
+      const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.78, 1.15), accentMat);
+      wingStripe.position.set(6.8, 0.92, 0.2);
+      wingStripe.rotation.z = 0.24;
+      wingStripe.rotation.y = -0.28;
+      wreck.add(wingStripe);
+
+      // Twin scorched rear thruster bells
+      for (const ex of [-1.7, 1.7]) {
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.55, 2.4, 12), this.carbonMat);
+        bell.rotation.x = Math.PI / 2;
+        bell.position.set(ex, 0.1, -8.6);
+        wreck.add(bell);
+      }
+
+      // Flickering damaged hull emergency beacon
+      const emBeacon = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.28, 0.5), beaconMat);
+      emBeacon.position.set(0, 2.32, 3.2);
+      wreck.add(emBeacon);
+
+      macro.add(wreck);
+
+      // Scorched impact earth berm around wreck
+      const berm = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.8, 1.1, 10), this.basaltMat);
+      berm.position.set(-1.2, 0.2, -1.5);
+      macro.add(berm);
+    } else if (st.kind === 'solar_ruin') {
+      // Abandoned megacorp solar collector array ribs on concrete mesa pad
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.42, 10.0), this.concreteMat);
+      pad.position.y = 0.12;
+      pad.receiveShadow = true;
+      macro.add(pad);
+
+      for (let i = 0; i < 3; i++) {
+        const sx = (i - 1) * 4.8;
+        const brokenTilt = i === 2 ? 0.34 : 0;
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.65, 4.4, 0.65), this.carbonMat);
+        pylon.position.set(sx, 2.2, 0);
+        pylon.rotation.z = brokenTilt * 0.5;
+        pylon.castShadow = true;
+        macro.add(pylon);
+
+        const sail = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.16, 6.2), this.solarPanelMat);
+        sail.position.set(sx, 4.35 - brokenTilt * 1.4, 0);
+        sail.rotation.x = 0.44;
+        sail.rotation.z = brokenTilt;
+        sail.castShadow = true;
+        macro.add(sail);
+
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(4.25, 0.12, 0.22), accentMat);
+        frame.position.set(sx, 5.7 - brokenTilt * 1.4, -2.7);
+        frame.rotation.z = brokenTilt;
+        detail.add(frame);
+      }
+    } else if (st.kind === 'monolith_gate') {
+      // Towering Compiler / Jjaro alien obelisk archway guarding far Anomaly zones
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 21.5, 4.4), this.basaltMat);
+        pillar.position.set(side * 5.8, 10.2, 0);
+        pillar.rotation.z = side * 0.08;
+        pillar.castShadow = true;
+        pillar.receiveShadow = true;
+        macro.add(pillar);
+
+        // Glowing geometric energy conduit etched down the inner face
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 18.0, 0.65), beaconMat);
+        seam.position.set(side * 4.15, 9.8, 0);
+        seam.rotation.z = side * 0.08;
+        macro.add(seam);
+      }
+
+      // Floating split obsidian lintel crowning the gate
+      const lintelL = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.2, 3.6), this.basaltMat);
+      lintelL.position.set(-3.2, 21.6, 0);
+      lintelL.castShadow = true;
+      macro.add(lintelL);
+
+      const lintelR = lintelL.clone();
+      lintelR.position.x = 3.2;
+      macro.add(lintelR);
+
+      const coreDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), beaconMat);
+      coreDiamond.position.set(0, 21.6, 0);
+      macro.add(coreDiamond);
+    }
+
+    return { macro, detail };
+  }
+
+  /**
+   * Builds unique natural geological formations so each outer biome has an unmistakable silhouette:
+   * walk-under sandstone/slate rock arches, volcanic hexagonal basalt columns, glowing cryo crystal spires & layered mesas.
+   */
+  private buildNaturalLandmark(lm: NaturalLandmarkDef): { macro: THREE.Group; detail: THREE.Group } {
+    const macro = new THREE.Group();
+    const detail = new THREE.Group();
+    const y = getTerrainHeight(lm.x, lm.z);
+
+    macro.position.set(lm.x, y, lm.z);
+    macro.rotation.y = lm.rotY;
+    macro.scale.setScalar(lm.scale);
+    detail.position.set(lm.x, y, lm.z);
+    detail.rotation.y = lm.rotY;
+    detail.scale.setScalar(lm.scale);
+
+    const biome = getBiomeAt(lm.x, lm.z);
+
+    if (lm.kind === 'rock_arch') {
+      const rockMain = biome === 'basalt_ridge' ? this.basaltMat : this.sandstoneMat;
+      const rockTrim = biome === 'basalt_ridge' ? this.rockMat : this.sandstoneDarkMat;
+
+      // Left & right wide stone buttresses with clear ~9m wide x 7.5m tall walk-under passage
+      for (const side of [-1, 1]) {
+        const base = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 0), rockTrim);
+        base.scale.set(1.15, 1.35, 1.15);
+        base.position.set(side * 6.8, 2.8, 0);
+        base.castShadow = true;
+        base.receiveShadow = true;
+        macro.add(base);
+
+        const mid = new THREE.Mesh(new THREE.DodecahedronGeometry(2.7, 0), rockMain);
+        mid.scale.set(1.0, 1.45, 1.0);
+        mid.position.set(side * 5.6, 6.4, 0);
+        mid.rotation.z = side * 0.34;
+        mid.castShadow = true;
+        macro.add(mid);
+      }
+
+      // Sculpted overhead curved rock bridge segments
+      const crownGeo = new THREE.DodecahedronGeometry(2.4, 0);
+      const segments: Array<[number, number, number]> = [
+        [-3.0, 9.2, 0.25],
+        [0, 9.8, 0],
+        [3.0, 9.2, -0.25],
+      ];
+      for (const [ax, ay, rz] of segments) {
+        const block = new THREE.Mesh(crownGeo, rockMain);
+        block.scale.set(1.45, 0.72, 1.05);
+        block.position.set(ax, ay, 0);
+        block.rotation.z = rz;
+        block.castShadow = true;
+        block.receiveShadow = true;
+        macro.add(block);
+      }
+    } else if (lm.kind === 'basalt_columns') {
+      // Tightly packed hexagonal volcanic basalt pillar cluster (staggered heights 2.8m -> 13.5m)
+      const cols: Array<[number, number, number, number]> = [
+        [0, 0, 1.75, 13.2],
+        [2.5, 0.7, 1.55, 10.4],
+        [-2.4, 1.1, 1.6, 9.2],
+        [1.1, -2.4, 1.5, 11.4],
+        [-1.8, -2.1, 1.45, 7.6],
+        [3.8, -1.6, 1.35, 6.2],
+        [-3.9, -0.6, 1.4, 5.4],
+        [0.4, 2.8, 1.45, 6.8],
+        [2.9, 2.7, 1.3, 4.1],
+        [-2.8, 3.1, 1.25, 3.4],
+        [-0.4, -4.1, 1.3, 4.6],
+      ];
+      for (let i = 0; i < cols.length; i++) {
+        const [cx, cz, cr, ch] = cols[i];
+        const col = new THREE.Mesh(
+          new THREE.CylinderGeometry(cr, cr * 1.04, ch, 6),
+          i % 3 === 0 ? this.rockMat : this.basaltMat
+        );
+        col.position.set(cx, ch / 2 - 0.5, cz);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        macro.add(col);
+      }
+    } else if (lm.kind === 'crystal_spire') {
+      // Dark crystalline rock base + dramatic angled glowing translucent cryo/violet crystal prisms
+      const rockBase = new THREE.Mesh(new THREE.DodecahedronGeometry(3.6, 0), this.basaltMat);
+      rockBase.scale.set(1.35, 0.65, 1.25);
+      rockBase.position.set(0, 1.2, 0);
+      rockBase.castShadow = true;
+      rockBase.receiveShadow = true;
+      macro.add(rockBase);
+
+      const useViolet = biome === 'marsh_lagoon' || lm.x > 0;
+      const crysMat = useViolet ? this.crystalVioletMat : this.crystalMat;
+
+      const shards: Array<[number, number, number, number, number, number]> = [
+        [0, 0, 1.25, 14.2, 0.08, -0.06],
+        [2.2, 1.1, 0.92, 10.6, 0.28, -0.24],
+        [-2.1, 1.4, 0.88, 9.4, 0.24, 0.3],
+        [1.5, -2.0, 0.82, 8.8, -0.26, -0.22],
+        [-1.9, -1.7, 0.78, 7.6, -0.32, 0.26],
+        [3.4, -0.5, 0.62, 6.2, 0.14, -0.44],
+        [-3.2, 0.2, 0.65, 5.8, -0.1, 0.42],
+      ];
+      for (const [sx, sz, sr, sh, rx, rz] of shards) {
+        const shard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, sr, sh, 6), crysMat);
+        shard.position.set(sx, sh / 2 + 0.4, sz);
+        shard.rotation.set(rx, 0.4, rz);
+        shard.castShadow = true;
+        macro.add(shard);
+      }
+    } else if (lm.kind === 'mesa_butte') {
+      // Layered flat-topped ochre sandstone canyon mesa stack
+      const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 8.4, 3.8, 9), this.sandstoneDarkMat);
+      tier1.position.y = 1.6;
+      tier1.castShadow = true;
+      tier1.receiveShadow = true;
+      macro.add(tier1);
+
+      const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 6.3, 3.4, 9), this.sandstoneMat);
+      tier2.position.set(0.4, 5.0, -0.3);
+      tier2.castShadow = true;
+      tier2.receiveShadow = true;
+      macro.add(tier2);
+
+      const tier3 = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.6, 2.8, 8), this.sandstoneDarkMat);
+      tier3.position.set(0.2, 8.0, -0.2);
+      tier3.castShadow = true;
+      macro.add(tier3);
+
+      // Broad overhanging sandstone caprock slab
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 4.6, 1.5, 9), this.sandstoneMat);
+      cap.position.set(0.2, 10.0, -0.2);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      macro.add(cap);
+    }
+
+    return { macro, detail };
   }
 }

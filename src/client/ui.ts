@@ -2844,7 +2844,7 @@ export class GameUI {
     hint.className = 'recipe-meta';
     hint.style.marginBottom = '10px';
     hint.textContent =
-      'Analyze exotic samples from the 4 Megacorp Faction Trees. Nearby deposits: Aurelite (-14,-12), Silicate Quartz (14,-14), Sulfuric Brimstone (-12,8), plus glowing Sekiguchi Catalyst crystals & UESC Salvage Pods around spawn!';
+      'Analyze exotic samples from the 4 Megacorp Faction Trees. Use the Telemetry Scanner ([V] / R3) to locate Aurelite (SE Amber Canyon), Silicate Quartz (NW Basalt Ridge), Sulfuric Brimstone (SW Timberlands), Crude Oil (NE Marsh Lagoons), plus Sekiguchi Catalysts & UESC Salvage Pods across the frontier!';
     parent.appendChild(hint);
 
     const factions: Array<'CYBERACME' | 'ARACHNE' | 'MIDA' | 'SEKIGUCHI'> = [

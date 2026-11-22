@@ -321,7 +321,7 @@ function performScannerPing(state: WorldState): void {
         compass,
       };
     })
-    .filter((n) => n.dist <= 165)
+    .filter((n) => n.dist <= 360)
     .sort((a, b) => a.dist - b.dist);
 
   const seenResources = new Set<string>();
