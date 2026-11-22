@@ -193,6 +193,21 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       halfZ = 0.92;
       height = 1.72;
       break;
+    case 'orbital_uplink':
+      halfX = 0.96;
+      halfZ = 0.96;
+      height = 4.2;
+      break;
+    case 'sink':
+      halfX = 0.94;
+      halfZ = 0.94;
+      height = 1.85;
+      break;
+    case 'shell_armory':
+      halfX = 0.92;
+      halfZ = 0.92;
+      height = 1.95;
+      break;
   }
 
   return {

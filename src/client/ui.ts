@@ -1,9 +1,11 @@
+import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { computeRatePerMin, FACTION_COLORS, MACHINE_PORT_LIMITS } from '../data/schema';
 import {
   BUILDING_CATEGORIES,
   BUILDING_LIST,
   BUILDINGS,
   FUEL_BURN_SECONDS,
+  getNextScripThreshold,
   getRecipesForMachine,
   ITEMS,
   LAYER_LABELS,
@@ -55,6 +57,7 @@ export class GameUI {
   private controlsHelpEl = document.getElementById('controls-help')!;
   private inputBadgeEl = document.getElementById('input-mode-badge')!;
   private toastEl = document.getElementById('toast')!;
+  private statOrbitalEl = document.getElementById('stat-orbital')!;
   private statPowerEl = document.getElementById('stat-power')!;
   private statChunksEl = document.getElementById('stat-chunks')!;
   private statTickEl = document.getElementById('stat-tick')!;
@@ -383,6 +386,16 @@ export class GameUI {
       : `⚡ ${totalDemand} / ${totalCap} MW`;
     this.statPowerEl.className = `power-stat${anyOverload || (totalDemand > 0 && totalCap === 0) ? ' warn' : ''}`;
 
+    const activePhase = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
+    if (activePhase) {
+      const doneCount = activePhase.requirements.reduce(
+        (sum, r) => sum + Math.min(getScaledPhaseTarget(r.fullCharterCount), state.progression.phaseSubmitted[r.itemId] ?? 0),
+        0
+      );
+      const totalReq = activePhase.requirements.reduce((sum, r) => sum + getScaledPhaseTarget(r.fullCharterCount), 0);
+      this.statOrbitalEl.textContent = `${activePhase.code}: ${doneCount}/${totalReq}`;
+    }
+
     if (streamStats) {
       this.statChunksEl.textContent = `View: ${streamStats.visibleChunks}/${streamStats.loadedChunks} Chunks`;
     }
@@ -635,6 +648,7 @@ export class GameUI {
       gridDemandMW: b.gridDemandMW,
       fuelActive: b.fuelBurnRemaining > 0,
       powerLines: b.type === 'power_pole' ? state.powerLines.length : 0,
+      progression: b.type === 'orbital_uplink' || b.type === 'sink' ? state.progression : null,
       playerInv: player?.inventory ?? {},
     });
 
@@ -647,8 +661,8 @@ export class GameUI {
 
     const container = document.createElement('div');
 
-    // Power status banner for powered production/extraction machines
-    if (b.type === 'miner' || b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+    // Power status banner for powered production/extraction/sink machines
+    if (b.type === 'miner' || b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler' || b.type === 'sink') {
       const drawMW = POWER_SPECS[b.type].demandMW;
       const banner = document.createElement('div');
       const statusClass = b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered';
@@ -667,6 +681,12 @@ export class GameUI {
       this.renderProcessorPanel(container, b, state);
     } else if (b.type === 'storage') {
       this.renderStorageGrid(container, b, state);
+    } else if (b.type === 'orbital_uplink') {
+      this.renderOrbitalUplinkPanel(container, state);
+    } else if (b.type === 'sink') {
+      this.renderSinkPanel(container, b, state);
+    } else if (b.type === 'shell_armory') {
+      this.renderShellArmoryPanel(container, state);
     } else if (b.type === 'miner') {
       const node = state.nodes[tileKey(gx, gz)];
       const info = document.createElement('p');
@@ -1269,5 +1289,232 @@ export class GameUI {
     }
 
     this.applyModalFocus();
+  }
+
+  private renderOrbitalUplinkPanel(parent: HTMLElement, state: WorldState): void {
+    const prog = state.progression;
+    const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === prog.orbitalPhase);
+    const player = state.players[this.transport.localPlayerId];
+
+    const banner = document.createElement('div');
+    banner.className = 'power-banner powered';
+    banner.innerHTML = `
+      <span>🛰 ${phaseDef ? `${phaseDef.code} // ${phaseDef.name}` : 'CHARTER COMPLETE'}</span>
+      <span>${prog.sandboxUnlockAll ? 'PLAYTEST: ALL UNLOCKED' : 'PROGRESSION ACTIVE'}</span>
+    `;
+    parent.appendChild(banner);
+
+    if (phaseDef) {
+      const meta = document.createElement('p');
+      meta.className = 'recipe-meta';
+      meta.style.marginBottom = '10px';
+      meta.textContent = `Milestone Track: ${phaseDef.unlocksDescription}. Belt parts into the rear intake or deliver directly from inventory below.`;
+      parent.appendChild(meta);
+
+      const reqHeader = document.createElement('div');
+      reqHeader.className = 'section-label';
+      reqHeader.textContent = 'Active Phase Charter Manifest';
+      parent.appendChild(reqHeader);
+
+      for (const req of phaseDef.requirements) {
+        const target = getScaledPhaseTarget(req.fullCharterCount);
+        const delivered = prog.phaseSubmitted[req.itemId] ?? 0;
+        const pct = Math.min(100, (delivered / target) * 100);
+        const def = ITEMS[req.itemId];
+        const have = player?.inventory[req.itemId] ?? 0;
+        const remaining = Math.max(0, target - delivered);
+
+        const row = document.createElement('div');
+        row.className = `recipe-row${delivered >= target ? ' selected' : ''}`;
+        const iconHtml = def
+          ? `<span class="mini-item-chip"><img src="${getItemIcon(req.itemId)}" alt="${def.name}" />${delivered}/${target}</span>`
+          : `<span class="mini-item-chip">${req.itemId}: ${delivered}/${target}</span>`;
+
+        row.innerHTML = `
+          <div class="recipe-meta" style="flex:1">
+            <strong>${def?.name ?? req.itemId}</strong> <span style="color:#94a3b8">(Full Charter: ${req.fullCharterCount})</span>
+            <div class="recipe-icons-line" style="margin-top:4px">${iconHtml} <span style="color:#94a3b8">• In Bag: ${have}</span></div>
+            <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = delivered >= target ? 'Done' : 'Deliver';
+        btn.disabled = remaining <= 0 || have <= 0;
+        btn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'SUBMIT_ORBITAL_PART',
+            playerId: this.transport.localPlayerId,
+            itemId: req.itemId,
+            amount: Math.min(have, remaining),
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastInspectorSig = '';
+          this.renderInspector(this.transport.getWorldState());
+        });
+        row.appendChild(btn);
+        parent.appendChild(row);
+      }
+    }
+
+    const roadLabel = document.createElement('div');
+    roadLabel.className = 'section-label';
+    roadLabel.style.marginTop = '12px';
+    roadLabel.textContent = 'Tau Ceti Charter Roadmap (Phases 1–5)';
+    parent.appendChild(roadLabel);
+
+    for (const ph of ORBITAL_DCON_PHASES) {
+      const done = ph.phase < prog.orbitalPhase;
+      const active = ph.phase === prog.orbitalPhase;
+      const line = document.createElement('div');
+      line.className = 'recipe-meta';
+      line.style.marginBottom = '4px';
+      line.innerHTML = `<strong style="color:${done ? '#b8e617' : active ? '#15d4b6' : '#94a3b8'}">${done ? '✓' : active ? '▶' : '•'} ${ph.code}</strong> — ${ph.unlocksDescription}`;
+      parent.appendChild(line);
+    }
+  }
+
+  private renderSinkPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const prog = state.progression;
+    const nextThreshold = getNextScripThreshold(prog.scripEarned);
+    const pct = Math.min(100, (prog.sinkPoints / nextThreshold) * 100);
+    const availableScrip = Math.max(0, prog.scripEarned - prog.scripPrinted);
+
+    const progWrap = document.createElement('div');
+    progWrap.innerHTML = `
+      <div class="section-label">Next Syndicate Scrip — ${prog.sinkPoints} / ${nextThreshold} pts (${pct.toFixed(0)}%)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+    `;
+    parent.appendChild(progWrap);
+
+    const scripBar = document.createElement('div');
+    scripBar.className = 'storage-topbar';
+    scripBar.style.marginTop = '10px';
+    scripBar.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">SYNDICATE SCRIP READY: ${availableScrip}</div>
+        <div class="recipe-meta">Lifetime Minted: ${prog.scripEarned} • Belt surplus items into rear chute or click below</div>
+      </div>
+    `;
+    const printBtn = document.createElement('button');
+    printBtn.className = 'btn';
+    printBtn.textContent = `Print ${availableScrip} Scrip`;
+    printBtn.disabled = availableScrip <= 0;
+    printBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'PRINT_SCRIP',
+        playerId: this.transport.localPlayerId,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+    scripBar.appendChild(printBtn);
+    parent.appendChild(scripBar);
+
+    const player = state.players[this.transport.localPlayerId];
+    const sinkableIds = Object.keys(player?.inventory ?? {}).filter((id) => {
+      const count = player?.inventory[id] ?? 0;
+      const def = ITEMS[id];
+      return count > 0 && def && def.sinkPoints !== null && def.sinkPoints > 0;
+    });
+
+    const invLabel = document.createElement('div');
+    invLabel.className = 'section-label';
+    invLabel.style.marginTop = '12px';
+    invLabel.textContent = 'Deconstruct From Inventory (Click Icon to Shred up to 5)';
+    parent.appendChild(invLabel);
+
+    if (sinkableIds.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'recipe-meta';
+      empty.textContent = 'No sinkable items in inventory. Feed surplus parts via conveyor belt for automatic Scrip!';
+      parent.appendChild(empty);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'inv-grid cols-6';
+      sinkableIds.forEach((itemId, i) => {
+        const count = player!.inventory[itemId] ?? 0;
+        const pts = ITEMS[itemId].sinkPoints ?? 0;
+        grid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: itemId, count },
+            disabled: b.powerStatus !== 'powered',
+            hint: `Click to shred up to 5 (${pts} pts each)`,
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'SINK_ITEM',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                itemId,
+                amount: Math.min(count, 5),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(grid);
+    }
+  }
+
+  private renderShellArmoryPanel(parent: HTMLElement, state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    const banner = document.createElement('div');
+    banner.className = 'power-banner powered';
+    banner.innerHTML = `
+      <span>⚙ ARACHNE SHELL ARMORY • 0 MW WORKBENCH</span>
+      <span>RUNNER EQUIPMENT &amp; TOOLS</span>
+    `;
+    parent.appendChild(banner);
+
+    const armoryRecipes = getRecipesForMachine('shell_armory');
+    const hdr = document.createElement('div');
+    hdr.className = 'section-label';
+    hdr.textContent = `Available Equipment Schematics (${armoryRecipes.length})`;
+    parent.appendChild(hdr);
+
+    for (const r of armoryRecipes) {
+      const canCraft = Boolean(player && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount));
+      const outDef = ITEMS[r.output.item];
+      const facColor = FACTION_COLORS[outDef.faction].primary;
+      const inBadges = r.inputs
+        .map(
+          (i) =>
+            `<span class="mini-item-chip" title="${ITEMS[i.item].name} (Have ${player?.inventory[i.item] ?? 0})"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
+        )
+        .join(' + ');
+      const outBadge = `<span class="mini-item-chip" title="${outDef.name}"><img src="${getItemIcon(r.output.item)}" alt="${outDef.name}" />${r.output.amount}</span>`;
+
+      const row = document.createElement('div');
+      row.className = 'recipe-row';
+      row.innerHTML = `
+        <div class="recipe-meta">
+          <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outDef.faction}]</span> <span style="color:#94a3b8">(L${r.layer} • ${r.craftTime}s)</span>
+          <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.textContent = 'Fabricate';
+      btn.disabled = !canCraft;
+      btn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'HAND_CRAFT',
+          playerId: this.transport.localPlayerId,
+          recipeId: r.id,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      row.appendChild(btn);
+      parent.appendChild(row);
+    }
   }
 }

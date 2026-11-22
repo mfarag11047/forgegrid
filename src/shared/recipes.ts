@@ -43,6 +43,8 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'smelter';
     case 'auto_fabricator':
       return 'constructor';
+    case 'shell_armory':
+      return 'shell_armory';
     default:
       return 'assembler';
   }
@@ -120,6 +122,11 @@ export const FUEL_PRIORITY: ItemId[] = ALL_TAU_CETI_ITEMS.filter(
   .sort((a, b) => (a.energyMJ ?? 0) - (b.energyMJ ?? 0))
   .map((item) => item.id);
 
+/** Escalating Black Market Deconstructor point threshold per Syndicate Scrip minted */
+export function getNextScripThreshold(scripEarned: number): number {
+  return 100 * (scripEarned + 1);
+}
+
 export interface PowerSpec {
   demandMW: number;
   capacityMW: number;
@@ -135,6 +142,9 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   power_pole: { demandMW: 0, capacityMW: 0, maxConnections: 4 },
   biomass_burner: { demandMW: 0, capacityMW: 30, maxConnections: 1 },
+  orbital_uplink: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
+  shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
 };
 
 export function isPowerCapable(type: BuildingType): boolean {
@@ -148,6 +158,7 @@ export const BUILDING_CATEGORIES: Array<{ id: 'all' | BuildingCategory; label: s
   { id: 'production', label: 'Production' },
   { id: 'logistics', label: 'Logistics' },
   { id: 'storage', label: 'Storage' },
+  { id: 'special', label: 'Special / Ops' },
 ];
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
@@ -261,6 +272,53 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     costs: [
       { item: 'part_deimos_plate', amount: 4 },
       { item: 'part_alt_wire', amount: 4 },
+    ],
+  },
+  orbital_uplink: {
+    type: 'orbital_uplink',
+    code: 'DCON-01',
+    name: 'Orbital DCON Uplink',
+    faction: 'CYBERACME',
+    category: 'special',
+    tier: 1,
+    specs: '0 MW • Belt & Manual Charter Delivery',
+    shortDesc: 'Delivers Orbital Phase 1–5 parts to complete the Tau Ceti Charter. Accepts belts or manual loads.',
+    color: '#15d4b6',
+    costs: [
+      { item: 'part_poly_conc', amount: 10 },
+      { item: 'part_deimos_plate', amount: 8 },
+      { item: 'part_cond_cable', amount: 4 },
+    ],
+  },
+  sink: {
+    type: 'sink',
+    code: 'BM-09',
+    name: 'Black Market Deconstructor',
+    faction: 'TRAXUS',
+    category: 'special',
+    tier: 1,
+    specs: '10 MW • Surplus Shredder → Scrip',
+    shortDesc: 'Shreds surplus solid items fed by belt or hand to generate Syndicate Scrip (curr_scrip).',
+    color: '#f97316',
+    costs: [
+      { item: 'part_reinf_plate', amount: 4 },
+      { item: 'part_cond_cable', amount: 6 },
+      { item: 'part_poly_conc', amount: 8 },
+    ],
+  },
+  shell_armory: {
+    type: 'shell_armory',
+    code: 'SA-04',
+    name: 'Runner Shell Armory',
+    faction: 'ARACHNE',
+    category: 'special',
+    tier: 1,
+    specs: '0 MW • Up to 4 Inputs • Runner Gear',
+    shortDesc: 'Fabricates Drop-Drills, Kinetic Cutters, Bio-Patch Kits, Telemetry Scanners, and suits.',
+    color: '#d946ef',
+    costs: [
+      { item: 'part_deimos_plate', amount: 6 },
+      { item: 'part_deimos_rod', amount: 6 },
     ],
   },
 };

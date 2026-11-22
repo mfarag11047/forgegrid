@@ -3,6 +3,7 @@ import {
   BUILDINGS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
+  getNextScripThreshold,
   getRecipesForMachine,
   isPowerCapable,
   ITEMS,
@@ -115,6 +116,7 @@ export class FactorySimulation {
         unlockedResearch: [],
         sinkPoints: 0,
         scripEarned: 0,
+        scripPrinted: 0,
         sandboxUnlockAll: DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION,
       },
     };
@@ -165,6 +167,9 @@ export class FactorySimulation {
     addWire(-2, -4, -2, -6); // Pole 1 -> Smelter
     addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
     addWire(0, -4, 0, -6);   // Pole 2 -> Fabricator
+
+    // Pre-placed Orbital DCON Uplink terminal near the starter clearing for Phase 1–5 Charter deliveries
+    addInitial('orbital_uplink', 6, -10, 2);
 
     // Run one initial power evaluation so initial HUD/LED state is immediately accurate
     this.state = state;
@@ -585,26 +590,50 @@ export class FactorySimulation {
         const targetAmt = getScaledPhaseTarget(req.fullCharterCount);
         const already = this.state.progression.phaseSubmitted[cmd.itemId] ?? 0;
         const needed = Math.max(0, targetAmt - already);
-        const have = (p.inventory as Record<string, number | undefined>)[cmd.itemId] ?? 0;
+        const have = p.inventory[cmd.itemId] ?? 0;
         const deliver = Math.min(needed, have, cmd.amount);
         if (deliver <= 0) return { ok: false, message: needed <= 0 ? 'Requirement already fulfilled' : 'Not enough items' };
 
-        (p.inventory as Record<string, number | undefined>)[cmd.itemId] = have - deliver;
-        if (((p.inventory as Record<string, number | undefined>)[cmd.itemId] ?? 0) <= 0) {
-          delete (p.inventory as Record<string, number | undefined>)[cmd.itemId];
-        }
-        this.state.progression.phaseSubmitted[cmd.itemId] = already + deliver;
+        this.removeItem(p.inventory, cmd.itemId, deliver);
+        const advancedMsg = this.recordOrbitalDelivery(cmd.itemId, deliver);
+        return {
+          ok: true,
+          message: advancedMsg ?? `Delivered ${deliver}x ${itemLabel(cmd.itemId)} to ${phaseDef.code}`,
+        };
+      }
 
-        const phaseDone = phaseDef.requirements.every(
-          (r) => (this.state.progression.phaseSubmitted[r.itemId] ?? 0) >= getScaledPhaseTarget(r.fullCharterCount)
-        );
-        if (phaseDone && this.state.progression.orbitalPhase < 5) {
-          const completed = this.state.progression.orbitalPhase;
-          this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
-          this.state.progression.phaseSubmitted = {};
-          return { ok: true, message: `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}` };
+      case 'SINK_ITEM': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || b.type !== 'sink') return { ok: false, message: 'Target is not a Black Market Deconstructor' };
+        if (b.powerStatus !== 'powered') return { ok: false, message: 'Black Market Deconstructor requires 10 MW power' };
+        const def = ITEMS[cmd.itemId];
+        if (!def || def.sinkPoints === null || def.sinkPoints <= 0) {
+          return { ok: false, message: `${itemLabel(cmd.itemId)} cannot be deconstructed` };
         }
-        return { ok: true, message: `Delivered ${deliver}x ${cmd.itemId} to ${phaseDef.code}` };
+        const have = p.inventory[cmd.itemId] ?? 0;
+        const amt = Math.min(have, cmd.amount);
+        if (amt <= 0) return { ok: false, message: 'Not enough items to deconstruct' };
+        this.removeItem(p.inventory, cmd.itemId, amt);
+        const pts = def.sinkPoints * amt;
+        const minted = this.recordSinkPoints(pts);
+        return {
+          ok: true,
+          message:
+            minted > 0
+              ? `Deconstructed ${amt}x ${def.name} (+${pts} pts • +${minted} Syndicate Scrip minted!)`
+              : `Deconstructed ${amt}x ${def.name} (+${pts} pts)`,
+        };
+      }
+
+      case 'PRINT_SCRIP': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const available = Math.max(0, this.state.progression.scripEarned - this.state.progression.scripPrinted);
+        if (available <= 0) return { ok: false, message: 'No Syndicate Scrip ready to print' };
+        this.state.progression.scripPrinted += available;
+        this.addItem(p.inventory, 'curr_scrip', available);
+        return { ok: true, message: `Printed ${available}x Syndicate Scrip` };
       }
 
       case 'UNLOCK_MILESTONE': {
@@ -915,6 +944,26 @@ export class FactorySimulation {
       return true;
     }
 
+    if (target.type === 'orbital_uplink') {
+      const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === this.state.progression.orbitalPhase);
+      if (!phaseDef) return false;
+      const req = phaseDef.requirements.find((r) => r.itemId === item);
+      if (!req) return false;
+      const targetAmt = getScaledPhaseTarget(req.fullCharterCount);
+      const already = this.state.progression.phaseSubmitted[item] ?? 0;
+      if (already >= targetAmt) return false;
+      this.recordOrbitalDelivery(item, 1);
+      return true;
+    }
+
+    if (target.type === 'sink') {
+      if (target.powerStatus !== 'powered') return false;
+      const def = ITEMS[item];
+      if (!def || def.sinkPoints === null || def.sinkPoints <= 0) return false;
+      this.recordSinkPoints(def.sinkPoints);
+      return true;
+    }
+
     if (target.type === 'smelter' || target.type === 'constructor' || target.type === 'assembler') {
       const recipe = target.recipeId ? RECIPES_BY_ID[target.recipeId] : null;
       if (!recipe) return false;
@@ -927,6 +976,35 @@ export class FactorySimulation {
     }
 
     return false;
+  }
+
+  private recordOrbitalDelivery(itemId: ItemId, amount: number): string | null {
+    const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === this.state.progression.orbitalPhase);
+    if (!phaseDef) return null;
+    this.state.progression.phaseSubmitted[itemId] =
+      (this.state.progression.phaseSubmitted[itemId] ?? 0) + amount;
+
+    const phaseDone = phaseDef.requirements.every(
+      (r) => (this.state.progression.phaseSubmitted[r.itemId] ?? 0) >= getScaledPhaseTarget(r.fullCharterCount)
+    );
+    if (phaseDone && this.state.progression.orbitalPhase < 5) {
+      const completed = this.state.progression.orbitalPhase;
+      this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
+      this.state.progression.phaseSubmitted = {};
+      return `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}`;
+    }
+    return null;
+  }
+
+  private recordSinkPoints(points: number): number {
+    this.state.progression.sinkPoints += points;
+    let minted = 0;
+    while (this.state.progression.sinkPoints >= getNextScripThreshold(this.state.progression.scripEarned)) {
+      this.state.progression.sinkPoints -= getNextScripThreshold(this.state.progression.scripEarned);
+      this.state.progression.scripEarned += 1;
+      minted += 1;
+    }
+    return minted;
   }
 
   public getPlayer(playerId: string): PlayerState | undefined {

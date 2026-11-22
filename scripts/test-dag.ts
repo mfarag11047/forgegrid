@@ -183,10 +183,12 @@ function validateGraph(fissionEnabled: boolean): ValidationReport {
       item.energyMJ !== undefined;
 
     if (!isImplicitTerminal && !consumedItems.has(item.id)) {
-      // Allow frontier items in the highest currently implemented layer if later layers aren't added yet
-      if (maxPopulatedLayer < 8 && item.layer === maxPopulatedLayer) {
+      // During incremental layer sprints (before Layer 8 is complete), items consumed in later layers
+      // (e.g. L0 Poly-Concrete consumed in L2, L1 Biostrip Mesh consumed in L3/L4) emit a frontier warning.
+      // Once Layer 8 is present (maxPopulatedLayer === 8), any unconsumed non-terminal item is a hard error.
+      if (maxPopulatedLayer < 8) {
         warnings.push(
-          `[Layer ${item.layer} Frontier] "${item.id}" is not yet consumed (expected to be consumed in a future layer > L${maxPopulatedLayer})`
+          `[Frontier L${item.layer} -> >L${maxPopulatedLayer}] "${item.id}" is awaiting downstream consumer in a future layer`
         );
       } else {
         errors.push(

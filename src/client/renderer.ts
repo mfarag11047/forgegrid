@@ -599,6 +599,12 @@ export class WorldRenderer {
                 : '#475569';
           mat.emissive.set(ledColor);
           mat.color.set(ledColor);
+        } else if (b.type === 'orbital_uplink') {
+          mat.emissive.set(MARATHON_PALETTE.bioTeal);
+          mat.color.set(MARATHON_PALETTE.bioTeal);
+        } else if (b.type === 'shell_armory') {
+          mat.emissive.set('#d946ef');
+          mat.color.set('#d946ef');
         } else {
           const ledColor =
             b.powerStatus !== 'powered'
@@ -620,6 +626,12 @@ export class WorldRenderer {
           entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
         } else if (b.type === 'biomass_burner') {
           entry.animPart.rotation.y = timeSec * 7.5;
+        } else if (b.type === 'orbital_uplink') {
+          entry.animPart.rotation.y = timeSec * 0.9;
+        } else if (b.type === 'sink') {
+          entry.animPart.rotation.x = timeSec * 8.0;
+        } else if (b.type === 'shell_armory') {
+          entry.animPart.rotation.y = timeSec * 1.8;
         }
       }
 
@@ -687,6 +699,9 @@ export class WorldRenderer {
       assembler: 2.08,
       belt: 0.8,
       storage: 1.7,
+      orbital_uplink: 3.6,
+      sink: 2.25,
+      shell_armory: 2.0,
     };
     const wx = b.gx * TILE_SIZE;
     const wz = b.gz * TILE_SIZE;
@@ -1094,7 +1109,8 @@ export class WorldRenderer {
 
   private isBuildingActive(b: BuildingEntity): boolean {
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
-    if (b.type === 'miner') return b.powerStatus === 'powered';
+    if (b.type === 'orbital_uplink' || b.type === 'shell_armory') return true;
+    if (b.type === 'miner' || b.type === 'sink') return b.powerStatus === 'powered';
     if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
       if (b.powerStatus !== 'powered') return false;
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
@@ -1732,6 +1748,184 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(1.78);
+    } else if (type === 'orbital_uplink') {
+      // CyberAcme Orbital DCON Uplink (DCON-01): Ceramic-white & Bio-Teal spire with rotating dish & sky beacon
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.bioTeal,
+        code: 'DCON',
+        subcode: 'CYBERACME // ORBITAL',
+        stripes: true,
+        dotGrid: true,
+      });
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 1.35, 1.9),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.25 })
+      );
+      base.position.y = 0.68;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Belt intake bay (+Z)
+      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 0.24), tealMat);
+      intake.position.set(0, 0.66, 0.96);
+      group.add(intake);
+
+      // Tall telemetry tower mast
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 2.35, 8), carbonMat);
+      mast.position.y = 2.48;
+      mast.castShadow = true;
+      group.add(mast);
+
+      // Glowing CyberAcme orbital ring & rotating parabolic uplink dish
+      const dishGroup = new THREE.Group();
+      dishGroup.position.set(0, 3.72, 0);
+      const dish = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.82, 0.2, 0.36, 12, 1, true),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.5, side: THREE.DoubleSide })
+      );
+      dish.rotation.x = 0.42;
+      dishGroup.add(dish);
+
+      const emitter = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.2, 0),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.bioTeal,
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 1.4,
+        })
+      );
+      emitter.position.set(0, 0.25, -0.15);
+      dishGroup.add(emitter);
+      group.add(dishGroup);
+      animPart = dishGroup;
+
+      // Subtle translucent vertical sky telemetry beam
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.14, 14, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.bioTeal,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+        })
+      );
+      beam.position.y = 10.8;
+      group.add(beam);
+
+      addStatusLed(1.48);
+    } else if (type === 'sink') {
+      // Traxus Black Market Deconstructor (BM-09): Heavy industrial orange/carbon shredder with spinning crusher drum
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.42, metalness: 0.32 });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#f97316',
+        accent: '#f97316',
+        code: 'BM09',
+        subcode: 'TRAXUS // SINK',
+        stripes: true,
+        dotGrid: true,
+      });
+      const chassis = new THREE.Mesh(
+        new THREE.BoxGeometry(1.86, 1.38, 1.86),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.48, metalness: 0.35 })
+      );
+      chassis.position.y = 0.69;
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      group.add(chassis);
+
+      // Slanted orange shredder hopper lip on top
+      const hopperRim = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.32, 1.62), orangeMat);
+      hopperRim.position.y = 1.52;
+      hopperRim.castShadow = true;
+      group.add(hopperRim);
+
+      // Belt intake chute (+Z)
+      const chute = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.48, 0.26), orangeMat);
+      chute.position.set(0, 0.65, 0.96);
+      group.add(chute);
+
+      // Spinning industrial crusher drum
+      const drumGroup = new THREE.Group();
+      drumGroup.position.set(0, 1.62, 0);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.25, 8), chromeMat);
+      shaft.rotation.z = Math.PI / 2;
+      drumGroup.add(shaft);
+      for (let i = 0; i < 4; i++) {
+        const tooth = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.56, 0.1), carbonMat);
+        tooth.rotation.x = (i * Math.PI) / 4;
+        drumGroup.add(tooth);
+      }
+      group.add(drumGroup);
+      animPart = drumGroup;
+
+      // Overhead power pin
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.72, 6), whiteMat);
+      pinMast.position.set(0, 1.9, -0.58);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), orangeMat);
+      pinCap.position.set(0, 2.25, -0.58);
+      group.add(pinCap);
+
+      addStatusLed(1.76);
+    } else if (type === 'shell_armory') {
+      // Arachne Runner Shell Armory (SA-04): Tactical dark-carbon & neon-magenta equipment fabrication bench
+      const magentaMat = new THREE.MeshStandardMaterial({
+        color: '#d946ef',
+        emissive: '#a21caf',
+        emissiveIntensity: 0.45,
+        roughness: 0.35,
+        metalness: 0.35,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#1c1526',
+        fg: '#f0abfc',
+        accent: '#d946ef',
+        code: 'SA04',
+        subcode: 'ARACHNE // ARMORY',
+        stripes: true,
+        dotGrid: true,
+      });
+      const bench = new THREE.Mesh(
+        new THREE.BoxGeometry(1.84, 0.98, 1.64),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
+      );
+      bench.position.y = 0.49;
+      bench.castShadow = true;
+      bench.receiveShadow = true;
+      group.add(bench);
+
+      // Rear gantry arch framing equipment bay
+      for (const sx of [-0.76, 0.76]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, 0.22), carbonMat);
+        pillar.position.set(sx, 1.48, -0.62);
+        pillar.castShadow = true;
+        group.add(pillar);
+      }
+      const headerBar = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.2, 0.26), magentaMat);
+      headerBar.position.set(0, 2.02, -0.62);
+      group.add(headerBar);
+
+      // Floating rotating holographic runner core above bench
+      const holoGroup = new THREE.Group();
+      holoGroup.position.set(0, 1.42, 0.05);
+      const holoCore = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.28, 0),
+        new THREE.MeshStandardMaterial({
+          color: '#f0abfc',
+          emissive: '#d946ef',
+          emissiveIntensity: 1.1,
+          wireframe: true,
+        })
+      );
+      holoGroup.add(holoCore);
+      group.add(holoGroup);
+      animPart = holoGroup;
+
+      addStatusLed(2.14);
     }
 
     return { group, type, animPart, led };

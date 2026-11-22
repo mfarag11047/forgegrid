@@ -43,9 +43,12 @@ export type BuildingType =
   | 'assembler'
   | 'storage'
   | 'power_pole'
-  | 'biomass_burner';
+  | 'biomass_burner'
+  | 'orbital_uplink'
+  | 'sink'
+  | 'shell_armory';
 
-export type MachineCategory = 'smelter' | 'constructor' | 'assembler';
+export type MachineCategory = 'smelter' | 'constructor' | 'assembler' | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
 
@@ -98,7 +101,7 @@ export interface RecipeDef {
   isAlternate?: boolean;
 }
 
-export type BuildingCategory = 'extraction' | 'production' | 'logistics' | 'storage' | 'power';
+export type BuildingCategory = 'extraction' | 'production' | 'logistics' | 'storage' | 'power' | 'special';
 
 export interface BuildingCost {
   item: ItemId;
@@ -197,6 +200,7 @@ export interface ProgressionState {
   unlockedResearch: string[];
   sinkPoints: number;
   scripEarned: number;
+  scripPrinted: number;
   /** Playtesting flag: tracks progression & completions while keeping all builds/recipes unlocked */
   sandboxUnlockAll: boolean;
 }
@@ -233,6 +237,8 @@ export type GameCommand =
   | { type: 'DISCONNECT_POWER'; playerId: string; lineId: string }
   | { type: 'ADD_FUEL'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }
   | { type: 'SUBMIT_ORBITAL_PART'; playerId: string; itemId: string; amount: number }
+  | { type: 'SINK_ITEM'; playerId: string; gx: number; gz: number; itemId: ItemId; amount: number }
+  | { type: 'PRINT_SCRIP'; playerId: string }
   | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
   | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean };
 

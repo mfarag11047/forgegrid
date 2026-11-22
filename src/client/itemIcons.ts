@@ -17,9 +17,9 @@ export function getItemIcon(item: ItemId): string {
   const tcDef = TAU_CETI_ITEMS_BY_ID[item];
   const def = ITEMS[item];
 
-  // Hand-crafted bespoke illustrations for Layer 0 (and shared silhouettes);
+  // Hand-crafted bespoke illustrations for Layer 0 & Layer 1;
   // all higher-layer items automatically render via Marathon faction-coded `getTauCetiItemIcon()`.
-  const bespokeLayer0 = new Set([
+  const bespokeItems = new Set([
     'ore_ferrite',
     'ore_cuprite',
     'ore_regolith',
@@ -36,9 +36,19 @@ export function getItemIcon(item: ItemId): string {
     'part_cond_cable',
     'part_poly_conc',
     'part_reinf_plate',
+    'part_cuprite_foil',
+    'part_kin_rotor',
+    'part_struct_frame',
+    'part_biostrip',
+    'curr_scrip',
+    'orb_hull_plate',
+    'eq_drop_drill',
+    'eq_kin_cutter',
+    'eq_patch_kit',
+    'eq_scanner',
   ]);
 
-  if (tcDef && !bespokeLayer0.has(item)) {
+  if (tcDef && !bespokeItems.has(item)) {
     const url = getTauCetiItemIcon(tcDef);
     iconCache.set(item, url);
     return url;
@@ -110,6 +120,36 @@ export function getItemIcon(item: ItemId): string {
     case 'part_cond_cable':
       drawCable(ctx);
       break;
+    case 'part_cuprite_foil':
+      drawCupriteFoil(ctx);
+      break;
+    case 'part_kin_rotor':
+      drawRotor(ctx);
+      break;
+    case 'part_struct_frame':
+      drawModularFrame(ctx);
+      break;
+    case 'part_biostrip':
+      drawBiostripMesh(ctx);
+      break;
+    case 'curr_scrip':
+      drawSyndicateScrip(ctx);
+      break;
+    case 'orb_hull_plate':
+      drawOrbitalPayloadIcon(ctx, '#15d4b6', '#141c24', 1);
+      break;
+    case 'eq_drop_drill':
+      drawDropDrill(ctx);
+      break;
+    case 'eq_kin_cutter':
+      drawKineticCutter(ctx);
+      break;
+    case 'eq_patch_kit':
+      drawPatchKit(ctx);
+      break;
+    case 'eq_scanner':
+      drawTelemetryScanner(ctx);
+      break;
     default:
       drawOreRock(ctx, def?.color ?? '#94a3b8', '#ffffff', '#1e293b');
       break;
@@ -157,6 +197,180 @@ function drawUnstableBiomass(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(58, 30, 12, 68);
   ctx.fillStyle = '#b8e617';
   ctx.fillRect(61, 44, 6, 40);
+}
+
+function drawCupriteFoil(ctx: CanvasRenderingContext2D): void {
+  // Stacked glistening copper-orange metallic foil sheets
+  const sheet = (ox: number, oy: number, fill: string, sheen: string) => {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = '#5c240c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy + 26);
+    ctx.lineTo(ox + 58, oy);
+    ctx.lineTo(ox + 92, oy + 16);
+    ctx.lineTo(ox + 34, oy + 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = sheen;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(ox + 16, oy + 24);
+    ctx.lineTo(ox + 60, oy + 6);
+    ctx.stroke();
+  };
+  sheet(18, 60, '#b8501c', '#f7a568');
+  sheet(18, 44, '#d96b2c', '#ffc594');
+  sheet(18, 28, '#f08943', '#ffe3c7');
+}
+
+function drawBiostripMesh(ctx: CanvasRenderingContext2D): void {
+  // Woven NuCaloric lime organic textile mesh
+  ctx.fillStyle = '#253b16';
+  ctx.strokeStyle = '#b8e617';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(22, 24, 84, 80, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#84cc16';
+  ctx.lineWidth = 5;
+  for (let i = 34; i <= 94; i += 15) {
+    ctx.beginPath();
+    ctx.moveTo(i, 28);
+    ctx.lineTo(i, 100);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#bef264';
+  ctx.lineWidth = 4;
+  for (let j = 36; j <= 92; j += 18) {
+    ctx.beginPath();
+    ctx.moveTo(26, j);
+    ctx.lineTo(102, j);
+    ctx.stroke();
+  }
+}
+
+function drawSyndicateScrip(ctx: CanvasRenderingContext2D): void {
+  // High-contrast Marathon gold/carbon Syndicate Scrip credstick
+  ctx.fillStyle = '#14181f';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(18, 32, 92, 64, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(24, 38, 80, 14);
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(24, 82, 34, 8);
+
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 26px Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SCR', 64, 68);
+}
+
+function drawDropDrill(ctx: CanvasRenderingContext2D): void {
+  // Portable Traxus Drop-Drill auger
+  ctx.fillStyle = '#f97316';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(40, 18, 48, 40, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.moveTo(46, 58);
+  ctx.lineTo(82, 58);
+  ctx.lineTo(64, 110);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 3;
+  for (const y of [68, 80, 92]) {
+    ctx.beginPath();
+    ctx.moveTo(52, y);
+    ctx.lineTo(76, y + 4);
+    ctx.stroke();
+  }
+}
+
+function drawKineticCutter(ctx: CanvasRenderingContext2D): void {
+  // Industrial Traxus crimson/chrome chainsaw cutter
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.rotate(-0.42);
+  ctx.fillStyle = '#94a3b8';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(-8, -11, 56, 22, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#e62e4d';
+  ctx.beginPath();
+  ctx.roundRect(-44, -18, 40, 36, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(-34, -10, 18, 8);
+  ctx.restore();
+}
+
+function drawPatchKit(ctx: CanvasRenderingContext2D): void {
+  // NuCaloric Bio-Patch Kit medical pack
+  ctx.fillStyle = '#eceff2';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(22, 26, 84, 76, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(54, 40, 20, 48);
+  ctx.fillRect(40, 54, 48, 20);
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(54, 40, 20, 48);
+}
+
+function drawTelemetryScanner(ctx: CanvasRenderingContext2D): void {
+  // CyberAcme handheld radar scanner
+  ctx.fillStyle = '#1e2631';
+  ctx.strokeStyle = '#15d4b6';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(30, 18, 68, 92, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#0d2b26';
+  ctx.fillRect(40, 28, 48, 42);
+  ctx.strokeStyle = '#15d4b6';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(64, 49, 16, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(64, 49);
+  ctx.lineTo(76, 38);
+  ctx.stroke();
+
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(44, 82, 40, 10);
 }
 
 function drawOreRock(ctx: CanvasRenderingContext2D, mid: string, light: string, dark: string): void {
