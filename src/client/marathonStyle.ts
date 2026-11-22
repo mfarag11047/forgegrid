@@ -514,3 +514,100 @@ export function createBeltPortBadgeTexture(kind: 'in' | 'out'): THREE.CanvasText
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Crisp monocrystalline photovoltaic cell array texture for Solar Array SP-12:
+ * deep iridescent cobalt-sapphire wafers, fine silver collector busbars, diagonal glass sheen, and Marathon code.
+ */
+export function createSolarCellTexture(): THREE.CanvasTexture {
+  const key = 'marathon_solar_cells';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte carbon outer bezel
+  ctx.fillStyle = MARATHON_PALETTE.carbon;
+  ctx.fillRect(0, 0, size, size);
+
+  const pad = 18;
+  const inner = size - pad * 2;
+  const grad = ctx.createLinearGradient(pad, pad, size - pad, size - pad);
+  grad.addColorStop(0, '#0c2347');
+  grad.addColorStop(0.45, '#133a75');
+  grad.addColorStop(1, '#0a1d3b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(pad, pad, inner, inner);
+
+  // 4 x 6 monocrystalline silicon cell grid with chamfered silver junctions
+  const cols = 4;
+  const rows = 6;
+  const cellW = inner / cols;
+  const cellH = inner / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = pad + c * cellW;
+      const y = pad + r * cellH;
+      // Subtle per-cell specular tint variation
+      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(56, 189, 248, 0.08)' : 'rgba(21, 212, 182, 0.05)';
+      ctx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
+
+      // Fine horizontal micro-conductor fingers
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.18)';
+      for (let f = 1; f <= 3; f++) {
+        ctx.fillRect(x + 5, y + (cellH * f) / 4, cellW - 10, 1.5);
+      }
+
+      // Twin vertical silver busbars per wafer
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.fillRect(x + cellW * 0.28, y + 2, 2, cellH - 4);
+      ctx.fillRect(x + cellW * 0.72, y + 2, 2, cellH - 4);
+    }
+  }
+
+  // Crisp grid divider seams
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 3;
+  for (let c = 0; c <= cols; c++) {
+    const x = pad + c * cellW;
+    ctx.beginPath();
+    ctx.moveTo(x, pad);
+    ctx.lineTo(x, size - pad);
+    ctx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    const y = pad + r * cellH;
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(size - pad, y);
+    ctx.stroke();
+  }
+
+  // Subtle diagonal glass highlight streak
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.1)';
+  ctx.beginPath();
+  ctx.moveTo(pad, pad + 110);
+  ctx.lineTo(pad + 160, pad);
+  ctx.lineTo(pad + 260, pad);
+  ctx.lineTo(pad, pad + 210);
+  ctx.closePath();
+  ctx.fill();
+
+  // Marathon technical badge in bottom-right corner
+  ctx.fillStyle = MARATHON_PALETTE.carbon;
+  ctx.fillRect(size - 156, size - 46, 134, 26);
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.font = '700 16px Consolas, "Courier New", monospace';
+  ctx.fillText('SP-12 // 12MW', size - 148, size - 28);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

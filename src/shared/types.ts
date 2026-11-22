@@ -54,6 +54,7 @@ export type BuildingType =
   | 'quantum_loom'
   | 'storage'
   | 'power_pole'
+  | 'solar_panel'
   | 'biomass_burner'
   | 'coal_generator'
   | 'fuel_generator'

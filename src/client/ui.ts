@@ -390,7 +390,9 @@ export class GameUI {
         draw = Math.round(draw * getOverclockPowerMult(b.overclockCores));
       }
       totalDemand += draw;
-      if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
+      if (b.type === 'solar_panel') {
+        totalCap += POWER_SPECS[b.type].capacityMW;
+      } else if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
         totalCap += POWER_SPECS[b.type].capacityMW;
       } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
         totalCap += POWER_SPECS[b.type].capacityMW;
@@ -833,6 +835,8 @@ export class GameUI {
       container.appendChild(outGrid);
     } else if (b.type === 'biomass_burner') {
       this.renderBiomassBurnerPanel(container, b, state);
+    } else if (b.type === 'solar_panel') {
+      this.renderSolarPanel(container, b, state);
     } else if (b.type === 'power_pole') {
       this.renderPowerPolePanel(container, b, state);
     } else {
@@ -1168,6 +1172,33 @@ export class GameUI {
       });
       parent.appendChild(loadGrid);
     }
+  }
+
+  private renderSolarPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const totalSolarArrays = Object.values(state.buildings).filter((ent) => ent.type === 'solar_panel').length;
+    const totalSolarMW = totalSolarArrays * POWER_SPECS.solar_panel.capacityMW;
+    const key = tileKey(b.gx, b.gz);
+    const lines = state.powerLines.filter((l) => l.fromKey === key || l.toKey === key);
+    const maxPorts = POWER_SPECS.solar_panel.maxConnections;
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${b.powerStatus === 'overloaded' ? 'overloaded' : 'powered'}`;
+    banner.innerHTML = `
+      <span>☀ GENERATING +${POWER_SPECS.solar_panel.capacityMW} MW (FUEL-FREE SOLAR)</span>
+      <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW • PORTS ${lines.length}/${maxPorts}</span>
+    `;
+    parent.appendChild(banner);
+
+    const farmSummary = document.createElement('p');
+    farmSummary.className = 'recipe-meta';
+    farmSummary.style.marginTop = '8px';
+    farmSummary.innerHTML = `
+      Total Solar Arrays deployed: <strong style="color:#38bdf8">${totalSolarArrays}</strong>
+      (combined <strong style="color:#b8e617">+${totalSolarMW} MW</strong> renewable capacity).
+      <br />
+      Tip: Each Solar Array has <strong>2 power cable ports</strong> so you can daisy-chain rows together into a solar farm using <kbd>[2]</kbd> Power Cable.
+    `;
+    parent.appendChild(farmSummary);
   }
 
   private renderPowerPolePanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

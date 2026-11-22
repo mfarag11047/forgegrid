@@ -1222,7 +1222,9 @@ export class FactorySimulation {
           machineDemand = Math.round(machineDemand * getOverclockPowerMult(b.overclockCores));
         }
         demandMW += machineDemand;
-        if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
+        if (b.type === 'solar_panel') {
+          capacityMW += spec.capacityMW;
+        } else if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
           capacityMW += spec.capacityMW;
         } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
           capacityMW += spec.capacityMW;

@@ -169,6 +169,11 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       halfZ = 0.44;
       height = 3.7;
       break;
+    case 'solar_panel':
+      halfX = 0.88;
+      halfZ = 0.86;
+      height = 1.65;
+      break;
     case 'miner':
       halfX = 0.88;
       halfZ = 0.88;

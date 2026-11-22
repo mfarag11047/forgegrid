@@ -43,6 +43,7 @@ import {
   createMarathonPanelTexture,
   createNaturalTerrainTexture,
   createPlanetTexture,
+  createSolarCellTexture,
   MARATHON_PALETTE,
 } from './marathonStyle';
 import { FirstPersonViewmodel } from './viewmodel';
@@ -715,6 +716,7 @@ export class WorldRenderer {
           mat.color.set(fillColor);
         } else if (
           b.type === 'power_pole' ||
+          b.type === 'solar_panel' ||
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
           b.type === 'fuel_generator' ||
@@ -799,6 +801,8 @@ export class WorldRenderer {
           entry.animPart.rotation.x = timeSec * 8.0;
         } else if (b.type === 'shell_armory' || b.type === 'telemetry_lab') {
           entry.animPart.rotation.y = timeSec * 1.8;
+        } else if (b.type === 'solar_panel') {
+          entry.animPart.rotation.x = 0.44 + Math.sin(timeSec * 0.45 + b.gx * 0.7 + b.gz * 0.4) * 0.03;
         }
       }
 
@@ -900,6 +904,7 @@ export class WorldRenderer {
   private getPowerPinPos(b: BuildingEntity): THREE.Vector3 {
     const heights: Record<BuildingType, number> = {
       power_pole: 3.72,
+      solar_panel: 1.92,
       biomass_burner: 2.68,
       coal_generator: 3.15,
       fuel_generator: 3.35,
@@ -1425,6 +1430,7 @@ export class WorldRenderer {
   }
 
   private isBuildingActive(b: BuildingEntity): boolean {
+    if (b.type === 'solar_panel') return true;
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
     if (b.type === 'coal_generator') return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
     if (b.type === 'fuel_generator') {
@@ -3237,6 +3243,115 @@ export class WorldRenderer {
       crown.position.y = 3.82;
       group.add(crown);
       led = crown;
+    } else if (type === 'solar_panel') {
+      // CyberAcme Solar Array SP-12: Fuel-free +12 MW photovoltaic tracker with 2 daisy-chainable cable ports
+      const plinthTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.bioTeal,
+        code: 'SP12',
+        subcode: 'SOLAR // 12MW',
+        dotGrid: true,
+      });
+
+      // Heavy bolted matte-carbon foundation pad
+      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.16, 1.36), carbonMat);
+      baseFoot.position.y = 0.08;
+      baseFoot.castShadow = true;
+      baseFoot.receiveShadow = true;
+      group.add(baseFoot);
+
+      // Chalk-white inverter / telemetry pedestal housing
+      const inverter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.92, 0.62, 0.92),
+        new THREE.MeshStandardMaterial({ map: plinthTex, roughness: 0.45, metalness: 0.2 })
+      );
+      inverter.position.y = 0.46;
+      inverter.castShadow = true;
+      inverter.receiveShadow = true;
+      group.add(inverter);
+
+      // Central hydraulic elevation mast supporting the tilted solar wing
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.72, 10), carbonMat);
+      mast.position.y = 0.96;
+      mast.castShadow = true;
+      group.add(mast);
+
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.12, 10), tealMat);
+      collar.position.y = 0.88;
+      group.add(collar);
+
+      // Tilted photovoltaic panel assembly (gently sun-tracks via animPart!)
+      const panelPivot = new THREE.Group();
+      panelPivot.position.set(0, 1.32, 0);
+      panelPivot.rotation.x = 0.44; // ~25° tilt catching the golden Tau Ceti sunlight
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 1.72), carbonMat);
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+      panelPivot.add(frame);
+
+      // CyberAcme bio-teal structural side rails along the solar wing
+      for (const sx of [-0.95, 0.95]) {
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.095, 1.74), tealMat);
+        trim.position.set(sx, 0, 0);
+        panelPivot.add(trim);
+      }
+
+      // Glossy monocrystalline sapphire-blue solar wafer glass face
+      const solarTex = createSolarCellTexture();
+      const glassFace = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.78, 1.62),
+        new THREE.MeshStandardMaterial({
+          map: solarTex,
+          emissive: '#0c4a6e',
+          emissiveIntensity: 0.28,
+          roughness: 0.14,
+          metalness: 0.48,
+        })
+      );
+      glassFace.rotation.x = -Math.PI / 2;
+      glassFace.position.y = 0.044;
+      panelPivot.add(glassFace);
+
+      // Underside aluminum structural ribs
+      for (const rx of [-0.52, 0.52]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 1.54), chromeMat);
+        rib.position.set(rx, -0.06, 0);
+        panelPivot.add(rib);
+      }
+
+      group.add(panelPivot);
+      animPart = panelPivot;
+
+      // Rear daisy-chain cable mast pin (2 cable ports — chain panels across a solar farm!)
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.065, 1.15, 6), whiteMat);
+      pinMast.position.set(0, 1.34, -0.68);
+      group.add(pinMast);
+
+      const pinCap = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11, 0),
+        new THREE.MeshStandardMaterial({
+          color: '#38bdf8',
+          emissive: '#0ea5e9',
+          emissiveIntensity: 0.95,
+        })
+      );
+      pinCap.position.set(0, 1.92, -0.68);
+      group.add(pinCap);
+
+      // Front inverter status LED bar
+      const statusBar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.08, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 0.95,
+        })
+      );
+      statusBar.position.set(0, 0.62, 0.48);
+      group.add(statusBar);
+      led = statusBar;
     } else if (type === 'biomass_burner') {
       // Marathon Biomass Burner G-01: Acid-Lime & Carbon generator with combustion window & spinning turbine
       const panelTex = createMarathonPanelTexture({

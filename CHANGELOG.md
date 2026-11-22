@@ -155,3 +155,12 @@
   - Periodic Satisfactory-style **sight-glass fluid flow indicator sections** every 2nd straight segment (plus standalone 1-tile bridges) bracketed by bolted collars and 3 chrome rings that light up in the exact color of the liquid or gas passing through and gently pulse while flowing.
 - Wired 2-click Satisfactory pipeline dragging in `src/client/main.ts` (`LMB` anchor start → live curved holographic pipeline preview with segment count, Plate cost, and bend angle → `R` flip bend → `LMB` build entire run at once, `ESC` / `RMB` cancel).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live end-to-end curved pipe drag, flip & build testing at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Renewable Power — Solar Array SP-12 (Daisy-Chainable Solar Farms)
+- Added **Solar Array SP-12** (`solar_panel`, `CYBERACME`, Tier 1, `27` total units in `[Q]` Build Catalog → `Power`) across `src/shared/types.ts`, `src/shared/recipes.ts`, `src/shared/collision.ts`, and `src/shared/simulation.ts`:
+  - Generates a modest, steady **`+12 MW`** of fuel-free renewable power per array so players can scale up sprawling multi-panel solar farms (e.g., 10 panels = `+120 MW`).
+  - Equipped with **`2` daisy-chainable power cable ports** (`maxConnections: 2`) so rows of solar arrays can be wired directly panel-to-panel into a factory grid without needing a Power Pole for every unit.
+  - Affordable build cost (`4 Deimosite Plate, 2 Cuprite Foil, 6 Altered Wire`), all stocked in the Spawn Dev Supply Crate `(-2, 1)`.
+- Added procedural monocrystalline sapphire-blue solar cell texture (`createSolarCellTexture` in `src/client/marathonStyle.ts`), Marathon-styled tilted 3D Solar Array with gentle sun-tracking motion & overhead blue diamond cable pin (`src/client/renderer.ts`), and dedicated Solar Array Telemetry Inspector + top-HUD power total (`src/client/ui.ts`).
+- Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live 3-panel daisy-chained solar farm testing (`30 MW → 66 MW`) at `http://127.0.0.1:5173/` (0 console errors).
