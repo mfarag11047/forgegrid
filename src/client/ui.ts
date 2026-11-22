@@ -41,27 +41,88 @@ import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 
-export type ToolSelection = 'interact' | 'wire' | BuildingType;
+export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'scanner';
+
+export interface HandItemDef {
+  id: HandItemId;
+  name: string;
+  shortName: string;
+  role: 'UTILITY' | 'MELEE' | 'RANGED' | 'SCANNER';
+  color: string;
+  desc: string;
+  iconSvg: string;
+}
+
+export const HAND_EQUIPMENT: readonly HandItemDef[] = [
+  {
+    id: 'chisel',
+    name: 'Kinetic Chisel',
+    shortName: 'Chisel',
+    role: 'UTILITY',
+    color: '#b8e617',
+    desc: 'Mine ore veins, boulders & harvest flora',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 20l6-6M9 11l4 4M11 9l7-6 3 3-6 7-4-4z"/><path d="M14 6l4 4"/></svg>',
+  },
+  {
+    id: 'arc_baton',
+    name: 'Arc Stun Baton',
+    shortName: 'Arc Baton',
+    role: 'MELEE',
+    color: '#15d4b6',
+    desc: 'Electrified close-quarters stun baton',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 19l8-8"/><path d="M12 8l3-5 1 4 4-1-5 5"/><path d="M15 11l3 3"/></svg>',
+  },
+  {
+    id: 'spike_gun',
+    name: 'Spike Carbine',
+    shortName: 'Carbine',
+    role: 'RANGED',
+    color: '#f97316',
+    desc: 'Pneumatic industrial kinetic spike rifle',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h14l3-2h3v4h-3l-2 2h-4l-1 4H9l1-4H5l-2 3H2v-7z"/><path d="M10 8h5"/></svg>',
+  },
+  {
+    id: 'scanner',
+    name: 'Telemetry Scanner',
+    shortName: 'Scanner',
+    role: 'SCANNER',
+    color: '#38bdf8',
+    desc: 'Ping nearest ore, liquid & gas fissures',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="3"/><path d="M7.5 7.5a6.5 6.5 0 0 0 0 9M16.5 7.5a6.5 6.5 0 0 1 0 9"/><path d="M4.5 4.5a10.5 10.5 0 0 0 0 15M19.5 4.5a10.5 10.5 0 0 1 0 15"/></svg>',
+  },
+];
+
+export const HAND_EQUIPMENT_BY_ID: Record<HandItemId, HandItemDef> = Object.fromEntries(
+  HAND_EQUIPMENT.map((item) => [item.id, item])
+) as Record<HandItemId, HandItemDef>;
+
+export type ToolSelection = 'interact' | 'dismantle' | 'wire' | BuildingType;
 
 export interface HotbarSlot {
   key: string;
-  id: ToolSelection;
+  id: Exclude<ToolSelection, 'interact' | 'dismantle'>;
   label: string;
 }
 
 export const HOTBAR_TOOLS: HotbarSlot[] = [
-  { key: '1', id: 'interact', label: 'Mine / Use' },
-  { key: '2', id: 'wire', label: 'Cable' },
-  { key: '3', id: 'miner', label: 'Extractor' },
-  { key: '4', id: 'belt', label: 'Belt' },
+  { key: '1', id: 'wire', label: 'Cable' },
+  { key: '2', id: 'miner', label: 'Extractor' },
+  { key: '3', id: 'belt', label: 'Belt' },
+  { key: '4', id: 'pipe', label: 'Fluid Pipe' },
   { key: '5', id: 'smelter', label: 'Kiln' },
   { key: '6', id: 'constructor', label: 'Fabricator' },
   { key: '7', id: 'power_pole', label: 'Power Pole' },
-  { key: '8', id: 'biomass_burner', label: 'Bio Burner' },
+  { key: '8', id: 'foundation', label: 'Foundation' },
 ];
 
 export class GameUI {
   private hotbarEl = document.getElementById('hotbar')!;
+  private handHudEl = document.getElementById('hand-equipment-hud')!;
+  private buildModeBannerEl = document.getElementById('build-mode-banner')!;
   private targetPromptEl = document.getElementById('target-prompt')!;
   private dismantleRingEl = document.getElementById('dismantle-ring')!;
   private dismantleRingFillEl = document.getElementById('dismantle-ring-fill') as unknown as SVGCircleElement;
@@ -101,11 +162,14 @@ export class GameUI {
   private lastCraftInvSig = '';
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
+  private activeHandItem: HandItemId = 'chisel';
   private modalFocusIdx = 0;
 
   constructor(
     private transport: GameTransport,
     private onSelectTool: (tool: ToolSelection) => void,
+    private onSelectHandItem: (item: HandItemId) => void,
+    private onExitBuildMode: () => void,
     private onModalChange: (open: boolean) => void,
     private onRequestBuildCatalog: () => void,
     private getBuildingThumbnail: (type: BuildingType) => string
@@ -150,6 +214,7 @@ export class GameUI {
 
     this.renderControlsHelp();
     this.renderHotbar(this.activeTool);
+    this.renderHandEquipment(this.activeHandItem, this.activeTool);
     if (this.isAnyModalOpen()) {
       if (this.buildOpen) this.renderBuildCategories();
       this.applyModalFocus();
@@ -168,14 +233,14 @@ export class GameUI {
         `;
       } else {
         this.controlsHelpEl.innerHTML = `
-          <div><span class="xb-shoulder">LS</span> Move &nbsp; <span class="xb-shoulder">L3</span> Sprint &nbsp; <span class="xb-shoulder">RS</span> Look &nbsp; <span class="xb-btn xb-a">A</span> Jump &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Hotbar &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Catalog &nbsp; <span class="xb-shoulder">Menu</span>/<span class="xb-shoulder">D-Dn</span> Inventory</div>
-          <div><span class="xb-shoulder">RT</span> Mine / Place / Wire &nbsp; <span class="xb-shoulder">HOLD LT</span> Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-btn xb-b">B</span> Reset / Cancel</div>
+          <div><span class="xb-shoulder">LS</span> Move &nbsp; <span class="xb-shoulder">L3</span> Sprint &nbsp; <span class="xb-shoulder">RS</span> Look &nbsp; <span class="xb-btn xb-a">A</span> Jump &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Swap Tool &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-btn xb-b">B</span> Exit Build Mode</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Mouse</kbd> Look &nbsp; <kbd>Q</kbd> Build Catalog &nbsp; <kbd>Tab</kbd> Craft / Tech Tree</div>
-        <div><kbd>1-8</kbd> Hotbar (<kbd>2</kbd> Cable) &nbsp; <kbd>LMB</kbd> Mine / Place / Wire &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>HOLD X</kbd> Dismantle</div>
+        <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle Mode &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Item Directory</div>
+        <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
   }
@@ -284,16 +349,76 @@ export class GameUI {
     // Menu focus & hover highlights are driven directly by VirtualGamepadCursor in gamepad mode
   }
 
+  public renderHandEquipment(activeHandItem: HandItemId, activeTool: ToolSelection): void {
+    this.activeHandItem = activeHandItem;
+    this.activeTool = activeTool;
+    const isBuildMode = activeTool !== 'interact';
+    const isDismantleMode = activeTool === 'dismantle';
+
+    this.handHudEl.innerHTML = '';
+    const hdr = document.createElement('div');
+    hdr.className = `hand-hud-header${isDismantleMode ? ' locked-dismantle' : isBuildMode ? ' locked-build' : ''}`;
+    hdr.innerHTML = isDismantleMode
+      ? `<span>🔒 DISMANTLE GUN</span><span class="hand-hud-hint">[F / ESC] EXIT</span>`
+      : isBuildMode
+        ? `<span>🔒 BUILD GUN LOCKED</span><span class="hand-hud-hint">[ESC] EXIT</span>`
+        : `<span>HANDHELD LOADOUT</span><span class="hand-hud-hint">SCROLL / Z</span>`;
+    this.handHudEl.appendChild(hdr);
+
+    for (const item of HAND_EQUIPMENT) {
+      const isSelected = item.id === activeHandItem;
+      const card = document.createElement('div');
+      card.className = `hand-slot${isSelected ? ' active' : ''}${isBuildMode ? ' holstered' : ''}`;
+      if (isSelected) card.style.borderLeftColor = item.color;
+      card.title = `${item.name} (${item.role}) — ${item.desc}`;
+      const badgeHtml = isSelected
+        ? isBuildMode
+          ? '<span class="hand-slot-badge standby">RETURN</span>'
+          : '<span class="hand-slot-badge equipped">HELD</span>'
+        : '';
+      card.innerHTML = `
+        <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">${item.iconSvg}</div>
+        <div class="hand-slot-info">
+          <div class="hand-slot-name">${item.name}</div>
+          <div class="hand-slot-role">${item.role}</div>
+        </div>
+        ${badgeHtml}
+      `;
+      card.addEventListener('click', () => this.onSelectHandItem(item.id));
+      this.handHudEl.appendChild(card);
+    }
+
+    // Build Gun Mode Lock Pill right above the bottom-center building hotbar
+    if (isBuildMode) {
+      const returnDef = HAND_EQUIPMENT_BY_ID[activeHandItem];
+      const modeTitle = isDismantleMode
+        ? 'DISMANTLE MODE — BUILD GUN LOCKED'
+        : activeTool === 'wire'
+          ? 'BUILD GUN — POWER CABLE'
+          : `BUILD GUN — ${BUILDINGS[activeTool].name.toUpperCase()}`;
+      this.buildModeBannerEl.className = isDismantleMode ? 'dismantle' : '';
+      this.buildModeBannerEl.innerHTML = `<span>${modeTitle}</span>`;
+      const exitBtn = document.createElement('button');
+      exitBtn.className = 'build-exit-btn';
+      exitBtn.textContent = `ESC / RMB → ${returnDef.shortName}`;
+      exitBtn.addEventListener('click', () => this.onExitBuildMode());
+      this.buildModeBannerEl.appendChild(exitBtn);
+    } else {
+      this.buildModeBannerEl.className = 'hidden';
+      this.buildModeBannerEl.innerHTML = '';
+    }
+  }
+
   public renderHotbar(activeTool: ToolSelection): void {
     this.activeTool = activeTool;
     this.hotbarEl.innerHTML = '';
 
-    // Quick clickable Build Catalog trigger on left of hotbar
+    // Quick clickable Build Menu trigger on left of hotbar
     const catBtn = document.createElement('div');
     catBtn.className = 'hotbar-catalog-btn';
     catBtn.innerHTML = `
       <div class="slot-key">${this.inputMode === 'gamepad' ? 'VIEW' : '[Q]'}</div>
-      <div class="slot-name">Catalog</div>
+      <div class="slot-name">Build Menu</div>
       <div class="slot-cost">${BUILDING_LIST.length} Units</div>
     `;
     catBtn.addEventListener('click', () => this.onRequestBuildCatalog());
@@ -310,10 +435,8 @@ export class GameUI {
       const div = document.createElement('div');
       div.className = `hotbar-slot${slot.id === activeTool ? ' active' : ''}`;
 
-      let costText = this.inputMode === 'gamepad' ? 'RT Mine / Y Use' : 'LMB Mine / E Use';
-      if (slot.id === 'wire') {
-        costText = '1 Altered Wire';
-      } else if (slot.id !== 'interact') {
+      let costText = '1 Altered Wire';
+      if (slot.id !== 'wire') {
         const def = BUILDINGS[slot.id];
         costText = def.costs
           .map((c) => {
@@ -343,6 +466,26 @@ export class GameUI {
       rb.textContent = 'RB ▶';
       this.hotbarEl.appendChild(rb);
     }
+
+    // Dedicated [F] Dismantle Mode toggle button on right of hotbar
+    const disBtn = document.createElement('div');
+    disBtn.className = `hotbar-dismantle-btn${activeTool === 'dismantle' ? ' active' : ''}`;
+    disBtn.innerHTML = `
+      <div class="slot-key">${this.inputMode === 'gamepad' ? 'HOLD LT' : '[F]'}</div>
+      <div class="slot-name">Dismantle</div>
+      <div class="slot-cost">${activeTool === 'dismantle' ? 'LMB Delete' : 'Build Gun'}</div>
+    `;
+    disBtn.addEventListener('click', () => {
+      if (this.activeTool === 'dismantle') {
+        this.onExitBuildMode();
+      } else {
+        this.onSelectTool('dismantle');
+      }
+    });
+    this.hotbarEl.appendChild(disBtn);
+
+    // Keep bottom-left handheld equipment panel & build-mode lock pill in sync
+    this.renderHandEquipment(this.activeHandItem, this.activeTool);
   }
 
   public showToast(msg: string): void {
@@ -612,9 +755,9 @@ export class GameUI {
       this.showToast(`${BUILDINGS[type].name} is on Slot [${existing.key}]`);
       return;
     }
-    // Pin into active build slot (3..8), defaulting to slot 8 if on Mine/Cable
+    // Pin into active build slot (1..8), defaulting to slot 8 if not currently on a hotbar slot
     const activeIdx = HOTBAR_TOOLS.findIndex((s) => s.id === this.activeTool);
-    const targetIdx = activeIdx >= 2 ? activeIdx : HOTBAR_TOOLS.length - 1;
+    const targetIdx = activeIdx >= 1 ? activeIdx : HOTBAR_TOOLS.length - 1;
     HOTBAR_TOOLS[targetIdx] = {
       key: HOTBAR_TOOLS[targetIdx].key,
       id: type,

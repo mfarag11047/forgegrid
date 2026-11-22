@@ -37,7 +37,14 @@ import {
   WirePreview,
   WorldRenderer,
 } from './renderer';
-import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
+import {
+  GameUI,
+  HAND_EQUIPMENT,
+  HAND_EQUIPMENT_BY_ID,
+  HandItemId,
+  HOTBAR_TOOLS,
+  ToolSelection,
+} from './ui';
 import { VirtualGamepadCursor } from './virtualCursor';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -50,6 +57,7 @@ const inputManager = new InputDeviceManager();
 const virtualCursor = new VirtualGamepadCursor();
 
 let activeTool: ToolSelection = 'interact';
+let activeHandItem: HandItemId = 'chisel';
 let buildDir: Dir = 0;
 let lastBeltPreviewTileKey: string | null = null;
 let beltManualRotateTileKey: string | null = null;
@@ -71,7 +79,54 @@ let dismantleTargetKind: 'building' | 'structure' | null = null;
 let dismantleProgress = 0;
 let dismantleWaitRelease = false;
 
+function exitBuildMode(silent = false): void {
+  if (activeTool === 'interact') return;
+  activeTool = 'interact';
+  wireStartTile = null;
+  beltDragStart = null;
+  beltCurveFlip = 0;
+  pipeDragStart = null;
+  pipeCurveFlip = 0;
+  lastBeltPreviewTileKey = null;
+  beltManualRotateTileKey = null;
+  ui.renderHotbar(activeTool);
+  renderer.viewmodel.setTool(activeTool);
+  renderer.viewmodel.setHandItem(activeHandItem);
+  if (!silent) {
+    ui.showToast(`Returned to ${HAND_EQUIPMENT_BY_ID[activeHandItem].name}`);
+  }
+}
+
+function selectHandItem(item: HandItemId, announce = true): void {
+  activeHandItem = item;
+  const wasInBuildMode = activeTool !== 'interact';
+  if (wasInBuildMode) {
+    exitBuildMode(true);
+  } else {
+    renderer.viewmodel.setHandItem(activeHandItem);
+    ui.renderHandEquipment(activeHandItem, activeTool);
+  }
+  if (announce) {
+    ui.showToast(`Equipped ${HAND_EQUIPMENT_BY_ID[item].name}`);
+  }
+}
+
+function cycleHandItem(delta: -1 | 1): void {
+  const idx = HAND_EQUIPMENT.findIndex((h) => h.id === activeHandItem);
+  const next = (idx + delta + HAND_EQUIPMENT.length) % HAND_EQUIPMENT.length;
+  selectHandItem(HAND_EQUIPMENT[next].id);
+}
+
 function selectTool(tool: ToolSelection): void {
+  if (tool === 'interact') {
+    exitBuildMode();
+    return;
+  }
+  // Pressing an already-active Build/Dismantle tool exits Build Gun back to your Handheld Weapon/Utility!
+  if (tool === activeTool) {
+    exitBuildMode();
+    return;
+  }
   activeTool = tool;
   if (tool !== 'wire') wireStartTile = null;
   if (tool !== 'belt') {
@@ -98,12 +153,15 @@ function toggleBuildCatalog(): void {
 const ui = new GameUI(
   transport,
   (tool) => selectTool(tool),
+  (item) => selectHandItem(item),
+  () => exitBuildMode(),
   (modalOpen) => {
     if (modalOpen) {
       mousePrimaryHeld = false;
       dismantleKeyHeld = false;
       dismantleProgress = 0;
       dismantleTargetKey = null;
+      dismantleTargetKind = null;
       dismantleWaitRelease = false;
       ui.setDismantleRingProgress(0);
       controller.unlock();
@@ -117,6 +175,10 @@ const ui = new GameUI(
   () => toggleBuildCatalog(),
   (type) => renderer.getBuildingThumbnail(type)
 );
+
+// Sync initial handheld weapon/utility state on launch
+renderer.viewmodel.setHandItem(activeHandItem, true);
+ui.renderHandEquipment(activeHandItem, activeTool);
 
 // Automatically switch HUD prompts, PointerLock, and virtual menu cursor between KB/M and Xbox controller
 inputManager.onModeChange((mode) => {
@@ -136,8 +198,12 @@ inputManager.onConnectionChange((connected, name) => {
 });
 
 function cycleTool(delta: -1 | 1): void {
+  if (activeTool === 'interact') {
+    cycleHandItem(delta);
+    return;
+  }
   const idx = HOTBAR_TOOLS.findIndex((t) => t.id === activeTool);
-  const next = (idx + delta + HOTBAR_TOOLS.length) % HOTBAR_TOOLS.length;
+  const next = idx === -1 ? 0 : (idx + delta + HOTBAR_TOOLS.length) % HOTBAR_TOOLS.length;
   selectTool(HOTBAR_TOOLS[next].id);
 }
 
@@ -201,7 +267,37 @@ function performFloraStrike(floraId: string): void {
 
 function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
   if (activeTool === 'belt' || activeTool === 'pipe') return 'buildings';
-  return activeTool === 'interact' || activeTool === 'wire' || activeTool === 'miner';
+  return (
+    activeTool === 'interact' ||
+    activeTool === 'dismantle' ||
+    activeTool === 'wire' ||
+    activeTool === 'miner'
+  );
+}
+
+function performScannerPing(state: WorldState): void {
+  renderer.viewmodel.triggerAction('scan');
+  const px = controller.position.x;
+  const pz = controller.position.z;
+  const nodes = Object.values(state.nodes)
+    .map((n) => {
+      const dx = n.gx * TILE_SIZE - px;
+      const dz = n.gz * TILE_SIZE - pz;
+      const dist = Math.hypot(dx, dz);
+      const ang = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const compass = dirs[Math.round(ang / 45) % 8];
+      return { name: ITEMS[n.resource]?.name ?? n.resource, dist: Math.round(dist), compass };
+    })
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3);
+
+  if (nodes.length === 0) {
+    ui.showToast('Scanner: No deposits within telemetry sweep');
+    return;
+  }
+  const summary = nodes.map((n) => `${n.name} (${n.dist}m ${n.compass})`).join(' • ');
+  ui.showToast(`SCAN: ${summary}`);
 }
 
 function resolvePipePlacement(
@@ -456,15 +552,50 @@ function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { val
 }
 
 function performPrimaryAction(): void {
-  const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool());
-  if (!target) {
-    if (activeTool === 'interact') renderer.viewmodel.triggerAction('mine');
-    return;
-  }
   const state = transport.getWorldState();
-  const key = tileKey(target.gx, target.gz);
 
+  // Dedicated Handheld Weapons & Utility Mode (default state when Build Gun is not locked)
   if (activeTool === 'interact') {
+    if (activeHandItem === 'scanner') {
+      performScannerPing(state);
+      return;
+    }
+
+    const target = controller.getTargetTile(renderer, true);
+    if (activeHandItem === 'spike_gun') {
+      renderer.viewmodel.triggerAction('fire');
+      if (target?.floraId && state.flora[target.floraId]) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_FLORA',
+          playerId: transport.localPlayerId,
+          floraId: target.floraId,
+        });
+        if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
+      } else {
+        ui.showToast('Spike Carbine fired');
+      }
+      return;
+    }
+
+    if (activeHandItem === 'arc_baton') {
+      renderer.viewmodel.triggerAction('mine');
+      if (target?.floraId && state.flora[target.floraId] && target.distance <= 6) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_FLORA',
+          playerId: transport.localPlayerId,
+          floraId: target.floraId,
+        });
+        if (res.message) ui.showToast(`Arc Strike: ${res.message}`);
+      }
+      return;
+    }
+
+    // Default Handheld Utility: Kinetic Chisel (Mine Ore / Harvest Flora / Inspect)
+    if (!target) {
+      renderer.viewmodel.triggerAction('mine');
+      return;
+    }
+    const key = tileKey(target.gx, target.gz);
     if (target.floraId && state.flora[target.floraId]) {
       performFloraStrike(target.floraId);
       mineRepeatTimer = MINE_REPEAT_INTERVAL;
@@ -475,10 +606,34 @@ function performPrimaryAction(): void {
       performMineStrike(target.gx, target.gz);
       mineRepeatTimer = MINE_REPEAT_INTERVAL;
     } else {
-      // Allow swinging the mining chisel even in open air so actions always feel responsive
       renderer.viewmodel.triggerAction('mine');
     }
-  } else if (activeTool === 'wire') {
+    return;
+  }
+
+  // Dedicated Build Gun: Dismantle Mode ([F]) — instant 1-click removal of any Building or Structure
+  if (activeTool === 'dismantle') {
+    const target = controller.getTargetTile(renderer, true);
+    if (!target) {
+      ui.showToast('Aim at a Building or Structure to dismantle (F / ESC to exit)');
+      return;
+    }
+    const bKey = !target.floraId && !target.structureKey ? tileKey(target.gx, target.gz) : null;
+    if (bKey && state.buildings[bKey]) {
+      performDismantleAction(target.gx, target.gz);
+    } else if (target.structureKey && state.structures[target.structureKey]) {
+      performStructureDismantleAction(target.structureKey);
+    } else {
+      ui.showToast('Aim at a Building or Structure to dismantle (F / ESC to exit)');
+    }
+    return;
+  }
+
+  const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool());
+  if (!target) return;
+  const key = tileKey(target.gx, target.gz);
+
+  if (activeTool === 'wire') {
     const b = state.buildings[key];
     if (!b || !isPowerCapable(b.type)) {
       if (wireStartTile) {
@@ -671,6 +826,8 @@ window.addEventListener('keydown', (e) => {
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
+    } else if (activeTool !== 'interact') {
+      exitBuildMode();
     }
     return;
   }
@@ -698,7 +855,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.code === 'KeyR') {
+  if (e.code === 'KeyF') {
+    selectTool('dismantle');
+  } else if (e.code === 'KeyZ') {
+    cycleHandItem(1);
+  } else if (e.code === 'KeyR') {
     rotateBuildDir();
   } else if (e.code === 'KeyE') {
     performInspectAction();
@@ -706,6 +867,18 @@ window.addEventListener('keydown', (e) => {
     dismantleKeyHeld = true;
   }
 });
+
+// Mouse wheel cycles handheld weapons/utilities cleanly when in Hand Mode
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (ui.isAnyModalOpen()) return;
+    if (activeTool !== 'interact') return;
+    if (Math.abs(e.deltaY) < 4) return;
+    cycleHandItem(e.deltaY > 0 ? 1 : -1);
+  },
+  { passive: true }
+);
 
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyX') {
@@ -728,6 +901,8 @@ canvas.addEventListener('mousedown', (e) => {
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
+    } else if (activeTool !== 'interact') {
+      exitBuildMode();
     }
     return;
   }
@@ -811,8 +986,12 @@ function frame(now: number): void {
     }
   }
 
-  // Continuous hold-to-mine while holding LMB or Xbox RT aimed at an ore node OR tree/bush
-  const isHoldingMine = !ui.isAnyModalOpen() && activeTool === 'interact' && (mousePrimaryHeld || gp.primaryHeld);
+  // Continuous hold-to-mine while holding LMB or Xbox RT with the Kinetic Chisel aimed at an ore node OR tree/bush
+  const isHoldingMine =
+    !ui.isAnyModalOpen() &&
+    activeTool === 'interact' &&
+    activeHandItem === 'chisel' &&
+    (mousePrimaryHeld || gp.primaryHeld);
   if (isHoldingMine) {
     const mineTarget = controller.getTargetTile(renderer, true);
     const mineState = transport.getWorldState();
@@ -946,7 +1125,26 @@ function frame(now: number): void {
     const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
     const cancelGlyph = isGp ? '<span class="xb-btn xb-b">B</span>' : '<kbd>ESC</kbd>';
 
-    if (activeTool === 'wire') {
+    if (activeTool === 'dismantle') {
+      const returnName = HAND_EQUIPMENT_BY_ID[activeHandItem].shortName;
+      if (existing && !target.structureKey) {
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Dismantle ${BUILDINGS[existing.type].name} (100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      } else if (target.structureKey && state.structures[target.structureKey]) {
+        const st = state.structures[target.structureKey];
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Dismantle ${BUILDINGS[st.type].name} (Lvl ${st.level} • 100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      } else {
+        ui.setTargetPromptHtml(
+          `DISMANTLE MODE (BUILD GUN) — Aim at any Building or Structure &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      }
+    } else if (activeTool === 'wire') {
       const countPorts = (k: string) => state.powerLines.filter((l) => l.fromKey === k || l.toKey === k).length;
       if (wireStartTile) {
         const startKey = tileKey(wireStartTile.gx, wireStartTile.gz);
@@ -1220,8 +1418,26 @@ function frame(now: number): void {
     } else {
       ui.setTargetPromptHtml(null);
     }
+  } else if (activeTool === 'dismantle') {
+    const returnName = HAND_EQUIPMENT_BY_ID[activeHandItem].shortName;
+    const cancelGlyph = isGp ? '<span class="xb-btn xb-b">B</span>' : '<kbd>ESC</kbd>';
+    ui.setTargetPromptHtml(
+      `DISMANTLE MODE (BUILD GUN) — Aim at any Building or Structure &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+      true
+    );
   } else {
     ui.setTargetPromptHtml(null);
+  }
+
+  // Tint crosshair subtly by active hand/build/dismantle mode
+  const crosshairEl = document.getElementById('crosshair');
+  if (crosshairEl) {
+    crosshairEl.style.color =
+      activeTool === 'dismantle'
+        ? '#e62e4d'
+        : activeTool !== 'interact'
+          ? '#15d4b6'
+          : HAND_EQUIPMENT_BY_ID[activeHandItem].color;
   }
 
   // 5. Render 3D scene from immutable snapshot

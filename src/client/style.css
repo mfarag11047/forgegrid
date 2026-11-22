@@ -229,7 +229,7 @@ html, body {
 
 #controls-help {
   position: absolute;
-  bottom: 92px;
+  bottom: 132px;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -242,6 +242,241 @@ html, body {
   padding: 6px 14px;
   border-radius: 2px;
   line-height: 1.6;
+}
+
+/* Bottom-Left Handheld Weapons & Utility Equipment Panel (Satisfactory-style) */
+#hand-equipment-hud {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.hand-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 9px;
+  background: rgba(14, 18, 24, 0.92);
+  border: 1px solid rgba(236, 239, 242, 0.22);
+  border-left: 3px solid #b8e617;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cfd8e3;
+}
+
+.hand-hud-header.locked-build {
+  border-left-color: #15d4b6;
+  color: #15d4b6;
+}
+
+.hand-hud-header.locked-dismantle {
+  border-left-color: #e62e4d;
+  color: #ff6b81;
+}
+
+.hand-hud-hint {
+  font-size: 9px;
+  color: #8d99a8;
+  letter-spacing: 0.04em;
+}
+
+.hand-slot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  background: rgba(16, 20, 26, 0.86);
+  border: 1px solid rgba(236, 239, 242, 0.18);
+  border-left: 3px solid rgba(236, 239, 242, 0.22);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.hand-slot:hover {
+  border-color: rgba(236, 239, 242, 0.65);
+  background: rgba(24, 31, 40, 0.94);
+  transform: translateX(2px);
+}
+
+.hand-slot.active {
+  background: rgba(22, 29, 38, 0.96);
+  border-color: rgba(184, 230, 23, 0.72);
+  border-left-width: 4px;
+  transform: translateX(4px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(184, 230, 23, 0.16);
+}
+
+.hand-slot.holstered {
+  opacity: 0.52;
+}
+
+.hand-slot.holstered.active {
+  opacity: 0.76;
+  border-color: rgba(236, 239, 242, 0.32);
+  transform: translateX(0);
+  box-shadow: none;
+}
+
+.hand-slot-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 2px;
+  background: rgba(10, 14, 20, 0.88);
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hand-slot-icon svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.hand-slot-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.hand-slot-name {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #eceff2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hand-slot-role {
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #9aa4ae;
+  text-transform: uppercase;
+  margin-top: 1px;
+}
+
+.hand-slot-badge {
+  font-family: Consolas, monospace;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 2px 5px;
+  border-radius: 2px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.hand-slot-badge.equipped {
+  background: #b8e617;
+  color: #14181f;
+}
+
+.hand-slot-badge.standby {
+  background: rgba(21, 212, 182, 0.16);
+  border: 1px solid rgba(21, 212, 182, 0.45);
+  color: #15d4b6;
+}
+
+/* Active Build Gun Mode Lock Pill right above the Building Hotbar */
+#build-mode-banner {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: rgba(14, 22, 28, 0.94);
+  border: 1px solid #15d4b6;
+  border-left: 4px solid #15d4b6;
+  border-radius: 2px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #eceff2;
+  pointer-events: auto;
+  z-index: 6;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+#build-mode-banner.dismantle {
+  background: rgba(32, 12, 18, 0.95);
+  border-color: #e62e4d;
+  border-left-color: #e62e4d;
+  color: #ffe4e8;
+}
+
+.build-exit-btn {
+  background: rgba(236, 239, 242, 0.14);
+  border: 1px solid rgba(236, 239, 242, 0.35);
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.build-exit-btn:hover {
+  background: #b8e617;
+  border-color: #b8e617;
+  color: #14181f;
+}
+
+.hotbar-dismantle-btn {
+  width: 82px;
+  padding: 8px 6px;
+  border-radius: 2px;
+  background: rgba(230, 46, 77, 0.14);
+  border: 1px solid rgba(230, 46, 77, 0.55);
+  border-bottom: 3px solid #e62e4d;
+  cursor: pointer;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.hotbar-dismantle-btn:hover {
+  background: rgba(230, 46, 77, 0.28);
+}
+
+.hotbar-dismantle-btn.active {
+  background: rgba(230, 46, 77, 0.36);
+  border-color: #ff6b81;
+  border-bottom: 4px solid #ff6b81;
+  transform: translateY(-3px);
+  box-shadow: 0 6px 18px rgba(230, 46, 77, 0.35);
+}
+
+.hotbar-dismantle-btn .slot-key {
+  color: #ff6b81;
 }
 
 kbd {

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
-import { ToolSelection } from './ui';
+import { HandItemId, ToolSelection } from './ui';
 
-export type ViewmodelAction = 'mine' | 'place' | 'dismantle' | 'rotate' | 'inspect';
+export type ViewmodelAction = 'mine' | 'fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
 
 export interface ViewmodelMotion {
   moveSpeed: number;
@@ -25,11 +25,19 @@ export class FirstPersonViewmodel {
   private leftArm = new THREE.Group();
 
   private miningTool = new THREE.Group();
+  private arcBatonTool = new THREE.Group();
+  private spikeGunTool = new THREE.Group();
+  private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
 
   private chiselTipMat: THREE.MeshStandardMaterial;
   private mineFlash: THREE.Mesh;
+  private batonCoreMat: THREE.MeshStandardMaterial;
+  private batonFlash: THREE.Mesh;
+  private muzzleFlash: THREE.Mesh;
+  private scannerScreenMat: THREE.MeshStandardMaterial;
+  private scannerRing: THREE.Mesh;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
   private buildHoloRing: THREE.Mesh;
@@ -37,6 +45,7 @@ export class FirstPersonViewmodel {
   private padScreenMat: THREE.MeshStandardMaterial;
 
   private currentTool: ToolSelection = 'interact';
+  private currentHandItem: HandItemId = 'chisel';
   private equipTimer = 1; // 0 -> 1 equip raise transition
   private actionType: ViewmodelAction | null = null;
   private actionTimer = 0;
@@ -112,6 +121,117 @@ export class FirstPersonViewmodel {
 
     this.miningTool.position.set(-0.02, 0.03, -0.26);
     this.rightArm.add(this.miningTool);
+
+    // --- Right Hand Tool A2: Marathon Arc Stun Baton (Melee) ---
+    const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.24, 10), armorDark);
+    batonGrip.position.set(0, 0.04, -0.02);
+    batonGrip.rotation.x = 0.28;
+    this.arcBatonTool.add(batonGrip);
+
+    const batonShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.28, 10), suitPrimary);
+    batonShaft.position.set(0, 0.2, -0.14);
+    batonShaft.rotation.x = -0.82;
+    this.arcBatonTool.add(batonShaft);
+
+    this.batonCoreMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.bioTeal,
+      emissive: MARATHON_PALETTE.bioTeal,
+      emissiveIntensity: 1.35,
+      roughness: 0.15,
+    });
+    for (const px of [-0.028, 0.028]) {
+      const prong = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.16), steelMat);
+      prong.position.set(px, 0.28, -0.27);
+      prong.rotation.x = -0.22;
+      this.arcBatonTool.add(prong);
+    }
+    const arcCore = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 8), this.batonCoreMat);
+    arcCore.rotation.x = Math.PI / 2;
+    arcCore.position.set(0, 0.28, -0.28);
+    this.arcBatonTool.add(arcCore);
+
+    this.batonFlash = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.085, 0),
+      new THREE.MeshBasicMaterial({ color: MARATHON_PALETTE.bioTeal, transparent: true, opacity: 0 })
+    );
+    this.batonFlash.position.set(0, 0.28, -0.35);
+    this.arcBatonTool.add(this.batonFlash);
+    this.arcBatonTool.position.set(-0.02, 0.02, -0.24);
+    this.arcBatonTool.visible = false;
+    this.rightArm.add(this.arcBatonTool);
+
+    // --- Right Hand Tool A3: Traxus Pneumatic Spike Carbine (Ranged) ---
+    const rifleAmber = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.38, metalness: 0.22 });
+    const rGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.13, 0.055), armorDark);
+    rGrip.position.set(0, -0.02, 0.01);
+    rGrip.rotation.x = 0.22;
+    this.spikeGunTool.add(rGrip);
+
+    const rBody = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.095, 0.34), armorDark);
+    rBody.position.set(0, 0.06, -0.1);
+    this.spikeGunTool.add(rBody);
+
+    const rShroud = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.036, 0.24), rifleAmber);
+    rShroud.position.set(0, 0.098, -0.11);
+    this.spikeGunTool.add(rShroud);
+
+    const rBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.24, 10), steelMat);
+    rBarrel.rotation.x = Math.PI / 2;
+    rBarrel.position.set(0, 0.072, -0.34);
+    this.spikeGunTool.add(rBarrel);
+
+    const rMag = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.12, 0.068), armorDark);
+    rMag.position.set(0, -0.02, -0.14);
+    rMag.rotation.x = -0.18;
+    this.spikeGunTool.add(rMag);
+
+    const rSight = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.07), trimAccent);
+    rSight.position.set(0, 0.125, -0.05);
+    this.spikeGunTool.add(rSight);
+
+    this.muzzleFlash = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.08, 0),
+      new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0 })
+    );
+    this.muzzleFlash.position.set(0, 0.072, -0.49);
+    this.spikeGunTool.add(this.muzzleFlash);
+    this.spikeGunTool.position.set(-0.02, 0.03, -0.24);
+    this.spikeGunTool.visible = false;
+    this.rightArm.add(this.spikeGunTool);
+
+    // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner ---
+    const scanBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.16), armorDark);
+    scanBody.position.set(0, 0.06, -0.08);
+    scanBody.rotation.x = 0.35;
+    this.scannerTool.add(scanBody);
+
+    this.scannerScreenMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 1.15,
+      roughness: 0.15,
+    });
+    const scanScreen = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.012, 0.12), this.scannerScreenMat);
+    scanScreen.position.set(0, 0.098, -0.08);
+    scanScreen.rotation.x = 0.35;
+    this.scannerTool.add(scanScreen);
+
+    for (const ax of [-0.042, 0.042]) {
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.12, 6), steelMat);
+      ant.position.set(ax, 0.12, -0.17);
+      ant.rotation.x = -0.35;
+      this.scannerTool.add(ant);
+    }
+
+    this.scannerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.07, 0.008, 8, 24),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0 })
+    );
+    this.scannerRing.position.set(0, 0.11, -0.24);
+    this.scannerTool.add(this.scannerRing);
+    this.scannerTool.position.set(-0.02, 0.04, -0.25);
+    this.scannerTool.visible = false;
+    this.rightArm.add(this.scannerTool);
 
     // --- Right Hand Tool B: Marathon Holographic Build Gun ---
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.12, 0.055), armorDark);
@@ -239,21 +359,52 @@ export class FirstPersonViewmodel {
     target.add(thumb);
   }
 
+  private syncVisibleHandModels(): void {
+    const isBuildOrDismantle = this.currentTool !== 'interact';
+    this.buildGun.visible = isBuildOrDismantle;
+    this.miningTool.visible = !isBuildOrDismantle && this.currentHandItem === 'chisel';
+    this.arcBatonTool.visible = !isBuildOrDismantle && this.currentHandItem === 'arc_baton';
+    this.spikeGunTool.visible = !isBuildOrDismantle && this.currentHandItem === 'spike_gun';
+    this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
+  }
+
+  public setHandItem(item: HandItemId, immediate = false): void {
+    const changed = this.currentHandItem !== item;
+    this.currentHandItem = item;
+    this.syncVisibleHandModels();
+    if (this.currentTool === 'interact') {
+      const handTint =
+        item === 'arc_baton'
+          ? MARATHON_PALETTE.bioTeal
+          : item === 'spike_gun'
+            ? '#f97316'
+            : item === 'scanner'
+              ? '#38bdf8'
+              : MARATHON_PALETTE.acidLime;
+      this.padScreenMat.color.set(handTint);
+      this.padScreenMat.emissive.set(handTint);
+    }
+    if (!immediate && changed && this.currentTool === 'interact') {
+      this.equipTimer = 0;
+    }
+  }
+
   public setTool(tool: ToolSelection, immediate = false): void {
     const changed = this.currentTool !== tool;
     this.currentTool = tool;
 
     const isBuild = tool !== 'interact';
-    this.miningTool.visible = !isBuild;
-    this.buildGun.visible = isBuild;
+    this.syncVisibleHandModels();
 
     if (isBuild) {
       const tint =
-        tool === 'wire'
-          ? MARATHON_PALETTE.bioTeal
-          : tool === 'belt'
-            ? MARATHON_PALETTE.acidLime
-            : BUILDINGS[tool].color;
+        tool === 'dismantle'
+          ? MARATHON_PALETTE.crimson
+          : tool === 'wire'
+            ? MARATHON_PALETTE.bioTeal
+            : tool === 'belt'
+              ? MARATHON_PALETTE.acidLime
+              : BUILDINGS[tool].color;
       this.buildLensMat.color.set(tint);
       this.buildLensMat.emissive.set(tint);
       (this.buildHoloCube.material as THREE.MeshBasicMaterial).color.set(tint);
@@ -261,8 +412,7 @@ export class FirstPersonViewmodel {
       this.padScreenMat.color.set(tint);
       this.padScreenMat.emissive.set(tint);
     } else {
-      this.padScreenMat.color.set(MARATHON_PALETTE.acidLime);
-      this.padScreenMat.emissive.set(MARATHON_PALETTE.acidLime);
+      this.setHandItem(this.currentHandItem, true);
     }
 
     if (immediate) {
@@ -286,6 +436,12 @@ export class FirstPersonViewmodel {
       case 'mine':
         this.actionDuration = 0.32;
         (this.mineFlash.material as THREE.MeshBasicMaterial).color.set(MARATHON_PALETTE.acidLime);
+        break;
+      case 'fire':
+        this.actionDuration = 0.22;
+        break;
+      case 'scan':
+        this.actionDuration = 0.55;
         break;
       case 'place':
         this.actionDuration = 0.28;
@@ -350,6 +506,9 @@ export class FirstPersonViewmodel {
 
     // Reset transient VFX
     (this.mineFlash.material as THREE.MeshBasicMaterial).opacity = 0;
+    (this.batonFlash.material as THREE.MeshBasicMaterial).opacity = 0;
+    (this.muzzleFlash.material as THREE.MeshBasicMaterial).opacity = 0;
+    (this.scannerRing.material as THREE.MeshBasicMaterial).opacity = 0;
     (this.buildBeam.material as THREE.MeshBasicMaterial).opacity = 0;
 
     // Action overlay animations
@@ -358,7 +517,7 @@ export class FirstPersonViewmodel {
       const t = Math.min(1, this.actionTimer / this.actionDuration);
 
       if (this.actionType === 'mine') {
-        // Snappy windup -> forward chisel strike -> settle
+        // Snappy windup -> forward chisel/baton strike -> settle
         const strike = t < 0.3 ? -Math.sin((t / 0.3) * Math.PI * 0.5) * 0.35 : Math.sin(((t - 0.3) / 0.7) * Math.PI);
         rPosZ -= strike * 0.15;
         rPosY -= Math.max(0, strike) * 0.08;
@@ -372,10 +531,36 @@ export class FirstPersonViewmodel {
         // Spark flash right at strike apex
         if (t > 0.32 && t < 0.72) {
           const flash = Math.sin(((t - 0.32) / 0.4) * Math.PI);
-          (this.mineFlash.material as THREE.MeshBasicMaterial).opacity = flash * 0.9;
-          this.mineFlash.scale.setScalar(0.7 + flash * 1.1);
-          this.mineFlash.rotation.z = timeSec * 14;
+          if (this.arcBatonTool.visible) {
+            (this.batonFlash.material as THREE.MeshBasicMaterial).opacity = flash * 0.95;
+            this.batonFlash.scale.setScalar(0.8 + flash * 1.3);
+            this.batonFlash.rotation.z = timeSec * 18;
+          } else {
+            (this.mineFlash.material as THREE.MeshBasicMaterial).opacity = flash * 0.9;
+            this.mineFlash.scale.setScalar(0.7 + flash * 1.1);
+            this.mineFlash.rotation.z = timeSec * 14;
+          }
         }
+      } else if (this.actionType === 'fire') {
+        // Snappy pneumatic rifle recoil kick + muzzle flash burst
+        const kick = Math.sin(t * Math.PI);
+        rPosZ += kick * 0.12;
+        rPosY += kick * 0.02;
+        rRotX += kick * 0.18;
+        if (t < 0.38) {
+          const f = 1 - t / 0.38;
+          (this.muzzleFlash.material as THREE.MeshBasicMaterial).opacity = f * 0.95;
+          this.muzzleFlash.scale.setScalar(0.75 + f * 1.15);
+          this.muzzleFlash.rotation.z = timeSec * 28;
+        }
+      } else if (this.actionType === 'scan') {
+        // Raise Telemetry Scanner & emit expanding cyan radar pulse ring
+        const raise = Math.sin(t * Math.PI);
+        rPosY += raise * 0.08;
+        rPosZ -= raise * 0.06;
+        rRotX += raise * 0.16;
+        (this.scannerRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t) * 0.9;
+        this.scannerRing.scale.setScalar(0.6 + t * 2.8);
       } else if (this.actionType === 'place' || this.actionType === 'dismantle') {
         const kick = Math.sin(t * Math.PI);
         rPosZ += kick * 0.11;
@@ -426,6 +611,12 @@ export class FirstPersonViewmodel {
     }
     if (this.miningTool.visible) {
       this.chiselTipMat.emissiveIntensity = 0.55 + Math.sin(timeSec * 5) * 0.2;
+    }
+    if (this.arcBatonTool.visible) {
+      this.batonCoreMat.emissiveIntensity = 1.05 + Math.sin(timeSec * 14) * 0.45;
+    }
+    if (this.scannerTool.visible) {
+      this.scannerScreenMat.emissiveIntensity = 0.95 + Math.sin(timeSec * 4.2) * 0.25;
     }
   }
 }
