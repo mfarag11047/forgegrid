@@ -1157,12 +1157,12 @@ export class WorldRenderer {
   private createNodeMesh(node: ResourceNode): THREE.Group {
     const group = new THREE.Group();
 
-    // True-to-mineral visual profiles so Iron, Copper, Coal, and Stone are unmistakable at a glance
+    // True-to-mineral visual profiles for Tau Ceti deposits (with clean fallback for future layers)
     const profiles: Record<
-      'iron_ore' | 'copper_ore' | 'coal' | 'stone',
-      { rockBase: string; oreColor: string; metalness: number; roughness: number; emissive: string; badge: string; label: string }
+      string,
+      { rockBase: string; oreColor: string; metalness: number; roughness: number; emissive: string; badge: string; label: string; darkSign?: boolean }
     > = {
-      iron_ore: {
+      ore_ferrite: {
         rockBase: '#4c535e',
         oreColor: '#9aa6b5',
         metalness: 0.78,
@@ -1171,7 +1171,7 @@ export class WorldRenderer {
         badge: '#b8c4d4',
         label: 'FE',
       },
-      copper_ore: {
+      ore_cuprite: {
         rockBase: '#5c4234',
         oreColor: '#e07638',
         metalness: 0.72,
@@ -1180,26 +1180,36 @@ export class WorldRenderer {
         badge: '#f08c4b',
         label: 'CU',
       },
-      coal: {
-        rockBase: '#2a2c30',
-        oreColor: '#15171b',
-        metalness: 0.18,
-        roughness: 0.42,
-        emissive: '#050608',
-        badge: '#525866',
-        label: 'C',
-      },
-      stone: {
+      ore_regolith: {
         rockBase: '#69665e',
         oreColor: '#bdb9ac',
         metalness: 0.1,
         roughness: 0.86,
         emissive: '#3d3b34',
         badge: '#d6d2c4',
-        label: 'ST',
+        label: 'RG',
+      },
+      ore_carbonite: {
+        rockBase: '#2a2c30',
+        oreColor: '#15171b',
+        metalness: 0.18,
+        roughness: 0.42,
+        emissive: '#050608',
+        badge: '#525866',
+        label: 'CB',
+        darkSign: true,
       },
     };
-    const prof = profiles[node.resource];
+    const itemDef = ITEMS[node.resource];
+    const prof = profiles[node.resource] ?? {
+      rockBase: '#3f4550',
+      oreColor: itemDef?.color ?? '#9aa6b5',
+      metalness: 0.55,
+      roughness: 0.4,
+      emissive: itemDef?.color ?? '#222831',
+      badge: itemDef?.color ?? '#b8c4d4',
+      label: (itemDef?.name ?? node.resource).slice(0, 2).toUpperCase(),
+    };
 
     // Natural stony mineral seam embedded into the ground
     const baseRock = new THREE.Mesh(
@@ -1254,7 +1264,7 @@ export class WorldRenderer {
 
     const signTex = createMarathonPanelTexture({
       bg: prof.oreColor,
-      fg: node.resource === 'coal' ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon,
+      fg: prof.darkSign ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon,
       accent: MARATHON_PALETTE.carbon,
       code: prof.label,
       subcode: node.purity.toUpperCase(),
@@ -1746,13 +1756,17 @@ export class WorldRenderer {
 
     let mat = this.itemMatCache.get(item);
     if (!mat) {
-      const isMineralMatte = item === 'stone' || item === 'concrete' || item === 'wood' || item === 'leaves' || item === 'biomass';
+      const isMineralMatte =
+        item === 'ore_regolith' ||
+        item === 'part_poly_conc' ||
+        def.category === 'bio' ||
+        def.category === 'fuel';
       mat = new THREE.MeshStandardMaterial({
         color: def.color,
         roughness: isMineralMatte ? 0.84 : 0.3,
         metalness: isMineralMatte ? 0.08 : 0.55,
-        emissive: def.tier >= 4 ? def.color : '#000000',
-        emissiveIntensity: def.tier >= 4 ? 0.45 : 0,
+        emissive: def.tier >= 5 ? def.color : '#000000',
+        emissiveIntensity: def.tier >= 5 ? 0.45 : 0,
       });
       this.itemMatCache.set(item, mat);
     }

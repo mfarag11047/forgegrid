@@ -199,32 +199,27 @@ export function getWorldOreNodes(): Array<{
   purity: ResourceNode['purity'];
 }> {
   return [
-    // Starter valley deposits (Iron, Copper, Coal & Stone)
-    { gx: -4, gz: -6, resource: 'iron_ore', purity: 'normal' },
-    { gx: -8, gz: -6, resource: 'iron_ore', purity: 'pure' },
-    { gx: -2, gz: -12, resource: 'iron_ore', purity: 'normal' },
-    { gx: 4, gz: -6, resource: 'copper_ore', purity: 'normal' },
-    { gx: 8, gz: -6, resource: 'copper_ore', purity: 'pure' },
-    { gx: 0, gz: -16, resource: 'coal', purity: 'normal' },
-    { gx: 6, gz: -14, resource: 'coal', purity: 'normal' },
-    { gx: -6, gz: -12, resource: 'stone', purity: 'normal' },
-    { gx: 5, gz: -1, resource: 'stone', purity: 'pure' },
+    // Starter valley deposits (Layer 0: Ferrite Ore, Cuprite Ore & Regolith Aggregate)
+    { gx: -4, gz: -6, resource: 'ore_ferrite', purity: 'normal' },
+    { gx: -8, gz: -6, resource: 'ore_ferrite', purity: 'pure' },
+    { gx: -2, gz: -12, resource: 'ore_ferrite', purity: 'normal' },
+    { gx: 4, gz: -6, resource: 'ore_cuprite', purity: 'normal' },
+    { gx: 8, gz: -6, resource: 'ore_cuprite', purity: 'pure' },
+    { gx: -6, gz: -12, resource: 'ore_regolith', purity: 'normal' },
+    { gx: 5, gz: -1, resource: 'ore_regolith', purity: 'pure' },
 
     // Frontier deposits near the Marathon POIs & hills
-    { gx: -30, gz: -26, resource: 'iron_ore', purity: 'pure' },
-    { gx: -36, gz: -34, resource: 'coal', purity: 'pure' },
-    { gx: -25, gz: -34, resource: 'stone', purity: 'pure' },
-    { gx: 30, gz: -26, resource: 'copper_ore', purity: 'pure' },
-    { gx: 39, gz: -30, resource: 'iron_ore', purity: 'normal' },
-    { gx: 34, gz: -20, resource: 'stone', purity: 'normal' },
-    { gx: 38, gz: 14, resource: 'copper_ore', purity: 'pure' },
-    { gx: 44, gz: 22, resource: 'iron_ore', purity: 'pure' },
-    { gx: 40, gz: 26, resource: 'stone', purity: 'pure' },
-    { gx: -35, gz: 18, resource: 'coal', purity: 'pure' },
-    { gx: -42, gz: 24, resource: 'iron_ore', purity: 'pure' },
-    { gx: -30, gz: 26, resource: 'stone', purity: 'normal' },
-    { gx: 2, gz: 38, resource: 'copper_ore', purity: 'pure' },
-    { gx: 9, gz: 44, resource: 'coal', purity: 'pure' },
+    { gx: -30, gz: -26, resource: 'ore_ferrite', purity: 'pure' },
+    { gx: -25, gz: -34, resource: 'ore_regolith', purity: 'pure' },
+    { gx: 30, gz: -26, resource: 'ore_cuprite', purity: 'pure' },
+    { gx: 39, gz: -30, resource: 'ore_ferrite', purity: 'normal' },
+    { gx: 34, gz: -20, resource: 'ore_regolith', purity: 'normal' },
+    { gx: 38, gz: 14, resource: 'ore_cuprite', purity: 'pure' },
+    { gx: 44, gz: 22, resource: 'ore_ferrite', purity: 'pure' },
+    { gx: 40, gz: 26, resource: 'ore_regolith', purity: 'pure' },
+    { gx: -42, gz: 24, resource: 'ore_ferrite', purity: 'pure' },
+    { gx: -30, gz: 26, resource: 'ore_regolith', purity: 'normal' },
+    { gx: 2, gz: 38, resource: 'ore_cuprite', purity: 'pure' },
   ];
 }
 

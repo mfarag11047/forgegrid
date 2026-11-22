@@ -493,7 +493,7 @@ function frame(now: number): void {
           };
           if (validWire && existing) {
             ui.setTargetPromptHtml(
-              `${primaryGlyph} Connect Cable ${BUILDINGS[startB.type].code} ↔ ${BUILDINGS[existing.type].code} (1 Copper Wire) &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+              `${primaryGlyph} Connect Cable ${BUILDINGS[startB.type].code} ↔ ${BUILDINGS[existing.type].code} (1 Altered Wire) &nbsp;•&nbsp; ${cancelGlyph} Cancel`
             );
           } else {
             ui.setTargetPromptHtml(
@@ -518,9 +518,7 @@ function frame(now: number): void {
       const blockingObstacle = Object.values(state.flora).find(
         (f) => (f.kind === 'tree' || f.kind === 'stone') && Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
       );
-      const isMineralNode = Boolean(
-        node && (node.resource === 'iron_ore' || node.resource === 'copper_ore' || node.resource === 'coal' || node.resource === 'stone')
-      );
+      const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
       const valid = !existing && !tooSteep && !blockingObstacle && (def.requiresNode ? isMineralNode : !node);
       ghost = {
         buildingType: activeTool,
@@ -536,23 +534,23 @@ function frame(now: number): void {
             ? 'Terrain too steep — build on flatter ground'
             : blockingObstacle
               ? blockingObstacle.kind === 'stone'
-                ? 'Blocked by Stone Boulder — Mine with [1] to clear space'
+                ? 'Blocked by Regolith Boulder — Mine with [1] to clear space'
                 : 'Blocked by Tree — Chop with [1] Mine to clear space'
               : existing
                 ? `Occupied by ${BUILDINGS[existing.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
                 : def.requiresNode
-                  ? 'Miner must be placed on a Resource Node (Iron, Copper, Coal, or Stone)'
+                  ? 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, or Regolith)'
                   : 'Cannot place here (Resource Node on tile)'
       );
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
       if (fl.kind === 'tree') {
-        ui.setTargetPromptHtml(`${holdGlyph} Chop Tree (${fl.hp}/${fl.maxHp}) — Yields Wood &amp; Leaves`);
+        ui.setTargetPromptHtml(`${holdGlyph} Harvest Tree (${fl.hp}/${fl.maxHp}) — Yields Tau-Ceti Biomass &amp; Sparkleaf`);
       } else if (fl.kind === 'stone') {
-        ui.setTargetPromptHtml(`${holdGlyph} Mine Stone Boulder (${fl.hp}/${fl.maxHp}) — Yields Stone`);
+        ui.setTargetPromptHtml(`${holdGlyph} Mine Regolith Boulder (${fl.hp}/${fl.maxHp}) — Yields Regolith Aggregate`);
       } else {
-        ui.setTargetPromptHtml(`${holdGlyph} Harvest Bush (${fl.hp}/${fl.maxHp}) — Yields Leaves`);
+        ui.setTargetPromptHtml(`${holdGlyph} Harvest Sparkleaf Flora (${fl.hp}/${fl.maxHp}) — Yields Raw Sparkleaf`);
       }
     } else if (existing) {
       const pwrWarn =

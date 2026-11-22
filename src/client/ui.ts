@@ -1,3 +1,4 @@
+import { computeRatePerMin, FACTION_COLORS, MACHINE_PORT_LIMITS } from '../data/schema';
 import {
   BUILDING_CATEGORIES,
   BUILDING_LIST,
@@ -5,6 +6,7 @@ import {
   FUEL_BURN_SECONDS,
   getRecipesForMachine,
   ITEMS,
+  LAYER_LABELS,
   POWER_SPECS,
   RECIPES,
   RECIPES_BY_ID,
@@ -37,9 +39,9 @@ export interface HotbarSlot {
 export const HOTBAR_TOOLS: HotbarSlot[] = [
   { key: '1', id: 'interact', label: 'Mine / Use' },
   { key: '2', id: 'wire', label: 'Cable' },
-  { key: '3', id: 'miner', label: 'Miner' },
+  { key: '3', id: 'miner', label: 'Extractor' },
   { key: '4', id: 'belt', label: 'Belt' },
-  { key: '5', id: 'smelter', label: 'Smelter' },
+  { key: '5', id: 'smelter', label: 'Kiln' },
   { key: '6', id: 'constructor', label: 'Fabricator' },
   { key: '7', id: 'power_pole', label: 'Power Pole' },
   { key: '8', id: 'biomass_burner', label: 'Bio Burner' },
@@ -295,10 +297,16 @@ export class GameUI {
 
       let costText = this.inputMode === 'gamepad' ? 'RT Mine / Y Use' : 'LMB Mine / E Use';
       if (slot.id === 'wire') {
-        costText = '1 Copper Wire';
+        costText = '1 Altered Wire';
       } else if (slot.id !== 'interact') {
         const def = BUILDINGS[slot.id];
-        costText = def.costs.map((c) => `${c.amount} ${ITEMS[c.item].name.split(' ')[0]}`).join(', ');
+        costText = def.costs
+          .map((c) => {
+            const words = ITEMS[c.item].name.split(' ');
+            const shortName = words[words.length - 1];
+            return `${c.amount} ${shortName}`;
+          })
+          .join(', ');
       }
 
       const keyLabel = this.inputMode === 'gamepad'
@@ -883,15 +891,24 @@ export class GameUI {
       const inBadges = r.inputs
         .map(
           (i) =>
-            `<span class="mini-item-chip" title="${ITEMS[i.item].name}"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
+            `<span class="mini-item-chip" title="${ITEMS[i.item].name} (${computeRatePerMin(i.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
         )
         .join(' + ');
-      const outBadge = `<span class="mini-item-chip" title="${ITEMS[r.output.item].name}"><img src="${getItemIcon(r.output.item)}" alt="${ITEMS[r.output.item].name}" />${r.output.amount}</span>`;
+      const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
+      const outBadges = outs
+        .map(
+          (o) =>
+            `<span class="mini-item-chip" title="${ITEMS[o.item].name} (${computeRatePerMin(o.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(o.item)}" alt="${ITEMS[o.item].name}" />${o.amount}</span>`
+        )
+        .join(' + ');
+      const outRate = computeRatePerMin(r.output.amount, r.craftTime);
+      const outFaction = ITEMS[r.output.item].faction;
+      const facColor = FACTION_COLORS[outFaction].primary;
 
       row.innerHTML = `
         <div class="recipe-meta">
-          <strong>${r.name}</strong> <span style="color:#9aa4ae">(T${r.tier} • ${r.craftTime}s)</span>
-          <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
+          <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outFaction}]</span> <span style="color:#9aa4ae">(L${r.layer} • ${r.craftTime}s • ${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min)</span>
+          <div class="recipe-icons-line">${inBadges || '<span style="color:#94a3b8">⚡ Power Only</span>'} → ${outBadges}</div>
         </div>
       `;
       const btn = document.createElement('button');
@@ -935,14 +952,14 @@ export class GameUI {
     // Visual 4-slot Fuel Hopper Grid
     const qLabel = document.createElement('div');
     qLabel.className = 'section-label';
-    qLabel.textContent = 'Fuel Hopper Grid (Leaves / Wood / Biomass / Coal)';
+    qLabel.textContent = 'Fuel Hopper Grid (Biomass / Sparkleaf / Unstable / Bio-Cell)';
     parent.appendChild(qLabel);
 
     const hopperGrid = document.createElement('div');
     hopperGrid.className = 'inv-grid cols-4';
     hopperGrid.style.marginBottom = '12px';
     const fuelStacks = this.bagToStacks(b.fuelInventory, 4, 50);
-    const ghostFuels: ItemId[] = ['wood', 'leaves', 'biomass', 'coal'];
+    const ghostFuels: ItemId[] = ['bio_raw', 'bio_sparkleaf', 'bio_unstable', 'fuel_biocell'];
     fuelStacks.forEach((stack, i) => {
       hopperGrid.appendChild(
         this.createIconSlot({
@@ -962,13 +979,13 @@ export class GameUI {
 
     const addLabel = document.createElement('div');
     addLabel.className = 'section-label';
-    addLabel.textContent = 'Load Organic Fuel (Click Icon From Your Inventory)';
+    addLabel.textContent = 'Load Bio-Fuel (Click Icon From Your Inventory)';
     parent.appendChild(addLabel);
 
     if (fuelChoices.length === 0) {
       const hint = document.createElement('div');
       hint.className = 'recipe-meta';
-      hint.textContent = 'No fuel in inventory — chop nearby trees or harvest bushes with [1] Mine to gather Wood & Leaves!';
+      hint.textContent = 'No fuel in inventory — harvest nearby trees or Sparkleaf flora with [1] Mine to gather Biomass!';
       parent.appendChild(hint);
     } else {
       const loadGrid = document.createElement('div');
@@ -1193,33 +1210,43 @@ export class GameUI {
       );
     });
 
-    // Multi-Tier Crafting Recipes with crisp mini item icons
+    // Multi-Layer Project Tau Ceti Crafting Recipes with crisp mini item icons, faction tags & deterministic rates
     this.recipeListEl.innerHTML = '';
-    for (let tier = 1; tier <= 5; tier++) {
-      const tierRecipes = RECIPES.filter((r) => r.tier === tier);
-      if (tierRecipes.length === 0) continue;
+    const activeLayers = Array.from(new Set(RECIPES.map((r) => r.layer))).sort((a, b) => a - b);
+    for (const layer of activeLayers) {
+      const layerRecipes = RECIPES.filter((r) => r.layer === layer);
+      if (layerRecipes.length === 0) continue;
 
       const h = document.createElement('div');
       h.className = 'tier-heading';
-      h.textContent = `Tier ${tier}`;
+      h.textContent = LAYER_LABELS[layer] ?? `Layer ${layer}`;
       this.recipeListEl.appendChild(h);
 
-      for (const r of tierRecipes) {
+      for (const r of layerRecipes) {
         const canCraft = r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
         const row = document.createElement('div');
         row.className = 'recipe-row';
         const inBadges = r.inputs
           .map(
             (i) =>
-              `<span class="mini-item-chip" title="${ITEMS[i.item].name}"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
+              `<span class="mini-item-chip" title="${ITEMS[i.item].name} (${computeRatePerMin(i.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(i.item)}" alt="${ITEMS[i.item].name}" />${i.amount}</span>`
           )
           .join(' + ');
-        const outDef = ITEMS[r.output.item];
-        const outBadge = `<span class="mini-item-chip" title="${outDef.name}"><img src="${getItemIcon(r.output.item)}" alt="${outDef.name}" />${r.output.amount}</span>`;
+        const outs = r.outputs && r.outputs.length > 0 ? r.outputs : [r.output];
+        const outBadges = outs
+          .map((o) => {
+            const outDef = ITEMS[o.item];
+            return `<span class="mini-item-chip" title="${outDef.name} (${computeRatePerMin(o.amount, r.craftTime).toFixed(1)}/min)"><img src="${getItemIcon(o.item)}" alt="${outDef.name}" />${o.amount}</span>`;
+          })
+          .join(' + ');
+        const outFaction = ITEMS[r.output.item].faction;
+        const facColor = FACTION_COLORS[outFaction].primary;
+        const machineLabel = MACHINE_PORT_LIMITS[r.machineId]?.displayName ?? r.machine;
+        const outRate = computeRatePerMin(r.output.amount, r.craftTime);
         row.innerHTML = `
           <div class="recipe-meta">
-            <strong>${r.name}</strong> <span style="color:#94a3b8">[${r.machine}]</span>
-            <div class="recipe-icons-line">${inBadges} → ${outBadge}</div>
+            <strong>${r.name}</strong> <span style="color:${facColor};font-size:11px;font-weight:700">[${outFaction}]</span> <span style="color:#94a3b8">${machineLabel} • ${outRate % 1 === 0 ? outRate : outRate.toFixed(1)}/min</span>
+            <div class="recipe-icons-line">${inBadges || '<span style="color:#94a3b8">⚡ Power Only</span>'} → ${outBadges}</div>
           </div>
         `;
         const btn = document.createElement('button');

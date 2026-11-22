@@ -1,3 +1,4 @@
+import { TAU_CETI_ITEMS_BY_ID } from '../data/items/index';
 import { FACTION_COLORS, ItemDefinition } from '../data/schema';
 import { ITEMS } from '../shared/recipes';
 import { ItemId } from '../shared/types';
@@ -6,19 +7,48 @@ const iconCache = new Map<string, string>();
 
 /**
  * Generates crisp 128x128 illustrated item icons (cached as PNG data URLs)
- * so every inventory slot across Player Inventory, Crates, Smelters, Fabricators,
- * Assemblers, Miners, and Biomass Burners displays a clear visual picture of the item.
+ * so every inventory slot across Player Inventory, Crates, Thermal Kilns, Auto-Fabricators,
+ * Dual-Feed Integrators, Extractors, and Biomass Burners displays a clear visual picture of the item.
  */
 export function getItemIcon(item: ItemId): string {
   const cached = iconCache.get(item);
   if (cached) return cached;
+
+  const tcDef = TAU_CETI_ITEMS_BY_ID[item];
+  const def = ITEMS[item];
+
+  // Hand-crafted bespoke illustrations for Layer 0 (and shared silhouettes);
+  // all higher-layer items automatically render via Marathon faction-coded `getTauCetiItemIcon()`.
+  const bespokeLayer0 = new Set([
+    'ore_ferrite',
+    'ore_cuprite',
+    'ore_regolith',
+    'bio_raw',
+    'bio_sparkleaf',
+    'bio_unstable',
+    'fuel_biocell',
+    'ingot_ferrite',
+    'ingot_cuprite',
+    'part_deimos_plate',
+    'part_deimos_rod',
+    'part_plasma_fil',
+    'part_alt_wire',
+    'part_cond_cable',
+    'part_poly_conc',
+    'part_reinf_plate',
+  ]);
+
+  if (tcDef && !bespokeLayer0.has(item)) {
+    const url = getTauCetiItemIcon(tcDef);
+    iconCache.set(item, url);
+    return url;
+  }
 
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const def = ITEMS[item];
 
   // Subtle dark radial vignette behind icon for crisp readability
   const bg = ctx.createRadialGradient(64, 64, 10, 64, 64, 60);
@@ -32,81 +62,66 @@ export function getItemIcon(item: ItemId): string {
   ctx.lineCap = 'round';
 
   switch (item) {
-    case 'iron_ore':
+    case 'ore_ferrite':
       drawOreRock(ctx, '#8f9aa8', '#c6d0dd', '#4b5563');
       break;
-    case 'copper_ore':
+    case 'ore_cuprite':
       drawOreRock(ctx, '#d97336', '#f7b279', '#7c3412');
       break;
-    case 'coal':
-      drawOreRock(ctx, '#1f242c', '#525c6b', '#0b0d11');
-      break;
-    case 'stone':
+    case 'ore_regolith':
       drawStoneChunks(ctx);
       break;
-    case 'concrete':
+    case 'part_poly_conc':
       drawConcreteSlab(ctx);
       break;
-    case 'leaves':
+    case 'bio_sparkleaf':
       drawLeaves(ctx);
       break;
-    case 'wood':
+    case 'bio_raw':
       drawWoodLogs(ctx);
       break;
-    case 'biomass':
+    case 'bio_unstable':
+      drawUnstableBiomass(ctx);
+      break;
+    case 'fuel_biocell':
       drawBiomassBriquette(ctx);
       break;
-    case 'iron_ingot':
+    case 'ingot_ferrite':
       drawIngot(ctx, '#a8b3c2', '#e2e8f0', '#5b6675');
       break;
-    case 'copper_ingot':
+    case 'ingot_cuprite':
       drawIngot(ctx, '#e07b42', '#ffbe8f', '#8c3d15');
       break;
-    case 'steel_ingot':
-      drawIngot(ctx, '#5c6b7a', '#9eb0c2', '#2d3744');
-      break;
-    case 'iron_plate':
+    case 'part_deimos_plate':
       drawPlate(ctx, '#8f9fb3', '#cfd9e6', '#465466', false);
       break;
-    case 'reinforced_plate':
+    case 'part_reinf_plate':
       drawPlate(ctx, '#5b728f', '#9bb5d4', '#263547', true);
       break;
-    case 'iron_rod':
+    case 'part_deimos_rod':
       drawRod(ctx);
       break;
-    case 'screw':
+    case 'part_plasma_fil':
       drawScrews(ctx);
       break;
-    case 'copper_wire':
+    case 'part_alt_wire':
       drawWireCoil(ctx, '#f0944d', '#ffd0a6', '#8f4716');
       break;
-    case 'cable':
+    case 'part_cond_cable':
       drawCable(ctx);
       break;
-    case 'rotor':
-      drawRotor(ctx);
-      break;
-    case 'circuit_board':
-      drawCircuitBoard(ctx);
-      break;
-    case 'modular_frame':
-      drawModularFrame(ctx);
-      break;
-    case 'motor':
-      drawMotor(ctx);
-      break;
-    case 'computer':
-      drawComputer(ctx);
-      break;
-    case 'quantum_core':
-      drawQuantumCore(ctx);
-      break;
-    case 'adaptive_unit':
-      drawAdaptiveUnit(ctx);
-      break;
     default:
-      drawOreRock(ctx, def.color, '#ffffff', '#1e293b');
+      drawOreRock(ctx, def?.color ?? '#94a3b8', '#ffffff', '#1e293b');
       break;
+  }
+
+  // Subtle Marathon megacorp corner badge so faction ownership is legible at a glance
+  if (tcDef) {
+    const fac = FACTION_COLORS[tcDef.faction];
+    ctx.fillStyle = fac.primary;
+    ctx.fillRect(10, 10, 22, 6);
+    ctx.fillStyle = '#14181f';
+    ctx.fillRect(10, 16, 14, 2.5);
   }
 
   ctx.restore();
@@ -114,6 +129,34 @@ export function getItemIcon(item: ItemId): string {
   const url = canvas.toDataURL('image/png');
   iconCache.set(item, url);
   return url;
+}
+
+function drawUnstableBiomass(ctx: CanvasRenderingContext2D): void {
+  // Shredded NuCaloric fibrous organic mulch bundle with glowing acid-lime veins
+  ctx.fillStyle = '#4e7a16';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(22, 32, 84, 64, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  // Layered fibrous strands
+  ctx.strokeStyle = '#9be026';
+  ctx.lineWidth = 5;
+  for (let i = 0; i < 4; i++) {
+    const y = 44 + i * 13;
+    ctx.beginPath();
+    ctx.moveTo(30, y);
+    ctx.quadraticCurveTo(64, y + (i % 2 === 0 ? -6 : 6), 98, y);
+    ctx.stroke();
+  }
+
+  // Containment tie band
+  ctx.fillStyle = '#1b2214';
+  ctx.fillRect(58, 30, 12, 68);
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(61, 44, 6, 40);
 }
 
 function drawOreRock(ctx: CanvasRenderingContext2D, mid: string, light: string, dark: string): void {

@@ -1,10 +1,11 @@
 import { RecipeDefinition } from '../schema';
+import { LAYER_0_RECIPES } from './layer_0';
 
 /**
  * Merged Project Tau Ceti Recipe Registry.
  * Populated layer-by-layer (layer_0.ts .. layer_8.ts) and gated by `npm run test:dag`.
  */
-export const RECIPE_LAYERS: readonly (readonly RecipeDefinition[])[] = [];
+export const RECIPE_LAYERS: readonly (readonly RecipeDefinition[])[] = [LAYER_0_RECIPES];
 
 export const ALL_TAU_CETI_RECIPES: RecipeDefinition[] = RECIPE_LAYERS.flat();
 

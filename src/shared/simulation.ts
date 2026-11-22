@@ -2,8 +2,10 @@ import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from
 import {
   BUILDINGS,
   FUEL_BURN_SECONDS,
+  FUEL_PRIORITY,
   getRecipesForMachine,
   isPowerCapable,
+  ITEMS,
   POWER_SPECS,
   RECIPES_BY_ID,
 } from './recipes';
@@ -27,11 +29,15 @@ import {
 } from './types';
 import { generateWorldFlora, getTerrainSlope, getWorldOreNodes } from './worldGen';
 
-const BELT_SPEED = 0.85; // tiles per second
+const BELT_SPEED = 1.0; // tiles per second (supports Mk.1 pure node 120/min flow)
 const BELT_SPACING = 0.45; // minimum spacing between items on a belt
 const MAX_MACHINE_BUFFER = 50;
 const MAX_CABLE_RANGE_TILES = 16; // 32 meters max cable span
-const FUEL_PRIORITY: ItemId[] = ['leaves', 'wood', 'biomass', 'coal'];
+const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
+
+function itemLabel(itemId: ItemId): string {
+  return ITEMS[itemId]?.name ?? itemId.replace(/_/g, ' ');
+}
 
 /**
  * Checks whether a milestone or Cradle Telemetry research node is accessible.
@@ -129,20 +135,20 @@ export class FactorySimulation {
       return ent;
     };
 
-    // Starter automation line:
-    // Miner (-4,-6) -> Belt (-3,-6) -> Smelter (-2,-6) -> Belt (-1,-6) -> Constructor (0,-6) -> Belt (1,-6) -> Storage (2,-6)
+    // Starter automation line (Project Tau Ceti Layer 0):
+    // Extractor (-4,-6) -> Belt (-3,-6) -> Thermal Kiln (-2,-6) -> Belt (-1,-6) -> Auto-Fabricator (0,-6) -> Belt (1,-6) -> Crate (2,-6)
     addInitial('miner', -4, -6, 1);
     addInitial('belt', -3, -6, 1);
-    addInitial('smelter', -2, -6, 1, 'smelt_iron');
+    addInitial('smelter', -2, -6, 1, 'rec_ingot_ferrite');
     addInitial('belt', -1, -6, 1);
-    addInitial('constructor', 0, -6, 1, 'make_iron_plate');
+    addInitial('constructor', 0, -6, 1, 'rec_part_deimos_plate');
     addInitial('belt', 1, -6, 1);
     addInitial('storage', 2, -6, 1);
 
-    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (0,-4) powering Miner, Smelter & Fabricator
+    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (0,-4) powering Extractor, Kiln & Fabricator
     const burner = addInitial('biomass_burner', -4, -4, 1);
-    burner.fuelInventory.wood = 25;
-    burner.fuelInventory.leaves = 20;
+    burner.fuelInventory.bio_raw = 25;
+    burner.fuelInventory.fuel_biocell = 10;
     addInitial('power_pole', -2, -4, 0);
     addInitial('power_pole', 0, -4, 0);
 
@@ -187,12 +193,14 @@ export class FactorySimulation {
             yaw: 0,
             pitch: -0.15,
             inventory: {
-              iron_plate: 28,
-              iron_rod: 20,
-              copper_wire: 32,
-              reinforced_plate: 6,
-              leaves: 20,
-              wood: 10,
+              part_deimos_plate: 32,
+              part_deimos_rod: 24,
+              part_alt_wire: 40,
+              part_cond_cable: 12,
+              part_poly_conc: 20,
+              part_reinf_plate: 8,
+              bio_raw: 16,
+              bio_sparkleaf: 20,
             },
           };
         }
@@ -217,7 +225,7 @@ export class FactorySimulation {
         if (!node) return { ok: false, message: 'No ore deposit here' };
         const yieldAmt = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
         this.addItem(p.inventory, node.resource, yieldAmt);
-        return { ok: true, message: `+${yieldAmt} ${node.resource.replace('_', ' ')}` };
+        return { ok: true, message: `+${yieldAmt} ${itemLabel(node.resource)}` };
       }
 
       case 'HARVEST_FLORA': {
@@ -230,48 +238,48 @@ export class FactorySimulation {
 
         if (flora.kind === 'tree') {
           if (flora.hp <= 0) {
-            this.addItem(p.inventory, 'wood', 6);
-            this.addItem(p.inventory, 'leaves', 4);
+            this.addItem(p.inventory, 'bio_raw', 6);
+            this.addItem(p.inventory, 'bio_sparkleaf', 4);
             delete this.state.flora[cmd.floraId];
             return {
               ok: true,
-              message: `Tree felled! +6 Wood, +4 Leaves (Wood: ${p.inventory.wood ?? 0})`,
+              message: `Tree felled! +6 Tau-Ceti Biomass, +4 Raw Sparkleaf (Biomass: ${p.inventory.bio_raw ?? 0})`,
             };
           }
-          this.addItem(p.inventory, 'wood', 2);
-          this.addItem(p.inventory, 'leaves', 1);
+          this.addItem(p.inventory, 'bio_raw', 2);
+          this.addItem(p.inventory, 'bio_sparkleaf', 1);
           return {
             ok: true,
-            message: `+2 Wood, +1 Leaves (${flora.hp}/${flora.maxHp} left)`,
+            message: `+2 Tau-Ceti Biomass, +1 Raw Sparkleaf (${flora.hp}/${flora.maxHp} left)`,
           };
         } else if (flora.kind === 'stone') {
           if (flora.hp <= 0) {
-            this.addItem(p.inventory, 'stone', 5);
+            this.addItem(p.inventory, 'ore_regolith', 5);
             delete this.state.flora[cmd.floraId];
             return {
               ok: true,
-              message: `Boulder cleared! +5 Stone (Stone: ${p.inventory.stone ?? 0})`,
+              message: `Regolith boulder cleared! +5 Regolith Aggregate (Total: ${p.inventory.ore_regolith ?? 0})`,
             };
           }
-          this.addItem(p.inventory, 'stone', 2);
+          this.addItem(p.inventory, 'ore_regolith', 2);
           return {
             ok: true,
-            message: `+2 Stone (${flora.hp}/${flora.maxHp} left)`,
+            message: `+2 Regolith Aggregate (${flora.hp}/${flora.maxHp} left)`,
           };
         } else {
           if (flora.hp <= 0) {
-            this.addItem(p.inventory, 'leaves', 4);
-            this.addItem(p.inventory, 'wood', 1);
+            this.addItem(p.inventory, 'bio_sparkleaf', 4);
+            this.addItem(p.inventory, 'bio_raw', 1);
             delete this.state.flora[cmd.floraId];
             return {
               ok: true,
-              message: `Bush cleared! +4 Leaves, +1 Wood (Leaves: ${p.inventory.leaves ?? 0})`,
+              message: `Flora cleared! +4 Raw Sparkleaf, +1 Tau-Ceti Biomass (Sparkleaf: ${p.inventory.bio_sparkleaf ?? 0})`,
             };
           }
-          this.addItem(p.inventory, 'leaves', 3);
+          this.addItem(p.inventory, 'bio_sparkleaf', 3);
           return {
             ok: true,
-            message: `+3 Leaves (${flora.hp}/${flora.maxHp} left)`,
+            message: `+3 Raw Sparkleaf (${flora.hp}/${flora.maxHp} left)`,
           };
         }
       }
@@ -304,22 +312,16 @@ export class FactorySimulation {
         }
         const def = BUILDINGS[cmd.buildingType];
         const node = this.state.nodes[key];
-        const isMineralNode = Boolean(
-          node &&
-            (node.resource === 'iron_ore' ||
-              node.resource === 'copper_ore' ||
-              node.resource === 'coal' ||
-              node.resource === 'stone')
-        );
+        const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
         if (def.requiresNode && !isMineralNode) {
-          return { ok: false, message: 'Miner must be placed on a Resource Node (Iron, Copper, Coal, or Stone)' };
+          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, or Regolith)' };
         }
         if (!def.requiresNode && node) {
-          return { ok: false, message: 'Cannot place here — ore node on tile' };
+          return { ok: false, message: 'Cannot place here — resource node on tile' };
         }
         for (const cost of def.costs) {
           if ((p.inventory[cost.item] ?? 0) < cost.amount) {
-            return { ok: false, message: `Need ${cost.amount}x ${cost.item.replace('_', ' ')}` };
+            return { ok: false, message: `Need ${cost.amount}x ${itemLabel(cost.item)}` };
           }
         }
         for (const cost of def.costs) {
@@ -381,7 +383,7 @@ export class FactorySimulation {
           return true;
         });
         if (refundedWires > 0) {
-          this.addItem(p.inventory, 'copper_wire', refundedWires);
+          this.addItem(p.inventory, CABLE_ITEM_ID, refundedWires);
         }
 
         delete this.state.buildings[key];
@@ -422,10 +424,10 @@ export class FactorySimulation {
           return { ok: false, message: `${BUILDINGS[b.type].name} ports full (${maxB}/${maxB})` };
         }
 
-        if ((p.inventory.copper_wire ?? 0) < 1) {
-          return { ok: false, message: 'Need 1x Copper Wire to run power cable' };
+        if ((p.inventory[CABLE_ITEM_ID] ?? 0) < 1) {
+          return { ok: false, message: `Need 1x ${itemLabel(CABLE_ITEM_ID)} to run power cable` };
         }
-        this.removeItem(p.inventory, 'copper_wire', 1);
+        this.removeItem(p.inventory, CABLE_ITEM_ID, 1);
 
         this.state.powerLines.push({
           id: `wire_${this.state.nextEntityId++}`,
@@ -442,9 +444,9 @@ export class FactorySimulation {
         const idx = this.state.powerLines.findIndex((l) => l.id === cmd.lineId);
         if (idx === -1) return { ok: false, message: 'Cable not found' };
         this.state.powerLines.splice(idx, 1);
-        this.addItem(p.inventory, 'copper_wire', 1);
+        this.addItem(p.inventory, CABLE_ITEM_ID, 1);
         this.solvePowerGrids(0);
-        return { ok: true, message: 'Disconnected power cable (+1 Copper Wire)' };
+        return { ok: true, message: `Disconnected power cable (+1 ${itemLabel(CABLE_ITEM_ID)})` };
       }
 
       case 'ADD_FUEL': {
@@ -462,7 +464,7 @@ export class FactorySimulation {
         this.removeItem(p.inventory, cmd.item, amt);
         this.addItem(b.fuelInventory, cmd.item, amt);
         this.solvePowerGrids(0);
-        return { ok: true, message: `Loaded ${amt}x ${cmd.item.replace('_', ' ')} into burner` };
+        return { ok: true, message: `Loaded ${amt}x ${itemLabel(cmd.item)} into burner` };
       }
 
       case 'SET_RECIPE': {
@@ -489,14 +491,17 @@ export class FactorySimulation {
         if (!recipe) return { ok: false, message: 'Unknown recipe' };
         for (const ing of recipe.inputs) {
           if ((p.inventory[ing.item] ?? 0) < ing.amount) {
-            return { ok: false, message: `Missing ${ing.item.replace('_', ' ')}` };
+            return { ok: false, message: `Missing ${itemLabel(ing.item)}` };
           }
         }
         for (const ing of recipe.inputs) {
           this.removeItem(p.inventory, ing.item, ing.amount);
         }
-        this.addItem(p.inventory, recipe.output.item, recipe.output.amount);
-        return { ok: true, message: `Crafted ${recipe.output.amount}x ${recipe.name}` };
+        const outs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
+        for (const out of outs) {
+          this.addItem(p.inventory, out.item, out.amount);
+        }
+        return { ok: true, message: `Crafted ${recipe.output.amount}x ${itemLabel(recipe.output.item)}` };
       }
 
       case 'TAKE_FROM_BUILDING': {
@@ -508,7 +513,7 @@ export class FactorySimulation {
         if (take <= 0) return { ok: false, message: 'No items to take' };
         this.removeItem(b.outputs, cmd.item, take);
         this.addItem(p.inventory, cmd.item, take);
-        return { ok: true, message: `Took ${take}x ${cmd.item.replace('_', ' ')}` };
+        return { ok: true, message: `Took ${take}x ${itemLabel(cmd.item)}` };
       }
 
       case 'TAKE_STORAGE_SLOT': {
@@ -518,7 +523,7 @@ export class FactorySimulation {
         const slot = b.storageSlots[cmd.slotIndex];
         if (!slot || slot.count <= 0) return { ok: false, message: 'Slot is empty' };
         this.addItem(p.inventory, slot.item, slot.count);
-        const msg = `Took ${slot.count}x ${slot.item.replace('_', ' ')}`;
+        const msg = `Took ${slot.count}x ${itemLabel(slot.item)}`;
         b.storageSlots[cmd.slotIndex] = null;
         return { ok: true, message: msg };
       }
@@ -553,20 +558,20 @@ export class FactorySimulation {
           const inserted = this.insertIntoStorageSlots(b, cmd.item, amt);
           if (inserted <= 0) return { ok: false, message: 'Storage crate is full' };
           this.removeItem(p.inventory, cmd.item, inserted);
-          return { ok: true, message: `Stored ${inserted}x ${cmd.item.replace('_', ' ')}` };
+          return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
 
         if (b.type === 'biomass_burner') {
-          if (!FUEL_BURN_SECONDS[cmd.item]) return { ok: false, message: 'Burner requires organic fuel or coal' };
+          if (!FUEL_BURN_SECONDS[cmd.item]) return { ok: false, message: 'Burner requires solid organic or combustible fuel' };
           this.removeItem(p.inventory, cmd.item, amt);
           this.addItem(b.fuelInventory, cmd.item, amt);
           this.solvePowerGrids(0);
-          return { ok: true, message: `Loaded ${amt}x ${cmd.item.replace('_', ' ')}` };
+          return { ok: true, message: `Loaded ${amt}x ${itemLabel(cmd.item)}` };
         }
 
         this.removeItem(p.inventory, cmd.item, amt);
         this.addItem(b.inputs, cmd.item, amt);
-        return { ok: true, message: `Inserted ${amt}x ${cmd.item.replace('_', ' ')}` };
+        return { ok: true, message: `Inserted ${amt}x ${itemLabel(cmd.item)}` };
       }
 
       case 'SUBMIT_ORBITAL_PART': {
@@ -764,7 +769,8 @@ export class FactorySimulation {
     if (!node) return;
 
     if (b.powerStatus === 'powered') {
-      const interval = node.purity === 'pure' ? 0.9 : node.purity === 'normal' ? 1.4 : 2.1;
+      // Mk.1 Extractor rates: 30 / 60 / 120 items/min (impure / normal / pure)
+      const interval = node.purity === 'pure' ? 0.5 : node.purity === 'normal' ? 1.0 : 2.0;
       b.extractTimer += dt;
       if (b.extractTimer >= interval) {
         const currentOut = b.outputs[node.resource] ?? 0;

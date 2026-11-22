@@ -1,252 +1,99 @@
+import { ALL_TAU_CETI_ITEMS } from '../data/items/index';
+import { ALL_TAU_CETI_RECIPES } from '../data/recipes/index';
+import { FACTION_COLORS, ItemDefinition, MachineId, RecipeDefinition } from '../data/schema';
 import { BuildingCategory, BuildingDef, BuildingType, ItemDef, ItemId, MachineCategory, RecipeDef } from './types';
 
-export const ITEMS: Record<ItemId, ItemDef> = {
-  // Tier 0 — Raw Resources & Organic Biomass (true-to-material colors for instant ground recognition)
-  iron_ore: { id: 'iron_ore', name: 'Iron Ore', tier: 0, color: '#8f9aa8', shape: 'ore' },
-  copper_ore: { id: 'copper_ore', name: 'Copper Ore', tier: 0, color: '#d97336', shape: 'ore' },
-  coal: { id: 'coal', name: 'Coal', tier: 0, color: '#1b1e24', shape: 'ore' },
-  stone: { id: 'stone', name: 'Stone', tier: 0, color: '#b5b1a4', shape: 'ore' },
-  leaves: { id: 'leaves', name: 'Leaves', tier: 0, color: '#5fa832', shape: 'plate' },
-  wood: { id: 'wood', name: 'Wood', tier: 0, color: '#7c5333', shape: 'rod' },
-  biomass: { id: 'biomass', name: 'Biomass', tier: 1, color: '#8ec422', shape: 'ingot' },
-  concrete: { id: 'concrete', name: 'Concrete', tier: 1, color: '#cfd4d8', shape: 'plate' },
-
-  // Tier 1 — Refined Ingots
-  iron_ingot: { id: 'iron_ingot', name: 'Iron Ingot', tier: 1, color: '#a8b3c2', shape: 'ingot' },
-  copper_ingot: { id: 'copper_ingot', name: 'Copper Ingot', tier: 1, color: '#e07b42', shape: 'ingot' },
-  steel_ingot: { id: 'steel_ingot', name: 'Steel Ingot', tier: 1, color: '#5c6b7a', shape: 'ingot' },
-
-  // Tier 2 — Basic Parts
-  iron_plate: { id: 'iron_plate', name: 'Iron Plate', tier: 2, color: '#8f9fb3', shape: 'plate' },
-  iron_rod: { id: 'iron_rod', name: 'Iron Rod', tier: 2, color: '#78889c', shape: 'rod' },
-  screw: { id: 'screw', name: 'Screws', tier: 2, color: '#6199d6', shape: 'rod' },
-  copper_wire: { id: 'copper_wire', name: 'Copper Wire', tier: 2, color: '#f0944d', shape: 'coil' },
-  cable: { id: 'cable', name: 'Insulated Cable', tier: 2, color: '#2b323d', shape: 'coil' },
-
-  // Tier 3 — Combined Parts
-  reinforced_plate: { id: 'reinforced_plate', name: 'Reinforced Plate', tier: 3, color: '#5b728f', shape: 'plate' },
-  rotor: { id: 'rotor', name: 'Rotor', tier: 3, color: '#d49a3a', shape: 'frame' },
-  circuit_board: { id: 'circuit_board', name: 'Circuit Board', tier: 3, color: '#2eb872', shape: 'board' },
-
-  // Tier 4 — Complex Assemblies
-  modular_frame: { id: 'modular_frame', name: 'Modular Frame', tier: 4, color: '#4c88c4', shape: 'frame' },
-  motor: { id: 'motor', name: 'Electric Motor', tier: 4, color: '#e05a47', shape: 'frame' },
-  computer: { id: 'computer', name: 'Computer', tier: 4, color: '#9c6ade', shape: 'board' },
-
-  // Tier 5 — Advanced Endgame Parts
-  quantum_core: { id: 'quantum_core', name: 'Quantum Core', tier: 5, color: '#22d3ee', shape: 'core' },
-  adaptive_unit: { id: 'adaptive_unit', name: 'Adaptive Control Unit', tier: 5, color: '#facc15', shape: 'core' },
+export const LAYER_LABELS: Record<number, string> = {
+  0: 'Layer 0 — Tier 0 Onboarding',
+  1: 'Layer 1 — Tier 1–2 Automation & Orbital Phase 1',
+  2: 'Layer 2 — Tier 3–4 Thermal Power & Traxus Metallurgy',
+  3: 'Layer 3 — Cradle Telemetry Lab (Faction Trees)',
+  4: 'Layer 4 — Tier 5 Petro-Polymer Refining & Packaging',
+  5: 'Layer 5 — Tier 6–7 Quad-Core Assembly & Cetinite Loop',
+  6: 'Layer 6 — Tier 8 Cryo-Gases & Synchrotron',
+  7: 'Layer 7 — Hazard Fission Power & Reprocessing',
+  8: 'Layer 8 — Tier 9 Anomalous Compiler & Orbital Phase 5',
 };
 
-export const RECIPES: RecipeDef[] = [
-  // Tier 1 — Smelter
-  {
-    id: 'smelt_iron',
-    name: 'Iron Ingot',
-    tier: 1,
-    machine: 'smelter',
-    craftTime: 1.8,
-    inputs: [{ item: 'iron_ore', amount: 1 }],
-    output: { item: 'iron_ingot', amount: 1 },
-  },
-  {
-    id: 'smelt_copper',
-    name: 'Copper Ingot',
-    tier: 1,
-    machine: 'smelter',
-    craftTime: 1.8,
-    inputs: [{ item: 'copper_ore', amount: 1 }],
-    output: { item: 'copper_ingot', amount: 1 },
-  },
+function inferBeltShape(item: ItemDefinition): ItemDef['shape'] {
+  if (item.id.includes('rod') || item.id.includes('plasma_fil') || item.id === 'bio_raw') return 'rod';
+  if (item.id.includes('wire') || item.id.includes('cable')) return 'coil';
+  if (item.id.includes('frame') || item.id.includes('rotor') || item.id.includes('motor')) return 'frame';
+  if (item.id.includes('plate') || item.id.includes('conc') || item.id.includes('sparkleaf')) return 'plate';
+  switch (item.category) {
+    case 'ore':
+      return 'ore';
+    case 'ingot':
+    case 'fuel':
+      return 'ingot';
+    case 'electronics':
+      return 'board';
+    case 'quantum':
+    case 'orbital':
+      return 'core';
+    default:
+      return 'plate';
+  }
+}
 
-  // Tier 2 — Constructor
-  {
-    id: 'make_biomass_leaves',
-    name: 'Biomass (Leaves)',
-    tier: 1,
-    machine: 'constructor',
-    craftTime: 1.5,
-    inputs: [{ item: 'leaves', amount: 4 }],
-    output: { item: 'biomass', amount: 2 },
-  },
-  {
-    id: 'make_biomass_wood',
-    name: 'Biomass (Wood)',
-    tier: 1,
-    machine: 'constructor',
-    craftTime: 1.8,
-    inputs: [{ item: 'wood', amount: 2 }],
-    output: { item: 'biomass', amount: 4 },
-  },
-  {
-    id: 'make_concrete',
-    name: 'Concrete',
-    tier: 1,
-    machine: 'constructor',
-    craftTime: 2.0,
-    inputs: [{ item: 'stone', amount: 3 }],
-    output: { item: 'concrete', amount: 1 },
-  },
-  {
-    id: 'make_iron_plate',
-    name: 'Iron Plate',
-    tier: 2,
-    machine: 'constructor',
-    craftTime: 2.0,
-    inputs: [{ item: 'iron_ingot', amount: 2 }],
-    output: { item: 'iron_plate', amount: 1 },
-  },
-  {
-    id: 'make_iron_rod',
-    name: 'Iron Rod',
-    tier: 2,
-    machine: 'constructor',
-    craftTime: 1.6,
-    inputs: [{ item: 'iron_ingot', amount: 1 }],
-    output: { item: 'iron_rod', amount: 1 },
-  },
-  {
-    id: 'make_screw',
-    name: 'Screws',
-    tier: 2,
-    machine: 'constructor',
-    craftTime: 1.5,
-    inputs: [{ item: 'iron_rod', amount: 1 }],
-    output: { item: 'screw', amount: 4 },
-  },
-  {
-    id: 'make_copper_wire',
-    name: 'Copper Wire',
-    tier: 2,
-    machine: 'constructor',
-    craftTime: 1.5,
-    inputs: [{ item: 'copper_ingot', amount: 1 }],
-    output: { item: 'copper_wire', amount: 2 },
-  },
-  {
-    id: 'make_cable',
-    name: 'Insulated Cable',
-    tier: 2,
-    machine: 'constructor',
-    craftTime: 2.0,
-    inputs: [{ item: 'copper_wire', amount: 2 }],
-    output: { item: 'cable', amount: 1 },
-  },
+function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
+  switch (machineId) {
+    case 'thermal_kiln':
+    case 'alloy_crucible':
+      return 'smelter';
+    case 'auto_fabricator':
+      return 'constructor';
+    default:
+      return 'assembler';
+  }
+}
 
-  // Tier 3 — Assembler (2-input combining)
-  {
-    id: 'alloy_steel',
-    name: 'Steel Ingot',
-    tier: 3,
-    machine: 'assembler',
-    craftTime: 2.4,
-    inputs: [
-      { item: 'iron_ore', amount: 2 },
-      { item: 'coal', amount: 1 },
-    ],
-    output: { item: 'steel_ingot', amount: 1 },
-  },
-  {
-    id: 'make_reinforced_plate',
-    name: 'Reinforced Plate',
-    tier: 3,
-    machine: 'assembler',
-    craftTime: 3.0,
-    inputs: [
-      { item: 'iron_plate', amount: 2 },
-      { item: 'screw', amount: 4 },
-    ],
-    output: { item: 'reinforced_plate', amount: 1 },
-  },
-  {
-    id: 'make_rotor',
-    name: 'Rotor',
-    tier: 3,
-    machine: 'assembler',
-    craftTime: 3.0,
-    inputs: [
-      { item: 'iron_rod', amount: 2 },
-      { item: 'screw', amount: 4 },
-    ],
-    output: { item: 'rotor', amount: 1 },
-  },
-  {
-    id: 'make_circuit_board',
-    name: 'Circuit Board',
-    tier: 3,
-    machine: 'assembler',
-    craftTime: 3.0,
-    inputs: [
-      { item: 'iron_plate', amount: 2 },
-      { item: 'copper_wire', amount: 4 },
-    ],
-    output: { item: 'circuit_board', amount: 1 },
-  },
+/**
+ * Authoritative runtime item catalog derived directly from the Zod-validated Project Tau Ceti layers.
+ */
+export const ITEMS: Record<ItemId, ItemDef> = Object.fromEntries(
+  ALL_TAU_CETI_ITEMS.map((item): [ItemId, ItemDef] => [
+    item.id,
+    {
+      id: item.id,
+      name: item.name,
+      tier: item.layer,
+      layer: item.layer,
+      faction: item.faction,
+      form: item.form,
+      stackSize: item.stackSize,
+      color: item.color ?? FACTION_COLORS[item.faction].primary,
+      shape: inferBeltShape(item),
+      category: item.category,
+      energyMJ: item.energyMJ,
+      sinkPoints: item.sinkPoints,
+      acquisition: item.acquisition,
+      isOrbitalPhasePart: item.isOrbitalPhasePart,
+    },
+  ])
+);
 
-  // Tier 4 — Complex Assemblies
-  {
-    id: 'make_modular_frame',
-    name: 'Modular Frame',
-    tier: 4,
-    machine: 'assembler',
-    craftTime: 4.0,
-    inputs: [
-      { item: 'reinforced_plate', amount: 2 },
-      { item: 'iron_rod', amount: 4 },
-    ],
-    output: { item: 'modular_frame', amount: 1 },
-  },
-  {
-    id: 'make_motor',
-    name: 'Electric Motor',
-    tier: 4,
-    machine: 'assembler',
-    craftTime: 4.0,
-    inputs: [
-      { item: 'rotor', amount: 2 },
-      { item: 'cable', amount: 2 },
-    ],
-    output: { item: 'motor', amount: 1 },
-  },
-  {
-    id: 'make_computer',
-    name: 'Computer',
-    tier: 4,
-    machine: 'assembler',
-    craftTime: 4.5,
-    inputs: [
-      { item: 'circuit_board', amount: 2 },
-      { item: 'cable', amount: 2 },
-    ],
-    output: { item: 'computer', amount: 1 },
-  },
-
-  // Tier 5 — Advanced Assemblies
-  {
-    id: 'make_quantum_core',
-    name: 'Quantum Core',
-    tier: 5,
-    machine: 'assembler',
-    craftTime: 6.0,
-    inputs: [
-      { item: 'modular_frame', amount: 1 },
-      { item: 'computer', amount: 1 },
-    ],
-    output: { item: 'quantum_core', amount: 1 },
-  },
-  {
-    id: 'make_adaptive_unit',
-    name: 'Adaptive Control Unit',
-    tier: 5,
-    machine: 'assembler',
-    craftTime: 6.0,
-    inputs: [
-      { item: 'motor', amount: 1 },
-      { item: 'computer', amount: 1 },
-    ],
-    output: { item: 'adaptive_unit', amount: 1 },
-  },
-];
+/**
+ * Authoritative runtime recipe list derived directly from `src/data/recipes/layer_*.ts`.
+ */
+export const RECIPES: RecipeDef[] = ALL_TAU_CETI_RECIPES.map((r: RecipeDefinition): RecipeDef => {
+  const outputs = r.outputs.map((o) => ({ item: o.itemId, amount: o.amount }));
+  return {
+    id: r.id,
+    name: r.name,
+    tier: r.layer,
+    layer: r.layer,
+    machine: mapMachineIdToCategory(r.machine),
+    machineId: r.machine,
+    craftTime: r.cycleTimeSec,
+    inputs: r.inputs.map((i) => ({ item: i.itemId, amount: i.amount })),
+    output: outputs[0],
+    outputs,
+    powerMW: r.powerMW,
+    unlockMilestoneId: r.unlockMilestoneId,
+    isAlternate: r.isAlternate,
+  };
+});
 
 export const RECIPES_BY_ID: Record<string, RecipeDef> = Object.fromEntries(
   RECIPES.map((r) => [r.id, r])
@@ -256,12 +103,22 @@ export function getRecipesForMachine(machine: MachineCategory): RecipeDef[] {
   return RECIPES.filter((r) => r.machine === machine);
 }
 
-export const FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = {
-  leaves: 4,
-  wood: 12,
-  biomass: 24,
-  coal: 36,
-};
+/**
+ * Solid combustible burn durations derived deterministically from each item's `energyMJ`.
+ * Higher-density refined fuels (Unstable Biomass 180 MJ, Bio-Cell Briquette 450 MJ) burn proportionally longer.
+ */
+export const FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = Object.fromEntries(
+  ALL_TAU_CETI_ITEMS.filter(
+    (item) => item.form === 'SOLID' && typeof item.energyMJ === 'number' && item.energyMJ > 0 && item.category !== 'nuclear'
+  ).map((item) => [item.id, Math.max(2, Math.round(item.energyMJ! / 15))])
+);
+
+/** Burn order: consume low-density raw flora before high-density refined Bio-Cell Briquettes. */
+export const FUEL_PRIORITY: ItemId[] = ALL_TAU_CETI_ITEMS.filter(
+  (item) => FUEL_BURN_SECONDS[item.id] !== undefined
+)
+  .sort((a, b) => (a.energyMJ ?? 0) - (b.energyMJ ?? 0))
+  .map((item) => item.id);
 
 export interface PowerSpec {
   demandMW: number;
@@ -297,105 +154,113 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   miner: {
     type: 'miner',
     code: 'M-01',
-    name: 'Miner M-01',
+    name: 'Extractor M-01',
+    faction: 'TRAXUS',
     category: 'extraction',
-    tier: 1,
-    specs: '5 MW • Node-Locked • 28–66/min',
-    shortDesc: 'Place on an Ore Node and wire to Power to extract raw resources automatically.',
+    tier: 0,
+    specs: '5 MW • Node-Locked • 30/60/120/m',
+    shortDesc: 'Place on a Tau Ceti Resource Node and wire to Power to extract raw ores automatically.',
     color: '#b8e617',
     requiresNode: true,
-    costs: [{ item: 'iron_plate', amount: 2 }],
+    costs: [{ item: 'part_deimos_plate', amount: 2 }],
   },
   belt: {
     type: 'belt',
     code: 'L-04',
     name: 'Conveyor L-04',
+    faction: 'TRAXUS',
     category: 'logistics',
-    tier: 1,
+    tier: 0,
     specs: '0 MW • Elevated Pylon Belt',
-    shortDesc: 'Moves items forward along the grid into belts or machines.',
+    shortDesc: 'Transports solid items forward along the factory grid into belts, crates, or machines.',
     color: '#1b2028',
-    costs: [{ item: 'iron_plate', amount: 1 }],
+    costs: [{ item: 'part_deimos_plate', amount: 1 }],
   },
   smelter: {
     type: 'smelter',
     code: 'S-09',
-    name: 'Smelter S-09',
+    name: 'Thermal Kiln S-09',
+    faction: 'TRAXUS',
     category: 'production',
-    tier: 1,
-    specs: '4 MW • 1 Input • Tier 1 Ingots',
-    shortDesc: 'Refines raw ore into Tier 1 ingots. Requires power cable connection.',
+    tier: 0,
+    specs: '4 MW • 1 Solid In • Ore Smelting',
+    shortDesc: 'Refines raw Ferrite & Cuprite Ore into Traxus ingots. Requires power cable connection.',
     color: '#e62e4d',
     costs: [
-      { item: 'iron_plate', amount: 3 },
-      { item: 'iron_rod', amount: 2 },
+      { item: 'part_deimos_plate', amount: 3 },
+      { item: 'part_deimos_rod', amount: 2 },
     ],
   },
   constructor: {
     type: 'constructor',
     code: 'C-35',
-    name: 'Fabricator C-35',
+    name: 'Auto-Fabricator C-35',
+    faction: 'TRAXUS',
     category: 'production',
-    tier: 2,
-    specs: '4 MW • 1 Input • Tier 2 Parts',
-    shortDesc: 'Shapes ingots into Tier 2 basic parts. Requires power cable connection.',
+    tier: 0,
+    specs: '4 MW • 1 Solid In • Basic Parts',
+    shortDesc: 'Fabricates plates, rods, filaments, wire, cable, poly-concrete, and bio-cells.',
     color: '#eceff2',
     costs: [
-      { item: 'iron_plate', amount: 4 },
-      { item: 'copper_wire', amount: 4 },
+      { item: 'part_deimos_plate', amount: 4 },
+      { item: 'part_alt_wire', amount: 4 },
     ],
   },
   assembler: {
     type: 'assembler',
     code: 'A-77',
-    name: 'Assembler A-77',
+    name: 'Dual-Feed Integrator A-77',
+    faction: 'CYBERACME',
     category: 'production',
-    tier: 3,
-    specs: '15 MW • 2 Inputs • Tier 3–5 Synth',
-    shortDesc: 'Combines 2 part streams into Tier 3–5 complex parts. Requires power.',
+    tier: 1,
+    specs: '15 MW • 2 Solid In • Multi-Part',
+    shortDesc: 'Combines two solid streams into Reinforced Chassis Plates and advanced sub-assemblies.',
     color: '#15d4b6',
     costs: [
-      { item: 'reinforced_plate', amount: 2 },
-      { item: 'copper_wire', amount: 6 },
+      { item: 'part_reinf_plate', amount: 2 },
+      { item: 'part_alt_wire', amount: 6 },
     ],
   },
   storage: {
     type: 'storage',
     code: 'ST-08',
     name: 'Crate ST-08',
+    faction: 'TRAXUS',
     category: 'storage',
-    tier: 1,
+    tier: 0,
     specs: '24 Slots (50/stack) • 1,200 Max',
-    shortDesc: 'Stores stacked items in a 6×4 grid and feeds forward if belted.',
+    shortDesc: 'Stores stacked items in a 6×4 Marathon cargo grid and feeds forward if belted.',
     color: '#d9e2ec',
-    costs: [{ item: 'iron_plate', amount: 4 }],
+    costs: [{ item: 'part_deimos_plate', amount: 4 }],
   },
   power_pole: {
     type: 'power_pole',
     code: 'P-01',
     name: 'Power Pole P-01',
+    faction: 'CYBERACME',
     category: 'power',
-    tier: 1,
+    tier: 0,
     specs: '4 Cable Ports • Grid Relay',
-    shortDesc: 'Distributes electrical power across generators, poles, and machines via cables.',
+    shortDesc: 'Distributes electrical power across generators, poles, and machines via Altered Wire.',
     color: '#15d4b6',
     costs: [
-      { item: 'iron_rod', amount: 2 },
-      { item: 'copper_wire', amount: 2 },
+      { item: 'part_deimos_rod', amount: 2 },
+      { item: 'part_alt_wire', amount: 2 },
     ],
   },
   biomass_burner: {
     type: 'biomass_burner',
     code: 'G-01',
     name: 'Biomass Burner G-01',
+    faction: 'NUCALORIC',
     category: 'power',
-    tier: 1,
-    specs: '30 MW Output • Burns Leaves/Wood',
-    shortDesc: 'Burns organic Leaves, Wood, Biomass, or Coal to generate 30 MW of grid power.',
+    tier: 0,
+    specs: '30 MW Output • NuCaloric Bio-Fuel',
+    shortDesc: 'Burns Tau-Ceti Biomass, Raw Sparkleaf, Unstable Biomass, or Bio-Cell Briquettes for 30 MW.',
     color: '#b8e617',
     costs: [
-      { item: 'iron_plate', amount: 4 },
-      { item: 'copper_wire', amount: 4 },
+      { item: 'part_deimos_plate', amount: 4 },
+      { item: 'part_alt_wire', amount: 4 },
     ],
   },
 };

@@ -1,3 +1,5 @@
+import { FactionId, ItemCategory, ItemForm, MachineId } from '../data/schema';
+
 /**
  * Shared serializable domain types.
  * Zero Three.js or DOM dependencies — safe to run identically in browser or Node.js authoritative server.
@@ -30,31 +32,8 @@ export function tileKey(gx: number, gz: number): string {
   return `${gx},${gz}`;
 }
 
-export type ItemId =
-  | 'iron_ore'
-  | 'copper_ore'
-  | 'coal'
-  | 'stone'
-  | 'leaves'
-  | 'wood'
-  | 'biomass'
-  | 'concrete'
-  | 'iron_ingot'
-  | 'copper_ingot'
-  | 'steel_ingot'
-  | 'iron_plate'
-  | 'iron_rod'
-  | 'screw'
-  | 'copper_wire'
-  | 'cable'
-  | 'reinforced_plate'
-  | 'rotor'
-  | 'circuit_board'
-  | 'modular_frame'
-  | 'motor'
-  | 'computer'
-  | 'quantum_core'
-  | 'adaptive_unit';
+/** Authoritative snake_case item ID validated by `src/data/items/layer_*.ts` + Zod */
+export type ItemId = string;
 
 export type BuildingType =
   | 'miner'
@@ -80,8 +59,17 @@ export interface ItemDef {
   id: ItemId;
   name: string;
   tier: number;
+  layer: number;
+  faction: FactionId;
+  form: ItemForm;
+  stackSize: number;
   color: string; // Hex color for rendering & UI
   shape: 'ore' | 'ingot' | 'plate' | 'rod' | 'coil' | 'board' | 'frame' | 'core';
+  category?: ItemCategory;
+  energyMJ?: number;
+  sinkPoints: number | null;
+  acquisition?: string;
+  isOrbitalPhasePart?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface RecipeIngredient {
@@ -93,7 +81,10 @@ export interface RecipeDef {
   id: string;
   name: string;
   tier: number;
+  layer: number;
   machine: MachineCategory;
+  /** Authoritative Project Tau Ceti machine class */
+  machineId: MachineId;
   craftTime: number; // seconds
   inputs: RecipeIngredient[];
   output: RecipeIngredient;
@@ -118,6 +109,7 @@ export interface BuildingDef {
   type: BuildingType;
   code: string;
   name: string;
+  faction: FactionId;
   category: BuildingCategory;
   tier: number;
   specs: string;
@@ -131,7 +123,7 @@ export interface ResourceNode {
   id: string;
   gx: number;
   gz: number;
-  resource: 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
+  resource: ItemId;
   purity: 'impure' | 'normal' | 'pure';
 }
 
@@ -175,7 +167,7 @@ export interface BuildingEntity {
   storageSlots: Array<ItemStack | null>;
   /** Extraction timer for miners */
   extractTimer: number;
-  /** Fuel inventory inside generators (leaves, wood, biomass, coal) */
+  /** Fuel inventory inside generators */
   fuelInventory: Partial<Record<ItemId, number>>;
   /** Remaining burn time (seconds) for current fuel unit */
   fuelBurnRemaining: number;
@@ -213,7 +205,7 @@ export interface WorldState {
   tick: number;
   nextEntityId: number;
   nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)
-  flora: Record<string, FloraEntity>; // harvestable trees, bushes & stone boulders keyed by id
+  flora: Record<string, FloraEntity>; // harvestable trees, bushes & regolith boulders keyed by id
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   powerLines: PowerLine[];
   players: Record<string, PlayerState>;
