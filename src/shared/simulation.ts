@@ -1,10 +1,14 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import {
   BUILDINGS,
+  CRADLE_RESEARCH_NODES,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
   getNextScripThreshold,
+  getOverclockPowerMult,
+  getOverclockSpeedMult,
   getRecipesForMachine,
+  isOverclockable,
   isPowerCapable,
   ITEMS,
   MAX_FLUID_BUFFER,
@@ -104,6 +108,7 @@ export class FactorySimulation {
       powerStatus: isPowerCapable(type) ? 'unpowered' : 'none',
       gridCapacityMW: 0,
       gridDemandMW: 0,
+      overclockCores: 0,
     };
   }
 
@@ -175,8 +180,9 @@ export class FactorySimulation {
     addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
     addWire(0, -4, 0, -6);   // Pole 2 -> Fabricator
 
-    // Pre-placed Orbital DCON Uplink terminal near the starter clearing for Phase 1–5 Charter deliveries
+    // Pre-placed Orbital DCON Uplink & Cradle Telemetry Lab framing the starter ops plaza
     addInitial('orbital_uplink', 6, -10, 2);
+    addInitial('telemetry_lab', -6, -10, 2);
 
     // Run one initial power evaluation so initial HUD/LED state is immediately accurate
     this.state = state;
@@ -280,6 +286,34 @@ export class FactorySimulation {
           return {
             ok: true,
             message: `+2 Regolith Aggregate (${flora.hp}/${flora.maxHp} left)`,
+          };
+        } else if (flora.kind === 'catalyst') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'bio_catalyst', 1);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `Collected +1 Anomalous Catalyst! (Total: ${p.inventory.bio_catalyst ?? 0})`,
+            };
+          }
+          return {
+            ok: true,
+            message: `Extracting Anomalous Catalyst (${flora.hp}/${flora.maxHp} left)`,
+          };
+        } else if (flora.kind === 'salvage') {
+          if (flora.hp <= 0) {
+            this.addItem(p.inventory, 'bio_tissue', 2);
+            this.addItem(p.inventory, 'part_deimos_plate', 2);
+            delete this.state.flora[cmd.floraId];
+            return {
+              ok: true,
+              message: `UESC Pod salvaged! +2 Salvage Tissue, +2 Deimosite Plate`,
+            };
+          }
+          this.addItem(p.inventory, 'bio_tissue', 1);
+          return {
+            ok: true,
+            message: `+1 UESC Salvage Tissue (${flora.hp}/${flora.maxHp} left)`,
           };
         } else {
           if (flora.hp <= 0) {
@@ -397,6 +431,9 @@ export class FactorySimulation {
         }
         for (const bi of b.beltItems) {
           this.addItem(p.inventory, bi.item, 1);
+        }
+        if (b.overclockCores > 0) {
+          this.addItem(p.inventory, 'core_overclock', b.overclockCores);
         }
 
         // Remove and refund any power cables connected to this building
@@ -673,6 +710,56 @@ export class FactorySimulation {
         return { ok: true, message: `Printed ${available}x Syndicate Scrip` };
       }
 
+      case 'SET_OVERCLOCK': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || !isOverclockable(b.type)) {
+          return { ok: false, message: 'This unit does not accept Overclock Cores' };
+        }
+        if (cmd.delta > 0) {
+          if (b.overclockCores >= 3) return { ok: false, message: 'Max 3 Overclock Cores installed (250%)' };
+          if ((p.inventory.core_overclock ?? 0) < 1) {
+            return { ok: false, message: 'Need 1x Overclock Core (craft from Anomalous Catalyst)' };
+          }
+          this.removeItem(p.inventory, 'core_overclock', 1);
+          b.overclockCores += 1;
+          this.solvePowerGrids(0);
+          return {
+            ok: true,
+            message: `Installed Overclock Core (${Math.round(getOverclockSpeedMult(b.overclockCores) * 100)}% speed)`,
+          };
+        } else {
+          if (b.overclockCores <= 0) return { ok: false, message: 'No Overclock Cores installed' };
+          b.overclockCores -= 1;
+          this.addItem(p.inventory, 'core_overclock', 1);
+          this.solvePowerGrids(0);
+          return {
+            ok: true,
+            message: `Ejected Overclock Core (${Math.round(getOverclockSpeedMult(b.overclockCores) * 100)}% speed)`,
+          };
+        }
+      }
+
+      case 'COMPLETE_RESEARCH': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const node = CRADLE_RESEARCH_NODES.find((r) => r.id === cmd.researchId);
+        if (!node) return { ok: false, message: 'Unknown Cradle research node' };
+        if (this.state.progression.unlockedResearch.includes(node.id)) {
+          return { ok: false, message: `${node.name} already researched` };
+        }
+        for (const cost of node.costs) {
+          if ((p.inventory[cost.item] ?? 0) < cost.amount) {
+            return { ok: false, message: `Need ${cost.amount}x ${itemLabel(cost.item)}` };
+          }
+        }
+        for (const cost of node.costs) {
+          this.removeItem(p.inventory, cost.item, cost.amount);
+        }
+        this.state.progression.unlockedResearch.push(node.id);
+        return { ok: true, message: `Research Completed: ${node.name}` };
+      }
+
       case 'UNLOCK_MILESTONE': {
         const list =
           cmd.kind === 'research'
@@ -813,6 +900,9 @@ export class FactorySimulation {
             machineDemand = Math.round(activeRec.powerMW.min + (activeRec.powerMW.max - activeRec.powerMW.min) * wave);
           }
         }
+        if (b.overclockCores > 0 && machineDemand > 0) {
+          machineDemand = Math.round(machineDemand * getOverclockPowerMult(b.overclockCores));
+        }
         demandMW += machineDemand;
         if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
           capacityMW += spec.capacityMW;
@@ -870,7 +960,8 @@ export class FactorySimulation {
 
       if (b.powerStatus === 'powered') {
         const cur = b.fluidBuffers[fluidId] ?? 0;
-        b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * dt);
+        const speedMult = getOverclockSpeedMult(b.overclockCores);
+        b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * speedMult * dt);
       }
 
       // Push extracted fluid into any adjacent pipe or fluid consumer
@@ -944,9 +1035,9 @@ export class FactorySimulation {
     if (!node) return;
 
     if (b.powerStatus === 'powered') {
-      // Mk.1 Extractor rates: 30 / 60 / 120 items/min (impure / normal / pure)
+      // Mk.1 Extractor rates: 30 / 60 / 120 items/min (impure / normal / pure), boosted by Overclock Cores
       const interval = node.purity === 'pure' ? 0.5 : node.purity === 'normal' ? 1.0 : 2.0;
-      b.extractTimer += dt;
+      b.extractTimer += dt * getOverclockSpeedMult(b.overclockCores);
       if (b.extractTimer >= interval) {
         const currentOut = b.outputs[node.resource] ?? 0;
         if (currentOut < MAX_MACHINE_BUFFER) {
@@ -972,7 +1063,7 @@ export class FactorySimulation {
       const hasInputs = recipe.inputs.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount);
 
       if (hasInputs && canStoreAllOutputs) {
-        b.craftProgress += dt;
+        b.craftProgress += dt * getOverclockSpeedMult(b.overclockCores);
         if (b.craftProgress >= recipe.craftTime) {
           b.craftProgress -= recipe.craftTime;
           for (const ing of recipe.inputs) {

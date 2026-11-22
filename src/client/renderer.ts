@@ -610,6 +610,9 @@ export class WorldRenderer {
         } else if (b.type === 'shell_armory') {
           mat.emissive.set('#d946ef');
           mat.color.set('#d946ef');
+        } else if (b.type === 'telemetry_lab') {
+          mat.emissive.set('#22c55e');
+          mat.color.set('#22c55e');
         } else {
           const ledColor =
             b.powerStatus !== 'powered'
@@ -639,7 +642,7 @@ export class WorldRenderer {
           entry.animPart.rotation.y = timeSec * 0.9;
         } else if (b.type === 'sink') {
           entry.animPart.rotation.x = timeSec * 8.0;
-        } else if (b.type === 'shell_armory') {
+        } else if (b.type === 'shell_armory' || b.type === 'telemetry_lab') {
           entry.animPart.rotation.y = timeSec * 1.8;
         }
       }
@@ -715,6 +718,7 @@ export class WorldRenderer {
       orbital_uplink: 3.6,
       sink: 2.25,
       shell_armory: 2.0,
+      telemetry_lab: 2.2,
     };
     const wx = b.gx * TILE_SIZE;
     const wz = b.gz * TILE_SIZE;
@@ -1043,6 +1047,57 @@ export class WorldRenderer {
       return g;
     }
 
+    if (f.kind === 'catalyst') {
+      // Glowing Sekiguchi emerald Anomalous Catalyst crystal spire
+      const g = new THREE.Group();
+      const baseMat = new THREE.MeshStandardMaterial({ color: '#1b2b22', roughness: 0.85 });
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: '#4ade80',
+        emissive: '#22c55e',
+        emissiveIntensity: 1.15,
+        roughness: 0.18,
+        metalness: 0.2,
+      });
+      const baseRock = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.24, 7), baseMat);
+      baseRock.position.y = 0.12;
+      g.add(baseRock);
+
+      const mainCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), crystalMat);
+      mainCrystal.scale.set(0.65, 1.85, 0.65);
+      mainCrystal.position.y = 0.82;
+      mainCrystal.castShadow = true;
+      g.add(mainCrystal);
+
+      for (const [ox, oz, rot] of [[-0.26, 0.18, 0.35], [0.24, -0.16, -0.32]]) {
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), crystalMat);
+        shard.scale.set(0.6, 1.6, 0.6);
+        shard.position.set(ox, 0.48, oz);
+        shard.rotation.z = rot;
+        g.add(shard);
+      }
+      return g;
+    }
+
+    if (f.kind === 'salvage') {
+      // Crashed UESC Salvage Pod with blinking Sekiguchi lime telemetry beacon
+      const g = new THREE.Group();
+      const podMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.55, metalness: 0.45 });
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: '#22c55e',
+        emissive: '#16a34a',
+        emissiveIntensity: 0.9,
+      });
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.62, 0.78), podMat);
+      hull.position.y = 0.32;
+      hull.rotation.set(0.14, rand() * Math.PI, -0.18);
+      hull.castShadow = true;
+      g.add(hull);
+      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.22, 8), accentMat);
+      beacon.position.set(0, 0.68, 0);
+      g.add(beacon);
+      return g;
+    }
+
     // Natural harvestable Tau Ceti woodland bush (rich olive/emerald leafy clusters + woody stems)
     const g = new THREE.Group();
     const leafA = new THREE.MeshStandardMaterial({ color: '#3f6e27', roughness: 0.8 });
@@ -1123,7 +1178,7 @@ export class WorldRenderer {
   private isBuildingActive(b: BuildingEntity): boolean {
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
     if (b.type === 'coal_generator') return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
-    if (b.type === 'orbital_uplink' || b.type === 'shell_armory') return true;
+    if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
     if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'sink') return b.powerStatus === 'powered';
     if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
       if (b.powerStatus !== 'powered') return false;
@@ -1237,6 +1292,33 @@ export class WorldRenderer {
         emissive: '#0284c7',
         badge: '#7dd3fc',
         label: 'H2O',
+      },
+      ore_aurelite: {
+        rockBase: '#4f4222',
+        oreColor: '#f5c842',
+        metalness: 0.85,
+        roughness: 0.24,
+        emissive: '#b45309',
+        badge: '#fde047',
+        label: 'AU',
+      },
+      ore_quartz: {
+        rockBase: '#3c2542',
+        oreColor: '#e879f9',
+        metalness: 0.3,
+        roughness: 0.16,
+        emissive: '#a21caf',
+        badge: '#f5d0fe',
+        label: 'QZ',
+      },
+      ore_brimstone: {
+        rockBase: '#4a4318',
+        oreColor: '#eab308',
+        metalness: 0.15,
+        roughness: 0.65,
+        emissive: '#a16207',
+        badge: '#fef08a',
+        label: 'BR',
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2177,6 +2259,62 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(1.86);
+    } else if (type === 'telemetry_lab') {
+      // Sekiguchi Cradle Telemetry Lab (CTL-03): Emerald & Ceramic-White holographic xenobiology & faction research console
+      const greenMat = new THREE.MeshStandardMaterial({
+        color: '#22c55e',
+        emissive: '#16a34a',
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+        metalness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#13261d',
+        fg: '#86efac',
+        accent: '#22c55e',
+        code: 'CTL03',
+        subcode: 'SEKIGUCHI // LAB',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const consoleBase = new THREE.Mesh(
+        new THREE.BoxGeometry(1.86, 1.06, 1.72),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 })
+      );
+      consoleBase.position.y = 0.53;
+      consoleBase.castShadow = true;
+      consoleBase.receiveShadow = true;
+      group.add(consoleBase);
+
+      // Emerald holographic emitter ring on top of console
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.06, 8, 20), greenMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, 1.12, 0);
+      group.add(ring);
+
+      // Rotating dual-crystal holographic telemetry analyzer
+      const holoGroup = new THREE.Group();
+      holoGroup.position.set(0, 1.68, 0);
+      const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.MeshStandardMaterial({
+          color: '#86efac',
+          emissive: '#22c55e',
+          emissiveIntensity: 1.3,
+          wireframe: true,
+        })
+      );
+      crystal.scale.set(0.75, 1.45, 0.75);
+      holoGroup.add(crystal);
+
+      const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.035, 6, 18), greenMat);
+      orbitRing.rotation.x = 0.65;
+      holoGroup.add(orbitRing);
+      group.add(holoGroup);
+      animPart = holoGroup;
+
+      addStatusLed(2.24);
     }
 
     return { group, type, animPart, led };

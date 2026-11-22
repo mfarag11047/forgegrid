@@ -229,6 +229,14 @@ export function getWorldOreNodes(): Array<{
     { gx: -30, gz: 26, resource: 'ore_regolith', purity: 'normal' },
     { gx: 2, gz: 38, resource: 'ore_cuprite', purity: 'pure' },
     { gx: 9, gz: 44, resource: 'ore_carbonite', purity: 'pure' },
+
+    // Layer 3 Faction Exotic Deposits (Aurelite, Silicate Quartz & Sulfuric Brimstone)
+    { gx: -14, gz: -12, resource: 'ore_aurelite', purity: 'normal' },
+    { gx: 14, gz: -14, resource: 'ore_quartz', purity: 'normal' },
+    { gx: -12, gz: 8, resource: 'ore_brimstone', purity: 'normal' },
+    { gx: 36, gz: -36, resource: 'ore_aurelite', purity: 'pure' },
+    { gx: -40, gz: -22, resource: 'ore_quartz', purity: 'pure' },
+    { gx: 24, gz: 36, resource: 'ore_brimstone', purity: 'pure' },
   ];
 }
 
@@ -265,7 +273,7 @@ export function generateWorldFlora(
   const flora: Record<string, FloraEntity> = {};
   const rand = createSeededRandom(7331);
 
-  const addFlora = (kind: 'tree' | 'bush' | 'stone', x: number, z: number, height: number) => {
+  const addFlora = (kind: FloraEntity['kind'], x: number, z: number, height: number) => {
     const id = allocId();
     const maxHp = kind === 'tree' ? 4 : kind === 'stone' ? 3 : 2;
     flora[id] = {
@@ -374,6 +382,41 @@ export function generateWorldFlora(
     if (getTerrainSlope(rx, rz) > 0.55) continue;
     if (isGameplayClearZone(rx, rz, oreNodes, 1.2) || isPointInMarsh(rx, rz, -0.3)) continue;
     addFlora('stone', rx, rz, 0.65 + rand() * 1.15);
+  }
+
+  // Layer 3 Sekiguchi Exploration Collectibles: Anomalous Catalyst crystal spires & crashed UESC Salvage Pods
+  const catalystSpots: Array<[number, number]> = [
+    [-10.5, 6.2],
+    [11.2, -3.5],
+    [16.5, -18.0],
+    [-22.0, -24.0],
+    [24.0, -40.0],
+    [-46.0, -52.0],
+    [54.0, -42.0],
+    [62.0, 24.0],
+    [-58.0, 32.0],
+    [14.0, 56.0],
+    [-18.0, 48.0],
+    [42.0, 12.0],
+  ];
+  for (const [cx, cz] of catalystSpots) {
+    addFlora('catalyst', cx, cz, 1.15);
+  }
+
+  const salvageSpots: Array<[number, number]> = [
+    [9.8, 6.0],
+    [-14.0, -14.5],
+    [22.5, -28.0],
+    [-34.0, -16.0],
+    [60.0, -52.0],
+    [-60.0, -56.0],
+    [72.0, 30.0],
+    [-68.0, 38.0],
+    [4.0, 74.0],
+    [-28.0, 14.0],
+  ];
+  for (const [sx, sz] of salvageSpots) {
+    addFlora('salvage', sx, sz, 1.0);
   }
 
   return flora;

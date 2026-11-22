@@ -558,6 +558,10 @@ function frame(now: number): void {
         ui.setTargetPromptHtml(`${holdGlyph} Harvest Tree (${fl.hp}/${fl.maxHp}) — Yields Tau-Ceti Biomass &amp; Sparkleaf`);
       } else if (fl.kind === 'stone') {
         ui.setTargetPromptHtml(`${holdGlyph} Mine Regolith Boulder (${fl.hp}/${fl.maxHp}) — Yields Regolith Aggregate`);
+      } else if (fl.kind === 'catalyst') {
+        ui.setTargetPromptHtml(`${holdGlyph} Collect Anomalous Catalyst (${fl.hp}/${fl.maxHp}) — Sekiguchi Overclock Crystal`);
+      } else if (fl.kind === 'salvage') {
+        ui.setTargetPromptHtml(`${holdGlyph} Salvage UESC Pod (${fl.hp}/${fl.maxHp}) — Yields Salvage Tissue`);
       } else {
         ui.setTargetPromptHtml(`${holdGlyph} Harvest Sparkleaf Flora (${fl.hp}/${fl.maxHp}) — Yields Raw Sparkleaf`);
       }

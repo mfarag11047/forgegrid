@@ -142,6 +142,121 @@ export function isFluidBuilding(type: BuildingType): boolean {
   return type === 'fluid_extractor' || type === 'pipe' || type === 'coal_generator';
 }
 
+export function isOverclockable(type: BuildingType): boolean {
+  return (
+    type === 'miner' ||
+    type === 'fluid_extractor' ||
+    type === 'smelter' ||
+    type === 'foundry' ||
+    type === 'constructor' ||
+    type === 'assembler'
+  );
+}
+
+/** Each Sekiguchi Overclock Core adds +50% speed (0..3 -> 100%, 150%, 200%, 250%). */
+export function getOverclockSpeedMult(cores: number): number {
+  const clamped = Math.max(0, Math.min(3, Math.floor(cores)));
+  return 1 + clamped * 0.5;
+}
+
+/** Realistic non-linear overclock power draw exponent (clock^1.3219). */
+export function getOverclockPowerMult(cores: number): number {
+  return Math.pow(getOverclockSpeedMult(cores), 1.3219);
+}
+
+export interface CradleResearchNode {
+  id: string;
+  name: string;
+  faction: 'CYBERACME' | 'ARACHNE' | 'MIDA' | 'SEKIGUCHI';
+  treeName: string;
+  unlocksSummary: string;
+  costs: Array<{ item: ItemId; amount: number }>;
+}
+
+/** Layer 3 Cradle Telemetry Lab — 4 Early Faction Side-Trees */
+export const CRADLE_RESEARCH_NODES: CradleResearchNode[] = [
+  // CYBERACME Aurelite Tree
+  {
+    id: 'cradle_aurelite_ingots',
+    name: 'Aurelite Metallurgy',
+    faction: 'CYBERACME',
+    treeName: 'Aurelite Electronics',
+    unlocksSummary: 'Aurelite Ingots & Anomalous Wire',
+    costs: [{ item: 'ore_aurelite', amount: 10 }],
+  },
+  {
+    id: 'cradle_aurelite_limiter',
+    name: 'Logic Limiter Architecture',
+    faction: 'CYBERACME',
+    treeName: 'Aurelite Electronics',
+    unlocksSummary: 'Logic Limiters & Smart Telemetry',
+    costs: [
+      { item: 'part_anom_wire', amount: 25 },
+      { item: 'part_cuprite_foil', amount: 10 },
+    ],
+  },
+  // ARACHNE Silicate Quartz Tree
+  {
+    id: 'cradle_quartz_crystal',
+    name: 'Optic Lattice Cutting',
+    faction: 'ARACHNE',
+    treeName: 'Silicate Quartz',
+    unlocksSummary: 'Optic Crystals & Refined Silica',
+    costs: [{ item: 'ore_quartz', amount: 10 }],
+  },
+  {
+    id: 'cradle_quartz_oscillator',
+    name: 'Thoughtwave Resonance',
+    faction: 'ARACHNE',
+    treeName: 'Silicate Quartz',
+    unlocksSummary: 'Thoughtwave Oscillators',
+    costs: [
+      { item: 'part_opt_crys', amount: 15 },
+      { item: 'part_silica', amount: 20 },
+    ],
+  },
+  // MIDA Sulfuric Brimstone Tree
+  {
+    id: 'cradle_mida_fuel',
+    name: 'Compacted Thermal Fuel',
+    faction: 'MIDA',
+    treeName: 'Sulfuric Ordnance',
+    unlocksSummary: 'Compacted Carbonite (630 MJ) & Volatile Compound',
+    costs: [
+      { item: 'ore_brimstone', amount: 10 },
+      { item: 'ore_carbonite', amount: 10 },
+    ],
+  },
+  {
+    id: 'cradle_mida_breach',
+    name: 'Breach & EMP Demolitions',
+    faction: 'MIDA',
+    treeName: 'Sulfuric Ordnance',
+    unlocksSummary: 'Breach Charges & EMP Breach Charges',
+    costs: [
+      { item: 'ord_vol_comp', amount: 15 },
+      { item: 'part_press_cond', amount: 10 },
+    ],
+  },
+  // SEKIGUCHI Catalysts & Overclocking Tree
+  {
+    id: 'cradle_sekiguchi_overclock',
+    name: 'Catalyst Overclocking',
+    faction: 'SEKIGUCHI',
+    treeName: 'Xenobiology & Overclock',
+    unlocksSummary: 'Overclock Cores (+50%–+150% Machine Clock)',
+    costs: [{ item: 'bio_catalyst', amount: 1 }],
+  },
+  {
+    id: 'cradle_sekiguchi_synthsilk',
+    name: 'Salvage Tissue & Synthsilk',
+    faction: 'SEKIGUCHI',
+    treeName: 'Xenobiology & Overclock',
+    unlocksSummary: 'Genetic Telemetry Capsules (1,000 Sink Pts) & Synthsilk',
+    costs: [{ item: 'bio_tissue', amount: 2 }],
+  },
+];
+
 export interface PowerSpec {
   demandMW: number;
   capacityMW: number;
@@ -164,6 +279,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   orbital_uplink: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  telemetry_lab: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
 };
 
 export function isPowerCapable(type: BuildingType): boolean {
@@ -397,6 +513,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     costs: [
       { item: 'part_deimos_plate', amount: 6 },
       { item: 'part_deimos_rod', amount: 6 },
+    ],
+  },
+  telemetry_lab: {
+    type: 'telemetry_lab',
+    code: 'CTL-03',
+    name: 'Cradle Telemetry Lab',
+    faction: 'SEKIGUCHI',
+    category: 'special',
+    tier: 3,
+    specs: '0 MW • 4 Faction Research Trees',
+    shortDesc: 'Analyzes Aurelite, Silicate Quartz, Brimstone, and Sekiguchi Catalysts across faction research trees.',
+    color: '#22c55e',
+    costs: [
+      { item: 'part_reinf_plate', amount: 4 },
+      { item: 'part_cond_cable', amount: 6 },
+      { item: 'part_alt_wire', amount: 12 },
     ],
   },
 };

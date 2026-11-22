@@ -4,9 +4,13 @@ import {
   BUILDING_CATEGORIES,
   BUILDING_LIST,
   BUILDINGS,
+  CRADLE_RESEARCH_NODES,
   FUEL_BURN_SECONDS,
   getNextScripThreshold,
+  getOverclockPowerMult,
+  getOverclockSpeedMult,
   getRecipesForMachine,
+  isOverclockable,
   ITEMS,
   LAYER_LABELS,
   MAX_FLUID_BUFFER,
@@ -376,7 +380,11 @@ export class GameUI {
     let totalDemand = 0;
     let anyOverload = false;
     for (const b of buildings) {
-      totalDemand += POWER_SPECS[b.type].demandMW;
+      let draw = POWER_SPECS[b.type].demandMW;
+      if (b.overclockCores > 0 && draw > 0) {
+        draw = Math.round(draw * getOverclockPowerMult(b.overclockCores));
+      }
+      totalDemand += draw;
       if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
         totalCap += POWER_SPECS[b.type].capacityMW;
       } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
@@ -655,7 +663,8 @@ export class GameUI {
       gridDemandMW: b.gridDemandMW,
       fuelActive: b.fuelBurnRemaining > 0,
       powerLines: b.type === 'power_pole' ? state.powerLines.length : 0,
-      progression: b.type === 'orbital_uplink' || b.type === 'sink' ? state.progression : null,
+      overclockCores: b.overclockCores,
+      progression: b.type === 'orbital_uplink' || b.type === 'sink' || b.type === 'telemetry_lab' ? state.progression : null,
       playerInv: player?.inventory ?? {},
     });
 
@@ -678,7 +687,8 @@ export class GameUI {
       b.type === 'assembler' ||
       b.type === 'sink'
     ) {
-      const drawMW = POWER_SPECS[b.type].demandMW;
+      const baseMW = POWER_SPECS[b.type].demandMW;
+      const drawMW = b.overclockCores > 0 ? Math.round(baseMW * getOverclockPowerMult(b.overclockCores)) : baseMW;
       const banner = document.createElement('div');
       const statusClass = b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered';
       banner.className = `power-banner ${statusClass}`;
@@ -692,6 +702,10 @@ export class GameUI {
       container.appendChild(banner);
     }
 
+    if (isOverclockable(b.type)) {
+      this.renderOverclockBar(container, b, state);
+    }
+
     if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
       this.renderProcessorPanel(container, b, state);
     } else if (b.type === 'storage') {
@@ -702,6 +716,8 @@ export class GameUI {
       this.renderSinkPanel(container, b, state);
     } else if (b.type === 'shell_armory') {
       this.renderShellArmoryPanel(container, state);
+    } else if (b.type === 'telemetry_lab') {
+      this.renderTelemetryLabPanel(container, state);
     } else if (b.type === 'fluid_extractor') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -1683,6 +1699,142 @@ export class GameUI {
         );
       });
       parent.appendChild(loadGrid);
+    }
+  }
+
+  private renderOverclockBar(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    const haveCores = player?.inventory.core_overclock ?? 0;
+    const speedPct = Math.round(getOverclockSpeedMult(b.overclockCores) * 100);
+
+    const bar = document.createElement('div');
+    bar.className = 'storage-topbar';
+    bar.style.marginBottom = '10px';
+    bar.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px;color:#4ade80">
+          SEKIGUCHI OVERCLOCK // ${speedPct}% SPEED (${b.overclockCores}/3 CORES)
+        </div>
+        <div class="recipe-meta">Overclock Cores in Inventory: ${haveCores}</div>
+      </div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.gap = '6px';
+
+    const minusBtn = document.createElement('button');
+    minusBtn.className = 'btn secondary';
+    minusBtn.textContent = '- Core';
+    minusBtn.disabled = b.overclockCores <= 0;
+    minusBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_OVERCLOCK',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        delta: -1,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+
+    const plusBtn = document.createElement('button');
+    plusBtn.className = 'btn';
+    plusBtn.textContent = '+ Core';
+    plusBtn.disabled = b.overclockCores >= 3 || haveCores <= 0;
+    plusBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_OVERCLOCK',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        delta: 1,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+
+    actions.appendChild(minusBtn);
+    actions.appendChild(plusBtn);
+    bar.appendChild(actions);
+    parent.appendChild(bar);
+  }
+
+  private renderTelemetryLabPanel(parent: HTMLElement, state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    const completed = state.progression.unlockedResearch;
+
+    const banner = document.createElement('div');
+    banner.className = 'power-banner powered';
+    banner.innerHTML = `
+      <span>🧬 CRADLE TELEMETRY LAB • ${completed.length}/${CRADLE_RESEARCH_NODES.length} ANALYZED</span>
+      <span>${state.progression.sandboxUnlockAll ? 'PLAYTEST: ALL UNLOCKED' : 'GATING ACTIVE'}</span>
+    `;
+    parent.appendChild(banner);
+
+    const hint = document.createElement('p');
+    hint.className = 'recipe-meta';
+    hint.style.marginBottom = '10px';
+    hint.textContent =
+      'Analyze exotic samples from the 4 Megacorp Faction Trees. Nearby deposits: Aurelite (-14,-12), Silicate Quartz (14,-14), Sulfuric Brimstone (-12,8), plus glowing Sekiguchi Catalyst crystals & UESC Salvage Pods around spawn!';
+    parent.appendChild(hint);
+
+    const factions: Array<'CYBERACME' | 'ARACHNE' | 'MIDA' | 'SEKIGUCHI'> = [
+      'CYBERACME',
+      'ARACHNE',
+      'MIDA',
+      'SEKIGUCHI',
+    ];
+
+    for (const fac of factions) {
+      const nodes = CRADLE_RESEARCH_NODES.filter((n) => n.faction === fac);
+      const facColor = FACTION_COLORS[fac].primary;
+      const h = document.createElement('div');
+      h.className = 'section-label';
+      h.style.marginTop = '10px';
+      h.style.color = facColor;
+      h.textContent = `[${fac}] ${nodes[0]?.treeName ?? fac}`;
+      parent.appendChild(h);
+
+      for (const node of nodes) {
+        const isDone = completed.includes(node.id);
+        const canAnalyze =
+          !isDone && Boolean(player && node.costs.every((c) => (player.inventory[c.item] ?? 0) >= c.amount));
+        const costBadges = node.costs
+          .map(
+            (c) =>
+              `<span class="mini-item-chip" title="${ITEMS[c.item].name} (Have ${player?.inventory[c.item] ?? 0})"><img src="${getItemIcon(c.item)}" alt="${ITEMS[c.item].name}" />${player?.inventory[c.item] ?? 0}/${c.amount}</span>`
+          )
+          .join(' + ');
+
+        const row = document.createElement('div');
+        row.className = `recipe-row${isDone ? ' selected' : ''}`;
+        row.innerHTML = `
+          <div class="recipe-meta">
+            <strong>${isDone ? '✓ ' : ''}${node.name}</strong> <span style="color:#94a3b8">— ${node.unlocksSummary}</span>
+            <div class="recipe-icons-line">${costBadges}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        btn.className = `btn${isDone ? ' secondary' : ''}`;
+        btn.textContent = isDone ? 'Analyzed' : 'Analyze';
+        btn.disabled = isDone || !canAnalyze;
+        btn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'COMPLETE_RESEARCH',
+            playerId: this.transport.localPlayerId,
+            researchId: node.id,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastInspectorSig = '';
+          this.renderInspector(this.transport.getWorldState());
+        });
+        row.appendChild(btn);
+        parent.appendChild(row);
+      }
     }
   }
 }

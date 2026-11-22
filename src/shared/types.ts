@@ -50,7 +50,8 @@ export type BuildingType =
   | 'coal_generator'
   | 'orbital_uplink'
   | 'sink'
-  | 'shell_armory';
+  | 'shell_armory'
+  | 'telemetry_lab';
 
 export type MachineCategory = 'smelter' | 'foundry' | 'constructor' | 'assembler' | 'shell_armory';
 
@@ -135,7 +136,7 @@ export interface ResourceNode {
   purity: 'impure' | 'normal' | 'pure';
 }
 
-export type FloraKind = 'tree' | 'bush' | 'stone';
+export type FloraKind = 'tree' | 'bush' | 'stone' | 'catalyst' | 'salvage';
 
 export interface FloraEntity {
   id: string;
@@ -187,6 +188,8 @@ export interface BuildingEntity {
   powerStatus: PowerStatus;
   gridCapacityMW: number;
   gridDemandMW: number;
+  /** Installed Sekiguchi Overclock Cores (0..3 -> 100%..250% production speed) */
+  overclockCores: number;
 }
 
 export interface PlayerState {
@@ -246,6 +249,8 @@ export type GameCommand =
   | { type: 'SUBMIT_ORBITAL_PART'; playerId: string; itemId: string; amount: number }
   | { type: 'SINK_ITEM'; playerId: string; gx: number; gz: number; itemId: ItemId; amount: number }
   | { type: 'PRINT_SCRIP'; playerId: string }
+  | { type: 'SET_OVERCLOCK'; playerId: string; gx: number; gz: number; delta: 1 | -1 }
+  | { type: 'COMPLETE_RESEARCH'; playerId: string; researchId: string }
   | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
   | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean };
 

@@ -228,6 +228,11 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       halfZ = 0.92;
       height = 1.95;
       break;
+    case 'telemetry_lab':
+      halfX = 0.94;
+      halfZ = 0.94;
+      height = 2.2;
+      break;
   }
 
   return {

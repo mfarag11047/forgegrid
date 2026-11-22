@@ -39,3 +39,12 @@
   - **Alloy Crucible AC-16 (`TRAXUS`, 16 MW)**: Dedicated 2-solid-input smelter fusing Ferrite + Carbonite into Traxus Steel Ingots.
 - Added **Carbonite Ore (`CB`)** and **Coolant Water Basin (`H2O`)** deposits across the starter valley and frontier in `src/shared/worldGen.ts`, plus bespoke 128×128 icons for all 13 Layer 2 items in `src/client/itemIcons.ts`.
 - Verified with `npm.cmd run test:dag` (39 items, 32 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 4 — Layer 3: Cradle Telemetry Lab — 4 Early Faction Side-Trees (18 Items, 13 Recipes)
+- Added `src/data/items/layer_3.ts` with all 18 authoritative Layer 3 items across `CYBERACME` (`ore_aurelite`, `ingot_aurelite`, `part_anom_wire`, `elec_logic_lim`), `ARACHNE` (`ore_quartz`, `part_opt_crys`, `part_silica`, `elec_oscillator`), `MIDA` (`ore_brimstone`, `fuel_comp_carb`, `ord_vol_comp`, `ord_breach_chg`, `ord_emp_chg`), and `SEKIGUCHI` (`bio_catalyst`, `core_overclock`, `bio_tissue`, `bio_dna_cap`, `bio_synthsilk`), registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_3.ts` with 13 forward-only Layer 3 recipes (including hand-craftable `Thoughtwave Oscillator` on `quad_assembler`) and registered in `src/data/recipes/index.ts`.
+- Added **Cradle Telemetry Lab (`CTL-03`, `SEKIGUCHI`, 0 MW)** (`16` total units in `[Q]` Build Catalog), pre-placed at `(-6, -10)` opposite the Orbital DCON Uplink, featuring an interactive 4-Faction Research Tree UI (`COMPLETE_RESEARCH`) and field deposit coordinate guide.
+- Implemented **Sekiguchi Overclocking (`core_overclock` slots)** on all extractors, smelters, crucibles, fabricators, and integrators (`SET_OVERCLOCK`: 0–3 cores → 100%–250% speed with `clock^1.3219` power draw scaling, refunded on dismantle).
+- Added world deposits for **Aurelite (`AU`)**, **Silicate Quartz (`QZ`)**, and **Sulfuric Brimstone (`BR`)**, plus harvestable glowing **Anomalous Catalyst** crystal spires and crashed **UESC Salvage Pods** in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
+- Verified with `npm.cmd run test:dag` (57 items, 45 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
