@@ -631,11 +631,11 @@ export class WorldRenderer {
           entry.animPart.position.y = 1.45 + Math.sin(timeSec * 4.5) * 0.22;
         } else if (b.type === 'constructor') {
           entry.animPart.position.y = 1.18 + Math.sin(timeSec * 6.5) * 0.14;
-        } else if (b.type === 'foundry' || b.type === 'refinery') {
+        } else if (b.type === 'foundry' || b.type === 'refinery' || b.type === 'blender') {
           entry.animPart.rotation.y = timeSec * 3.2;
         } else if (b.type === 'packager') {
           entry.animPart.position.y = 1.05 + Math.sin(timeSec * 7.5) * 0.14;
-        } else if (b.type === 'assembler') {
+        } else if (b.type === 'assembler' || b.type === 'manufacturer') {
           entry.animPart.rotation.y = timeSec * 2.8;
           entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
         } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator') {
@@ -715,8 +715,10 @@ export class WorldRenderer {
       foundry: 2.75,
       constructor: 2.15,
       assembler: 2.08,
+      manufacturer: 2.55,
       refinery: 3.45,
       packager: 2.18,
+      blender: 3.05,
       belt: 0.8,
       pipe: 0.72,
       storage: 1.7,
@@ -1341,6 +1343,15 @@ export class WorldRenderer {
         badge: '#a855f7',
         label: 'OIL',
         darkSign: true,
+      },
+      ore_cetinite: {
+        rockBase: '#5c3428',
+        oreColor: '#d97757',
+        metalness: 0.48,
+        roughness: 0.42,
+        emissive: '#9a3412',
+        badge: '#fdba74',
+        label: 'CT',
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2483,6 +2494,112 @@ export class WorldRenderer {
       group.add(pinCap);
 
       addStatusLed(1.78);
+    } else if (type === 'manufacturer') {
+      // CyberAcme Quad-Core Assembler (QA-55): Heavy 4-input robotic chassis with dual holographic gimbal
+      const cyanMat = new THREE.MeshStandardMaterial({
+        color: '#06b6d4',
+        emissive: '#0891b2',
+        emissiveIntensity: 0.75,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: '#06b6d4',
+        code: 'QA55',
+        subcode: 'CYBERACME // QUAD',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.94, 1.38, 1.94),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.32 })
+      );
+      base.position.y = 0.69;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // 4 rear solid intake bezels (+Z)
+      for (const ix of [-0.6, -0.2, 0.2, 0.6]) {
+        const port = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.16), cyanMat);
+        port.position.set(ix, 0.62, 0.99);
+        group.add(port);
+      }
+
+      // Rotating quad-axis holographic assembly core on top
+      const coreGroup = new THREE.Group();
+      coreGroup.position.set(0, 1.82, 0);
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 16), cyanMat);
+      coreGroup.add(outerRing);
+      const innerCube = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), tealMat);
+      coreGroup.add(innerCube);
+      group.add(coreGroup);
+      animPart = coreGroup;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.15, 6), carbonMat);
+      pinMast.position.set(0, 1.96, -0.64);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), cyanMat);
+      pinCap.position.set(0, 2.55, -0.64);
+      group.add(pinCap);
+
+      addStatusLed(1.52);
+    } else if (type === 'blender') {
+      // Sekiguchi Phase-Mix Reactor (PM-75): Pressurized spherical chemical mixer with glowing emerald core & twin silos
+      const greenMat = new THREE.MeshStandardMaterial({
+        color: '#22c55e',
+        emissive: '#16a34a',
+        emissiveIntensity: 0.85,
+        roughness: 0.22,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#14261c',
+        fg: '#86efac',
+        accent: '#22c55e',
+        code: 'PM75',
+        subcode: 'SEKIGUCHI // MIXER',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.92, 1.18, 1.92),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.35 })
+      );
+      base.position.y = 0.59;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Central pressurized spherical reactor chamber
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.68, 14, 12), chromeMat);
+      sphere.position.set(0, 1.72, 0);
+      sphere.castShadow = true;
+      group.add(sphere);
+
+      // Spinning glowing orbital impeller collar around sphere
+      const impeller = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.08, 8, 18), greenMat);
+      impeller.rotation.x = Math.PI / 2;
+      impeller.position.set(0, 1.72, 0);
+      group.add(impeller);
+      animPart = impeller;
+
+      // Twin side reagent sight cylinders
+      for (const sx of [-0.68, 0.68]) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.1, 10), greenMat);
+        cyl.position.set(sx, 1.65, 0.48);
+        group.add(cyl);
+      }
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.25, 6), whiteMat);
+      pinMast.position.set(0, 2.42, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), greenMat);
+      pinCap.position.set(0, 3.05, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(2.48);
     }
 
     return { group, type, animPart, led };

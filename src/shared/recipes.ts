@@ -44,10 +44,14 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'foundry';
     case 'auto_fabricator':
       return 'constructor';
+    case 'quad_assembler':
+      return 'manufacturer';
     case 'petro_separator':
       return 'refinery';
     case 'canister_sealer':
       return 'packager';
+    case 'phase_reactor':
+      return 'blender';
     case 'shell_armory':
       return 'shell_armory';
     default:
@@ -149,6 +153,7 @@ export function isFluidBuilding(type: BuildingType): boolean {
     type === 'coal_generator' ||
     type === 'refinery' ||
     type === 'packager' ||
+    type === 'blender' ||
     type === 'fuel_generator'
   );
 }
@@ -159,8 +164,10 @@ export function isProcessorBuilding(type: BuildingType): boolean {
     type === 'foundry' ||
     type === 'constructor' ||
     type === 'assembler' ||
+    type === 'manufacturer' ||
     type === 'refinery' ||
-    type === 'packager'
+    type === 'packager' ||
+    type === 'blender'
   );
 }
 
@@ -298,8 +305,10 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   foundry: { demandMW: 16, capacityMW: 0, maxConnections: 1 },
   constructor: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
   assembler: { demandMW: 15, capacityMW: 0, maxConnections: 1 },
+  manufacturer: { demandMW: 55, capacityMW: 0, maxConnections: 1 },
   refinery: { demandMW: 30, capacityMW: 0, maxConnections: 1 },
   packager: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
+  blender: { demandMW: 75, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -470,6 +479,38 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     costs: [
       { item: 'part_trax_beam', amount: 4 },
       { item: 'part_polymer', amount: 6 },
+    ],
+  },
+  manufacturer: {
+    type: 'manufacturer',
+    code: 'QA-55',
+    name: 'Quad-Core Assembler QA-55',
+    faction: 'CYBERACME',
+    category: 'production',
+    tier: 5,
+    specs: '55 MW • 4 Solid In • Supercomputers',
+    shortDesc: 'Combines up to 4 solid streams into Heavy Frames, Compute Cores, Supercomputers & Phase 3–5 drives.',
+    color: '#06b6d4',
+    costs: [
+      { item: 'part_servo_motor', amount: 2 },
+      { item: 'part_polymer', amount: 10 },
+      { item: 'part_cond_cable', amount: 12 },
+    ],
+  },
+  blender: {
+    type: 'blender',
+    code: 'PM-75',
+    name: 'Phase-Mix Reactor PM-75',
+    faction: 'SEKIGUCHI',
+    category: 'production',
+    tier: 5,
+    specs: '75 MW • 2S+2F In → 1S+1F Out',
+    shortDesc: 'High-pressure multi-phase mixer for Volt Batteries, Cryo-Cooling, Rocket Fuel & Isotope cells.',
+    color: '#22c55e',
+    costs: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'elec_compute', amount: 2 },
+      { item: 'part_clad_cet', amount: 8 },
     ],
   },
   storage: {

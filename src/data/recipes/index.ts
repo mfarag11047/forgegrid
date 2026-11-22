@@ -4,6 +4,7 @@ import { LAYER_1_RECIPES } from './layer_1';
 import { LAYER_2_RECIPES } from './layer_2';
 import { LAYER_3_RECIPES } from './layer_3';
 import { LAYER_4_RECIPES } from './layer_4';
+import { LAYER_5_RECIPES } from './layer_5';
 
 /**
  * Merged Project Tau Ceti Recipe Registry.
@@ -15,6 +16,7 @@ export const RECIPE_LAYERS: readonly (readonly RecipeDefinition[])[] = [
   LAYER_2_RECIPES,
   LAYER_3_RECIPES,
   LAYER_4_RECIPES,
+  LAYER_5_RECIPES,
 ];
 
 export const ALL_TAU_CETI_RECIPES: RecipeDefinition[] = RECIPE_LAYERS.flat();

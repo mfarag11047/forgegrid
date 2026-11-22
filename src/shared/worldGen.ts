@@ -243,6 +243,12 @@ export function getWorldOreNodes(): Array<{
     { gx: 22, gz: -38, resource: 'fld_crude', purity: 'pure' },
     { gx: -38, gz: 12, resource: 'fld_crude', purity: 'pure' },
     { gx: 32, gz: 32, resource: 'fld_crude', purity: 'normal' },
+
+    // Layer 5 High-Altitude / Frontier Cetinite Ore Nodes
+    { gx: 18, gz: -6, resource: 'ore_cetinite', purity: 'normal' },
+    { gx: -26, gz: -14, resource: 'ore_cetinite', purity: 'pure' },
+    { gx: 46, gz: -12, resource: 'ore_cetinite', purity: 'pure' },
+    { gx: -20, gz: 42, resource: 'ore_cetinite', purity: 'normal' },
   ];
 }
 

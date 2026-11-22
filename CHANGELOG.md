@@ -60,3 +60,13 @@
   - **Fuel-Powered Generator FG-250 (`NUCALORIC`, 250 MW output)**: High-output liquid/gas turbine burning piped Combustion Fuel, Liquid Bio-Fuel, Hyper-Fuel (and Layer 6/8 Rocket & Ionized Plasma Fuels).
 - Added 4 **Synthetic Crude Oil (`OIL`)** seepage nodes in `src/shared/worldGen.ts` (pumpable via `Fluid Extractor FE-02`).
 - Verified with `npm.cmd run test:dag` (80 items, 74 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 6 — Layer 5: Tier 6–7 Quad-Core Assembly, Cetinite Closed-Loop & Orbital Phase 3 (22 Items, 23 Recipes)
+- Added `src/data/items/layer_5.ts` with all 22 authoritative Layer 5 items (`part_heavy_frame`, `elec_compute`, `orb_drive_eng`, `orb_pred_ctrl`, `ore_cetinite`, `fld_cet_slurry`, `pkg_cet_slurry`, `part_cet_scrap`, `ingot_cetinite`, `part_clad_cet`, `part_cet_house`, `pkg_gas_cyl`, `fld_acid`, `pkg_acid`, `fuel_volt_bat`, `part_heat_sink`, `elec_relay`, `elec_paradox`, `eq_thruster`, `eq_gasmask`, `eq_bio_filter`, `eq_pulse_rifle`) and registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_5.ts` with 23 forward-only Layer 5 recipes including closed-loop water recycling (`rec_part_cet_scrap` and `rec_fuel_volt_bat` marked `isByproductLoop: true`), reversible Slurry & Acid packaging (`isUnpackageInversion: true`), Phase 3 Orbital payloads, and Tier 6–7 tactical Runner gear.
+- Added 2 new playable Marathon 3D structures (`21` total units in `[Q]` Build Catalog):
+  - **Quad-Core Assembler QA-55 (`CYBERACME`, 55 MW)**: 4-solid-input robotic assembly core automating Heavy Frames, Compute Cores, Supercomputers, and Orbital Drives.
+  - **Phase-Mix Reactor PM-75 (`SEKIGUCHI`, 75 MW)**: 2-solid + 2-fluid high-pressure mixer automating Volt Batteries with closed-loop water return (and ready for Layer 6–7 Cryo/Isotope mixes).
+- Added 4 **Cetinite Ore (`CT`)** high-altitude/frontier deposits in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
+- Verified with `npm.cmd run test:dag` (102 items, 97 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.

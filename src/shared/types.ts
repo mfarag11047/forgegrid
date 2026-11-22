@@ -44,8 +44,10 @@ export type BuildingType =
   | 'foundry'
   | 'constructor'
   | 'assembler'
+  | 'manufacturer'
   | 'refinery'
   | 'packager'
+  | 'blender'
   | 'storage'
   | 'power_pole'
   | 'biomass_burner'
@@ -61,8 +63,10 @@ export type MachineCategory =
   | 'foundry'
   | 'constructor'
   | 'assembler'
+  | 'manufacturer'
   | 'refinery'
   | 'packager'
+  | 'blender'
   | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
