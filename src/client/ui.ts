@@ -11,8 +11,10 @@ import {
   getOverclockSpeedMult,
   getRecipesForMachine,
   isOverclockable,
+  isProcessorBuilding,
   ITEMS,
   LAYER_LABELS,
+  LIQUID_GENERATOR_FUELS,
   MAX_FLUID_BUFFER,
   POWER_SPECS,
   RECIPES,
@@ -389,6 +391,11 @@ export class GameUI {
         totalCap += POWER_SPECS[b.type].capacityMW;
       } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
         totalCap += POWER_SPECS[b.type].capacityMW;
+      } else if (
+        b.type === 'fuel_generator' &&
+        Object.keys(LIQUID_GENERATOR_FUELS).some((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05)
+      ) {
+        totalCap += POWER_SPECS[b.type].capacityMW;
       }
       if (b.powerStatus === 'overloaded') anyOverload = true;
     }
@@ -678,15 +685,7 @@ export class GameUI {
     const container = document.createElement('div');
 
     // Power status banner for powered production/extraction/sink machines
-    if (
-      b.type === 'miner' ||
-      b.type === 'fluid_extractor' ||
-      b.type === 'smelter' ||
-      b.type === 'foundry' ||
-      b.type === 'constructor' ||
-      b.type === 'assembler' ||
-      b.type === 'sink'
-    ) {
+    if (b.type === 'miner' || b.type === 'fluid_extractor' || isProcessorBuilding(b.type) || b.type === 'sink') {
       const baseMW = POWER_SPECS[b.type].demandMW;
       const drawMW = b.overclockCores > 0 ? Math.round(baseMW * getOverclockPowerMult(b.overclockCores)) : baseMW;
       const banner = document.createElement('div');
@@ -706,7 +705,7 @@ export class GameUI {
       this.renderOverclockBar(container, b, state);
     }
 
-    if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
+    if (isProcessorBuilding(b.type)) {
       this.renderProcessorPanel(container, b, state);
     } else if (b.type === 'storage') {
       this.renderStorageGrid(container, b, state);
@@ -724,6 +723,8 @@ export class GameUI {
       this.renderPipePanel(container, b);
     } else if (b.type === 'coal_generator') {
       this.renderThermalGeneratorPanel(container, b, state);
+    } else if (b.type === 'fuel_generator') {
+      this.renderFuelGeneratorPanel(container, b);
     } else if (b.type === 'miner') {
       const node = state.nodes[tileKey(gx, gz)];
       const info = document.createElement('p');
@@ -794,7 +795,7 @@ export class GameUI {
       const pct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
       fill.style.width = `${pct}%`;
       label.textContent = `Active Fuel Burn — ${active ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}`;
-    } else if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
+    } else if (isProcessorBuilding(b.type)) {
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
       const pct = recipe ? Math.min(100, (b.craftProgress / recipe.craftTime) * 100) : 0;
       fill.style.width = `${pct}%`;
@@ -893,6 +894,39 @@ export class GameUI {
     outCol.appendChild(outGrid);
     ioRow.appendChild(outCol);
     parent.appendChild(ioRow);
+
+    // Live Fluid/Gas I/O Tanks for Petro-Bio Separator, Canister Sealer & future fluid/gas processors
+    if (recipe) {
+      const outs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
+      const fluidIds = Array.from(
+        new Set([
+          ...recipe.inputs.filter((i) => ITEMS[i.item]?.form !== 'SOLID').map((i) => i.item),
+          ...outs.filter((o) => ITEMS[o.item]?.form !== 'SOLID').map((o) => o.item),
+        ])
+      );
+      if (fluidIds.length > 0) {
+        const tankLbl = document.createElement('div');
+        tankLbl.className = 'section-label';
+        tankLbl.style.marginTop = '10px';
+        tankLbl.textContent = 'Pressurized Fluid / Gas Buffers (Pipe P-04)';
+        parent.appendChild(tankLbl);
+
+        for (const fid of fluidIds) {
+          const fDef = ITEMS[fid];
+          const amt = b.fluidBuffers[fid] ?? 0;
+          const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+          const isOut = outs.some((o) => o.item === fid);
+          const stalled = isOut && amt >= MAX_FLUID_BUFFER - 1;
+          const row = document.createElement('div');
+          row.style.marginBottom = '6px';
+          row.innerHTML = `
+            <div class="recipe-meta">${isOut ? 'OUT' : 'IN'} • <strong>${fDef?.name ?? fid}</strong>: ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³${stalled ? ' <span style="color:#ff6b81">⚠ BACKPRESSURE FULL</span>' : ''}</div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${fDef?.color ?? '#38bdf8'}"></div></div>
+          `;
+          parent.appendChild(row);
+        }
+      }
+    }
 
     // Quick Load from Player Inventory Visual Grid (click matching ore/part icon to feed into machine!)
     const player = state.players[this.transport.localPlayerId];
@@ -1280,7 +1314,10 @@ export class GameUI {
       this.recipeListEl.appendChild(h);
 
       for (const r of layerRecipes) {
-        const canCraft = r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
+        const hasFluidIO =
+          r.inputs.some((i) => ITEMS[i.item]?.form !== 'SOLID') ||
+          (r.outputs ?? [r.output]).some((o) => ITEMS[o.item]?.form !== 'SOLID');
+        const canCraft = !hasFluidIO && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
         const row = document.createElement('div');
         row.className = 'recipe-row';
         const inBadges = r.inputs
@@ -1308,7 +1345,7 @@ export class GameUI {
         `;
         const btn = document.createElement('button');
         btn.className = 'btn';
-        btn.textContent = 'Craft';
+        btn.textContent = hasFluidIO ? 'Pipe Req' : 'Craft';
         btn.disabled = !canCraft;
         btn.addEventListener('click', () => {
           const res = this.transport.sendCommand({
@@ -1700,6 +1737,36 @@ export class GameUI {
       });
       parent.appendChild(loadGrid);
     }
+  }
+
+  private renderFuelGeneratorPanel(parent: HTMLElement, b: BuildingEntity): void {
+    const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
+    const active = Boolean(activeFuel);
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${active && b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>${active ? `⚡ GENERATING 250 MW (${ITEMS[activeFuel!]?.name ?? activeFuel})` : '⚠ OFFLINE — PIPE COMBUSTION OR HYPER-FUEL'}</span>
+      <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
+    `;
+    parent.appendChild(banner);
+
+    const info = document.createElement('p');
+    info.className = 'recipe-meta';
+    info.style.marginBottom = '10px';
+    info.textContent =
+      'Connect Fluid Pipe P-04 carrying Combustion Fuel (20 m³/min), Liquid Bio-Fuel (20 m³/min), Hyper-Fuel (7.5 m³/min), Rocket Propellant, or Ionized Plasma Fuel.';
+    parent.appendChild(info);
+
+    const amt = activeFuel ? b.fluidBuffers[activeFuel] ?? 0 : 0;
+    const fDef = activeFuel ? ITEMS[activeFuel] : undefined;
+    const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+    const tank = document.createElement('div');
+    tank.innerHTML = `
+      <div class="section-label">Turbine Fuel Tank — ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${fDef?.color ?? '#f59e0b'}"></div></div>
+    `;
+    parent.appendChild(tank);
   }
 
   private renderOverclockBar(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

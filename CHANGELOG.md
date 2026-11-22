@@ -48,3 +48,15 @@
 - Implemented **Sekiguchi Overclocking (`core_overclock` slots)** on all extractors, smelters, crucibles, fabricators, and integrators (`SET_OVERCLOCK`: 0–3 cores → 100%–250% speed with `clock^1.3219` power draw scaling, refunded on dismantle).
 - Added world deposits for **Aurelite (`AU`)**, **Silicate Quartz (`QZ`)**, and **Sulfuric Brimstone (`BR`)**, plus harvestable glowing **Anomalous Catalyst** crystal spires and crashed **UESC Salvage Pods** in `src/shared/worldGen.ts` and `src/client/renderer.ts`.
 - Verified with `npm.cmd run test:dag` (57 items, 45 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 5 — Layer 4: Tier 5 Petro-Polymer Refining, Byproduct Loops & Packaging (23 Items, 29 Recipes)
+- Added `src/data/items/layer_4.ts` with all 23 authoritative Layer 4 items (`fld_crude`, `fld_sludge`, `fld_fuel`, `fld_biofuel`, `fld_hyperfuel`, `part_epoxy`, `part_coke`, `part_polymer`, `part_elastomer`, `elec_fractal`, `elec_synapse`, `ord_propellant`, `ord_cluster`, `pkg_canister`, `pkg_coolant`, `pkg_crude`, `pkg_sludge`, `pkg_fuel`, `pkg_biofuel`, `pkg_hyperfuel`, `eq_striders`, `eq_gliderig`, `eq_zipline`) and registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_4.ts` with 29 forward-only Layer 4 recipes (10 Petro-Bio Separator recipes including multi-output crude cracking & residual recycling, 6 reversible Canister Sealer packaging/unpackaging pairs with `isUnpackageInversion: true`, electronics/ordnance, and 3 mobility Runner gear schematics), registered in `src/data/recipes/index.ts`.
+- Upgraded `tickProcessor()` and `tickFluidNetwork()` in `src/shared/simulation.ts` for mixed SOLID + FLUID/GAS I/O with live byproduct backpressure (stalls if ANY solid or fluid output buffer reaches capacity) and automatic fluid routing between pipes, refineries, packagers, and generators.
+- Added 3 new playable Marathon 3D structures (`19` total units in `[Q]` Build Catalog):
+  - **Petro-Bio Separator PB-30 (`NUCALORIC`, 30 MW)**: Tall twin-column chemical fractionator with live fluid I/O buffer gauges & backpressure alerts.
+  - **Canister Sealer CS-10 (`NUCALORIC`, 10 MW)**: Reversible pneumatic fluid packaging & unpackaging station.
+  - **Fuel-Powered Generator FG-250 (`NUCALORIC`, 250 MW output)**: High-output liquid/gas turbine burning piped Combustion Fuel, Liquid Bio-Fuel, Hyper-Fuel (and Layer 6/8 Rocket & Ionized Plasma Fuels).
+- Added 4 **Synthetic Crude Oil (`OIL`)** seepage nodes in `src/shared/worldGen.ts` (pumpable via `Fluid Extractor FE-02`).
+- Verified with `npm.cmd run test:dag` (80 items, 74 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.

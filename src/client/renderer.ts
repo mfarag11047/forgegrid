@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILDINGS, ITEMS, RECIPES_BY_ID } from '../shared/recipes';
+import { BUILDINGS, isProcessorBuilding, ITEMS, LIQUID_GENERATOR_FUELS, RECIPES_BY_ID } from '../shared/recipes';
 import {
   BuildingEntity,
   BuildingType,
@@ -590,7 +590,7 @@ export class WorldRenderer {
                   : MARATHON_PALETTE.bioTeal;
           mat.emissive.set(fillColor);
           mat.color.set(fillColor);
-        } else if (b.type === 'power_pole' || b.type === 'biomass_burner' || b.type === 'coal_generator') {
+        } else if (b.type === 'power_pole' || b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator') {
           const ledColor =
             b.powerStatus === 'powered'
               ? MARATHON_PALETTE.acidLime
@@ -631,12 +631,14 @@ export class WorldRenderer {
           entry.animPart.position.y = 1.45 + Math.sin(timeSec * 4.5) * 0.22;
         } else if (b.type === 'constructor') {
           entry.animPart.position.y = 1.18 + Math.sin(timeSec * 6.5) * 0.14;
-        } else if (b.type === 'foundry') {
+        } else if (b.type === 'foundry' || b.type === 'refinery') {
           entry.animPart.rotation.y = timeSec * 3.2;
+        } else if (b.type === 'packager') {
+          entry.animPart.position.y = 1.05 + Math.sin(timeSec * 7.5) * 0.14;
         } else if (b.type === 'assembler') {
           entry.animPart.rotation.y = timeSec * 2.8;
           entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
-        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
+        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator') {
           entry.animPart.rotation.y = timeSec * 7.5;
         } else if (b.type === 'orbital_uplink') {
           entry.animPart.rotation.y = timeSec * 0.9;
@@ -706,12 +708,15 @@ export class WorldRenderer {
       power_pole: 3.72,
       biomass_burner: 2.68,
       coal_generator: 3.15,
+      fuel_generator: 3.35,
       miner: 2.35,
       fluid_extractor: 2.55,
       smelter: 2.65,
       foundry: 2.75,
       constructor: 2.15,
       assembler: 2.08,
+      refinery: 3.45,
+      packager: 2.18,
       belt: 0.8,
       pipe: 0.72,
       storage: 1.7,
@@ -1178,13 +1183,20 @@ export class WorldRenderer {
   private isBuildingActive(b: BuildingEntity): boolean {
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
     if (b.type === 'coal_generator') return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
+    if (b.type === 'fuel_generator') {
+      return Object.keys(LIQUID_GENERATOR_FUELS).some((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
+    }
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
     if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'sink') return b.powerStatus === 'powered';
-    if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
+    if (isProcessorBuilding(b.type)) {
       if (b.powerStatus !== 'powered') return false;
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
       if (!recipe) return false;
-      return recipe.inputs.every((i) => (b.inputs[i.item] ?? 0) >= i.amount) || b.craftProgress > 0.01;
+      return (
+        recipe.inputs.every((i) =>
+          ITEMS[i.item]?.form !== 'SOLID' ? (b.fluidBuffers[i.item] ?? 0) >= i.amount : (b.inputs[i.item] ?? 0) >= i.amount
+        ) || b.craftProgress > 0.01
+      );
     }
     return false;
   }
@@ -1319,6 +1331,16 @@ export class WorldRenderer {
         emissive: '#a16207',
         badge: '#fef08a',
         label: 'BR',
+      },
+      fld_crude: {
+        rockBase: '#1a1521',
+        oreColor: '#3b2f45',
+        metalness: 0.35,
+        roughness: 0.12,
+        emissive: '#581c87',
+        badge: '#a855f7',
+        label: 'OIL',
+        darkSign: true,
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -2315,6 +2337,152 @@ export class WorldRenderer {
       animPart = holoGroup;
 
       addStatusLed(2.24);
+    } else if (type === 'refinery') {
+      // NuCaloric Petro-Bio Separator (PB-30): Tall chemical fractionating tower with purple/lime sight column & twin stacks
+      const purpleMat = new THREE.MeshStandardMaterial({
+        color: '#9333ea',
+        emissive: '#6b21a8',
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#1c1824',
+        fg: '#c084fc',
+        accent: '#b8e617',
+        code: 'PB30',
+        subcode: 'NUCAL // REFINERY',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 1.44, 1.9),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
+      );
+      base.position.y = 0.72;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Towering chemical fractionating column + glowing sight glass
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 1.8, 12), carbonMat);
+      tower.position.set(-0.32, 2.24, 0.25);
+      tower.castShadow = true;
+      group.add(tower);
+
+      const glassCol = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.35, 12), purpleMat);
+      glassCol.position.set(0.45, 2.02, -0.15);
+      group.add(glassCol);
+
+      // Spinning condenser rotor ring
+      const rotor = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.08, 8, 16), limeMat);
+      rotor.rotation.x = Math.PI / 2;
+      rotor.position.set(-0.32, 2.65, 0.25);
+      group.add(rotor);
+      animPart = rotor;
+
+      // Overhead cable pin
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.2, 6), whiteMat);
+      pinMast.position.set(0, 2.85, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), purpleMat);
+      pinCap.position.set(0, 3.45, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(1.56);
+    } else if (type === 'packager') {
+      // NuCaloric Canister Sealer (CS-10): Compact cyan/white pneumatic bottling press
+      const cyanMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0284c7',
+        emissiveIntensity: 0.6,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: '#38bdf8',
+        code: 'CS10',
+        subcode: 'SEALER // PKG',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const chassis = new THREE.Mesh(
+        new THREE.BoxGeometry(1.76, 1.18, 1.76),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.28 })
+      );
+      chassis.position.y = 0.59;
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      group.add(chassis);
+
+      // Pneumatic sealer press head (animated vertical stamp)
+      const stamp = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.26, 0.92), cyanMat);
+      stamp.position.set(0, 1.05, 0);
+      group.add(stamp);
+      animPart = stamp;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.88, 6), whiteMat);
+      pinMast.position.set(0, 1.74, -0.55);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), cyanMat);
+      pinCap.position.set(0, 2.18, -0.55);
+      group.add(pinCap);
+
+      addStatusLed(1.58);
+    } else if (type === 'fuel_generator') {
+      // NuCaloric Fuel-Powered Generator (FG-250): Amber/Carbon 250 MW liquid/gas turbine plant
+      const amberMat = new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#d97706',
+        emissiveIntensity: 0.85,
+        roughness: 0.3,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fbbf24',
+        accent: '#f59e0b',
+        code: 'FG250',
+        subcode: '250MW // TURBINE',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(1.94, 1.65, 1.94),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.38 })
+      );
+      hull.position.y = 0.82;
+      hull.castShadow = true;
+      hull.receiveShadow = true;
+      group.add(hull);
+
+      // Glowing amber fuel-injection sight cylinder
+      const fuelDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.0, 14), amberMat);
+      fuelDrum.position.set(0, 1.95, 0.24);
+      group.add(fuelDrum);
+
+      // High-speed 6-blade turbine crown
+      const rotorGroup = new THREE.Group();
+      rotorGroup.position.set(0, 2.55, 0.24);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.22, 10), chromeMat);
+      rotorGroup.add(hub);
+      for (let i = 0; i < 6; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.08, 0.16), amberMat);
+        blade.rotation.y = (i * Math.PI) / 3;
+        rotorGroup.add(blade);
+      }
+      group.add(rotorGroup);
+      animPart = rotorGroup;
+
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.25, 6), whiteMat);
+      pinMast.position.set(0, 2.7, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), amberMat);
+      pinCap.position.set(0, 3.35, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(1.78);
     }
 
     return { group, type, animPart, led };

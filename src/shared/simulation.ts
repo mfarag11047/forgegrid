@@ -10,7 +10,9 @@ import {
   getRecipesForMachine,
   isOverclockable,
   isPowerCapable,
+  isProcessorBuilding,
   ITEMS,
+  LIQUID_GENERATOR_FUELS,
   MAX_FLUID_BUFFER,
   POWER_SPECS,
   RECIPES_BY_ID,
@@ -384,12 +386,7 @@ export class FactorySimulation {
         }
 
         let defaultRecipe: string | null = null;
-        if (
-          cmd.buildingType === 'smelter' ||
-          cmd.buildingType === 'foundry' ||
-          cmd.buildingType === 'constructor' ||
-          cmd.buildingType === 'assembler'
-        ) {
+        if (isProcessorBuilding(cmd.buildingType)) {
           const list = getRecipesForMachine(cmd.buildingType as MachineCategory);
           defaultRecipe = list[0]?.id ?? null;
         }
@@ -540,7 +537,7 @@ export class FactorySimulation {
       case 'SET_RECIPE': {
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
         if (!b) return { ok: false, message: 'No building found' };
-        if (b.type !== 'smelter' && b.type !== 'foundry' && b.type !== 'constructor' && b.type !== 'assembler') {
+        if (!isProcessorBuilding(b.type)) {
           return { ok: false, message: 'This building does not use recipes' };
         }
         if (cmd.recipeId !== null) {
@@ -559,6 +556,12 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const recipe = RECIPES_BY_ID[cmd.recipeId];
         if (!recipe) return { ok: false, message: 'Unknown recipe' };
+        const hasFluidIO =
+          recipe.inputs.some((i) => ITEMS[i.item]?.form !== 'SOLID') ||
+          (recipe.outputs ?? [recipe.output]).some((o) => ITEMS[o.item]?.form !== 'SOLID');
+        if (hasFluidIO) {
+          return { ok: false, message: 'Fluid/Gas recipes must be automated in Petro-Bio Separator / Canister Sealer' };
+        }
         for (const ing of recipe.inputs) {
           if ((p.inventory[ing.item] ?? 0) < ing.amount) {
             return { ok: false, message: `Missing ${itemLabel(ing.item)}` };
@@ -799,7 +802,7 @@ export class FactorySimulation {
     for (const b of allBuildings) {
       if (b.type === 'miner') {
         this.tickMiner(b, dt);
-      } else if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
+      } else if (isProcessorBuilding(b.type)) {
         this.tickProcessor(b, dt);
       } else if (b.type === 'storage') {
         this.tickStorage(b);
@@ -908,6 +911,9 @@ export class FactorySimulation {
           capacityMW += spec.capacityMW;
         } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
           capacityMW += spec.capacityMW;
+        } else if (b.type === 'fuel_generator') {
+          const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
+          if (activeFuel) capacityMW += spec.capacityMW;
         }
       }
 
@@ -937,12 +943,20 @@ export class FactorySimulation {
           const nextWater = Math.max(0, (b.fluidBuffers.fld_coolant ?? 0) - THERMAL_GEN_WATER_PER_SEC * dt);
           if (nextWater <= 0.001) delete b.fluidBuffers.fld_coolant;
           else b.fluidBuffers.fld_coolant = nextWater;
+        } else if (dt > 0 && b.type === 'fuel_generator' && status === 'powered') {
+          const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
+          if (activeFuel) {
+            const burnPerSec = LIQUID_GENERATOR_FUELS[activeFuel];
+            const nextFuel = Math.max(0, (b.fluidBuffers[activeFuel] ?? 0) - burnPerSec * dt);
+            if (nextFuel <= 0.001) delete b.fluidBuffers[activeFuel];
+            else b.fluidBuffers[activeFuel] = nextFuel;
+          }
         }
       }
     }
   }
 
-  /** Pumps Fluid Extractors (120 m³/min) and equalizes pressurized Fluid Pipes (300 m³/min) into Thermal Generators & fluid machines. */
+  /** Pumps Fluid Extractors (120 m³/min), drains fluid outputs from Refineries/Packagers, and equalizes Fluid Pipes (300 m³/min). */
   private tickFluidNetwork(dt: number): void {
     const dirs: Array<[number, number]> = [
       [0, -1],
@@ -952,31 +966,47 @@ export class FactorySimulation {
     ];
     const allBuildings = Object.values(this.state.buildings);
 
-    // 1. Pump Fluid Extractors when powered
+    // 1. Pump Fluid Extractors when powered & push fluid outputs from fluid-producing machines into adjacent pipes
     for (const b of allBuildings) {
-      if (b.type !== 'fluid_extractor') continue;
-      const node = this.state.nodes[tileKey(b.gx, b.gz)];
-      const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
+      if (b.type === 'fluid_extractor') {
+        const node = this.state.nodes[tileKey(b.gx, b.gz)];
+        const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
 
-      if (b.powerStatus === 'powered') {
-        const cur = b.fluidBuffers[fluidId] ?? 0;
-        const speedMult = getOverclockSpeedMult(b.overclockCores);
-        b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * speedMult * dt);
-      }
+        if (b.powerStatus === 'powered') {
+          const cur = b.fluidBuffers[fluidId] ?? 0;
+          const speedMult = getOverclockSpeedMult(b.overclockCores);
+          b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * speedMult * dt);
+        }
 
-      // Push extracted fluid into any adjacent pipe or fluid consumer
-      const avail = b.fluidBuffers[fluidId] ?? 0;
-      if (avail <= 0.001) continue;
-      for (const [dx, dz] of dirs) {
-        const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
-        if (!nb) continue;
-        if (nb.type === 'pipe' || nb.type === 'coal_generator') {
-          this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
+        const avail = b.fluidBuffers[fluidId] ?? 0;
+        if (avail <= 0.001) continue;
+        for (const [dx, dz] of dirs) {
+          const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+          if (!nb) continue;
+          if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, fluidId)) {
+            this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
+          }
+        }
+      } else if (isProcessorBuilding(b.type) && b.recipeId) {
+        // Push recipe output fluids (e.g., Heavy Petro-Sludge, Combustion Fuel, unpacked fluids) into adjacent pipes
+        const rec = RECIPES_BY_ID[b.recipeId];
+        if (!rec) continue;
+        const outs = rec.outputs && rec.outputs.length > 0 ? rec.outputs : [rec.output];
+        for (const out of outs) {
+          if (ITEMS[out.item]?.form === 'SOLID') continue;
+          if ((b.fluidBuffers[out.item] ?? 0) <= 0.001) continue;
+          for (const [dx, dz] of dirs) {
+            const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+            if (!nb) continue;
+            if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, out.item)) {
+              this.transferFluid(b, nb, out.item, PIPE_FLOW_PER_SEC * dt);
+            }
+          }
         }
       }
     }
 
-    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers
+    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers (Thermal Gen, Fuel Gen, Refinery, Packager)
     for (const b of allBuildings) {
       if (b.type !== 'pipe') continue;
       const entries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.001);
@@ -986,10 +1016,8 @@ export class FactorySimulation {
       for (const [dx, dz] of dirs) {
         const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
         if (!nb) continue;
-        if (nb.type === 'coal_generator') {
-          if (fluidId === 'fld_coolant') {
-            this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
-          }
+        if (this.buildingAcceptsFluid(nb, fluidId)) {
+          this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
         } else if (nb.type === 'pipe') {
           const srcAmt = b.fluidBuffers[fluidId] ?? 0;
           const dstAmt = nb.fluidBuffers[fluidId] ?? 0;
@@ -1000,6 +1028,17 @@ export class FactorySimulation {
         }
       }
     }
+  }
+
+  private buildingAcceptsFluid(b: BuildingEntity, fluidId: ItemId): boolean {
+    if (b.type === 'coal_generator') return fluidId === 'fld_coolant';
+    if (b.type === 'fuel_generator') return LIQUID_GENERATOR_FUELS[fluidId] !== undefined;
+    if (isProcessorBuilding(b.type) && b.recipeId) {
+      const rec = RECIPES_BY_ID[b.recipeId];
+      if (!rec) return false;
+      return rec.inputs.some((inp) => inp.item === fluidId && ITEMS[inp.item]?.form !== 'SOLID');
+    }
+    return false;
   }
 
   private transferFluid(from: BuildingEntity, to: BuildingEntity, fluidId: ItemId, maxAmt: number): void {
@@ -1056,21 +1095,39 @@ export class FactorySimulation {
     const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
     if (recipe && b.powerStatus === 'powered') {
       const outputs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
-      // Multi-output backpressure: if ANY output buffer is full, the machine stalls cleanly
-      const canStoreAllOutputs = outputs.every(
-        (out) => (b.outputs[out.item] ?? 0) + out.amount <= MAX_MACHINE_BUFFER
-      );
-      const hasInputs = recipe.inputs.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount);
+      // Multi-output backpressure across BOTH solid and fluid/gas outputs: if ANY buffer is full, machine stalls cleanly
+      const canStoreAllOutputs = outputs.every((out) => {
+        if (ITEMS[out.item]?.form !== 'SOLID') {
+          return (b.fluidBuffers[out.item] ?? 0) + out.amount <= MAX_FLUID_BUFFER;
+        }
+        return (b.outputs[out.item] ?? 0) + out.amount <= MAX_MACHINE_BUFFER;
+      });
+      const hasInputs = recipe.inputs.every((ing) => {
+        if (ITEMS[ing.item]?.form !== 'SOLID') {
+          return (b.fluidBuffers[ing.item] ?? 0) >= ing.amount;
+        }
+        return (b.inputs[ing.item] ?? 0) >= ing.amount;
+      });
 
       if (hasInputs && canStoreAllOutputs) {
         b.craftProgress += dt * getOverclockSpeedMult(b.overclockCores);
         if (b.craftProgress >= recipe.craftTime) {
           b.craftProgress -= recipe.craftTime;
           for (const ing of recipe.inputs) {
-            this.removeItem(b.inputs, ing.item, ing.amount);
+            if (ITEMS[ing.item]?.form !== 'SOLID') {
+              const rem = (b.fluidBuffers[ing.item] ?? 0) - ing.amount;
+              if (rem <= 0.001) delete b.fluidBuffers[ing.item];
+              else b.fluidBuffers[ing.item] = rem;
+            } else {
+              this.removeItem(b.inputs, ing.item, ing.amount);
+            }
           }
           for (const out of outputs) {
-            this.addItem(b.outputs, out.item, out.amount);
+            if (ITEMS[out.item]?.form !== 'SOLID') {
+              b.fluidBuffers[out.item] = Math.min(MAX_FLUID_BUFFER, (b.fluidBuffers[out.item] ?? 0) + out.amount);
+            } else {
+              this.addItem(b.outputs, out.item, out.amount);
+            }
           }
         }
       } else {
@@ -1202,10 +1259,10 @@ export class FactorySimulation {
       return true;
     }
 
-    if (target.type === 'smelter' || target.type === 'foundry' || target.type === 'constructor' || target.type === 'assembler') {
+    if (isProcessorBuilding(target.type)) {
       const recipe = target.recipeId ? RECIPES_BY_ID[target.recipeId] : null;
       if (!recipe) return false;
-      const accepts = recipe.inputs.some((ing) => ing.item === item);
+      const accepts = recipe.inputs.some((ing) => ing.item === item && ITEMS[ing.item]?.form === 'SOLID');
       if (!accepts) return false;
       const current = target.inputs[item] ?? 0;
       if (current >= MAX_MACHINE_BUFFER) return false;

@@ -193,6 +193,21 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
       halfZ = 0.96;
       height = 2.6;
       break;
+    case 'fuel_generator':
+      halfX = 0.96;
+      halfZ = 0.96;
+      height = 2.95;
+      break;
+    case 'refinery':
+      halfX = 0.96;
+      halfZ = 0.96;
+      height = 3.2;
+      break;
+    case 'packager':
+      halfX = 0.9;
+      halfZ = 0.9;
+      height = 1.75;
+      break;
     case 'constructor':
       halfX = 0.9;
       halfZ = 0.9;

@@ -237,6 +237,12 @@ export function getWorldOreNodes(): Array<{
     { gx: 36, gz: -36, resource: 'ore_aurelite', purity: 'pure' },
     { gx: -40, gz: -22, resource: 'ore_quartz', purity: 'pure' },
     { gx: 24, gz: 36, resource: 'ore_brimstone', purity: 'pure' },
+
+    // Layer 4 Synthetic Crude Oil Seepage Nodes (pumpable with Fluid Extractor FE-02)
+    { gx: -16, gz: -2, resource: 'fld_crude', purity: 'normal' },
+    { gx: 22, gz: -38, resource: 'fld_crude', purity: 'pure' },
+    { gx: -38, gz: 12, resource: 'fld_crude', purity: 'pure' },
+    { gx: 32, gz: 32, resource: 'fld_crude', purity: 'normal' },
   ];
 }
 

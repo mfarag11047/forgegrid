@@ -44,6 +44,10 @@ function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
       return 'foundry';
     case 'auto_fabricator':
       return 'constructor';
+    case 'petro_separator':
+      return 'refinery';
+    case 'canister_sealer':
+      return 'packager';
     case 'shell_armory':
       return 'shell_armory';
     default:
@@ -139,19 +143,43 @@ export const THERMAL_FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = {
 };
 
 export function isFluidBuilding(type: BuildingType): boolean {
-  return type === 'fluid_extractor' || type === 'pipe' || type === 'coal_generator';
+  return (
+    type === 'fluid_extractor' ||
+    type === 'pipe' ||
+    type === 'coal_generator' ||
+    type === 'refinery' ||
+    type === 'packager' ||
+    type === 'fuel_generator'
+  );
+}
+
+export function isProcessorBuilding(type: BuildingType): boolean {
+  return (
+    type === 'smelter' ||
+    type === 'foundry' ||
+    type === 'constructor' ||
+    type === 'assembler' ||
+    type === 'refinery' ||
+    type === 'packager'
+  );
 }
 
 export function isOverclockable(type: BuildingType): boolean {
   return (
     type === 'miner' ||
     type === 'fluid_extractor' ||
-    type === 'smelter' ||
-    type === 'foundry' ||
-    type === 'constructor' ||
-    type === 'assembler'
+    isProcessorBuilding(type)
   );
 }
+
+/** Liquid/Gas Fuel-Powered Generator (250 MW) burn rates in m³/sec (derived from energyMJ) */
+export const LIQUID_GENERATOR_FUELS: Record<ItemId, number> = {
+  fld_fuel: 20 / 60,       // 750 MJ -> 20 m³/min
+  fld_biofuel: 20 / 60,    // 750 MJ -> 20 m³/min
+  fld_hyperfuel: 7.5 / 60, // 2000 MJ -> 7.5 m³/min
+  gas_rocket_fuel: 4.167 / 60, // 3600 MJ -> ~4.17 m³/min (Layer 6 ready)
+  gas_ion_fuel: 3 / 60,    // 5000 MJ -> 3 m³/min (Layer 8 ready)
+};
 
 /** Each Sekiguchi Overclock Core adds +50% speed (0..3 -> 100%, 150%, 200%, 250%). */
 export function getOverclockSpeedMult(cores: number): number {
@@ -270,12 +298,15 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   foundry: { demandMW: 16, capacityMW: 0, maxConnections: 1 },
   constructor: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
   assembler: { demandMW: 15, capacityMW: 0, maxConnections: 1 },
+  refinery: { demandMW: 30, capacityMW: 0, maxConnections: 1 },
+  packager: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   power_pole: { demandMW: 0, capacityMW: 0, maxConnections: 4 },
   biomass_burner: { demandMW: 0, capacityMW: 30, maxConnections: 1 },
   coal_generator: { demandMW: 0, capacityMW: 75, maxConnections: 1 },
+  fuel_generator: { demandMW: 0, capacityMW: 250, maxConnections: 1 },
   orbital_uplink: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -410,6 +441,37 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_alt_wire', amount: 6 },
     ],
   },
+  refinery: {
+    type: 'refinery',
+    code: 'PB-30',
+    name: 'Petro-Bio Separator PB-30',
+    faction: 'NUCALORIC',
+    category: 'production',
+    tier: 4,
+    specs: '30 MW • 1S+1F In → 1S+1F Out',
+    shortDesc: 'Refines Synthetic Crude into Polymer, Elastomer & Fuel with live byproduct backpressure.',
+    color: '#7e22ce',
+    costs: [
+      { item: 'part_press_cond', amount: 6 },
+      { item: 'part_cuprite_foil', amount: 6 },
+      { item: 'part_reinf_plate', amount: 4 },
+    ],
+  },
+  packager: {
+    type: 'packager',
+    code: 'CS-10',
+    name: 'Canister Sealer CS-10',
+    faction: 'NUCALORIC',
+    category: 'production',
+    tier: 4,
+    specs: '10 MW • Reversible Fluid Packaging',
+    shortDesc: 'Seals piped liquids into belt-ready Pressure Canisters or unpacks canisters back to pipes.',
+    color: '#38bdf8',
+    costs: [
+      { item: 'part_trax_beam', amount: 4 },
+      { item: 'part_polymer', amount: 6 },
+    ],
+  },
   storage: {
     type: 'storage',
     code: 'ST-08',
@@ -466,6 +528,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_reinf_plate', amount: 4 },
       { item: 'part_cond_cable', amount: 6 },
       { item: 'part_poly_conc', amount: 8 },
+    ],
+  },
+  fuel_generator: {
+    type: 'fuel_generator',
+    code: 'FG-250',
+    name: 'Fuel-Powered Generator FG-250',
+    faction: 'NUCALORIC',
+    category: 'power',
+    tier: 4,
+    specs: '250 MW Output • Combustion / Hyper-Fuel',
+    shortDesc: 'High-output liquid/gas turbine burning piped Combustion Fuel, Bio-Fuel, or Hyper-Fuel for 250 MW.',
+    color: '#f59e0b',
+    costs: [
+      { item: 'part_servo_motor', amount: 2 },
+      { item: 'part_armor_beam', amount: 4 },
+      { item: 'part_elastomer', amount: 6 },
     ],
   },
   orbital_uplink: {

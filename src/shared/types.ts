@@ -44,16 +44,26 @@ export type BuildingType =
   | 'foundry'
   | 'constructor'
   | 'assembler'
+  | 'refinery'
+  | 'packager'
   | 'storage'
   | 'power_pole'
   | 'biomass_burner'
   | 'coal_generator'
+  | 'fuel_generator'
   | 'orbital_uplink'
   | 'sink'
   | 'shell_armory'
   | 'telemetry_lab';
 
-export type MachineCategory = 'smelter' | 'foundry' | 'constructor' | 'assembler' | 'shell_armory';
+export type MachineCategory =
+  | 'smelter'
+  | 'foundry'
+  | 'constructor'
+  | 'assembler'
+  | 'refinery'
+  | 'packager'
+  | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
 
