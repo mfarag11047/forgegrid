@@ -17,7 +17,7 @@ export function getItemIcon(item: ItemId): string {
   const tcDef = TAU_CETI_ITEMS_BY_ID[item];
   const def = ITEMS[item];
 
-  // Hand-crafted bespoke illustrations for Layer 0 & Layer 1;
+  // Hand-crafted bespoke illustrations for Layer 0–2;
   // all higher-layer items automatically render via Marathon faction-coded `getTauCetiItemIcon()`.
   const bespokeItems = new Set([
     'ore_ferrite',
@@ -46,6 +46,19 @@ export function getItemIcon(item: ItemId): string {
     'eq_kin_cutter',
     'eq_patch_kit',
     'eq_scanner',
+    'ore_carbonite',
+    'fld_coolant',
+    'ingot_trax_steel',
+    'part_trax_beam',
+    'part_press_cond',
+    'part_armor_beam',
+    'part_stator',
+    'part_servo_motor',
+    'orb_exo_rig',
+    'orb_wire_loom',
+    'eq_arc_baton',
+    'eq_spike_gun',
+    'ammo_kin_spike',
   ]);
 
   if (tcDef && !bespokeItems.has(item)) {
@@ -149,6 +162,45 @@ export function getItemIcon(item: ItemId): string {
       break;
     case 'eq_scanner':
       drawTelemetryScanner(ctx);
+      break;
+    case 'ore_carbonite':
+      drawOreRock(ctx, '#1f242c', '#525c6b', '#0b0d11');
+      break;
+    case 'fld_coolant':
+      drawFluidAmpoule(ctx, '#38bdf8', '#142636');
+      break;
+    case 'ingot_trax_steel':
+      drawIngot(ctx, '#5c6b7a', '#9eb0c2', '#2d3744');
+      break;
+    case 'part_trax_beam':
+      drawSteelBeam(ctx, false);
+      break;
+    case 'part_armor_beam':
+      drawSteelBeam(ctx, true);
+      break;
+    case 'part_press_cond':
+      drawPressurizedConduit(ctx);
+      break;
+    case 'part_stator':
+      drawStatorCoil(ctx);
+      break;
+    case 'part_servo_motor':
+      drawMotor(ctx);
+      break;
+    case 'orb_exo_rig':
+      drawOrbitalPayloadIcon(ctx, '#f97316', '#211812', 2);
+      break;
+    case 'orb_wire_loom':
+      drawOrbitalPayloadIcon(ctx, '#15d4b6', '#0e2220', 2);
+      break;
+    case 'eq_arc_baton':
+      drawArcBaton(ctx);
+      break;
+    case 'eq_spike_gun':
+      drawSpikeLauncher(ctx);
+      break;
+    case 'ammo_kin_spike':
+      drawKineticSpike(ctx);
       break;
     default:
       drawOreRock(ctx, def?.color ?? '#94a3b8', '#ffffff', '#1e293b');
@@ -371,6 +423,138 @@ function drawTelemetryScanner(ctx: CanvasRenderingContext2D): void {
 
   ctx.fillStyle = '#b8e617';
   ctx.fillRect(44, 82, 40, 10);
+}
+
+function drawSteelBeam(ctx: CanvasRenderingContext2D, armored: boolean): void {
+  // Heavy Traxus structural I-Beam (with precast concrete armor jacket if armored)
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.rotate(-0.48);
+  if (armored) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(-48, -24, 96, 48, 6);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#475569';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3;
+  ctx.fillRect(-46, -18, 92, 9);
+  ctx.strokeRect(-46, -18, 92, 9);
+  ctx.fillRect(-46, 9, 92, 9);
+  ctx.strokeRect(-46, 9, 92, 9);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(-42, -9, 84, 18);
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(-10, -18, 20, 36);
+  ctx.restore();
+}
+
+function drawPressurizedConduit(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.rotate(-0.52);
+  ctx.fillStyle = '#64748b';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(-46, -18, 92, 36, 12);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(-38, -11, 70, 8);
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.ellipse(40, 0, 10, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStatorCoil(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = '#15d4b6';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(64, 64, 40, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#f0944d';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(64, 64, 27, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(64, 64, 15, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawArcBaton(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.rotate(-0.72);
+  ctx.fillStyle = '#1f2430';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3;
+  ctx.fillRect(-46, -8, 42, 16);
+  ctx.strokeRect(-46, -8, 42, 16);
+
+  ctx.fillStyle = '#d946ef';
+  ctx.fillRect(-4, -10, 50, 20);
+  ctx.strokeRect(-4, -10, 50, 20);
+
+  ctx.strokeStyle = '#f0abfc';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(16, -22);
+  ctx.lineTo(28, -12);
+  ctx.lineTo(44, -20);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSpikeLauncher(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = '#1f2430';
+  ctx.strokeStyle = '#14181f';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(18, 40, 88, 28, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#e62e4d';
+  ctx.fillRect(28, 44, 48, 12);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(34, 68, 18, 28);
+  ctx.strokeRect(34, 68, 18, 28);
+}
+
+function drawKineticSpike(ctx: CanvasRenderingContext2D): void {
+  const spike = (x: number, y: number) => {
+    ctx.fillStyle = '#94a3b8';
+    ctx.strokeStyle = '#14181f';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 34);
+    ctx.lineTo(x + 9, y - 10);
+    ctx.lineTo(x + 9, y + 32);
+    ctx.lineTo(x - 9, y + 32);
+    ctx.lineTo(x - 9, y - 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#e62e4d';
+    ctx.fillRect(x - 9, y + 10, 18, 12);
+  };
+  spike(44, 66);
+  spike(82, 62);
 }
 
 function drawOreRock(ctx: CanvasRenderingContext2D, mid: string, light: string, dark: string): void {

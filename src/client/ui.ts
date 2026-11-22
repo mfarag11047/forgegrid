@@ -9,9 +9,11 @@ import {
   getRecipesForMachine,
   ITEMS,
   LAYER_LABELS,
+  MAX_FLUID_BUFFER,
   POWER_SPECS,
   RECIPES,
   RECIPES_BY_ID,
+  THERMAL_FUEL_BURN_SECONDS,
 } from '../shared/recipes';
 import { GameTransport } from '../shared/transport';
 import {
@@ -377,6 +379,8 @@ export class GameUI {
       totalDemand += POWER_SPECS[b.type].demandMW;
       if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
         totalCap += POWER_SPECS[b.type].capacityMW;
+      } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
+        totalCap += POWER_SPECS[b.type].capacityMW;
       }
       if (b.powerStatus === 'overloaded') anyOverload = true;
     }
@@ -641,6 +645,9 @@ export class GameUI {
       recipeId: b.recipeId,
       inputs: b.inputs,
       outputs: b.outputs,
+      fluidBuffers: Object.fromEntries(
+        Object.entries(b.fluidBuffers).map(([k, v]) => [k, Math.round((v ?? 0) * 10)])
+      ),
       storageSlots: b.storageSlots,
       fuelInventory: b.fuelInventory,
       powerStatus: b.powerStatus,
@@ -662,7 +669,15 @@ export class GameUI {
     const container = document.createElement('div');
 
     // Power status banner for powered production/extraction/sink machines
-    if (b.type === 'miner' || b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler' || b.type === 'sink') {
+    if (
+      b.type === 'miner' ||
+      b.type === 'fluid_extractor' ||
+      b.type === 'smelter' ||
+      b.type === 'foundry' ||
+      b.type === 'constructor' ||
+      b.type === 'assembler' ||
+      b.type === 'sink'
+    ) {
       const drawMW = POWER_SPECS[b.type].demandMW;
       const banner = document.createElement('div');
       const statusClass = b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered';
@@ -677,7 +692,7 @@ export class GameUI {
       container.appendChild(banner);
     }
 
-    if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+    if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
       this.renderProcessorPanel(container, b, state);
     } else if (b.type === 'storage') {
       this.renderStorageGrid(container, b, state);
@@ -687,6 +702,12 @@ export class GameUI {
       this.renderSinkPanel(container, b, state);
     } else if (b.type === 'shell_armory') {
       this.renderShellArmoryPanel(container, state);
+    } else if (b.type === 'fluid_extractor') {
+      this.renderFluidExtractorPanel(container, b, state);
+    } else if (b.type === 'pipe') {
+      this.renderPipePanel(container, b);
+    } else if (b.type === 'coal_generator') {
+      this.renderThermalGeneratorPanel(container, b, state);
     } else if (b.type === 'miner') {
       const node = state.nodes[tileKey(gx, gz)];
       const info = document.createElement('p');
@@ -752,12 +773,12 @@ export class GameUI {
     const label = this.inspectorBody.querySelector<HTMLElement>('[data-live-label]');
     if (!fill || !label) return;
 
-    if (b.type === 'biomass_burner') {
+    if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
       const active = b.fuelBurnRemaining > 0;
       const pct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
       fill.style.width = `${pct}%`;
       label.textContent = `Active Fuel Burn — ${active ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}`;
-    } else if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+    } else if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
       const pct = recipe ? Math.min(100, (b.craftProgress / recipe.craftTime) * 100) : 0;
       fill.style.width = `${pct}%`;
@@ -1515,6 +1536,153 @@ export class GameUI {
       });
       row.appendChild(btn);
       parent.appendChild(row);
+    }
+  }
+
+  private renderFluidExtractorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const node = state.nodes[tileKey(b.gx, b.gz)];
+    const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
+    const fluidDef = ITEMS[fluidId];
+    const amt = b.fluidBuffers[fluidId] ?? 0;
+    const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+
+    const info = document.createElement('p');
+    info.className = 'recipe-meta';
+    info.style.marginBottom = '10px';
+    info.textContent = `Pumping ${fluidDef?.name ?? fluidId} at 120 m³/min. Connect Fluid Pipes (P-04) to any side to route pressurized liquid.`;
+    parent.appendChild(info);
+
+    const tankWrap = document.createElement('div');
+    tankWrap.innerHTML = `
+      <div class="section-label">Internal Pressurized Tank — ${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${fluidDef?.color ?? '#38bdf8'}"></div></div>
+    `;
+    parent.appendChild(tankWrap);
+  }
+
+  private renderPipePanel(parent: HTMLElement, b: BuildingEntity): void {
+    const entries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.01);
+    if (entries.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'recipe-meta';
+      empty.textContent = 'Fluid Pipe P-04 (300 m³/min) — Empty. Connect directly to a powered Fluid Extractor FE-02.';
+      parent.appendChild(empty);
+      return;
+    }
+    const [fluidId, rawAmt] = entries[0];
+    const amt = rawAmt ?? 0;
+    const def = ITEMS[fluidId];
+    const pct = Math.min(100, (amt / MAX_FLUID_BUFFER) * 100);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <div class="recipe-icons-line" style="margin-bottom:8px">
+        <span class="mini-item-chip"><img src="${getItemIcon(fluidId)}" alt="${def?.name ?? fluidId}" />${def?.name ?? fluidId}</span>
+        <span class="recipe-meta">${amt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³ (Max 300 m³/min)</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${def?.color ?? '#38bdf8'}"></div></div>
+    `;
+    parent.appendChild(wrap);
+  }
+
+  private renderThermalGeneratorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const waterAmt = b.fluidBuffers.fld_coolant ?? 0;
+    const hasWater = waterAmt >= 0.05;
+    const active = b.fuelBurnRemaining > 0 && hasWater;
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${active && b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>${
+        active
+          ? '⚡ GENERATING 75 MW'
+          : !hasWater
+            ? '⚠ NEEDS COOLANT WATER (PIPE P-04)'
+            : '⚠ OFFLINE — LOAD CARBONITE ORE'
+      }</span>
+      <span>GRID ${b.gridDemandMW} / ${b.gridCapacityMW} MW</span>
+    `;
+    parent.appendChild(banner);
+
+    const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
+    const burnWrap = document.createElement('div');
+    burnWrap.innerHTML = `
+      <div class="section-label" data-live-label>Active Fuel Burn — ${b.fuelBurnRemaining > 0 ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}</div>
+      <div class="progress-bar"><div class="progress-fill" data-live-fill style="width:${burnPct}%"></div></div>
+    `;
+    parent.appendChild(burnWrap);
+
+    const waterPct = Math.min(100, (waterAmt / MAX_FLUID_BUFFER) * 100);
+    const waterWrap = document.createElement('div');
+    waterWrap.style.marginTop = '10px';
+    waterWrap.innerHTML = `
+      <div class="section-label">Coolant Water Tank (45 m³/min req) — ${waterAmt.toFixed(1)} / ${MAX_FLUID_BUFFER} m³</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${waterPct}%;background:#38bdf8"></div></div>
+    `;
+    parent.appendChild(waterWrap);
+
+    const qLabel = document.createElement('div');
+    qLabel.className = 'section-label';
+    qLabel.style.marginTop = '12px';
+    qLabel.textContent = 'Thermal Fuel Hopper (Belt or Load Carbonite Ore)';
+    parent.appendChild(qLabel);
+
+    const hopperGrid = document.createElement('div');
+    hopperGrid.className = 'inv-grid cols-4';
+    hopperGrid.style.marginBottom = '12px';
+    const fuelStacks = this.bagToStacks(b.fuelInventory, 4, 50);
+    fuelStacks.forEach((stack, i) => {
+      hopperGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack && i === 0 ? 'ore_carbonite' : undefined,
+        })
+      );
+    });
+    parent.appendChild(hopperGrid);
+
+    const player = state.players[this.transport.localPlayerId];
+    const fuelChoices = (Object.keys(THERMAL_FUEL_BURN_SECONDS) as ItemId[]).filter(
+      (id) => (player?.inventory[id] ?? 0) > 0
+    );
+
+    const addLabel = document.createElement('div');
+    addLabel.className = 'section-label';
+    addLabel.textContent = 'Load Thermal Fuel From Inventory';
+    parent.appendChild(addLabel);
+
+    if (fuelChoices.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'recipe-meta';
+      hint.textContent = 'No Carbonite Ore in inventory — mine a Carbonite deposit (CB) or belt an Extractor directly into this generator!';
+      parent.appendChild(hint);
+    } else {
+      const loadGrid = document.createElement('div');
+      loadGrid.className = 'inv-grid cols-4';
+      fuelChoices.forEach((fuelId, i) => {
+        const have = player!.inventory[fuelId] ?? 0;
+        loadGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: fuelId, count: have },
+            hint: `Click to load up to 15 (${THERMAL_FUEL_BURN_SECONDS[fuelId]}s burn each)`,
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'ADD_FUEL',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: fuelId,
+                amount: Math.min(have, 15),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(loadGrid);
     }
   }
 }

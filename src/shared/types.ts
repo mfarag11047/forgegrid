@@ -37,18 +37,22 @@ export type ItemId = string;
 
 export type BuildingType =
   | 'miner'
+  | 'fluid_extractor'
   | 'belt'
+  | 'pipe'
   | 'smelter'
+  | 'foundry'
   | 'constructor'
   | 'assembler'
   | 'storage'
   | 'power_pole'
   | 'biomass_burner'
+  | 'coal_generator'
   | 'orbital_uplink'
   | 'sink'
   | 'shell_armory';
 
-export type MachineCategory = 'smelter' | 'constructor' | 'assembler' | 'shell_armory';
+export type MachineCategory = 'smelter' | 'foundry' | 'constructor' | 'assembler' | 'shell_armory';
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
 
@@ -119,6 +123,7 @@ export interface BuildingDef {
   shortDesc: string;
   color: string;
   requiresNode?: boolean;
+  requiresFluidNode?: boolean;
   costs: BuildingCost[];
 }
 
@@ -164,6 +169,8 @@ export interface BuildingEntity {
   inputs: Partial<Record<ItemId, number>>;
   /** Buffered output items waiting to exit front port */
   outputs: Partial<Record<ItemId, number>>;
+  /** Pressurized liquid/gas buffers in cubic meters (0..50 m³) for pipes, extractors & thermal/fluid machines */
+  fluidBuffers: Partial<Record<ItemId, number>>;
   /** Items riding on conveyor belt */
   beltItems: BeltItem[];
   /** Slotted 6x4 storage grid (for storage crates) */

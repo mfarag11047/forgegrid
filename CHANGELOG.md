@@ -26,3 +26,16 @@
   - **Runner Shell Armory (`SA-04`, `ARACHNE`, 0 MW)**: Dedicated Runner equipment workbench fabricating `Drop-Drill Unit`, `Kinetic Cutter`, `Bio-Patch Kit`, `Telemetry Scanner`, and all upcoming Layer 2–7 gear.
 - Added bespoke Marathon 128×128 icons for all 10 Layer 1 items in `src/client/itemIcons.ts` and custom 3D meshes + animations in `src/client/renderer.ts`.
 - Verified with `npm.cmd run test:dag` (26 items, 21 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.
+
+
+## Step 3 — Layer 2: Tier 3–4 Thermal Power, Traxus Metallurgy & Orbital Phase 2 (13 Items, 11 Recipes)
+- Added `src/data/items/layer_2.ts` with all 13 authoritative Layer 2 items (`ore_carbonite`, `fld_coolant`, `ingot_trax_steel`, `part_trax_beam`, `part_press_cond`, `part_armor_beam`, `part_stator`, `part_servo_motor`, `orb_exo_rig`, `orb_wire_loom`, `eq_arc_baton`, `eq_spike_gun`, `ammo_kin_spike`) and registered in `src/data/items/index.ts`.
+- Added `src/data/recipes/layer_2.ts` with 11 forward-only Layer 2 recipes across `alloy_crucible`, `auto_fabricator`, `dual_integrator`, and `shell_armory` and registered in `src/data/recipes/index.ts`.
+- Implemented the headless pressurized fluid network (`BuildingEntity.fluidBuffers`, `tickFluidNetwork`) supporting 120 m³/min fluid extraction, 300 m³/min bidirectional pipe equalization without fluid cross-contamination, and 45 m³/min continuous coolant consumption.
+- Added 4 new playable Marathon 3D structures (`15` total units in `[Q]` Build Catalog):
+  - **Fluid Extractor FE-02 (`NUCALORIC`, 20 MW)**: Placeable on Coolant Water Basins (`H2O`) or any marsh pool (`isPointInMarsh`), pumping 120 m³/min Coolant Water.
+  - **Fluid Pipe P-04 (`NUCALORIC`, 0 MW)**: Auto-connecting pressurized conduit with a glowing fluid-colored sight glass (`#38bdf8` cyan when carrying Coolant Water).
+  - **Thermal Generator TG-75 (`TRAXUS`, 75 MW output)**: First fully automated thermal power plant burning belted/loaded Carbonite Ore (15/min) + piped Coolant Water (45 m³/min).
+  - **Alloy Crucible AC-16 (`TRAXUS`, 16 MW)**: Dedicated 2-solid-input smelter fusing Ferrite + Carbonite into Traxus Steel Ingots.
+- Added **Carbonite Ore (`CB`)** and **Coolant Water Basin (`H2O`)** deposits across the starter valley and frontier in `src/shared/worldGen.ts`, plus bespoke 128×128 icons for all 13 Layer 2 items in `src/client/itemIcons.ts`.
+- Verified with `npm.cmd run test:dag` (39 items, 32 recipes, 0 errors in both fission modes), `npm.cmd run build`, and live browser testing at `http://127.0.0.1:5173/`.

@@ -7,8 +7,10 @@ import {
   getRecipesForMachine,
   isPowerCapable,
   ITEMS,
+  MAX_FLUID_BUFFER,
   POWER_SPECS,
   RECIPES_BY_ID,
+  THERMAL_FUEL_BURN_SECONDS,
 } from './recipes';
 import {
   BuildingEntity,
@@ -28,13 +30,17 @@ import {
   tileKey,
   WorldState,
 } from './types';
-import { generateWorldFlora, getTerrainSlope, getWorldOreNodes } from './worldGen';
+import { generateWorldFlora, getTerrainSlope, getWorldOreNodes, isPointInMarsh } from './worldGen';
 
 const BELT_SPEED = 1.0; // tiles per second (supports Mk.1 pure node 120/min flow)
 const BELT_SPACING = 0.45; // minimum spacing between items on a belt
 const MAX_MACHINE_BUFFER = 50;
 const MAX_CABLE_RANGE_TILES = 16; // 32 meters max cable span
 const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
+const PIPE_FLOW_PER_SEC = 5.0; // 300 m³/min fluid pipe throughput
+const FLUID_EXTRACTOR_PER_SEC = 2.0; // 120 m³/min Coolant Water extraction
+const THERMAL_GEN_WATER_PER_SEC = 0.75; // 45 m³/min Coolant Water at 75 MW
+const THERMAL_FUEL_PRIORITY: ItemId[] = ['ore_carbonite', 'part_coke', 'fuel_comp_carb'];
 
 function itemLabel(itemId: ItemId): string {
   return ITEMS[itemId]?.name ?? itemId.replace(/_/g, ' ');
@@ -88,6 +94,7 @@ export class FactorySimulation {
       craftProgress: 0,
       inputs: {},
       outputs: {},
+      fluidBuffers: {},
       beltItems: [],
       storageSlots: this.createEmptyStorageSlots(type),
       extractTimer: 0,
@@ -228,6 +235,9 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const node = this.state.nodes[tileKey(cmd.gx, cmd.gz)];
         if (!node) return { ok: false, message: 'No ore deposit here' };
+        if (ITEMS[node.resource]?.form !== 'SOLID') {
+          return { ok: false, message: `Use Fluid Extractor FE-02 to pump ${itemLabel(node.resource)}` };
+        }
         const yieldAmt = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
         this.addItem(p.inventory, node.resource, yieldAmt);
         return { ok: true, message: `+${yieldAmt} ${itemLabel(node.resource)}` };
@@ -318,10 +328,16 @@ export class FactorySimulation {
         const def = BUILDINGS[cmd.buildingType];
         const node = this.state.nodes[key];
         const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
+        const isFluidSource = Boolean(
+          (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
+        );
         if (def.requiresNode && !isMineralNode) {
-          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, or Regolith)' };
+          return { ok: false, message: 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, Regolith, or Carbonite)' };
         }
-        if (!def.requiresNode && node) {
+        if (def.requiresFluidNode && !isFluidSource) {
+          return { ok: false, message: 'Fluid Extractor FE-02 must be placed on a Coolant Water Basin or Marsh Pool' };
+        }
+        if (!def.requiresNode && !def.requiresFluidNode && node) {
           return { ok: false, message: 'Cannot place here — resource node on tile' };
         }
         for (const cost of def.costs) {
@@ -334,7 +350,12 @@ export class FactorySimulation {
         }
 
         let defaultRecipe: string | null = null;
-        if (cmd.buildingType === 'smelter' || cmd.buildingType === 'constructor' || cmd.buildingType === 'assembler') {
+        if (
+          cmd.buildingType === 'smelter' ||
+          cmd.buildingType === 'foundry' ||
+          cmd.buildingType === 'constructor' ||
+          cmd.buildingType === 'assembler'
+        ) {
           const list = getRecipesForMachine(cmd.buildingType as MachineCategory);
           defaultRecipe = list[0]?.id ?? null;
         }
@@ -457,11 +478,18 @@ export class FactorySimulation {
       case 'ADD_FUEL': {
         const p = this.state.players[cmd.playerId];
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
-        if (!p || !b || b.type !== 'biomass_burner') {
-          return { ok: false, message: 'Target is not a Biomass Burner' };
+        if (!p || !b || (b.type !== 'biomass_burner' && b.type !== 'coal_generator')) {
+          return { ok: false, message: 'Target is not a Power Generator' };
         }
-        if (!FUEL_BURN_SECONDS[cmd.item]) {
-          return { ok: false, message: 'Not a valid organic/combustible fuel' };
+        const fuelTable = b.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
+        if (!fuelTable[cmd.item]) {
+          return {
+            ok: false,
+            message:
+              b.type === 'coal_generator'
+                ? 'Thermal Generator requires Carbonite Ore, Compacted Carbonite, or Carbide Coke'
+                : 'Not a valid organic/combustible fuel',
+          };
         }
         const have = p.inventory[cmd.item] ?? 0;
         const amt = Math.min(have, cmd.amount);
@@ -469,13 +497,13 @@ export class FactorySimulation {
         this.removeItem(p.inventory, cmd.item, amt);
         this.addItem(b.fuelInventory, cmd.item, amt);
         this.solvePowerGrids(0);
-        return { ok: true, message: `Loaded ${amt}x ${itemLabel(cmd.item)} into burner` };
+        return { ok: true, message: `Loaded ${amt}x ${itemLabel(cmd.item)} into ${BUILDINGS[b.type].name}` };
       }
 
       case 'SET_RECIPE': {
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
         if (!b) return { ok: false, message: 'No building found' };
-        if (b.type !== 'smelter' && b.type !== 'constructor' && b.type !== 'assembler') {
+        if (b.type !== 'smelter' && b.type !== 'foundry' && b.type !== 'constructor' && b.type !== 'assembler') {
           return { ok: false, message: 'This building does not use recipes' };
         }
         if (cmd.recipeId !== null) {
@@ -566,8 +594,17 @@ export class FactorySimulation {
           return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
 
-        if (b.type === 'biomass_burner') {
-          if (!FUEL_BURN_SECONDS[cmd.item]) return { ok: false, message: 'Burner requires solid organic or combustible fuel' };
+        if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
+          const fuelTable = b.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
+          if (!fuelTable[cmd.item]) {
+            return {
+              ok: false,
+              message:
+                b.type === 'coal_generator'
+                  ? 'Thermal Generator requires Carbonite Ore or thermal solid fuel'
+                  : 'Burner requires solid organic or combustible fuel',
+            };
+          }
           this.removeItem(p.inventory, cmd.item, amt);
           this.addItem(b.fuelInventory, cmd.item, amt);
           this.solvePowerGrids(0);
@@ -666,20 +703,23 @@ export class FactorySimulation {
     // 1. Solve connected electrical power networks & burn generator fuel
     this.solvePowerGrids(dt);
 
+    // 2. Pump & equalize pressurized fluid/gas networks (Fluid Extractors -> Pipes -> Thermal Generators / Reactors)
+    this.tickFluidNetwork(dt);
+
     const allBuildings = Object.values(this.state.buildings);
 
-    // 2. Update Miners, Production Machines & Storage Crates
+    // 3. Update Miners, Production Machines & Storage Crates
     for (const b of allBuildings) {
       if (b.type === 'miner') {
         this.tickMiner(b, dt);
-      } else if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+      } else if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
         this.tickProcessor(b, dt);
       } else if (b.type === 'storage') {
         this.tickStorage(b);
       }
     }
 
-    // 3. Update Conveyor Belts
+    // 4. Update Conveyor Belts
     for (const b of allBuildings) {
       if (b.type === 'belt') {
         this.tickBelt(b, dt);
@@ -688,7 +728,7 @@ export class FactorySimulation {
   }
 
   private solvePowerGrids(dt: number): void {
-    // 1. Prime any biomass burner that has fuel queued and isn't currently mid-burn
+    // 1. Prime any biomass burner or thermal generator that has fuel (and coolant water for thermal) queued
     for (const b of Object.values(this.state.buildings)) {
       if (b.type === 'biomass_burner' && b.fuelBurnRemaining <= 0) {
         for (const fuelId of FUEL_PRIORITY) {
@@ -699,6 +739,20 @@ export class FactorySimulation {
             b.fuelBurnDuration = dur;
             b.fuelBurnRemaining = dur;
             break;
+          }
+        }
+      } else if (b.type === 'coal_generator' && b.fuelBurnRemaining <= 0) {
+        const hasWater = (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
+        if (hasWater) {
+          for (const fuelId of THERMAL_FUEL_PRIORITY) {
+            const count = b.fuelInventory[fuelId] ?? 0;
+            const dur = THERMAL_FUEL_BURN_SECONDS[fuelId];
+            if (count > 0 && dur) {
+              this.removeItem(b.fuelInventory, fuelId, 1);
+              b.fuelBurnDuration = dur;
+              b.fuelBurnRemaining = dur;
+              break;
+            }
           }
         }
       }
@@ -762,6 +816,8 @@ export class FactorySimulation {
         demandMW += machineDemand;
         if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
           capacityMW += spec.capacityMW;
+        } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
+          capacityMW += spec.capacityMW;
         }
       }
 
@@ -776,12 +832,102 @@ export class FactorySimulation {
         b.gridCapacityMW = capacityMW;
         b.gridDemandMW = demandMW;
 
-        // Burn active generator fuel proportionally to grid load (don't waste fuel if grid is tripped/idle-disconnected)
+        // Burn active generator fuel proportionally to grid load
         if (dt > 0 && b.type === 'biomass_burner' && b.fuelBurnRemaining > 0 && status === 'powered') {
           b.fuelBurnRemaining = Math.max(0, b.fuelBurnRemaining - dt * loadFactor);
+        } else if (
+          dt > 0 &&
+          b.type === 'coal_generator' &&
+          b.fuelBurnRemaining > 0 &&
+          (b.fluidBuffers.fld_coolant ?? 0) >= 0.05 &&
+          status === 'powered'
+        ) {
+          // Thermal Generators run continuously at steady thermal rate while online (45 m³/min water, 15 Carbonite/min)
+          b.fuelBurnRemaining = Math.max(0, b.fuelBurnRemaining - dt);
+          const nextWater = Math.max(0, (b.fluidBuffers.fld_coolant ?? 0) - THERMAL_GEN_WATER_PER_SEC * dt);
+          if (nextWater <= 0.001) delete b.fluidBuffers.fld_coolant;
+          else b.fluidBuffers.fld_coolant = nextWater;
         }
       }
     }
+  }
+
+  /** Pumps Fluid Extractors (120 m³/min) and equalizes pressurized Fluid Pipes (300 m³/min) into Thermal Generators & fluid machines. */
+  private tickFluidNetwork(dt: number): void {
+    const dirs: Array<[number, number]> = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ];
+    const allBuildings = Object.values(this.state.buildings);
+
+    // 1. Pump Fluid Extractors when powered
+    for (const b of allBuildings) {
+      if (b.type !== 'fluid_extractor') continue;
+      const node = this.state.nodes[tileKey(b.gx, b.gz)];
+      const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : 'fld_coolant';
+
+      if (b.powerStatus === 'powered') {
+        const cur = b.fluidBuffers[fluidId] ?? 0;
+        b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + FLUID_EXTRACTOR_PER_SEC * dt);
+      }
+
+      // Push extracted fluid into any adjacent pipe or fluid consumer
+      const avail = b.fluidBuffers[fluidId] ?? 0;
+      if (avail <= 0.001) continue;
+      for (const [dx, dz] of dirs) {
+        const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+        if (!nb) continue;
+        if (nb.type === 'pipe' || nb.type === 'coal_generator') {
+          this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
+        }
+      }
+    }
+
+    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers
+    for (const b of allBuildings) {
+      if (b.type !== 'pipe') continue;
+      const entries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.001);
+      if (entries.length === 0) continue;
+      const [fluidId] = entries[0];
+
+      for (const [dx, dz] of dirs) {
+        const nb = this.state.buildings[tileKey(b.gx + dx, b.gz + dz)];
+        if (!nb) continue;
+        if (nb.type === 'coal_generator') {
+          if (fluidId === 'fld_coolant') {
+            this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
+          }
+        } else if (nb.type === 'pipe') {
+          const srcAmt = b.fluidBuffers[fluidId] ?? 0;
+          const dstAmt = nb.fluidBuffers[fluidId] ?? 0;
+          if (srcAmt > dstAmt + 0.01) {
+            const diff = (srcAmt - dstAmt) * 0.5;
+            this.transferFluid(b, nb, fluidId, Math.min(diff, PIPE_FLOW_PER_SEC * dt));
+          }
+        }
+      }
+    }
+  }
+
+  private transferFluid(from: BuildingEntity, to: BuildingEntity, fluidId: ItemId, maxAmt: number): void {
+    const srcAmt = from.fluidBuffers[fluidId] ?? 0;
+    if (srcAmt <= 0.001) return;
+    // Prevent mixing two different fluids in the same pipe segment
+    if (to.type === 'pipe') {
+      const existingFluid = Object.keys(to.fluidBuffers).find((k) => (to.fluidBuffers[k] ?? 0) > 0.01);
+      if (existingFluid && existingFluid !== fluidId) return;
+    }
+    const dstAmt = to.fluidBuffers[fluidId] ?? 0;
+    const room = Math.max(0, MAX_FLUID_BUFFER - dstAmt);
+    const move = Math.min(srcAmt, room, maxAmt);
+    if (move <= 0.0001) return;
+
+    const nextSrc = srcAmt - move;
+    if (nextSrc <= 0.0001) delete from.fluidBuffers[fluidId];
+    else from.fluidBuffers[fluidId] = nextSrc;
+    to.fluidBuffers[fluidId] = dstAmt + move;
   }
 
   /** Prevents any building/crate/belt from pushing an item backward into a belt pointing straight at it. */
@@ -936,8 +1082,9 @@ export class FactorySimulation {
       return this.insertIntoStorageSlots(target, item, 1) === 1;
     }
 
-    if (target.type === 'biomass_burner') {
-      if (!FUEL_BURN_SECONDS[item]) return false;
+    if (target.type === 'biomass_burner' || target.type === 'coal_generator') {
+      const fuelTable = target.type === 'coal_generator' ? THERMAL_FUEL_BURN_SECONDS : FUEL_BURN_SECONDS;
+      if (!fuelTable[item]) return false;
       const current = target.fuelInventory[item] ?? 0;
       if (current >= MAX_MACHINE_BUFFER) return false;
       this.addItem(target.fuelInventory, item, 1);
@@ -964,7 +1111,7 @@ export class FactorySimulation {
       return true;
     }
 
-    if (target.type === 'smelter' || target.type === 'constructor' || target.type === 'assembler') {
+    if (target.type === 'smelter' || target.type === 'foundry' || target.type === 'constructor' || target.type === 'assembler') {
       const recipe = target.recipeId ? RECIPES_BY_ID[target.recipeId] : null;
       if (!recipe) return false;
       const accepts = recipe.inputs.some((ing) => ing.item === item);

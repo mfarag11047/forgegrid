@@ -590,7 +590,7 @@ export class WorldRenderer {
                   : MARATHON_PALETTE.bioTeal;
           mat.emissive.set(fillColor);
           mat.color.set(fillColor);
-        } else if (b.type === 'power_pole' || b.type === 'biomass_burner') {
+        } else if (b.type === 'power_pole' || b.type === 'biomass_burner' || b.type === 'coal_generator') {
           const ledColor =
             b.powerStatus === 'powered'
               ? MARATHON_PALETTE.acidLime
@@ -599,6 +599,11 @@ export class WorldRenderer {
                 : '#475569';
           mat.emissive.set(ledColor);
           mat.color.set(ledColor);
+        } else if (b.type === 'pipe') {
+          const fluidEntry = Object.entries(b.fluidBuffers).find(([, amt]) => (amt ?? 0) > 0.05);
+          const pipeColor = fluidEntry ? ITEMS[fluidEntry[0]]?.color ?? '#38bdf8' : '#334155';
+          mat.emissive.set(pipeColor);
+          mat.color.set(pipeColor);
         } else if (b.type === 'orbital_uplink') {
           mat.emissive.set(MARATHON_PALETTE.bioTeal);
           mat.color.set(MARATHON_PALETTE.bioTeal);
@@ -619,12 +624,16 @@ export class WorldRenderer {
       if (entry.animPart && isWorking) {
         if (b.type === 'miner') {
           entry.animPart.rotation.y = timeSec * 5.2;
+        } else if (b.type === 'fluid_extractor') {
+          entry.animPart.position.y = 1.45 + Math.sin(timeSec * 4.5) * 0.22;
         } else if (b.type === 'constructor') {
           entry.animPart.position.y = 1.18 + Math.sin(timeSec * 6.5) * 0.14;
+        } else if (b.type === 'foundry') {
+          entry.animPart.rotation.y = timeSec * 3.2;
         } else if (b.type === 'assembler') {
           entry.animPart.rotation.y = timeSec * 2.8;
           entry.animPart.rotation.x = Math.sin(timeSec * 1.8) * 0.35;
-        } else if (b.type === 'biomass_burner') {
+        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator') {
           entry.animPart.rotation.y = timeSec * 7.5;
         } else if (b.type === 'orbital_uplink') {
           entry.animPart.rotation.y = timeSec * 0.9;
@@ -693,11 +702,15 @@ export class WorldRenderer {
     const heights: Record<BuildingType, number> = {
       power_pole: 3.72,
       biomass_burner: 2.68,
+      coal_generator: 3.15,
       miner: 2.35,
+      fluid_extractor: 2.55,
       smelter: 2.65,
+      foundry: 2.75,
       constructor: 2.15,
       assembler: 2.08,
       belt: 0.8,
+      pipe: 0.72,
       storage: 1.7,
       orbital_uplink: 3.6,
       sink: 2.25,
@@ -1109,9 +1122,10 @@ export class WorldRenderer {
 
   private isBuildingActive(b: BuildingEntity): boolean {
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
+    if (b.type === 'coal_generator') return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory') return true;
-    if (b.type === 'miner' || b.type === 'sink') return b.powerStatus === 'powered';
-    if (b.type === 'smelter' || b.type === 'constructor' || b.type === 'assembler') {
+    if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'sink') return b.powerStatus === 'powered';
+    if (b.type === 'smelter' || b.type === 'foundry' || b.type === 'constructor' || b.type === 'assembler') {
       if (b.powerStatus !== 'powered') return false;
       const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
       if (!recipe) return false;
@@ -1214,6 +1228,15 @@ export class WorldRenderer {
         badge: '#525866',
         label: 'CB',
         darkSign: true,
+      },
+      fld_coolant: {
+        rockBase: '#1b3b4b',
+        oreColor: '#38bdf8',
+        metalness: 0.15,
+        roughness: 0.12,
+        emissive: '#0284c7',
+        badge: '#7dd3fc',
+        label: 'H2O',
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -1926,6 +1949,234 @@ export class WorldRenderer {
       animPart = holoGroup;
 
       addStatusLed(2.14);
+    } else if (type === 'foundry') {
+      // Traxus Alloy Crucible (AC-16): Heavy twin-furnace smelter with molten orange glow & dual stacks
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4, metalness: 0.35 });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#232830',
+        fg: '#f97316',
+        accent: '#f97316',
+        code: 'AC16',
+        subcode: 'TRAXUS // CRUCIBLE',
+        stripes: true,
+        dotGrid: true,
+      });
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(1.88, 1.56, 1.88),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.38 })
+      );
+      body.position.y = 0.78;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      // Glowing molten furnace hearth on front (-Z)
+      const hearth = new THREE.Mesh(
+        new THREE.BoxGeometry(1.16, 0.44, 0.1),
+        new THREE.MeshStandardMaterial({
+          color: '#fb923c',
+          emissive: '#f97316',
+          emissiveIntensity: 1.3,
+        })
+      );
+      hearth.position.set(0, 0.74, -0.94);
+      group.add(hearth);
+
+      // Twin heavy steel chimneys
+      for (const sx of [-0.52, 0.52]) {
+        const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.25, 8), carbonMat);
+        chimney.position.set(sx, 2.08, 0.38);
+        chimney.castShadow = true;
+        group.add(chimney);
+      }
+
+      // Rotating top crucible agitator ring
+      const agitator = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.09, 8, 16), orangeMat);
+      agitator.rotation.x = Math.PI / 2;
+      agitator.position.set(0, 1.68, -0.25);
+      group.add(agitator);
+      animPart = agitator;
+
+      // Overhead power pin
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.9, 6), whiteMat);
+      pinMast.position.set(0, 2.25, -0.58);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), orangeMat);
+      pinCap.position.set(0, 2.75, -0.58);
+      group.add(pinCap);
+
+      addStatusLed(1.82);
+    } else if (type === 'fluid_extractor') {
+      // NuCaloric Fluid Extractor (FE-02): Hydro-pump rig with floating pontoons, cyan surge tank & reciprocating piston
+      const cyanMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0284c7',
+        emissiveIntensity: 0.65,
+        roughness: 0.2,
+        metalness: 0.15,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#162530',
+        fg: '#7dd3fc',
+        accent: '#38bdf8',
+        code: 'FE02',
+        subcode: 'HYDRO // 120m3',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      // Twin buoyancy pontoon skids
+      for (const sx of [-0.74, 0.74]) {
+        const pontoon = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 1.84), carbonMat);
+        pontoon.position.set(sx, 0.18, 0);
+        pontoon.castShadow = true;
+        group.add(pontoon);
+      }
+
+      const pumpDeck = new THREE.Mesh(
+        new THREE.BoxGeometry(1.52, 0.92, 1.52),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 })
+      );
+      pumpDeck.position.y = 0.72;
+      pumpDeck.castShadow = true;
+      group.add(pumpDeck);
+
+      // Glowing cyan pressurized hydro tank cylinder
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.95, 14), cyanMat);
+      tank.position.set(0, 1.45, 0.18);
+      group.add(tank);
+
+      // Reciprocating vertical pump collar (animated)
+      const piston = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.1, 8, 16), whiteMat);
+      piston.rotation.x = Math.PI / 2;
+      piston.position.set(0, 1.45, 0.18);
+      group.add(piston);
+      animPart = piston;
+
+      // Overhead power pin
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.85, 6), whiteMat);
+      pinMast.position.set(0, 2.1, -0.52);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), cyanMat);
+      pinCap.position.set(0, 2.55, -0.52);
+      group.add(pinCap);
+
+      addStatusLed(1.98);
+    } else if (type === 'pipe') {
+      // NuCaloric Fluid Pipe (P-04): Elevated pressurized industrial conduit with central fluid sight-glass ring
+      const pipeMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.35, metalness: 0.65 });
+      const cradleMat = carbonMat;
+
+      // Support stanchion cradle
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 0.24), cradleMat);
+      post.position.y = 0.28;
+      post.castShadow = true;
+      group.add(post);
+
+      // Cross-junction pressurized conduit arms so adjacent pipes connect seamlessly in any direction
+      const pipeZ = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.0, 12), pipeMat);
+      pipeZ.rotation.x = Math.PI / 2;
+      pipeZ.position.y = 0.6;
+      pipeZ.castShadow = true;
+      group.add(pipeZ);
+
+      const pipeX = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.0, 12), pipeMat);
+      pipeX.rotation.z = Math.PI / 2;
+      pipeX.position.y = 0.6;
+      pipeX.castShadow = true;
+      group.add(pipeX);
+
+      // Central pressurized hub & glowing fluid sight-glass indicator (led driven by active fluid color!)
+      const sightGlass = new THREE.Mesh(
+        new THREE.SphereGeometry(0.3, 12, 12),
+        new THREE.MeshStandardMaterial({
+          color: '#334155',
+          emissive: '#334155',
+          emissiveIntensity: 0.9,
+          roughness: 0.15,
+          metalness: 0.2,
+        })
+      );
+      sightGlass.position.y = 0.6;
+      group.add(sightGlass);
+      led = sightGlass;
+    } else if (type === 'coal_generator') {
+      // Traxus Thermal Generator (TG-75): Towering 75 MW boiler plant with twin cooling stacks & steam turbine
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4, metalness: 0.35 });
+      const cyanMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0284c7',
+        emissiveIntensity: 0.55,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#f97316',
+        accent: '#38bdf8',
+        code: 'TG75',
+        subcode: '75MW // THERMAL',
+        stripes: true,
+        dotGrid: true,
+      });
+
+      const boiler = new THREE.Mesh(
+        new THREE.BoxGeometry(1.92, 1.72, 1.92),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
+      );
+      boiler.position.y = 0.86;
+      boiler.castShadow = true;
+      boiler.receiveShadow = true;
+      group.add(boiler);
+
+      // Orange thermal ember window (-Z) + cyan coolant intake flange (+Z)
+      const ember = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.38, 0.1),
+        new THREE.MeshStandardMaterial({
+          color: '#fb923c',
+          emissive: '#ea580c',
+          emissiveIntensity: 1.25,
+        })
+      );
+      ember.position.set(0, 0.88, -0.96);
+      group.add(ember);
+
+      const waterManifold = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.45, 10), cyanMat);
+      waterManifold.rotation.x = Math.PI / 2;
+      waterManifold.position.set(-0.42, 0.62, 0.96);
+      group.add(waterManifold);
+
+      // Twin tall thermal exhaust stacks
+      for (const sx of [-0.56, 0.56]) {
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.65, 10), carbonMat);
+        stack.position.set(sx, 2.38, 0.46);
+        stack.castShadow = true;
+        group.add(stack);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10), orangeMat);
+        rim.position.set(sx, 3.16, 0.46);
+        group.add(rim);
+      }
+
+      // Spinning top steam turbine rotor
+      const rotorGroup = new THREE.Group();
+      rotorGroup.position.set(0, 1.92, -0.22);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.28, 10), chromeMat);
+      rotorGroup.add(hub);
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.1, 0.18), orangeMat);
+        blade.rotation.y = (i * Math.PI) / 4;
+        rotorGroup.add(blade);
+      }
+      group.add(rotorGroup);
+      animPart = rotorGroup;
+
+      // Overhead cable pin
+      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.15, 6), whiteMat);
+      pinMast.position.set(0, 2.55, -0.62);
+      group.add(pinMast);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), orangeMat);
+      pinCap.position.set(0, 3.15, -0.62);
+      group.add(pinCap);
+
+      addStatusLed(1.86);
     }
 
     return { group, type, animPart, led };

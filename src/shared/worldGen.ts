@@ -199,7 +199,7 @@ export function getWorldOreNodes(): Array<{
   purity: ResourceNode['purity'];
 }> {
   return [
-    // Starter valley deposits (Layer 0: Ferrite Ore, Cuprite Ore & Regolith Aggregate)
+    // Starter valley deposits (Layer 0–2: Ferrite, Cuprite, Regolith, Carbonite & Coolant Water Basins)
     { gx: -4, gz: -6, resource: 'ore_ferrite', purity: 'normal' },
     { gx: -8, gz: -6, resource: 'ore_ferrite', purity: 'pure' },
     { gx: -2, gz: -12, resource: 'ore_ferrite', purity: 'normal' },
@@ -207,19 +207,28 @@ export function getWorldOreNodes(): Array<{
     { gx: 8, gz: -6, resource: 'ore_cuprite', purity: 'pure' },
     { gx: -6, gz: -12, resource: 'ore_regolith', purity: 'normal' },
     { gx: 5, gz: -1, resource: 'ore_regolith', purity: 'pure' },
+    { gx: 0, gz: -16, resource: 'ore_carbonite', purity: 'normal' },
+    { gx: 6, gz: -14, resource: 'ore_carbonite', purity: 'normal' },
+    { gx: 7, gz: -1, resource: 'fld_coolant', purity: 'normal' },
+    { gx: -8, gz: -8, resource: 'fld_coolant', purity: 'pure' },
 
     // Frontier deposits near the Marathon POIs & hills
     { gx: -30, gz: -26, resource: 'ore_ferrite', purity: 'pure' },
+    { gx: -36, gz: -34, resource: 'ore_carbonite', purity: 'pure' },
     { gx: -25, gz: -34, resource: 'ore_regolith', purity: 'pure' },
+    { gx: -25, gz: -21, resource: 'fld_coolant', purity: 'pure' },
     { gx: 30, gz: -26, resource: 'ore_cuprite', purity: 'pure' },
+    { gx: 29, gz: -31, resource: 'fld_coolant', purity: 'pure' },
     { gx: 39, gz: -30, resource: 'ore_ferrite', purity: 'normal' },
     { gx: 34, gz: -20, resource: 'ore_regolith', purity: 'normal' },
     { gx: 38, gz: 14, resource: 'ore_cuprite', purity: 'pure' },
     { gx: 44, gz: 22, resource: 'ore_ferrite', purity: 'pure' },
     { gx: 40, gz: 26, resource: 'ore_regolith', purity: 'pure' },
+    { gx: -35, gz: 18, resource: 'ore_carbonite', purity: 'pure' },
     { gx: -42, gz: 24, resource: 'ore_ferrite', purity: 'pure' },
     { gx: -30, gz: 26, resource: 'ore_regolith', purity: 'normal' },
     { gx: 2, gz: 38, resource: 'ore_cuprite', purity: 'pure' },
+    { gx: 9, gz: 44, resource: 'ore_carbonite', purity: 'pure' },
   ];
 }
 

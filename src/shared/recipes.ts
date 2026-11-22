@@ -39,8 +39,9 @@ function inferBeltShape(item: ItemDefinition): ItemDef['shape'] {
 function mapMachineIdToCategory(machineId: MachineId): MachineCategory {
   switch (machineId) {
     case 'thermal_kiln':
-    case 'alloy_crucible':
       return 'smelter';
+    case 'alloy_crucible':
+      return 'foundry';
     case 'auto_fabricator':
       return 'constructor';
     case 'shell_armory':
@@ -127,6 +128,20 @@ export function getNextScripThreshold(scripEarned: number): number {
   return 100 * (scripEarned + 1);
 }
 
+/** Maximum pressurized fluid buffer per pipe/extractor/fluid machine (in m³) */
+export const MAX_FLUID_BUFFER = 50;
+
+/** Thermal Generator (75 MW) solid fuel burn times (4s = 15 Carbonite/min at 100% load) */
+export const THERMAL_FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = {
+  ore_carbonite: 4,
+  fuel_comp_carb: 8.4,
+  part_coke: 2.4,
+};
+
+export function isFluidBuilding(type: BuildingType): boolean {
+  return type === 'fluid_extractor' || type === 'pipe' || type === 'coal_generator';
+}
+
 export interface PowerSpec {
   demandMW: number;
   capacityMW: number;
@@ -135,13 +150,17 @@ export interface PowerSpec {
 
 export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   miner: { demandMW: 5, capacityMW: 0, maxConnections: 1 },
+  fluid_extractor: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
   smelter: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
+  foundry: { demandMW: 16, capacityMW: 0, maxConnections: 1 },
   constructor: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
   assembler: { demandMW: 15, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   power_pole: { demandMW: 0, capacityMW: 0, maxConnections: 4 },
   biomass_burner: { demandMW: 0, capacityMW: 30, maxConnections: 1 },
+  coal_generator: { demandMW: 0, capacityMW: 75, maxConnections: 1 },
   orbital_uplink: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -175,6 +194,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     requiresNode: true,
     costs: [{ item: 'part_deimos_plate', amount: 2 }],
   },
+  fluid_extractor: {
+    type: 'fluid_extractor',
+    code: 'FE-02',
+    name: 'Fluid Extractor FE-02',
+    faction: 'NUCALORIC',
+    category: 'extraction',
+    tier: 2,
+    specs: '20 MW • Basin/Fluid Node • 120 m³/m',
+    shortDesc: 'Place on a Coolant Water Basin or marsh pool to pump pressurized liquid into Fluid Pipes.',
+    color: '#38bdf8',
+    requiresFluidNode: true,
+    costs: [
+      { item: 'part_cuprite_foil', amount: 4 },
+      { item: 'part_reinf_plate', amount: 2 },
+    ],
+  },
   belt: {
     type: 'belt',
     code: 'L-04',
@@ -186,6 +221,18 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     shortDesc: 'Transports solid items forward along the factory grid into belts, crates, or machines.',
     color: '#1b2028',
     costs: [{ item: 'part_deimos_plate', amount: 1 }],
+  },
+  pipe: {
+    type: 'pipe',
+    code: 'P-04',
+    name: 'Fluid Pipe P-04',
+    faction: 'NUCALORIC',
+    category: 'logistics',
+    tier: 2,
+    specs: '0 MW • 300 m³/min • Auto-Connect',
+    shortDesc: 'Carries pressurized Coolant Water, fuels, and gases between extractors, generators, and reactors.',
+    color: '#38bdf8',
+    costs: [{ item: 'part_deimos_plate', amount: 2 }],
   },
   smelter: {
     type: 'smelter',
@@ -200,6 +247,21 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     costs: [
       { item: 'part_deimos_plate', amount: 3 },
       { item: 'part_deimos_rod', amount: 2 },
+    ],
+  },
+  foundry: {
+    type: 'foundry',
+    code: 'AC-16',
+    name: 'Alloy Crucible AC-16',
+    faction: 'TRAXUS',
+    category: 'production',
+    tier: 2,
+    specs: '16 MW • 2 Solid In • Traxus Steel',
+    shortDesc: 'Fuses two solid streams (Ferrite + Carbonite) into Traxus Steel and advanced alloy ingots.',
+    color: '#f97316',
+    costs: [
+      { item: 'part_poly_conc', amount: 6 },
+      { item: 'part_deimos_rod', amount: 6 },
     ],
   },
   constructor: {
@@ -272,6 +334,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     costs: [
       { item: 'part_deimos_plate', amount: 4 },
       { item: 'part_alt_wire', amount: 4 },
+    ],
+  },
+  coal_generator: {
+    type: 'coal_generator',
+    code: 'TG-75',
+    name: 'Thermal Generator TG-75',
+    faction: 'TRAXUS',
+    category: 'power',
+    tier: 2,
+    specs: '75 MW Output • Carbonite + 45 m³/m H2O',
+    shortDesc: 'Automated thermal plant burning Carbonite Ore + piped Coolant Water for 75 MW continuous power.',
+    color: '#f97316',
+    costs: [
+      { item: 'part_reinf_plate', amount: 4 },
+      { item: 'part_cond_cable', amount: 6 },
+      { item: 'part_poly_conc', amount: 8 },
     ],
   },
   orbital_uplink: {

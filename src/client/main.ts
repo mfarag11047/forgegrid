@@ -2,7 +2,7 @@ import './style.css';
 import { BUILDINGS, isPowerCapable, ITEMS, POWER_SPECS } from '../shared/recipes';
 import { LocalTransport } from '../shared/transport';
 import { Dir, TILE_SIZE, tileKey } from '../shared/types';
-import { getTerrainSlope } from '../shared/worldGen';
+import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { FirstPersonController } from './controller';
 import { InputDeviceManager } from './gamepad';
 import { GhostPreview, WirePreview, WorldRenderer } from './renderer';
@@ -519,7 +519,14 @@ function frame(now: number): void {
         (f) => (f.kind === 'tree' || f.kind === 'stone') && Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
       );
       const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
-      const valid = !existing && !tooSteep && !blockingObstacle && (def.requiresNode ? isMineralNode : !node);
+      const isFluidSource = Boolean(
+        (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
+      );
+      const valid =
+        !existing &&
+        !tooSteep &&
+        !blockingObstacle &&
+        (def.requiresNode ? isMineralNode : def.requiresFluidNode ? isFluidSource : !node);
       ghost = {
         buildingType: activeTool,
         gx: target.gx,
@@ -539,8 +546,10 @@ function frame(now: number): void {
               : existing
                 ? `Occupied by ${BUILDINGS[existing.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
                 : def.requiresNode
-                  ? 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, or Regolith)'
-                  : 'Cannot place here (Resource Node on tile)'
+                  ? 'Extractor must be placed on a Solid Resource Node (Ferrite, Cuprite, Regolith, or Carbonite)'
+                  : def.requiresFluidNode
+                    ? 'Fluid Extractor FE-02 must be placed on a Coolant Water Basin or Marsh Pool'
+                    : 'Cannot place here (Resource Node on tile)'
       );
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
@@ -562,7 +571,12 @@ function frame(now: number): void {
       ui.setTargetPromptHtml(`${inspectGlyph} Inspect ${BUILDINGS[existing.type].name}${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
     } else if (node) {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
-      ui.setTargetPromptHtml(`${holdGlyph} Mine ${ITEMS[node.resource].name} (${node.purity} node)`);
+      const nDef = ITEMS[node.resource];
+      if (nDef?.form !== 'SOLID') {
+        ui.setTargetPromptHtml(`${nDef?.name ?? node.resource} Basin (${node.purity}) — Place Fluid Extractor FE-02`);
+      } else {
+        ui.setTargetPromptHtml(`${holdGlyph} Mine ${nDef.name} (${node.purity} node)`);
+      }
     } else {
       ui.setTargetPromptHtml(null);
     }
