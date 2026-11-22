@@ -43,11 +43,15 @@ export type StructureType =
   | 'window_wall'
   | 'ramp_wall';
 
+export type MinerBuildingType = 'miner' | 'miner_mk2' | 'miner_mk3';
+export type BeltBuildingType = 'belt' | 'belt_mk2' | 'belt_mk3' | 'belt_mk4' | 'belt_mk5';
+export type PowerPoleBuildingType = 'power_pole' | 'power_pole_mk2' | 'power_pole_mk3';
+
 export type BuildingType =
-  | 'miner'
+  | MinerBuildingType
   | 'fluid_extractor'
   | 'well_pressurizer'
-  | 'belt'
+  | BeltBuildingType
   | 'pipe'
   | 'smelter'
   | 'foundry'
@@ -61,7 +65,7 @@ export type BuildingType =
   | 'transmuter'
   | 'quantum_loom'
   | 'storage'
-  | 'power_pole'
+  | PowerPoleBuildingType
   | 'solar_panel'
   | 'biomass_burner'
   | 'coal_generator'
@@ -306,7 +310,8 @@ export type GameCommand =
   | { type: 'HAND_MINE'; playerId: string; gx: number; gz: number }
   | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
   | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
-  | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[] }
+  | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[]; beltType?: BeltBuildingType }
+  | { type: 'UPGRADE_BUILDING'; playerId: string; gx: number; gz: number; targetType: BuildingType; network?: boolean }
   | { type: 'PLACE_PIPE_RUN'; playerId: string; segments: Array<{ gx: number; gz: number; dir: Dir }> }
   | { type: 'PLACE_STRUCTURE'; playerId: string; structureType: StructureType; gx: number; gz: number; level: number; dir: Dir }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }

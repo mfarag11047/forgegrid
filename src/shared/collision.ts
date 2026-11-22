@@ -238,17 +238,31 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
   let height = 1.7;
 
   switch (b.type) {
-    case 'belt': {
+    case 'belt':
+    case 'belt_mk2':
+    case 'belt_mk3':
+    case 'belt_mk4':
+    case 'belt_mk5': {
       const northSouth = b.dir === 0 || b.dir === 2;
       halfX = northSouth ? 0.56 : 1.0;
       halfZ = northSouth ? 1.0 : 0.56;
-      height = 0.82;
+      height = 0.84;
       break;
     }
     case 'power_pole':
       halfX = 0.44;
       halfZ = 0.44;
       height = 3.7;
+      break;
+    case 'power_pole_mk2':
+      halfX = 0.52;
+      halfZ = 0.52;
+      height = 4.55;
+      break;
+    case 'power_pole_mk3':
+      halfX = 0.6;
+      halfZ = 0.6;
+      height = 5.45;
       break;
     case 'solar_panel':
       halfX = 0.88;
@@ -259,6 +273,16 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       halfX = 0.88;
       halfZ = 0.88;
       height = 2.0;
+      break;
+    case 'miner_mk2':
+      halfX = 0.9;
+      halfZ = 0.9;
+      height = 2.45;
+      break;
+    case 'miner_mk3':
+      halfX = 0.92;
+      halfZ = 0.92;
+      height = 3.1;
       break;
     case 'smelter':
       halfX = 0.9;

@@ -5,13 +5,19 @@ import {
   BUILDING_FOOTPRINTS,
   BUILDING_PORTS,
   BUILDINGS,
+  canUpgradeBuildingInPlace,
   findBeltSnapForTile,
   findBeltSnapFromAimedBuilding,
   findPipeSnapForTile,
   findPipeSnapFromAimedBuilding,
+  getBeltItemsPerMin,
   getBuildingAtTile,
   getBuildingOccupiedTiles,
+  getPowerPoleRangeTiles,
+  isBeltType,
+  isMinerType,
   isPowerCapable,
+  isPowerPoleType,
   ITEMS,
   POWER_SPECS,
 } from '../shared/recipes';
@@ -144,7 +150,7 @@ function selectTool(tool: ToolSelection): void {
     lastBuildTool = tool;
   }
   if (tool !== 'wire') wireStartTile = null;
-  if (tool !== 'belt') {
+  if (!isBeltType(tool as any)) {
     beltDragStart = null;
     beltCurveFlip = 0;
   }
@@ -223,7 +229,7 @@ function cycleTool(delta: -1 | 1): void {
 }
 
 function rotateBuildDir(): void {
-  if (activeTool === 'belt' && beltDragStart) {
+  if (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isBeltType(activeTool) && beltDragStart) {
     beltCurveFlip = beltCurveFlip === 0 ? 1 : 0;
     ui.showToast(beltCurveFlip === 0 ? 'Belt curve: Default' : 'Belt curve: Flipped');
     renderer.viewmodel.triggerAction('rotate');
@@ -235,7 +241,7 @@ function rotateBuildDir(): void {
     renderer.viewmodel.triggerAction('rotate');
     return;
   }
-  if (activeTool === 'belt' && lastBeltPreviewTileKey) {
+  if (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isBeltType(activeTool) && lastBeltPreviewTileKey) {
     if (beltManualRotateTileKey !== lastBeltPreviewTileKey) {
       buildDir = lastBeltPreviewDir;
     }
@@ -281,13 +287,18 @@ function performFloraStrike(floraId: string): void {
 }
 
 function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
-  if (activeTool === 'belt' || activeTool === 'pipe') return 'buildings';
-  return (
-    activeTool === 'interact' ||
-    activeTool === 'dismantle' ||
-    activeTool === 'wire' ||
-    activeTool === 'miner'
-  );
+  if (
+    activeTool !== 'interact' &&
+    activeTool !== 'dismantle' &&
+    activeTool !== 'wire' &&
+    (isBeltType(activeTool) || activeTool === 'pipe' || isPowerPoleType(activeTool))
+  ) {
+    return 'buildings';
+  }
+  if (activeTool === 'interact' || activeTool === 'dismantle' || activeTool === 'wire') {
+    return true;
+  }
+  return isMinerType(activeTool);
 }
 
 function performScannerPing(state: WorldState): void {
@@ -455,7 +466,9 @@ function resolveBeltAnchor(state: WorldState, target: TargetTile): BeltAnchor {
   const resolved = resolveBeltPlacement(state, target);
   if (resolved.snap) {
     const srcName = BUILDINGS[resolved.snap.sourceBuilding.type].name;
-    const tag = resolved.snap.sourceBuilding.type === 'belt' ? 'Belt' : `${srcName} [${resolved.snap.kind.toUpperCase()}]`;
+    const tag = isBeltType(resolved.snap.sourceBuilding.type)
+      ? 'Belt'
+      : `${srcName} [${resolved.snap.kind.toUpperCase()}]`;
     return {
       gx: resolved.gx,
       gz: resolved.gz,
@@ -727,7 +740,22 @@ function performPrimaryAction(): void {
       }
       if (res.message) ui.showToast(res.message);
     }
-  } else if (activeTool === 'belt') {
+  } else if (isBeltType(activeTool)) {
+    const aimedDirect = state.buildings[tileKey(target.gx, target.gz)];
+    // Direct 1-click in-place belt upgrade when aiming at an existing belt of a different tier!
+    if (!beltDragStart && aimedDirect && isBeltType(aimedDirect.type) && aimedDirect.type !== activeTool) {
+      const res = transport.sendCommand({
+        type: 'UPGRADE_BUILDING',
+        playerId: transport.localPlayerId,
+        gx: aimedDirect.gx,
+        gz: aimedDirect.gz,
+        targetType: activeTool,
+      });
+      if (res.ok) renderer.viewmodel.triggerAction('place');
+      if (res.message) ui.showToast(res.message);
+      return;
+    }
+
     const anchor = resolveBeltAnchor(state, target);
     if (!beltDragStart) {
       const check = isSingleBeltTileValid(state, anchor.gx, anchor.gz);
@@ -740,12 +768,12 @@ function performPrimaryAction(): void {
       buildDir = anchor.dir;
       renderer.viewmodel.triggerAction('rotate');
       ui.showToast(
-        `Belt anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip curve • ESC cancel)`
+        `${BUILDINGS[activeTool].name} anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip curve • ESC cancel)`
       );
       return;
     }
 
-    const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, anchor, beltCurveFlip);
+    const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, anchor, beltCurveFlip, activeTool);
     if (!plan.valid) {
       ui.showToast(plan.reason ?? 'Invalid belt run — adjust aim or press R to flip curve');
       return;
@@ -755,6 +783,7 @@ function performPrimaryAction(): void {
       type: 'PLACE_BELT_RUN',
       playerId: transport.localPlayerId,
       segments: plan.segments,
+      beltType: activeTool,
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('place');
@@ -1233,8 +1262,11 @@ function frame(now: number): void {
           );
           const targetCapable = Boolean(existing && isPowerCapable(existing.type));
           const targetOpen = targetCapable && existing ? countPorts(key) < POWER_SPECS[existing.type].maxConnections : false;
+          const maxSpan = existing
+            ? Math.max(getPowerPoleRangeTiles(startB.type), getPowerPoleRangeTiles(existing.type))
+            : getPowerPoleRangeTiles(startB.type);
           const validWire = Boolean(
-            existing && key !== startKey && targetCapable && targetOpen && !already && dist <= 16
+            existing && key !== startKey && targetCapable && targetOpen && !already && dist <= maxSpan
           );
           wirePreview = {
             fromGx: wireStartTile.gx,
@@ -1262,23 +1294,24 @@ function frame(now: number): void {
       } else {
         ui.setTargetPromptHtml('Power Cable — Aim at a Power Pole, Biomass Burner, or Machine');
       }
-    } else if (activeTool === 'belt' && beltDragStart) {
+    } else if (activeTool !== 'interact' && isBeltType(activeTool) && beltDragStart) {
       const endAnchor = resolveBeltAnchor(state, target);
-      const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, endAnchor, beltCurveFlip);
+      const plan = computeBeltRunPlan(state, transport.localPlayerId, beltDragStart, endAnchor, beltCurveFlip, activeTool);
       beltRunPreview = {
         segments: plan.segments,
         valid: plan.valid,
         startGx: beltDragStart.gx,
         startGz: beltDragStart.gz,
+        beltType: activeTool,
       };
       if (plan.valid) {
         const turnInfo = plan.totalTurnDegrees > 0 ? ` • ${plan.totalTurnDegrees}° curve` : '';
         const routeLabel =
           plan.startLabel && plan.endLabel && plan.segments.length > 1
             ? `Connect ${plan.startLabel} → ${plan.endLabel}`
-            : `Build ${plan.segments.length}× Conveyor Belt`;
+            : `Build ${plan.segments.length}× ${BUILDINGS[activeTool].name} (${getBeltItemsPerMin(activeTool)}/min)`;
         ui.setTargetPromptHtml(
-          `${primaryGlyph} ${routeLabel} (${plan.totalCostPlates} Plate${turnInfo}) &nbsp;•&nbsp; ${rotateGlyph} Flip Curve &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+          `${primaryGlyph} ${routeLabel} (${plan.costSummary ?? `${plan.totalCostPlates} Plate`}${turnInfo}) &nbsp;•&nbsp; ${rotateGlyph} Flip Curve &nbsp;•&nbsp; ${cancelGlyph} Cancel`
         );
       } else {
         ui.setTargetPromptHtml(
@@ -1327,130 +1360,153 @@ function frame(now: number): void {
       );
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
-      let placeGx = target.gx;
-      let placeGz = target.gz;
-      let placeDir = buildDir;
-      let beltSnap: BeltSnapTarget | null = null;
-      if (activeTool === 'belt') {
-        const resolved = resolveBeltPlacement(state, target);
-        placeGx = resolved.gx;
-        placeGz = resolved.gz;
-        placeDir = resolved.dir;
-        beltSnap = resolved.snap;
-      } else if (activeTool === 'pipe') {
-        const resolved = resolvePipePlacement(state, target);
-        placeGx = resolved.gx;
-        placeGz = resolved.gz;
-        placeDir = resolved.dir;
-        beltSnap = resolved.snap;
-      }
+      const directExisting = state.buildings[tileKey(target.gx, target.gz)];
+      const isDirectUpgrade = Boolean(directExisting && canUpgradeBuildingInPlace(directExisting.type, activeTool));
 
-      const footprintTiles = getBuildingOccupiedTiles(activeTool, placeGx, placeGz, placeDir);
-      let placeExisting = null as ReturnType<typeof getBuildingAtTile>;
-      let tooSteep = false;
-      let blockingObstacle: (typeof state.flora)[string] | undefined;
-      let nodeBlocked = false;
-      let anchorValidNode = true;
-
-      for (const ft of footprintTiles) {
-        const occ = getBuildingAtTile(state.buildings, ft.gx, ft.gz);
-        if (occ && !placeExisting) placeExisting = occ;
-        const twx = ft.gx * TILE_SIZE;
-        const twz = ft.gz * TILE_SIZE;
-        const ftSurf = getFactorySurfaceInfo(state, ft.gx, ft.gz);
-        if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
-        if (!blockingObstacle) {
-          blockingObstacle = Object.values(state.flora).find(
-            (f) =>
-              (f.kind === 'tree' || f.kind === 'stone') &&
-              Math.hypot(f.x - twx, f.z - twz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
-          );
-        }
-        const ftNode = state.nodes[tileKey(ft.gx, ft.gz)];
-        if (ft.lx === 0 && ft.lz === 0) {
-          const isMineralNode = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'raw_node');
-          const isFluidSource = Boolean(
-            (ftNode && ITEMS[ftNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(twx, twz, 0.8)
-          );
-          const isGasWell = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'gas_well');
-          anchorValidNode = def.requiresNode
-            ? isMineralNode
-            : def.requiresFluidNode
-              ? isFluidSource
-              : def.requiresGasWell
-                ? isGasWell
-                : !ftNode;
-          if (!anchorValidNode && !def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell) {
-            nodeBlocked = true;
-          }
-        } else if (ftNode) {
-          nodeBlocked = true;
-        }
-      }
-
-      const valid = !placeExisting && !tooSteep && !blockingObstacle && anchorValidNode && !nodeBlocked;
-      const placeSurf = getFactorySurfaceInfo(state, placeGx, placeGz);
-      const isRampSnap = placeSurf.rampDir !== undefined && (activeTool === 'belt' || activeTool === 'pipe');
-      if (isRampSnap && activeTool === 'belt') {
-        beltRunPreview = {
-          segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
-          valid,
-          startGx: placeGx,
-          startGz: placeGz,
-        };
-      } else if (isRampSnap && activeTool === 'pipe') {
-        pipeRunPreview = {
-          segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
-          valid,
-          startGx: placeGx,
-          startGz: placeGz,
-        };
-      } else {
+      if (isDirectUpgrade && directExisting) {
         ghost = {
           buildingType: activeTool,
-          gx: placeGx,
-          gz: placeGz,
-          dir: placeDir,
-          valid,
+          gx: directExisting.gx,
+          gz: directExisting.gz,
+          dir: directExisting.dir,
+          valid: true,
         };
+        const extraHint = isBeltType(activeTool)
+          ? ` (${getBeltItemsPerMin(activeTool)} items/min) &nbsp;•&nbsp; ${inspectGlyph} Upgrade Full Line`
+          : isPowerPoleType(activeTool)
+            ? ` (${POWER_SPECS[activeTool].maxConnections} Ports • Keeps All Cables)`
+            : ` (${def.specs})`;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} <span style="color:#b8e617;font-weight:800">UPGRADE IN-PLACE</span> ${BUILDINGS[directExisting.type].name} → ${def.name}${extraHint}`
+        );
+      } else {
+        let placeGx = target.gx;
+        let placeGz = target.gz;
+        let placeDir = buildDir;
+        let beltSnap: BeltSnapTarget | null = null;
+        if (isBeltType(activeTool)) {
+          const resolved = resolveBeltPlacement(state, target);
+          placeGx = resolved.gx;
+          placeGz = resolved.gz;
+          placeDir = resolved.dir;
+          beltSnap = resolved.snap;
+        } else if (activeTool === 'pipe') {
+          const resolved = resolvePipePlacement(state, target);
+          placeGx = resolved.gx;
+          placeGz = resolved.gz;
+          placeDir = resolved.dir;
+          beltSnap = resolved.snap;
+        }
+
+        const footprintTiles = getBuildingOccupiedTiles(activeTool, placeGx, placeGz, placeDir);
+        let placeExisting = null as ReturnType<typeof getBuildingAtTile>;
+        let tooSteep = false;
+        let blockingObstacle: (typeof state.flora)[string] | undefined;
+        let nodeBlocked = false;
+        let anchorValidNode = true;
+
+        for (const ft of footprintTiles) {
+          const occ = getBuildingAtTile(state.buildings, ft.gx, ft.gz);
+          if (occ && !placeExisting) placeExisting = occ;
+          const twx = ft.gx * TILE_SIZE;
+          const twz = ft.gz * TILE_SIZE;
+          const ftSurf = getFactorySurfaceInfo(state, ft.gx, ft.gz);
+          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
+          if (!blockingObstacle) {
+            blockingObstacle = Object.values(state.flora).find(
+              (f) =>
+                (f.kind === 'tree' || f.kind === 'stone') &&
+                Math.hypot(f.x - twx, f.z - twz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
+            );
+          }
+          const ftNode = state.nodes[tileKey(ft.gx, ft.gz)];
+          if (ft.lx === 0 && ft.lz === 0) {
+            const isMineralNode = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'raw_node');
+            const isFluidSource = Boolean(
+              (ftNode && ITEMS[ftNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(twx, twz, 0.8)
+            );
+            const isGasWell = Boolean(ftNode && ITEMS[ftNode.resource]?.acquisition === 'gas_well');
+            anchorValidNode = def.requiresNode
+              ? isMineralNode
+              : def.requiresFluidNode
+                ? isFluidSource
+                : def.requiresGasWell
+                  ? isGasWell
+                  : !ftNode;
+            if (!anchorValidNode && !def.requiresNode && !def.requiresFluidNode && !def.requiresGasWell) {
+              nodeBlocked = true;
+            }
+          } else if (ftNode) {
+            nodeBlocked = true;
+          }
+        }
+
+        const valid = !placeExisting && !tooSteep && !blockingObstacle && anchorValidNode && !nodeBlocked;
+        const placeSurf = getFactorySurfaceInfo(state, placeGx, placeGz);
+        const isRampSnap = placeSurf.rampDir !== undefined && (isBeltType(activeTool) || activeTool === 'pipe');
+        if (isRampSnap && isBeltType(activeTool)) {
+          beltRunPreview = {
+            segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
+            valid,
+            startGx: placeGx,
+            startGz: placeGz,
+            beltType: activeTool,
+          };
+        } else if (isRampSnap && activeTool === 'pipe') {
+          pipeRunPreview = {
+            segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
+            valid,
+            startGx: placeGx,
+            startGz: placeGz,
+          };
+        } else {
+          ghost = {
+            buildingType: activeTool,
+            gx: placeGx,
+            gz: placeGz,
+            dir: placeDir,
+            valid,
+          };
+        }
+        const fp = BUILDING_FOOTPRINTS[activeTool];
+        const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
+        const rampTag = isRampSnap ? ` <span style="color:#15d4b6;font-weight:700">↗ RAMP SNAP (26.6°)</span>` : '';
+        const portSlots = BUILDING_PORTS[activeTool];
+        const hasPortLegend = isBeltType(activeTool) || activeTool === 'pipe' || (portSlots && portSlots.length > 0);
+        const portLegend = hasPortLegend
+          ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#22e568">■ OUT</span>`
+          : '';
+        const beltRateTag = isBeltType(activeTool) ? ` (${getBeltItemsPerMin(activeTool)}/min)` : '';
+        const snapLabel =
+          valid && isBeltType(activeTool) && beltSnap
+            ? `${primaryGlyph} Start ${def.name}${beltRateTag} at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+            : valid && isBeltType(activeTool)
+              ? `${primaryGlyph} Start ${def.name}${beltRateTag} (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+              : valid && activeTool === 'pipe' && beltSnap
+                ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+                : valid && activeTool === 'pipe'
+                  ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+                  : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
+        ui.setTargetPromptHtml(
+          valid
+            ? snapLabel
+            : tooSteep
+              ? 'Terrain too steep — build on flatter ground'
+              : blockingObstacle
+                ? blockingObstacle.kind === 'stone'
+                  ? 'Blocked by Regolith Boulder — Mine with [1] to clear space'
+                  : 'Blocked by Tree — Chop with [1] Mine to clear space'
+                : placeExisting
+                  ? `Occupied by ${BUILDINGS[placeExisting.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+                  : def.requiresNode
+                    ? 'Extractor must be placed on a Solid Resource Node'
+                    : def.requiresFluidNode
+                      ? 'Fluid Extractor FE-02 must be placed on a Liquid Fissure or Marsh Pool'
+                      : def.requiresGasWell
+                        ? 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)'
+                        : 'Cannot place here (Resource Node in footprint)'
+        );
       }
-      const fp = BUILDING_FOOTPRINTS[activeTool];
-      const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
-      const rampTag = isRampSnap ? ` <span style="color:#15d4b6;font-weight:700">↗ RAMP SNAP (26.6°)</span>` : '';
-      const portSlots = BUILDING_PORTS[activeTool];
-      const hasPortLegend = activeTool === 'belt' || activeTool === 'pipe' || (portSlots && portSlots.length > 0);
-      const portLegend = hasPortLegend
-        ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#22e568">■ OUT</span>`
-        : '';
-      const snapLabel =
-        valid && activeTool === 'belt' && beltSnap
-          ? `${primaryGlyph} Start Belt at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-          : valid && activeTool === 'belt'
-            ? `${primaryGlyph} Start Belt (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
-            : valid && activeTool === 'pipe' && beltSnap
-              ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-              : valid && activeTool === 'pipe'
-                ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
-                : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
-      ui.setTargetPromptHtml(
-        valid
-          ? snapLabel
-          : tooSteep
-            ? 'Terrain too steep — build on flatter ground'
-            : blockingObstacle
-              ? blockingObstacle.kind === 'stone'
-                ? 'Blocked by Regolith Boulder — Mine with [1] to clear space'
-                : 'Blocked by Tree — Chop with [1] Mine to clear space'
-              : placeExisting
-                ? `Occupied by ${BUILDINGS[placeExisting.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
-                : def.requiresNode
-                  ? 'Extractor must be placed on a Solid Resource Node'
-                  : def.requiresFluidNode
-                    ? 'Fluid Extractor FE-02 must be placed on a Liquid Fissure or Marsh Pool'
-                    : def.requiresGasWell
-                      ? 'Resource Well Pressurizer WP-150 must be placed on a Cryo-Nitrogen Gas Well (N2)'
-                      : 'Cannot place here (Resource Node in footprint)'
-      );
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';

@@ -1,6 +1,6 @@
-import { BUILDINGS, getBuildingAtTile } from './recipes';
+import { BUILDINGS, getBuildingAtTile, isBeltType, ITEMS } from './recipes';
 import { getFactorySurfaceInfo } from './structures';
-import { BeltRunSegment, Dir, dirDelta, TILE_SIZE, tileKey, WorldState } from './types';
+import { BeltBuildingType, BeltRunSegment, Dir, dirDelta, ItemId, TILE_SIZE, tileKey, WorldState } from './types';
 import { getTerrainSlope } from './worldGen';
 
 /** Maximum tiles in a single click-to-drag Satisfactory conveyor belt run (24 tiles = 48 meters). */
@@ -24,6 +24,7 @@ export interface BeltRunPlan {
   valid: boolean;
   reason?: string;
   totalCostPlates: number;
+  costSummary?: string;
   totalTurnDegrees: number;
   reversed: boolean;
   startLabel?: string;
@@ -217,7 +218,8 @@ export function computeBeltRunPlan(
   playerId: string,
   start: BeltAnchor,
   end: BeltAnchor,
-  curveFlip: 0 | 1 = 0
+  curveFlip: 0 | 1 = 0,
+  beltType: BeltBuildingType = 'belt'
 ): BeltRunPlan {
   // Block invalid port-to-port polarity (OUT -> OUT or IN -> IN)
   if (start.kind === 'out' && end.kind === 'out' && (start.gx !== end.gx || start.gz !== end.gz)) {
@@ -353,13 +355,23 @@ export function computeBeltRunPlan(
   }
 
   // Terrain, obstacle, node & building collision check across every segment in the run
+  let newOrUpgradedCount = 0;
+  const upgradeOldTypes: BeltBuildingType[] = [];
   if (!invalidReason) {
     for (const seg of segments) {
       const occ = getBuildingAtTile(state.buildings, seg.gx, seg.gz);
       if (occ) {
+        if (isBeltType(occ.type)) {
+          if (occ.type !== beltType) {
+            newOrUpgradedCount++;
+            upgradeOldTypes.push(occ.type);
+          }
+          continue;
+        }
         invalidReason = `Path blocked by ${BUILDINGS[occ.type].name}`;
         break;
       }
+      newOrUpgradedCount++;
       if (state.nodes[tileKey(seg.gx, seg.gz)]) {
         invalidReason = 'Path blocked by Resource Node';
         break;
@@ -394,20 +406,42 @@ export function computeBeltRunPlan(
     }
   }
 
-  // Total material cost check (1x Deimosite Plate per belt segment)
-  const plateCostPerSeg = BUILDINGS.belt.costs.find((c) => c.item === 'part_deimos_plate')?.amount ?? 1;
-  const totalCostPlates = segments.length * plateCostPerSeg;
+  // Total material cost check for selected belt tier (accounting for old-tier refunds on upgrades)
+  const beltDef = BUILDINGS[beltType];
+  const netCost: Partial<Record<ItemId, number>> = {};
+  for (const c of beltDef.costs) {
+    netCost[c.item] = (netCost[c.item] ?? 0) + c.amount * newOrUpgradedCount;
+  }
+  for (const oldT of upgradeOldTypes) {
+    for (const oc of BUILDINGS[oldT].costs) {
+      netCost[oc.item] = (netCost[oc.item] ?? 0) - oc.amount;
+    }
+  }
+  const primaryCost = beltDef.costs[0];
+  const totalCostPlates = Math.max(0, primaryCost ? netCost[primaryCost.item] ?? 0 : 0);
+  const costSummary = primaryCost
+    ? `${totalCostPlates}× ${ITEMS[primaryCost.item]?.name ?? primaryCost.item}`
+    : `${newOrUpgradedCount}×`;
+
   const player = state.players[playerId];
-  const havePlates = player?.inventory.part_deimos_plate ?? 0;
-  if (!invalidReason && havePlates < totalCostPlates) {
-    invalidReason = `Need ${totalCostPlates}x Deimosite Plate (have ${havePlates})`;
+  if (!invalidReason) {
+    for (const [itemId, needed] of Object.entries(netCost)) {
+      if ((needed ?? 0) > 0) {
+        const have = player?.inventory[itemId] ?? 0;
+        if (have < (needed ?? 0)) {
+          invalidReason = `Need ${needed}× ${ITEMS[itemId]?.name ?? itemId} (have ${have})`;
+          break;
+        }
+      }
+    }
   }
 
   return {
     segments,
-    valid: !invalidReason && segments.length > 0,
-    reason: invalidReason,
+    valid: !invalidReason && segments.length > 0 && newOrUpgradedCount > 0,
+    reason: invalidReason ?? (newOrUpgradedCount === 0 ? `Already ${beltDef.name}` : undefined),
     totalCostPlates,
+    costSummary,
     totalTurnDegrees,
     reversed,
     startLabel: from.label,

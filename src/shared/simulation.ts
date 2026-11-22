@@ -8,22 +8,31 @@ import {
   structureKey,
 } from './structures';
 import {
+  BELT_ITEM_SPACING,
   BUILDINGS,
+  canUpgradeBuildingInPlace,
   CRADLE_RESEARCH_NODES,
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
+  getBeltItemsPerMin,
+  getBeltSpeedTilesPerSec,
   getBuildingAtTile,
   getBuildingBeltPortAtTile,
   getBuildingOccupiedTiles,
   getBuildingPipePortAtTile,
   getBuildingWorldPorts,
+  getMinerBaseRatePerMin,
   getNextScripThreshold,
   getOverclockPowerMult,
   getOverclockSpeedMult,
+  getPowerPoleRangeTiles,
   getRecipesForMachine,
+  isBeltType,
+  isMinerType,
   isOverclockable,
   isPowerCapable,
+  isPowerPoleType,
   isProcessorBuilding,
   ITEMS,
   LIQUID_GENERATOR_FUELS,
@@ -53,10 +62,7 @@ import {
 } from './types';
 import { generateWorldFlora, getTerrainSlope, getWorldOreNodes, isPointInMarsh } from './worldGen';
 
-const BELT_SPEED = 1.0; // tiles per second (supports Mk.1 pure node 120/min flow)
-const BELT_SPACING = 0.45; // minimum spacing between items on a belt
 const MAX_MACHINE_BUFFER = 50;
-const MAX_CABLE_RANGE_TILES = 16; // 32 meters max cable span
 const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
 const PIPE_FLOW_PER_SEC = 5.0; // 300 m³/min fluid pipe throughput
 const FLUID_EXTRACTOR_PER_SEC = 2.0; // 120 m³/min Coolant Water extraction
@@ -483,6 +489,11 @@ export class FactorySimulation {
           return { ok: false, message: 'Use PLACE_STRUCTURE for architectural blocks' };
         }
         const key = tileKey(cmd.gx, cmd.gz);
+        const existingAtAnchor = this.state.buildings[key];
+        if (existingAtAnchor && canUpgradeBuildingInPlace(existingAtAnchor.type, cmd.buildingType)) {
+          return this.upgradeBuildingInPlace(p, existingAtAnchor, cmd.buildingType);
+        }
+
         const def = BUILDINGS[cmd.buildingType];
         const footprintTiles = getBuildingOccupiedTiles(cmd.buildingType, cmd.gx, cmd.gz, cmd.dir);
 
@@ -561,9 +572,72 @@ export class FactorySimulation {
         return { ok: true, message: `Placed ${def.name}` };
       }
 
+      case 'UPGRADE_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const start = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!start) return { ok: false, message: 'No building at target tile' };
+        if (!canUpgradeBuildingInPlace(start.type, cmd.targetType)) {
+          return { ok: false, message: 'Cannot upgrade this unit to target tier' };
+        }
+        if (cmd.network && isBeltType(start.type) && isBeltType(cmd.targetType)) {
+          // BFS across all directly connected Conveyor Belt segments and upgrade every belt of a different tier
+          const visited = new Set<string>();
+          const queue: BuildingEntity[] = [start];
+          const toUpgrade: BuildingEntity[] = [];
+          visited.add(tileKey(start.gx, start.gz));
+          const dirs: Dir[] = [0, 1, 2, 3];
+          while (queue.length > 0) {
+            const cur = queue.shift()!;
+            if (cur.type !== cmd.targetType) toUpgrade.push(cur);
+            for (const d of dirs) {
+              const { dx, dz } = dirDelta(d);
+              const nk = tileKey(cur.gx + dx, cur.gz + dz);
+              if (visited.has(nk)) continue;
+              const nb = this.state.buildings[nk];
+              if (nb && isBeltType(nb.type)) {
+                visited.add(nk);
+                queue.push(nb);
+              }
+            }
+          }
+          if (toUpgrade.length === 0) return { ok: false, message: 'Belt line is already at target tier' };
+
+          // Check net cost across the whole line (including refunds from old belt tiers)
+          const netDelta: Partial<Record<ItemId, number>> = {};
+          const targetDef = BUILDINGS[cmd.targetType];
+          for (const seg of toUpgrade) {
+            for (const c of BUILDINGS[seg.type].costs) {
+              netDelta[c.item] = (netDelta[c.item] ?? 0) - c.amount;
+            }
+            for (const c of targetDef.costs) {
+              netDelta[c.item] = (netDelta[c.item] ?? 0) + c.amount;
+            }
+          }
+          for (const [itemId, needed] of Object.entries(netDelta)) {
+            if ((needed ?? 0) > 0 && (p.inventory[itemId] ?? 0) < (needed ?? 0)) {
+              return { ok: false, message: `Need ${needed}x ${itemLabel(itemId)} to upgrade ${toUpgrade.length} belts` };
+            }
+          }
+          for (const [itemId, delta] of Object.entries(netDelta)) {
+            if ((delta ?? 0) > 0) this.removeItem(p.inventory, itemId, delta!);
+            else if ((delta ?? 0) < 0) this.addItem(p.inventory, itemId, -delta!);
+          }
+          for (const seg of toUpgrade) {
+            seg.type = cmd.targetType;
+          }
+          return {
+            ok: true,
+            message: `Upgraded ${toUpgrade.length}× belts to ${targetDef.name} (${getBeltItemsPerMin(cmd.targetType)}/min)`,
+          };
+        }
+        return this.upgradeBuildingInPlace(p, start, cmd.targetType);
+      }
+
       case 'PLACE_BELT_RUN': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        const beltType = cmd.beltType && isBeltType(cmd.beltType) ? cmd.beltType : 'belt';
         const segs = cmd.segments;
         if (!segs || segs.length === 0) return { ok: false, message: 'Empty belt run' };
         if (segs.length > MAX_BELT_RUN_LENGTH) {
@@ -571,6 +645,9 @@ export class FactorySimulation {
         }
 
         const seen = new Set<string>();
+        const newSegs: typeof segs = [];
+        const upgradeSegs: BuildingEntity[] = [];
+
         for (const seg of segs) {
           const sk = tileKey(seg.gx, seg.gz);
           if (seen.has(sk)) return { ok: false, message: 'Belt path overlaps itself' };
@@ -578,7 +655,12 @@ export class FactorySimulation {
           if (getSegmentTurnDegrees(seg.entryDir, seg.dir) === 180) {
             return { ok: false, message: 'Belt turn too sharp' };
           }
-          if (getBuildingAtTile(this.state.buildings, seg.gx, seg.gz)) {
+          const occ = getBuildingAtTile(this.state.buildings, seg.gx, seg.gz);
+          if (occ) {
+            if (isBeltType(occ.type)) {
+              if (occ.type !== beltType) upgradeSegs.push(occ);
+              continue;
+            }
             return { ok: false, message: 'Belt path blocked by building' };
           }
           if (this.state.nodes[sk]) {
@@ -604,46 +686,81 @@ export class FactorySimulation {
                   : 'Path blocked by Tree — chop with [1] first',
             };
           }
+          newSegs.push(seg);
         }
 
-        const beltDef = BUILDINGS.belt;
+        if (newSegs.length === 0 && upgradeSegs.length === 0) {
+          return { ok: false, message: `Already ${BUILDINGS[beltType].name}` };
+        }
+
+        const beltDef = BUILDINGS[beltType];
+        const netDelta: Partial<Record<ItemId, number>> = {};
         for (const cost of beltDef.costs) {
-          const totalNeeded = cost.amount * segs.length;
-          if ((p.inventory[cost.item] ?? 0) < totalNeeded) {
-            return { ok: false, message: `Need ${totalNeeded}x ${itemLabel(cost.item)}` };
+          netDelta[cost.item] = (netDelta[cost.item] ?? 0) + cost.amount * (newSegs.length + upgradeSegs.length);
+        }
+        for (const oldBelt of upgradeSegs) {
+          for (const oldCost of BUILDINGS[oldBelt.type].costs) {
+            netDelta[oldCost.item] = (netDelta[oldCost.item] ?? 0) - oldCost.amount;
           }
         }
-        for (const cost of beltDef.costs) {
-          this.removeItem(p.inventory, cost.item, cost.amount * segs.length);
+        for (const [itemId, needed] of Object.entries(netDelta)) {
+          if ((needed ?? 0) > 0 && (p.inventory[itemId] ?? 0) < (needed ?? 0)) {
+            return { ok: false, message: `Need ${needed}x ${itemLabel(itemId)}` };
+          }
+        }
+        for (const [itemId, delta] of Object.entries(netDelta)) {
+          if ((delta ?? 0) > 0) this.removeItem(p.inventory, itemId, delta!);
+          else if ((delta ?? 0) < 0) this.addItem(p.inventory, itemId, -delta!);
         }
 
-        for (const seg of segs) {
+        for (const oldBelt of upgradeSegs) {
+          oldBelt.type = beltType;
+        }
+        for (const seg of newSegs) {
           const sk = tileKey(seg.gx, seg.gz);
-          const ent = this.createBuildingEntity(this.state, 'belt', seg.gx, seg.gz, seg.dir, null);
+          const ent = this.createBuildingEntity(this.state, beltType, seg.gx, seg.gz, seg.dir, null);
           ent.beltEntryDir = seg.entryDir;
           this.state.buildings[sk] = ent;
         }
 
-        // If the final belt segment feeds cleanly into the side of an existing straight belt (with nothing behind it),
+        // If the final newly placed belt segment feeds cleanly into the side of an existing straight belt (with nothing behind it),
         // smoothly auto-curve that receiving belt so the two conveyor runs seamlessly blend into a single curved turn!
-        const lastSeg = segs[segs.length - 1];
-        const ld = dirDelta(lastSeg.dir);
-        const rx = lastSeg.gx + ld.dx;
-        const rz = lastSeg.gz + ld.dz;
-        const receiver = this.state.buildings[tileKey(rx, rz)];
-        if (receiver && receiver.type === 'belt') {
-          const incomingSide = ((lastSeg.dir + 2) % 4) as Dir;
-          const receiverBack = ((receiver.dir + 2) % 4) as Dir;
-          const backDelta = dirDelta(receiverBack);
-          const behindReceiver = getBuildingAtTile(this.state.buildings, rx + backDelta.dx, rz + backDelta.dz);
-          if (incomingSide !== receiver.dir && incomingSide !== receiverBack && !behindReceiver) {
-            receiver.beltEntryDir = incomingSide;
+        if (newSegs.length > 0) {
+          const lastSeg = newSegs[newSegs.length - 1];
+          const ld = dirDelta(lastSeg.dir);
+          const rx = lastSeg.gx + ld.dx;
+          const rz = lastSeg.gz + ld.dz;
+          const receiver = this.state.buildings[tileKey(rx, rz)];
+          if (receiver && isBeltType(receiver.type)) {
+            const incomingSide = ((lastSeg.dir + 2) % 4) as Dir;
+            const receiverBack = ((receiver.dir + 2) % 4) as Dir;
+            const backDelta = dirDelta(receiverBack);
+            const behindReceiver = getBuildingAtTile(this.state.buildings, rx + backDelta.dx, rz + backDelta.dz);
+            if (incomingSide !== receiver.dir && incomingSide !== receiverBack && !behindReceiver) {
+              receiver.beltEntryDir = incomingSide;
+            }
           }
         }
 
+        const rateText = `${getBeltItemsPerMin(beltType)}/min`;
+        if (newSegs.length === 0 && upgradeSegs.length > 0) {
+          return {
+            ok: true,
+            message: `Upgraded ${upgradeSegs.length}× belt(s) to ${beltDef.name} (${rateText})`,
+          };
+        }
+        if (upgradeSegs.length > 0) {
+          return {
+            ok: true,
+            message: `Built ${newSegs.length}× & upgraded ${upgradeSegs.length}× ${beltDef.name} (${rateText})`,
+          };
+        }
         return {
           ok: true,
-          message: segs.length === 1 ? 'Placed Conveyor Belt' : `Built ${segs.length}× Conveyor Belt run`,
+          message:
+            newSegs.length === 1
+              ? `Placed ${beltDef.name} (${rateText})`
+              : `Built ${newSegs.length}× ${beltDef.name} run (${rateText})`,
         };
       }
 
@@ -851,8 +968,12 @@ export class FactorySimulation {
         }
 
         const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
-        if (dist > MAX_CABLE_RANGE_TILES) {
-          return { ok: false, message: `Cable too long (max ${MAX_CABLE_RANGE_TILES} tiles) — place a Power Pole closer` };
+        const maxCableSpan = Math.max(getPowerPoleRangeTiles(a.type), getPowerPoleRangeTiles(b.type));
+        if (dist > maxCableSpan) {
+          return {
+            ok: false,
+            message: `Cable too long (max ${maxCableSpan * TILE_SIZE}m) — place a Power Pole closer or upgrade to Mk.2/Mk.3`,
+          };
         }
 
         const already = this.state.powerLines.some(
@@ -1199,7 +1320,7 @@ export class FactorySimulation {
 
     // 3. Update Miners, Production Machines & Storage Crates
     for (const b of allBuildings) {
-      if (b.type === 'miner') {
+      if (isMinerType(b.type)) {
         this.tickMiner(b, dt);
       } else if (isProcessorBuilding(b.type)) {
         this.tickProcessor(b, dt);
@@ -1210,12 +1331,56 @@ export class FactorySimulation {
       }
     }
 
-    // 4. Update Conveyor Belts
+    // 4. Update Conveyor Belts (Mk.1–Mk.5)
     for (const b of allBuildings) {
-      if (b.type === 'belt') {
+      if (isBeltType(b.type)) {
         this.tickBelt(b, dt);
       }
     }
+  }
+
+  /**
+   * Upgrades (or swaps tier on) an existing Extractor, Conveyor Belt, or Power Pole in-place,
+   * preserving orientation, belt items, curves, overclock cores, buffers, and connected power cables.
+   */
+  private upgradeBuildingInPlace(p: PlayerState, existing: BuildingEntity, targetType: BuildingType): CommandResult {
+    const oldDef = BUILDINGS[existing.type];
+    const newDef = BUILDINGS[targetType];
+
+    // Prevent downgrading a Power Pole below its currently wired connection count
+    if (isPowerPoleType(existing.type) && isPowerPoleType(targetType)) {
+      const key = tileKey(existing.gx, existing.gz);
+      const currentConns = this.getConnectionCount(key);
+      const targetMax = POWER_SPECS[targetType].maxConnections;
+      if (currentConns > targetMax) {
+        return {
+          ok: false,
+          message: `Disconnect ${currentConns - targetMax} cable(s) first (${currentConns}/${targetMax} ports)`,
+        };
+      }
+    }
+
+    // Compute net material delta (refunding old tier costs while charging new tier costs)
+    const netDelta: Partial<Record<ItemId, number>> = {};
+    for (const c of oldDef.costs) {
+      netDelta[c.item] = (netDelta[c.item] ?? 0) - c.amount;
+    }
+    for (const c of newDef.costs) {
+      netDelta[c.item] = (netDelta[c.item] ?? 0) + c.amount;
+    }
+    for (const [itemId, needed] of Object.entries(netDelta)) {
+      if ((needed ?? 0) > 0 && (p.inventory[itemId] ?? 0) < (needed ?? 0)) {
+        return { ok: false, message: `Need ${needed}x ${itemLabel(itemId)} to upgrade to ${newDef.name}` };
+      }
+    }
+    for (const [itemId, delta] of Object.entries(netDelta)) {
+      if ((delta ?? 0) > 0) this.removeItem(p.inventory, itemId, delta!);
+      else if ((delta ?? 0) < 0) this.addItem(p.inventory, itemId, -delta!);
+    }
+
+    existing.type = targetType;
+    this.solvePowerGrids(0);
+    return { ok: true, message: `Upgraded ${oldDef.name} → ${newDef.name}` };
   }
 
   private solvePowerGrids(dt: number): void {
@@ -1532,7 +1697,7 @@ export class FactorySimulation {
     targetGz: number
   ): boolean {
     const entrySideOnTarget = ((pushDir + 2) % 4) as Dir;
-    if (target.type === 'belt') {
+    if (isBeltType(target.type)) {
       if (target.dir === entrySideOnTarget) return false;
       return true;
     }
@@ -1544,16 +1709,18 @@ export class FactorySimulation {
     if (!node) return;
 
     if (b.powerStatus === 'powered') {
-      // Mk.1 Extractor rates: 30 / 60 / 120 items/min (impure / normal / pure), boosted by Overclock Cores
-      const interval = node.purity === 'pure' ? 0.5 : node.purity === 'normal' ? 1.0 : 2.0;
+      // Tiered Extractor rates (Mk.1: 30/60/120, Mk.2: 60/120/240, Mk.3: 120/240/480 /min), boosted by Overclock Cores
+      const basePerMin = getMinerBaseRatePerMin(b.type, node.purity);
+      const interval = 60 / basePerMin;
       b.extractTimer += dt * getOverclockSpeedMult(b.overclockCores);
-      if (b.extractTimer >= interval) {
+      while (b.extractTimer >= interval) {
         const currentOut = b.outputs[node.resource] ?? 0;
         if (currentOut < MAX_MACHINE_BUFFER) {
           b.extractTimer -= interval;
           this.addItem(b.outputs, node.resource, 1);
         } else {
           b.extractTimer = interval;
+          break;
         }
       }
     }
@@ -1634,11 +1801,12 @@ export class FactorySimulation {
     const frontGx = b.gx + dx;
     const frontGz = b.gz + dz;
     const front = getBuildingAtTile(this.state.buildings, frontGx, frontGz);
+    const beltSpeed = getBeltSpeedTilesPerSec(b.type);
 
     for (let i = 0; i < b.beltItems.length; i++) {
       const item = b.beltItems[i];
-      const maxProgress = i === 0 ? 1.0 : Math.max(0, b.beltItems[i - 1].progress - BELT_SPACING);
-      item.progress = Math.min(maxProgress, item.progress + BELT_SPEED * dt);
+      const maxProgress = i === 0 ? 1.0 : Math.max(0, b.beltItems[i - 1].progress - BELT_ITEM_SPACING);
+      item.progress = Math.min(maxProgress, item.progress + beltSpeed * dt);
 
       if (i === 0 && item.progress >= 0.999 && front && this.canPushIntoTile(b.dir, front, frontGx, frontGz)) {
         if (this.tryAcceptItem(front, item.item)) {
@@ -1691,13 +1859,22 @@ export class FactorySimulation {
   }
 
   private tryAcceptItem(target: BuildingEntity, item: ItemId): boolean {
-    if (target.type === 'belt') {
-      const hasRoom = target.beltItems.every((bi) => bi.progress >= BELT_SPACING);
-      if (!hasRoom || target.beltItems.length >= 2) return false;
+    if (isBeltType(target.type)) {
+      const hasRoom = target.beltItems.every((bi) => bi.progress >= BELT_ITEM_SPACING - 1e-6);
+      if (!hasRoom || target.beltItems.length >= 3) return false;
+      // Preserve sub-tick fractional carry-over relative to trailing item so 20Hz ticks hit exact 60/120/270/480/780 /min!
+      let startProgress = 0.0;
+      if (target.beltItems.length > 0) {
+        let minProg = 1.0;
+        for (const bi of target.beltItems) {
+          if (bi.progress < minProg) minProg = bi.progress;
+        }
+        startProgress = Math.max(0, Math.min(0.35, minProg - BELT_ITEM_SPACING));
+      }
       target.beltItems.push({
         id: `bi_${this.state.nextEntityId++}`,
         item,
-        progress: 0.0,
+        progress: startProgress,
       });
       return true;
     }

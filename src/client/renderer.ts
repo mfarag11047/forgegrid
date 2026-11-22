@@ -1,14 +1,22 @@
 import * as THREE from 'three';
 import {
+  BELT_TIERS,
   BeltPortKind,
   BUILDING_FOOTPRINTS,
   BUILDING_PORTS,
   BuildingPortSlot,
   BUILDINGS,
+  getBeltSpeedTilesPerSec,
+  getBeltTier,
   getBuildingAtTile,
   getBuildingBeltPortAtTile,
   getBuildingCenterWorld,
   getBuildingPipePortAtTile,
+  getMinerTier,
+  getPowerPoleTier,
+  isBeltType,
+  isMinerType,
+  isPowerPoleType,
   isProcessorBuilding,
   ITEMS,
   LIQUID_GENERATOR_FUELS,
@@ -24,6 +32,7 @@ import {
   WALL_HEIGHT,
 } from '../shared/structures';
 import {
+  BeltBuildingType,
   BeltRunSegment,
   BuildingEntity,
   BuildingType,
@@ -79,6 +88,7 @@ export interface BeltRunPreview {
   valid: boolean;
   startGx: number;
   startGz: number;
+  beltType?: BeltBuildingType;
 }
 
 export interface PipeRunPreview {
@@ -167,7 +177,7 @@ export class WorldRenderer {
   private itemGeoCache = new Map<string, THREE.BufferGeometry>();
   private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private thumbnailCache = new Map<BuildingType, string>();
-  private beltSurfaceTex: THREE.CanvasTexture;
+  private beltSurfaceTexByTier: Record<BeltBuildingType, THREE.CanvasTexture>;
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
@@ -187,7 +197,13 @@ export class WorldRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
 
-    this.beltSurfaceTex = createMarathonBeltTexture();
+    this.beltSurfaceTexByTier = {
+      belt: createMarathonBeltTexture(BUILDINGS.belt.color),
+      belt_mk2: createMarathonBeltTexture(BUILDINGS.belt_mk2.color),
+      belt_mk3: createMarathonBeltTexture(BUILDINGS.belt_mk3.color),
+      belt_mk4: createMarathonBeltTexture(BUILDINGS.belt_mk4.color),
+      belt_mk5: createMarathonBeltTexture(BUILDINGS.belt_mk5.color),
+    };
 
     // Golden-mist Tau Ceti forest sunlight + cool marsh skylight bounce
     const hemi = new THREE.HemisphereLight('#dcead6', '#283629', 0.92);
@@ -633,10 +649,13 @@ export class WorldRenderer {
     pipeRunPreview: PipeRunPreview | null = null,
     structureGhost: StructureGhostPreview | null = null
   ): void {
-    // Animate scrolling Marathon chevron belt surface smoothly
+    // Animate scrolling Marathon chevron belt textures proportionally to each tier's physical speed!
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
     this.lastSyncTime = timeSec;
-    this.beltSurfaceTex.offset.y = -(timeSec * 0.85) % 1;
+    for (const bt of BELT_TIERS) {
+      const tex = this.beltSurfaceTexByTier[bt];
+      tex.offset.y = -(timeSec * getBeltSpeedTilesPerSec(bt)) % 1;
+    }
 
     // Keep directional sunlight shadow frustum centered around player across the entire 648m map (quantized to 2m to prevent shimmer)
     const snapX = Math.round(this.camera.position.x / 2) * 2;
@@ -774,9 +793,9 @@ export class WorldRenderer {
       const bwz = b.gz * TILE_SIZE;
       const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
       const baseY = surf.centerY;
-      const desiredCurve: BeltCurveKind = b.type === 'belt' ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
+      const desiredCurve: BeltCurveKind = isBeltType(b.type) ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
       let desiredBeltSlope: -1 | 0 | 1 = 0;
-      if (b.type === 'belt' && desiredCurve === 'straight' && surf.rampDir !== undefined) {
+      if (isBeltType(b.type) && desiredCurve === 'straight' && surf.rampDir !== undefined) {
         if (b.dir === surf.rampDir) desiredBeltSlope = 1;
         else if (b.dir === ((surf.rampDir + 2) % 4)) desiredBeltSlope = -1;
       }
@@ -791,7 +810,8 @@ export class WorldRenderer {
       }
       if (
         entry &&
-        ((b.type === 'belt' && (entry.beltCurve !== desiredCurve || (entry.beltSlope ?? 0) !== desiredBeltSlope)) ||
+        (entry.type !== b.type ||
+          (isBeltType(b.type) && (entry.beltCurve !== desiredCurve || (entry.beltSlope ?? 0) !== desiredBeltSlope)) ||
           (b.type === 'pipe' && entry.pipeSig !== desiredPipeSig))
       ) {
         this.scene.remove(entry.group);
@@ -855,7 +875,7 @@ export class WorldRenderer {
           mat.emissive.set(fillColor);
           mat.color.set(fillColor);
         } else if (
-          b.type === 'power_pole' ||
+          isPowerPoleType(b.type) ||
           b.type === 'solar_panel' ||
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
@@ -912,8 +932,9 @@ export class WorldRenderer {
         }
       }
       if (entry.animPart && isWorking) {
-        if (b.type === 'miner') {
-          entry.animPart.rotation.y = timeSec * 5.2;
+        if (isMinerType(b.type)) {
+          const spinSpeed = b.type === 'miner_mk3' ? 11.5 : b.type === 'miner_mk2' ? 7.8 : 5.2;
+          entry.animPart.rotation.y = timeSec * spinSpeed;
         } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
           entry.animPart.position.y = 1.45 + Math.sin(timeSec * 4.5) * 0.22;
         } else if (b.type === 'constructor') {
@@ -946,7 +967,7 @@ export class WorldRenderer {
         }
       }
 
-      if (b.type === 'belt') {
+      if (isBeltType(b.type)) {
         const curve = entry.beltCurve ?? 'straight';
         // Dynamically bridge 90-degree side connections on straight belts when a perpendicular belt/machine feeds into them
         if (entry.beltSpurs && curve === 'straight') {
@@ -958,7 +979,7 @@ export class WorldRenderer {
             const nb = getBuildingAtTile(state.buildings, ngx, ngz);
             if (!nb) return false;
             const facingThisBelt = ((worldDir + 2) % 4) as Dir;
-            if (nb.type === 'belt') return nb.dir === facingThisBelt;
+            if (isBeltType(nb.type)) return nb.dir === facingThisBelt;
             return getBuildingBeltPortAtTile(nb, ngx, ngz, facingThisBelt) === 'out';
           };
           entry.beltSpurs.left.visible = checkSideFeeder('left');
@@ -1051,12 +1072,16 @@ export class WorldRenderer {
   private getPowerPinPos(b: BuildingEntity, state: WorldState): THREE.Vector3 {
     const heights: Record<BuildingType, number> = {
       power_pole: 3.72,
+      power_pole_mk2: 4.55,
+      power_pole_mk3: 5.45,
       solar_panel: 1.92,
       biomass_burner: 2.68,
       coal_generator: 3.15,
       fuel_generator: 3.35,
       fission_reactor: 4.35,
       miner: 2.35,
+      miner_mk2: 2.85,
+      miner_mk3: 3.45,
       fluid_extractor: 2.55,
       well_pressurizer: 3.15,
       smelter: 2.65,
@@ -1071,6 +1096,10 @@ export class WorldRenderer {
       transmuter: 3.45,
       quantum_loom: 3.85,
       belt: 0.8,
+      belt_mk2: 0.8,
+      belt_mk3: 0.8,
+      belt_mk4: 0.8,
+      belt_mk5: 0.8,
       pipe: 0.72,
       storage: 1.7,
       orbital_uplink: 3.6,
@@ -1654,7 +1683,7 @@ export class WorldRenderer {
       return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2;
     }
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
-    if (b.type === 'miner' || b.type === 'fluid_extractor' || b.type === 'well_pressurizer' || b.type === 'sink') {
+    if (isMinerType(b.type) || b.type === 'fluid_extractor' || b.type === 'well_pressurizer' || b.type === 'sink') {
       return b.powerStatus === 'powered';
     }
     if (isProcessorBuilding(b.type)) {
@@ -1829,6 +1858,7 @@ export class WorldRenderer {
       }
 
       const root = new THREE.Group();
+      const beltType: BeltBuildingType = preview.beltType ?? 'belt';
       const tint = preview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
       const holoMat = new THREE.MeshStandardMaterial({
         color: tint,
@@ -1839,7 +1869,7 @@ export class WorldRenderer {
         roughness: 0.3,
       });
       const holoDeckMat = new THREE.MeshStandardMaterial({
-        map: this.beltSurfaceTex,
+        map: this.beltSurfaceTexByTier[beltType],
         color: tint,
         emissive: tint,
         emissiveIntensity: 0.55,
@@ -1856,7 +1886,7 @@ export class WorldRenderer {
           if (seg.dir === surf.rampDir) segSlope = 1;
           else if (seg.dir === ((surf.rampDir + 2) % 4)) segSlope = -1;
         }
-        const created = this.createBuildingMesh('belt', curve, segSlope);
+        const created = this.createBuildingMesh(beltType, curve, segSlope);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
         const gy = surf.centerY;
@@ -3500,8 +3530,21 @@ export class WorldRenderer {
       led = bar;
     };
 
-    if (type === 'belt') {
-      const beltBedMat = new THREE.MeshStandardMaterial({ map: this.beltSurfaceTex, roughness: 0.55, metalness: 0.25 });
+    if (isBeltType(type)) {
+      const tier = getBeltTier(type);
+      const tierColor = BUILDINGS[type].color;
+      const beltTierAccentMat = new THREE.MeshStandardMaterial({
+        color: tierColor,
+        roughness: tier >= 4 ? 0.25 : 0.4,
+        metalness: tier >= 3 ? 0.45 : 0.2,
+        emissive: tier >= 4 ? tierColor : '#000000',
+        emissiveIntensity: tier === 5 ? 0.65 : tier === 4 ? 0.3 : 0,
+      });
+      const beltBedMat = new THREE.MeshStandardMaterial({
+        map: this.beltSurfaceTexByTier[type],
+        roughness: tier >= 4 ? 0.35 : 0.55,
+        metalness: tier >= 3 ? 0.42 : 0.25,
+      });
 
       if (beltCurve === 'left' || beltCurve === 'right') {
         // Smooth C1-continuous quarter-circle curved conveyor track (R = 1.0m) matching straight belt rails & deck!
@@ -3510,7 +3553,6 @@ export class WorldRenderer {
         const theta0 = Math.PI / 2;
         const theta1 = beltCurve === 'left' ? 0 : Math.PI;
         const flipU = beltCurve === 'right';
-        // Slight angular overlap (0.025 rad) at both ends guarantees zero seam against adjacent straight/curved belts & machine ports
         const pad = beltCurve === 'left' ? 0.025 : -0.025;
         const aStart = theta0 + pad;
         const aEnd = theta1 - pad;
@@ -3524,26 +3566,25 @@ export class WorldRenderer {
         curvedBed.receiveShadow = true;
         group.add(curvedBed);
 
-        // Curved inner & outer carbon rails + Acid-Lime rail caps
+        // Curved inner & outer carbon rails + tier-colored rail caps
         for (const [rIn, rOut] of [
           [0.425, 0.535],
           [1.465, 1.575],
         ]) {
           const cRail = new THREE.Mesh(
-            this.createArcRibbonGeometry(pivotX, pivotZ, rIn, rOut, 0.55, 0.81, aStart, aEnd, 14, false),
+            this.createArcRibbonGeometry(pivotX, pivotZ, rIn, rOut, 0.55, 0.81 + (tier >= 3 ? 0.04 : 0), aStart, aEnd, 14, false),
             carbonMat
           );
           cRail.castShadow = true;
           group.add(cRail);
 
           const cCap = new THREE.Mesh(
-            this.createArcRibbonGeometry(pivotX, pivotZ, rIn - 0.005, rOut + 0.005, 0.8, 0.845, aStart, aEnd, 14, false),
-            limeMat
+            this.createArcRibbonGeometry(pivotX, pivotZ, rIn - 0.005, rOut + 0.005, 0.8 + (tier >= 3 ? 0.04 : 0), 0.855 + (tier >= 3 ? 0.04 : 0), aStart, aEnd, 14, false),
+            beltTierAccentMat
           );
           group.add(cCap);
         }
 
-        // Grounded curved-midspan support pylon aligned radially at the 45° midpoint of the bend
         const midAngle = (theta0 + theta1) * 0.5;
         const midX = pivotX + Math.cos(midAngle);
         const midZ = pivotZ + Math.sin(midAngle);
@@ -3563,7 +3604,7 @@ export class WorldRenderer {
           leg.castShadow = true;
           pylon.add(leg);
 
-          const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
+          const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
           collar.position.set(px, 0.24, 0);
           pylon.add(collar);
         }
@@ -3574,9 +3615,8 @@ export class WorldRenderer {
         pylon.add(crossbeam);
         group.add(pylon);
       } else {
-        const beltLen = TILE_SIZE + 0.04; // slight 2cm overlap at each end for zero-gap docking into machine ports & belts
+        const beltLen = TILE_SIZE + 0.04;
 
-        // Tilt group enables seamless 26.6° Ramp incline snapping (beltSlope = +1 uphill, -1 downhill, 0 flat)
         const trackGroup = new THREE.Group();
         trackGroup.position.set(0, 0.62, 0);
         if (beltSlope !== 0) {
@@ -3584,27 +3624,40 @@ export class WorldRenderer {
           trackGroup.scale.set(1, 1, RAMP_HYPOT_SCALE);
         }
 
-        // Elevated scrolling Marathon chevron belt track supported on industrial pylons
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
         bed.userData.isBeltDeck = true;
         bed.castShadow = true;
         bed.receiveShadow = true;
         trackGroup.add(bed);
 
-        // Acid-Lime & Carbon structural side rails
+        // Tier-upgraded side rails (taller armor shroud on Mk.3–Mk.5 + glowing mag-lev strip on Mk.4–Mk.5)
+        const railH = tier >= 4 ? 0.34 : tier >= 3 ? 0.3 : 0.26;
         for (const sx of [-0.52, 0.52]) {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, beltLen), carbonMat);
-          rail.position.set(sx, 0.06, 0);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, railH, beltLen), carbonMat);
+          rail.position.set(sx, 0.06 + (railH - 0.26) * 0.5, 0);
           rail.castShadow = true;
           trackGroup.add(rail);
 
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, beltLen), limeMat);
-          cap.position.set(sx, 0.2, 0);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.055, beltLen), beltTierAccentMat);
+          cap.position.set(sx, 0.2 + (railH - 0.26), 0);
           trackGroup.add(cap);
+
+          // Higher-tier side armor ribs & mag-lev accelerator fins
+          if (tier >= 3) {
+            for (const rz of [-0.62, 0, 0.62]) {
+              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.15, railH * 0.72, 0.14), chromeMat);
+              rib.position.set(sx, 0.07, rz);
+              trackGroup.add(rib);
+            }
+          }
+          if (tier >= 5) {
+            const magStrip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, beltLen), beltTierAccentMat);
+            magStrip.position.set(sx * 0.86, 0.12, 0);
+            trackGroup.add(magStrip);
+          }
         }
         group.add(trackGroup);
 
-        // Dynamic 90-degree side intake bridges (shown automatically when a machine OUT or perpendicular belt feeds this side)
         const createSideSpur = (signX: -1 | 1): THREE.Group => {
           const spur = new THREE.Group();
           const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
@@ -3618,7 +3671,7 @@ export class WorldRenderer {
             sRail.position.set(signX * 0.74, 0.68, sz);
             spur.add(sRail);
 
-            const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.11), limeMat);
+            const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.115), beltTierAccentMat);
             sCap.position.set(signX * 0.74, 0.818, sz);
             spur.add(sCap);
           }
@@ -3631,82 +3684,139 @@ export class WorldRenderer {
           right: createSideSpur(1),
         };
 
-        // Twin grounded support pylons at each end of the conveyor segment (auto-stepped to hug Ramp incline!)
         for (const pz of [-0.78, 0.78]) {
           const pylonY = beltSlope * (-pz * 0.5);
-          // Anchored ground footplate
           const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
           foot.position.set(0, pylonY + 0.04, pz);
           foot.castShadow = true;
           foot.receiveShadow = true;
           group.add(foot);
 
-          // Dual vertical pylon legs
           for (const px of [-0.46, 0.46]) {
             const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
             leg.position.set(px, pylonY + 0.32, pz);
             leg.castShadow = true;
             group.add(leg);
 
-            // Acid-Lime structural collar band on each pylon leg
-            const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
+            const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
             collar.position.set(px, pylonY + 0.24, pz);
             group.add(collar);
           }
 
-          // Crossbar cradle supporting underside of belt deck
           const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
           crossbeam.position.set(0, pylonY + 0.53, pz);
           crossbeam.castShadow = true;
           group.add(crossbeam);
         }
       }
-    } else if (type === 'miner') {
-      // Carbon exoskeleton legs
+    } else if (isMinerType(type)) {
+      const mTier = getMinerTier(type);
+      const legH = mTier === 3 ? 2.15 : mTier === 2 ? 1.85 : 1.55;
+      const bodyBg =
+        mTier === 3 ? '#d946ef' : mTier === 2 ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.acidLime;
+      const bodyFg = mTier === 3 ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon;
+      const accentColor = mTier === 3 ? '#f0abfc' : mTier === 2 ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.magenta;
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        roughness: 0.32,
+        metalness: 0.35,
+        emissive: mTier === 3 ? '#c026d3' : '#000000',
+        emissiveIntensity: mTier === 3 ? 0.45 : 0,
+      });
+
+      // Carbon exoskeleton legs (beefier struts on Mk.2 & Mk.3)
+      const legThick = mTier === 3 ? 0.28 : mTier === 2 ? 0.25 : 0.22;
       for (const [lx, lz] of [[-0.72, -0.72], [0.72, -0.72], [-0.72, 0.72], [0.72, 0.72]]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.55, 0.22), carbonMat);
-        leg.position.set(lx, 0.78, lz);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(legThick, legH, legThick), carbonMat);
+        leg.position.set(lx, legH / 2, lz);
         leg.castShadow = true;
         group.add(leg);
       }
 
-      // Acid-Lime graphic upper block with M01 stencil decal
+      // Graphic upper housing block with M01 / M02 / M03 stencil decal
       const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.acidLime,
-        fg: MARATHON_PALETTE.carbon,
+        bg: bodyBg,
+        fg: bodyFg,
         accent: MARATHON_PALETTE.carbon,
-        code: 'M01',
-        subcode: 'EXTRACT // MK1',
+        code: `M0${mTier}`,
+        subcode: `EXTRACT // MK${mTier}`,
         stripes: true,
+        dotGrid: mTier >= 2,
       });
+      const housingH = mTier === 3 ? 0.96 : mTier === 2 ? 0.84 : 0.72;
+      const housingY = legH + housingH * 0.42 - 0.18;
       const housing = new THREE.Mesh(
-        new THREE.BoxGeometry(1.72, 0.72, 1.72),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.2 })
+        new THREE.BoxGeometry(1.74, housingH, 1.74),
+        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.24 })
       );
-      housing.position.y = 1.65;
+      housing.position.y = housingY;
       housing.castShadow = true;
       group.add(housing);
 
-      // Exterior roof pipe (Marathon signature piping!)
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.6, 10), magentaMat);
+      // Exterior rooftop manifold piping (dual pipes on Mk.2+, plasma turbine crown & mast on Mk.3!)
+      const roofY = housingY + housingH * 0.5;
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.62, 10), accentMat);
       pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(0, 2.12, 0.45);
+      pipe.position.set(0, roofY + 0.14, 0.45);
       group.add(pipe);
 
-      // Rotating chrome auger
-      const drill = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.25, 6), chromeMat);
+      if (mTier >= 2) {
+        const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.62, 10), carbonMat);
+        pipe2.rotation.z = Math.PI / 2;
+        pipe2.position.set(0, roofY + 0.14, -0.42);
+        group.add(pipe2);
+
+        const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.08, 8, 16), accentMat);
+        collarRing.rotation.x = Math.PI / 2;
+        collarRing.position.y = 1.12;
+        group.add(collarRing);
+      }
+
+      if (mTier === 3) {
+        // Heavy plasma-core bore turbine housing + glowing stabilizer fin + tall telemetry mast
+        const coreDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 0.62, 12), carbonMat);
+        coreDrum.position.set(0, roofY + 0.34, 0);
+        coreDrum.castShadow = true;
+        group.add(coreDrum);
+
+        const glowBand = new THREE.Mesh(
+          new THREE.TorusGeometry(0.58, 0.075, 8, 18),
+          new THREE.MeshStandardMaterial({ color: '#e879f9', emissive: '#d946ef', emissiveIntensity: 1.1 })
+        );
+        glowBand.rotation.x = Math.PI / 2;
+        glowBand.position.set(0, roofY + 0.42, 0);
+        group.add(glowBand);
+
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.95, 6), chromeMat);
+        mast.position.set(0.62, roofY + 0.48, 0.62);
+        group.add(mast);
+      }
+
+      // Rotating drill auger (scales up with tier, plasma-tipped on Mk.3)
+      const drillGroup = new THREE.Group();
+      drillGroup.position.y = 0.72;
+      const drill = new THREE.Mesh(
+        new THREE.ConeGeometry(mTier === 3 ? 0.52 : mTier === 2 ? 0.46 : 0.4, mTier === 3 ? 1.5 : 1.25, 6),
+        mTier === 3 ? accentMat : chromeMat
+      );
       drill.rotation.x = Math.PI;
-      drill.position.y = 0.72;
       drill.castShadow = true;
-      group.add(drill);
-      animPart = drill;
+      drillGroup.add(drill);
+      if (mTier >= 2) {
+        const flute = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12), carbonMat);
+        flute.rotation.x = Math.PI / 2;
+        flute.position.y = 0.18;
+        drillGroup.add(flute);
+      }
+      group.add(drillGroup);
+      animPart = drillGroup;
 
       // Feeder chute connecting auger to elevated belt height
-      const chute = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.38, 0.58), carbonMat);
+      const chute = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.58), carbonMat);
       chute.position.set(0, 0.62, -0.58);
       group.add(chute);
 
-      addStatusLed(2.06);
+      addStatusLed(roofY + 0.05);
     } else if (type === 'smelter') {
       // Iconic Signal Crimson monolithic tower (echoing S ED09 in Image 2!)
       const panelTex = createMarathonPanelTexture({
@@ -3889,50 +3999,97 @@ export class WorldRenderer {
       }
 
       addStatusLed(1.68);
-    } else if (type === 'power_pole') {
-      // Sleek Marathon Power Pole P-01: bolted carbon base, chalk-white mast, acid-lime collars, bio-teal crown
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.86), carbonMat);
-      base.position.y = 0.12;
+    } else if (isPowerPoleType(type)) {
+      const pTier = getPowerPoleTier(type);
+      const tierColor = BUILDINGS[type].color;
+      const poleAccentMat = new THREE.MeshStandardMaterial({
+        color: tierColor,
+        roughness: 0.32,
+        metalness: 0.35,
+        emissive: pTier === 3 ? tierColor : '#000000',
+        emissiveIntensity: pTier === 3 ? 0.5 : 0,
+      });
+
+      const baseSize = pTier === 3 ? 1.18 : pTier === 2 ? 1.02 : 0.86;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(baseSize, 0.28, baseSize), carbonMat);
+      base.position.y = 0.14;
       base.castShadow = true;
       base.receiveShadow = true;
       group.add(base);
 
-      const lowerMast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 1.5, 8), carbonMat);
-      lowerMast.position.y = 0.95;
+      const lowerH = pTier === 3 ? 2.1 : pTier === 2 ? 1.8 : 1.5;
+      const upperH = pTier === 3 ? 2.95 : pTier === 2 ? 2.45 : 1.95;
+      const lowerMast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14 + (pTier - 1) * 0.03, 0.2 + (pTier - 1) * 0.04, lowerH, 8),
+        carbonMat
+      );
+      lowerMast.position.y = 0.24 + lowerH / 2;
       lowerMast.castShadow = true;
       group.add(lowerMast);
 
-      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.22, 8), limeMat);
-      limeBand.position.y = 1.65;
-      group.add(limeBand);
+      const bandY = 0.24 + lowerH;
+      const collarBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.19 + (pTier - 1) * 0.03, 0.19 + (pTier - 1) * 0.03, 0.24, 8),
+        poleAccentMat
+      );
+      collarBand.position.y = bandY;
+      group.add(collarBand);
 
-      const upperMast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 1.95, 8), whiteMat);
-      upperMast.position.y = 2.72;
+      const upperMast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09 + (pTier - 1) * 0.02, 0.13 + (pTier - 1) * 0.025, upperH, 8),
+        whiteMat
+      );
+      upperMast.position.y = bandY + upperH / 2;
       upperMast.castShadow = true;
       group.add(upperMast);
 
-      // Crossarm insulator assembly at top
-      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.14), carbonMat);
-      crossarm.position.y = 3.58;
+      const topY = bandY + upperH;
+
+      // Crossarm insulator assembly scales visually with tier (Mk.1 single, Mk.2 dual-X, Mk.3 heavy quad + twin plasma rings!)
+      const armSpan = pTier === 3 ? 1.56 : pTier === 2 ? 1.32 : 1.1;
+      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(armSpan, 0.13, 0.15), carbonMat);
+      crossarm.position.y = topY - 0.14;
       crossarm.castShadow = true;
       group.add(crossarm);
 
-      for (const ix of [-0.46, 0.46]) {
-        const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.22, 8), tealMat);
-        insulator.position.set(ix, 3.72, 0);
+      for (const ix of [-armSpan * 0.42, armSpan * 0.42]) {
+        const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 8), poleAccentMat);
+        insulator.position.set(ix, topY, 0);
         group.add(insulator);
       }
 
-      // Top status crown LED (also cable attach pin!)
+      if (pTier >= 2) {
+        const crossarmZ = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.13, armSpan), carbonMat);
+        crossarmZ.position.y = topY - 0.14;
+        crossarmZ.castShadow = true;
+        group.add(crossarmZ);
+
+        for (const iz of [-armSpan * 0.42, armSpan * 0.42]) {
+          const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 8), poleAccentMat);
+          insulator.position.set(0, topY, iz);
+          group.add(insulator);
+        }
+      }
+
+      if (pTier === 3) {
+        // High-voltage corporate pylon stabilization rings & gusset fins
+        for (const ry of [topY - 0.85, topY - 0.45]) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.055, 8, 20), poleAccentMat);
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = ry;
+          group.add(ring);
+        }
+      }
+
       const crown = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.14, 0),
+        new THREE.OctahedronGeometry(pTier === 3 ? 0.22 : pTier === 2 ? 0.18 : 0.14, 0),
         new THREE.MeshStandardMaterial({
-          color: MARATHON_PALETTE.acidLime,
-          emissive: MARATHON_PALETTE.acidLime,
-          emissiveIntensity: 0.9,
+          color: tierColor,
+          emissive: tierColor,
+          emissiveIntensity: 0.95,
         })
       );
-      crown.position.y = 3.82;
+      crown.position.y = topY + 0.16;
       group.add(crown);
       led = crown;
     } else if (type === 'solar_panel') {
@@ -5101,8 +5258,8 @@ export class WorldRenderer {
       animPart,
       led,
       beltSpurs,
-      beltCurve: type === 'belt' ? beltCurve : undefined,
-      beltSlope: type === 'belt' ? beltSlope : undefined,
+      beltCurve: isBeltType(type) ? beltCurve : undefined,
+      beltSlope: isBeltType(type) ? beltSlope : undefined,
     };
   }
 
@@ -5198,7 +5355,7 @@ export class WorldRenderer {
 
     const { group } = this.createBuildingMesh(type);
     // Slight angle so both front/back side-by-side ports and top silhouettes read cleanly
-    group.rotation.y = type === 'belt' ? 0.35 : 0.28;
+    group.rotation.y = isBeltType(type) ? 0.35 : 0.28;
     thumbScene.add(group);
 
     // Auto-frame the bounding box so every 1-wide through 4-wide unit fills the thumbnail cleanly
@@ -5220,7 +5377,7 @@ export class WorldRenderer {
     grid.position.set(center.x, 0.0, center.z);
     thumbScene.add(grid);
 
-    const zoom = type === 'belt' ? 1.45 : maxDim > 5 ? 1.48 : 1.65;
+    const zoom = isBeltType(type) ? 1.45 : maxDim > 5 ? 1.48 : 1.65;
     const dist = maxDim * zoom;
 
     const thumbCam = new THREE.PerspectiveCamera(34, width / height, 0.1, 50);

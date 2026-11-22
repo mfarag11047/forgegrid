@@ -319,10 +319,10 @@ export function createMarathonDeckTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Conveyor belt surface texture with bold acid-lime / carbon directional chevrons.
+ * Conveyor belt surface texture with bold tier-colored directional chevrons on carbon track.
  */
-export function createMarathonBeltTexture(): THREE.CanvasTexture {
-  const key = 'marathon_belt_surface';
+export function createMarathonBeltTexture(accentColor: string = MARATHON_PALETTE.acidLime): THREE.CanvasTexture {
+  const key = `marathon_belt_surface_${accentColor}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -340,8 +340,8 @@ export function createMarathonBeltTexture(): THREE.CanvasTexture {
   ctx.fillRect(12, 0, 8, size);
   ctx.fillRect(size - 20, 0, 8, size);
 
-  // Bold acid-lime forward chevrons (pointing toward -Z / top of texture)
-  ctx.strokeStyle = MARATHON_PALETTE.acidLime;
+  // Bold tier-colored forward chevrons (pointing toward -Z / top of texture)
+  ctx.strokeStyle = accentColor;
   ctx.lineWidth = 18;
   ctx.lineCap = 'square';
   for (let y = 52; y < size + 40; y += 84) {

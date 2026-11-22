@@ -2,6 +2,7 @@ import { ALL_TAU_CETI_ITEMS } from '../data/items/index';
 import { ALL_TAU_CETI_RECIPES } from '../data/recipes/index';
 import { FACTION_COLORS, ItemDefinition, MachineId, RecipeDefinition } from '../data/schema';
 import {
+  BeltBuildingType,
   BuildingCategory,
   BuildingDef,
   BuildingEntity,
@@ -11,7 +12,10 @@ import {
   ItemDef,
   ItemId,
   MachineCategory,
+  MinerBuildingType,
+  PowerPoleBuildingType,
   RecipeDef,
+  ResourceNode,
   TILE_SIZE,
   tileKey,
 } from './types';
@@ -201,9 +205,104 @@ export function isProcessorBuilding(type: BuildingType): boolean {
   );
 }
 
+export const MINER_TIERS: readonly MinerBuildingType[] = ['miner', 'miner_mk2', 'miner_mk3'];
+export const BELT_TIERS: readonly BeltBuildingType[] = ['belt', 'belt_mk2', 'belt_mk3', 'belt_mk4', 'belt_mk5'];
+export const POWER_POLE_TIERS: readonly PowerPoleBuildingType[] = ['power_pole', 'power_pole_mk2', 'power_pole_mk3'];
+
+/** Canonical spacing between consecutive solid items riding a conveyor belt tile (0.40 tiles = 0.8m). */
+export const BELT_ITEM_SPACING = 0.4;
+
+export function isMinerType(type: BuildingType): type is MinerBuildingType {
+  return type === 'miner' || type === 'miner_mk2' || type === 'miner_mk3';
+}
+
+export function isBeltType(type: BuildingType): type is BeltBuildingType {
+  return (
+    type === 'belt' ||
+    type === 'belt_mk2' ||
+    type === 'belt_mk3' ||
+    type === 'belt_mk4' ||
+    type === 'belt_mk5'
+  );
+}
+
+export function isPowerPoleType(type: BuildingType): type is PowerPoleBuildingType {
+  return type === 'power_pole' || type === 'power_pole_mk2' || type === 'power_pole_mk3';
+}
+
+export function getMinerTier(type: BuildingType): 1 | 2 | 3 {
+  if (type === 'miner_mk3') return 3;
+  if (type === 'miner_mk2') return 2;
+  return 1;
+}
+
+/** Base items/min extracted at 100% clock before Sekiguchi Overclock Cores (Mk.1: 30/60/120, Mk.2: 60/120/240, Mk.3: 120/240/480). */
+export function getMinerBaseRatePerMin(type: BuildingType, purity: ResourceNode['purity']): number {
+  const purityBase = purity === 'pure' ? 120 : purity === 'normal' ? 60 : 30;
+  const mult = type === 'miner_mk3' ? 4 : type === 'miner_mk2' ? 2 : 1;
+  return purityBase * mult;
+}
+
+export function getBeltTier(type: BuildingType): 1 | 2 | 3 | 4 | 5 {
+  if (type === 'belt_mk5') return 5;
+  if (type === 'belt_mk4') return 4;
+  if (type === 'belt_mk3') return 3;
+  if (type === 'belt_mk2') return 2;
+  return 1;
+}
+
+/** Deterministic conveyor throughput capacity in items/min across Mk.1–Mk.5. */
+export function getBeltItemsPerMin(type: BuildingType): number {
+  switch (type) {
+    case 'belt_mk2':
+      return 120;
+    case 'belt_mk3':
+      return 270;
+    case 'belt_mk4':
+      return 480;
+    case 'belt_mk5':
+      return 780;
+    default:
+      return 60;
+  }
+}
+
+/** Conveyor belt travel speed in tiles/sec derived exactly so throughput = speed / BELT_ITEM_SPACING * 60 = items/min. */
+export function getBeltSpeedTilesPerSec(type: BuildingType): number {
+  return (getBeltItemsPerMin(type) / 60) * BELT_ITEM_SPACING;
+}
+
+export function getPowerPoleTier(type: BuildingType): 1 | 2 | 3 {
+  if (type === 'power_pole_mk3') return 3;
+  if (type === 'power_pole_mk2') return 2;
+  return 1;
+}
+
+/** Maximum cable span in grid tiles (1 tile = 2m): Mk.1 = 16 (32m), Mk.2 = 20 (40m), Mk.3 = 26 (52m). */
+export function getPowerPoleRangeTiles(type: BuildingType): number {
+  if (type === 'power_pole_mk3') return 26;
+  if (type === 'power_pole_mk2') return 20;
+  return 16;
+}
+
+export function getUpgradeFamily(type: BuildingType): readonly BuildingType[] | null {
+  if (isMinerType(type)) return MINER_TIERS;
+  if (isBeltType(type)) return BELT_TIERS;
+  if (isPowerPoleType(type)) return POWER_POLE_TIERS;
+  return null;
+}
+
+export function canUpgradeBuildingInPlace(fromType: BuildingType, toType: BuildingType): boolean {
+  if (fromType === toType) return false;
+  if (isMinerType(fromType) && isMinerType(toType)) return true;
+  if (isBeltType(fromType) && isBeltType(toType)) return true;
+  if (isPowerPoleType(fromType) && isPowerPoleType(toType)) return true;
+  return false;
+}
+
 export function isOverclockable(type: BuildingType): boolean {
   return (
-    type === 'miner' ||
+    isMinerType(type) ||
     type === 'fluid_extractor' ||
     type === 'well_pressurizer' ||
     isProcessorBuilding(type)
@@ -339,6 +438,8 @@ export interface PowerSpec {
 
 export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   miner: { demandMW: 5, capacityMW: 0, maxConnections: 1 },
+  miner_mk2: { demandMW: 15, capacityMW: 0, maxConnections: 1 },
+  miner_mk3: { demandMW: 45, capacityMW: 0, maxConnections: 1 },
   fluid_extractor: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
   well_pressurizer: { demandMW: 150, capacityMW: 0, maxConnections: 1 },
   smelter: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
@@ -353,9 +454,15 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   transmuter: { demandMW: 250, capacityMW: 0, maxConnections: 1 },
   quantum_loom: { demandMW: 1000, capacityMW: 0, maxConnections: 1 },
   belt: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  belt_mk2: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  belt_mk3: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  belt_mk4: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  belt_mk5: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   power_pole: { demandMW: 0, capacityMW: 0, maxConnections: 4 },
+  power_pole_mk2: { demandMW: 0, capacityMW: 0, maxConnections: 7 },
+  power_pole_mk3: { demandMW: 0, capacityMW: 0, maxConnections: 10 },
   solar_panel: { demandMW: 0, capacityMW: 12, maxConnections: 2 },
   biomass_burner: { demandMW: 0, capacityMW: 30, maxConnections: 1 },
   coal_generator: { demandMW: 0, capacityMW: 75, maxConnections: 1 },
@@ -392,15 +499,49 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   miner: {
     type: 'miner',
     code: 'M-01',
-    name: 'Extractor M-01',
+    name: 'Extractor Mk.1',
     faction: 'TRAXUS',
     category: 'extraction',
     tier: 0,
-    specs: '5 MW • Node-Locked • 30/60/120/m',
-    shortDesc: 'Place on a Tau Ceti Resource Node and wire to Power to extract raw ores automatically.',
+    specs: '5 MW • Node-Locked • 30/60/120 /min',
+    shortDesc: 'Tier 1 ore drill. Place on a Resource Node (or upgrade in-place to Mk.2 / Mk.3).',
     color: '#b8e617',
     requiresNode: true,
     costs: [{ item: 'part_deimos_plate', amount: 2 }],
+  },
+  miner_mk2: {
+    type: 'miner_mk2',
+    code: 'M-02',
+    name: 'Extractor Mk.2',
+    faction: 'CYBERACME',
+    category: 'extraction',
+    tier: 3,
+    specs: '15 MW • 2× Output • 60/120/240 /min',
+    shortDesc: 'Double-speed industrial bore drill. Click an existing Mk.1 Extractor to upgrade in-place.',
+    color: '#15d4b6',
+    requiresNode: true,
+    costs: [
+      { item: 'part_trax_beam', amount: 4 },
+      { item: 'part_reinf_plate', amount: 4 },
+      { item: 'part_kin_rotor', amount: 2 },
+    ],
+  },
+  miner_mk3: {
+    type: 'miner_mk3',
+    code: 'M-03',
+    name: 'Extractor Mk.3',
+    faction: 'ARACHNE',
+    category: 'extraction',
+    tier: 6,
+    specs: '45 MW • 4× Output • 120/240/480 /min',
+    shortDesc: 'Apex plasma-core deep extractor delivering up to 480 items/min (1,200/min at 250% OC). Upgrades in-place.',
+    color: '#d946ef',
+    requiresNode: true,
+    costs: [
+      { item: 'part_heavy_frame', amount: 4 },
+      { item: 'part_servo_motor', amount: 4 },
+      { item: 'elec_paradox', amount: 2 },
+    ],
   },
   fluid_extractor: {
     type: 'fluid_extractor',
@@ -437,15 +578,63 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
   belt: {
     type: 'belt',
-    code: 'L-04',
-    name: 'Conveyor L-04',
+    code: 'L-01',
+    name: 'Conveyor Belt Mk.1',
     faction: 'TRAXUS',
     category: 'logistics',
     tier: 0,
-    specs: '0 MW • Elevated Pylon Belt',
-    shortDesc: 'Transports solid items forward along the factory grid into belts, crates, or machines.',
-    color: '#1b2028',
+    specs: '0 MW • 60 items/min • Auto-Curve & Ramp Snap',
+    shortDesc: 'Baseline elevated conveyor moving 60 items/min. Drag over existing belts to upgrade tiers in-place.',
+    color: '#b8e617',
     costs: [{ item: 'part_deimos_plate', amount: 1 }],
+  },
+  belt_mk2: {
+    type: 'belt_mk2',
+    code: 'L-02',
+    name: 'Conveyor Belt Mk.2',
+    faction: 'CYBERACME',
+    category: 'logistics',
+    tier: 1,
+    specs: '0 MW • 120 items/min • 2× Speed',
+    shortDesc: 'Reinforced Bio-Teal conveyor moving 120 items/min. Drag over Mk.1 belts to upgrade in-place.',
+    color: '#15d4b6',
+    costs: [{ item: 'part_reinf_plate', amount: 1 }],
+  },
+  belt_mk3: {
+    type: 'belt_mk3',
+    code: 'L-03',
+    name: 'Conveyor Belt Mk.3',
+    faction: 'TRAXUS',
+    category: 'logistics',
+    tier: 2,
+    specs: '0 MW • 270 items/min • Steel Track',
+    shortDesc: 'High-speed Traxus Steel conveyor moving 270 items/min for mid-game smelters and Mk.2 extractors.',
+    color: '#f97316',
+    costs: [{ item: 'part_trax_beam', amount: 1 }],
+  },
+  belt_mk4: {
+    type: 'belt_mk4',
+    code: 'L-04',
+    name: 'Conveyor Belt Mk.4',
+    faction: 'CYBERACME',
+    category: 'logistics',
+    tier: 4,
+    specs: '0 MW • 480 items/min • Armored Rail',
+    shortDesc: 'Armored Cyan high-throughput conveyor moving 480 items/min, matching a Pure Mk.3 Extractor.',
+    color: '#38bdf8',
+    costs: [{ item: 'part_armor_beam', amount: 1 }],
+  },
+  belt_mk5: {
+    type: 'belt_mk5',
+    code: 'L-05',
+    name: 'Conveyor Belt Mk.5',
+    faction: 'SEKIGUCHI',
+    category: 'logistics',
+    tier: 6,
+    specs: '0 MW • 780 items/min • Mag-Lev Track',
+    shortDesc: 'Apex Cetinite mag-lev conveyor moving 780 items/min for overclocked endgame megafactories.',
+    color: '#d946ef',
+    costs: [{ item: 'part_clad_cet', amount: 1 }],
   },
   pipe: {
     type: 'pipe',
@@ -646,16 +835,48 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   power_pole: {
     type: 'power_pole',
     code: 'P-01',
-    name: 'Power Pole P-01',
+    name: 'Power Pole Mk.1',
     faction: 'CYBERACME',
     category: 'power',
     tier: 0,
-    specs: '4 Cable Ports • Grid Relay',
-    shortDesc: 'Distributes electrical power across generators, poles, and machines via Altered Wire.',
+    specs: '4 Cable Ports • 32m Span',
+    shortDesc: 'Standard 4-port grid relay. Aim Mk.2/Mk.3 poles directly at this pole to upgrade while keeping wires.',
     color: '#15d4b6',
     costs: [
       { item: 'part_deimos_rod', amount: 2 },
       { item: 'part_alt_wire', amount: 2 },
+    ],
+  },
+  power_pole_mk2: {
+    type: 'power_pole_mk2',
+    code: 'P-02',
+    name: 'Power Pole Mk.2',
+    faction: 'TRAXUS',
+    category: 'power',
+    tier: 2,
+    specs: '7 Cable Ports • 40m Span',
+    shortDesc: 'Upgraded heavy distribution mast accepting 7 simultaneous cables across longer 40m spans.',
+    color: '#facc15',
+    costs: [
+      { item: 'part_trax_beam', amount: 2 },
+      { item: 'part_poly_conc', amount: 2 },
+      { item: 'part_cond_cable', amount: 4 },
+    ],
+  },
+  power_pole_mk3: {
+    type: 'power_pole_mk3',
+    code: 'P-03',
+    name: 'Power Pole Mk.3',
+    faction: 'CYBERACME',
+    category: 'power',
+    tier: 5,
+    specs: '10 Cable Ports • 52m Span',
+    shortDesc: 'High-voltage corporate pylon supporting 10 cable connections across long 52m frontier spans.',
+    color: '#38bdf8',
+    costs: [
+      { item: 'part_armor_beam', amount: 4 },
+      { item: 'part_cond_cable', amount: 6 },
+      { item: 'elec_fractal', amount: 2 },
     ],
   },
   biomass_burner: {
@@ -933,9 +1154,15 @@ export interface BuildingPortSlot {
  */
 export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   miner: { width: 1, depth: 1 },
+  miner_mk2: { width: 1, depth: 1 },
+  miner_mk3: { width: 1, depth: 1 },
   fluid_extractor: { width: 1, depth: 1 },
   well_pressurizer: { width: 1, depth: 1 },
   belt: { width: 1, depth: 1 },
+  belt_mk2: { width: 1, depth: 1 },
+  belt_mk3: { width: 1, depth: 1 },
+  belt_mk4: { width: 1, depth: 1 },
+  belt_mk5: { width: 1, depth: 1 },
   pipe: { width: 1, depth: 1 },
   smelter: { width: 1, depth: 1 },
   foundry: { width: 2, depth: 1 },
@@ -950,6 +1177,8 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   quantum_loom: { width: 4, depth: 1 },
   storage: { width: 1, depth: 1 },
   power_pole: { width: 1, depth: 1 },
+  power_pole_mk2: { width: 1, depth: 1 },
+  power_pole_mk3: { width: 1, depth: 1 },
   solar_panel: { width: 1, depth: 1 },
   biomass_burner: { width: 1, depth: 1 },
   coal_generator: { width: 2, depth: 1 },
@@ -974,9 +1203,15 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
  */
 export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> = {
   miner: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
+  miner_mk2: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
+  miner_mk3: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
   fluid_extractor: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
   well_pressurizer: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
   belt: [],
+  belt_mk2: [],
+  belt_mk3: [],
+  belt_mk4: [],
+  belt_mk5: [],
   pipe: [],
   smelter: [
     { side: 'back', lx: 0, kind: 'in', media: 'belt' },
@@ -1048,6 +1283,8 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
     { side: 'front', lx: 0, kind: 'out', media: 'belt' },
   ],
   power_pole: [],
+  power_pole_mk2: [],
+  power_pole_mk3: [],
   solar_panel: [],
   biomass_burner: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
   coal_generator: [
@@ -1227,7 +1464,7 @@ export function findBeltSnapForTile(
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
     const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
-    if (!nb || nb.type === 'belt') continue;
+    if (!nb || isBeltType(nb.type)) continue;
     const facingMe = ((d + 2) % 4) as Dir;
     if (getBuildingBeltPortAtTile(nb, gx + dx, gz + dz, facingMe) === 'out') {
       return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
@@ -1238,7 +1475,7 @@ export function findBeltSnapForTile(
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
     const nb = getBuildingAtTile(buildings, gx + dx, gz + dz);
-    if (!nb || nb.type === 'belt') continue;
+    if (!nb || isBeltType(nb.type)) continue;
     const facingMe = ((d + 2) % 4) as Dir;
     if (getBuildingBeltPortAtTile(nb, gx + dx, gz + dz, facingMe) === 'in') {
       return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
@@ -1249,7 +1486,7 @@ export function findBeltSnapForTile(
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
     const nb = buildings[tileKey(gx + dx, gz + dz)];
-    if (!nb || nb.type !== 'belt') continue;
+    if (!nb || !isBeltType(nb.type)) continue;
     const facingMe = ((d + 2) % 4) as Dir;
     if (nb.dir === facingMe) {
       return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
@@ -1260,7 +1497,7 @@ export function findBeltSnapForTile(
   for (const d of allDirs) {
     const { dx, dz } = dirDelta(d);
     const nb = buildings[tileKey(gx + dx, gz + dz)];
-    if (!nb || nb.type !== 'belt') continue;
+    if (!nb || !isBeltType(nb.type)) continue;
     if (nb.dir === d) {
       return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
     }
@@ -1284,7 +1521,7 @@ export function findBeltSnapFromAimedBuilding(
   const hx = hitX ?? center.cx;
   const hz = hitZ ?? center.cz;
 
-  if (b.type === 'belt') {
+  if (isBeltType(b.type)) {
     const centerX = b.gx * TILE_SIZE;
     const centerZ = b.gz * TILE_SIZE;
     const frontDelta = dirDelta(b.dir);

@@ -1,6 +1,7 @@
 import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { computeRatePerMin, FACTION_COLORS, ItemForm, MACHINE_PORT_LIMITS } from '../data/schema';
 import {
+  BELT_TIERS,
   BUILDING_CATEGORIES,
   BUILDING_LIST,
   BUILDINGS,
@@ -8,11 +9,18 @@ import {
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
+  getBeltItemsPerMin,
+  getMinerBaseRatePerMin,
   getNextScripThreshold,
   getOverclockPowerMult,
   getOverclockSpeedMult,
+  getPowerPoleRangeTiles,
   getRecipesForMachine,
+  getUpgradeFamily,
+  isBeltType,
+  isMinerType,
   isOverclockable,
+  isPowerPoleType,
   isProcessorBuilding,
   ITEMS,
   LAYER_LABELS,
@@ -851,7 +859,7 @@ export class GameUI {
       const isEquipped = this.activeTool === def.type;
       card.className = `build-card${isEquipped ? ' equipped' : ''}`;
 
-      const stripeColor = def.type === 'belt' ? '#b8e617' : def.color;
+      const stripeColor = def.color;
       const thumbUrl = this.getBuildingThumbnail(def.type);
       const costsHtml = def.costs
         .map((c) => {
@@ -1029,7 +1037,7 @@ export class GameUI {
       gridCapacityMW: b.gridCapacityMW,
       gridDemandMW: b.gridDemandMW,
       fuelActive: b.fuelBurnRemaining > 0,
-      powerLines: b.type === 'power_pole' ? state.powerLines.length : 0,
+      powerLines: isPowerPoleType(b.type) ? state.powerLines.length : 0,
       overclockCores: b.overclockCores,
       progression: b.type === 'orbital_uplink' || b.type === 'sink' || b.type === 'telemetry_lab' ? state.progression : null,
       playerInv: player?.inventory ?? {},
@@ -1046,7 +1054,7 @@ export class GameUI {
 
     // Power status banner for powered production/extraction/sink machines
     if (
-      b.type === 'miner' ||
+      isMinerType(b.type) ||
       b.type === 'fluid_extractor' ||
       b.type === 'well_pressurizer' ||
       isProcessorBuilding(b.type) ||
@@ -1100,11 +1108,11 @@ export class GameUI {
       this.renderFuelGeneratorPanel(container, b);
     } else if (b.type === 'fission_reactor') {
       this.renderFissionReactorPanel(container, b, state);
-    } else if (b.type === 'miner') {
+    } else if (isMinerType(b.type)) {
       const node = state.nodes[tileKey(gx, gz)];
       if (node) {
         const speedMult = getOverclockSpeedMult(b.overclockCores);
-        const basePerMin = node.purity === 'pure' ? 120 : node.purity === 'normal' ? 60 : 30;
+        const basePerMin = getMinerBaseRatePerMin(b.type, node.purity);
         const actualPerMin = basePerMin * speedMult;
         const curOut = b.outputs[node.resource] ?? 0;
         const isFull = curOut >= 50;
@@ -1116,7 +1124,7 @@ export class GameUI {
               : { label: '● EXTRACTING 100%', tone: 'ok' as const };
         const card = document.createElement('div');
         card.innerHTML = this.buildThroughputCardHtml({
-          eyebrow: `ACTIVE EXTRACTION • ${node.purity.toUpperCase()} DEPOSIT`,
+          eyebrow: `${BUILDINGS[b.type].name.toUpperCase()} • ${node.purity.toUpperCase()} DEPOSIT`,
           title: ITEMS[node.resource].name,
           subtitle: `Base ${basePerMin} items/min • Belt Out [GREEN]`,
           status,
@@ -1138,6 +1146,8 @@ export class GameUI {
         info.textContent = 'No ore node detected beneath miner.';
         container.appendChild(info);
       }
+
+      this.renderTierUpgradeBar(container, b);
 
       const outLabel = document.createElement('div');
       outLabel.className = 'section-label';
@@ -1177,12 +1187,14 @@ export class GameUI {
       this.renderBiomassBurnerPanel(container, b, state);
     } else if (b.type === 'solar_panel') {
       this.renderSolarPanel(container, b, state);
-    } else if (b.type === 'power_pole') {
+    } else if (isPowerPoleType(b.type)) {
       this.renderPowerPolePanel(container, b, state);
+    } else if (isBeltType(b.type)) {
+      this.renderBeltPanel(container, b);
     } else {
       const p = document.createElement('p');
       p.className = 'recipe-meta';
-      p.textContent = `Conveyor Belt carrying ${b.beltItems.length} item(s).`;
+      p.textContent = `Inspecting ${def.name}.`;
       container.appendChild(p);
     }
 
@@ -1821,15 +1833,18 @@ export class GameUI {
   private renderPowerPolePanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
     const key = tileKey(b.gx, b.gz);
     const lines = state.powerLines.filter((l) => l.fromKey === key || l.toKey === key);
-    const maxPorts = POWER_SPECS.power_pole.maxConnections;
+    const maxPorts = POWER_SPECS[b.type].maxConnections;
+    const spanMeters = getPowerPoleRangeTiles(b.type) * TILE_SIZE;
 
     const banner = document.createElement('div');
     banner.className = `power-banner ${b.powerStatus === 'powered' ? 'powered' : b.powerStatus === 'overloaded' ? 'overloaded' : 'unpowered'}`;
     banner.innerHTML = `
-      <span>⚡ GRID ${b.powerStatus.toUpperCase()}</span>
-      <span>${b.gridDemandMW} / ${b.gridCapacityMW} MW • PORTS ${lines.length}/${maxPorts}</span>
+      <span>⚡ GRID ${b.powerStatus.toUpperCase()} • ${BUILDINGS[b.type].name.toUpperCase()}</span>
+      <span>${b.gridDemandMW} / ${b.gridCapacityMW} MW • PORTS ${lines.length}/${maxPorts} • SPAN ${spanMeters}M</span>
     `;
     parent.appendChild(banner);
+
+    this.renderTierUpgradeBar(parent, b);
 
     const loadPct = b.gridCapacityMW > 0 ? Math.min(100, (b.gridDemandMW / b.gridCapacityMW) * 100) : 0;
     const prog = document.createElement('div');
@@ -1841,13 +1856,13 @@ export class GameUI {
 
     const connLabel = document.createElement('div');
     connLabel.className = 'section-label';
-    connLabel.textContent = 'Connected Power Cables';
+    connLabel.textContent = `Connected Power Cables (${lines.length}/${maxPorts})`;
     parent.appendChild(connLabel);
 
     const list = document.createElement('div');
     list.className = 'item-grid';
     if (lines.length === 0) {
-      list.innerHTML = '<div class="recipe-meta">No cables attached. Equip [2] Cable to connect generators and machines.</div>';
+      list.innerHTML = '<div class="recipe-meta">No cables attached. Equip [1] Cable to connect generators and machines.</div>';
     } else {
       for (const line of lines) {
         const otherKey = line.fromKey === key ? line.toKey : line.fromKey;
@@ -1871,6 +1886,119 @@ export class GameUI {
       }
     }
     parent.appendChild(list);
+  }
+
+  private renderBeltPanel(parent: HTMLElement, b: BuildingEntity): void {
+    const rate = getBeltItemsPerMin(b.type);
+    const def = BUILDINGS[b.type];
+    const tpCard = document.createElement('div');
+    tpCard.innerHTML = this.buildThroughputCardHtml({
+      eyebrow: `CONVEYOR LOGISTICS • ${def.code}`,
+      title: def.name,
+      subtitle: `${b.beltItems.length} item(s) currently riding this segment`,
+      status: { label: `⚡ ${rate} ITEMS/MIN`, tone: 'ok' },
+      inputsHeader: 'MAX THROUGHPUT CAPACITY',
+      outputsHeader: 'UPGRADE BEHAVIOR',
+      inputsHtml: `<div class="tp-power-out" style="border-left-color:${def.color};border-color:${def.color}66"><strong style="color:${def.color}">${rate} items/min</strong><span>Continuous Belt Speed</span></div>`,
+      outputsHtml: `<div class="tp-empty-note">Upgrading preserves curves, ramp inclines, and all items on the belt.</div>`,
+    });
+    parent.appendChild(tpCard);
+
+    this.renderTierUpgradeBar(parent, b);
+  }
+
+  /**
+   * Renders a 1-click in-place tier selector inside Extractor (Mk.1–Mk.3), Conveyor Belt (Mk.1–Mk.5),
+   * and Power Pole (Mk.1–Mk.3) inspectors, preserving cables, overclock cores, and items.
+   */
+  private renderTierUpgradeBar(parent: HTMLElement, b: BuildingEntity): void {
+    const family = getUpgradeFamily(b.type);
+    if (!family || family.length < 2) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'tier-upgrade-box';
+
+    const hdr = document.createElement('div');
+    hdr.className = 'section-label';
+    hdr.style.marginBottom = '6px';
+    hdr.textContent = isBeltType(b.type)
+      ? 'Upgrade Conveyor Tier In-Place (Segment or Full Connected Line)'
+      : isPowerPoleType(b.type)
+        ? 'Upgrade Power Pole Tier In-Place (Keeps All Connected Cables)'
+        : 'Upgrade Extractor Tier In-Place (Keeps Cable & Overclock Cores)';
+    wrap.appendChild(hdr);
+
+    const row = document.createElement('div');
+    row.className = 'tier-upgrade-row';
+
+    for (const targetType of family) {
+      const tDef = BUILDINGS[targetType];
+      const isCurrent = b.type === targetType;
+      const specShort = isBeltType(targetType)
+        ? `${getBeltItemsPerMin(targetType)}/min`
+        : isPowerPoleType(targetType)
+          ? `${POWER_SPECS[targetType].maxConnections} Ports • ${getPowerPoleRangeTiles(targetType) * TILE_SIZE}m`
+          : `${targetType === 'miner_mk3' ? '4×' : targetType === 'miner_mk2' ? '2×' : '1×'} • ${POWER_SPECS[targetType].demandMW} MW`;
+      const costText = tDef.costs.map((c) => `${c.amount}× ${ITEMS[c.item]?.name ?? c.item}`).join(', ');
+
+      const card = document.createElement('div');
+      card.className = `tier-upgrade-card${isCurrent ? ' active' : ''}`;
+      card.style.borderTopColor = tDef.color;
+      card.innerHTML = `
+        <div class="tier-uc-title">${tDef.name.replace('Conveyor Belt ', 'Belt ')}</div>
+        <div class="tier-uc-spec" style="color:${tDef.color}">${specShort}</div>
+        <div class="tier-uc-cost" title="${costText}">${costText}</div>
+      `;
+
+      const actions = document.createElement('div');
+      actions.className = 'tier-uc-actions';
+
+      const segBtn = document.createElement('button');
+      segBtn.className = `btn${isCurrent ? ' secondary' : ''}`;
+      segBtn.textContent = isCurrent ? 'Current' : isBeltType(targetType) ? 'Segment' : 'Upgrade';
+      segBtn.disabled = isCurrent;
+      segBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'UPGRADE_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          targetType,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      actions.appendChild(segBtn);
+
+      if (isBeltType(targetType)) {
+        const lineBtn = document.createElement('button');
+        lineBtn.className = 'btn secondary';
+        lineBtn.textContent = 'Full Line';
+        lineBtn.title = `Upgrade every connected belt in this conveyor line to ${tDef.name}`;
+        lineBtn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'UPGRADE_BUILDING',
+            playerId: this.transport.localPlayerId,
+            gx: b.gx,
+            gz: b.gz,
+            targetType,
+            network: true,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastInspectorSig = '';
+          this.renderInspector(this.transport.getWorldState());
+        });
+        actions.appendChild(lineBtn);
+      }
+
+      card.appendChild(actions);
+      row.appendChild(card);
+    }
+
+    wrap.appendChild(row);
+    parent.appendChild(wrap);
+    void BELT_TIERS;
   }
 
   private renderStorageGrid(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
