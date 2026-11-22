@@ -311,6 +311,7 @@ export type GameCommand =
   | { type: 'PLACE_STRUCTURE'; playerId: string; structureType: StructureType; gx: number; gz: number; level: number; dir: Dir }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
   | { type: 'REMOVE_STRUCTURE'; playerId: string; key: string }
+  | { type: 'FLUSH_PIPE'; playerId: string; gx: number; gz: number; network?: boolean }
   | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
   | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }
   | { type: 'TAKE_FROM_BUILDING'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }

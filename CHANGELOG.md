@@ -217,3 +217,11 @@
 - Updated `JOIN_PLAYER` in `src/shared/simulation.ts` (gated by `DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION`) to spawn the player with **1 full authentic stack** (`def.stackSize`: `50`–`500`) of every crafting component so all **33** buildable structures/machines and all **87** solid crafting recipes are immediately usable at spawn.
 - Updated `src/client/ui.ts` and `src/client/style.css` (`bagToStacks(..., 'item')`, scrollable `#inventory-list` & crate deposit bag, live `Your Inventory (118 / 132 Slots)` counter, accurate per-item stack bars).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live browser testing at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Bug Fix — Strict Directional Pipe I/O Ports for Refineries & Fluid Machines (+ Pipe Flush)
+- Fixed `tickFluidNetwork` in `src/shared/simulation.ts` so fluid/gas transfers strictly respect each machine's dedicated `BUILDING_PORTS` (`media: 'pipe'`):
+  - Fluid Extractors, Resource Well Pressurizers, Refineries (`PB-30`), Packagers, Blenders, Transmuters, and Quantum Looms now push output liquids/gases **exclusively out of their Green `[OUT]` pipe ports** (fixing chained Refineries leaking output Combustion Fuel backwards out of their Orange `[IN]` intake port!).
+  - Fluid Pipes now feed liquids/gases **exclusively into dedicated Orange `[IN]` pipe ports** of consuming machines (preventing reverse flow into output ports or through solid machine walls).
+- Added a `FLUSH_PIPE` command (`src/shared/types.ts`, `src/shared/simulation.ts`) and **Flush Segment / Flush Pipe Network** buttons in the Fluid Pipe inspector (`E`, `src/client/ui.ts`) so players can clear residual fluid from any pipe line after changing machine recipes.
+- Verified with `npm.cmd run test:dag`, `npm.cmd run build`, and a 1,600-tick headless chained Refinery test (`rec_part_polymer` → Heavy Petro-Sludge pipe → `rec_fld_fuel_residual` → Combustion Fuel output pipe) confirming zero backward fuel leakage.

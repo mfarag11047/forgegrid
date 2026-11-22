@@ -16,6 +16,7 @@ import {
   getBuildingAtTile,
   getBuildingBeltPortAtTile,
   getBuildingOccupiedTiles,
+  getBuildingPipePortAtTile,
   getBuildingWorldPorts,
   getNextScripThreshold,
   getOverclockPowerMult,
@@ -756,6 +757,37 @@ export class FactorySimulation {
         return { ok: true, message: `Dismantled ${def.name}` };
       }
 
+      case 'FLUSH_PIPE': {
+        const start = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!start || start.type !== 'pipe') {
+          return { ok: false, message: 'Not a fluid pipe' };
+        }
+        if (!cmd.network) {
+          start.fluidBuffers = {};
+          return { ok: true, message: 'Flushed pipe segment' };
+        }
+        // BFS across all directly connected Fluid Pipe tiles
+        const visited = new Set<string>();
+        const queue: BuildingEntity[] = [start];
+        visited.add(tileKey(start.gx, start.gz));
+        const cardinalDirs: Dir[] = [0, 1, 2, 3];
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          cur.fluidBuffers = {};
+          for (const d of cardinalDirs) {
+            const { dx, dz } = dirDelta(d);
+            const nk = tileKey(cur.gx + dx, cur.gz + dz);
+            if (visited.has(nk)) continue;
+            const nb = this.state.buildings[nk];
+            if (nb && nb.type === 'pipe') {
+              visited.add(nk);
+              queue.push(nb);
+            }
+          }
+        }
+        return { ok: true, message: `Flushed ${visited.size} connected pipe segment(s)` };
+      }
+
       case 'REMOVE_BUILDING': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
@@ -1359,17 +1391,16 @@ export class FactorySimulation {
     }
   }
 
-  /** Pumps Fluid Extractors (120 m³/min), drains fluid outputs from Refineries/Packagers, and equalizes Fluid Pipes (300 m³/min). */
+  /**
+   * Pumps Fluid Extractors (120 m³/min), drains fluid outputs strictly from dedicated Green [OUT]
+   * pipe ports of Refineries/Packagers/Blenders/etc., equalizes connected Fluid Pipes (300 m³/min),
+   * and feeds fluid strictly into dedicated Orange [IN] pipe ports of consuming machines.
+   */
   private tickFluidNetwork(dt: number): void {
-    const dirs: Array<[number, number]> = [
-      [0, -1],
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-    ];
+    const cardinalDirs: Dir[] = [0, 1, 2, 3];
     const allBuildings = Object.values(this.state.buildings);
 
-    // 1. Pump Fluid Extractors & Gas Well Pressurizers when powered & push fluid/gas outputs from processors into adjacent pipes
+    // 1. Pump Fluid Extractors & Gas Well Pressurizers and push fluid/gas outputs strictly out of Green [OUT] pipe ports
     for (const b of allBuildings) {
       if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
         const node = this.state.nodes[tileKey(b.gx, b.gz)];
@@ -1385,53 +1416,74 @@ export class FactorySimulation {
 
         const avail = b.fluidBuffers[fluidId] ?? 0;
         if (avail <= 0.001) continue;
-        for (const [dx, dz] of dirs) {
-          const nb = getBuildingAtTile(this.state.buildings, b.gx + dx, b.gz + dz);
+        const outPipePorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'pipe' && wp.slot.kind === 'out');
+        for (const wp of outPipePorts) {
+          const nb = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
           if (!nb || nb.id === b.id) continue;
-          if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, fluidId)) {
+          const entrySideOnTarget = ((wp.outwardDir + 2) % 4) as Dir;
+          const canReceiveDirect =
+            nb.type === 'pipe' ||
+            (getBuildingPipePortAtTile(nb, wp.outsideGx, wp.outsideGz, entrySideOnTarget) === 'in' &&
+              this.buildingAcceptsFluid(nb, fluidId));
+          if (canReceiveDirect) {
             this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
           }
         }
       } else if (isProcessorBuilding(b.type) && b.recipeId) {
-        // Push recipe output fluids (e.g., Heavy Petro-Sludge, Combustion Fuel, unpacked fluids) into adjacent pipes
+        // Push recipe output fluids (e.g., Heavy Petro-Sludge, Combustion Fuel, unpacked fluids)
+        // STRICTLY through dedicated Green [OUT] pipe ports — never backwards out of Orange [IN] ports!
         const rec = RECIPES_BY_ID[b.recipeId];
         if (!rec) continue;
         const outs = rec.outputs && rec.outputs.length > 0 ? rec.outputs : [rec.output];
-        const footprint = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
+        const outPipePorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'pipe' && wp.slot.kind === 'out');
+        if (outPipePorts.length === 0) continue;
+
         for (const out of outs) {
           if (ITEMS[out.item]?.form === 'SOLID') continue;
           if ((b.fluidBuffers[out.item] ?? 0) <= 0.001) continue;
-          for (const ft of footprint) {
-            for (const [dx, dz] of dirs) {
-              const nb = getBuildingAtTile(this.state.buildings, ft.gx + dx, ft.gz + dz);
-              if (!nb || nb.id === b.id) continue;
-              if (nb.type === 'pipe' || this.buildingAcceptsFluid(nb, out.item)) {
-                this.transferFluid(b, nb, out.item, PIPE_FLOW_PER_SEC * dt);
-              }
+          for (const wp of outPipePorts) {
+            const nb = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+            if (!nb || nb.id === b.id) continue;
+            const entrySideOnTarget = ((wp.outwardDir + 2) % 4) as Dir;
+            const canReceiveDirect =
+              nb.type === 'pipe' ||
+              (getBuildingPipePortAtTile(nb, wp.outsideGx, wp.outsideGz, entrySideOnTarget) === 'in' &&
+                this.buildingAcceptsFluid(nb, out.item));
+            if (canReceiveDirect) {
+              this.transferFluid(b, nb, out.item, PIPE_FLOW_PER_SEC * dt);
             }
           }
         }
       }
     }
 
-    // 2. Equalize Fluid Pipes with neighboring pipes & feed fluid consumers (Thermal Gen, Fuel Gen, Refinery, Packager, Blender, etc.)
+    // 2. Equalize Fluid Pipes with neighboring pipes & feed strictly into dedicated Orange [IN] pipe ports of consumers
     for (const b of allBuildings) {
       if (b.type !== 'pipe') continue;
       const entries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.001);
       if (entries.length === 0) continue;
       const [fluidId] = entries[0];
 
-      for (const [dx, dz] of dirs) {
-        const nb = getBuildingAtTile(this.state.buildings, b.gx + dx, b.gz + dz);
+      for (const d of cardinalDirs) {
+        const { dx, dz } = dirDelta(d);
+        const ngx = b.gx + dx;
+        const ngz = b.gz + dz;
+        const nb = getBuildingAtTile(this.state.buildings, ngx, ngz);
         if (!nb || nb.id === b.id) continue;
-        if (this.buildingAcceptsFluid(nb, fluidId)) {
-          this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
-        } else if (nb.type === 'pipe') {
+        if (nb.type === 'pipe') {
           const srcAmt = b.fluidBuffers[fluidId] ?? 0;
           const dstAmt = nb.fluidBuffers[fluidId] ?? 0;
           if (srcAmt > dstAmt + 0.01) {
             const diff = (srcAmt - dstAmt) * 0.5;
             this.transferFluid(b, nb, fluidId, Math.min(diff, PIPE_FLOW_PER_SEC * dt));
+          }
+        } else {
+          const entrySideOnTarget = ((d + 2) % 4) as Dir;
+          if (
+            getBuildingPipePortAtTile(nb, ngx, ngz, entrySideOnTarget) === 'in' &&
+            this.buildingAcceptsFluid(nb, fluidId)
+          ) {
+            this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
           }
         }
       }

@@ -2036,7 +2036,7 @@ export class GameUI {
     const info = document.createElement('p');
     info.className = 'recipe-meta';
     info.style.marginBottom = '10px';
-    info.textContent = `Extracting ${fluidDef?.name ?? fluidId} at ${rateStr}. Connect Fluid Pipes (P-04) to any side to route pressurized flow.`;
+    info.textContent = `Extracting ${fluidDef?.name ?? fluidId} at ${rateStr}. Connect Fluid Pipe P-04 to the Green [OUT] socket to route pressurized flow.`;
     parent.appendChild(info);
 
     const tankWrap = document.createElement('div');
@@ -2069,6 +2069,47 @@ export class GameUI {
       <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:${def?.color ?? '#38bdf8'}"></div></div>
     `;
     parent.appendChild(wrap);
+
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.gap = '8px';
+    actions.style.marginTop = '10px';
+
+    const flushSegBtn = document.createElement('button');
+    flushSegBtn.className = 'btn secondary';
+    flushSegBtn.textContent = 'Flush Segment';
+    flushSegBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'FLUSH_PIPE',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        network: false,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+
+    const flushNetBtn = document.createElement('button');
+    flushNetBtn.className = 'btn';
+    flushNetBtn.textContent = 'Flush Pipe Network';
+    flushNetBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'FLUSH_PIPE',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        network: true,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+
+    actions.appendChild(flushSegBtn);
+    actions.appendChild(flushNetBtn);
+    parent.appendChild(actions);
   }
 
   private renderThermalGeneratorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
