@@ -194,6 +194,85 @@ export class FactorySimulation {
     addInitial('orbital_uplink', 6, -10, 0);
     addInitial('telemetry_lab', -6, -10, 2);
 
+    // Playtesting Dev Supply Crates right in front of spawn (gated by UNLOCK_ALL_PROGRESSION)
+    // Stocked with every machine construction part & core/endgame crafting ingredient for instant testing.
+    if (DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
+      const stockCrate = (gx: number, gz: number, itemIds: ItemId[]) => {
+        const crate = addInitial('storage', gx, gz, 0);
+        let slotIdx = 0;
+        for (const id of itemIds) {
+          if (slotIdx >= STORAGE_SLOT_COUNT) break;
+          if (!ITEMS[id] || ITEMS[id].form !== 'SOLID') continue;
+          crate.storageSlots[slotIdx++] = { item: id, count: STORAGE_STACK_SIZE };
+        }
+      };
+
+      // Crate 1 (-2, 1): Every unique construction ingredient required to build all 26 machines (50x each)
+      const buildMaterialIds: ItemId[] = [];
+      for (const def of Object.values(BUILDINGS)) {
+        for (const c of def.costs) {
+          if (!buildMaterialIds.includes(c.item)) buildMaterialIds.push(c.item);
+        }
+      }
+      stockCrate(-2, 1, buildMaterialIds);
+
+      // Crate 2 (-4, 1): Raw Ores, Ingots, Bio/Fuels, Overclock Cores & Early Components (Layers 0–3, 50x each)
+      stockCrate(-4, 1, [
+        'ore_ferrite',
+        'ore_cuprite',
+        'ore_regolith',
+        'ore_carbonite',
+        'ore_aurelite',
+        'ore_quartz',
+        'ore_brimstone',
+        'ore_cetinite',
+        'ore_isotope',
+        'ore_anomaly',
+        'ingot_ferrite',
+        'ingot_cuprite',
+        'ingot_trax_steel',
+        'ingot_aurelite',
+        'ingot_cetinite',
+        'ingot_jjaro',
+        'bio_raw',
+        'bio_sparkleaf',
+        'fuel_biocell',
+        'bio_catalyst',
+        'core_overclock',
+        'part_struct_frame',
+        'part_kin_rotor',
+        'part_stator',
+      ]);
+
+      // Crate 3 (2, 1): Mid-to-Endgame Crafting Components, Canisters, Quantum & Fission Supplies (Layers 4–8, 50x each)
+      stockCrate(2, 1, [
+        'part_silica',
+        'part_opt_crys',
+        'part_anom_wire',
+        'elec_logic_lim',
+        'elec_oscillator',
+        'part_epoxy',
+        'part_coke',
+        'elec_fractal',
+        'elec_synapse',
+        'pkg_canister',
+        'pkg_gas_cyl',
+        'part_heat_sink',
+        'part_turb_motor',
+        'part_cu_powder',
+        'part_press_cube',
+        'fuel_volt_bat',
+        'fuel_comp_carb',
+        'part_stab_anom',
+        'part_diamond',
+        'part_dark_crys',
+        'elec_super_res',
+        'elec_nq_core',
+        'part_sing_cell',
+        'nuc_iso_rod',
+      ]);
+    }
+
     // Run one initial power evaluation so initial HUD/LED state is immediately accurate
     this.state = state;
     this.solvePowerGrids(0);

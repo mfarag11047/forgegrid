@@ -137,3 +137,11 @@
 - Upgraded `src/client/renderer.ts` with smooth swept quarter-circle curved conveyor geometry (`createArcRibbonGeometry`, arc-aligned scrolling Marathon chevrons, curved carbon/acid-lime side rails, centered radial pylons), smooth arc-following & tangent-rotating item movement on curved belts, and a real-time multi-segment holographic drag preview (`syncBeltRunPreview`) with start/end anchor rings.
 - Wired 2-click Satisfactory belt building in `src/client/main.ts` (`LMB` anchor start → live curved hologram preview with segment count, Plate cost, and curve angle → `R` flip curve → `LMB` build entire run at once, `ESC` / `RMB` cancel).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live end-to-end curved drag & build testing at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Playtesting Convenience — Spawn Dev Supply Crates
+- Added 3 pre-stocked Playtesting Supply Crates (`Crate ST-08`) right in front of spawn in `src/shared/simulation.ts` (`createDefaultWorld`, gated by `DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION`) leaving the center walkway clear:
+  - `(-2, 1)`: All **24** unique building construction materials (`50×` each — 1,200 items total) required to build any of the 26 machines in `[Q]` Build Catalog.
+  - `(-4, 1)`: **24** stacks (`50×` each) of raw ores, ingots, biomass/fuels, Overclock Cores, and early components (Layers 0–3).
+  - `(2, 1)`: **24** stacks (`50×` each) of mid-to-endgame crafting components, canisters, quantum parts, and fission fuel rods (Layers 4–8).
+- Verified with `npm.cmd run test:dag`, `npm.cmd run build`, and live inspection + `Take All` testing at `http://127.0.0.1:5173/` (0 console errors).
