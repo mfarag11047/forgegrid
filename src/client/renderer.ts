@@ -16,6 +16,14 @@ import {
   RECIPES_BY_ID,
 } from '../shared/recipes';
 import {
+  FLOOR_HEIGHT,
+  getFactorySurfaceInfo,
+  isStructureType,
+  RAMP_HYPOT_SCALE,
+  RAMP_PITCH_RAD,
+  WALL_HEIGHT,
+} from '../shared/structures';
+import {
   BeltRunSegment,
   BuildingEntity,
   BuildingType,
@@ -27,12 +35,14 @@ import {
   ResourceNode,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
+  StructureType,
   TILE_SIZE,
   tileKey,
   WorldState,
 } from '../shared/types';
 import { getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
+import type { StructureHitInfo } from './controller';
 import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
@@ -76,6 +86,15 @@ export interface PipeRunPreview {
   valid: boolean;
   startGx: number;
   startGz: number;
+}
+
+export interface StructureGhostPreview {
+  structureType: StructureType;
+  gx: number;
+  gz: number;
+  level: number;
+  dir: Dir;
+  valid: boolean;
 }
 
 type BeltCurveKind = 'straight' | 'left' | 'right';
@@ -123,10 +142,14 @@ export class WorldRenderer {
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
       beltCurve?: BeltCurveKind;
+      beltSlope?: -1 | 0 | 1;
       pipeSig?: string;
       flowRings?: THREE.Mesh[];
     }
   >();
+  private structureMeshes = new Map<string, THREE.Group>();
+  private structureGhostGroup: THREE.Group | null = null;
+  private structureGhostType: StructureType | null = null;
   private beltItemMeshes = new Map<string, THREE.Mesh>();
   private powerLineMeshes = new Map<string, THREE.Mesh>();
   private wirePreviewMesh: THREE.Mesh | null = null;
@@ -562,7 +585,8 @@ export class WorldRenderer {
     wirePreview: WirePreview | null = null,
     dismantleTarget: { key: string; progress: number } | null = null,
     beltRunPreview: BeltRunPreview | null = null,
-    pipeRunPreview: PipeRunPreview | null = null
+    pipeRunPreview: PipeRunPreview | null = null,
+    structureGhost: StructureGhostPreview | null = null
   ): void {
     // Animate scrolling Marathon chevron belt surface smoothly
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
@@ -630,6 +654,57 @@ export class WorldRenderer {
     // 1b. Stream & frustum-cull harvestable trees & bushes + animate chop-shake and felled tree collapse
     this.syncFlora(state, localPlayerId, syncDt, viewFrustum);
 
+    // 1c. Sync architectural structures (Foundations, Ramps, Glass Decks, Walls, Windows & Ramp Walls)
+    const activeStructureKeys = new Set(Object.keys(state.structures));
+    for (const [sKey, sGroup] of this.structureMeshes) {
+      if (!activeStructureKeys.has(sKey)) {
+        this.scene.remove(sGroup);
+        this.structureMeshes.delete(sKey);
+      }
+    }
+    for (const [sKey, s] of Object.entries(state.structures)) {
+      let sGroup = this.structureMeshes.get(sKey);
+      const swx = s.gx * TILE_SIZE;
+      const swz = s.gz * TILE_SIZE;
+      const sBaseY = s.level * FLOOR_HEIGHT;
+      // Auto-match Ramp Wall slope direction to the left OR right side of any Ramp on the same tile!
+      let mirrorRampWall = false;
+      if (s.type === 'ramp_wall') {
+        const floorOnTile = state.structures[`${s.gx},${s.gz},${s.level},floor`];
+        if (floorOnTile && floorOnTile.type === 'ramp' && ((floorOnTile.dir + 1) % 4) === s.dir) {
+          mirrorRampWall = true;
+        }
+      }
+      if (sGroup && s.type === 'ramp_wall' && Boolean(sGroup.userData.mirrorRampWall) !== mirrorRampWall) {
+        this.scene.remove(sGroup);
+        this.structureMeshes.delete(sKey);
+        sGroup = undefined;
+      }
+      if (!sGroup) {
+        sGroup = this.createStructureMesh(s.type, mirrorRampWall);
+        sGroup.position.set(swx, sBaseY, swz);
+        sGroup.rotation.y = -s.dir * (Math.PI / 2);
+        sGroup.userData.mirrorRampWall = mirrorRampWall;
+        sGroup.userData.structureKey = sKey;
+        sGroup.userData.structureMeta = {
+          key: sKey,
+          gx: s.gx,
+          gz: s.gz,
+          level: s.level,
+          type: s.type,
+          dir: s.dir,
+        };
+        this.scene.add(sGroup);
+        this.structureMeshes.set(sKey, sGroup);
+      }
+      if (dismantleTarget && dismantleTarget.key === sKey && dismantleTarget.progress > 0.01) {
+        const amp = 0.02 + dismantleTarget.progress * 0.045;
+        sGroup.position.set(swx + Math.sin(timeSec * 58) * amp, sBaseY, swz + Math.cos(timeSec * 52) * amp);
+      } else {
+        sGroup.position.set(swx, sBaseY, swz);
+      }
+    }
+
     // 2. Sync buildings
     const activeBuildingKeys = new Set(Object.keys(state.buildings));
     for (const [key, entry] of this.buildingMeshes) {
@@ -645,19 +720,26 @@ export class WorldRenderer {
       let entry = this.buildingMeshes.get(key);
       const bwx = b.gx * TILE_SIZE;
       const bwz = b.gz * TILE_SIZE;
-      const baseY = getTerrainHeight(bwx, bwz);
+      const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+      const baseY = surf.centerY;
       const desiredCurve: BeltCurveKind = b.type === 'belt' ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
+      let desiredBeltSlope: -1 | 0 | 1 = 0;
+      if (b.type === 'belt' && desiredCurve === 'straight' && surf.rampDir !== undefined) {
+        if (b.dir === surf.rampDir) desiredBeltSlope = 1;
+        else if (b.dir === ((surf.rampDir + 2) % 4)) desiredBeltSlope = -1;
+      }
       let desiredPipeSig: string | undefined;
       let desiredPipeMask = 0;
       let desiredPipeGauge = false;
+      const desiredPipeRampDir = b.type === 'pipe' ? surf.rampDir : undefined;
       if (b.type === 'pipe') {
         desiredPipeMask = this.computePipeMask(state, b.gx, b.gz);
         desiredPipeGauge = this.shouldShowPipeGauge(desiredPipeMask, b.gx, b.gz, state);
-        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}`;
+        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}|r${desiredPipeRampDir ?? -1}`;
       }
       if (
         entry &&
-        ((b.type === 'belt' && entry.beltCurve !== desiredCurve) ||
+        ((b.type === 'belt' && (entry.beltCurve !== desiredCurve || (entry.beltSlope ?? 0) !== desiredBeltSlope)) ||
           (b.type === 'pipe' && entry.pipeSig !== desiredPipeSig))
       ) {
         this.scene.remove(entry.group);
@@ -666,7 +748,13 @@ export class WorldRenderer {
       }
       if (!entry) {
         if (b.type === 'pipe') {
-          const builtPipe = this.createConnectedPipeMesh(desiredPipeMask, b.dir, desiredPipeGauge);
+          const builtPipe = this.createConnectedPipeMesh(
+            desiredPipeMask,
+            b.dir,
+            desiredPipeGauge,
+            undefined,
+            desiredPipeRampDir
+          );
           entry = {
             group: builtPipe.group,
             type: 'pipe',
@@ -677,7 +765,7 @@ export class WorldRenderer {
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = 0; // Connected pipe meshes are world-oriented by mask
         } else {
-          entry = this.createBuildingMesh(b.type, desiredCurve);
+          entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltSlope);
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = -b.dir * (Math.PI / 2);
         }
@@ -857,7 +945,13 @@ export class WorldRenderer {
             const offset = (bi.progress - 0.5) * TILE_SIZE;
             const ix = bwx + dx * offset;
             const iz = bwz + dz * offset;
-            itemMesh.position.set(ix, baseY + 0.85, iz);
+            const itemY =
+              desiredBeltSlope === 1
+                ? surf.lowY + bi.progress * FLOOR_HEIGHT + 0.85
+                : desiredBeltSlope === -1
+                  ? surf.highY - bi.progress * FLOOR_HEIGHT + 0.85
+                  : baseY + 0.85;
+            itemMesh.position.set(ix, itemY, iz);
             itemMesh.rotation.y = timeSec * 1.4;
           }
         }
@@ -895,13 +989,14 @@ export class WorldRenderer {
     // 4. Sync 3D catenary power cables + live wire drag preview
     this.syncPowerLines(state, wirePreview);
 
-    // 5. Sync ghost placement hologram + live multi-segment curved belt & pipe drag holograms
-    this.syncGhost(beltRunPreview || pipeRunPreview ? null : ghost);
-    this.syncBeltRunPreview(beltRunPreview);
+    // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
+    this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
+    this.syncStructureGhost(state, structureGhost);
+    this.syncBeltRunPreview(state, beltRunPreview);
     this.syncPipeRunPreview(state, pipeRunPreview);
   }
 
-  private getPowerPinPos(b: BuildingEntity): THREE.Vector3 {
+  private getPowerPinPos(b: BuildingEntity, state: WorldState): THREE.Vector3 {
     const heights: Record<BuildingType, number> = {
       power_pole: 3.72,
       solar_panel: 1.92,
@@ -930,9 +1025,16 @@ export class WorldRenderer {
       sink: 2.25,
       shell_armory: 2.0,
       telemetry_lab: 2.2,
+      foundation: 1.0,
+      ramp: 1.0,
+      glass_foundation: 1.0,
+      wall: 2.0,
+      window_wall: 2.0,
+      ramp_wall: 1.0,
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-    return new THREE.Vector3(center.cx, getTerrainHeight(b.gx * TILE_SIZE, b.gz * TILE_SIZE) + heights[b.type], center.cz);
+    const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+    return new THREE.Vector3(center.cx, baseY + heights[b.type], center.cz);
   }
 
   private createCableGeometry(start: THREE.Vector3, end: THREE.Vector3, radius = 0.032): THREE.TubeGeometry {
@@ -955,7 +1057,7 @@ export class WorldRenderer {
 
       let mesh = this.powerLineMeshes.get(line.id);
       if (!mesh) {
-        const geo = this.createCableGeometry(this.getPowerPinPos(a), this.getPowerPinPos(b), 0.034);
+        const geo = this.createCableGeometry(this.getPowerPinPos(a, state), this.getPowerPinPos(b, state), 0.034);
         const mat = new THREE.MeshStandardMaterial({
           color: '#1e293b',
           emissive: '#000000',
@@ -1015,10 +1117,14 @@ export class WorldRenderer {
         this.wirePreviewMesh.geometry.dispose();
         this.scene.remove(this.wirePreviewMesh);
       }
-      const startPos = this.getPowerPinPos(fromB);
+      const startPos = this.getPowerPinPos(fromB, state);
       const endPos = toB
-        ? this.getPowerPinPos(toB)
-        : new THREE.Vector3(wirePreview.toGx * TILE_SIZE, 0.8, wirePreview.toGz * TILE_SIZE);
+        ? this.getPowerPinPos(toB, state)
+        : new THREE.Vector3(
+            wirePreview.toGx * TILE_SIZE,
+            getFactorySurfaceInfo(state, wirePreview.toGx, wirePreview.toGz).centerY + 0.8,
+            wirePreview.toGz * TILE_SIZE
+          );
       const geo = this.createCableGeometry(startPos, endPos, 0.042);
       const color = wirePreview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
@@ -1379,15 +1485,29 @@ export class WorldRenderer {
     raycaster: THREE.Raycaster,
     includeEntities: boolean | 'buildings',
     maxReach = 26
-  ): { gx: number; gz: number; distance: number; floraId?: string; hitX?: number; hitZ?: number } | null {
+  ): {
+    gx: number;
+    gz: number;
+    distance: number;
+    floraId?: string;
+    structureKey?: string;
+    structureHit?: StructureHitInfo;
+    hitX?: number;
+    hitY?: number;
+    hitZ?: number;
+  } | null {
+    const targets: THREE.Object3D[] = [];
+    // Always raycast architectural structures so foundations, ramps & walls can be aimed at in ANY mode
+    for (const sGroup of this.structureMeshes.values()) targets.push(sGroup);
     if (includeEntities) {
-      const targets: THREE.Object3D[] = [];
       for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
       if (includeEntities === true) {
         for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
         for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
       }
+    }
 
+    if (targets.length > 0) {
       const entityHits = raycaster.intersectObjects(targets, true);
       for (const hit of entityHits) {
         if (hit.distance > maxReach) break;
@@ -1395,7 +1515,47 @@ export class WorldRenderer {
         while (cur) {
           if (cur.userData?.tile) {
             const { gx, gz } = cur.userData.tile as { gx: number; gz: number };
-            return { gx, gz, distance: hit.distance, hitX: hit.point.x, hitZ: hit.point.z };
+            return {
+              gx,
+              gz,
+              distance: hit.distance,
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
+          }
+          if (cur.userData?.structureMeta) {
+            const meta = cur.userData.structureMeta as {
+              key: string;
+              gx: number;
+              gz: number;
+              level: number;
+              type: StructureType;
+              dir: Dir;
+            };
+            const worldNormal = new THREE.Vector3(0, 1, 0);
+            if (hit.face) {
+              worldNormal
+                .copy(hit.face.normal)
+                .transformDirection(hit.object.matrixWorld)
+                .normalize();
+            }
+            return {
+              gx: meta.gx,
+              gz: meta.gz,
+              distance: hit.distance,
+              structureKey: meta.key,
+              structureHit: {
+                ...meta,
+                hitY: hit.point.y,
+                normalX: worldNormal.x,
+                normalY: worldNormal.y,
+                normalZ: worldNormal.z,
+              },
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
           }
           if (cur.userData?.floraId) {
             // Only allow chopping trees/bushes within comfortable melee/chisel reach (15m)
@@ -1406,6 +1566,7 @@ export class WorldRenderer {
                 distance: hit.distance,
                 floraId: cur.userData.floraId as string,
                 hitX: hit.point.x,
+                hitY: hit.point.y,
                 hitZ: hit.point.z,
               };
             }
@@ -1425,6 +1586,7 @@ export class WorldRenderer {
       gz: Math.round(gHit.point.z / TILE_SIZE),
       distance: gHit.distance,
       hitX: gHit.point.x,
+      hitY: gHit.point.y,
       hitZ: gHit.point.z,
     };
   }
@@ -1456,7 +1618,7 @@ export class WorldRenderer {
     return false;
   }
 
-  private syncGhost(ghost: GhostPreview | null): void {
+  private syncGhost(state: WorldState, ghost: GhostPreview | null): void {
     if (!ghost) {
       if (this.ghostGroup) this.ghostGroup.visible = false;
       this.buildGridOverlay.visible = false;
@@ -1486,7 +1648,7 @@ export class WorldRenderer {
 
     const wx = ghost.gx * TILE_SIZE;
     const wz = ghost.gz * TILE_SIZE;
-    const gy = getTerrainHeight(wx, wz);
+    const gy = getFactorySurfaceInfo(state, ghost.gx, ghost.gz).centerY;
     const center = getBuildingCenterWorld(ghost.buildingType, ghost.gx, ghost.gz, ghost.dir);
     const fp = BUILDING_FOOTPRINTS[ghost.buildingType] ?? { width: 1, depth: 1 };
 
@@ -1526,11 +1688,73 @@ export class WorldRenderer {
     });
   }
 
+  private syncStructureGhost(state: WorldState, ghost: StructureGhostPreview | null): void {
+    if (!ghost) {
+      if (this.structureGhostGroup) this.structureGhostGroup.visible = false;
+      return;
+    }
+    let mirrorRampWall = false;
+    if (ghost.structureType === 'ramp_wall') {
+      const floorOnTile = state.structures[`${ghost.gx},${ghost.gz},${ghost.level},floor`];
+      if (floorOnTile && floorOnTile.type === 'ramp' && ((floorOnTile.dir + 1) % 4) === ghost.dir) {
+        mirrorRampWall = true;
+      }
+    }
+    if (
+      this.structureGhostType !== ghost.structureType ||
+      !this.structureGhostGroup ||
+      Boolean(this.structureGhostGroup.userData.mirrorRampWall) !== mirrorRampWall
+    ) {
+      if (this.structureGhostGroup) this.scene.remove(this.structureGhostGroup);
+      this.structureGhostGroup = this.createStructureMesh(ghost.structureType, mirrorRampWall);
+      this.structureGhostGroup.userData.mirrorRampWall = mirrorRampWall;
+      this.structureGhostGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.castShadow = false;
+          m.receiveShadow = false;
+          m.material = new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.bioTeal,
+            transparent: true,
+            opacity: 0.5,
+            emissive: MARATHON_PALETTE.bioTeal,
+            emissiveIntensity: 0.6,
+          });
+        }
+      });
+      this.structureGhostType = ghost.structureType;
+      this.scene.add(this.structureGhostGroup);
+    }
+
+    const wx = ghost.gx * TILE_SIZE;
+    const wz = ghost.gz * TILE_SIZE;
+    const baseY = ghost.level * FLOOR_HEIGHT;
+    this.structureGhostGroup.visible = true;
+    this.structureGhostGroup.position.set(wx, baseY + 0.015, wz);
+    this.structureGhostGroup.rotation.y = -ghost.dir * (Math.PI / 2);
+
+    this.buildGridOverlay.visible = true;
+    this.buildGridOverlay.scale.set(1, 1, 1);
+    this.buildGridOverlay.position.set(wx, baseY + 0.04, wz);
+
+    const tint = ghost.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+    this.structureGhostGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.color.set(tint);
+        mat.emissive.set(tint);
+        mat.opacity = 0.5;
+        mat.emissiveIntensity = 0.6;
+      }
+    });
+  }
+
   /**
    * Renders the full multi-segment Satisfactory-style click-to-drag holographic belt run preview
-   * (straight + smooth 90° curved belts, plus glowing start & end anchor rings).
+   * (straight + smooth 90° curved belts + automatic 26.6° Ramp incline snapping, plus anchor rings).
    */
-  private syncBeltRunPreview(preview: BeltRunPreview | null): void {
+  private syncBeltRunPreview(state: WorldState, preview: BeltRunPreview | null): void {
     if (!preview || preview.segments.length === 0) {
       if (this.beltRunPreviewGroup) {
         this.beltRunPreviewGroup.visible = false;
@@ -1540,7 +1764,10 @@ export class WorldRenderer {
     }
 
     const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
-      .map((s) => `${s.gx},${s.gz},${s.dir},${s.entryDir}`)
+      .map((s) => {
+        const surf = getFactorySurfaceInfo(state, s.gx, s.gz);
+        return `${s.gx},${s.gz},${s.dir},${s.entryDir},${surf.topLevel},${surf.rampDir ?? -1}`;
+      })
       .join(';')}`;
 
     if (sig !== this.lastBeltRunPreviewSig || !this.beltRunPreviewGroup) {
@@ -1571,10 +1798,16 @@ export class WorldRenderer {
 
       for (const seg of preview.segments) {
         const curve = getBeltCurveKind(seg.dir, seg.entryDir);
-        const created = this.createBuildingMesh('belt', curve);
+        const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
+        let segSlope: -1 | 0 | 1 = 0;
+        if (curve === 'straight' && surf.rampDir !== undefined) {
+          if (seg.dir === surf.rampDir) segSlope = 1;
+          else if (seg.dir === ((surf.rampDir + 2) % 4)) segSlope = -1;
+        }
+        const created = this.createBuildingMesh('belt', curve, segSlope);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
-        const gy = getTerrainHeight(wx, wz);
+        const gy = surf.centerY;
         created.group.position.set(wx, gy + 0.03, wz);
         created.group.rotation.y = -seg.dir * (Math.PI / 2);
         created.group.traverse((obj) => {
@@ -1592,7 +1825,7 @@ export class WorldRenderer {
       const makeAnchorRing = (gx: number, gz: number, colorHex: string) => {
         const ax = gx * TILE_SIZE;
         const az = gz * TILE_SIZE;
-        const ay = getTerrainHeight(ax, az);
+        const ay = getFactorySurfaceInfo(state, gx, gz).centerY;
         const ring = new THREE.Mesh(
           new THREE.TorusGeometry(0.72, 0.055, 8, 24),
           new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
@@ -1618,7 +1851,7 @@ export class WorldRenderer {
     const ez = endSeg.gz * TILE_SIZE;
     this.buildGridOverlay.visible = true;
     this.buildGridOverlay.scale.set(1, 1, 1);
-    this.buildGridOverlay.position.set(ex, getTerrainHeight(ex, ez) + 0.055, ez);
+    this.buildGridOverlay.position.set(ex, getFactorySurfaceInfo(state, endSeg.gx, endSeg.gz).centerY + 0.055, ez);
   }
 
   /**
@@ -1702,7 +1935,8 @@ export class WorldRenderer {
     mask: number,
     fallbackDir: Dir,
     showGauge: boolean,
-    previewFluidColor?: string
+    previewFluidColor?: string,
+    rampDir?: Dir
   ): { group: THREE.Group; led?: THREE.Mesh; flowRings: THREE.Mesh[] } {
     const group = new THREE.Group();
     const pipeY = 0.6;
@@ -1723,6 +1957,85 @@ export class WorldRenderer {
 
     let led: THREE.Mesh | undefined;
     const flowRings: THREE.Mesh[] = [];
+
+    // Automatic 26.6° Ramp Incline Snapping for Fluid Pipes!
+    // Whenever a pipe sits on a Ramp aligned with the ramp's incline axis (straight, end-cap, or standalone),
+    // pitch the entire pipe tube + flanges + sight-glass window by +RAMP_PITCH_RAD and stretch by RAMP_HYPOT_SCALE
+    // so both ends dock seamlessly into flat lower & upper pipelines with zero gap!
+    if (rampDir !== undefined) {
+      const isNS = rampDir === 0 || rampDir === 2;
+      const straightOrSingleAlongRamp =
+        mask === 0 ||
+        (isNS && (mask === 5 || mask === 1 || mask === 4)) ||
+        (!isNS && (mask === 10 || mask === 2 || mask === 8));
+      if (straightOrSingleAlongRamp) {
+        const rampPivot = new THREE.Group();
+        rampPivot.rotation.y = -rampDir * (Math.PI / 2);
+
+        const tilted = new THREE.Group();
+        tilted.position.set(0, pipeY, 0);
+        tilted.rotation.x = RAMP_PITCH_RAD;
+        tilted.scale.set(1, 1, RAMP_HYPOT_SCALE);
+
+        if (showGauge) {
+          for (const endZ of [-0.71, 0.71]) {
+            const stub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.62, 14), pipeMat);
+            stub.rotation.x = Math.PI / 2;
+            stub.position.set(0, 0, endZ);
+            stub.castShadow = true;
+            stub.receiveShadow = true;
+            tilted.add(stub);
+          }
+          const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.01, pipeR + 0.01, 0.84, 14), glassMat);
+          win.rotation.x = Math.PI / 2;
+          win.userData.isFluidWindow = true;
+          tilted.add(win);
+          led = win;
+
+          for (const rOff of [-0.26, 0, 0.26]) {
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.036, 0.036, 8, 18), chromeMat);
+            ring.position.set(0, 0, rOff);
+            tilted.add(ring);
+            flowRings.push(ring);
+          }
+          for (const fOff of [-0.45, 0.45]) {
+            const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
+            collar.rotation.x = Math.PI / 2;
+            collar.position.set(0, 0, fOff);
+            tilted.add(collar);
+          }
+        } else {
+          const tube = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.06, 14), pipeMat);
+          tube.rotation.x = Math.PI / 2;
+          tube.castShadow = true;
+          tube.receiveShadow = true;
+          tilted.add(tube);
+          for (const fOff of [-0.76, 0.76]) {
+            const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
+            collar.rotation.x = Math.PI / 2;
+            collar.position.set(0, 0, fOff);
+            tilted.add(collar);
+          }
+        }
+        rampPivot.add(tilted);
+
+        // Grounded pipe support stanchions seated directly onto the inclined ramp tread
+        for (const [sz, sy] of [[-0.68, 0.34], [0.68, -0.34]] as Array<[number, number]>) {
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), flangeMat);
+          foot.position.set(0, sy + 0.04, sz);
+          rampPivot.add(foot);
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.18), flangeMat);
+          post.position.set(0, sy + 0.26, sz);
+          rampPivot.add(post);
+          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.22), chromeMat);
+          saddle.position.set(0, sy + 0.44, sz);
+          rampPivot.add(saddle);
+        }
+
+        group.add(rampPivot);
+        return { group, led, flowRings };
+      }
+    }
 
     const addSupportLeg = (sx = 0, sz = 0) => {
       const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), flangeMat);
@@ -1938,7 +2251,10 @@ export class WorldRenderer {
     }
 
     const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
-      .map((s) => `${s.gx},${s.gz},${s.dir}`)
+      .map((s) => {
+        const surf = getFactorySurfaceInfo(state, s.gx, s.gz);
+        return `${s.gx},${s.gz},${s.dir},${surf.topLevel},${surf.rampDir ?? -1}`;
+      })
       .join(';')}`;
 
     if (sig !== this.lastPipeRunPreviewSig || !this.pipeRunPreviewGroup) {
@@ -1968,12 +2284,13 @@ export class WorldRenderer {
 
       const previewSet = new Set(preview.segments.map((s) => tileKey(s.gx, s.gz)));
       for (const seg of preview.segments) {
+        const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
         const mask = this.computePipeMask(state, seg.gx, seg.gz, previewSet);
         const showGauge = this.shouldShowPipeGauge(mask, seg.gx, seg.gz, state, previewSet);
-        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge);
+        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge, undefined, surf.rampDir);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
-        const gy = getTerrainHeight(wx, wz);
+        const gy = surf.centerY;
         built.group.position.set(wx, gy + 0.03, wz);
         built.group.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -1989,7 +2306,7 @@ export class WorldRenderer {
       const makeAnchorRing = (gx: number, gz: number, colorHex: string) => {
         const ax = gx * TILE_SIZE;
         const az = gz * TILE_SIZE;
-        const ay = getTerrainHeight(ax, az);
+        const ay = getFactorySurfaceInfo(state, gx, gz).centerY;
         const ring = new THREE.Mesh(
           new THREE.TorusGeometry(0.72, 0.055, 8, 24),
           new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
@@ -2015,7 +2332,7 @@ export class WorldRenderer {
     const ez = endSeg.gz * TILE_SIZE;
     this.buildGridOverlay.visible = true;
     this.buildGridOverlay.scale.set(1, 1, 1);
-    this.buildGridOverlay.position.set(ex, getTerrainHeight(ex, ez) + 0.055, ez);
+    this.buildGridOverlay.position.set(ex, getFactorySurfaceInfo(state, endSeg.gx, endSeg.gz).centerY + 0.055, ez);
   }
 
   /**
@@ -2608,9 +2925,319 @@ export class WorldRenderer {
     return group;
   }
 
+  /**
+   * Builds Satisfactory × Marathon 3D architectural building blocks:
+   * - `foundation` (2m×1m×2m ribbed dark concrete deck with carbon trim)
+   * - `ramp` (26.6° ribbed metallic incline ramp with bright perforated side treads)
+   * - `glass_foundation` (steel-framed observation deck with translucent glass & amber underside trusses)
+   * - `wall` (2m×2m×0.24m bold amber-orange factory perimeter wall)
+   * - `window_wall` (2m×2m×0.20m dark-mullioned panoramic glass wall)
+   * - `ramp_wall` (2m×1m sloped amber-orange side wedge + angled glass railing)
+   */
+  private createStructureMesh(type: StructureType, mirrorX = false): THREE.Group {
+    const group = new THREE.Group();
+    const concreteMat = new THREE.MeshStandardMaterial({
+      map: createMarathonDeckTexture(),
+      color: '#aeb6bf',
+      roughness: 0.78,
+      metalness: 0.14,
+    });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: '#222831',
+      roughness: 0.52,
+      metalness: 0.52,
+    });
+    const ribSteelMat = new THREE.MeshStandardMaterial({
+      color: '#343c47',
+      roughness: 0.62,
+      metalness: 0.42,
+    });
+    const treadMat = new THREE.MeshStandardMaterial({
+      color: '#8f9aa6',
+      roughness: 0.42,
+      metalness: 0.68,
+    });
+    const amberWallMat = new THREE.MeshStandardMaterial({
+      color: '#eba33a',
+      roughness: 0.46,
+      metalness: 0.16,
+    });
+    const amberTrimMat = new THREE.MeshStandardMaterial({
+      color: '#d97706',
+      roughness: 0.44,
+      metalness: 0.25,
+    });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#9ad0ec',
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.08,
+      metalness: 0.18,
+      reflectivity: 0.85,
+      side: THREE.DoubleSide,
+    });
+
+    if (type === 'foundation') {
+      // Heavy 2m × 1m × 2m ribbed concrete & steel foundation deck (top dead-flush at y = FLOOR_HEIGHT)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, FLOOR_HEIGHT - 0.08, TILE_SIZE), ribSteelMat);
+      body.position.y = (FLOOR_HEIGHT - 0.08) * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      // Top chamfered concrete deck plate with dark inset perimeter border
+      const topPlate = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.12, 0.08, TILE_SIZE - 0.12), concreteMat);
+      topPlate.position.y = FLOOR_HEIGHT - 0.04;
+      topPlate.receiveShadow = true;
+      group.add(topPlate);
+
+      // Dark steel edge frame flush around the deck top
+      for (const s of [-0.96, 0.96]) {
+        const railX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.09, 0.08), darkSteelMat);
+        railX.position.set(0, FLOOR_HEIGHT - 0.045, s);
+        group.add(railX);
+
+        const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, TILE_SIZE), darkSteelMat);
+        railZ.position.set(s, FLOOR_HEIGHT - 0.045, 0);
+        group.add(railZ);
+      }
+
+      // Subtle vertical concrete ribs along sides so stacked multi-story foundations read crisp
+      for (const side of [-1, 1]) {
+        for (const rOff of [-0.62, 0, 0.62]) {
+          const ribZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, FLOOR_HEIGHT - 0.18, 0.04), darkSteelMat);
+          ribZ.position.set(rOff, FLOOR_HEIGHT * 0.48, side * 1.005);
+          group.add(ribZ);
+
+          const ribX = new THREE.Mesh(new THREE.BoxGeometry(0.04, FLOOR_HEIGHT - 0.18, 0.14), darkSteelMat);
+          ribX.position.set(side * 1.005, FLOOR_HEIGHT * 0.48, rOff);
+          group.add(ribX);
+        }
+      }
+      return group;
+    }
+
+    if (type === 'ramp') {
+      // Exact 26.57° Satisfactory industrial ramp rising from y=0 at +Z (back) to y=1.0 at -Z (front)
+      // Solid extruded triangular base wedge (no hollow undersides!)
+      const wedgeShape = new THREE.Shape();
+      wedgeShape.moveTo(-1.0, 0);
+      wedgeShape.lineTo(1.0, 0);
+      wedgeShape.lineTo(1.0, FLOOR_HEIGHT - 0.06);
+      wedgeShape.closePath();
+      const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: TILE_SIZE - 0.04,
+        bevelEnabled: false,
+      });
+      // Extrude runs along +Z; rotate so triangle's X maps to -Z (uphill forward) and depth maps to X width
+      wedgeGeo.rotateY(Math.PI / 2);
+      wedgeGeo.translate(-(TILE_SIZE - 0.04) * 0.5, 0, 0);
+      const wedge = new THREE.Mesh(wedgeGeo, ribSteelMat);
+      wedge.castShadow = true;
+      wedge.receiveShadow = true;
+      group.add(wedge);
+
+      // Sloped ribbed industrial deck plate + bright perforated metallic side traction grates (matching Image 1!)
+      const slopeLen = Math.hypot(TILE_SIZE, FLOOR_HEIGHT);
+      const slopeGroup = new THREE.Group();
+      slopeGroup.position.set(0, FLOOR_HEIGHT * 0.5, 0);
+      slopeGroup.rotation.x = RAMP_PITCH_RAD;
+
+      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.36, 0.08, slopeLen), concreteMat);
+      mainDeck.position.set(0, -0.04, 0);
+      mainDeck.castShadow = true;
+      mainDeck.receiveShadow = true;
+      slopeGroup.add(mainDeck);
+
+      // Bright metallic traction treads along both ramp edges
+      for (const sx of [-0.88, 0.88]) {
+        const sideGrate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.085, slopeLen), treadMat);
+        sideGrate.position.set(sx, -0.038, 0);
+        sideGrate.receiveShadow = true;
+        slopeGroup.add(sideGrate);
+
+        // Raised dark edge trim bar
+        const edgeBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, slopeLen), darkSteelMat);
+        edgeBar.position.set(sx > 0 ? 0.985 : -0.985, -0.03, 0);
+        slopeGroup.add(edgeBar);
+      }
+
+      // Cross-seam expansion bars matching Satisfactory's ribbed ramp panels
+      for (const rz of [-0.72, 0, 0.72]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.025, 0.055), darkSteelMat);
+        bar.position.set(0, 0.004, rz);
+        slopeGroup.add(bar);
+      }
+      group.add(slopeGroup);
+      return group;
+    }
+
+    if (type === 'glass_foundation') {
+      // Steel-framed panoramic observation deck with translucent glass & amber underside trusses (matching Image 2!)
+      const frameY = FLOOR_HEIGHT - 0.07;
+      for (const s of [-0.93, 0.93]) {
+        const beamX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.14), darkSteelMat);
+        beamX.position.set(0, frameY, s);
+        beamX.castShadow = true;
+        group.add(beamX);
+
+        const beamZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, TILE_SIZE), darkSteelMat);
+        beamZ.position.set(s, frameY, 0);
+        beamZ.castShadow = true;
+        group.add(beamZ);
+      }
+
+      // Cross mullions dividing the glass floor into a crisp 2×2 structural grid
+      const mullionX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.1, 0.07), darkSteelMat);
+      mullionX.position.set(0, frameY, 0);
+      group.add(mullionX);
+      const mullionZ = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, TILE_SIZE - 0.16), darkSteelMat);
+      mullionZ.position.set(0, frameY, 0);
+      group.add(mullionZ);
+
+      // Tempered transparent glass top slab
+      const glassTop = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.05, TILE_SIZE - 0.16), glassMat);
+      glassTop.position.set(0, FLOOR_HEIGHT - 0.03, 0);
+      glassTop.receiveShadow = true;
+      group.add(glassTop);
+
+      // Bold Traxus amber-orange triangular support gussets beneath the frame (matching Image 2!)
+      const gussetShape = new THREE.Shape();
+      gussetShape.moveTo(-0.88, 0.84);
+      gussetShape.lineTo(0.88, 0.84);
+      gussetShape.lineTo(0.88, 0.18);
+      gussetShape.closePath();
+      const gussetGeo = new THREE.ExtrudeGeometry(gussetShape, { depth: 0.09, bevelEnabled: false });
+      for (const gz of [-0.95, 0.86]) {
+        const gMesh = new THREE.Mesh(gussetGeo, amberTrimMat);
+        gMesh.position.set(0, 0, gz);
+        gMesh.castShadow = true;
+        group.add(gMesh);
+      }
+      return group;
+    }
+
+    if (type === 'wall') {
+      // Bold Traxus Amber-Orange Industrial Factory Wall (2m × 2m × 0.24m) flush along tile edge z = -0.88 (Image 1!)
+      const zEdge = -(TILE_SIZE * 0.5 - 0.12);
+
+      const mainPanel = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, WALL_HEIGHT - 0.24, 0.22), amberWallMat);
+      mainPanel.position.set(0, WALL_HEIGHT * 0.5, zEdge);
+      mainPanel.castShadow = true;
+      mainPanel.receiveShadow = true;
+      group.add(mainPanel);
+
+      // Dark base plinth & top coping beam so multi-story walls seam cleanly
+      const baseBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.25), darkSteelMat);
+      baseBeam.position.set(0, 0.07, zEdge);
+      baseBeam.castShadow = true;
+      group.add(baseBeam);
+
+      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.12, 0.25), darkSteelMat);
+      topBeam.position.set(0, WALL_HEIGHT - 0.06, zEdge);
+      topBeam.castShadow = true;
+      group.add(topBeam);
+
+      // Subtle architectural vertical seam pilasters matching Image 1
+      for (const rx of [-0.92, -0.34, 0.34, 0.92]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, WALL_HEIGHT - 0.22, 0.245), amberTrimMat);
+        rib.position.set(rx, WALL_HEIGHT * 0.5, zEdge);
+        group.add(rib);
+      }
+      return group;
+    }
+
+    if (type === 'window_wall') {
+      // Dark-mullioned Panoramic Glass Curtain Wall (2m × 2m × 0.20m) flush along z = -0.88 (Image 2!)
+      const zEdge = -(TILE_SIZE * 0.5 - 0.1);
+
+      const bottomSill = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.2), darkSteelMat);
+      bottomSill.position.set(0, 0.07, zEdge);
+      bottomSill.castShadow = true;
+      group.add(bottomSill);
+
+      const topHeader = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.12, 0.2), darkSteelMat);
+      topHeader.position.set(0, WALL_HEIGHT - 0.06, zEdge);
+      topHeader.castShadow = true;
+      group.add(topHeader);
+
+      // Structural dark end posts + slender vertical mullions
+      for (const px of [-0.95, 0.95]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, WALL_HEIGHT, 0.2), darkSteelMat);
+        post.position.set(px, WALL_HEIGHT * 0.5, zEdge);
+        post.castShadow = true;
+        group.add(post);
+      }
+      for (const mx of [-0.32, 0.32]) {
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.055, WALL_HEIGHT - 0.16, 0.14), darkSteelMat);
+        mullion.position.set(mx, WALL_HEIGHT * 0.5, zEdge);
+        group.add(mullion);
+      }
+
+      // Full-height transparent panoramic glass sheet
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.14, WALL_HEIGHT - 0.22, 0.05), glassMat);
+      pane.position.set(0, WALL_HEIGHT * 0.5, zEdge);
+      group.add(pane);
+      return group;
+    }
+
+    // `ramp_wall`: Sloped triangular amber wall wedge + angled dark-mullioned glass balustrade (Images 1 & 2!)
+    // `mirrorX` automatically aligns the slope with BOTH the left and right edges of any adjacent Ramp!
+    const sx = mirrorX ? -1 : 1;
+    const zEdge = -(TILE_SIZE * 0.5 - 0.11);
+    const triShape = new THREE.Shape();
+    if (!mirrorX) {
+      triShape.moveTo(-1.0, 0);
+      triShape.lineTo(1.0, 0);
+      triShape.lineTo(1.0, FLOOR_HEIGHT);
+    } else {
+      triShape.moveTo(-1.0, 0);
+      triShape.lineTo(1.0, 0);
+      triShape.lineTo(-1.0, FLOOR_HEIGHT);
+    }
+    triShape.closePath();
+    const triGeo = new THREE.ExtrudeGeometry(triShape, { depth: 0.2, bevelEnabled: false });
+    const triMesh = new THREE.Mesh(triGeo, amberWallMat);
+    triMesh.position.set(0, 0, zEdge - 0.1);
+    triMesh.castShadow = true;
+    triMesh.receiveShadow = true;
+    group.add(triMesh);
+
+    // Angled dark steel handrail & upper tinted glass balustrade riding cleanly along the 26.6° ramp slope
+    const slopeLen = Math.hypot(TILE_SIZE, FLOOR_HEIGHT);
+    const railGroup = new THREE.Group();
+    railGroup.position.set(0, FLOOR_HEIGHT * 0.5, zEdge);
+    railGroup.rotation.z = sx * RAMP_PITCH_RAD;
+
+    const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.08, 0.22), darkSteelMat);
+    lowerRail.position.set(0, 0.02, 0);
+    railGroup.add(lowerRail);
+
+    const glassGuard = new THREE.Mesh(new THREE.BoxGeometry(slopeLen - 0.08, 0.72, 0.05), glassMat);
+    glassGuard.position.set(0, 0.4, 0);
+    railGroup.add(glassGuard);
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.08, 0.12), darkSteelMat);
+    topRail.position.set(0, 0.78, 0);
+    railGroup.add(topRail);
+
+    group.add(railGroup);
+
+    // Vertical end stanchions anchoring the glass ramp railing
+    const lowPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.92, 0.16), darkSteelMat);
+    lowPost.position.set(-sx * 0.955, 0.46, zEdge);
+    group.add(lowPost);
+    const highPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, FLOOR_HEIGHT + 0.92, 0.16), darkSteelMat);
+    highPost.position.set(sx * 0.955, (FLOOR_HEIGHT + 0.92) * 0.5, zEdge);
+    group.add(highPost);
+
+    return group;
+  }
+
   private createBuildingMesh(
     type: BuildingType,
-    beltCurve: BeltCurveKind = 'straight'
+    beltCurve: BeltCurveKind = 'straight',
+    beltSlope: -1 | 0 | 1 = 0
   ): {
     group: THREE.Group;
     type: BuildingType;
@@ -2618,7 +3245,11 @@ export class WorldRenderer {
     led?: THREE.Mesh;
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
     beltCurve?: BeltCurveKind;
+    beltSlope?: -1 | 0 | 1;
   } {
+    if (isStructureType(type)) {
+      return { group: this.createStructureMesh(type), type };
+    }
     const group = new THREE.Group();
     const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.42, metalness: 0.15 });
@@ -2893,25 +3524,33 @@ export class WorldRenderer {
       } else {
         const beltLen = TILE_SIZE + 0.04; // slight 2cm overlap at each end for zero-gap docking into machine ports & belts
 
+        // Tilt group enables seamless 26.6° Ramp incline snapping (beltSlope = +1 uphill, -1 downhill, 0 flat)
+        const trackGroup = new THREE.Group();
+        trackGroup.position.set(0, 0.62, 0);
+        if (beltSlope !== 0) {
+          trackGroup.rotation.x = beltSlope * RAMP_PITCH_RAD;
+          trackGroup.scale.set(1, 1, RAMP_HYPOT_SCALE);
+        }
+
         // Elevated scrolling Marathon chevron belt track supported on industrial pylons
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
-        bed.position.y = 0.62;
         bed.userData.isBeltDeck = true;
         bed.castShadow = true;
         bed.receiveShadow = true;
-        group.add(bed);
+        trackGroup.add(bed);
 
         // Acid-Lime & Carbon structural side rails
         for (const sx of [-0.52, 0.52]) {
           const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, beltLen), carbonMat);
-          rail.position.set(sx, 0.68, 0);
+          rail.position.set(sx, 0.06, 0);
           rail.castShadow = true;
-          group.add(rail);
+          trackGroup.add(rail);
 
           const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, beltLen), limeMat);
-          cap.position.set(sx, 0.82, 0);
-          group.add(cap);
+          cap.position.set(sx, 0.2, 0);
+          trackGroup.add(cap);
         }
+        group.add(trackGroup);
 
         // Dynamic 90-degree side intake bridges (shown automatically when a machine OUT or perpendicular belt feeds this side)
         const createSideSpur = (signX: -1 | 1): THREE.Group => {
@@ -2940,11 +3579,12 @@ export class WorldRenderer {
           right: createSideSpur(1),
         };
 
-        // Twin grounded support pylons at each end of the conveyor segment
+        // Twin grounded support pylons at each end of the conveyor segment (auto-stepped to hug Ramp incline!)
         for (const pz of [-0.78, 0.78]) {
+          const pylonY = beltSlope * (-pz * 0.5);
           // Anchored ground footplate
           const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
-          foot.position.set(0, 0.04, pz);
+          foot.position.set(0, pylonY + 0.04, pz);
           foot.castShadow = true;
           foot.receiveShadow = true;
           group.add(foot);
@@ -2952,19 +3592,19 @@ export class WorldRenderer {
           // Dual vertical pylon legs
           for (const px of [-0.46, 0.46]) {
             const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
-            leg.position.set(px, 0.32, pz);
+            leg.position.set(px, pylonY + 0.32, pz);
             leg.castShadow = true;
             group.add(leg);
 
             // Acid-Lime structural collar band on each pylon leg
             const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.165), limeMat);
-            collar.position.set(px, 0.24, pz);
+            collar.position.set(px, pylonY + 0.24, pz);
             group.add(collar);
           }
 
           // Crossbar cradle supporting underside of belt deck
           const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-          crossbeam.position.set(0, 0.53, pz);
+          crossbeam.position.set(0, pylonY + 0.53, pz);
           crossbeam.castShadow = true;
           group.add(crossbeam);
         }
@@ -4403,7 +5043,15 @@ export class WorldRenderer {
       }
     }
 
-    return { group, type, animPart, led, beltSpurs, beltCurve: type === 'belt' ? beltCurve : undefined };
+    return {
+      group,
+      type,
+      animPart,
+      led,
+      beltSpurs,
+      beltCurve: type === 'belt' ? beltCurve : undefined,
+      beltSlope: type === 'belt' ? beltSlope : undefined,
+    };
   }
 
   private createItemMesh(item: ItemId): THREE.Mesh {

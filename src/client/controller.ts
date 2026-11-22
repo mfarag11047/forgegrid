@@ -1,15 +1,31 @@
 import * as THREE from 'three';
 import { resolvePlayerCollisions } from '../shared/collision';
-import { WorldState } from '../shared/types';
+import { Dir, StructureType, WorldState } from '../shared/types';
 import { GamepadFrameState } from './gamepad';
 import { WorldRenderer } from './renderer';
+
+export interface StructureHitInfo {
+  key: string;
+  gx: number;
+  gz: number;
+  level: number;
+  type: StructureType;
+  dir: Dir;
+  hitY: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+}
 
 export interface TargetTile {
   gx: number;
   gz: number;
   distance: number;
   floraId?: string;
+  structureKey?: string;
+  structureHit?: StructureHitInfo;
   hitX?: number;
+  hitY?: number;
   hitZ?: number;
 }
 

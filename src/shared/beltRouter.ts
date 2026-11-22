@@ -1,4 +1,5 @@
 import { BUILDINGS, getBuildingAtTile } from './recipes';
+import { getFactorySurfaceInfo } from './structures';
 import { BeltRunSegment, Dir, dirDelta, TILE_SIZE, tileKey, WorldState } from './types';
 import { getTerrainSlope } from './worldGen';
 
@@ -365,9 +366,18 @@ export function computeBeltRunPlan(
       }
       const wx = seg.gx * TILE_SIZE;
       const wz = seg.gz * TILE_SIZE;
-      if (getTerrainSlope(wx, wz) > 0.44) {
+      const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
+      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
         invalidReason = 'Terrain too steep along belt path';
         break;
+      }
+      if (surf.rampDir !== undefined) {
+        const turn = getSegmentTurnDegrees(seg.entryDir, seg.dir);
+        const aligned = seg.dir === surf.rampDir || seg.dir === oppositeDir(surf.rampDir);
+        if (turn !== 0 || !aligned) {
+          invalidReason = 'Belts on a Ramp must run straight up or down the ramp incline';
+          break;
+        }
       }
       const obs = Object.values(state.flora).find(
         (fl) =>
@@ -538,9 +548,18 @@ export function computePipeRunPlan(
       }
       const wx = seg.gx * TILE_SIZE;
       const wz = seg.gz * TILE_SIZE;
-      if (getTerrainSlope(wx, wz) > 0.44) {
+      const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
+      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
         invalidReason = 'Terrain too steep along pipe path';
         break;
+      }
+      if (surf.rampDir !== undefined) {
+        const turn = getSegmentTurnDegrees(seg.entryDir, seg.dir);
+        const aligned = seg.dir === surf.rampDir || seg.dir === oppositeDir(surf.rampDir);
+        if (turn !== 0 || !aligned) {
+          invalidReason = 'Pipes on a Ramp must run straight up or down the ramp incline';
+          break;
+        }
       }
       const obs = Object.values(state.flora).find(
         (fl) =>

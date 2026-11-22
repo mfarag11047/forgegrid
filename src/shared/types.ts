@@ -35,6 +35,14 @@ export function tileKey(gx: number, gz: number): string {
 /** Authoritative snake_case item ID validated by `src/data/items/layer_*.ts` + Zod */
 export type ItemId = string;
 
+export type StructureType =
+  | 'foundation'
+  | 'ramp'
+  | 'glass_foundation'
+  | 'wall'
+  | 'window_wall'
+  | 'ramp_wall';
+
 export type BuildingType =
   | 'miner'
   | 'fluid_extractor'
@@ -62,7 +70,8 @@ export type BuildingType =
   | 'orbital_uplink'
   | 'sink'
   | 'shell_armory'
-  | 'telemetry_lab';
+  | 'telemetry_lab'
+  | StructureType;
 
 export type MachineCategory =
   | 'smelter'
@@ -131,7 +140,14 @@ export interface RecipeDef {
   isAlternate?: boolean;
 }
 
-export type BuildingCategory = 'extraction' | 'production' | 'logistics' | 'storage' | 'power' | 'special';
+export type BuildingCategory =
+  | 'extraction'
+  | 'production'
+  | 'logistics'
+  | 'architecture'
+  | 'storage'
+  | 'power'
+  | 'special';
 
 export interface BuildingCost {
   item: ItemId;
@@ -248,12 +264,26 @@ export interface ProgressionState {
   sandboxUnlockAll: boolean;
 }
 
+export interface StructureEntity {
+  id: string;
+  type: StructureType;
+  gx: number;
+  gz: number;
+  /** Vertical elevation index (0 = ground level, 1 = +1m, 2 = +2m, ...) */
+  level: number;
+  /** Facing direction (uphill direction for ramps; edge side for walls/windows/ramp_walls). */
+  dir: Dir;
+  /** `'floor'` for decks/ramps, or `'edge_0'..'edge_3'` for perimeter walls & glass windows. */
+  slot: 'floor' | `edge_${Dir}`;
+}
+
 export interface WorldState {
   tick: number;
   nextEntityId: number;
   nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)
   flora: Record<string, FloraEntity>; // harvestable trees, bushes & regolith boulders keyed by id
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
+  structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
   powerLines: PowerLine[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
@@ -278,7 +308,9 @@ export type GameCommand =
   | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
   | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[] }
   | { type: 'PLACE_PIPE_RUN'; playerId: string; segments: Array<{ gx: number; gz: number; dir: Dir }> }
+  | { type: 'PLACE_STRUCTURE'; playerId: string; structureType: StructureType; gx: number; gz: number; level: number; dir: Dir }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
+  | { type: 'REMOVE_STRUCTURE'; playerId: string; key: string }
   | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
   | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }
   | { type: 'TAKE_FROM_BUILDING'; playerId: string; gx: number; gz: number; item: ItemId; amount: number }

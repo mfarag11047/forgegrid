@@ -15,12 +15,28 @@ import {
   ITEMS,
   POWER_SPECS,
 } from '../shared/recipes';
+import {
+  getFactorySurfaceInfo,
+  getGroundStructureLevel,
+  getStructureSlot,
+  isFloorStructure,
+  isStructureType,
+  MAX_STRUCTURE_LEVEL,
+  structureKey,
+} from '../shared/structures';
 import { LocalTransport } from '../shared/transport';
-import { Dir, TILE_SIZE, tileKey, WorldState } from '../shared/types';
+import { Dir, dirDelta, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
-import { BeltRunPreview, GhostPreview, PipeRunPreview, WirePreview, WorldRenderer } from './renderer';
+import {
+  BeltRunPreview,
+  GhostPreview,
+  PipeRunPreview,
+  StructureGhostPreview,
+  WirePreview,
+  WorldRenderer,
+} from './renderer';
 import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
 import { VirtualGamepadCursor } from './virtualCursor';
 
@@ -51,6 +67,7 @@ const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
 let dismantleKeyHeld = false;
 let dismantleTargetKey: string | null = null;
+let dismantleTargetKind: 'building' | 'structure' | null = null;
 let dismantleProgress = 0;
 let dismantleWaitRelease = false;
 
@@ -209,8 +226,13 @@ function resolvePipePlacement(
     beltManualRotateTileKey = null;
   }
 
+  const surf = getFactorySurfaceInfo(state, finalGx, finalGz);
   const useSnappedDir = Boolean(snap && beltManualRotateTileKey !== finalKey);
-  const dir = useSnappedDir && snap ? snap.dir : buildDir;
+  let dir = useSnappedDir && snap ? snap.dir : buildDir;
+  // Auto-align pipe direction with Ramp incline when aiming at a Ramp without a conflicting snap
+  if (!useSnappedDir && surf.rampDir !== undefined && beltManualRotateTileKey !== finalKey) {
+    dir = surf.rampDir;
+  }
   lastBeltPreviewDir = dir;
   return { gx: finalGx, gz: finalGz, dir, snap };
 }
@@ -232,12 +254,14 @@ function resolvePipeAnchor(state: WorldState, target: TargetTile): BeltAnchor {
       label: tag,
     };
   }
+  const surf = getFactorySurfaceInfo(state, resolved.gx, resolved.gz);
   return {
     gx: resolved.gx,
     gz: resolved.gz,
     dir: resolved.dir,
     locked: false,
     kind: 'ground',
+    label: surf.rampDir !== undefined ? 'Ramp Incline' : undefined,
   };
 }
 
@@ -263,8 +287,13 @@ function resolveBeltPlacement(
     beltManualRotateTileKey = null;
   }
 
+  const surf = getFactorySurfaceInfo(state, finalGx, finalGz);
   const useSnappedDir = Boolean(snap && beltManualRotateTileKey !== finalKey);
-  const dir = useSnappedDir && snap ? snap.dir : buildDir;
+  let dir = useSnappedDir && snap ? snap.dir : buildDir;
+  // Auto-align belt direction with Ramp incline when aiming at a Ramp without a machine port snap
+  if (!useSnappedDir && surf.rampDir !== undefined && beltManualRotateTileKey !== finalKey) {
+    dir = surf.rampDir;
+  }
   lastBeltPreviewDir = dir;
   return { gx: finalGx, gz: finalGz, dir, snap };
 }
@@ -283,13 +312,125 @@ function resolveBeltAnchor(state: WorldState, target: TargetTile): BeltAnchor {
       label: tag,
     };
   }
+  const surf = getFactorySurfaceInfo(state, resolved.gx, resolved.gz);
   return {
     gx: resolved.gx,
     gz: resolved.gz,
     dir: resolved.dir,
     locked: false,
     kind: 'ground',
+    label: surf.rampDir !== undefined ? 'Ramp Incline' : undefined,
   };
+}
+
+function resolveStructurePlacement(
+  state: WorldState,
+  target: TargetTile,
+  structureType: StructureType,
+  dir: Dir
+): {
+  gx: number;
+  gz: number;
+  level: number;
+  dir: Dir;
+  valid: boolean;
+  reason?: string;
+} {
+  let gx = target.gx;
+  let gz = target.gz;
+  let level = getGroundStructureLevel(gx, gz);
+  let finalDir: Dir = dir;
+  const hit = target.structureHit;
+
+  if (isFloorStructure(structureType)) {
+    if (hit) {
+      if (isFloorStructure(hit.type)) {
+        if (hit.normalY > 0.55) {
+          if (hit.type === 'ramp') {
+            // Extend smoothly off the high edge of an existing Ramp (chain ramps upward or cap with a flush foundation!)
+            const rd = dirDelta(hit.dir);
+            gx = hit.gx + rd.dx;
+            gz = hit.gz + rd.dz;
+            level = structureType === 'ramp' ? hit.level + 1 : hit.level;
+          } else {
+            // Stack cleanly on top of a Foundation / Glass Foundation
+            gx = hit.gx;
+            gz = hit.gz;
+            level = hit.level + 1;
+          }
+        } else {
+          // Side face snap: seamlessly tile adjacent Foundations or chain Ramps!
+          const ox = Math.abs(hit.normalX) >= Math.abs(hit.normalZ) ? Math.sign(hit.normalX) : 0;
+          const oz = Math.abs(hit.normalZ) > Math.abs(hit.normalX) ? Math.sign(hit.normalZ) : 0;
+          gx = hit.gx + ox;
+          gz = hit.gz + oz;
+          if (hit.type === 'ramp') {
+            const rd = dirDelta(hit.dir);
+            if (ox === rd.dx && oz === rd.dz) {
+              level = structureType === 'ramp' ? hit.level + 1 : hit.level;
+            } else if (ox === -rd.dx && oz === -rd.dz) {
+              level = Math.max(0, hit.level - 1);
+            } else {
+              level = hit.level;
+            }
+          } else if (structureType === 'ramp') {
+            const bd = dirDelta(dir);
+            // Climbing away from a Foundation starts flush on top of it (`hit.level + 1`); climbing into it meets top (`hit.level`)
+            level = bd.dx === ox && bd.dz === oz ? hit.level + 1 : hit.level;
+          } else {
+            level = hit.level;
+          }
+        }
+      } else {
+        gx = hit.gx;
+        gz = hit.gz;
+        level = hit.level;
+      }
+    }
+  } else {
+    // Wall, Glass Window Wall, or Ramp Wall
+    if (hit) {
+      if (isFloorStructure(hit.type)) {
+        gx = hit.gx;
+        gz = hit.gz;
+        level = hit.type === 'ramp' ? hit.level : hit.level + 1;
+      } else {
+        // Stack walls & windows cleanly vertically!
+        gx = hit.gx;
+        gz = hit.gz;
+        level = hit.level + (hit.type === 'ramp_wall' ? 1 : 2);
+        finalDir = hit.dir;
+      }
+    }
+  }
+
+  let valid = true;
+  let reason: string | undefined;
+  if (level < 0 || level > MAX_STRUCTURE_LEVEL) {
+    valid = false;
+    reason = `Elevation out of range (0–${MAX_STRUCTURE_LEVEL})`;
+  } else {
+    const slot = getStructureSlot(structureType, finalDir);
+    const sKey = structureKey(gx, gz, level, slot);
+    if (state.structures[sKey]) {
+      valid = false;
+      reason = 'Structure slot already occupied';
+    }
+  }
+
+  if (valid) {
+    const player = state.players[transport.localPlayerId];
+    for (const cost of BUILDINGS[structureType].costs) {
+      const have = player?.inventory[cost.item] ?? 0;
+      if (have < cost.amount) {
+        valid = false;
+        reason = `Need ${cost.amount}x ${ITEMS[cost.item]?.name ?? cost.item} (have ${have})`;
+        break;
+      }
+    }
+  }
+
+  return { gx, gz, level, dir: finalDir, valid, reason };
 }
 
 function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { valid: boolean; reason?: string } {
@@ -298,7 +439,8 @@ function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { val
   if (state.nodes[tileKey(gx, gz)]) return { valid: false, reason: 'Cannot start belt on a Resource Node' };
   const wx = gx * TILE_SIZE;
   const wz = gz * TILE_SIZE;
-  if (getTerrainSlope(wx, wz) > 0.44) return { valid: false, reason: 'Terrain too steep' };
+  const surf = getFactorySurfaceInfo(state, gx, gz);
+  if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) return { valid: false, reason: 'Terrain too steep' };
   const obs = Object.values(state.flora).find(
     (f) =>
       (f.kind === 'tree' || f.kind === 'stone') &&
@@ -451,6 +593,23 @@ function performPrimaryAction(): void {
       beltManualRotateTileKey = null;
     }
     if (res.message) ui.showToast(res.message);
+  } else if (isStructureType(activeTool)) {
+    const placed = resolveStructurePlacement(state, target, activeTool, buildDir);
+    if (!placed.valid) {
+      if (placed.reason) ui.showToast(placed.reason);
+      return;
+    }
+    const res = transport.sendCommand({
+      type: 'PLACE_STRUCTURE',
+      playerId: transport.localPlayerId,
+      structureType: activeTool,
+      gx: placed.gx,
+      gz: placed.gz,
+      level: placed.level,
+      dir: placed.dir,
+    });
+    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.message) ui.showToast(res.message);
   } else {
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
@@ -481,6 +640,16 @@ function performDismantleAction(gx: number, gz: number): void {
     playerId: transport.localPlayerId,
     gx,
     gz,
+  });
+  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.message) ui.showToast(res.message);
+}
+
+function performStructureDismantleAction(key: string): void {
+  const res = transport.sendCommand({
+    type: 'REMOVE_STRUCTURE',
+    playerId: transport.localPlayerId,
+    key,
   });
   if (res.ok) renderer.viewmodel.triggerAction('dismantle');
   if (res.message) ui.showToast(res.message);
@@ -698,38 +867,50 @@ function frame(now: number): void {
   transport.step(dt);
   let state = transport.getWorldState();
 
-  // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller)
+  // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller) — supports both Buildings & Structures
   const dismantleInputHeld = !ui.isAnyModalOpen() && (dismantleKeyHeld || gp.dismantleHeld);
   if (!dismantleInputHeld) {
     dismantleWaitRelease = false;
     dismantleProgress = 0;
     dismantleTargetKey = null;
+    dismantleTargetKind = null;
   } else if (!dismantleWaitRelease) {
     const dTarget = controller.getTargetTile(renderer, true);
-    const dKey = dTarget && !dTarget.floraId ? tileKey(dTarget.gx, dTarget.gz) : null;
-    const dBuilding = dKey ? state.buildings[dKey] : undefined;
-    if (dTarget && dKey && dBuilding) {
-      if (dismantleTargetKey !== dKey) {
-        dismantleTargetKey = dKey;
+    const dBuildingKey = dTarget && !dTarget.floraId && !dTarget.structureKey ? tileKey(dTarget.gx, dTarget.gz) : null;
+    const dBuilding = dBuildingKey ? state.buildings[dBuildingKey] : undefined;
+    const dStructureKey = dTarget?.structureKey && state.structures[dTarget.structureKey] ? dTarget.structureKey : null;
+    const activeDKey = dBuilding ? dBuildingKey : dStructureKey;
+    const activeDKind: 'building' | 'structure' | null = dBuilding ? 'building' : dStructureKey ? 'structure' : null;
+    if (dTarget && activeDKey && activeDKind) {
+      if (dismantleTargetKey !== activeDKey || dismantleTargetKind !== activeDKind) {
+        dismantleTargetKey = activeDKey;
+        dismantleTargetKind = activeDKind;
         dismantleProgress = 0;
       }
       dismantleProgress = Math.min(1, dismantleProgress + dt / DISMANTLE_HOLD_DURATION);
       if (dismantleProgress >= 1) {
-        performDismantleAction(dTarget.gx, dTarget.gz);
+        if (activeDKind === 'building') {
+          performDismantleAction(dTarget.gx, dTarget.gz);
+        } else {
+          performStructureDismantleAction(activeDKey);
+        }
         state = transport.getWorldState();
         dismantleProgress = 0;
         dismantleTargetKey = null;
+        dismantleTargetKind = null;
         dismantleWaitRelease = true;
       }
     } else {
       dismantleProgress = 0;
       dismantleTargetKey = null;
+      dismantleTargetKind = null;
     }
   }
   ui.setDismantleRingProgress(dismantleProgress);
 
-  // 4. Compute raycast target + ghost/wire/belt-drag/pipe-drag preview + input-aware HUD prompt
+  // 4. Compute raycast target + ghost/structure/wire/belt-drag/pipe-drag preview + input-aware HUD prompt
   let ghost: GhostPreview | null = null;
+  let structureGhost: StructureGhostPreview | null = null;
   let wirePreview: WirePreview | null = null;
   let beltRunPreview: BeltRunPreview | null = null;
   let pipeRunPreview: PipeRunPreview | null = null;
@@ -739,11 +920,20 @@ function frame(now: number): void {
   const isGp = inputManager.mode === 'gamepad';
   const dismantleGlyph = isGp ? '<span class="xb-shoulder">HOLD LT</span>' : '<kbd>HOLD X</kbd>';
 
-  const activeDismantleBuilding = dismantleTargetKey ? state.buildings[dismantleTargetKey] : undefined;
-  if (dismantleProgress > 0 && dismantleTargetKey && activeDismantleBuilding) {
+  const activeDismantleBuilding =
+    dismantleTargetKind === 'building' && dismantleTargetKey ? state.buildings[dismantleTargetKey] : undefined;
+  const activeDismantleStructure =
+    dismantleTargetKind === 'structure' && dismantleTargetKey ? state.structures[dismantleTargetKey] : undefined;
+  const activeDismantleName = activeDismantleBuilding
+    ? BUILDINGS[activeDismantleBuilding.type].name
+    : activeDismantleStructure
+      ? BUILDINGS[activeDismantleStructure.type].name
+      : null;
+
+  if (dismantleProgress > 0 && dismantleTargetKey && activeDismantleName) {
     const pct = Math.min(100, Math.round(dismantleProgress * 100));
     ui.setTargetPromptHtml(
-      `<div>${dismantleGlyph} Dismantling ${BUILDINGS[activeDismantleBuilding.type].name} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,
+      `<div>${dismantleGlyph} Dismantling ${activeDismantleName} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,
       true
     );
   } else if (target) {
@@ -845,6 +1035,23 @@ function frame(now: number): void {
           `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid pipeline shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Bend &nbsp;•&nbsp; ${cancelGlyph} Cancel`
         );
       }
+    } else if (isStructureType(activeTool)) {
+      const def = BUILDINGS[activeTool];
+      const placed = resolveStructurePlacement(state, target, activeTool, buildDir);
+      structureGhost = {
+        structureType: activeTool,
+        gx: placed.gx,
+        gz: placed.gz,
+        level: placed.level,
+        dir: placed.dir,
+        valid: placed.valid,
+      };
+      const costSummary = def.costs.map((c) => `${c.amount}× ${ITEMS[c.item]?.name ?? c.item}`).join(' + ');
+      ui.setTargetPromptHtml(
+        placed.valid
+          ? `${primaryGlyph} Place ${def.name} (${placed.gx}, ${placed.gz} • Lvl ${placed.level}) [${costSummary}] &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : `<span style="color:#ff6b81;font-weight:700">${placed.reason ?? 'Cannot place structure here'}</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+      );
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
       let placeGx = target.gx;
@@ -877,7 +1084,8 @@ function frame(now: number): void {
         if (occ && !placeExisting) placeExisting = occ;
         const twx = ft.gx * TILE_SIZE;
         const twz = ft.gz * TILE_SIZE;
-        if (getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
+        const ftSurf = getFactorySurfaceInfo(state, ft.gx, ft.gz);
+        if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
         if (!blockingObstacle) {
           blockingObstacle = Object.values(state.flora).find(
             (f) =>
@@ -908,15 +1116,34 @@ function frame(now: number): void {
       }
 
       const valid = !placeExisting && !tooSteep && !blockingObstacle && anchorValidNode && !nodeBlocked;
-      ghost = {
-        buildingType: activeTool,
-        gx: placeGx,
-        gz: placeGz,
-        dir: placeDir,
-        valid,
-      };
+      const placeSurf = getFactorySurfaceInfo(state, placeGx, placeGz);
+      const isRampSnap = placeSurf.rampDir !== undefined && (activeTool === 'belt' || activeTool === 'pipe');
+      if (isRampSnap && activeTool === 'belt') {
+        beltRunPreview = {
+          segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
+          valid,
+          startGx: placeGx,
+          startGz: placeGz,
+        };
+      } else if (isRampSnap && activeTool === 'pipe') {
+        pipeRunPreview = {
+          segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
+          valid,
+          startGx: placeGx,
+          startGz: placeGz,
+        };
+      } else {
+        ghost = {
+          buildingType: activeTool,
+          gx: placeGx,
+          gz: placeGz,
+          dir: placeDir,
+          valid,
+        };
+      }
       const fp = BUILDING_FOOTPRINTS[activeTool];
       const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
+      const rampTag = isRampSnap ? ` <span style="color:#15d4b6;font-weight:700">↗ RAMP SNAP (26.6°)</span>` : '';
       const portSlots = BUILDING_PORTS[activeTool];
       const hasPortLegend = activeTool === 'belt' || activeTool === 'pipe' || (portSlots && portSlots.length > 0);
       const portLegend = hasPortLegend
@@ -924,13 +1151,13 @@ function frame(now: number): void {
         : '';
       const snapLabel =
         valid && activeTool === 'belt' && beltSnap
-          ? `${primaryGlyph} Start Belt at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          ? `${primaryGlyph} Start Belt at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
           : valid && activeTool === 'belt'
-            ? `${primaryGlyph} Start Belt (${placeGx}, ${placeGz}) (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+            ? `${primaryGlyph} Start Belt (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
             : valid && activeTool === 'pipe' && beltSnap
-              ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+              ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
               : valid && activeTool === 'pipe'
-                ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
+                ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
                 : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
       ui.setTargetPromptHtml(
         valid
@@ -977,6 +1204,9 @@ function frame(now: number): void {
             ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ OVERLOAD</span>'
             : '';
       ui.setTargetPromptHtml(`${inspectGlyph} Inspect ${BUILDINGS[existing.type].name}${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+    } else if (target.structureKey && state.structures[target.structureKey]) {
+      const st = state.structures[target.structureKey];
+      ui.setTargetPromptHtml(`${BUILDINGS[st.type].name} (Lvl ${st.level}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
     } else if (node) {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
       const nDef = ITEMS[node.resource];
@@ -1007,7 +1237,8 @@ function frame(now: number): void {
     wirePreview,
     dismantleVisual,
     beltRunPreview,
-    pipeRunPreview
+    pipeRunPreview,
+    structureGhost
   );
   renderer.render();
 

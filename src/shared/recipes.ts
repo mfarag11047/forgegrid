@@ -365,6 +365,12 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   sink: { demandMW: 10, capacityMW: 0, maxConnections: 1 },
   shell_armory: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   telemetry_lab: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  foundation: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  ramp: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  glass_foundation: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  window_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  ramp_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
 };
 
 export function isPowerCapable(type: BuildingType): boolean {
@@ -377,6 +383,7 @@ export const BUILDING_CATEGORIES: Array<{ id: 'all' | BuildingCategory; label: s
   { id: 'extraction', label: 'Extraction' },
   { id: 'production', label: 'Production' },
   { id: 'logistics', label: 'Logistics' },
+  { id: 'architecture', label: 'Architecture' },
   { id: 'storage', label: 'Storage' },
   { id: 'special', label: 'Special / Ops' },
 ];
@@ -794,6 +801,87 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_alt_wire', amount: 12 },
     ],
   },
+  foundation: {
+    type: 'foundation',
+    code: 'AR-01',
+    name: 'Foundation Deck AR-01',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 1m × 2m • Stackable Floor Deck',
+    shortDesc: 'Heavy ribbed poly-concrete floor block. Snap flat factory levels across uneven terrain and stack multi-story floors.',
+    color: '#525b66',
+    costs: [{ item: 'part_poly_conc', amount: 2 }],
+  },
+  ramp: {
+    type: 'ramp',
+    code: 'AR-02',
+    name: 'Ramp Block AR-02',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 1m • 26.6° Incline • Belt & Pipe Snap',
+    shortDesc: 'Walkable industrial incline ramp with traction treads. Belts and pipes automatically tilt to hug the ramp slope.',
+    color: '#6b7280',
+    costs: [{ item: 'part_poly_conc', amount: 2 }],
+  },
+  glass_foundation: {
+    type: 'glass_foundation',
+    code: 'AR-03',
+    name: 'Glass Foundation AR-03',
+    faction: 'CYBERACME',
+    category: 'architecture',
+    tier: 1,
+    specs: '2m × 1m × 2m • Structural Observation Deck',
+    shortDesc: 'Steel-framed armored glass floor deck with amber truss underside for multi-level factory skybridges.',
+    color: '#38bdf8',
+    costs: [
+      { item: 'part_deimos_plate', amount: 2 },
+      { item: 'part_poly_conc', amount: 1 },
+    ],
+  },
+  wall: {
+    type: 'wall',
+    code: 'AR-04',
+    name: 'Factory Wall AR-04',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 2m • Edge-Snapped Perimeter Wall',
+    shortDesc: 'Bold amber-orange structural factory wall that snaps flush to foundation edges and stacks vertically.',
+    color: '#f59e0b',
+    costs: [
+      { item: 'part_poly_conc', amount: 1 },
+      { item: 'part_deimos_plate', amount: 1 },
+    ],
+  },
+  window_wall: {
+    type: 'window_wall',
+    code: 'AR-05',
+    name: 'Glass Window Wall AR-05',
+    faction: 'CYBERACME',
+    category: 'architecture',
+    tier: 1,
+    specs: '2m × 2m • Mullioned Panoramic Glass',
+    shortDesc: 'Dark-framed architectural glass wall panel for enclosed observation halls, catwalks, and skyboxes.',
+    color: '#60a5fa',
+    costs: [
+      { item: 'part_deimos_plate', amount: 2 },
+      { item: 'part_poly_conc', amount: 1 },
+    ],
+  },
+  ramp_wall: {
+    type: 'ramp_wall',
+    code: 'AR-06',
+    name: 'Ramp Wall AR-06',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 1m • Sloped Ramp Side Enclosure',
+    shortDesc: 'Angled side-wall and railing wedge matching the 26.6° ramp incline to seal stairwells and elevated ramps.',
+    color: '#f59e0b',
+    costs: [{ item: 'part_deimos_plate', amount: 1 }],
+  },
 };
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
@@ -852,6 +940,12 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   sink: { width: 1, depth: 1 },
   shell_armory: { width: 1, depth: 1 },
   telemetry_lab: { width: 1, depth: 1 },
+  foundation: { width: 1, depth: 1 },
+  ramp: { width: 1, depth: 1 },
+  glass_foundation: { width: 1, depth: 1 },
+  wall: { width: 1, depth: 1 },
+  window_wall: { width: 1, depth: 1 },
+  ramp_wall: { width: 1, depth: 1 },
 };
 
 /**
@@ -954,6 +1048,12 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   sink: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
   shell_armory: [],
   telemetry_lab: [],
+  foundation: [],
+  ramp: [],
+  glass_foundation: [],
+  wall: [],
+  window_wall: [],
+  ramp_wall: [],
 };
 
 export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {

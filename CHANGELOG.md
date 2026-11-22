@@ -164,3 +164,18 @@
   - Affordable build cost (`4 Deimosite Plate, 2 Cuprite Foil, 6 Altered Wire`), all stocked in the Spawn Dev Supply Crate `(-2, 1)`.
 - Added procedural monocrystalline sapphire-blue solar cell texture (`createSolarCellTexture` in `src/client/marathonStyle.ts`), Marathon-styled tilted 3D Solar Array with gentle sun-tracking motion & overhead blue diamond cable pin (`src/client/renderer.ts`), and dedicated Solar Array Telemetry Inspector + top-HUD power total (`src/client/ui.ts`).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live 3-panel daisy-chained solar farm testing (`30 MW → 66 MW`) at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Architecture Building Kit & Automatic 26.6° Ramp Incline Snapping (Belts & Pipes)
+- Added a 6-piece Satisfactory-style **Architecture** building kit under a new **`Architecture`** tab in `[Q]` Build Catalog (`33` total buildable units) across `src/shared/structures.ts`, `src/shared/types.ts`, `src/shared/recipes.ts`, `src/shared/simulation.ts`, `src/shared/collision.ts`, `src/client/controller.ts`, `src/client/renderer.ts`, and `src/client/main.ts`:
+  - **Foundation Deck AR-01 (`foundation`)**: Stackable `2m × 1m × 2m` ribbed concrete/carbon factory floor deck snapping to a global vertical world grid (`FLOOR_HEIGHT = 1.0m`) across rolling terrain.
+  - **Ramp Block AR-02 (`ramp`)**: Walkable `26.57°` (`atan2(1, 2)`) industrial incline ramp with metallic side traction treads and seamless multi-level chaining.
+  - **Glass Foundation AR-03 (`glass_foundation`)**: Steel-framed `2×2` mullioned transparent observation deck with Traxus amber-orange underside trusses.
+  - **Factory Wall AR-04 (`wall`)**: Bold amber-orange `2m × 2m × 0.24m` edge-snapped perimeter factory wall that stacks vertically.
+  - **Glass Window Wall AR-05 (`window_wall`)**: Dark-mullioned `2m × 2m × 0.20m` panoramic glass curtain wall.
+  - **Ramp Wall AR-06 (`ramp_wall`)**: Sloped triangular amber side-wall + angled glass balustrade that automatically mirrors to match both the left and right sides of any Ramp Block.
+- Stored structures in a dedicated `WorldState.structures` layer (`PLACE_STRUCTURE` / `REMOVE_STRUCTURE`, with Hold-`X` dismantling & 100% material refund) so machines, conveyor belts, fluid pipes, and perimeter walls coexist cleanly on elevated multi-story Foundations & Ramps.
+- Implemented **Automatic Ramp Incline Snapping** for both **Conveyor Belts** and **Fluid Pipes**:
+  - Hovering or click-dragging a Conveyor Belt or Fluid Pipe across a Ramp automatically aligns to the ramp axis (`↗ RAMP SNAP (26.6°)`), tilts both the live holographic preview and placed 3D belt/pipe (plus sight-glass gauges, support pylons, and riding items!) by `±26.57°`, and stretches by `1.118×` (`hypot(2,1)/2`) to connect lower ground seamlessly to upper Foundation decks with zero gaps.
+- Upgraded player collision (`src/shared/collision.ts`) for smooth continuous ramp climbing/descending, walkable multi-story foundations, and crisp wall collisions.
+- Verified with `npm.cmd run test:dag` (0 errors in both fission modes), `npm.cmd run build` (0 errors), and live end-to-end showcase & inclined belt/pipe placement at `http://127.0.0.1:5173/` (0 console errors).

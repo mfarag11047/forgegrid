@@ -1,6 +1,13 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { getSegmentTurnDegrees, MAX_BELT_RUN_LENGTH, MAX_PIPE_RUN_LENGTH } from './beltRouter';
 import {
+  getFactorySurfaceInfo,
+  getStructureSlot,
+  isStructureType,
+  MAX_STRUCTURE_LEVEL,
+  structureKey,
+} from './structures';
+import {
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
   FISSION_FUEL_RODS,
@@ -129,6 +136,7 @@ export class FactorySimulation {
       nodes: {},
       flora: {},
       buildings: {},
+      structures: {},
       powerLines: [],
       players: {},
       progression: {
@@ -457,6 +465,9 @@ export class FactorySimulation {
       case 'PLACE_BUILDING': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if (isStructureType(cmd.buildingType)) {
+          return { ok: false, message: 'Use PLACE_STRUCTURE for architectural blocks' };
+        }
         const key = tileKey(cmd.gx, cmd.gz);
         const def = BUILDINGS[cmd.buildingType];
         const footprintTiles = getBuildingOccupiedTiles(cmd.buildingType, cmd.gx, cmd.gz, cmd.dir);
@@ -468,8 +479,9 @@ export class FactorySimulation {
           }
           const twx = ft.gx * TILE_SIZE;
           const twz = ft.gz * TILE_SIZE;
-          if (getTerrainSlope(twx, twz) > 0.44) {
-            return { ok: false, message: 'Terrain too steep — build on flatter ground' };
+          const ftSurf = getFactorySurfaceInfo(this.state, ft.gx, ft.gz);
+          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) {
+            return { ok: false, message: 'Terrain too steep — build on flatter ground or Foundations' };
           }
           const blockingObstacle = Object.values(this.state.flora).find(
             (f) =>
@@ -560,7 +572,8 @@ export class FactorySimulation {
           }
           const wx = seg.gx * TILE_SIZE;
           const wz = seg.gz * TILE_SIZE;
-          if (getTerrainSlope(wx, wz) > 0.44) {
+          const segSurf = getFactorySurfaceInfo(this.state, seg.gx, seg.gz);
+          if (segSurf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
             return { ok: false, message: 'Terrain too steep along belt path' };
           }
           const obs = Object.values(this.state.flora).find(
@@ -642,7 +655,8 @@ export class FactorySimulation {
           }
           const wx = seg.gx * TILE_SIZE;
           const wz = seg.gz * TILE_SIZE;
-          if (getTerrainSlope(wx, wz) > 0.44) {
+          const pipeSurf = getFactorySurfaceInfo(this.state, seg.gx, seg.gz);
+          if (pipeSurf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
             return { ok: false, message: 'Terrain too steep along pipeline' };
           }
           const obs = Object.values(this.state.flora).find(
@@ -681,6 +695,52 @@ export class FactorySimulation {
           ok: true,
           message: segs.length === 1 ? 'Placed Fluid Pipe P-04' : `Built ${segs.length}× Fluid Pipe run`,
         };
+      }
+
+      case 'PLACE_STRUCTURE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const level = Math.round(cmd.level);
+        if (level < 0 || level > MAX_STRUCTURE_LEVEL) {
+          return { ok: false, message: `Elevation out of range (0–${MAX_STRUCTURE_LEVEL})` };
+        }
+        const slot = getStructureSlot(cmd.structureType, cmd.dir);
+        const sKey = structureKey(cmd.gx, cmd.gz, level, slot);
+        if (this.state.structures[sKey]) {
+          return { ok: false, message: 'Structure slot already occupied' };
+        }
+        const def = BUILDINGS[cmd.structureType];
+        for (const cost of def.costs) {
+          if ((p.inventory[cost.item] ?? 0) < cost.amount) {
+            return { ok: false, message: `Need ${cost.amount}x ${itemLabel(cost.item)}` };
+          }
+        }
+        for (const cost of def.costs) {
+          this.removeItem(p.inventory, cost.item, cost.amount);
+        }
+        this.state.structures[sKey] = {
+          id: `str_${this.state.nextEntityId++}`,
+          type: cmd.structureType,
+          gx: cmd.gx,
+          gz: cmd.gz,
+          level,
+          dir: cmd.dir,
+          slot,
+        };
+        return { ok: true, message: `Placed ${def.name}` };
+      }
+
+      case 'REMOVE_STRUCTURE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const s = this.state.structures[cmd.key];
+        if (!s) return { ok: false, message: 'Nothing to dismantle' };
+        const def = BUILDINGS[s.type];
+        for (const cost of def.costs) {
+          this.addItem(p.inventory, cost.item, cost.amount);
+        }
+        delete this.state.structures[cmd.key];
+        return { ok: true, message: `Dismantled ${def.name}` };
       }
 
       case 'REMOVE_BUILDING': {

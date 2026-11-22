@@ -1,6 +1,12 @@
 import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
 import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
-import { BuildingEntity, TILE_SIZE, WorldState } from './types';
+import {
+  FLOOR_HEIGHT,
+  getFactorySurfaceInfo,
+  getRampSurfaceYAtPoint,
+  WALL_HEIGHT,
+} from './structures';
+import { BuildingEntity, dirDelta, StructureEntity, TILE_SIZE, WorldState } from './types';
 import {
   CHUNK_SIZE,
   generateChunkContent,
@@ -142,7 +148,7 @@ function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCo
   return colliders;
 }
 
-function getBuildingCollider(b: BuildingEntity): OBBCollider {
+function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider {
   const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
   const isMultiTile = fp.width > 1 || fp.depth > 1;
   const center = isMultiTile
@@ -150,7 +156,7 @@ function getBuildingCollider(b: BuildingEntity): OBBCollider {
     : { cx: b.gx * TILE_SIZE, cz: b.gz * TILE_SIZE };
   const cx = center.cx;
   const cz = center.cz;
-  const baseY = getTerrainHeight(b.gx * TILE_SIZE, b.gz * TILE_SIZE);
+  const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
 
   let halfX = (fp.width * TILE_SIZE) / 2 - 0.06;
   let halfZ = (fp.depth * TILE_SIZE) / 2 - 0.06;
@@ -450,7 +456,42 @@ export function resolvePlayerCollisions(
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 2.5;
     if (Math.abs(center.cx - px) <= maxSpan && Math.abs(center.cz - pz) <= maxSpan) {
-      obbs.push(getBuildingCollider(b));
+      obbs.push(getBuildingCollider(b, state));
+    }
+  }
+
+  // 1b. Gather nearby architectural structures (Foundations, Glass Foundations, Walls, Windows & walkable Ramps)
+  const nearbyRamps: StructureEntity[] = [];
+  for (const s of Object.values(state.structures)) {
+    const sx = s.gx * TILE_SIZE;
+    const sz = s.gz * TILE_SIZE;
+    if (Math.abs(sx - px) > 4.2 || Math.abs(sz - pz) > 4.2) continue;
+    const minY = s.level * FLOOR_HEIGHT;
+    if (s.type === 'foundation' || s.type === 'glass_foundation') {
+      obbs.push({
+        cx: sx,
+        cz: sz,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: TILE_SIZE * 0.5,
+        rotY: 0,
+        minY,
+        maxY: minY + FLOOR_HEIGHT,
+      });
+    } else if (s.type === 'ramp') {
+      nearbyRamps.push(s);
+    } else {
+      // Wall, Glass Window Wall, or Ramp Wall snapped along tile edge `s.dir`
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      obbs.push({
+        cx: sx + dx * edgeOffset,
+        cz: sz + dz * edgeOffset,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: 0.14,
+        rotY: -s.dir * (Math.PI / 2),
+        minY,
+        maxY: minY + (s.type === 'ramp_wall' ? FLOOR_HEIGHT : WALL_HEIGHT),
+      });
     }
   }
 
@@ -505,6 +546,24 @@ export function resolvePlayerCollisions(
       pz = pushed.z;
     }
 
+    for (const ramp of nearbyRamps) {
+      const rampMinY = ramp.level * FLOOR_HEIGHT;
+      const rampSurfaceY = getRampSurfaceYAtPoint(ramp, px, pz);
+      if (prevFeetY >= rampSurfaceY - 0.55) continue;
+      if (feetY >= rampSurfaceY || feetY + PLAYER_HEIGHT <= rampMinY) continue;
+      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, {
+        cx: ramp.gx * TILE_SIZE,
+        cz: ramp.gz * TILE_SIZE,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: TILE_SIZE * 0.5,
+        rotY: 0,
+        minY: rampMinY,
+        maxY: rampMinY + FLOOR_HEIGHT,
+      });
+      px = pushed.x;
+      pz = pushed.z;
+    }
+
     for (const cyl of cylinders) {
       if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY >= cyl.maxY - STEP_TOLERANCE) {
         continue;
@@ -538,6 +597,19 @@ export function resolvePlayerCollisions(
     if (isCircleOverOBB(px, pz, PLAYER_RADIUS * 0.9, obb)) {
       if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY <= obb.maxY + 0.12) {
         supportY = Math.max(supportY, obb.maxY);
+      }
+    }
+  }
+
+  // Smooth continuous ramp climbing & descending across chained 26.6° Ramps
+  for (const ramp of nearbyRamps) {
+    const rx = ramp.gx * TILE_SIZE;
+    const rz = ramp.gz * TILE_SIZE;
+    const margin = TILE_SIZE * 0.5 + PLAYER_RADIUS * 0.55;
+    if (Math.abs(px - rx) <= margin && Math.abs(pz - rz) <= margin) {
+      const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
+      if (prevFeetY >= rampY - 0.55 && feetY <= rampY + 0.35) {
+        supportY = Math.max(supportY, rampY);
       }
     }
   }
