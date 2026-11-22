@@ -442,3 +442,75 @@ export function createPlanetTexture(baseHex: string, bandHex: string, highlightH
   textureCache.set(key, tex);
   return tex;
 }
+
+/** Uniform factory-wide conveyor port color coding (Orange = IN, Acid-Lime Green = OUT). */
+export const BELT_PORT_COLORS = {
+  in: '#ff8a00',
+  inEmissive: '#ff5e00',
+  out: '#b8e617',
+  outEmissive: '#84cc16',
+} as const;
+
+/**
+ * Crisp Swiss-stencil top-lintel directional plate for conveyor IN / OUT docking slots.
+ * Local orientation: top of canvas (-Z) faces outward toward the connected conveyor belt;
+ * bottom of canvas (+Z) faces inward into the machine hull.
+ */
+export function createBeltPortBadgeTexture(kind: 'in' | 'out'): THREE.CanvasTexture {
+  const key = `belt_port_badge_${kind}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const accent = kind === 'in' ? BELT_PORT_COLORS.in : BELT_PORT_COLORS.out;
+
+  ctx.fillStyle = MARATHON_PALETTE.carbon;
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer color-coded border frame
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Twin directional chevrons (OUT points up toward -Z belt; IN points down into +Z machine)
+  ctx.fillStyle = accent;
+  for (const cx of [46, w - 46]) {
+    ctx.beginPath();
+    if (kind === 'out') {
+      ctx.moveTo(cx, 18);
+      ctx.lineTo(cx + 22, 62);
+      ctx.lineTo(cx + 9, 62);
+      ctx.lineTo(cx, 44);
+      ctx.lineTo(cx - 9, 62);
+      ctx.lineTo(cx - 22, 62);
+    } else {
+      ctx.moveTo(cx, 78);
+      ctx.lineTo(cx + 22, 34);
+      ctx.lineTo(cx + 9, 34);
+      ctx.lineTo(cx, 52);
+      ctx.lineTo(cx - 9, 34);
+      ctx.lineTo(cx - 22, 34);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // High-contrast Swiss stencil label in center
+  ctx.fillStyle = accent;
+  ctx.font = '900 44px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(kind === 'in' ? 'IN' : 'OUT', w / 2, h / 2 + 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

@@ -1,9 +1,18 @@
 import './style.css';
-import { BUILDINGS, isPowerCapable, ITEMS, POWER_SPECS } from '../shared/recipes';
+import {
+  BeltSnapTarget,
+  BUILDING_BELT_PORTS,
+  BUILDINGS,
+  findBeltSnapForTile,
+  findBeltSnapFromAimedBuilding,
+  isPowerCapable,
+  ITEMS,
+  POWER_SPECS,
+} from '../shared/recipes';
 import { LocalTransport } from '../shared/transport';
-import { Dir, TILE_SIZE, tileKey } from '../shared/types';
+import { Dir, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
-import { FirstPersonController } from './controller';
+import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
 import { GhostPreview, WirePreview, WorldRenderer } from './renderer';
 import { GameUI, HOTBAR_TOOLS, ToolSelection } from './ui';
@@ -20,6 +29,9 @@ const virtualCursor = new VirtualGamepadCursor();
 
 let activeTool: ToolSelection = 'interact';
 let buildDir: Dir = 0;
+let lastBeltPreviewTileKey: string | null = null;
+let beltManualRotateTileKey: string | null = null;
+let lastBeltPreviewDir: Dir = 0;
 let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
@@ -35,6 +47,8 @@ let dismantleWaitRelease = false;
 function selectTool(tool: ToolSelection): void {
   activeTool = tool;
   if (tool !== 'wire') wireStartTile = null;
+  lastBeltPreviewTileKey = null;
+  beltManualRotateTileKey = null;
   ui.renderHotbar(activeTool);
   renderer.viewmodel.setTool(activeTool);
 }
@@ -93,6 +107,12 @@ function cycleTool(delta: -1 | 1): void {
 }
 
 function rotateBuildDir(): void {
+  if (activeTool === 'belt' && lastBeltPreviewTileKey) {
+    if (beltManualRotateTileKey !== lastBeltPreviewTileKey) {
+      buildDir = lastBeltPreviewDir;
+    }
+    beltManualRotateTileKey = lastBeltPreviewTileKey;
+  }
   buildDir = ((buildDir + 1) % 4) as Dir;
   const dirs = ['North', 'East', 'South', 'West'];
   ui.showToast(`Rotated: ${dirs[buildDir]}`);
@@ -132,8 +152,38 @@ function performFloraStrike(floraId: string): void {
   if (res.message) ui.showToast(res.message);
 }
 
-function shouldHitEntitiesForActiveTool(): boolean {
+function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
+  if (activeTool === 'belt') return 'buildings';
   return activeTool === 'interact' || activeTool === 'wire' || activeTool === 'miner';
+}
+
+function resolveBeltPlacement(
+  state: WorldState,
+  target: TargetTile
+): { gx: number; gz: number; dir: Dir; snap: BeltSnapTarget | null } {
+  const rawKey = tileKey(target.gx, target.gz);
+  const aimedBuilding = state.buildings[rawKey];
+  let snap: BeltSnapTarget | null = null;
+
+  if (aimedBuilding) {
+    snap = findBeltSnapFromAimedBuilding(state.buildings, aimedBuilding, target.hitX, target.hitZ);
+  }
+  const finalGx = snap ? snap.gx : target.gx;
+  const finalGz = snap ? snap.gz : target.gz;
+  if (!snap && !state.buildings[tileKey(finalGx, finalGz)]) {
+    snap = findBeltSnapForTile(state.buildings, finalGx, finalGz);
+  }
+
+  const finalKey = tileKey(finalGx, finalGz);
+  if (finalKey !== lastBeltPreviewTileKey) {
+    lastBeltPreviewTileKey = finalKey;
+    beltManualRotateTileKey = null;
+  }
+
+  const useSnappedDir = Boolean(snap && beltManualRotateTileKey !== finalKey);
+  const dir = useSnappedDir && snap ? snap.dir : buildDir;
+  lastBeltPreviewDir = dir;
+  return { gx: finalGx, gz: finalGz, dir, snap };
 }
 
 function performPrimaryAction(): void {
@@ -197,15 +247,31 @@ function performPrimaryAction(): void {
       if (res.message) ui.showToast(res.message);
     }
   } else {
+    let placeGx = target.gx;
+    let placeGz = target.gz;
+    let placeDir = buildDir;
+    if (activeTool === 'belt') {
+      const resolved = resolveBeltPlacement(state, target);
+      placeGx = resolved.gx;
+      placeGz = resolved.gz;
+      placeDir = resolved.dir;
+    }
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
       playerId: transport.localPlayerId,
       buildingType: activeTool,
-      gx: target.gx,
-      gz: target.gz,
-      dir: buildDir,
+      gx: placeGx,
+      gz: placeGz,
+      dir: placeDir,
     });
-    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      if (activeTool === 'belt') {
+        buildDir = placeDir;
+        lastBeltPreviewTileKey = null;
+        beltManualRotateTileKey = null;
+      }
+    }
     if (res.message) ui.showToast(res.message);
   }
 }
@@ -512,19 +578,34 @@ function frame(now: number): void {
       }
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
-      const wx = target.gx * TILE_SIZE;
-      const wz = target.gz * TILE_SIZE;
+      let placeGx = target.gx;
+      let placeGz = target.gz;
+      let placeDir = buildDir;
+      let beltSnap: BeltSnapTarget | null = null;
+      if (activeTool === 'belt') {
+        const resolved = resolveBeltPlacement(state, target);
+        placeGx = resolved.gx;
+        placeGz = resolved.gz;
+        placeDir = resolved.dir;
+        beltSnap = resolved.snap;
+      }
+      const placeKey = tileKey(placeGx, placeGz);
+      const placeExisting = state.buildings[placeKey];
+      const placeNode = state.nodes[placeKey];
+
+      const wx = placeGx * TILE_SIZE;
+      const wz = placeGz * TILE_SIZE;
       const tooSteep = getTerrainSlope(wx, wz) > 0.44;
       const blockingObstacle = Object.values(state.flora).find(
         (f) => (f.kind === 'tree' || f.kind === 'stone') && Math.hypot(f.x - wx, f.z - wz) < (f.kind === 'stone' ? Math.max(1.35, f.height * 0.95) : 1.45)
       );
-      const isMineralNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
+      const isMineralNode = Boolean(placeNode && ITEMS[placeNode.resource]?.acquisition === 'raw_node');
       const isFluidSource = Boolean(
-        (node && ITEMS[node.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
+        (placeNode && ITEMS[placeNode.resource]?.acquisition === 'fluid_node') || isPointInMarsh(wx, wz, 0.8)
       );
-      const isGasWell = Boolean(node && ITEMS[node.resource]?.acquisition === 'gas_well');
+      const isGasWell = Boolean(placeNode && ITEMS[placeNode.resource]?.acquisition === 'gas_well');
       const valid =
-        !existing &&
+        !placeExisting &&
         !tooSteep &&
         !blockingObstacle &&
         (def.requiresNode
@@ -533,25 +614,35 @@ function frame(now: number): void {
             ? isFluidSource
             : def.requiresGasWell
               ? isGasWell
-              : !node);
+              : !placeNode);
       ghost = {
         buildingType: activeTool,
-        gx: target.gx,
-        gz: target.gz,
-        dir: buildDir,
+        gx: placeGx,
+        gz: placeGz,
+        dir: placeDir,
         valid,
       };
+      const portSpec = BUILDING_BELT_PORTS[activeTool];
+      const hasPortLegend =
+        activeTool === 'belt' || (portSpec && (portSpec.inputs.length > 0 || portSpec.outputs.length > 0));
+      const portLegend = hasPortLegend
+        ? ` &nbsp;•&nbsp; <span style="color:#ff8a00">■ IN</span> <span style="color:#b8e617">■ OUT</span>`
+        : '';
+      const snapLabel =
+        valid && activeTool === 'belt' && beltSnap
+          ? `${primaryGlyph} Snap Belt → ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#b8e617' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : `${primaryGlyph} Place ${def.name} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
       ui.setTargetPromptHtml(
         valid
-          ? `${primaryGlyph} Place ${def.name} (${target.gx}, ${target.gz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          ? snapLabel
           : tooSteep
             ? 'Terrain too steep — build on flatter ground'
             : blockingObstacle
               ? blockingObstacle.kind === 'stone'
                 ? 'Blocked by Regolith Boulder — Mine with [1] to clear space'
                 : 'Blocked by Tree — Chop with [1] Mine to clear space'
-              : existing
-                ? `Occupied by ${BUILDINGS[existing.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+              : placeExisting
+                ? `Occupied by ${BUILDINGS[placeExisting.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
                 : def.requiresNode
                   ? 'Extractor must be placed on a Solid Resource Node'
                   : def.requiresFluidNode

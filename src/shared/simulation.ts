@@ -5,6 +5,7 @@ import {
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
+  getBuildingBeltPortOnWorldSide,
   getNextScripThreshold,
   getOverclockPowerMult,
   getOverclockSpeedMult,
@@ -1149,13 +1150,18 @@ export class FactorySimulation {
     to.fluidBuffers[fluidId] = dstAmt + move;
   }
 
-  /** Prevents any building/crate/belt from pushing an item backward into a belt pointing straight at it. */
+  /**
+   * Enforces dedicated conveyor belt port directionality:
+   * - Prevents pushing backward into a belt pointing straight at `source`.
+   * - Ensures belts/machines only feed into sides of `target` that have a dedicated INPUT port.
+   */
   private canPushDirectionally(source: BuildingEntity, target: BuildingEntity): boolean {
+    const entrySideOnTarget = ((source.dir + 2) % 4) as Dir;
     if (target.type === 'belt') {
-      const oppositeDir = ((source.dir + 2) % 4) as Dir;
-      if (target.dir === oppositeDir) return false;
+      if (target.dir === entrySideOnTarget) return false;
+      return true;
     }
-    return true;
+    return getBuildingBeltPortOnWorldSide(target, entrySideOnTarget) === 'in';
   }
 
   private tickMiner(b: BuildingEntity, dt: number): void {

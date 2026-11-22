@@ -1,7 +1,20 @@
 import { ALL_TAU_CETI_ITEMS } from '../data/items/index';
 import { ALL_TAU_CETI_RECIPES } from '../data/recipes/index';
 import { FACTION_COLORS, ItemDefinition, MachineId, RecipeDefinition } from '../data/schema';
-import { BuildingCategory, BuildingDef, BuildingType, ItemDef, ItemId, MachineCategory, RecipeDef } from './types';
+import {
+  BuildingCategory,
+  BuildingDef,
+  BuildingEntity,
+  BuildingType,
+  Dir,
+  dirDelta,
+  ItemDef,
+  ItemId,
+  MachineCategory,
+  RecipeDef,
+  TILE_SIZE,
+  tileKey,
+} from './types';
 
 export const LAYER_LABELS: Record<number, string> = {
   0: 'Layer 0 — Tier 0 Onboarding',
@@ -767,3 +780,221 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
+
+/** Local side relative to a building's facing (`front` = `dir` = local -Z). */
+export type LocalSide = 'front' | 'right' | 'back' | 'left';
+export type BeltPortKind = 'in' | 'out';
+
+export interface BuildingBeltPortSpec {
+  inputs: LocalSide[];
+  outputs: LocalSide[];
+}
+
+/**
+ * Authoritative conveyor belt port layout for every building in ForgeGrid / Project Tau Ceti.
+ * Shared by headless simulation (directional port validation) and 3D client (dedicated color-coded
+ * IN/OUT docking slots + zero-gap magnetic belt snapping).
+ */
+export const BUILDING_BELT_PORTS: Record<BuildingType, BuildingBeltPortSpec> = {
+  miner: { inputs: [], outputs: ['front'] },
+  fluid_extractor: { inputs: [], outputs: [] },
+  well_pressurizer: { inputs: [], outputs: [] },
+  belt: { inputs: [], outputs: [] },
+  pipe: { inputs: [], outputs: [] },
+  smelter: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  foundry: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  constructor: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  assembler: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  manufacturer: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  refinery: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  packager: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  blender: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  synchrotron: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  transmuter: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  quantum_loom: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  storage: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  power_pole: { inputs: [], outputs: [] },
+  biomass_burner: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
+  coal_generator: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
+  fuel_generator: { inputs: [], outputs: [] },
+  fission_reactor: { inputs: ['back', 'left', 'right'], outputs: ['front'] },
+  orbital_uplink: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
+  sink: { inputs: ['front', 'back', 'left', 'right'], outputs: [] },
+  shell_armory: { inputs: [], outputs: [] },
+  telemetry_lab: { inputs: [], outputs: [] },
+};
+
+export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {
+  const offset = side === 'front' ? 0 : side === 'right' ? 1 : side === 'back' ? 2 : 3;
+  return ((buildingDir + offset) % 4) as Dir;
+}
+
+export function worldDirToLocalSide(buildingDir: Dir, worldDir: Dir): LocalSide {
+  const rel = (worldDir - buildingDir + 4) % 4;
+  return rel === 0 ? 'front' : rel === 1 ? 'right' : rel === 2 ? 'back' : 'left';
+}
+
+export function getBuildingBeltPortOnWorldSide(
+  b: { type: BuildingType; dir: Dir },
+  worldSideDir: Dir
+): BeltPortKind | null {
+  const spec = BUILDING_BELT_PORTS[b.type];
+  if (!spec) return null;
+  const side = worldDirToLocalSide(b.dir, worldSideDir);
+  if (spec.outputs.includes(side)) return 'out';
+  if (spec.inputs.includes(side)) return 'in';
+  return null;
+}
+
+export interface BeltSnapTarget {
+  gx: number;
+  gz: number;
+  dir: Dir;
+  kind: BeltPortKind;
+  sourceBuilding: BuildingEntity;
+}
+
+/**
+ * Finds the best automatic conveyor belt direction for an empty tile `(gx, gz)`
+ * based on neighboring machine OUTPUT/INPUT slots (highest priority) or neighboring belts.
+ */
+export function findBeltSnapForTile(
+  buildings: Record<string, BuildingEntity>,
+  gx: number,
+  gz: number
+): BeltSnapTarget | null {
+  const allDirs: Dir[] = [0, 1, 2, 3];
+
+  // 1. Highest priority: snap directly to an adjacent machine OUTPUT port facing this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    if (!nb || nb.type === 'belt') continue;
+    const facingMe = ((d + 2) % 4) as Dir;
+    if (getBuildingBeltPortOnWorldSide(nb, facingMe) === 'out') {
+      return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
+    }
+  }
+
+  // 2. Second priority: snap directly into an adjacent machine INPUT port facing this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    if (!nb || nb.type === 'belt') continue;
+    const facingMe = ((d + 2) % 4) as Dir;
+    if (getBuildingBeltPortOnWorldSide(nb, facingMe) === 'in') {
+      return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
+    }
+  }
+
+  // 3. Third priority: continue smoothly from an adjacent belt pointing into this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    if (!nb || nb.type !== 'belt') continue;
+    const facingMe = ((d + 2) % 4) as Dir;
+    if (nb.dir === facingMe) {
+      return { gx, gz, dir: facingMe, kind: 'out', sourceBuilding: nb };
+    }
+  }
+
+  // 4. Fourth priority: feed cleanly into the tail of an adjacent belt pointing away from this tile
+  for (const d of allDirs) {
+    const { dx, dz } = dirDelta(d);
+    const nb = buildings[tileKey(gx + dx, gz + dz)];
+    if (!nb || nb.type !== 'belt') continue;
+    if (nb.dir === d) {
+      return { gx, gz, dir: d, kind: 'in', sourceBuilding: nb };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * When the player aims directly at a machine (or belt) while holding the Belt tool,
+ * magnetically snaps the new belt onto the closest open INPUT or OUTPUT port side.
+ */
+export function findBeltSnapFromAimedBuilding(
+  buildings: Record<string, BuildingEntity>,
+  b: BuildingEntity,
+  hitX?: number,
+  hitZ?: number
+): BeltSnapTarget | null {
+  const candidates: Array<BeltSnapTarget & { distSq: number }> = [];
+  const centerX = b.gx * TILE_SIZE;
+  const centerZ = b.gz * TILE_SIZE;
+  const hx = hitX ?? centerX;
+  const hz = hitZ ?? centerZ;
+
+  if (b.type === 'belt') {
+    // Allow snapping straight ahead of a belt's front or behind its tail when aiming directly at a belt
+    const frontDelta = dirDelta(b.dir);
+    const fx = b.gx + frontDelta.dx;
+    const fz = b.gz + frontDelta.dz;
+    if (!buildings[tileKey(fx, fz)]) {
+      const portX = centerX + frontDelta.dx * (TILE_SIZE * 0.5);
+      const portZ = centerZ + frontDelta.dz * (TILE_SIZE * 0.5);
+      candidates.push({
+        gx: fx,
+        gz: fz,
+        dir: b.dir,
+        kind: 'out',
+        sourceBuilding: b,
+        distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
+      });
+    }
+    const backDelta = dirDelta(((b.dir + 2) % 4) as Dir);
+    const bx = b.gx + backDelta.dx;
+    const bz = b.gz + backDelta.dz;
+    if (!buildings[tileKey(bx, bz)]) {
+      const portX = centerX + backDelta.dx * (TILE_SIZE * 0.5);
+      const portZ = centerZ + backDelta.dz * (TILE_SIZE * 0.5);
+      candidates.push({
+        gx: bx,
+        gz: bz,
+        dir: b.dir,
+        kind: 'in',
+        sourceBuilding: b,
+        distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
+      });
+    }
+  } else {
+    const spec = BUILDING_BELT_PORTS[b.type];
+    if (!spec) return null;
+    const allSides: Array<{ side: LocalSide; kind: BeltPortKind }> = [
+      ...spec.outputs.map((side) => ({ side, kind: 'out' as const })),
+      ...spec.inputs.map((side) => ({ side, kind: 'in' as const })),
+    ];
+    for (const { side, kind } of allSides) {
+      const worldDir = localSideToWorldDir(b.dir, side);
+      const { dx, dz } = dirDelta(worldDir);
+      const ngx = b.gx + dx;
+      const ngz = b.gz + dz;
+      if (buildings[tileKey(ngx, ngz)]) continue;
+
+      const portX = centerX + dx * (TILE_SIZE * 0.5);
+      const portZ = centerZ + dz * (TILE_SIZE * 0.5);
+      const beltDir = kind === 'out' ? worldDir : (((worldDir + 2) % 4) as Dir);
+      candidates.push({
+        gx: ngx,
+        gz: ngz,
+        dir: beltDir,
+        kind,
+        sourceBuilding: b,
+        distSq: (hx - portX) ** 2 + (hz - portZ) ** 2,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, c) => a.distSq - c.distSq);
+  const best = candidates[0];
+  return {
+    gx: best.gx,
+    gz: best.gz,
+    dir: best.dir,
+    kind: best.kind,
+    sourceBuilding: best.sourceBuilding,
+  };
+}

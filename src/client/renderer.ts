@@ -1,5 +1,16 @@
 import * as THREE from 'three';
-import { BUILDINGS, isProcessorBuilding, ITEMS, LIQUID_GENERATOR_FUELS, RECIPES_BY_ID } from '../shared/recipes';
+import {
+  BeltPortKind,
+  BUILDING_BELT_PORTS,
+  BUILDINGS,
+  getBuildingBeltPortOnWorldSide,
+  isProcessorBuilding,
+  ITEMS,
+  LIQUID_GENERATOR_FUELS,
+  LocalSide,
+  localSideToWorldDir,
+  RECIPES_BY_ID,
+} from '../shared/recipes';
 import {
   BuildingEntity,
   BuildingType,
@@ -12,11 +23,14 @@ import {
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   TILE_SIZE,
+  tileKey,
   WorldState,
 } from '../shared/types';
 import { getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import {
+  BELT_PORT_COLORS,
+  createBeltPortBadgeTexture,
   createBuildHoloGridTexture,
   createHazardChevronTexture,
   createMarathonBeltTexture,
@@ -72,7 +86,13 @@ export class WorldRenderer {
   private lastSyncTime = 0;
   private buildingMeshes = new Map<
     string,
-    { group: THREE.Group; type: BuildingType; animPart?: THREE.Object3D; led?: THREE.Mesh }
+    {
+      group: THREE.Group;
+      type: BuildingType;
+      animPart?: THREE.Object3D;
+      led?: THREE.Mesh;
+      beltSpurs?: { left: THREE.Group; right: THREE.Group };
+    }
   >();
   private beltItemMeshes = new Map<string, THREE.Mesh>();
   private powerLineMeshes = new Map<string, THREE.Mesh>();
@@ -698,6 +718,21 @@ export class WorldRenderer {
       }
 
       if (b.type === 'belt') {
+        // Dynamically bridge 90-degree side connections (machine OUT ports or perpendicular belts) so there are zero gaps
+        if (entry.beltSpurs) {
+          const checkSideFeeder = (side: 'left' | 'right'): boolean => {
+            const worldDir = localSideToWorldDir(b.dir, side);
+            const nd = dirDelta(worldDir);
+            const nb = state.buildings[tileKey(b.gx + nd.dx, b.gz + nd.dz)];
+            if (!nb) return false;
+            const facingThisBelt = ((worldDir + 2) % 4) as Dir;
+            if (nb.type === 'belt') return nb.dir === facingThisBelt;
+            return getBuildingBeltPortOnWorldSide(nb, facingThisBelt) === 'out';
+          };
+          entry.beltSpurs.left.visible = checkSideFeeder('left');
+          entry.beltSpurs.right.visible = checkSideFeeder('right');
+        }
+
         const { dx, dz } = dirDelta(b.dir);
         for (const bi of b.beltItems) {
           activeBeltItemIds.add(bi.id);
@@ -1227,14 +1262,16 @@ export class WorldRenderer {
 
   public raycastTile(
     raycaster: THREE.Raycaster,
-    includeEntities: boolean,
+    includeEntities: boolean | 'buildings',
     maxReach = 26
-  ): { gx: number; gz: number; distance: number; floraId?: string } | null {
+  ): { gx: number; gz: number; distance: number; floraId?: string; hitX?: number; hitZ?: number } | null {
     if (includeEntities) {
       const targets: THREE.Object3D[] = [];
       for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
-      for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
-      for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
+      if (includeEntities === true) {
+        for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
+        for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
+      }
 
       const entityHits = raycaster.intersectObjects(targets, true);
       for (const hit of entityHits) {
@@ -1243,7 +1280,7 @@ export class WorldRenderer {
         while (cur) {
           if (cur.userData?.tile) {
             const { gx, gz } = cur.userData.tile as { gx: number; gz: number };
-            return { gx, gz, distance: hit.distance };
+            return { gx, gz, distance: hit.distance, hitX: hit.point.x, hitZ: hit.point.z };
           }
           if (cur.userData?.floraId) {
             // Only allow chopping trees/bushes within comfortable melee/chisel reach (15m)
@@ -1253,6 +1290,8 @@ export class WorldRenderer {
                 gz: Math.round(hit.point.z / TILE_SIZE),
                 distance: hit.distance,
                 floraId: cur.userData.floraId as string,
+                hitX: hit.point.x,
+                hitZ: hit.point.z,
               };
             }
             break;
@@ -1270,6 +1309,8 @@ export class WorldRenderer {
       gx: Math.round(gHit.point.x / TILE_SIZE),
       gz: Math.round(gHit.point.z / TILE_SIZE),
       distance: gHit.distance,
+      hitX: gHit.point.x,
+      hitZ: gHit.point.z,
     };
   }
 
@@ -1342,9 +1383,25 @@ export class WorldRenderer {
     const tint = ghost.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
     this.ghostGroup.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
-        const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        mat.color.set(tint);
-        mat.emissive.set(tint);
+        const m = obj as THREE.Mesh;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        const portKind = m.userData?.portKind as BeltPortKind | undefined;
+        if (ghost.valid && portKind === 'in') {
+          mat.color.set(BELT_PORT_COLORS.in);
+          mat.emissive.set(BELT_PORT_COLORS.inEmissive);
+          mat.opacity = 0.86;
+          mat.emissiveIntensity = 0.95;
+        } else if (ghost.valid && portKind === 'out') {
+          mat.color.set(BELT_PORT_COLORS.out);
+          mat.emissive.set(BELT_PORT_COLORS.outEmissive);
+          mat.opacity = 0.88;
+          mat.emissiveIntensity = 1.0;
+        } else {
+          mat.color.set(tint);
+          mat.emissive.set(tint);
+          mat.opacity = 0.48;
+          mat.emissiveIntensity = 0.55;
+        }
       }
     });
   }
@@ -1851,6 +1908,7 @@ export class WorldRenderer {
     type: BuildingType;
     animPart?: THREE.Object3D;
     led?: THREE.Mesh;
+    beltSpurs?: { left: THREE.Group; right: THREE.Group };
   } {
     const group = new THREE.Group();
     const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
@@ -1860,22 +1918,99 @@ export class WorldRenderer {
     const magentaMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.35, metalness: 0.2 });
     const tealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.35, metalness: 0.25 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: '#d8e0e8', roughness: 0.22, metalness: 0.82 });
-    const outPortMat = new THREE.MeshStandardMaterial({
-      color: MARATHON_PALETTE.acidLime,
-      emissive: MARATHON_PALETTE.acidLime,
-      emissiveIntensity: 0.5,
+    const chuteInteriorMat = new THREE.MeshStandardMaterial({ color: '#090c10', roughness: 0.95, metalness: 0.1 });
+    const inPortGlowMat = new THREE.MeshStandardMaterial({
+      color: BELT_PORT_COLORS.in,
+      emissive: BELT_PORT_COLORS.inEmissive,
+      emissiveIntensity: 0.85,
+      roughness: 0.32,
+      metalness: 0.2,
+    });
+    const outPortGlowMat = new THREE.MeshStandardMaterial({
+      color: BELT_PORT_COLORS.out,
+      emissive: BELT_PORT_COLORS.outEmissive,
+      emissiveIntensity: 0.9,
+      roughness: 0.32,
+      metalness: 0.2,
     });
 
     let animPart: THREE.Object3D | undefined;
     let led: THREE.Mesh | undefined;
+    let beltSpurs: { left: THREE.Group; right: THREE.Group } | undefined;
 
-    const addOutputPort = (y = 0.62) => {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.14), carbonMat);
-      frame.position.set(0, y, -0.92);
-      group.add(frame);
-      const port = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 0.18), outPortMat);
-      port.position.set(0, y, -0.94);
-      group.add(port);
+    /**
+     * Standardized flush conveyor docking slot reaching exact tile boundary (±1.02m) at belt height (y = 0.62)
+     * with uniform factory-wide color coding (Signal Orange = IN, Acid-Lime Green = OUT) & directional top plate.
+     */
+    const addBeltPort = (side: LocalSide, kind: BeltPortKind) => {
+      const portGroup = new THREE.Group();
+      const rotY =
+        side === 'front' ? 0 : side === 'right' ? -Math.PI / 2 : side === 'back' ? Math.PI : Math.PI / 2;
+      portGroup.rotation.y = rotY;
+
+      const glowMat = kind === 'in' ? inPortGlowMat : outPortGlowMat;
+
+      // Dark recessed conveyor throat opening
+      const throat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.34, 0.24), chuteInteriorMat);
+      throat.position.set(0, 0.75, -0.82);
+      portGroup.add(throat);
+
+      // Flush lower sill plate mating directly to belt bed height (y = 0.62, reaching z = -1.025)
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.36), carbonMat);
+      sill.position.set(0, 0.56, -0.845);
+      sill.castShadow = true;
+      sill.receiveShadow = true;
+      portGroup.add(sill);
+
+      // Armored matte-carbon left & right docking cheeks wrapping the belt's outer rails
+      for (const sx of [-0.535, 0.535]) {
+        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.36), carbonMat);
+        cheek.position.set(sx, 0.76, -0.845);
+        cheek.castShadow = true;
+        cheek.receiveShadow = true;
+        portGroup.add(cheek);
+
+        // Front-facing uniform-color bezel bar
+        const cheekGlow = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.48, 0.055), glowMat);
+        cheekGlow.position.set(sx, 0.76, -1.015);
+        cheekGlow.userData.portKind = kind;
+        portGroup.add(cheekGlow);
+
+        // Side-facing uniform-color indicator stripe so slots are readable from oblique angles
+        const sideStripe = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.38, 0.24), glowMat);
+        sideStripe.position.set(sx + (sx < 0 ? -0.068 : 0.068), 0.76, -0.85);
+        sideStripe.userData.portKind = kind;
+        portGroup.add(sideStripe);
+      }
+
+      // Top carbon lintel hood + glowing front brow strip
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.21, 0.14, 0.36), carbonMat);
+      lintel.position.set(0, 1.0, -0.845);
+      lintel.castShadow = true;
+      portGroup.add(lintel);
+
+      const browGlow = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.075, 0.06), glowMat);
+      browGlow.position.set(0, 1.01, -1.015);
+      browGlow.userData.portKind = kind;
+      portGroup.add(browGlow);
+
+      // Top stencil direction badge plate (▼ IN ▼ Orange / ▲ OUT ▲ Acid-Lime)
+      const badgePlate = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.98, 0.3),
+        new THREE.MeshStandardMaterial({
+          map: createBeltPortBadgeTexture(kind),
+          emissive: kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
+          emissiveMap: createBeltPortBadgeTexture(kind),
+          emissiveIntensity: 0.45,
+          roughness: 0.4,
+        })
+      );
+      badgePlate.rotation.x = -Math.PI / 2;
+      badgePlate.position.set(0, 1.073, -0.845);
+      badgePlate.userData.portKind = kind;
+      portGroup.add(badgePlate);
+
+      group.add(portGroup);
     };
 
     const addStatusLed = (y: number) => {
@@ -1893,11 +2028,11 @@ export class WorldRenderer {
     };
 
     if (type === 'belt') {
+      const beltLen = TILE_SIZE + 0.04; // slight 2cm overlap at each end for zero-gap docking into machine ports & belts
+      const beltBedMat = new THREE.MeshStandardMaterial({ map: this.beltSurfaceTex, roughness: 0.55, metalness: 0.25 });
+
       // Elevated scrolling Marathon chevron belt track supported on industrial pylons
-      const bed = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.16, TILE_SIZE),
-        new THREE.MeshStandardMaterial({ map: this.beltSurfaceTex, roughness: 0.55, metalness: 0.25 })
-      );
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
       bed.position.y = 0.62;
       bed.castShadow = true;
       bed.receiveShadow = true;
@@ -1905,15 +2040,42 @@ export class WorldRenderer {
 
       // Acid-Lime & Carbon structural side rails
       for (const sx of [-0.52, 0.52]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, TILE_SIZE), carbonMat);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, beltLen), carbonMat);
         rail.position.set(sx, 0.68, 0);
         rail.castShadow = true;
         group.add(rail);
 
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, TILE_SIZE), limeMat);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, beltLen), limeMat);
         cap.position.set(sx, 0.82, 0);
         group.add(cap);
       }
+
+      // Dynamic 90-degree side intake bridges (shown automatically when a machine OUT or perpendicular belt feeds this side)
+      const createSideSpur = (signX: -1 | 1): THREE.Group => {
+        const spur = new THREE.Group();
+        const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
+        spurBed.position.set(signX * 0.74, 0.618, 0);
+        spurBed.castShadow = true;
+        spurBed.receiveShadow = true;
+        spur.add(spurBed);
+
+        for (const sz of [-0.51, 0.51]) {
+          const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
+          sRail.position.set(signX * 0.74, 0.68, sz);
+          spur.add(sRail);
+
+          const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.11), limeMat);
+          sCap.position.set(signX * 0.74, 0.818, sz);
+          spur.add(sCap);
+        }
+        spur.visible = false;
+        group.add(spur);
+        return spur;
+      };
+      beltSpurs = {
+        left: createSideSpur(-1),
+        right: createSideSpur(1),
+      };
 
       // Twin grounded support pylons at each end of the conveyor segment
       for (const pz of [-0.78, 0.78]) {
@@ -1985,10 +2147,9 @@ export class WorldRenderer {
 
       // Feeder chute connecting auger to elevated belt height
       const chute = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.38, 0.58), carbonMat);
-      chute.position.set(0, 0.62, -0.62);
+      chute.position.set(0, 0.62, -0.58);
       group.add(chute);
 
-      addOutputPort(0.62);
       addStatusLed(2.06);
     } else if (type === 'smelter') {
       // Iconic Signal Crimson monolithic tower (echoing S ED09 in Image 2!)
@@ -2032,15 +2193,14 @@ export class WorldRenderer {
       stack.castShadow = true;
       group.add(stack);
 
-      // Glowing thermal slit window
+      // Glowing thermal slit window (positioned cleanly above the standardized back IN port)
       const glow = new THREE.Mesh(
         new THREE.BoxGeometry(0.95, 0.18, 0.08),
         new THREE.MeshStandardMaterial({ color: '#ff5c7c', emissive: '#ff1f5a', emissiveIntensity: 1.2 })
       );
-      glow.position.set(0, 0.65, 0.89);
+      glow.position.set(0, 1.24, 0.89);
       group.add(glow);
 
-      addOutputPort(0.62);
       addStatusLed(1.72);
     } else if (type === 'constructor') {
       // Stark Chalk White + Carbon Black graphic modular fabricator (`C35`!)
@@ -2084,7 +2244,6 @@ export class WorldRenderer {
       group.add(press);
       animPart = press;
 
-      addOutputPort(0.62);
       addStatusLed(2.0);
     } else if (type === 'assembler') {
       // Carbon Black + Bio-Teal + Magenta dual-input cybernetic assembly unit (`A77`)
@@ -2105,19 +2264,12 @@ export class WorldRenderer {
       base.castShadow = true;
       group.add(base);
 
-      // Twin exterior teal/crimson conduit pipes
+      // Twin exterior teal/crimson conduit pipes (elevated cleanly above side IN ports)
       for (const sx of [-0.95, 0.95]) {
-        const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.4, 8), sx < 0 ? tealMat : crimsonMat);
+        const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 1.4, 8), sx < 0 ? tealMat : crimsonMat);
         conduit.rotation.x = Math.PI / 2;
-        conduit.position.set(sx, 0.65, 0);
+        conduit.position.set(sx, 1.12, 0);
         group.add(conduit);
-      }
-
-      // Dual intake ports on back (+Z) aligned to elevated belts
-      for (const sx of [-0.48, 0.48]) {
-        const intake = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.24), tealMat);
-        intake.position.set(sx, 0.62, 0.96);
-        group.add(intake);
       }
 
       // Floating rotating bio-teal cybernetic synthesis core
@@ -2136,7 +2288,6 @@ export class WorldRenderer {
       group.add(core);
       animPart = core;
 
-      addOutputPort(0.62);
       addStatusLed(1.1);
     } else if (type === 'storage') {
       // Stark Chalk White `ST8` cargo container with Bio-Teal bumper frame (Image 1 crates!)
@@ -2169,15 +2320,6 @@ export class WorldRenderer {
         group.add(guard);
       }
 
-      // Bio-Teal intake chute on back (+Z) + Acid-Lime output port on front (-Z), both aligned to elevated belts
-      const intakeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.14), carbonMat);
-      intakeFrame.position.set(0, 0.62, 0.9);
-      group.add(intakeFrame);
-      const intakePort = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 0.18), tealMat);
-      intakePort.position.set(0, 0.62, 0.92);
-      group.add(intakePort);
-
-      addOutputPort(0.62);
       addStatusLed(1.68);
     } else if (type === 'power_pole') {
       // Sleek Marathon Power Pole P-01: bolted carbon base, chalk-white mast, acid-lime collars, bio-teal crown
@@ -2251,22 +2393,17 @@ export class WorldRenderer {
       cowl.castShadow = true;
       group.add(cowl);
 
-      // Glowing organic combustion chamber window on front (-Z)
+      // Glowing organic combustion chamber window on front (-Z, elevated above front IN port)
       const fireWindow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.36, 0.08),
+        new THREE.BoxGeometry(0.92, 0.26, 0.08),
         new THREE.MeshStandardMaterial({
           color: '#b8e617',
           emissive: '#84cc16',
           emissiveIntensity: 1.1,
         })
       );
-      fireWindow.position.set(0, 0.82, -0.92);
+      fireWindow.position.set(0, 1.24, -0.92);
       group.add(fireWindow);
-
-      // Back fuel intake hopper (+Z aligned to belt height so belts can auto-feed Biomass/Coal!)
-      const hopper = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.22), tealMat);
-      hopper.position.set(0, 0.62, 0.94);
-      group.add(hopper);
 
       // Twin exhaust stacks
       for (const sx of [-0.55, 0.55]) {
@@ -2317,11 +2454,6 @@ export class WorldRenderer {
       base.castShadow = true;
       base.receiveShadow = true;
       group.add(base);
-
-      // Belt intake bay (+Z)
-      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 0.24), tealMat);
-      intake.position.set(0, 0.66, 0.96);
-      group.add(intake);
 
       // Tall telemetry tower mast
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 2.35, 8), carbonMat);
@@ -2392,11 +2524,6 @@ export class WorldRenderer {
       hopperRim.position.y = 1.52;
       hopperRim.castShadow = true;
       group.add(hopperRim);
-
-      // Belt intake chute (+Z)
-      const chute = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.48, 0.26), orangeMat);
-      chute.position.set(0, 0.65, 0.96);
-      group.add(chute);
 
       // Spinning industrial crusher drum
       const drumGroup = new THREE.Group();
@@ -2497,16 +2624,16 @@ export class WorldRenderer {
       body.receiveShadow = true;
       group.add(body);
 
-      // Glowing molten furnace hearth on front (-Z)
+      // Glowing molten furnace hearth on front (-Z, elevated cleanly above front OUT port)
       const hearth = new THREE.Mesh(
-        new THREE.BoxGeometry(1.16, 0.44, 0.1),
+        new THREE.BoxGeometry(1.12, 0.28, 0.1),
         new THREE.MeshStandardMaterial({
           color: '#fb923c',
           emissive: '#f97316',
           emissiveIntensity: 1.3,
         })
       );
-      hearth.position.set(0, 0.74, -0.94);
+      hearth.position.set(0, 1.28, -0.94);
       group.add(hearth);
 
       // Twin heavy steel chimneys
@@ -2654,21 +2781,21 @@ export class WorldRenderer {
       boiler.receiveShadow = true;
       group.add(boiler);
 
-      // Orange thermal ember window (-Z) + cyan coolant intake flange (+Z)
+      // Orange thermal ember window (-Z, elevated cleanly above IN port) + cyan coolant intake flange (+Z)
       const ember = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05, 0.38, 0.1),
+        new THREE.BoxGeometry(1.02, 0.3, 0.1),
         new THREE.MeshStandardMaterial({
           color: '#fb923c',
           emissive: '#ea580c',
           emissiveIntensity: 1.25,
         })
       );
-      ember.position.set(0, 0.88, -0.96);
+      ember.position.set(0, 1.4, -0.96);
       group.add(ember);
 
-      const waterManifold = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.45, 10), cyanMat);
+      const waterManifold = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.42, 10), cyanMat);
       waterManifold.rotation.x = Math.PI / 2;
-      waterManifold.position.set(-0.42, 0.62, 0.96);
+      waterManifold.position.set(-0.62, 1.32, 0.96);
       group.add(waterManifold);
 
       // Twin tall thermal exhaust stacks
@@ -2931,13 +3058,6 @@ export class WorldRenderer {
       base.castShadow = true;
       base.receiveShadow = true;
       group.add(base);
-
-      // 4 rear solid intake bezels (+Z)
-      for (const ix of [-0.6, -0.2, 0.2, 0.6]) {
-        const port = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.16), cyanMat);
-        port.position.set(ix, 0.62, 0.99);
-        group.add(port);
-      }
 
       // Rotating quad-axis holographic assembly core on top
       const coreGroup = new THREE.Group();
@@ -3289,7 +3409,18 @@ export class WorldRenderer {
       addStatusLed(1.42);
     }
 
-    return { group, type, animPart, led };
+    // Attach standardized flush conveyor docking slots (Orange = IN, Acid-Lime = OUT) on every dedicated side
+    const portSpec = BUILDING_BELT_PORTS[type];
+    if (portSpec) {
+      for (const side of portSpec.inputs) {
+        addBeltPort(side, 'in');
+      }
+      for (const side of portSpec.outputs) {
+        addBeltPort(side, 'out');
+      }
+    }
+
+    return { group, type, animPart, led, beltSpurs };
   }
 
   private createItemMesh(item: ItemId): THREE.Mesh {

@@ -108,3 +108,12 @@
 - Each fissure reveals the specific liquid/gas resource color inside the carved crack with wet mineral-stained rims, fractured rock crust lips, gentle animated seepage swell & concentric liquid surface ripples (or rising cryo-vapor rings for gas wells), and an offset Marathon survey stake (`H2O`, `OIL`, `N2`).
 - Updated `src/client/chunkStreamer.ts` to keep marsh lily pads and lotus buds clear of fluid fissure mound perimeters, and updated crosshair prompts in `src/client/main.ts` to describe them as fissures.
 - Verified with `npm.cmd run test:dag`, `npm.cmd run build`, and live browser inspection at `http://127.0.0.1:5173/` (0 console errors).
+
+
+## Logistics Polish — Uniform Conveyor I/O Docking Slots & Zero-Gap Belt Snapping
+- Added authoritative `BUILDING_BELT_PORTS`, directional port helpers (`getBuildingBeltPortOnWorldSide`), and magnetic snap solvers (`findBeltSnapForTile`, `findBeltSnapFromAimedBuilding`) in `src/shared/recipes.ts`, and enforced directional belt port validation inside `src/shared/simulation.ts` (`canPushDirectionally`).
+- Added uniform color-coded conveyor docking slots (`BELT_PORT_COLORS`: **Signal Orange `#ff8a00` = IN**, **Marathon Acid-Lime `#b8e617` = OUT**) with crisp directional `IN` / `OUT` stencil plates (`createBeltPortBadgeTexture` in `src/client/marathonStyle.ts`) across all 18 belt-capable buildings in `src/client/renderer.ts`, reaching flush to the tile edge (`±1.02m`) with zero gap against adjacent belts.
+- Preserved translucent **Orange (`IN`)** and **Acid-Lime (`OUT`)** port colors directly on building placement holograms (`syncGhost`) so players can preview flow orientation before placing any machine.
+- Upgraded `belt` segments with zero-gap docking overlaps and dynamic 90-degree side intake bridges (`beltSpurs`) whenever an adjacent machine output or perpendicular belt feeds from the side.
+- Wired magnetic belt placement snapping in `src/client/main.ts` (`resolveBeltPlacement`) and `src/client/controller.ts` / `renderer.ts` (`raycastTile` `'buildings'` mode with hit coordinates) so aiming at a machine port or adjacent tile automatically snaps and aligns conveyor belts cleanly (`LMB Snap Belt → [Unit] [IN/OUT]`).
+- Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live visual inspection at `http://127.0.0.1:5173/` (0 console errors).

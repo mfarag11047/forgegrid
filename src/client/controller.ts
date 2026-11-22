@@ -9,6 +9,8 @@ export interface TargetTile {
   gz: number;
   distance: number;
   floraId?: string;
+  hitX?: number;
+  hitZ?: number;
 }
 
 /**
@@ -184,7 +186,11 @@ export class FirstPersonController {
     this.camera.rotation.x = this.pitch;
   }
 
-  public getTargetTile(worldRenderer: WorldRenderer, includeEntities = true, maxReach = 26): TargetTile | null {
+  public getTargetTile(
+    worldRenderer: WorldRenderer,
+    includeEntities: boolean | 'buildings' = true,
+    maxReach = 26
+  ): TargetTile | null {
     this.raycaster.setFromCamera(this.ndcCenter, this.camera);
     return worldRenderer.raycastTile(this.raycaster, includeEntities, maxReach);
   }
