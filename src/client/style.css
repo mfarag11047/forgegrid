@@ -842,9 +842,16 @@ kbd {
   min-height: 0;
 }
 
+.modal-card.craft-wide #inventory-list,
 .modal-card.craft-wide #recipe-list {
   overflow-y: auto;
   padding-right: 6px;
+}
+
+.crate-player-bag-scroll {
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .modal-header {

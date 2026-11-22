@@ -17,6 +17,7 @@ import {
   LAYER_LABELS,
   LIQUID_GENERATOR_FUELS,
   MAX_FLUID_BUFFER,
+  PLAYER_INVENTORY_SLOTS,
   POWER_SPECS,
   RECIPES,
   RECIPES_BY_ID,
@@ -927,13 +928,18 @@ export class GameUI {
     this.showToast(`Pinned ${BUILDINGS[type].name} to Slot [${HOTBAR_TOOLS[targetIdx].key}]`);
   }
 
-  private bagToStacks(bag: Partial<Record<ItemId, number>>, slotCount: number, stackSize = STORAGE_STACK_SIZE): Array<ItemStack | null> {
+  private bagToStacks(
+    bag: Partial<Record<ItemId, number>>,
+    slotCount: number,
+    stackSize: number | 'item' = STORAGE_STACK_SIZE
+  ): Array<ItemStack | null> {
     const slots: Array<ItemStack | null> = [];
     for (const [k, rawCount] of Object.entries(bag)) {
       let remaining = rawCount ?? 0;
       const item = k as ItemId;
+      const maxPerSlot = stackSize === 'item' ? ITEMS[item]?.stackSize ?? STORAGE_STACK_SIZE : stackSize;
       while (remaining > 0 && slots.length < slotCount) {
-        const count = Math.min(remaining, stackSize);
+        const count = Math.min(remaining, maxPerSlot);
         slots.push({ item, count });
         remaining -= count;
       }
@@ -1683,41 +1689,41 @@ export class GameUI {
     }
     parent.appendChild(grid);
 
-    // Visual Player Inventory Grid below crate (click any item icon to deposit a stack!)
+    // Visual Player Inventory Grid below crate (scrollable expanded bag — click any icon to deposit up to 50!)
     const player = state.players[this.transport.localPlayerId];
-    const playerStacks = this.bagToStacks(player?.inventory ?? {}, 12, STORAGE_STACK_SIZE);
-    const hasPlayerItems = playerStacks.some((s) => s !== null);
-    if (hasPlayerItems) {
+    const playerStacks = this.bagToStacks(player?.inventory ?? {}, PLAYER_INVENTORY_SLOTS, 'item').filter(
+      (s): s is ItemStack => s !== null
+    );
+    if (playerStacks.length > 0) {
       const depLabel = document.createElement('div');
       depLabel.className = 'section-label';
       depLabel.style.marginTop = '12px';
-      depLabel.textContent = 'Your Inventory (Click Icon to Deposit)';
+      depLabel.textContent = `Your Inventory (${playerStacks.length}/${PLAYER_INVENTORY_SLOTS} Slots — Click Icon to Deposit)`;
       parent.appendChild(depLabel);
 
       const depGrid = document.createElement('div');
-      depGrid.className = 'inv-grid cols-6';
+      depGrid.className = 'inv-grid cols-6 crate-player-bag-scroll';
       playerStacks.forEach((stack, i) => {
         depGrid.appendChild(
           this.createIconSlot({
             index: i,
             stack,
+            maxStack: ITEMS[stack.item]?.stackSize ?? STORAGE_STACK_SIZE,
             disabled: isFull,
-            hint: 'Click to deposit into crate',
-            onClick: stack
-              ? () => {
-                  const res = this.transport.sendCommand({
-                    type: 'INSERT_INTO_BUILDING',
-                    playerId: this.transport.localPlayerId,
-                    gx: b.gx,
-                    gz: b.gz,
-                    item: stack.item,
-                    amount: stack.count,
-                  });
-                  if (res.message) this.showToast(res.message);
-                  this.lastInspectorSig = '';
-                  this.renderInspector(this.transport.getWorldState());
-                }
-              : undefined,
+            hint: 'Click to deposit up to 50 into crate',
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'INSERT_INTO_BUILDING',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: stack.item,
+                amount: Math.min(stack.count, STORAGE_STACK_SIZE),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
           })
         );
       });
@@ -1735,15 +1741,21 @@ export class GameUI {
     }
     this.lastCraftInvSig = sig;
 
-    // 4x6 (24-slot) Visual Player Inventory Icon Grid
+    // Expanded Playtesting Visual Player Inventory Icon Grid (1 full stack slot for every crafting component + spare slots)
     this.inventoryListEl.innerHTML = '';
     this.inventoryListEl.className = 'inv-grid cols-4';
-    const invStacks = this.bagToStacks(player.inventory, 24, STORAGE_STACK_SIZE);
+    const invStacks = this.bagToStacks(player.inventory, PLAYER_INVENTORY_SLOTS, 'item');
+    const filledCount = invStacks.filter((s) => s !== null).length;
+    const invHeading = this.inventoryListEl.previousElementSibling;
+    if (invHeading && invHeading.tagName === 'H3') {
+      invHeading.textContent = `Your Inventory (${filledCount} / ${PLAYER_INVENTORY_SLOTS} Slots)`;
+    }
     invStacks.forEach((stack, i) => {
       this.inventoryListEl.appendChild(
         this.createIconSlot({
           index: i,
           stack,
+          maxStack: stack ? ITEMS[stack.item]?.stackSize ?? STORAGE_STACK_SIZE : STORAGE_STACK_SIZE,
         })
       );
     });

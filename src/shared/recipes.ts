@@ -886,6 +886,25 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
 
+/**
+ * Every solid crafting, building, ore, ingot, fuel, electronics, packaged, nuclear, quantum & orbital
+ * component in the game (excludes handheld gear/ammo/currency). Used to size & pre-stock the
+ * playtesting player inventory with one full stack of every crafting component.
+ */
+export const PLAYTEST_CRAFTING_COMPONENT_IDS: ItemId[] = ALL_TAU_CETI_ITEMS.filter(
+  (item) =>
+    item.form === 'SOLID' &&
+    item.category !== 'equipment' &&
+    item.category !== 'ammo' &&
+    item.category !== 'currency'
+).map((item) => item.id);
+
+/** Expanded playtesting player inventory slot count (fits 1 full stack of every crafting component + spare slots). */
+export const PLAYER_INVENTORY_SLOTS = Math.max(
+  24,
+  Math.ceil((PLAYTEST_CRAFTING_COMPONENT_IDS.length + 12) / 4) * 4
+);
+
 /** Local side relative to a building's facing (`front` = `dir` = local -Z). */
 export type LocalSide = 'front' | 'right' | 'back' | 'left';
 export type BeltPortKind = 'in' | 'out';

@@ -210,3 +210,10 @@
   - **Controller**: Press **`B`** to instantly toggle between your Handheld Weapon Loadout and your last-used Build Hotbar slot (and cancel drags/exit Dismantle Mode); use **`D-Pad Left`** for Handheld Weapons, **`D-Pad Right`** for the Build Hotbar, **`LB` / `RB`** to cycle within whichever bar is active, **`D-Pad Down`** to toggle Crimson Dismantle Mode, and **`R3`** (Right Stick Click) for a quick Telemetry Scanner compass ping.
   - **Keyboard / Mouse**: Press **`B`** as a matching 1-button toggle between Handheld Mode and your last-used Build Hotbar blueprint (in addition to `1–8`, `Q`, `F`, `ESC`, and `RMB`).
 - Updated all on-screen Controller & KB/M HUD hints (`#hand-equipment-hud`, `#build-mode-banner`, `#hotbar`, `#controls-help`) to display the exact swap controls dynamically.
+
+
+## Playtesting Convenience — Expanded Pre-Stocked Player Inventory (1 Full Stack of Every Crafting Component)
+- Added `PLAYTEST_CRAFTING_COMPONENT_IDS` (all **118** solid crafting, ore, ingot, fuel, electronics, packaged, nuclear, quantum & orbital components) and `PLAYER_INVENTORY_SLOTS` (**132** slots = 118 component slots + 14 spare slots) in `src/shared/recipes.ts`.
+- Updated `JOIN_PLAYER` in `src/shared/simulation.ts` (gated by `DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION`) to spawn the player with **1 full authentic stack** (`def.stackSize`: `50`–`500`) of every crafting component so all **33** buildable structures/machines and all **87** solid crafting recipes are immediately usable at spawn.
+- Updated `src/client/ui.ts` and `src/client/style.css` (`bagToStacks(..., 'item')`, scrollable `#inventory-list` & crate deposit bag, live `Your Inventory (118 / 132 Slots)` counter, accurate per-item stack bars).
+- Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live browser testing at `http://127.0.0.1:5173/` (0 console errors).

@@ -27,6 +27,7 @@ import {
   ITEMS,
   LIQUID_GENERATOR_FUELS,
   MAX_FLUID_BUFFER,
+  PLAYTEST_CRAFTING_COMPONENT_IDS,
   POWER_SPECS,
   RECIPES_BY_ID,
   THERMAL_FUEL_BURN_SECONDS,
@@ -299,6 +300,27 @@ export class FactorySimulation {
     switch (cmd.type) {
       case 'JOIN_PLAYER': {
         if (!this.state.players[cmd.playerId]) {
+          const startingInventory: Partial<Record<ItemId, number>> = {
+            part_deimos_plate: 32,
+            part_deimos_rod: 24,
+            part_alt_wire: 40,
+            part_cond_cable: 12,
+            part_poly_conc: 20,
+            part_reinf_plate: 8,
+            bio_raw: 16,
+            bio_sparkleaf: 20,
+          };
+
+          // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
+          if (DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
+            for (const id of PLAYTEST_CRAFTING_COMPONENT_IDS) {
+              const def = ITEMS[id];
+              if (def) {
+                startingInventory[id] = def.stackSize;
+              }
+            }
+          }
+
           this.state.players[cmd.playerId] = {
             id: cmd.playerId,
             name: cmd.name,
@@ -307,16 +329,7 @@ export class FactorySimulation {
             z: 6,
             yaw: 0,
             pitch: -0.15,
-            inventory: {
-              part_deimos_plate: 32,
-              part_deimos_rod: 24,
-              part_alt_wire: 40,
-              part_cond_cable: 12,
-              part_poly_conc: 20,
-              part_reinf_plate: 8,
-              bio_raw: 16,
-              bio_sparkleaf: 20,
-            },
+            inventory: startingInventory,
           };
         }
         return { ok: true };
