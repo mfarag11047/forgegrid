@@ -60,7 +60,15 @@ import {
   tileKey,
   WorldState,
 } from './types';
-import { generateWorldFlora, getTerrainSlope, getWorldOreNodes, isPointInMarsh } from './worldGen';
+import {
+  generateWorldEnemies,
+  generateWorldFlora,
+  getTerrainHeight,
+  getTerrainSlope,
+  getWorldOreNodes,
+  isPointInMarsh,
+  WORLD_PLAYABLE_RADIUS,
+} from './worldGen';
 
 const MAX_MACHINE_BUFFER = 50;
 const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
@@ -143,6 +151,7 @@ export class FactorySimulation {
       nextEntityId: 1,
       nodes: {},
       flora: {},
+      enemies: {},
       buildings: {},
       structures: {},
       powerLines: [],
@@ -168,6 +177,9 @@ export class FactorySimulation {
 
     // Populate authoritative harvestable Tau Ceti trees & organic bushes across spawn & frontier
     state.flora = generateWorldFlora(worldNodes, () => `flora_${state.nextEntityId++}`);
+
+    // Populate AI security squads (UESC Security Troopers + Arachne Spider Bots) outside the 76m spawn safe zone
+    state.enemies = generateWorldEnemies(worldNodes, () => `enemy_${state.nextEntityId++}`);
 
     const addInitial = (type: BuildingType, gx: number, gz: number, dir: Dir, recipeId: string | null = null) => {
       const ent = this.createBuildingEntity(state, type, gx, gz, dir, recipeId);
@@ -336,6 +348,9 @@ export class FactorySimulation {
             z: 6,
             yaw: 0,
             pitch: -0.15,
+            hp: 100,
+            maxHp: 100,
+            lastDamagedTick: -1000,
             inventory: startingInventory,
           };
         }
@@ -480,6 +495,70 @@ export class FactorySimulation {
             message: `+3 Raw Sparkleaf (${flora.hp}/${flora.maxHp} left)`,
           };
         }
+      }
+
+      case 'ATTACK_ENEMY': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const enemy = this.state.enemies[cmd.enemyId];
+        if (!enemy) return { ok: false, message: 'Target already neutralized' };
+
+        const dmg = Math.max(1, Math.round(cmd.damage));
+        enemy.hp = Math.max(0, enemy.hp - dmg);
+        enemy.hitFlash = 0.18;
+        enemy.perception = 1.0;
+        enemy.alertState = 'combat';
+
+        // Turn immediately toward attacker & apply knockback (extra stun punch on Arc Stun Baton!)
+        enemy.yaw = Math.atan2(p.x - enemy.x, p.z - enemy.z);
+        const kbMult = enemy.kind === 'spider_bot' ? (cmd.weapon === 'arc_baton' ? 1.85 : 0.85) : 0.45;
+        if (cmd.knockbackX || cmd.knockbackZ) {
+          const nx = enemy.x + (cmd.knockbackX ?? 0) * kbMult;
+          const nz = enemy.z + (cmd.knockbackZ ?? 0) * kbMult;
+          if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.7) {
+            enemy.x = nx;
+            enemy.z = nz;
+            enemy.y = getTerrainHeight(nx, nz);
+          }
+        }
+        if (cmd.weapon === 'arc_baton') {
+          enemy.attackCooldown = Math.max(enemy.attackCooldown, enemy.kind === 'spider_bot' ? 0.75 : 0.45);
+        }
+
+        // Alert nearby squadmates within 18m so security squads react cohesively
+        for (const ally of Object.values(this.state.enemies)) {
+          if (ally.id === enemy.id) continue;
+          if (Math.hypot(ally.x - enemy.x, ally.z - enemy.z) <= 18) {
+            ally.perception = Math.max(ally.perception, 0.78);
+            ally.alertState = ally.perception >= 1 ? 'combat' : 'suspicious';
+          }
+        }
+
+        const unitName = enemy.kind === 'trooper' ? 'UESC Security Trooper' : 'Arachne Spider Bot';
+        if (enemy.hp <= 0) {
+          delete this.state.enemies[cmd.enemyId];
+          if (enemy.kind === 'trooper') {
+            this.addItem(p.inventory, 'part_reinf_plate', 2);
+            this.addItem(p.inventory, 'part_cond_cable', 3);
+            this.addItem(p.inventory, 'elec_logic_lim', 1);
+            return {
+              ok: true,
+              message: `${unitName} neutralized! +2 Reinf. Plate, +3 Cable, +1 Logic Limiter`,
+            };
+          } else {
+            this.addItem(p.inventory, 'part_alt_wire', 4);
+            this.addItem(p.inventory, 'part_deimos_plate', 2);
+            return {
+              ok: true,
+              message: `${unitName} destroyed! +4 Altered Wire, +2 Deimosite Plate`,
+            };
+          }
+        }
+
+        return {
+          ok: true,
+          message: `Hit ${unitName} -${dmg} HP (${enemy.hp}/${enemy.maxHp})`,
+        };
       }
 
       case 'PLACE_BUILDING': {
@@ -1335,6 +1414,163 @@ export class FactorySimulation {
     for (const b of allBuildings) {
       if (isBeltType(b.type)) {
         this.tickBelt(b, dt);
+      }
+    }
+
+    // 5. Update Frontier AI Enemies (UESC Troopers + Spider Bots) & Player Health Regen
+    this.tickEnemies(dt);
+  }
+
+  private tickEnemies(dt: number): void {
+    const players = Object.values(this.state.players);
+    if (players.length === 0) return;
+
+    // Smooth out-of-combat Runner Shell regeneration (starts 6s after last damage)
+    for (const p of players) {
+      if (p.hp < p.maxHp && this.state.tick - p.lastDamagedTick >= 120) {
+        p.hp = Math.min(p.maxHp, p.hp + 8 * dt);
+      }
+    }
+
+    for (const e of Object.values(this.state.enemies)) {
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+      if (e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
+      if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+      // Find nearest player
+      let target: PlayerState | null = null;
+      let bestDist = Infinity;
+      for (const p of players) {
+        const d = Math.hypot(p.x - e.x, p.z - e.z);
+        if (d < bestDist) {
+          bestDist = d;
+          target = p;
+        }
+      }
+      if (!target || bestDist > 95) continue;
+
+      const isTrooper = e.kind === 'trooper';
+      const detectRange = isTrooper ? 34 : 26;
+      const leashRange = isTrooper ? 48 : 40;
+      const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
+
+      // 3-Stage Marathon Perception Score (0..0.5 Neutral White -> 0.5..0.99 Suspicious Yellow -> 1.0 Combat Red + Flare)
+      if (bestDist <= detectRange && homeDist < leashRange) {
+        const closeness = 1 - bestDist / detectRange;
+        const gainRate = (isTrooper ? 0.55 : 0.72) + closeness * 1.45;
+        e.perception = Math.min(1, e.perception + gainRate * dt);
+      } else {
+        e.perception = Math.max(0, e.perception - 0.38 * dt);
+      }
+
+      if (e.perception >= 1) {
+        e.alertState = 'combat';
+      } else if (e.perception >= 0.5) {
+        e.alertState = 'suspicious';
+      } else {
+        e.alertState = 'neutral';
+      }
+
+      const dxToPlayer = target.x - e.x;
+      const dzToPlayer = target.z - e.z;
+      const moveStep = (mx: number, mz: number, maxSpeed: number) => {
+        const len = Math.hypot(mx, mz);
+        if (len < 0.001) return;
+        const step = Math.min(len, maxSpeed * dt);
+        const nx = e.x + (mx / len) * step;
+        const nz = e.z + (mz / len) * step;
+        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.68) {
+          e.x = nx;
+          e.z = nz;
+          e.y = getTerrainHeight(nx, nz);
+        }
+      };
+
+      if (e.alertState === 'neutral') {
+        // Calm orbital patrol around guarded node / outpost dock
+        e.patrolPhase += (isTrooper ? 0.34 : 0.75) * dt;
+        const goalX = e.homeX + Math.cos(e.patrolPhase) * e.patrolRadius;
+        const goalZ = e.homeZ + Math.sin(e.patrolPhase) * e.patrolRadius;
+        const pdx = goalX - e.x;
+        const pdz = goalZ - e.z;
+        if (Math.hypot(pdx, pdz) > 0.35) {
+          e.yaw = Math.atan2(pdx, pdz);
+          moveStep(pdx, pdz, isTrooper ? 1.85 : 2.9);
+        }
+      } else if (e.alertState === 'suspicious') {
+        // Lock gaze onto player & step cautiously forward while eye flickers yellow
+        e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
+        if (bestDist > (isTrooper ? 14 : 8)) {
+          moveStep(dxToPlayer, dzToPlayer, isTrooper ? 1.6 : 2.6);
+        }
+      } else {
+        // FULL COMBAT (Red eye sigil + anamorphic lens flare!)
+        e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
+
+        if (isTrooper) {
+          // Tactical ranged combatant: hold 11m–22m range while strafing and firing crimson plasma bolts
+          if (this.state.tick % 90 === 0 && (e.id.charCodeAt(e.id.length - 1) + this.state.tick) % 2 === 0) {
+            e.strafeDir = e.strafeDir === 1 ? -1 : 1;
+          }
+          const len = Math.max(0.01, bestDist);
+          const fx = dxToPlayer / len;
+          const fz = dzToPlayer / len;
+          const rx = -fz * e.strafeDir;
+          const rz = fx * e.strafeDir;
+
+          if (bestDist > 21) {
+            moveStep(fx + rx * 0.35, fz + rz * 0.35, 4.2);
+          } else if (bestDist < 9.5) {
+            moveStep(-fx * 0.7 + rx * 0.65, -fz * 0.7 + rz * 0.65, 3.2);
+          } else {
+            moveStep(rx, rz, 2.45);
+          }
+
+          // Fire crimson plasma rifle burst every 1.35s when within 28m
+          if (bestDist <= 28 && e.attackCooldown <= 0) {
+            e.attackCooldown = 1.35;
+            e.attackAnim = 0.28;
+            e.lastShotTick = this.state.tick;
+            // Slight dodgeable spread at longer range
+            const spread = bestDist > 16 ? 0.55 : 0.22;
+            const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
+            const frac = hash - Math.floor(hash);
+            e.lastShotTargetX = target.x + (frac - 0.5) * spread;
+            e.lastShotTargetY = target.y - 0.2;
+            e.lastShotTargetZ = target.z + (0.5 - frac) * spread;
+
+            // Deal 12 plasma damage (slightly reduced chance to hit at very long range)
+            if (bestDist <= 18 || frac > 0.28) {
+              this.damagePlayer(target, 12);
+            }
+          }
+        } else {
+          // Arachne Spider Bot: fast skitter rush into close melee lunge!
+          if (bestDist > 2.15) {
+            moveStep(dxToPlayer, dzToPlayer, 6.4);
+          }
+          if (bestDist <= 2.75 && e.attackCooldown <= 0) {
+            e.attackCooldown = 1.05;
+            e.attackAnim = 0.32;
+            this.damagePlayer(target, 8);
+          }
+        }
+      }
+    }
+  }
+
+  private damagePlayer(p: PlayerState, amount: number): void {
+    p.hp = Math.max(0, p.hp - amount);
+    p.lastDamagedTick = this.state.tick;
+    if (p.hp <= 0) {
+      // Safe Runner Shell reboot back at Starter Drop Zone with 100% inventory preserved!
+      p.hp = p.maxHp;
+      p.x = 0;
+      p.y = 1.7;
+      p.z = 6;
+      for (const e of Object.values(this.state.enemies)) {
+        e.perception = 0;
+        e.alertState = 'neutral';
       }
     }
   }

@@ -175,6 +175,11 @@ export class GameUI {
   private craftModal = document.getElementById('craft-modal')!;
   private inventoryListEl = document.getElementById('inventory-list')!;
   private recipeListEl = document.getElementById('recipe-list')!;
+  private playerHpHudEl = document.getElementById('player-hp-hud')!;
+  private playerHpTextEl = document.getElementById('player-hp-text')!;
+  private playerHpFillEl = document.getElementById('player-hp-fill')!;
+  private damageVignetteEl = document.getElementById('damage-vignette')!;
+  private damageFlashTimer: number | null = null;
 
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
@@ -667,6 +672,14 @@ export class GameUI {
     }, 2000);
   }
 
+  public flashDamage(): void {
+    this.damageVignetteEl.classList.add('flash');
+    if (this.damageFlashTimer) window.clearTimeout(this.damageFlashTimer);
+    this.damageFlashTimer = window.setTimeout(() => {
+      this.damageVignetteEl.classList.remove('flash');
+    }, 180);
+  }
+
   public setTargetPromptHtml(html: string | null, dismantling = false): void {
     if (!html) {
       this.targetPromptEl.classList.add('hidden');
@@ -723,6 +736,15 @@ export class GameUI {
 
     // Live Geiger radiation hazard detector (inventory + proximity to Isotope deposits or Fission Reactors)
     const localPlayer = state.players[this.transport.localPlayerId];
+    if (localPlayer) {
+      const hp = Math.ceil(localPlayer.hp ?? 100);
+      const maxHp = Math.round(localPlayer.maxHp ?? 100);
+      const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+      this.playerHpTextEl.textContent = `${hp} / ${maxHp}`;
+      this.playerHpFillEl.style.width = `${hpPct}%`;
+      this.playerHpFillEl.className = `hp-hud-fill${hpPct <= 30 ? ' low' : hpPct <= 60 ? ' mid' : ''}`;
+      this.playerHpHudEl.classList.toggle('low', hpPct <= 30);
+    }
     let radActive = false;
     if (localPlayer) {
       for (const [itemId, count] of Object.entries(localPlayer.inventory)) {

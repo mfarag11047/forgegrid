@@ -210,4 +210,20 @@ export class FirstPersonController {
     this.raycaster.setFromCamera(this.ndcCenter, this.camera);
     return worldRenderer.raycastTile(this.raycaster, includeEntities, maxReach);
   }
+
+  public getAimedEnemy(
+    worldRenderer: WorldRenderer,
+    maxReach = 58
+  ): { enemyId: string; distance: number; hitPoint: THREE.Vector3 } | null {
+    this.raycaster.setFromCamera(this.ndcCenter, this.camera);
+    return worldRenderer.raycastEnemy(this.raycaster, maxReach);
+  }
+
+  public getAimRay(): { origin: THREE.Vector3; direction: THREE.Vector3 } {
+    this.raycaster.setFromCamera(this.ndcCenter, this.camera);
+    return {
+      origin: this.raycaster.ray.origin.clone(),
+      direction: this.raycaster.ray.direction.clone(),
+    };
+  }
 }

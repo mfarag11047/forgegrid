@@ -243,6 +243,36 @@ export interface BuildingEntity {
   overclockCores: number;
 }
 
+export type EnemyKind = 'trooper' | 'spider_bot';
+export type EnemyAlertState = 'neutral' | 'suspicious' | 'combat';
+
+export interface EnemyEntity {
+  id: string;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  homeX: number;
+  homeZ: number;
+  patrolRadius: number;
+  guardLabel: string;
+  hp: number;
+  maxHp: number;
+  /** 0.0 (neutral white) -> 0.5..0.99 (suspicious yellow) -> 1.0 (full combat red + lens flare) */
+  perception: number;
+  alertState: EnemyAlertState;
+  attackCooldown: number;
+  hitFlash: number;
+  attackAnim: number;
+  patrolPhase: number;
+  strafeDir: 1 | -1;
+  lastShotTick: number;
+  lastShotTargetX?: number;
+  lastShotTargetY?: number;
+  lastShotTargetZ?: number;
+}
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -251,6 +281,9 @@ export interface PlayerState {
   z: number;
   yaw: number;
   pitch: number;
+  hp: number;
+  maxHp: number;
+  lastDamagedTick: number;
   inventory: Partial<Record<ItemId, number>>;
 }
 
@@ -286,6 +319,7 @@ export interface WorldState {
   nextEntityId: number;
   nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)
   flora: Record<string, FloraEntity>; // harvestable trees, bushes & regolith boulders keyed by id
+  enemies: Record<string, EnemyEntity>; // AI combatants guarding frontier nodes & outposts
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
   powerLines: PowerLine[];
@@ -309,6 +343,15 @@ export type GameCommand =
   | { type: 'PLAYER_MOVE'; playerId: string; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: 'HAND_MINE'; playerId: string; gx: number; gz: number }
   | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
+  | {
+      type: 'ATTACK_ENEMY';
+      playerId: string;
+      enemyId: string;
+      damage: number;
+      weapon: 'chisel' | 'arc_baton' | 'spike_gun';
+      knockbackX?: number;
+      knockbackZ?: number;
+    }
   | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
   | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[]; beltType?: BeltBuildingType }
   | { type: 'UPGRADE_BUILDING'; playerId: string; gx: number; gz: number; targetType: BuildingType; network?: boolean }

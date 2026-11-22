@@ -86,6 +86,8 @@ let dismantleTargetKey: string | null = null;
 let dismantleTargetKind: 'building' | 'structure' | null = null;
 let dismantleProgress = 0;
 let dismantleWaitRelease = false;
+let lastSeenDamageTick = -1000;
+let lastKnownPlayerHp = 100;
 
 function exitBuildMode(silent = false): void {
   if (activeTool === 'interact') return;
@@ -634,6 +636,35 @@ function performPrimaryAction(): void {
     const target = controller.getTargetTile(renderer, true);
     if (activeHandItem === 'spike_gun') {
       renderer.viewmodel.triggerAction('fire');
+      const ray = controller.getAimRay();
+      // Slight right-hand muzzle offset so the kinetic tracer visibly streaks out of the Spike Carbine!
+      const rightX = Math.cos(controller.yaw);
+      const rightZ = -Math.sin(controller.yaw);
+      const muzzlePos = ray.origin.clone();
+      muzzlePos.x += rightX * 0.28;
+      muzzlePos.y -= 0.16;
+      muzzlePos.z += rightZ * 0.28;
+
+      const enemyHit = controller.getAimedEnemy(renderer, 58);
+      if (enemyHit && state.enemies[enemyHit.enemyId]) {
+        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#b8e617', 0.042);
+        renderer.spawnImpactSparks(enemyHit.hitPoint, '#facc15', 7);
+        const res = transport.sendCommand({
+          type: 'ATTACK_ENEMY',
+          playerId: transport.localPlayerId,
+          enemyId: enemyHit.enemyId,
+          damage: 26,
+          weapon: 'spike_gun',
+          knockbackX: ray.direction.x * 0.9,
+          knockbackZ: ray.direction.z * 0.9,
+        });
+        if (res.message) ui.showToast(res.message);
+        return;
+      }
+
+      const endPoint = ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 58) : 55);
+      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#b8e617', 0.036);
+
       if (target?.floraId && state.flora[target.floraId]) {
         const res = transport.sendCommand({
           type: 'HARVEST_FLORA',
@@ -641,14 +672,61 @@ function performPrimaryAction(): void {
           floraId: target.floraId,
         });
         if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
-      } else {
-        ui.showToast('Spike Carbine fired');
       }
       return;
     }
 
     if (activeHandItem === 'arc_baton') {
       renderer.viewmodel.triggerAction('mine');
+      const ray = controller.getAimRay();
+      // Check direct raycast OR forgiving close-range melee cone (4.4m) so rushing Spider Bots are fun to smash!
+      let hitEnemyId: string | null = null;
+      let hitPoint = ray.origin.clone().addScaledVector(ray.direction, 2.4);
+      const directHit = controller.getAimedEnemy(renderer, 4.4);
+      if (directHit && state.enemies[directHit.enemyId]) {
+        hitEnemyId = directHit.enemyId;
+        hitPoint = directHit.hitPoint;
+      } else {
+        let bestConeDist = 4.2;
+        const fwdX = -Math.sin(controller.yaw);
+        const fwdZ = -Math.cos(controller.yaw);
+        for (const e of Object.values(state.enemies)) {
+          const dx = e.x - controller.position.x;
+          const dz = e.z - controller.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < bestConeDist && d > 0.01) {
+            const dot = (dx * fwdX + dz * fwdZ) / d;
+            if (dot > 0.45) {
+              bestConeDist = d;
+              hitEnemyId = e.id;
+              hitPoint.set(e.x, e.y + (e.kind === 'trooper' ? 1.3 : 0.45), e.z);
+            }
+          }
+        }
+      }
+
+      if (hitEnemyId && state.enemies[hitEnemyId]) {
+        const rightX = Math.cos(controller.yaw);
+        const rightZ = -Math.sin(controller.yaw);
+        const startPos = ray.origin.clone();
+        startPos.x += rightX * 0.25;
+        startPos.y -= 0.22;
+        startPos.z += rightZ * 0.25;
+        renderer.spawnWeaponTracer(startPos, hitPoint, '#38bdf8', 0.055);
+        renderer.spawnImpactSparks(hitPoint, '#38bdf8', 10);
+        const res = transport.sendCommand({
+          type: 'ATTACK_ENEMY',
+          playerId: transport.localPlayerId,
+          enemyId: hitEnemyId,
+          damage: 36,
+          weapon: 'arc_baton',
+          knockbackX: -Math.sin(controller.yaw) * 1.4,
+          knockbackZ: -Math.cos(controller.yaw) * 1.4,
+        });
+        if (res.message) ui.showToast(`⚡ ${res.message}`);
+        return;
+      }
+
       if (target?.floraId && state.flora[target.floraId] && target.distance <= 6) {
         const res = transport.sendCommand({
           type: 'HARVEST_FLORA',
@@ -660,7 +738,23 @@ function performPrimaryAction(): void {
       return;
     }
 
-    // Default Handheld Utility: Kinetic Chisel (Mine Ore / Harvest Flora / Inspect)
+    // Default Handheld Utility: Kinetic Chisel (Mine Ore / Harvest Flora / Inspect / Emergency Melee)
+    const chiselEnemy = controller.getAimedEnemy(renderer, 3.6);
+    if (chiselEnemy && state.enemies[chiselEnemy.enemyId]) {
+      renderer.viewmodel.triggerAction('mine');
+      renderer.spawnImpactSparks(chiselEnemy.hitPoint, '#b8e617', 6);
+      const res = transport.sendCommand({
+        type: 'ATTACK_ENEMY',
+        playerId: transport.localPlayerId,
+        enemyId: chiselEnemy.enemyId,
+        damage: 14,
+        weapon: 'chisel',
+        knockbackX: -Math.sin(controller.yaw) * 0.7,
+        knockbackZ: -Math.cos(controller.yaw) * 0.7,
+      });
+      if (res.message) ui.showToast(res.message);
+      return;
+    }
     if (!target) {
       renderer.viewmodel.triggerAction('mine');
       return;
@@ -1150,6 +1244,22 @@ function frame(now: number): void {
   transport.step(dt);
   let state = transport.getWorldState();
 
+  // 3a. Sync incoming combat damage flash & safe Runner Shell reboot back to Drop Zone
+  const localSimPlayer = state.players[transport.localPlayerId];
+  if (localSimPlayer) {
+    if (localSimPlayer.lastDamagedTick > lastSeenDamageTick) {
+      lastSeenDamageTick = localSimPlayer.lastDamagedTick;
+      ui.flashDamage();
+      // Detect simulation reboot (HP snapped back to full while position snapped to spawn)
+      const movedFar = Math.hypot(localSimPlayer.x - controller.position.x, localSimPlayer.z - controller.position.z) > 8;
+      if (movedFar && lastKnownPlayerHp < localSimPlayer.maxHp && localSimPlayer.hp >= localSimPlayer.maxHp) {
+        controller.position.set(localSimPlayer.x, localSimPlayer.y, localSimPlayer.z);
+        ui.showToast('SHELL CRITICAL — REBOOTED AT DROP ZONE (100% INVENTORY SAVED)');
+      }
+    }
+    lastKnownPlayerHp = localSimPlayer.hp;
+  }
+
   // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller) — supports both Buildings & Structures
   const dismantleInputHeld = !ui.isAnyModalOpen() && (dismantleKeyHeld || gp.dismantleHeld);
   if (!dismantleInputHeld) {
@@ -1200,6 +1310,9 @@ function frame(now: number): void {
   const target = !ui.isAnyModalOpen()
     ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool())
     : null;
+  const aimedEnemyHit =
+    !ui.isAnyModalOpen() && activeTool === 'interact' ? controller.getAimedEnemy(renderer, 58) : null;
+  const aimedEnemy = aimedEnemyHit ? state.enemies[aimedEnemyHit.enemyId] : undefined;
   const isGp = inputManager.mode === 'gamepad';
   const dismantleGlyph = isGp ? '<span class="xb-shoulder">HOLD LT</span>' : '<kbd>HOLD X</kbd>';
 
@@ -1218,6 +1331,27 @@ function frame(now: number): void {
     ui.setTargetPromptHtml(
       `<div>${dismantleGlyph} Dismantling ${activeDismantleName} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,
       true
+    );
+  } else if (aimedEnemy && aimedEnemyHit) {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const name = aimedEnemy.kind === 'trooper' ? 'UESC SECURITY TROOPER' : 'ARACHNE SPIDER BOT';
+    const stateBadge =
+      aimedEnemy.alertState === 'combat'
+        ? '<span style="color:#ff3366;font-weight:800">[HOSTILE]</span>'
+        : aimedEnemy.alertState === 'suspicious'
+          ? '<span style="color:#facc15;font-weight:800">[ALERT]</span>'
+          : '<span style="color:#dce4ef;font-weight:700">[PATROL]</span>';
+    const actionHint =
+      activeHandItem === 'spike_gun'
+        ? `${primaryGlyph} Fire Spike Carbine`
+        : activeHandItem === 'arc_baton'
+          ? aimedEnemyHit.distance <= 4.4
+            ? `${primaryGlyph} Arc Stun Strike`
+            : `Close to 4m for Arc Baton (or Scroll to Spike Carbine)`
+          : `Scroll/Z to Spike Carbine or Arc Baton`;
+    ui.setTargetPromptHtml(
+      `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
+      aimedEnemy.alertState === 'combat'
     );
   } else if (target) {
     const key = tileKey(target.gx, target.gz);

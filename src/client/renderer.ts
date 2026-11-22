@@ -38,6 +38,7 @@ import {
   BuildingType,
   Dir,
   dirDelta,
+  EnemyEntity,
   FloraEntity,
   FloraKind,
   ItemId,
@@ -170,6 +171,36 @@ export class WorldRenderer {
   private pipeRunPreviewGroup: THREE.Group | null = null;
   private lastPipeRunPreviewSig = '';
   private remotePlayerMeshes = new Map<string, THREE.Group>();
+  private enemyMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      kind: EnemyEntity['kind'];
+      eyeMat: THREE.MeshBasicMaterial;
+      flareMesh?: THREE.Mesh;
+      weaponArm?: THREE.Object3D;
+      muzzleObj?: THREE.Object3D;
+      leftLeg?: THREE.Object3D;
+      rightLeg?: THREE.Object3D;
+      spiderLegs?: THREE.Object3D[];
+      bodyPivot: THREE.Object3D;
+      hpBarGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpFillMat: THREE.MeshBasicMaterial;
+      armorMats: THREE.MeshStandardMaterial[];
+      lastX: number;
+      lastZ: number;
+      walkPhase: number;
+      lastRenderedShotTick: number;
+    }
+  >();
+  private combatVfx: Array<{
+    mesh: THREE.Object3D;
+    vel?: THREE.Vector3;
+    age: number;
+    maxAge: number;
+    fadeMat?: THREE.Material;
+  }> = [];
 
   private ghostGroup: THREE.Group | null = null;
   private ghostType: BuildingType | null = null;
@@ -1058,6 +1089,10 @@ export class WorldRenderer {
         this.remotePlayerMeshes.delete(id);
       }
     }
+
+    // 3b. Sync AI Enemies (UESC Security Troopers & Arachne Spider Bots) + Combat VFX
+    this.syncEnemies(state, timeSec, syncDt, viewFrustum);
+    this.updateCombatVfx(syncDt);
 
     // 4. Sync 3D catenary power cables + live wire drag preview
     this.syncPowerLines(state, wirePreview);
@@ -5428,5 +5463,574 @@ export class WorldRenderer {
     const url = outCanvas.toDataURL('image/png');
     this.thumbnailCache.set(type, url);
     return url;
+  }
+
+  /** Raycasts against live visible AI enemies for crisp Spike Carbine / Arc Stun Baton / Chisel targeting. */
+  public raycastEnemy(
+    raycaster: THREE.Raycaster,
+    maxDistance: number
+  ): { enemyId: string; distance: number; hitPoint: THREE.Vector3 } | null {
+    const prevFar = raycaster.far;
+    raycaster.far = maxDistance;
+    const targets: THREE.Object3D[] = [];
+    for (const entry of this.enemyMeshes.values()) {
+      if (entry.group.visible) targets.push(entry.group);
+    }
+    const hits = raycaster.intersectObjects(targets, true);
+    raycaster.far = prevFar;
+    for (const hit of hits) {
+      let cur: THREE.Object3D | null = hit.object;
+      while (cur) {
+        if (cur.userData?.enemyId) {
+          return {
+            enemyId: cur.userData.enemyId as string,
+            distance: hit.distance,
+            hitPoint: hit.point.clone(),
+          };
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  }
+
+  /** Spawns a crisp fading 3D weapon tracer / crimson enemy plasma bolt between two world points. */
+  public spawnWeaponTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex: string, thickness = 0.045): void {
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = dir.length();
+    if (len < 0.05) return;
+    const geo = new THREE.CylinderGeometry(thickness, thickness, len, 6);
+    geo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(geo, mat);
+    beam.position.copy(start).addScaledVector(dir, 0.5);
+    beam.lookAt(end);
+    this.scene.add(beam);
+    this.combatVfx.push({ mesh: beam, age: 0, maxAge: 0.16, fadeMat: mat });
+  }
+
+  /** Spawns metallic/electric impact sparks when hitting or destroying an AI bot. */
+  public spawnImpactSparks(pos: THREE.Vector3, colorHex: string, count = 8): void {
+    const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+      const spark = new THREE.Mesh(geo, mat);
+      spark.position.copy(pos);
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+      const spd = 2.5 + Math.random() * 4.5;
+      const vel = new THREE.Vector3(Math.cos(ang) * spd, 2.2 + Math.random() * 3.5, Math.sin(ang) * spd);
+      this.scene.add(spark);
+      this.combatVfx.push({ mesh: spark, vel, age: 0, maxAge: 0.34, fadeMat: mat });
+    }
+  }
+
+  private updateCombatVfx(dt: number): void {
+    for (let i = this.combatVfx.length - 1; i >= 0; i--) {
+      const v = this.combatVfx[i];
+      v.age += dt;
+      if (v.vel) {
+        v.vel.y -= 12 * dt;
+        v.mesh.position.addScaledVector(v.vel, dt);
+        v.mesh.rotation.x += dt * 8;
+        v.mesh.rotation.y += dt * 6;
+      }
+      if (v.fadeMat && 'opacity' in v.fadeMat) {
+        (v.fadeMat as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - v.age / v.maxAge);
+      }
+      if (v.age >= v.maxAge) {
+        this.scene.remove(v.mesh);
+        this.combatVfx.splice(i, 1);
+      }
+    }
+  }
+
+  private syncEnemies(state: WorldState, timeSec: number, dt: number, frustum: THREE.Frustum): void {
+    const activeIds = new Set<string>();
+
+    for (const [id, e] of Object.entries(state.enemies)) {
+      const dist = Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z);
+      if (dist > 125) continue;
+      activeIds.add(id);
+
+      let entry = this.enemyMeshes.get(id);
+      if (!entry) {
+        entry = e.kind === 'trooper' ? this.createTrooperMesh(id) : this.createSpiderBotMesh(id);
+        entry.lastX = e.x;
+        entry.lastZ = e.z;
+        entry.lastRenderedShotTick = e.lastShotTick;
+        this.scene.add(entry.group);
+        this.enemyMeshes.set(id, entry);
+      }
+
+      entry.group.position.set(e.x, e.y, e.z);
+      entry.group.rotation.y = e.yaw;
+
+      this.floraSphere.set(new THREE.Vector3(e.x, e.y + 1.1, e.z), e.kind === 'trooper' ? 2.2 : 1.5);
+      entry.group.visible = frustum.intersectsSphere(this.floraSphere);
+      if (!entry.group.visible) continue;
+
+      // Compute instantaneous horizontal travel speed to drive smooth walk / skitter animations
+      const stepDist = Math.hypot(e.x - entry.lastX, e.z - entry.lastZ);
+      entry.lastX = e.x;
+      entry.lastZ = e.z;
+      const moving = stepDist > 0.008;
+      if (moving) {
+        entry.walkPhase += dt * (e.kind === 'spider_bot' ? 18 : 8.5);
+      }
+
+      // 3-Stage Marathon Eye Sigil Color + Anamorphic Crimson Lens Flare Pop!
+      if (e.alertState === 'combat') {
+        entry.eyeMat.color.set('#ff1e4d');
+        if (entry.flareMesh) {
+          entry.flareMesh.visible = true;
+          const pulse = 1.0 + Math.sin(timeSec * 16) * 0.16;
+          entry.flareMesh.scale.set(pulse, 0.9 + Math.sin(timeSec * 22) * 0.15, 1);
+        }
+      } else if (e.alertState === 'suspicious') {
+        const flickerYellow = Math.sin(timeSec * 24) > -0.2;
+        entry.eyeMat.color.set(flickerYellow ? '#facc15' : '#ffffff');
+        if (entry.flareMesh) entry.flareMesh.visible = false;
+      } else {
+        entry.eyeMat.color.set('#f8fafc');
+        if (entry.flareMesh) entry.flareMesh.visible = false;
+      }
+
+      // Brief bright white-crimson armor hit-flash when struck by Runner weapons
+      const flashEmissive = e.hitFlash > 0 ? 0.85 : 0;
+      for (const m of entry.armorMats) {
+        m.emissive.set(e.hitFlash > 0 ? '#ff6b81' : '#000000');
+        m.emissiveIntensity = flashEmissive;
+      }
+
+      if (e.kind === 'trooper') {
+        // Bipedal UESC Security Trooper stride & rifle recoil
+        const swing = moving ? Math.sin(entry.walkPhase) * 0.42 : 0;
+        if (entry.leftLeg) entry.leftLeg.rotation.x = swing;
+        if (entry.rightLeg) entry.rightLeg.rotation.x = -swing;
+        entry.bodyPivot.position.y = moving ? Math.abs(Math.sin(entry.walkPhase)) * 0.06 : Math.sin(timeSec * 2.2) * 0.015;
+        if (entry.weaponArm) {
+          const aimRaise = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
+          const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
+          entry.weaponArm.rotation.x = aimRaise + recoil;
+        }
+        // Spawn streaking crimson plasma bolt whenever Trooper fires a shot!
+        if (
+          e.lastShotTick > entry.lastRenderedShotTick &&
+          e.lastShotTargetX !== undefined &&
+          e.lastShotTargetY !== undefined &&
+          e.lastShotTargetZ !== undefined
+        ) {
+          entry.lastRenderedShotTick = e.lastShotTick;
+          const muzzlePos = new THREE.Vector3();
+          if (entry.muzzleObj) {
+            entry.muzzleObj.getWorldPosition(muzzlePos);
+          } else {
+            muzzlePos.set(e.x, e.y + 1.55, e.z);
+          }
+          this.spawnWeaponTracer(
+            muzzlePos,
+            new THREE.Vector3(e.lastShotTargetX, e.lastShotTargetY, e.lastShotTargetZ),
+            '#ff2255',
+            0.055
+          );
+        }
+      } else {
+        // 6-Legged Arachne Spider Bot alternating tripod skitter gait + close lunge bob
+        if (entry.spiderLegs) {
+          for (let i = 0; i < entry.spiderLegs.length; i++) {
+            const phase = entry.walkPhase + (i % 2 === 0 ? 0 : Math.PI);
+            const legAmp = moving ? 0.32 : 0.04;
+            entry.spiderLegs[i].rotation.z = (i < 3 ? 1 : -1) * Math.sin(phase) * legAmp;
+            entry.spiderLegs[i].rotation.y = Math.cos(phase) * legAmp * 0.55;
+          }
+        }
+        const lungeBoost = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.32) * Math.PI) * 0.24 : 0;
+        entry.bodyPivot.position.y = 0.42 + (moving ? Math.abs(Math.sin(entry.walkPhase)) * 0.04 : 0) + lungeBoost;
+        entry.bodyPivot.rotation.x = e.attackAnim > 0 ? -0.28 : 0;
+      }
+
+      // Floating compact HP bar above damaged or alerted enemies
+      const showBar = e.hp < e.maxHp || e.alertState !== 'neutral';
+      entry.hpBarGroup.visible = showBar && dist < 48;
+      if (entry.hpBarGroup.visible) {
+        entry.hpBarGroup.lookAt(this.camera.position);
+        const pct = Math.max(0.01, e.hp / e.maxHp);
+        entry.hpFill.scale.x = pct;
+        entry.hpFill.position.x = -(1 - pct) * 0.52;
+        entry.hpFillMat.color.set(
+          e.alertState === 'combat' ? '#ff2a55' : e.alertState === 'suspicious' ? '#facc15' : '#b8e617'
+        );
+      }
+    }
+
+    // Remove neutralized or far-away enemy meshes (with destruction spark burst when killed nearby!)
+    for (const [id, entry] of this.enemyMeshes) {
+      if (!activeIds.has(id)) {
+        if (!state.enemies[id]) {
+          this.spawnImpactSparks(
+            entry.group.position.clone().add(new THREE.Vector3(0, entry.kind === 'trooper' ? 1.2 : 0.45, 0)),
+            entry.kind === 'trooper' ? '#ff3366' : '#38bdf8',
+            14
+          );
+        }
+        this.scene.remove(entry.group);
+        this.enemyMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Builds the UESC Security Trooper (strong humanoid Marathon combatant):
+   * deep tactical navy-blue & carbon-black heavy armor, white crosshair stencils, broad pauldrons,
+   * cantilevered boxy `UESC` head block with 3-state White/Yellow/Red pixel eye sigil + Crimson Lens Flare pop!
+   */
+  private createTrooperMesh(enemyId: string) {
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const chestTex = createMarathonPanelTexture({
+      bg: '#1c2c54',
+      fg: '#eceff2',
+      accent: '#3b5ba5',
+      code: 'R',
+      subcode: 'UESC // SEC',
+      dotGrid: true,
+    });
+    const headTex = createMarathonPanelTexture({
+      bg: '#161b24',
+      fg: '#eceff2',
+      accent: '#1c2c54',
+      code: 'UESC',
+      subcode: 'UNIT-06',
+    });
+
+    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.42, metalness: 0.38 });
+    const navySolid = new THREE.MeshStandardMaterial({ color: '#1b2c52', roughness: 0.45, metalness: 0.35 });
+    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#12161e', roughness: 0.55, metalness: 0.45 });
+    const slateJoint = new THREE.MeshStandardMaterial({ color: '#2b3340', roughness: 0.65, metalness: 0.35 });
+    const whiteTrim = new THREE.MeshStandardMaterial({ color: '#dce4ef', roughness: 0.45, metalness: 0.15 });
+    const headMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.42, metalness: 0.35 });
+    const armorMats = [navyArmor, navySolid, darkCarbon, headMat];
+
+    const bodyPivot = new THREE.Group();
+    group.add(bodyPivot);
+
+    // Articulated Armored Legs
+    const makeLeg = (side: -1 | 1): THREE.Group => {
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.24, 0.98, 0);
+
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.3), navySolid);
+      thigh.position.y = -0.24;
+      thigh.castShadow = true;
+      leg.add(thigh);
+
+      const knee = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), darkCarbon);
+      knee.position.set(0, -0.5, 0.04);
+      leg.add(knee);
+
+      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.28), navySolid);
+      shin.position.y = -0.74;
+      shin.castShadow = true;
+      leg.add(shin);
+
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.38), darkCarbon);
+      boot.position.set(0, -0.94, 0.06);
+      leg.add(boot);
+      return leg;
+    };
+    const leftLeg = makeLeg(-1);
+    const rightLeg = makeLeg(1);
+    bodyPivot.add(leftLeg, rightLeg);
+
+    // Pelvis + Waist Armored Pouches
+    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.22, 0.38), darkCarbon);
+    pelvis.position.y = 1.04;
+    bodyPivot.add(pelvis);
+
+    for (const px of [-0.3, 0, 0.3]) {
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.14), navySolid);
+      pouch.position.set(px, 1.15, 0.24);
+      bodyPivot.add(pouch);
+    }
+
+    // Broad Angular Heavy Chestplate + Rear Power Pack
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.44), navyArmor);
+    torso.position.y = 1.5;
+    torso.castShadow = true;
+    bodyPivot.add(torso);
+
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.14), navySolid);
+    chestPlate.position.set(0, 1.56, 0.24);
+    chestPlate.rotation.x = -0.14;
+    chestPlate.castShadow = true;
+    bodyPivot.add(chestPlate);
+
+    const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.28), darkCarbon);
+    backpack.position.set(0, 1.54, -0.32);
+    backpack.castShadow = true;
+    bodyPivot.add(backpack);
+
+    // Broad Tactical Shoulder Pauldrons (Black/Navy with White Insignia Band)
+    for (const sx of [-0.52, 0.52]) {
+      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.42), darkCarbon);
+      pauldron.position.set(sx, 1.72, 0);
+      pauldron.castShadow = true;
+      bodyPivot.add(pauldron);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.26), whiteTrim);
+      stripe.position.set(sx, 1.76, 0);
+      bodyPivot.add(stripe);
+    }
+
+    // Left Support Arm
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.54, 1.62, 0);
+    const lUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.58, 0.22), navySolid);
+    lUpper.position.set(0, -0.26, 0.08);
+    lUpper.rotation.x = -0.35;
+    leftArm.add(lUpper);
+    const lGlove = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.2), whiteTrim);
+    lGlove.position.set(0.06, -0.5, 0.24);
+    leftArm.add(lGlove);
+    bodyPivot.add(leftArm);
+
+    // Right Weapon Arm + UESC Pulse Carbine
+    const weaponArm = new THREE.Group();
+    weaponArm.position.set(0.54, 1.62, 0);
+    const rUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.54, 0.22), navySolid);
+    rUpper.position.set(0, -0.22, 0.14);
+    rUpper.rotation.x = -0.65;
+    weaponArm.add(rUpper);
+
+    const rifleBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.92), darkCarbon);
+    rifleBody.position.set(-0.08, -0.3, 0.58);
+    rifleBody.castShadow = true;
+    weaponArm.add(rifleBody);
+
+    const rifleAccent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.42), navySolid);
+    rifleAccent.position.set(-0.08, -0.22, 0.52);
+    weaponArm.add(rifleAccent);
+
+    const muzzleObj = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.08, 0.14),
+      new THREE.MeshBasicMaterial({ color: '#ff3366' })
+    );
+    muzzleObj.position.set(-0.08, -0.28, 1.06);
+    weaponArm.add(muzzleObj);
+    bodyPivot.add(weaponArm);
+
+    // Signature Cantilevered Boxy `UESC` Head Unit
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.2, 8), slateJoint);
+    neck.position.y = 1.9;
+    bodyPivot.add(neck);
+
+    const headBlock = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.64), headMat);
+    headBlock.position.set(0, 2.12, -0.04);
+    headBlock.castShadow = true;
+    bodyPivot.add(headBlock);
+
+    // Front Pixel Eye Sigil Visor (White -> Flickering Yellow -> Blazing Red!)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.05), eyeMat);
+    eyeVisor.position.set(0, 2.1, 0.28);
+    bodyPivot.add(eyeVisor);
+
+    // Horizontal Crimson Anamorphic Lens Flare Bar (pops dramatically in Combat state!)
+    const flareMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.15, 0.13),
+      new THREE.MeshBasicMaterial({
+        color: '#ff1a55',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    flareMesh.position.set(0, 2.1, 0.34);
+    flareMesh.visible = false;
+    bodyPivot.add(flareMesh);
+
+    // Floating HP Bar
+    const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(2.62);
+    group.add(hpBarGroup);
+
+    return {
+      group,
+      kind: 'trooper' as const,
+      eyeMat,
+      flareMesh,
+      weaponArm,
+      muzzleObj,
+      leftLeg,
+      rightLeg,
+      bodyPivot,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      armorMats,
+      lastX: 0,
+      lastZ: 0,
+      walkPhase: 0,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  /**
+   * Builds the Arachne Spider Bot (weaker, faster 6-legged skittering security drone):
+   * sleek weathered chalk-white armored carapace & twin front sensor/mandible pods,
+   * carbon-black inner core, glowing status eye, and 6 articulated angled mechanical legs!
+   */
+  private createSpiderBotMesh(enemyId: string) {
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const whiteArmor = new THREE.MeshStandardMaterial({ color: '#e6eaef', roughness: 0.42, metalness: 0.22 });
+    const carbonCore = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.55, metalness: 0.48 });
+    const steelJoint = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.45, metalness: 0.65 });
+    const armorMats = [whiteArmor, carbonCore];
+
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.y = 0.42;
+    group.add(bodyPivot);
+
+    // Central compact angular white & carbon carapace
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.72), carbonCore);
+    core.castShadow = true;
+    bodyPivot.add(core);
+
+    const upperShell = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.66), whiteArmor);
+    upperShell.position.set(0, 0.15, -0.02);
+    upperShell.rotation.x = 0.1;
+    upperShell.castShadow = true;
+    bodyPivot.add(upperShell);
+
+    const rearPod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.34), whiteArmor);
+    rearPod.position.set(0, 0.08, -0.44);
+    bodyPivot.add(rearPod);
+
+    // Iconic Twin Angled Front Intake / Mandible Pods (matching Image 2!)
+    for (const sx of [-0.18, 0.18]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.38), whiteArmor);
+      pod.position.set(sx, -0.02, 0.44);
+      pod.rotation.x = 0.22;
+      pod.castShadow = true;
+      bodyPivot.add(pod);
+
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.13, 0.06), carbonCore);
+      vent.position.set(sx, -0.05, 0.62);
+      bodyPivot.add(vent);
+    }
+
+    // Recessed Optical Sensor Eye (White -> Flickering Yellow -> Red)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.06), eyeMat);
+    eye.position.set(0, 0.12, 0.36);
+    bodyPivot.add(eye);
+
+    // 6 Articulated 2-Segment Mechanical Spider Legs (White Outer Armor + Black Stripe + Steel Tips!)
+    const spiderLegs: THREE.Object3D[] = [];
+    const legSpecs: Array<[number, number, number]> = [
+      // Left 3 legs
+      [-1, 0.26, 0.52],
+      [-1, 0.0, 0.05],
+      [-1, -0.28, -0.48],
+      // Right 3 legs
+      [1, 0.26, -0.52],
+      [1, 0.0, -0.05],
+      [1, -0.28, 0.48],
+    ];
+    for (const [side, zOff, yawSpread] of legSpecs) {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.28, 0.06, zOff);
+      hip.rotation.y = yawSpread;
+
+      // Upper femur rising outward and upward
+      const femur = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.14), whiteArmor);
+      femur.position.set(side * 0.26, 0.16, 0);
+      femur.rotation.z = side * 0.55;
+      femur.castShadow = true;
+      hip.add(femur);
+
+      const femurStripe = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.15), carbonCore);
+      femurStripe.position.set(side * 0.26, 0.16, 0);
+      femurStripe.rotation.z = side * 0.55;
+      hip.add(femurStripe);
+
+      // Steel knee hinge drum
+      const knee = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), steelJoint);
+      knee.rotation.x = Math.PI / 2;
+      knee.position.set(side * 0.52, 0.3, 0);
+      hip.add(knee);
+
+      // Lower tibia plunging steeply down to grounded mechanical foot tip
+      const tibia = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.13), whiteArmor);
+      tibia.position.set(side * 0.64, -0.04, 0);
+      tibia.rotation.z = side * 0.26;
+      tibia.castShadow = true;
+      hip.add(tibia);
+
+      const tibiaStripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.06), carbonCore);
+      tibiaStripe.position.set(side * 0.64, -0.02, 0.04);
+      tibiaStripe.rotation.z = side * 0.26;
+      hip.add(tibiaStripe);
+
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 5), steelJoint);
+      tip.rotation.x = Math.PI;
+      tip.position.set(side * 0.72, -0.4, 0);
+      hip.add(tip);
+
+      bodyPivot.add(hip);
+      spiderLegs.push(hip);
+    }
+
+    const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(1.22);
+    group.add(hpBarGroup);
+
+    return {
+      group,
+      kind: 'spider_bot' as const,
+      eyeMat,
+      bodyPivot,
+      spiderLegs,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      armorMats,
+      lastX: 0,
+      lastZ: 0,
+      walkPhase: 0,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  private createEnemyHpBar(heightY: number): {
+    hpBarGroup: THREE.Group;
+    hpFill: THREE.Mesh;
+    hpFillMat: THREE.MeshBasicMaterial;
+  } {
+    const hpBarGroup = new THREE.Group();
+    hpBarGroup.position.y = heightY;
+    hpBarGroup.visible = false;
+
+    const bg = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.08, 0.12),
+      new THREE.MeshBasicMaterial({ color: '#0f141c', transparent: true, opacity: 0.82, depthTest: false })
+    );
+    bg.renderOrder = 20;
+    hpBarGroup.add(bg);
+
+    const hpFillMat = new THREE.MeshBasicMaterial({ color: '#ff2a55', depthTest: false });
+    const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 0.08), hpFillMat);
+    hpFill.position.z = 0.005;
+    hpFill.renderOrder = 21;
+    hpBarGroup.add(hpFill);
+
+    return { hpBarGroup, hpFill, hpFillMat };
   }
 }

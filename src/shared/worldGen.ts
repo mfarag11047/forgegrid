@@ -1,7 +1,8 @@
-import { FloraEntity, ResourceNode, TILE_SIZE } from './types';
+import { EnemyEntity, EnemyKind, FloraEntity, ResourceNode, TILE_SIZE } from './types';
 
 export const CHUNK_SIZE = 32; // 32m x 32m spatial streaming chunks
 export const WORLD_PLAYABLE_RADIUS = 324; // Doubled playable boundary (~648m diameter) inside outer mountain ring
+export const ENEMY_SPAWN_SAFE_RADIUS = 76; // Peaceful starter valley radius (zero hostile spawns inside 76m!)
 
 export type BiomeId = 'starter_meadow' | 'basalt_ridge' | 'marsh_lagoon' | 'amber_canyon' | 'cryo_timber';
 
@@ -825,6 +826,169 @@ export function generateWorldFlora(
   }
 
   return flora;
+}
+
+/**
+ * Deterministically populates AI security squads (strong humanoid UESC Security Troopers +
+ * weaker, fast Arachne Spider Bots) protecting man-made frontier outposts, derelict structures,
+ * and valuable mid-to-endgame resource deposits — strictly outside the 76m starter safe zone.
+ */
+export function generateWorldEnemies(
+  oreNodes: Array<{ gx: number; gz: number; resource: ResourceNode['resource']; purity: ResourceNode['purity'] }>,
+  allocId: () => string
+): Record<string, EnemyEntity> {
+  const enemies: Record<string, EnemyEntity> = {};
+  const rand = createSeededRandom(9421);
+  const squadCenters: Array<{ x: number; z: number }> = [];
+
+  const spawnUnit = (
+    kind: EnemyKind,
+    x: number,
+    z: number,
+    homeX: number,
+    homeZ: number,
+    patrolRadius: number,
+    guardLabel: string
+  ) => {
+    if (Math.hypot(x, z) < ENEMY_SPAWN_SAFE_RADIUS) return;
+    if (Math.hypot(x, z) > WORLD_PLAYABLE_RADIUS - 18) return;
+    const id = allocId();
+    const maxHp = kind === 'trooper' ? 120 : 45;
+    enemies[id] = {
+      id,
+      kind,
+      x,
+      y: getTerrainHeight(x, z),
+      z,
+      yaw: rand() * Math.PI * 2,
+      homeX,
+      homeZ,
+      patrolRadius,
+      guardLabel,
+      hp: maxHp,
+      maxHp,
+      perception: 0,
+      alertState: 'neutral',
+      attackCooldown: 0.4 + rand() * 0.6,
+      hitFlash: 0,
+      attackAnim: 0,
+      patrolPhase: rand() * Math.PI * 2,
+      strafeDir: rand() < 0.5 ? 1 : -1,
+      lastShotTick: -100,
+    };
+  };
+
+  // 1. Guard all 12 Man-Made Marathon Outposts (outside their approach docks & perimeters)
+  for (const op of MARATHON_OUTPOSTS) {
+    if (Math.hypot(op.x, op.z) < ENEMY_SPAWN_SAFE_RADIUS) continue;
+    const dist = Math.hypot(op.x, op.z);
+    const fx = Math.sin(op.rotY);
+    const fz = Math.cos(op.rotY);
+    const rx = Math.cos(op.rotY);
+    const rz = -Math.sin(op.rotY);
+    let anchorX = op.x + fx * 12.5;
+    let anchorZ = op.z + fz * 12.5;
+    // If an inner outpost faces toward spawn, station its security detail on its outer perimeter (>= 82m)
+    if (Math.hypot(anchorX, anchorZ) < ENEMY_SPAWN_SAFE_RADIUS + 4) {
+      anchorX = op.x + rx * 12.5;
+      anchorZ = op.z + rz * 12.5;
+    }
+    squadCenters.push({ x: anchorX, z: anchorZ });
+
+    // Stronger UESC Security Trooper holding the outpost approach
+    spawnUnit('trooper', anchorX, anchorZ, anchorX, anchorZ, 5.5, `Outpost ${op.code}`);
+    // Flanking Spider Bot(s) patrolling the perimeter
+    spawnUnit(
+      'spider_bot',
+      anchorX + rx * 6.0 - fx * 2.5,
+      anchorZ + rz * 6.0 - fz * 2.5,
+      anchorX,
+      anchorZ,
+      8.5,
+      `Outpost ${op.code}`
+    );
+    if (dist > 150) {
+      // Deeper frontier installations get a second Trooper or Spider Bot
+      spawnUnit(
+        dist > 205 ? 'trooper' : 'spider_bot',
+        anchorX - rx * 6.5,
+        anchorZ - rz * 6.5,
+        anchorX,
+        anchorZ,
+        7.5,
+        `Outpost ${op.code}`
+      );
+    }
+  }
+
+  // 2. Guard key Man-Made Frontier Structures (UESC Crash Hulls, Silo Farms & Monolith Gates)
+  for (const st of WORLD_STRUCTURES) {
+    if (st.kind !== 'crash_hull' && st.kind !== 'silo_cluster' && st.kind !== 'monolith_gate') continue;
+    if (Math.hypot(st.x, st.z) < ENEMY_SPAWN_SAFE_RADIUS + 8) continue;
+    if (squadCenters.some((c) => Math.hypot(c.x - st.x, c.z - st.z) < 22)) continue;
+    const fx = Math.sin(st.rotY);
+    const fz = Math.cos(st.rotY);
+    const ax = st.x + fx * 11.5;
+    const az = st.z + fz * 11.5;
+    squadCenters.push({ x: ax, z: az });
+
+    const label =
+      st.kind === 'crash_hull'
+        ? `Wreck ${st.code}`
+        : st.kind === 'monolith_gate'
+          ? `Gate ${st.code}`
+          : `Depot ${st.code}`;
+    spawnUnit('trooper', ax, az, ax, az, 6.0, label);
+    spawnUnit('spider_bot', ax + 4.5, az - 3.5, ax, az, 8.5, label);
+  }
+
+  // 3. Guard Valuable Mid-to-Endgame Resource Nodes outside the starter safe zone
+  const guardedResources = new Set([
+    'ore_aurelite',
+    'ore_quartz',
+    'ore_brimstone',
+    'fld_crude',
+    'ore_cetinite',
+    'gas_cryo_n2',
+    'ore_isotope',
+    'ore_anomaly',
+    'ore_carbonite',
+  ]);
+  const heavyGuardResources = new Set([
+    'fld_crude',
+    'ore_cetinite',
+    'gas_cryo_n2',
+    'ore_isotope',
+    'ore_anomaly',
+  ]);
+
+  for (const n of oreNodes) {
+    if (!guardedResources.has(n.resource)) continue;
+    const wx = n.gx * TILE_SIZE;
+    const wz = n.gz * TILE_SIZE;
+    const dist = Math.hypot(wx, wz);
+    if (dist < ENEMY_SPAWN_SAFE_RADIUS + 4) continue;
+    // Skip if another outpost/structure/node squad is already covering this immediate zone
+    if (squadCenters.some((c) => Math.hypot(c.x - wx, c.z - wz) < 24)) continue;
+
+    squadCenters.push({ x: wx, z: wz });
+    const label = n.resource.replace(/^(ore|fld|gas)_/, '').toUpperCase() + ' NODE';
+    const isHeavy = heavyGuardResources.has(n.resource) || (n.purity === 'pure' && dist > 140);
+
+    if (isHeavy) {
+      spawnUnit('trooper', wx + 5.2, wz + 3.2, wx, wz, 6.5, label);
+      spawnUnit('spider_bot', wx - 5.0, wz + 4.0, wx, wz, 8.0, label);
+      if (n.resource === 'ore_isotope' || n.resource === 'ore_anomaly') {
+        spawnUnit('spider_bot', wx + 2.0, wz - 6.0, wx, wz, 8.5, label);
+      }
+    } else {
+      // Mid-tier exotic & carbonite nodes protected by lighter Spider Bot patrol
+      spawnUnit('spider_bot', wx + 4.8, wz + 3.0, wx, wz, 7.5, label);
+      spawnUnit('spider_bot', wx - 4.6, wz - 3.4, wx, wz, 7.5, label);
+    }
+  }
+
+  return enemies;
 }
 
 export interface ChunkContent {
