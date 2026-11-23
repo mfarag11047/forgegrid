@@ -224,8 +224,8 @@ export class FactorySimulation {
     addWire(-2, -4, 3, -4);  // Pole 1 -> Pole 2
     addWire(3, -4, 5, -6);   // Pole 2 -> Fabricator
 
-    // Pre-placed Orbital DCON Uplink (2x1 facing North so twin Orange IN bays face the starter factory) & Cradle Telemetry Lab
-    addInitial('orbital_uplink', 6, -10, 0);
+    // Pre-placed Orbital DCON Uplink (6x6 facing North so twin Orange IN bays face the starter factory) & Cradle Telemetry Lab
+    addInitial('orbital_uplink', 2, -14, 0);
     addInitial('telemetry_lab', -6, -10, 2);
 
     // Playtesting Dev Supply Crates right in front of spawn (gated by UNLOCK_ALL_PROGRESSION)

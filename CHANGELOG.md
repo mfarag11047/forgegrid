@@ -492,3 +492,13 @@
 - **High-Detail Marathon Cargo Container 3D Model (`src/client/renderer.ts`)**:
   - **Storage Crate (`ST-08`, ~4.5m tall × 4.5m wide × 6m long)**: Rectilinear chalk-white & matte-carbon armored shipping container shell with 6 upper/lower structural side ribs, bold `"ST-08 / TRAXUS // CARGO"` + orange hazard-striped side panels, chunky rounded bubbly bio-teal polymer corner bumpers across all 4 vertical corners, recessed dual-flank segmented vertical LED fill-level bar strips dynamically reflecting live fill state, overhead acid-lime crane lifting frame with steel hoist rings & shock cables, and flush rear orange `INPUT` + front emerald-green `OUTPUT` conveyor chutes.
 - Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless starter audit (`0` overlaps, `0` flora hits, live belt delivery into `(9, -6)`), and live browser inspection at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2425.png`).
+
+
+
+## Machine Visual & Sizing Overhaul (Batch 16: Orbital DCON Uplink `DCON-01`)
+- **Monumental Scale, Ports, Collision & Starter Valley Placement (`src/shared/recipes.ts`, `src/shared/collision.ts`, `src/shared/simulation.ts`)**:
+  - Upgraded `orbital_uplink` (`DCON-01`) to a **`6×6` footprint** (`12m × 12m`, physical deck `11.2m × 11.4m`, height `16.2m` + `60m` sky-tether beam) with `11.28m × 11.48m × 16.2m` OBB collision.
+  - Centered its twin side-by-side rear orange belt INPUT chutes at `lx = 2, 3` (`z = +11.005`) and positioned the pre-placed starter `DCON-01` at `(2, -14)` (`dir = 0`, facing North so both cargo inputs face South toward the starter factory across a clean 4m highway).
+- **High-Detail Marathon Charter Space Elevator Launch Pad (`src/client/renderer.ts`)**:
+  - Built a brutalist matte-black & chalk-white launch deck (`DCON-01 / CHARTER ORBITAL PAD` & `CYBERACME // ORBITAL` plaques, red-and-lime diagonal floor chevrons, exterior steel staircase, acid-lime safety catwalks, 4 chunky corner telemetry domes), three 14.8m tapered launch-guide pylons clamping a sculpted `LatheGeometry` bubbly bio-teal & chalk-white orbital cargo drop-capsule, a rotating upper telemetry ring (`animPart`) & luminous 60m vertical sky-tether beam, and twin flush rear orange `CARGO INPUT` chutes paired with upper rear-deck orange loading hoppers.
+- Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless starter audit (`0` overlaps, `0` flora hits, `2/2` belt ports snapping), and live browser inspection at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2574.png`).

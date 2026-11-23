@@ -450,9 +450,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 4.55;
       break;
     case 'orbital_uplink':
-      halfX = 0.96;
-      halfZ = 0.96;
-      height = 4.2;
+      halfX = 5.64;
+      halfZ = 5.74;
+      useCustomHalfExtents = true;
+      height = 16.2;
       break;
     case 'sink':
       halfX = 0.94;

@@ -1182,7 +1182,7 @@ export class WorldRenderer {
       belt_mk5: 0.8,
       pipe: 1.12,
       storage: 4.5,
-      orbital_uplink: 3.6,
+      orbital_uplink: 16.2,
       sink: 2.25,
       shell_armory: 2.0,
       telemetry_lab: 2.2,
@@ -7980,68 +7980,442 @@ export class WorldRenderer {
       group.add(g01Led);
       led = g01Led;
     } else if (type === 'orbital_uplink') {
-      // CyberAcme Orbital DCON Uplink (DCON-01 — 2x1 double-wide dual-intake orbital pad)
-      const panelTex = createMarathonPanelTexture({
+      // =========================================================================
+      // 5.1 ORBITAL DCON UPLINK (DCON-01) — ~16m tall, 11m wide, 11m long (6x6 footprint)
+      // Local X: [-1.0..+11.0] (cx = +5.0), Local Z: [-1.0..+11.0] (cz = +5.0)
+      // Monumental Charter Space Elevator Launch Pad:
+      // - Heavy brutalist matte-black & chalk-white launch deck with bold red-and-lime
+      //   diagonal floor chevrons, exterior steel stairs, acid-lime safety catwalks &
+      //   chunky corner telemetry domes ("DCON-01 / CYBERACME // ORBITAL").
+      // - 3 tall tapered launch-guide pylons (120° triad, rising to ~14.8m) clamping a
+      //   sleek bubbly rounded Bio-Teal & Chalk-White orbital cargo drop-capsule in center.
+      // - Glowing vertical sky-tether beacon emitter (16.2m spire + 60m orbital sky beam)
+      //   with animated orbital ring (`animPart`).
+      // - 2 side-by-side orange square conveyor INPUT chutes on the rear deck
+      //   (lx=2 -> x=4.0, lx=3 -> x=6.0; z=+11.005) + twin upper orange loading hoppers.
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 5.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.16, metalness: 0.1 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.22, metalness: 0.08 });
+      const glossyCrimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.2, metalness: 0.08 });
+      const grateMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.44, metalness: 0.7 });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.28, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
+      });
+      const tealGlowMat = new THREE.MeshStandardMaterial({
+        color: '#5eead4',
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.85,
+        roughness: 0.14,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 18) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. HEAVY BRUTALIST MATTE-BLACK & CHALK-WHITE LAUNCH DECK (11.2m W x 11.4m L x 2.75m H) ---
+      // Base deck spans x:[-0.6..+10.6], z:[-0.4..+11.0] (flush at rear belt ports z=+11.0)
+      const deckH = 2.68;
+      const deckZ = 5.3;
+      addRounded(11.3, 0.36, 11.45, 0.12, cx, 0.18, deckZ, darkSteelMat);
+      addRounded(11.05, deckH - 0.28, 11.28, 0.16, cx, 0.28 + (deckH - 0.28) * 0.5, deckZ, carbonMat);
+
+      // Bold sculpted chalk-white corner anchor buttresses & chamfered trim ribs (matching Page 28!)
+      for (const [bx, bz] of [
+        [-0.48, -0.26],
+        [10.48, -0.26],
+        [-0.48, 10.84],
+        [10.48, 10.84],
+      ]) {
+        addRounded(0.88, deckH + 0.08, 0.92, 0.12, bx, deckH * 0.5, bz, glossyWhiteMat);
+      }
+
+      // Crisp architectural perimeter signage:
+      // 1a. Bold white-on-black "DCON-01" front (-Z) & left (-X) launch deck fascia
+      const dconDarkTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'DCON-01',
+        subcode: 'CHARTER ORBITAL PAD',
+        leftPlus: false,
+        hazardRight: false,
+        dotCluster: true,
+        width: 1024,
+        height: 256,
+      });
+      const dconDarkMat = new THREE.MeshStandardMaterial({ map: dconDarkTex, roughness: 0.34, metalness: 0.18 });
+      const frontBaseSign = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 1.85), dconDarkMat);
+      frontBaseSign.position.set(cx, 1.4, -0.355);
+      frontBaseSign.rotation.y = Math.PI;
+      group.add(frontBaseSign);
+      const leftBaseSign = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 1.85), dconDarkMat);
+      leftBaseSign.position.set(-0.545, 1.4, deckZ);
+      leftBaseSign.rotation.y = -Math.PI / 2;
+      group.add(leftBaseSign);
+
+      // 1b. Crisp chalk-white "CYBERACME // ORBITAL" + black hazard stripes on right flank (+X)
+      const cyberWhiteTex = createMarathonBannerTexture({
         bg: MARATHON_PALETTE.chalkWhite,
         fg: MARATHON_PALETTE.carbon,
-        accent: MARATHON_PALETTE.bioTeal,
-        code: 'DCON',
+        accent: MARATHON_PALETTE.carbon,
+        code: 'DCON-01',
         subcode: 'CYBERACME // ORBITAL',
-        stripes: true,
-        dotGrid: true,
+        leftPlus: false,
+        hazardRight: true,
+        dotCluster: false,
+        width: 1024,
+        height: 256,
       });
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(fullW, 1.38, 1.86),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.25 })
-      );
-      base.position.set(cx, 0.69, 0);
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      const cyberWhiteMat = new THREE.MeshStandardMaterial({ map: cyberWhiteTex, roughness: 0.26, metalness: 0.08 });
+      addRounded(0.18, 1.92, 4.4, 0.06, 10.52, 1.42, 2.35, glossyWhiteMat);
+      const rightSignFront = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 1.55), cyberWhiteMat);
+      rightSignFront.position.set(10.625, 1.42, 2.35);
+      rightSignFront.rotation.y = Math.PI / 2;
+      group.add(rightSignFront);
+      addRounded(0.18, 1.92, 3.4, 0.06, 10.52, 1.42, 8.25, glossyWhiteMat);
+      const rightSignRear = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 1.55), cyberWhiteMat);
+      rightSignRear.position.set(10.625, 1.42, 8.25);
+      rightSignRear.rotation.y = Math.PI / 2;
+      group.add(rightSignRear);
 
-      // Tall telemetry tower mast centered on the double-wide launch plinth
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.4, 2.45, 8), carbonMat);
-      mast.position.set(cx, 2.52, 0);
-      mast.castShadow = true;
-      group.add(mast);
+      // Exterior brushed-steel access staircase ascending the right flank (x = 10.75, z = 4.6..6.4)
+      for (let st = 0; st < 8; st++) {
+        addBox(0.9, 0.08, 0.3, 10.72, 0.34 + st * 0.32, 6.45 - st * 0.28, grateMat);
+      }
+      addBox(0.08, 0.18, 3.1, 11.12, 1.55, 5.45, darkSteelMat, 0.84, 0, 0);
+      addBox(0.06, 0.06, 3.1, 11.12, 2.32, 5.45, glossyLimeMat, 0.84, 0, 0);
 
-      // Glowing CyberAcme orbital ring & rotating parabolic uplink dish
-      const dishGroup = new THREE.Group();
-      dishGroup.position.set(cx, 3.82, 0);
-      const dish = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.95, 0.24, 0.4, 12, 1, true),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.5, side: THREE.DoubleSide })
-      );
-      dish.rotation.x = 0.42;
-      dishGroup.add(dish);
+      // --- 2. BOLD RED-AND-LIME DIAGONAL FLOOR CHEVRONS + ACID-LIME CATWALK RAILS + TELEMETRY DOMES ---
+      // Recessed diagonal Crimson + Acid-Lime hazard launch deck floor (matching Page 28!)
+      const chevronFloorTex = createHazardChevronTexture(MARATHON_PALETTE.crimson, MARATHON_PALETTE.acidLime);
+      chevronFloorTex.wrapS = THREE.RepeatWrapping;
+      chevronFloorTex.wrapT = THREE.RepeatWrapping;
+      chevronFloorTex.repeat.set(3, 3);
+      const chevronFloorMat = new THREE.MeshStandardMaterial({
+        map: chevronFloorTex,
+        roughness: 0.42,
+        metalness: 0.22,
+      });
+      const deckFloor = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 9.8), chevronFloorMat);
+      deckFloor.rotation.x = -Math.PI / 2;
+      deckFloor.position.set(cx, deckH + 0.025, deckZ);
+      deckFloor.receiveShadow = true;
+      group.add(deckFloor);
 
-      const emitter = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.24, 0),
-        new THREE.MeshStandardMaterial({
-          color: MARATHON_PALETTE.bioTeal,
-          emissive: MARATHON_PALETTE.bioTeal,
-          emissiveIntensity: 1.4,
-        })
-      );
-      emitter.position.set(0, 0.28, -0.15);
-      dishGroup.add(emitter);
-      group.add(dishGroup);
-      animPart = dishGroup;
+      // Matte-carbon blast-zone perimeter frame & glowing circular acid-lime launch ring on the deck
+      const capCenterX = cx;
+      const capCenterZ = 4.55;
+      const blastRing = new THREE.Mesh(new THREE.CylinderGeometry(3.65, 3.85, 0.24, 32), darkSteelMat);
+      blastRing.position.set(capCenterX, deckH + 0.12, capCenterZ);
+      blastRing.receiveShadow = true;
+      group.add(blastRing);
+      const limeLaunchRing = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.11, 10, 36), glossyLimeMat);
+      limeLaunchRing.rotation.x = Math.PI / 2;
+      limeLaunchRing.position.set(capCenterX, deckH + 0.26, capCenterZ);
+      group.add(limeLaunchRing);
 
-      // Subtle translucent vertical sky telemetry beam
-      const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.07, 0.16, 14, 8, 1, true),
+      // Acid-Lime safety catwalk handrails wrapping the launch deck perimeter (y = 2.7..3.65m)
+      const railY1 = deckH + 0.48;
+      const railY2 = deckH + 0.94;
+      // Front (-Z = -0.18), Left (-X = -0.35), Right (+X = 10.35, broken at stair landing), Rear flanks
+      for (const ry of [railY1, railY2]) {
+        addBox(9.2, 0.065, 0.065, cx, ry, -0.18, glossyLimeMat);
+        addBox(0.065, 0.065, 9.2, -0.35, ry, deckZ, glossyLimeMat);
+        addBox(0.065, 0.065, 3.6, 10.35, ry, 2.0, glossyLimeMat);
+        addBox(0.065, 0.065, 3.4, 10.35, ry, 8.6, glossyLimeMat);
+        addBox(2.8, 0.065, 0.065, 1.2, ry, 10.75, glossyLimeMat);
+        addBox(2.8, 0.065, 0.065, 8.8, ry, 10.75, glossyLimeMat);
+      }
+      for (const px of [0.6, 2.8, 5.0, 7.2, 9.4]) {
+        addBox(0.075, 0.98, 0.075, px, deckH + 0.49, -0.18, glossyLimeMat);
+      }
+      for (const pz of [1.2, 3.4, 5.6, 7.8, 9.8]) {
+        addBox(0.075, 0.98, 0.075, -0.35, deckH + 0.49, pz, glossyLimeMat);
+      }
+      for (const pz of [0.8, 2.2, 3.6, 7.2, 8.8, 10.1]) {
+        addBox(0.075, 0.98, 0.075, 10.35, deckH + 0.49, pz, glossyLimeMat);
+      }
+
+      // 4 Chunky Rounded Chalk-White & Matte-Carbon Corner Telemetry Domes on the Launch Deck
+      for (const [dx, dz] of [
+        [-0.08, 0.12],
+        [10.08, 0.12],
+        [-0.08, 10.35],
+        [10.08, 10.35],
+      ]) {
+        addRounded(1.05, 0.42, 1.05, 0.12, dx, deckH + 0.21, dz, darkSteelMat);
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.42, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+          glossyWhiteMat
+        );
+        dome.position.set(dx, deckH + 0.42, dz);
+        dome.castShadow = true;
+        group.add(dome);
+        const sensorEye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), tealGlowMat);
+        sensorEye.position.set(dx, deckH + 0.84, dz);
+        group.add(sensorEye);
+      }
+
+      // --- 3. THREE TALL TAPERED MATTE-CARBON LAUNCH-GUIDE PYLONS (120° TRIAD, y = 2.7..14.8m) ---
+      const pylonRadius = 2.75;
+      for (let pi = 0; pi < 3; pi++) {
+        // Place pylons at 0° (front-right), 120°, 240° so the sleek orbital capsule is cleanly framed from front & back!
+        const ang = Math.PI / 3 + pi * ((Math.PI * 2) / 3);
+        const pGroup = new THREE.Group();
+        pGroup.position.set(capCenterX, deckH, capCenterZ);
+        pGroup.rotation.y = ang;
+
+        // Heavy bolted chalk-white & carbon base anchor shoe
+        const shoe = new THREE.Mesh(createRoundedBoxGeometry(1.45, 1.15, 1.75, 0.14, 3), glossyWhiteMat);
+        shoe.position.set(0, 0.58, pylonRadius);
+        shoe.castShadow = true;
+        shoe.receiveShadow = true;
+        pGroup.add(shoe);
+
+        // Tall tapered matte-black orbital launch-guide spine soaring 12m above deck (to y = 14.8m!)
+        const lowerSpine = new THREE.Mesh(createRoundedBoxGeometry(1.12, 6.2, 1.32, 0.14, 3), carbonMat);
+        lowerSpine.position.set(0, 4.1, pylonRadius - 0.12);
+        lowerSpine.rotation.x = -0.055;
+        lowerSpine.castShadow = true;
+        pGroup.add(lowerSpine);
+
+        const upperSpine = new THREE.Mesh(createRoundedBoxGeometry(0.84, 5.8, 0.92, 0.12, 3), carbonMat);
+        upperSpine.position.set(0, 9.35, pylonRadius - 0.42);
+        upperSpine.rotation.x = -0.045;
+        upperSpine.castShadow = true;
+        pGroup.add(upperSpine);
+
+        // Brushed-steel magnetic launch guide rail facing inward toward the orbital drop-capsule
+        const guideRail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 10.8, 0.24), chromeMat);
+        guideRail.position.set(0, 6.4, pylonRadius - 0.85);
+        pGroup.add(guideRail);
+
+        // Upper & lower crimson/gunmetal hydraulic clamp arms gripping the drop-capsule
+        for (const clampY of [2.95, 7.85]) {
+          const clampArm = new THREE.Mesh(createRoundedBoxGeometry(0.58, 0.48, 1.05, 0.08, 2), gunmetalMat);
+          clampArm.position.set(0, clampY, pylonRadius - 0.95);
+          pGroup.add(clampArm);
+        }
+        // Crimson warning collar accent near top of each launch pylon
+        const tipBand = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.34, 0.96), glossyCrimsonMat);
+        tipBand.position.set(0, 11.45, pylonRadius - 0.52);
+        pGroup.add(tipBand);
+
+        // Thick black umbilical cable looping from launch deck into pylon pedestal
+        const umbCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.45, 0.2, pylonRadius + 0.85),
+          new THREE.Vector3(0.65, 1.05, pylonRadius + 0.55),
+          new THREE.Vector3(0.42, 1.85, pylonRadius + 0.1),
+        ]);
+        const umbTube = new THREE.Mesh(new THREE.TubeGeometry(umbCurve, 14, 0.12, 8, false), rubberHoseMat);
+        pGroup.add(umbTube);
+
+        group.add(pGroup);
+      }
+
+      // --- 4. SLEEK BUBBLY BIO-TEAL & CHALK-WHITE ORBITAL CARGO DROP-CAPSULE (y = 3.3..14.6m) ---
+      // Smooth sculpted aerodynamic LatheGeometry rocket-capsule body
+      const capProfile: THREE.Vector2[] = [
+        new THREE.Vector2(1.45, 3.35),
+        new THREE.Vector2(1.98, 4.15),
+        new THREE.Vector2(2.12, 5.4),
+        new THREE.Vector2(2.14, 8.8),
+        new THREE.Vector2(1.96, 10.6),
+        new THREE.Vector2(1.42, 12.4),
+        new THREE.Vector2(0.74, 13.7),
+        new THREE.Vector2(0.36, 14.35),
+        new THREE.Vector2(0.05, 14.48),
+      ];
+      const capsuleHull = new THREE.Mesh(new THREE.LatheGeometry(capProfile, 32), glossyTealMat);
+      capsuleHull.position.set(capCenterX, 0, capCenterZ);
+      capsuleHull.castShadow = true;
+      capsuleHull.receiveShadow = true;
+      group.add(capsuleHull);
+
+      // Lower matte-carbon & crimson thruster bell skirt underneath capsule (y = 2.95..3.65m)
+      const thrusterBell = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.88, 0.72, 24), darkSteelMat);
+      thrusterBell.position.set(capCenterX, 3.22, capCenterZ);
+      thrusterBell.castShadow = true;
+      group.add(thrusterBell);
+      const thrusterTrim = new THREE.Mesh(new THREE.TorusGeometry(1.96, 0.11, 10, 28), glossyCrimsonMat);
+      thrusterTrim.rotation.x = Math.PI / 2;
+      thrusterTrim.position.set(capCenterX, 3.92, capCenterZ);
+      group.add(thrusterTrim);
+
+      // 3 Sleek Chalk-White curved vertical cargo fairing bays wrapping the capsule equator (offset 60° from pylons!)
+      for (let fi = 0; fi < 3; fi++) {
+        const fAng = fi * ((Math.PI * 2) / 3);
+        const fairing = new THREE.Mesh(
+          new THREE.CylinderGeometry(2.19, 2.19, 4.4, 16, 1, false, fAng - 0.42, 0.84),
+          glossyWhiteMat
+        );
+        fairing.position.set(capCenterX, 7.15, capCenterZ);
+        fairing.castShadow = true;
+        group.add(fairing);
+      }
+
+      // Dark machined structural equatorial separation rings on the capsule
+      for (const ry of [4.95, 9.35, 11.45]) {
+        const rRad = ry > 10 ? 1.72 : 2.18;
+        const sepRing = new THREE.Mesh(new THREE.TorusGeometry(rRad, 0.085, 10, 32), darkSteelMat);
+        sepRing.rotation.x = Math.PI / 2;
+        sepRing.position.set(capCenterX, ry, capCenterZ);
+        group.add(sepRing);
+      }
+
+      // --- 5. GLOWING VERTICAL SKY-TETHER BEACON EMITTER (16.2m SPIRE + ORBITAL BEAM + SPINNING RING) ---
+      const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.56, 1.75, 16), glossyTealMat);
+      spireBase.position.set(capCenterX, 15.15, capCenterZ);
+      spireBase.castShadow = true;
+      group.add(spireBase);
+
+      const emitterCore = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.72, 14), tealGlowMat);
+      emitterCore.position.set(capCenterX, 16.05, capCenterZ);
+      group.add(emitterCore);
+
+      // Rotating orbital telemetry dish/ring collar (`animPart`, spins cleanly around Y!)
+      const orbitalRingGroup = new THREE.Group();
+      orbitalRingGroup.position.set(capCenterX, 14.75, capCenterZ);
+      const outerHalo = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.08, 10, 28), glossyWhiteMat);
+      outerHalo.rotation.x = Math.PI / 2;
+      orbitalRingGroup.add(outerHalo);
+      const glowHalo = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.055, 8, 24), tealGlowMat);
+      glowHalo.rotation.x = Math.PI / 2;
+      orbitalRingGroup.add(glowHalo);
+      for (let ti = 0; ti < 3; ti++) {
+        const a = (ti / 3) * Math.PI * 2;
+        const vane = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.75), glossyLimeMat);
+        vane.position.set(Math.sin(a) * 1.15, 0, Math.cos(a) * 1.15);
+        vane.rotation.y = a;
+        orbitalRingGroup.add(vane);
+      }
+      group.add(orbitalRingGroup);
+      animPart = orbitalRingGroup;
+
+      // Translucent luminous Bio-Teal Sky-Tether Beam soaring 60m straight into orbit!
+      const skyBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.42, 60, 14, 1, true),
         new THREE.MeshBasicMaterial({
           color: MARATHON_PALETTE.bioTeal,
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.24,
           depthWrite: false,
         })
       );
-      beam.position.set(cx, 10.9, 0);
-      group.add(beam);
+      skyBeam.position.set(capCenterX, 46.0, capCenterZ);
+      group.add(skyBeam);
 
-      addStatusLed(1.5);
+      // --- 6. TWIN SIDE-BY-SIDE ORANGE CONVEYOR INPUT CHUTES ON REAR DECK (lx=2 -> x=4.0, lx=3 -> x=6.0) ---
+      const inTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fb923c',
+        subcode: 'CARGO INPUT',
+        width: 512,
+        height: 128,
+      });
+      const inTagMat = new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 });
+
+      for (const inX of [4.0, 6.0]) {
+        // Flush ground-level orange conveyor INPUT chute at z = +11.005, y = 0.72
+        addRounded(1.44, 1.32, 0.34, 0.12, inX, 0.72, 10.86, orangeBodyMat);
+        addBox(1.08, 0.98, 0.38, inX, 0.72, 10.88, darkSteelMat);
+        const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
+        inGlowRim.position.set(inX, 0.72, 11.005);
+        group.add(inGlowRim);
+        const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
+        inVoid.position.set(inX, 0.72, 11.015);
+        group.add(inVoid);
+
+        const inTag = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.3), inTagMat);
+        inTag.position.set(inX, 1.62, 10.97);
+        group.add(inTag);
+
+        // Iconic upper rear-deck orange cargo hopper rising cleanly above each intake (matching Page 28!)
+        addRounded(1.62, 1.15, 1.75, 0.12, inX, deckH + 0.56, 9.75, orangeBodyMat);
+        addBox(1.26, 0.32, 1.38, inX, deckH + 1.08, 9.75, rubberHoseMat);
+      }
+
+      // Thick dark cargo-feed riser conduits connecting rear deck hoppers into the launch cradle
+      for (const inX of [4.0, 6.0]) {
+        addTube(
+          [
+            new THREE.Vector3(inX, deckH + 0.45, 8.95),
+            new THREE.Vector3(inX, deckH + 0.45, 7.65),
+            new THREE.Vector3(inX, deckH + 0.85, 6.45),
+          ],
+          0.26,
+          gunmetalMat,
+          14
+        );
+      }
+
+      // High-visibility status LED bar on the front launch deck cornice
+      const dconLed = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.2, 0.16),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.bioTeal,
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 1.6,
+          roughness: 0.2,
+        })
+      );
+      dconLed.position.set(cx, deckH - 0.14, -0.34);
+      group.add(dconLed);
+      led = dconLed;
     } else if (type === 'sink') {
       // Traxus Black Market Deconstructor (BM-09): Heavy industrial orange/carbon shredder with spinning crusher drum
       const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.42, metalness: 0.32 });
