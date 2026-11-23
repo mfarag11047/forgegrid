@@ -1151,9 +1151,9 @@ export class WorldRenderer {
 
   private getPowerPinPos(b: BuildingEntity, state: WorldState): THREE.Vector3 {
     const heights: Record<BuildingType, number> = {
-      power_pole: 3.72,
-      power_pole_mk2: 4.55,
-      power_pole_mk3: 5.45,
+      power_pole: 4.92,
+      power_pole_mk2: 6.38,
+      power_pole_mk3: 8.38,
       solar_panel: 3.52,
       biomass_burner: 4.56,
       coal_generator: 14.05,
@@ -6384,98 +6384,463 @@ export class WorldRenderer {
 
       addStatusLed(1.68);
     } else if (isPowerPoleType(type)) {
+      // =========================================================================
+      // 3.6 POWER POLES Mk.1 / Mk.2 / Mk.3 (P-01: 5m, P-02: 6.5m, P-03: 8.5m)
+      // Escalating Marathon Graphic Realism transmission pole lineup (1x1 tile):
+      // - P-01 (5.0m): square matte-carbon & chalk-white mast, bubbly bio-teal base
+      //   transformer capacitor pod, compact 4-pin chalk-white ceramic insulator crown.
+      // - P-02 (6.5m): heavier ribbed steel truss mast, dual crossarms, bubbly two-tone
+      //   acid-lime & amber voltage regulator capsule on shaft, 7 glowing insulator lugs.
+      // - P-03 (8.5m): imposing flared carbon pylon base, tall steel lattice tower,
+      //   twin bubbly cobalt-blue & chalk-white harmonic capacitor drums, heavy quad-arm
+      //   crown with 10 glowing cyan cable anchor nodes.
+      // =========================================================================
       const pTier = getPowerPoleTier(type);
-      const tierColor = BUILDINGS[type].color;
-      const poleAccentMat = new THREE.MeshStandardMaterial({
-        color: tierColor,
-        roughness: 0.32,
-        metalness: 0.35,
-        emissive: pTier === 3 ? tierColor : '#000000',
-        emissiveIntensity: pTier === 3 ? 0.5 : 0,
-      });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.18, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.18, metalness: 0.08 });
+      const glossyAmberMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.18, metalness: 0.08 });
+      const glossyCobaltMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.cobalt, roughness: 0.18, metalness: 0.1 });
 
-      const baseSize = pTier === 3 ? 1.18 : pTier === 2 ? 1.02 : 0.86;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(baseSize, 0.28, baseSize), carbonMat);
-      base.position.y = 0.14;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      const lowerH = pTier === 3 ? 2.1 : pTier === 2 ? 1.8 : 1.5;
-      const upperH = pTier === 3 ? 2.95 : pTier === 2 ? 2.45 : 1.95;
-      const lowerMast = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14 + (pTier - 1) * 0.03, 0.2 + (pTier - 1) * 0.04, lowerH, 8),
-        carbonMat
-      );
-      lowerMast.position.y = 0.24 + lowerH / 2;
-      lowerMast.castShadow = true;
-      group.add(lowerMast);
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      const bandY = 0.24 + lowerH;
-      const collarBand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.19 + (pTier - 1) * 0.03, 0.19 + (pTier - 1) * 0.03, 0.24, 8),
-        poleAccentMat
-      );
-      collarBand.position.y = bandY;
-      group.add(collarBand);
+      const addStrut = (a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material) => {
+        const len = a.distanceTo(b);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 6), mat);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      const upperMast = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09 + (pTier - 1) * 0.02, 0.13 + (pTier - 1) * 0.025, upperH, 8),
-        whiteMat
-      );
-      upperMast.position.y = bandY + upperH / 2;
-      upperMast.castShadow = true;
-      group.add(upperMast);
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 16) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      const topY = bandY + upperH;
-
-      // Crossarm insulator assembly scales visually with tier (Mk.1 single, Mk.2 dual-X, Mk.3 heavy quad + twin plasma rings!)
-      const armSpan = pTier === 3 ? 1.56 : pTier === 2 ? 1.32 : 1.1;
-      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(armSpan, 0.13, 0.15), carbonMat);
-      crossarm.position.y = topY - 0.14;
-      crossarm.castShadow = true;
-      group.add(crossarm);
-
-      for (const ix of [-armSpan * 0.42, armSpan * 0.42]) {
-        const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 8), poleAccentMat);
-        insulator.position.set(ix, topY, 0);
-        group.add(insulator);
-      }
-
-      if (pTier >= 2) {
-        const crossarmZ = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.13, armSpan), carbonMat);
-        crossarmZ.position.y = topY - 0.14;
-        crossarmZ.castShadow = true;
-        group.add(crossarmZ);
-
-        for (const iz of [-armSpan * 0.42, armSpan * 0.42]) {
-          const insulator = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 8), poleAccentMat);
-          insulator.position.set(0, topY, iz);
-          group.add(insulator);
+      // Helper: stacked ceramic/glowing insulator lug pin matching Page 24 silhouettes
+      const addInsulatorPin = (x: number, baseY: number, z: number, mat: THREE.Material, scale = 1.0) => {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.042 * scale, 0.055 * scale, 0.34 * scale, 10), darkSteelMat);
+        stem.position.set(x, baseY + 0.17 * scale, z);
+        group.add(stem);
+        for (let ri = 0; ri < 3; ri++) {
+          const disc = new THREE.Mesh(
+            new THREE.CylinderGeometry((0.088 - ri * 0.006) * scale, (0.098 - ri * 0.006) * scale, 0.068 * scale, 12),
+            mat
+          );
+          disc.position.set(x, baseY + (0.1 + ri * 0.092) * scale, z);
+          disc.castShadow = true;
+          group.add(disc);
         }
-      }
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.062 * scale, 10, 8), mat);
+        cap.position.set(x, baseY + 0.35 * scale, z);
+        group.add(cap);
+      };
 
-      if (pTier === 3) {
-        // High-voltage corporate pylon stabilization rings & gusset fins
-        for (const ry of [topY - 0.85, topY - 0.45]) {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.055, 8, 20), poleAccentMat);
-          ring.rotation.x = Math.PI / 2;
-          ring.position.y = ry;
-          group.add(ring);
+      if (pTier === 1) {
+        // --- POWER POLE Mk.1 (P-01 — 5.0m tall) ---
+        // Bolted matte-carbon base flange & brutalist square pedestal (y = 0 .. 1.82m)
+        addRounded(1.06, 0.22, 1.02, 0.06, 0, 0.11, 0, darkSteelMat);
+        addRounded(0.84, 1.62, 0.84, 0.08, 0, 1.0, 0, carbonMat);
+
+        // Crisp "P-01" vertical stencil graphic plates on front (-Z) & back (+Z) base faces
+        const p1Tex = createMarathonColumnTexture({
+          bg: MARATHON_PALETTE.carbon,
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.chalkWhite,
+          topCode: 'P-01',
+          bottomHazard: true,
+        });
+        const p1Mat = new THREE.MeshStandardMaterial({ map: p1Tex, roughness: 0.36, metalness: 0.18 });
+        const p1Front = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.44), p1Mat);
+        p1Front.position.set(0, 1.0, -0.43);
+        p1Front.rotation.y = Math.PI;
+        group.add(p1Front);
+        const p1Back = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.44), p1Mat);
+        p1Back.position.set(0, 1.0, 0.43);
+        group.add(p1Back);
+
+        // Chunky bubbly rounded Bio-Teal transformer capacitor pod bolted to the +X base flank
+        const capX = 0.56;
+        const capPod = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.86, 10, 16), glossyTealMat);
+        capPod.position.set(capX, 0.96, 0.04);
+        capPod.castShadow = true;
+        capPod.receiveShadow = true;
+        group.add(capPod);
+        for (const cy of [0.68, 1.24]) {
+          const strap = new THREE.Mesh(new THREE.TorusGeometry(0.295, 0.032, 8, 20), darkSteelMat);
+          strap.rotation.x = Math.PI / 2;
+          strap.position.set(capX, cy, 0.04);
+          group.add(strap);
         }
-      }
+        addTube(
+          [
+            new THREE.Vector3(capX, 1.54, 0.04),
+            new THREE.Vector3(capX, 1.76, 0.04),
+            new THREE.Vector3(0.32, 1.78, 0.04),
+          ],
+          0.048,
+          rubberHoseMat,
+          12
+        );
 
-      const crown = new THREE.Mesh(
-        new THREE.OctahedronGeometry(pTier === 3 ? 0.22 : pTier === 2 ? 0.18 : 0.14, 0),
-        new THREE.MeshStandardMaterial({
-          color: tierColor,
-          emissive: tierColor,
-          emissiveIntensity: 0.95,
-        })
-      );
-      crown.position.y = topY + 0.16;
-      group.add(crown);
-      led = crown;
+        // Sleek square matte-carbon & chalk-white upper mast column (y = 1.82 .. 4.56m)
+        addBox(0.66, 2.74, 0.62, 0, 3.19, 0, carbonMat);
+        // Recessed chalk-white vertical armor slabs on front/back/sides with central vertical shadow groove
+        for (const zSign of [-1, 1]) {
+          addRounded(0.24, 2.52, 0.08, 0.025, -0.15, 3.19, zSign * 0.31, glossyWhiteMat);
+          addRounded(0.24, 2.52, 0.08, 0.025, 0.15, 3.19, zSign * 0.31, glossyWhiteMat);
+        }
+        for (const xSign of [-1, 1]) {
+          addRounded(0.08, 2.52, 0.44, 0.025, xSign * 0.33, 3.19, 0, glossyWhiteMat);
+        }
+
+        // Compact 4-pin chalk-white ceramic insulator crown (y = 4.56 .. 5.0m)
+        addRounded(0.86, 0.24, 0.54, 0.05, 0, 4.58, 0, darkSteelMat);
+        for (const ix of [-0.3, -0.1, 0.1, 0.3]) {
+          addInsulatorPin(ix, 4.66, 0, glossyWhiteMat, 0.96);
+        }
+
+        // Crisp power status LED bar on crown front/back
+        const p1Led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.56, 0.08, 0.58),
+          new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.acidLime,
+            emissive: MARATHON_PALETTE.acidLime,
+            emissiveIntensity: 1.5,
+            roughness: 0.2,
+          })
+        );
+        p1Led.position.set(0, 4.58, 0);
+        group.add(p1Led);
+        led = p1Led;
+      } else if (pTier === 2) {
+        // --- POWER POLE Mk.2 (P-02 — 6.5m tall) ---
+        // Heavier matte-carbon & chalk-white split pedestal base (y = 0 .. 1.92m)
+        addRounded(1.16, 0.24, 1.12, 0.06, 0, 0.12, 0, darkSteelMat);
+        addRounded(0.92, 1.68, 0.9, 0.08, 0, 1.06, 0, carbonMat);
+        // Chalk-white right half trim slab on base (matching Page 24)
+        addRounded(0.42, 1.52, 0.93, 0.05, 0.24, 1.06, 0, glossyWhiteMat);
+
+        const p2Tex = createMarathonColumnTexture({
+          bg: MARATHON_PALETTE.carbon,
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.acidLime,
+          topCode: 'P-02',
+          bottomHazard: true,
+        });
+        const p2Mat = new THREE.MeshStandardMaterial({ map: p2Tex, roughness: 0.36, metalness: 0.18 });
+        const p2Front = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 1.46), p2Mat);
+        p2Front.position.set(-0.2, 1.06, -0.46);
+        p2Front.rotation.y = Math.PI;
+        group.add(p2Front);
+        const p2Back = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 1.46), p2Mat);
+        p2Back.position.set(-0.2, 1.06, 0.46);
+        group.add(p2Back);
+
+        // Open 4-corner ribbed steel truss tower shaft (y = 1.9 .. 6.1m)
+        const trHalf = 0.28;
+        for (const [cxOff, czOff] of [
+          [-trHalf, -trHalf],
+          [trHalf, -trHalf],
+          [-trHalf, trHalf],
+          [trHalf, trHalf],
+        ]) {
+          addBox(0.09, 4.24, 0.09, cxOff, 4.0, czOff, carbonMat);
+        }
+        // Horizontal truss frames & X-diagonal steel cross-braces across 5 bays
+        for (let b = 0; b < 5; b++) {
+          const y0 = 1.95 + b * 0.8;
+          const y1 = y0 + 0.8;
+          addBox(trHalf * 2 + 0.06, 0.055, 0.055, 0, y1, -trHalf, gunmetalMat);
+          addBox(trHalf * 2 + 0.06, 0.055, 0.055, 0, y1, trHalf, gunmetalMat);
+          addBox(0.055, 0.055, trHalf * 2 + 0.06, -trHalf, y1, 0, gunmetalMat);
+          addBox(0.055, 0.055, trHalf * 2 + 0.06, trHalf, y1, 0, gunmetalMat);
+          // Front & back X-bracing
+          for (const zSide of [-trHalf, trHalf]) {
+            addStrut(new THREE.Vector3(-trHalf, y0, zSide), new THREE.Vector3(trHalf, y1, zSide), 0.026, chromeMat);
+            addStrut(new THREE.Vector3(trHalf, y0, zSide), new THREE.Vector3(-trHalf, y1, zSide), 0.026, chromeMat);
+          }
+          // Left & right X-bracing
+          for (const xSide of [-trHalf, trHalf]) {
+            addStrut(new THREE.Vector3(xSide, y0, -trHalf), new THREE.Vector3(xSide, y1, trHalf), 0.026, chromeMat);
+            addStrut(new THREE.Vector3(xSide, y0, trHalf), new THREE.Vector3(xSide, y1, -trHalf), 0.026, chromeMat);
+          }
+        }
+        // Central bundled dark power conduit running up inside the truss
+        addBox(0.14, 4.1, 0.14, 0, 3.95, 0, rubberHoseMat);
+
+        // Bubbly two-tone Acid-Lime / Amber Voltage Regulator Capsule clamped to +X mid-shaft (y = 3.25..4.75m)
+        const regX = 0.56;
+        const regY = 3.98;
+        const regTopDome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.32, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+          glossyLimeMat
+        );
+        regTopDome.position.set(regX, regY + 0.42, 0);
+        regTopDome.castShadow = true;
+        group.add(regTopDome);
+        const regTopCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.42, 18), glossyLimeMat);
+        regTopCyl.position.set(regX, regY + 0.21, 0);
+        regTopCyl.castShadow = true;
+        group.add(regTopCyl);
+        const regBotCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.42, 18), glossyAmberMat);
+        regBotCyl.position.set(regX, regY - 0.21, 0);
+        regBotCyl.castShadow = true;
+        group.add(regBotCyl);
+        const regBotDome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.32, 16, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+          glossyAmberMat
+        );
+        regBotDome.position.set(regX, regY - 0.42, 0);
+        regBotDome.castShadow = true;
+        group.add(regBotDome);
+        const regBand = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.036, 8, 20), darkSteelMat);
+        regBand.rotation.x = Math.PI / 2;
+        regBand.position.set(regX, regY, 0);
+        group.add(regBand);
+        addBox(0.34, 0.16, 0.28, 0.32, regY, 0, darkSteelMat);
+        addTube(
+          [
+            new THREE.Vector3(regX, regY - 0.65, 0.12),
+            new THREE.Vector3(regX * 0.85, regY - 0.92, 0.12),
+            new THREE.Vector3(0.18, regY - 0.95, 0.12),
+          ],
+          0.044,
+          rubberHoseMat,
+          12
+        );
+
+        // Dual Heavy Crossarms with 7 Glowing Acid-Lime / Amber Insulator Lugs (y = 5.15..6.5m)
+        const lugGlowMat = new THREE.MeshStandardMaterial({
+          color: '#d9f99d',
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.25,
+          roughness: 0.2,
+        });
+        // Lower crossarm (y = 5.22m, span 2.08m) holding 3 glowing lugs
+        addRounded(2.12, 0.16, 0.24, 0.03, 0, 5.22, 0, carbonMat);
+        addStrut(new THREE.Vector3(-0.28, 4.72, 0), new THREE.Vector3(-0.88, 5.18, 0), 0.035, gunmetalMat);
+        addStrut(new THREE.Vector3(0.28, 4.72, 0), new THREE.Vector3(0.88, 5.18, 0), 0.035, gunmetalMat);
+        for (const ix of [-0.92, -0.52, 0.92]) {
+          addInsulatorPin(ix, 5.28, 0, lugGlowMat, 1.0);
+        }
+        // Upper crossarm (y = 6.08m, span 2.38m) holding 4 glowing lugs reaching 6.50m
+        addRounded(2.42, 0.18, 0.26, 0.03, 0, 6.08, 0, carbonMat);
+        addStrut(new THREE.Vector3(-0.28, 5.58, 0), new THREE.Vector3(-1.02, 6.04, 0), 0.035, gunmetalMat);
+        addStrut(new THREE.Vector3(0.28, 5.58, 0), new THREE.Vector3(1.02, 6.04, 0), 0.035, gunmetalMat);
+        for (const ix of [-1.06, -0.56, 0.56, 1.06]) {
+          addInsulatorPin(ix, 6.14, 0, lugGlowMat, 1.04);
+        }
+
+        const p2Led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 0.1, 0.3),
+          new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.acidLime,
+            emissive: MARATHON_PALETTE.acidLime,
+            emissiveIntensity: 1.6,
+            roughness: 0.2,
+          })
+        );
+        p2Led.position.set(0, 6.08, 0);
+        group.add(p2Led);
+        led = p2Led;
+      } else {
+        // --- POWER POLE Mk.3 (P-03 — 8.5m tall High-Voltage Pylon) ---
+        // Imposing flared matte-carbon brutalist pylon base (y = 0 .. 2.48m)
+        addRounded(1.56, 0.24, 1.48, 0.06, 0, 0.12, 0, darkSteelMat);
+        // Tapered trapezoidal flared base block
+        const baseGeo = new THREE.CylinderGeometry(0.56, 0.86, 2.28, 4);
+        baseGeo.rotateY(Math.PI / 4);
+        const flaredBase = new THREE.Mesh(baseGeo, carbonMat);
+        flaredBase.position.y = 1.32;
+        flaredBase.castShadow = true;
+        flaredBase.receiveShadow = true;
+        group.add(flaredBase);
+        // 4 heavy splayed corner armored foot blocks anchoring the flared pylon base
+        for (const [fx, fz] of [
+          [-0.62, -0.58],
+          [0.62, -0.58],
+          [-0.62, 0.58],
+          [0.62, 0.58],
+        ]) {
+          addRounded(0.36, 0.34, 0.36, 0.05, fx, 0.22, fz, darkSteelMat);
+        }
+
+        // Crisp "P-03" stencil plates on front & back of the flared base
+        const p3Tex = createMarathonColumnTexture({
+          bg: MARATHON_PALETTE.carbon,
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.chalkWhite,
+          topCode: 'P-03',
+          bottomHazard: true,
+        });
+        const p3Mat = new THREE.MeshStandardMaterial({ map: p3Tex, roughness: 0.36, metalness: 0.18 });
+        const p3Front = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.72), p3Mat);
+        p3Front.position.set(0, 1.32, -0.55);
+        p3Front.rotation.y = Math.PI;
+        p3Front.rotation.x = 0.095;
+        group.add(p3Front);
+        const p3Back = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.72), p3Mat);
+        p3Back.position.set(0, 1.32, 0.55);
+        p3Back.rotation.x = -0.095;
+        group.add(p3Back);
+
+        // Tall Heavy Open-Lattice Steel Pylon Tower (y = 2.42 .. 8.05m)
+        const pyBot = 0.4;
+        const pyTop = 0.32;
+        for (const [sx, sz] of [
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+          [1, 1],
+        ]) {
+          addStrut(
+            new THREE.Vector3(sx * pyBot, 2.42, sz * pyBot),
+            new THREE.Vector3(sx * pyTop, 8.05, sz * pyTop),
+            0.058,
+            carbonMat
+          );
+        }
+        // 6 lattice cross-braced bays climbing to the quad-arm crown
+        for (let b = 0; b < 6; b++) {
+          const t0 = b / 6;
+          const t1 = (b + 1) / 6;
+          const y0 = 2.45 + t0 * 5.55;
+          const y1 = 2.45 + t1 * 5.55;
+          const w0 = pyBot + (pyTop - pyBot) * t0;
+          const w1 = pyBot + (pyTop - pyBot) * t1;
+          addBox(w1 * 2 + 0.08, 0.06, 0.06, 0, y1, -w1, gunmetalMat);
+          addBox(w1 * 2 + 0.08, 0.06, 0.06, 0, y1, w1, gunmetalMat);
+          addBox(0.06, 0.06, w1 * 2 + 0.08, -w1, y1, 0, gunmetalMat);
+          addBox(0.06, 0.06, w1 * 2 + 0.08, w1, y1, 0, gunmetalMat);
+          for (const zSign of [-1, 1]) {
+            addStrut(new THREE.Vector3(-w0, y0, zSign * w0), new THREE.Vector3(w1, y1, zSign * w1), 0.028, chromeMat);
+            addStrut(new THREE.Vector3(w0, y0, zSign * w0), new THREE.Vector3(-w1, y1, zSign * w1), 0.028, chromeMat);
+          }
+          for (const xSign of [-1, 1]) {
+            addStrut(new THREE.Vector3(xSign * w0, y0, -w0), new THREE.Vector3(xSign * w1, y1, w1), 0.028, chromeMat);
+            addStrut(new THREE.Vector3(xSign * w0, y0, w0), new THREE.Vector3(xSign * w1, y1, -w1), 0.028, chromeMat);
+          }
+        }
+        // Heavy bundled ribbed rubber high-voltage cables ascending the central spine
+        for (const cxOff of [-0.09, 0.09]) {
+          addBox(0.09, 5.4, 0.09, cxOff, 5.15, 0, rubberHoseMat);
+        }
+
+        // Twin Bubbly Cobalt-Blue & Chalk-White Harmonic Capacitor Drums flanking BOTH sides (y = 4.15..5.95m)
+        for (const sideSign of [-1, 1]) {
+          const drumX = sideSign * 0.72;
+          const drumY = 5.05;
+          addRounded(0.68, 1.72, 0.74, 0.24, drumX, drumY, 0, glossyCobaltMat);
+          // Crisp chalk-white vertical harmonic stripe panel on outer/front faces (matching Page 24)
+          addRounded(0.22, 1.32, 0.78, 0.08, drumX + sideSign * 0.06, drumY, 0, glossyWhiteMat);
+          // Dark matte-carbon mounting collar straps
+          for (const sy of [drumY - 0.44, drumY + 0.44]) {
+            addRounded(0.74, 0.11, 0.8, 0.03, drumX, sy, 0, darkSteelMat);
+          }
+          // Heavy ribbed jumper hoses looping from top & bottom of each capacitor drum into pylon spine
+          addTube(
+            [
+              new THREE.Vector3(drumX, drumY + 0.88, 0),
+              new THREE.Vector3(drumX * 0.82, drumY + 1.15, 0),
+              new THREE.Vector3(sideSign * 0.24, drumY + 1.05, 0),
+            ],
+            0.062,
+            rubberHoseMat,
+            12
+          );
+          addTube(
+            [
+              new THREE.Vector3(drumX, drumY - 0.88, 0),
+              new THREE.Vector3(drumX * 0.82, drumY - 1.22, 0),
+              new THREE.Vector3(sideSign * 0.24, drumY - 1.12, 0),
+            ],
+            0.062,
+            rubberHoseMat,
+            12
+          );
+        }
+
+        // Imposing Quad-Arm High-Voltage Crown with 10 Glowing Cyan Cable Anchor Nodes (y = 6.7..8.5m)
+        const cyanNodeMat = new THREE.MeshStandardMaterial({
+          color: '#67e8f9',
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 1.45,
+          roughness: 0.18,
+        });
+        // Lower heavy crossarm (y = 6.88m, span 2.86m) holding 4 glowing cyan anchor nodes
+        addRounded(2.9, 0.22, 0.3, 0.04, 0, 6.88, 0, carbonMat);
+        addStrut(new THREE.Vector3(-0.34, 6.22, 0), new THREE.Vector3(-1.2, 6.82, 0), 0.044, gunmetalMat);
+        addStrut(new THREE.Vector3(0.34, 6.22, 0), new THREE.Vector3(1.2, 6.82, 0), 0.044, gunmetalMat);
+        for (const ix of [-1.28, -0.74, 0.74, 1.28]) {
+          addInsulatorPin(ix, 6.96, 0, cyanNodeMat, 1.08);
+        }
+        // Upper heavy crossarm (y = 7.98m, span 3.24m) holding 6 glowing cyan anchor nodes reaching 8.50m
+        addRounded(3.28, 0.24, 0.34, 0.04, 0, 7.98, 0, carbonMat);
+        addStrut(new THREE.Vector3(-0.32, 7.28, 0), new THREE.Vector3(-1.38, 7.92, 0), 0.044, gunmetalMat);
+        addStrut(new THREE.Vector3(0.32, 7.28, 0), new THREE.Vector3(1.38, 7.92, 0), 0.044, gunmetalMat);
+        for (const ix of [-1.46, -0.96, -0.46, 0.46, 0.96, 1.46]) {
+          addInsulatorPin(ix, 8.06, 0, cyanNodeMat, 1.12);
+        }
+
+        const p3Led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.76, 0.14, 0.38),
+          new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.acidLime,
+            emissive: MARATHON_PALETTE.acidLime,
+            emissiveIntensity: 1.65,
+            roughness: 0.2,
+          })
+        );
+        p3Led.position.set(0, 7.98, 0);
+        group.add(p3Led);
+        led = p3Led;
+      }
     } else if (type === 'solar_panel') {
       // =========================================================================
       // 3.2 SOLAR ARRAY (SP-12) — ~3.5m tall, 4m wide, 3m deep (2x2 footprint)

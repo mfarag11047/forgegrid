@@ -298,19 +298,19 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       break;
     }
     case 'power_pole':
-      halfX = 0.44;
-      halfZ = 0.44;
-      height = 3.7;
+      halfX = 0.56;
+      halfZ = 0.48;
+      height = 5.0;
       break;
     case 'power_pole_mk2':
-      halfX = 0.52;
-      halfZ = 0.52;
-      height = 4.55;
+      halfX = 0.62;
+      halfZ = 0.56;
+      height = 6.5;
       break;
     case 'power_pole_mk3':
-      halfX = 0.6;
-      halfZ = 0.6;
-      height = 5.45;
+      halfX = 0.78;
+      halfZ = 0.74;
+      height = 8.5;
       break;
     case 'solar_panel':
       halfX = 1.94;
