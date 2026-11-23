@@ -1192,7 +1192,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   orbital_uplink: { width: 6, depth: 6 },
   sink: { width: 3, depth: 3 },
   shell_armory: { width: 3, depth: 2 },
-  telemetry_lab: { width: 1, depth: 1 },
+  telemetry_lab: { width: 3, depth: 2 },
   foundation: { width: 1, depth: 1 },
   ramp: { width: 1, depth: 1 },
   glass_foundation: { width: 1, depth: 1 },

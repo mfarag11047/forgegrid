@@ -468,9 +468,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 4.05;
       break;
     case 'telemetry_lab':
-      halfX = 0.94;
-      halfZ = 0.94;
-      height = 2.2;
+      halfX = 2.65;
+      halfZ = 1.98;
+      useCustomHalfExtents = true;
+      height = 4.65;
       break;
   }
 

@@ -1185,7 +1185,7 @@ export class WorldRenderer {
       orbital_uplink: 16.2,
       sink: 6.52,
       shell_armory: 4.05,
-      telemetry_lab: 2.2,
+      telemetry_lab: 4.65,
       foundation: 1.0,
       ramp: 1.0,
       glass_foundation: 1.0,
@@ -10244,61 +10244,355 @@ export class WorldRenderer {
       group.add(tgLed);
       led = tgLed;
     } else if (type === 'telemetry_lab') {
-      // Sekiguchi Cradle Telemetry Lab (CTL-03): Emerald & Ceramic-White holographic xenobiology & faction research console
-      const greenMat = new THREE.MeshStandardMaterial({
-        color: '#22c55e',
-        emissive: '#16a34a',
-        emissiveIntensity: 0.75,
-        roughness: 0.25,
-        metalness: 0.2,
+      // =========================================================================
+      // 5.4 CRADLE TELEMETRY LAB (CTL-03) — ~4.5m tall, 5m wide, 4m deep (3x2 footprint)
+      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // Sleek chalk-white & matte-carbon modular Sekiguchi field-lab shell
+      // ("CTL-03 / SEKIGUCHI // LAB") featuring a prominent cylindrical glass
+      // bio-containment chamber glowing with a rotating emerald-green suspended
+      // crystal specimen (`animPart`), wrapped by chunky sculpted bubbly glossy
+      // Acid-Lime & Bio-Teal analytical sensor pods, recessed horizontal wing tanks,
+      // a compact angled rooftop parabolic satellite dish, and a cantilevered
+      // multi-screen walk-up research terminal desk in front.
+      // =========================================================================
+      const cz = 1.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a1f27', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.18, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.18, metalness: 0.08 });
+      const chamberGlassMat = new THREE.MeshStandardMaterial({
+        color: '#a7f3d0',
+        emissive: '#059669',
+        emissiveIntensity: 0.28,
+        roughness: 0.08,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#13261d',
-        fg: '#86efac',
-        accent: '#22c55e',
-        code: 'CTL03',
+      const crystalCoreMat = new THREE.MeshStandardMaterial({
+        color: '#4ade80',
+        emissive: '#10b981',
+        emissiveIntensity: 1.95,
+        roughness: 0.12,
+        metalness: 0.18,
+      });
+      const crystalFacetMat = new THREE.MeshStandardMaterial({
+        color: '#bbf7d0',
+        emissive: '#22c55e',
+        emissiveIntensity: 1.45,
+        wireframe: true,
+      });
+      const screenGlowMat = new THREE.MeshStandardMaterial({
+        color: '#86efac',
+        emissive: '#10b981',
+        emissiveIntensity: 1.4,
+        roughness: 0.16,
+      });
+      const screenCyanMat = new THREE.MeshStandardMaterial({
+        color: '#67e8f9',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.35,
+        roughness: 0.16,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 16) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. CHALK-WHITE & MATTE-CARBON MODULAR FIELD-LAB SHELL (5.2m W x 3.8m D x 3.65m H) ---
+      // Heavy matte-carbon stepped ground plinth
+      addRounded(5.26, 0.34, 3.65, 0.1, cx, 0.17, cz + 0.12, darkSteelMat);
+      // Central rear dark armored core connecting the left & right laboratory wing modules
+      addRounded(4.65, 3.35, 2.05, 0.14, cx, 1.88, 1.65, carbonMat);
+
+      // Symmetrical Chalk-White armored Left (-X) & Right (+X) laboratory wing modules flanking the glass bay!
+      const labWingTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'CTL-03',
         subcode: 'SEKIGUCHI // LAB',
-        stripes: true,
-        dotGrid: true,
+        leftPlus: false,
+        hazardRight: true,
+        dotCluster: false,
+        width: 1024,
+        height: 280,
       });
+      const labWingMat = new THREE.MeshStandardMaterial({ map: labWingTex, roughness: 0.24, metalness: 0.08 });
 
-      const consoleBase = new THREE.Mesh(
-        new THREE.BoxGeometry(1.86, 1.06, 1.72),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 })
+      for (const sxSign of [-1, 1] as const) {
+        const wingX = cx + sxSign * 1.98;
+        // Main chalk-white beveled laboratory wing enclosure
+        addRounded(1.36, 3.32, 3.12, 0.14, wingX, 1.9, 1.05, glossyWhiteMat);
+        // Dark matte-carbon structural inset trim frame on outer side
+        addBox(0.14, 2.86, 2.52, wingX + sxSign * 0.64, 1.92, 1.05, carbonMat);
+        // Crisp "CTL-03 / SEKIGUCHI // LAB" stencil plaque on outer flank
+        const sideSign = new THREE.Mesh(new THREE.PlaneGeometry(2.26, 0.92), labWingMat);
+        sideSign.position.set(wingX + sxSign * 0.725, 2.48, 1.05);
+        sideSign.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+        group.add(sideSign);
+
+        // Front chalk-white vertical shoulder pillar framing the central crystal chamber
+        addRounded(0.82, 3.22, 0.42, 0.1, cx + sxSign * 1.72, 1.88, -0.36, glossyWhiteMat);
+
+        // Recessed lower horizontal pressure capsule tucked into each wing base (Acid-Lime left, Bio-Teal right!)
+        addBox(0.24, 0.72, 1.48, wingX + sxSign * 0.62, 0.74, 1.05, darkSteelMat);
+        const wingTank = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.26, 0.72, 8, 14),
+          sxSign < 0 ? glossyLimeMat : glossyTealMat
+        );
+        wingTank.rotation.x = Math.PI / 2;
+        wingTank.position.set(wingX + sxSign * 0.64, 0.74, 1.05);
+        wingTank.castShadow = true;
+        group.add(wingTank);
+      }
+
+      // --- 2. CENTRAL CYLINDRICAL GLASS BIO-CONTAINMENT CHAMBER + GLOWING EMERALD CRYSTAL SPECIMEN ---
+      const chX = cx;
+      const chZ = 0.56;
+
+      // Dark matte-carbon octagonal pedestal under the containment cylinder
+      const chBase = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.28, 0.65, 20), darkSteelMat);
+      chBase.position.set(chX, 0.45, chZ);
+      chBase.castShadow = true;
+      group.add(chBase);
+
+      // Oversized inflated glossy Acid-Lime lower & upper containment cushion collars (Page 31!)
+      const lowerCushion = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.24, 14, 32), glossyLimeMat);
+      lowerCushion.rotation.x = Math.PI / 2;
+      lowerCushion.position.set(chX, 0.94, chZ);
+      lowerCushion.castShadow = true;
+      group.add(lowerCushion);
+
+      const upperCushion = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.24, 14, 32), glossyLimeMat);
+      upperCushion.rotation.x = Math.PI / 2;
+      upperCushion.position.set(chX, 3.26, chZ);
+      upperCushion.castShadow = true;
+      group.add(upperCushion);
+
+      // Heavy machined dark-steel sealing rings & glowing internal emerald stasis emitters
+      const botEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 0.16, 22), gunmetalMat);
+      botEmitter.position.set(chX, 1.06, chZ);
+      group.add(botEmitter);
+      const topEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.76, 0.16, 22), gunmetalMat);
+      topEmitter.position.set(chX, 3.14, chZ);
+      group.add(topEmitter);
+      for (const ey of [1.16, 3.04]) {
+        const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.045, 8, 24), screenGlowMat);
+        glowRing.rotation.x = Math.PI / 2;
+        glowRing.position.set(chX, ey, chZ);
+        group.add(glowRing);
+      }
+
+      // Dark curved rear alcove strictly BEHIND (+Z) the glass cylinder so the glowing emerald crystal pops from the front (-Z)!
+      const chamberBackMat = new THREE.MeshStandardMaterial({
+        color: '#11181f',
+        roughness: 0.55,
+        metalness: 0.45,
+        side: THREE.DoubleSide,
+      });
+      const chamberBack = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.98, 0.98, 2.25, 20, 1, true, -Math.PI * 0.45, Math.PI * 0.9),
+        chamberBackMat
       );
-      consoleBase.position.y = 0.53;
-      consoleBase.castShadow = true;
-      consoleBase.receiveShadow = true;
-      group.add(consoleBase);
+      chamberBack.position.set(chX, 2.1, chZ);
+      group.add(chamberBack);
 
-      // Emerald holographic emitter ring on top of console
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.06, 8, 20), greenMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(0, 1.12, 0);
-      group.add(ring);
+      // Suspended Glowing Emerald-Green Xenobiology Crystal Specimen (`animPart` rotates gently inside!)
+      const specimenGroup = new THREE.Group();
+      specimenGroup.position.set(chX, 2.1, chZ);
+      // Central tall faceted emerald crystal spire
+      const mainCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), crystalCoreMat);
+      mainCrystal.scale.set(0.68, 1.72, 0.68);
+      specimenGroup.add(mainCrystal);
+      // Outer holographic scanning lattice shell
+      const latticeShell = new THREE.Mesh(new THREE.OctahedronGeometry(0.56, 0), crystalFacetMat);
+      latticeShell.scale.set(0.72, 1.78, 0.72);
+      specimenGroup.add(latticeShell);
+      // 3 angled secondary crystal shards orbiting the primary specimen
+      for (let si = 0; si < 3; si++) {
+        const a = (si / 3) * Math.PI * 2;
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), crystalCoreMat);
+        shard.scale.set(0.55, 1.55, 0.55);
+        shard.position.set(Math.sin(a) * 0.34, (si - 1) * 0.18, Math.cos(a) * 0.34);
+        shard.rotation.z = 0.28;
+        shard.rotation.y = a;
+        specimenGroup.add(shard);
+      }
+      group.add(specimenGroup);
+      animPart = specimenGroup;
 
-      // Rotating dual-crystal holographic telemetry analyzer
-      const holoGroup = new THREE.Group();
-      holoGroup.position.set(0, 1.68, 0);
-      const crystal = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.32, 0),
+      // Gleaming transparent cylindrical glass containment tube enclosing the crystal specimen
+      const glassCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.86, 2.02, 28, 1, true), chamberGlassMat);
+      glassCyl.position.set(chX, 2.1, chZ);
+      group.add(glassCyl);
+
+      // --- 3. CHUNKY SCULPTED BUBBLY ACID-LIME & BIO-TEAL ANALYTICAL SENSOR PODS (Flanking Glass Chamber) ---
+      for (const [sideSign, podMat] of [
+        [-1, glossyLimeMat],
+        [1, glossyTealMat],
+      ] as Array<[-1 | 1, THREE.Material]>) {
+        const px = chX + sideSign * 1.12;
+        const pz = chZ - 0.16;
+        // Twin stacked chunky bubbly rounded polymer sensor lobes (matching Page 31's sculpted pod pairs!)
+        addRounded(0.58, 0.88, 0.64, 0.24, px, 2.58, pz, podMat);
+        addRounded(0.58, 0.88, 0.64, 0.24, px, 1.66, pz, podMat);
+        // Dark circular analytical optical sensor lens ports set cleanly into each pod lobe
+        for (const ly of [2.58, 1.66]) {
+          const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.08, 14), darkSteelMat);
+          lens.rotation.x = Math.PI / 2;
+          lens.position.set(px, ly, pz - 0.31);
+          group.add(lens);
+          const eye = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.055, 0.055, 0.1, 10),
+            sideSign < 0 ? screenGlowMat : screenCyanMat
+          );
+          eye.rotation.x = Math.PI / 2;
+          eye.position.set(px, ly, pz - 0.32);
+          group.add(eye);
+        }
+        // Thick ribbed black analytical conduit hoses looping down from pods into base plinth
+        addTube(
+          [
+            new THREE.Vector3(px + sideSign * 0.1, 1.24, pz),
+            new THREE.Vector3(px + sideSign * 0.26, 0.72, pz - 0.18),
+            new THREE.Vector3(px - sideSign * 0.05, 0.35, pz + 0.15),
+          ],
+          0.085,
+          rubberHoseMat,
+          12
+        );
+      }
+
+      // --- 4. COMPACT ANGLED ROOFTOP PARABOLIC SATELLITE TELEMETRY DISH (y = 3.55..4.65m) ---
+      const dishBaseX = cx + 0.92;
+      const dishBaseZ = 1.65;
+      addRounded(0.68, 0.32, 0.68, 0.08, dishBaseX, 3.68, dishBaseZ, darkSteelMat);
+      const dishPivot = new THREE.Group();
+      dishPivot.position.set(dishBaseX, 4.12, dishBaseZ);
+      dishPivot.rotation.set(-0.62, -0.45, 0);
+
+      // Sculpted parabolic dish reflector via LatheGeometry
+      const dishPts: THREE.Vector2[] = [
+        new THREE.Vector2(0.02, 0.0),
+        new THREE.Vector2(0.28, 0.05),
+        new THREE.Vector2(0.56, 0.18),
+        new THREE.Vector2(0.74, 0.34),
+      ];
+      const dishMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.chalkWhite,
+        roughness: 0.26,
+        metalness: 0.25,
+        side: THREE.DoubleSide,
+      });
+      const dishBowl = new THREE.Mesh(new THREE.LatheGeometry(dishPts, 24), dishMat);
+      dishBowl.castShadow = true;
+      dishPivot.add(dishBowl);
+      // Brushed-steel tripod feedhorn & glowing emerald telemetry receiver tip
+      const feedRod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.62, 8), chromeMat);
+      feedRod.position.y = 0.32;
+      dishPivot.add(feedRod);
+      const feedTip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), screenGlowMat);
+      feedTip.position.y = 0.64;
+      dishPivot.add(feedTip);
+      group.add(dishPivot);
+
+      // --- 5. MULTI-SCREEN WALK-UP RESEARCH TERMINAL DESK IN FRONT (z = -0.58, y = 0..1.42m, Page 31!) ---
+      const deskZ = -0.52;
+      // Sleek cantilevered chalk-white & matte-carbon desk frame legs
+      addRounded(2.08, 0.1, 0.78, 0.03, cx, 0.96, deskZ, glossyWhiteMat);
+      for (const lxOff of [-0.96, 0.96]) {
+        addRounded(0.14, 0.96, 0.68, 0.03, cx + lxOff, 0.48, deskZ, glossyWhiteMat);
+        addBox(0.16, 0.14, 0.74, cx + lxOff, 0.07, deskZ, darkSteelMat);
+      }
+      addBox(1.82, 0.48, 0.14, cx, 0.66, deskZ + 0.26, carbonMat);
+
+      // Three Angled Multi-Screen Analytical Telemetry Monitors resting on the walk-up desk!
+      const monitorSpecs: Array<{ ox: number; ry: number; mat: THREE.Material }> = [
+        { ox: -0.58, ry: 0.26, mat: screenGlowMat },
+        { ox: 0.0, ry: 0.0, mat: screenCyanMat },
+        { ox: 0.58, ry: -0.26, mat: screenGlowMat },
+      ];
+      for (const mon of monitorSpecs) {
+        const mGrp = new THREE.Group();
+        mGrp.position.set(cx + mon.ox, 1.24, deskZ + 0.08);
+        mGrp.rotation.y = mon.ry;
+        const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.07), darkSteelMat);
+        bezel.rotation.x = -0.24;
+        bezel.castShadow = true;
+        mGrp.add(bezel);
+        const scr = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.29, 0.04), mon.mat);
+        scr.position.z = -0.025;
+        scr.rotation.x = -0.24;
+        mGrp.add(scr);
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, 0.08), gunmetalMat);
+        stand.position.set(0, -0.18, 0.06);
+        mGrp.add(stand);
+        group.add(mGrp);
+      }
+      // Low-profile keyboard deck on front edge of desk
+      addBox(0.76, 0.04, 0.24, cx, 1.03, deskZ - 0.18, darkSteelMat, 0.1, 0, 0);
+
+      // High-visibility status LED bar crowning the top front lip of the containment bay
+      const ctlLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.5, 0.12, 0.12),
         new THREE.MeshStandardMaterial({
-          color: '#86efac',
-          emissive: '#22c55e',
-          emissiveIntensity: 1.3,
-          wireframe: true,
+          color: '#22c55e',
+          emissive: '#16a34a',
+          emissiveIntensity: 1.6,
+          roughness: 0.2,
         })
       );
-      crystal.scale.set(0.75, 1.45, 0.75);
-      holoGroup.add(crystal);
-
-      const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.035, 6, 18), greenMat);
-      orbitRing.rotation.x = 0.65;
-      holoGroup.add(orbitRing);
-      group.add(holoGroup);
-      animPart = holoGroup;
-
-      addStatusLed(2.24);
+      ctlLed.position.set(cx, 3.52, 0.06);
+      group.add(ctlLed);
+      led = ctlLed;
     } else if (type === 'refinery') {
       // =========================================================================
       // 2.6 PETRO-BIO SEPARATOR (PB-30) — ~14m tall, 7.5m wide, 9m long (4x5 footprint)
