@@ -1183,8 +1183,8 @@ export class WorldRenderer {
       pipe: 1.12,
       storage: 4.5,
       orbital_uplink: 16.2,
-      sink: 2.25,
-      shell_armory: 2.0,
+      sink: 6.52,
+      shell_armory: 4.05,
       telemetry_lab: 2.2,
       foundation: 1.0,
       ramp: 1.0,
@@ -1260,6 +1260,9 @@ export class WorldRenderer {
     } else if (b.type === 'fission_reactor') {
       ox = -3.6;
       oz = -4.2;
+    } else if (b.type === 'sink') {
+      ox = -1.65;
+      oz = 1.45;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -8417,110 +8420,547 @@ export class WorldRenderer {
       group.add(dconLed);
       led = dconLed;
     } else if (type === 'sink') {
-      // Traxus Black Market Deconstructor (BM-09): Heavy industrial orange/carbon shredder with spinning crusher drum
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.42, metalness: 0.32 });
-      const panelTex = createMarathonPanelTexture({
+      // =========================================================================
+      // 5.2 BLACK MARKET DECONSTRUCTOR (BM-09) — ~6.5m tall, 5.5m wide, 6.5m long (3x3 footprint)
+      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
+      // Gritty heavy-duty matte-carbon & chalk-white crusher bunker with exposed
+      // tilted armored shredder hopper revealing massive spinning brushed-steel
+      // grinder teeth (`animPart`), chunky bubbly crimson-and-black side hopper shroud,
+      // diagonal black/lime warning stripes, sleek glowing orange Syndicate Scrip
+      // printer kiosk terminal built into the front flank, rooftop power mast (6.52m),
+      // and 1 flush rear orange belt INPUT chute (lx=1 -> x=2.0, z=+5.005).
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 2.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a1f27', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const glossyCrimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.18, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.22, metalness: 0.08 });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.28, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.4,
+        roughness: 0.22,
+      });
+      const kioskScreenMat = new THREE.MeshStandardMaterial({
+        color: '#fdba74',
+        emissive: '#f97316',
+        emissiveIntensity: 1.45,
+        roughness: 0.18,
+      });
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
+        color: '#67e8f9',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 16) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. BOXY MATTE-CARBON & CHALK-WHITE CRUSHER BUNKER (y = 0 .. 4.82m) ---
+      addRounded(4.96, 0.34, 5.75, 0.1, cx, 0.17, cz + 0.08, darkSteelMat);
+      addRounded(4.56, 4.46, 5.58, 0.16, cx - 0.1, 2.52, cz + 0.14, carbonMat);
+
+      // Bold chalk-white vertical front armored corner pillars (matching Page 29!)
+      for (const px of [-0.42, 4.22]) {
+        addRounded(0.46, 4.66, 0.54, 0.1, px, 2.48, -0.58, glossyWhiteMat);
+        // Vertical black/acid-lime hazard warning stripe bands along outer front pillars
+        const vHazTex = createHazardChevronTexture(MARATHON_PALETTE.carbon, MARATHON_PALETTE.acidLime);
+        vHazTex.wrapS = THREE.RepeatWrapping;
+        vHazTex.wrapT = THREE.RepeatWrapping;
+        vHazTex.repeat.set(1, 3);
+        const vHazMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.28, 3.85),
+          new THREE.MeshStandardMaterial({ map: vHazTex, roughness: 0.35 })
+        );
+        vHazMesh.position.set(px, 2.5, -0.86);
+        vHazMesh.rotation.y = Math.PI;
+        group.add(vHazMesh);
+      }
+
+      // Bold upper front fascia banner ("BM-09 / TRAXUS // DECON" + acid-lime hazard stripes!)
+      const bmFrontTex = createMarathonBannerTexture({
         bg: MARATHON_PALETTE.carbon,
-        fg: '#f97316',
-        accent: '#f97316',
-        code: 'BM09',
-        subcode: 'TRAXUS // SINK',
-        stripes: true,
-        dotGrid: true,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'BM-09',
+        subcode: 'TRAXUS // DECON',
+        leftPlus: false,
+        hazardRight: true,
+        dotCluster: false,
+        width: 1024,
+        height: 256,
       });
-      const chassis = new THREE.Mesh(
-        new THREE.BoxGeometry(1.86, 1.38, 1.86),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.48, metalness: 0.35 })
-      );
-      chassis.position.y = 0.69;
-      chassis.castShadow = true;
-      chassis.receiveShadow = true;
-      group.add(chassis);
+      const bmFrontMat = new THREE.MeshStandardMaterial({ map: bmFrontTex, roughness: 0.34, metalness: 0.2 });
+      const bmFrontSign = new THREE.Mesh(new THREE.PlaneGeometry(4.05, 1.05), bmFrontMat);
+      bmFrontSign.position.set(cx - 0.1, 4.02, -0.66);
+      bmFrontSign.rotation.y = Math.PI;
+      group.add(bmFrontSign);
+      // Acid-lime divider bar right under the BM-09 headline
+      addBox(4.05, 0.14, 0.08, cx - 0.1, 3.44, -0.66, glossyLimeMat);
 
-      // Slanted orange shredder hopper lip on top
-      const hopperRim = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.32, 1.62), orangeMat);
-      hopperRim.position.y = 1.52;
-      hopperRim.castShadow = true;
-      group.add(hopperRim);
-
-      // Spinning industrial crusher drum
-      const drumGroup = new THREE.Group();
-      drumGroup.position.set(0, 1.62, 0);
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.25, 8), chromeMat);
-      shaft.rotation.z = Math.PI / 2;
-      drumGroup.add(shaft);
-      for (let i = 0; i < 4; i++) {
-        const tooth = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.56, 0.1), carbonMat);
-        tooth.rotation.x = (i * Math.PI) / 4;
-        drumGroup.add(tooth);
+      // Recessed lower-front hydraulic compartment with twin bubbly Acid-Lime accumulator canisters (Page 29!)
+      addBox(1.85, 1.48, 0.42, 2.75, 1.32, -0.52, darkSteelMat);
+      for (const hx of [2.32, 3.16]) {
+        const canister = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.68, 8, 14), glossyLimeMat);
+        canister.position.set(hx, 1.32, -0.58);
+        canister.castShadow = true;
+        group.add(canister);
       }
-      group.add(drumGroup);
-      animPart = drumGroup;
+      // Horizontal bubbly acid-lime lower tank tucked along the right lower flank
+      const sideCyl = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.96, 8, 14), glossyLimeMat);
+      sideCyl.rotation.x = Math.PI / 2;
+      sideCyl.position.set(4.32, 0.72, 1.05);
+      sideCyl.castShadow = true;
+      group.add(sideCyl);
 
-      // Overhead power pin
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.72, 6), whiteMat);
-      pinMast.position.set(0, 1.9, -0.58);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), orangeMat);
-      pinCap.position.set(0, 2.25, -0.58);
-      group.add(pinCap);
+      // --- 2. SLEEK GLOWING ORANGE SYNDICATE SCRIP PRINTER KIOSK TERMINAL (Front-Left Flank) ---
+      const kioskX = 0.75;
+      addRounded(1.42, 2.55, 0.48, 0.1, kioskX, 1.72, -0.68, orangeBodyMat);
+      // Recessed dark terminal screen bay + glowing amber touch screen + cyan print confirmation slot
+      addBox(1.06, 1.38, 0.24, kioskX, 2.15, -0.86, darkSteelMat);
+      addBox(0.84, 0.88, 0.08, kioskX, 2.32, -0.96, kioskScreenMat);
+      addBox(0.76, 0.18, 0.12, kioskX, 1.66, -0.94, cyanGlowMat);
+      // Brushed-steel scrip dispenser tray & lower drop chute
+      addBox(0.92, 0.12, 0.32, kioskX, 1.32, -0.96, chromeMat);
+      addBox(0.96, 0.56, 0.18, kioskX, 0.86, -0.86, darkSteelMat);
 
-      addStatusLed(1.76);
-    } else if (type === 'shell_armory') {
-      // Arachne Runner Shell Armory (SA-04): Tactical dark-carbon & neon-magenta equipment fabrication bench
-      const magentaMat = new THREE.MeshStandardMaterial({
-        color: '#d946ef',
-        emissive: '#a21caf',
-        emissiveIntensity: 0.45,
-        roughness: 0.35,
-        metalness: 0.35,
-      });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#1c1526',
-        fg: '#f0abfc',
-        accent: '#d946ef',
-        code: 'SA04',
-        subcode: 'ARACHNE // ARMORY',
-        stripes: true,
-        dotGrid: true,
-      });
-      const bench = new THREE.Mesh(
-        new THREE.BoxGeometry(1.84, 0.98, 1.64),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
-      );
-      bench.position.y = 0.49;
-      bench.castShadow = true;
-      bench.receiveShadow = true;
-      group.add(bench);
+      // --- 3. EXPOSED TILTED ARMORED SHREDDER HOPPER WITH MASSIVE SPINNING GRINDER TEETH (y = 4.6..6.5m) ---
+      const hopperGroup = new THREE.Group();
+      hopperGroup.position.set(cx - 0.1, 5.45, 1.35);
+      hopperGroup.rotation.x = 0.22; // Tilted slightly forward so you can clearly see the spinning steel jaws!
 
-      // Rear gantry arch framing equipment bay
-      for (const sx of [-0.76, 0.76]) {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, 0.22), carbonMat);
-        pillar.position.set(sx, 1.48, -0.62);
-        pillar.castShadow = true;
-        group.add(pillar);
+      // Heavy dark-steel open trapezoidal crusher funnel walls
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.85, 0.24), darkSteelMat);
+      backWall.position.set(0, 0.28, 1.25);
+      backWall.rotation.x = 0.26;
+      backWall.castShadow = true;
+      hopperGroup.add(backWall);
+      const frontWall = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.15, 0.22), darkSteelMat);
+      frontWall.position.set(0, -0.05, -1.18);
+      frontWall.rotation.x = -0.22;
+      frontWall.castShadow = true;
+      hopperGroup.add(frontWall);
+      for (const sx of [-1.72, 1.72]) {
+        const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.72, 2.65), darkSteelMat);
+        sWall.position.set(sx, 0.18, 0.02);
+        sWall.castShadow = true;
+        hopperGroup.add(sWall);
       }
-      const headerBar = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.2, 0.26), magentaMat);
-      headerBar.position.set(0, 2.02, -0.62);
-      group.add(headerBar);
+      // Flared matte-carbon hopper top rim lip reaching ~6.5m!
+      const topLipF = new THREE.Mesh(new THREE.BoxGeometry(3.92, 0.18, 0.28), gunmetalMat);
+      topLipF.position.set(0, 0.52, -1.35);
+      hopperGroup.add(topLipF);
+      const topLipB = new THREE.Mesh(new THREE.BoxGeometry(3.92, 0.22, 0.28), gunmetalMat);
+      topLipB.position.set(0, 1.15, 1.48);
+      hopperGroup.add(topLipB);
+      // Dark shredder throat abyss beneath jaws
+      const throatFloor = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.2, 2.2), rubberHoseMat);
+      throatFloor.position.set(0, -0.58, 0);
+      hopperGroup.add(throatFloor);
+      group.add(hopperGroup);
 
-      // Floating rotating holographic runner core above bench
-      const holoGroup = new THREE.Group();
-      holoGroup.position.set(0, 1.42, 0.05);
-      const holoCore = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.28, 0),
+      // Massive Spinning Brushed-Steel Grinder Tooth Drum (`animPart` spins around X via renderer.ts line 1051!)
+      const grinderGroup = new THREE.Group();
+      grinderGroup.position.set(cx - 0.1, 5.28, 1.25);
+      const mainAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 3.35, 14), gunmetalMat);
+      mainAxle.rotation.z = Math.PI / 2;
+      grinderGroup.add(mainAxle);
+      for (let ti = 0; ti < 7; ti++) {
+        const tx = -1.32 + ti * 0.44;
+        for (let b = 0; b < 4; b++) {
+          const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.08, 0.22), chromeMat);
+          tooth.position.x = tx;
+          tooth.rotation.x = (b * Math.PI) / 4 + ti * 0.28;
+          tooth.castShadow = true;
+          grinderGroup.add(tooth);
+        }
+      }
+      group.add(grinderGroup);
+      animPart = grinderGroup;
+
+      // Secondary counter-positioned static anvil teeth bar gripping across the front lip
+      for (let ti = 0; ti < 7; ti++) {
+        addBox(0.14, 0.42, 0.36, cx - 1.42 + ti * 0.44, 5.12, 0.48, gunmetalMat, 0.35, 0, 0);
+      }
+
+      // --- 4. CHUNKY BUBBLY ROUNDED CRIMSON-AND-BLACK SIDE HOPPER SHROUD (Right Flank +X) ---
+      addRounded(1.28, 1.75, 2.35, 0.36, 4.28, 3.68, 1.65, glossyCrimsonMat);
+      addRounded(1.24, 1.72, 1.45, 0.32, 4.28, 3.68, 3.35, darkSteelMat);
+      const crimCap = new THREE.Mesh(createRoundedBoxGeometry(1.26, 1.72, 0.42, 0.14, 3), glossyCrimsonMat);
+      crimCap.position.set(4.28, 3.68, 4.12);
+      group.add(crimCap);
+      const sideCrimTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.crimson,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'BM-09',
+        subcode: 'TRAXUS // DECON',
+        hazardRight: true,
+        width: 512,
+        height: 256,
+      });
+      const sideCrimSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.72, 0.86),
+        new THREE.MeshStandardMaterial({ map: sideCrimTex, roughness: 0.24 })
+      );
+      sideCrimSign.position.set(4.93, 3.68, 1.55);
+      sideCrimSign.rotation.y = Math.PI / 2;
+      group.add(sideCrimSign);
+
+      // Thick ribbed black corrugated vacuum conduits sweeping from crimson shroud into lower bunker
+      addTube(
+        [
+          new THREE.Vector3(4.32, 2.85, 0.95),
+          new THREE.Vector3(4.78, 2.15, 0.95),
+          new THREE.Vector3(4.55, 1.65, 2.05),
+          new THREE.Vector3(4.1, 1.55, 2.35),
+        ],
+        0.2,
+        rubberHoseMat,
+        18
+      );
+
+      // --- 5. ROOFTOP INSULATED POWER MAST (local cx-1.65, cz+1.45 -> x=0.35, z=3.45, y=6.52m) ---
+      const pmX = cx - 1.65;
+      const pmZ = cz + 1.45;
+      const pmCol = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.72, 8), gunmetalMat);
+      pmCol.position.set(pmX, 5.62, pmZ);
+      group.add(pmCol);
+      for (const ry of [6.05, 6.24]) {
+        const cer = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 12), glossyWhiteMat);
+        cer.position.set(pmX, ry, pmZ);
+        group.add(cer);
+      }
+      const pmOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), orangeGlowMat);
+      pmOrb.position.set(pmX, 6.52, pmZ);
+      group.add(pmOrb);
+
+      // --- 6. FLUSH REAR ORANGE CONVEYOR INPUT CHUTE (lx=1 -> x=2.0, z=+5.005, y=0.72) ---
+      const inX = 2.0;
+      addRounded(1.44, 1.32, 0.34, 0.12, inX, 0.72, 4.86, orangeBodyMat);
+      addBox(1.08, 0.98, 0.38, inX, 0.72, 4.88, darkSteelMat);
+      const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
+      inGlowRim.position.set(inX, 0.72, 5.005);
+      group.add(inGlowRim);
+      const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
+      inVoid.position.set(inX, 0.72, 5.015);
+      group.add(inVoid);
+      const inTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fb923c',
+        subcode: 'SURPLUS INPUT',
+        width: 512,
+        height: 128,
+      });
+      const inTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.36, 0.28),
+        new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 })
+      );
+      inTag.position.set(inX, 1.62, 4.96);
+      group.add(inTag);
+
+      // High-visibility status LED bar on front bunker brow
+      const bmLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.16, 0.12),
         new THREE.MeshStandardMaterial({
-          color: '#f0abfc',
-          emissive: '#d946ef',
-          emissiveIntensity: 1.1,
-          wireframe: true,
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.55,
+          roughness: 0.2,
         })
       );
-      holoGroup.add(holoCore);
+      bmLed.position.set(cx - 0.1, 4.72, -0.66);
+      group.add(bmLed);
+      led = bmLed;
+    } else if (type === 'shell_armory') {
+      // =========================================================================
+      // 5.3 RUNNER SHELL ARMORY (SA-04) — ~4m tall, 4.5m wide, 3.5m deep (3x2 footprint)
+      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // Clean architectural matte-carbon & chalk-white walk-up workbench canopy
+      // crowned by a chunky bubbly rounded Hot-Magenta & Cobalt-Blue overhead hood
+      // ("SA-04 / + ARACHNE // ARMORY"), illuminated recessed horizontal holographic
+      // weapon/tool display bay with sculpted sci-fi rifle centerpiece & articulated
+      // micro-caliper arms, glowing touch-display console screen, bubbly pink/blue
+      // lower corner bumpers, and neat modular ammo/gear drawers below.
+      // =========================================================================
+      const cz = 1.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a1f27', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyMagentaMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.16, metalness: 0.08 });
+      const glossyCobaltMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.cobalt, roughness: 0.16, metalness: 0.1 });
+      const bayBacklightMat = new THREE.MeshStandardMaterial({
+        color: '#f1f5f9',
+        emissive: '#e0f2fe',
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+      });
+      const consoleGlowMat = new THREE.MeshStandardMaterial({
+        color: '#67e8f9',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.5,
+        roughness: 0.16,
+      });
+      const holoMagentaMat = new THREE.MeshStandardMaterial({
+        color: '#f472b6',
+        emissive: MARATHON_PALETTE.magenta,
+        emissiveIntensity: 1.6,
+        wireframe: true,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 14) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. ARCHITECTURAL MATTE-CARBON & CHALK-WHITE WALK-UP WORKBENCH CANOPY (4.4m W x 3.4m D x 4.0m H) ---
+      // Base platform plinth (x: -0.22..+4.22, z: -0.68..+2.68)
+      addRounded(4.42, 0.16, 3.36, 0.06, cx, 0.08, cz, darkSteelMat);
+      // Solid rear wall bulkhead (z = +2.22..+2.68, y = 0.16..3.15m)
+      addRounded(4.36, 3.0, 0.56, 0.1, cx, 1.66, 2.38, carbonMat);
+      // Left & Right chalk-white & carbon C-frame canopy sidewalls framing the open front workbench bay!
+      for (const sxSign of [-1, 1]) {
+        const wx = cx + sxSign * 2.02;
+        addRounded(0.36, 2.96, 2.86, 0.08, wx, 1.64, 0.96, glossyWhiteMat);
+        // Dark carbon rear vertical rib & bolted side panel accent
+        addBox(0.4, 2.86, 0.88, wx, 1.64, 2.1, carbonMat);
+      }
+
+      // Lower bubbly Hot-Magenta & Cobalt-Blue corner bolster guards framing both front feet (matching Page 30!)
+      for (const sxSign of [-1, 1]) {
+        const bx = cx + sxSign * 1.98;
+        addRounded(0.56, 1.02, 0.92, 0.2, bx, 0.58, -0.08, glossyMagentaMat);
+        addRounded(0.42, 0.96, 0.62, 0.16, bx - sxSign * 0.22, 0.54, -0.34, glossyCobaltMat);
+      }
+
+      // --- 2. WALK-UP WORKBENCH COUNTER, MODULAR AMMO/GEAR DRAWERS & GLOWING TOUCH CONSOLE ---
+      // Brushed-steel workbench counter slab (y = 1.04m)
+      addRounded(3.72, 0.14, 1.62, 0.04, cx, 1.04, 1.06, gunmetalMat);
+      // Neat modular ammo/gear drawer pedestals tucked left & right beneath the counter
+      for (const dx of [cx - 1.15, cx + 1.15]) {
+        addRounded(1.06, 0.86, 1.38, 0.06, dx, 0.54, 1.12, darkSteelMat);
+        for (let di = 0; di < 3; di++) {
+          const dy = 0.28 + di * 0.26;
+          addBox(0.88, 0.18, 0.08, dx, dy, 0.42, gunmetalMat);
+          addBox(0.36, 0.04, 0.1, dx, dy + 0.02, 0.38, chromeMat);
+        }
+      }
+      // Illuminated central knee-well gear storage cubby
+      addBox(1.12, 0.68, 1.15, cx, 0.48, 1.25, carbonMat);
+      addBox(0.88, 0.28, 0.12, cx, 0.34, 0.82, glossyCobaltMat);
+
+      // Angled Glowing Multi-Pane Touch-Display Console Screen on the center workbench counter (z = 0.72)
+      const consoleStand = addBox(0.32, 0.34, 0.24, cx, 1.24, 0.96, darkSteelMat);
+      void consoleStand;
+      addRounded(1.22, 0.66, 0.12, 0.04, cx, 1.46, 0.84, darkSteelMat);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.52, 0.06), consoleGlowMat);
+      screen.position.set(cx, 1.46, 0.79);
+      screen.rotation.x = -0.26;
+      group.add(screen);
+      // Tactical keyboard pad & precision status buttons on counter
+      addBox(0.84, 0.06, 0.32, cx, 1.13, 0.52, carbonMat, 0.12, 0, 0);
+      addBox(0.42, 0.14, 0.22, cx - 1.15, 1.18, 0.68, glossyMagentaMat);
+      addBox(0.38, 0.14, 0.22, cx + 1.15, 1.18, 0.68, glossyCobaltMat);
+
+      // --- 3. ILLUMINATED RECESSED HORIZONTAL WEAPON DISPLAY BAY + MICRO-CALIPER ARMS (y = 1.65..2.8m) ---
+      // Recessed backlit chalk-white weapon display niche framed in glossy magenta interior trim
+      addRounded(3.62, 1.16, 0.38, 0.08, cx, 2.24, 1.98, glossyMagentaMat);
+      addBox(3.26, 0.84, 0.12, cx, 2.24, 1.84, bayBacklightMat);
+
+      // Sculpted Centerpiece 3D Marathon Spike Carbine Rifle mounted horizontally inside the illuminated display bay!
+      const rifleY = 2.26;
+      const rifleZ = 1.66;
+      addRounded(1.18, 0.2, 0.14, 0.04, cx - 0.05, rifleY, rifleZ, glossyCobaltMat); // Receiver body
+      addRounded(0.54, 0.16, 0.12, 0.03, cx - 0.82, rifleY - 0.02, rifleZ, glossyMagentaMat); // Buttstock
+      addBox(0.86, 0.08, 0.08, cx + 0.84, rifleY + 0.03, rifleZ, gunmetalMat); // Shrouded barrel
+      addBox(0.18, 0.32, 0.1, cx + 0.16, rifleY - 0.2, rifleZ, glossyMagentaMat, 0, 0, 0.2); // Angled magazine
+      addBox(0.38, 0.1, 0.1, cx - 0.02, rifleY + 0.15, rifleZ, darkSteelMat); // Optic rail
+      addBox(0.14, 0.06, 0.08, cx + 0.32, rifleY + 0.15, rifleZ, consoleGlowMat); // Holographic sight lens
+
+      // Twin articulated brushed-steel micro-caliper robotic assembly arms flanking the weapon bay!
+      for (const sxSign of [-1, 1]) {
+        const baseX = cx + sxSign * 1.44;
+        addBox(0.18, 0.18, 0.18, baseX, 2.62, 1.72, darkSteelMat);
+        addBox(0.1, 0.44, 0.1, baseX - sxSign * 0.16, 2.42, 1.64, chromeMat, 0, 0, sxSign * 0.42);
+        addBox(0.08, 0.34, 0.08, baseX - sxSign * 0.36, 2.26, 1.58, gunmetalMat, 0, 0, -sxSign * 0.55);
+      }
+
+      // Floating rotating holographic wireframe reticle hovering subtly above the console (`animPart`)
+      const holoGroup = new THREE.Group();
+      holoGroup.position.set(cx, 2.26, 1.24);
+      const holoRing = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), holoMagentaMat);
+      holoGroup.add(holoRing);
       group.add(holoGroup);
       animPart = holoGroup;
 
-      addStatusLed(2.14);
+      // --- 4. CHUNKY BUBBLY ROUNDED HOT-MAGENTA & COBALT-BLUE OVERHEAD FABRICATION HOOD (y = 2.95..4.05m) ---
+      // Matte-carbon architectural fascia beam directly under the bubbly hood ("+ ARACHNE // ARMORY" + hazard stripes!)
+      addRounded(4.42, 0.46, 2.96, 0.06, cx, 3.04, 0.94, carbonMat);
+      const saHeaderTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        subcode: 'ARACHNE // ARMORY',
+        leftPlus: true,
+        hazardRight: true,
+        width: 1024,
+        height: 160,
+      });
+      const saHeaderSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.12, 0.38),
+        new THREE.MeshStandardMaterial({ map: saHeaderTex, roughness: 0.34 })
+      );
+      saHeaderSign.position.set(cx, 3.04, -0.555);
+      saHeaderSign.rotation.y = Math.PI;
+      group.add(saHeaderSign);
+
+      // Oversized chunky inflated glossy Hot-Magenta overhead canopy hood!
+      addRounded(4.56, 0.84, 3.12, 0.32, cx, 3.62, 0.92, glossyMagentaMat);
+      // Sculpted bubbly glossy Cobalt-Blue recessed central roof blister crowning the hood (Page 30!)
+      addRounded(2.96, 0.52, 2.15, 0.22, cx + 0.18, 3.82, 0.62, glossyCobaltMat);
+
+      // Crisp white "SA-04" stencil plaques on both sides of the Hot-Magenta overhead hood
+      const saSideTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.magenta,
+        fg: MARATHON_PALETTE.chalkWhite,
+        code: 'SA-04',
+        subcode: 'SHELL ARMORY',
+        width: 512,
+        height: 220,
+      });
+      const saSideMat = new THREE.MeshStandardMaterial({ map: saSideTex, roughness: 0.2 });
+      const saLeftSign = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.62), saSideMat);
+      saLeftSign.position.set(cx - 2.295, 3.62, 0.85);
+      saLeftSign.rotation.y = -Math.PI / 2;
+      group.add(saLeftSign);
+      const saRightSign = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.62), saSideMat);
+      saRightSign.position.set(cx + 2.295, 3.62, 0.85);
+      saRightSign.rotation.y = Math.PI / 2;
+      group.add(saRightSign);
+
+      // Bundled black ribbed power cables looping cleanly beneath both canopy eaves (Page 30!)
+      for (const sxSign of [-1, 1]) {
+        for (const zOff of [-0.12, 0.12]) {
+          addTube(
+            [
+              new THREE.Vector3(cx + sxSign * 1.82, 2.84, 0.55 + zOff),
+              new THREE.Vector3(cx + sxSign * 1.56, 2.52, 0.55 + zOff),
+              new THREE.Vector3(cx + sxSign * 1.32, 2.84, 0.55 + zOff),
+            ],
+            0.042,
+            rubberHoseMat,
+            12
+          );
+        }
+      }
+
+      // High-visibility status LED bar tucked cleanly under the front canopy overhang
+      const saLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.85, 0.1, 0.12),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.magenta,
+          emissive: MARATHON_PALETTE.magenta,
+          emissiveIntensity: 1.65,
+          roughness: 0.2,
+        })
+      );
+      saLed.position.set(cx, 2.78, -0.46);
+      group.add(saLed);
+      led = saLed;
     } else if (type === 'foundry') {
       // =========================================================================
       // 2.2 ALLOY CRUCIBLE (AC-16) — ~7.5m tall, 7m wide, 7m long (4x4 footprint)

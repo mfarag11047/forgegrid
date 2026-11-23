@@ -456,14 +456,16 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 16.2;
       break;
     case 'sink':
-      halfX = 0.94;
-      halfZ = 0.94;
-      height = 1.85;
+      halfX = 2.78;
+      halfZ = 3.0;
+      useCustomHalfExtents = true;
+      height = 6.5;
       break;
     case 'shell_armory':
-      halfX = 0.92;
-      halfZ = 0.92;
-      height = 1.95;
+      halfX = 2.28;
+      halfZ = 1.74;
+      useCustomHalfExtents = true;
+      height = 4.05;
       break;
     case 'telemetry_lab':
       halfX = 0.94;
