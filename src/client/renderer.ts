@@ -50,7 +50,7 @@ import {
   tileKey,
   WorldState,
 } from '../shared/types';
-import { getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
+import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
 import {
@@ -227,7 +227,7 @@ export class WorldRenderer {
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(MARATHON_PALETTE.skyHorizon);
-    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0082);
+    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0092);
 
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 650);
     this.viewmodel = new FirstPersonViewmodel();
@@ -315,13 +315,14 @@ export class WorldRenderer {
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const colStarter = new THREE.Color('#d2dec8'); // Lush mossy Tau Ceti valley
-    const colBasalt = new THREE.Color('#6b727c');  // NW Obsidian Basalt Ridge
-    const colMarsh = new THREE.Color('#8cb5a8');   // NE Bio-Teal Marsh Lagoons
-    const colAmber = new THREE.Color('#d69a68');   // SE Amber Canyon Badlands
-    const colCryo = new THREE.Color('#9ab2c0');    // SW Cryo-Mist Timberlands
-    const colHill = new THREE.Color('#9ea48b');
-    const colMountain = new THREE.Color('#5f6b73');
+    const colStarter = new THREE.Color('#a4bf8d');     // Dense Titan Forest mossy floor
+    const colBasalt = new THREE.Color('#5f6974');      // NW Obsidian Spire Highlands
+    const colMarsh = new THREE.Color('#8bb8aa');       // NE Spire Coast sandy-teal lagoons
+    const colAmber = new THREE.Color('#d89460');       // SE Amber Spire cliffs
+    const colValleyLush = new THREE.Color('#88ab72');  // Lush sunken valley floor contrast!
+    const colCryo = new THREE.Color('#b09686');        // SW Crimson Bamboo Jungle warm mossy-rose loam
+    const colHill = new THREE.Color('#8c967c');
+    const colMountain = new THREE.Color('#5a666f');
     const colPeak = new THREE.Color('#9aa8b0');
     const tmp = new THREE.Color();
 
@@ -350,6 +351,12 @@ export class WorldRenderer {
           colAmber.b * bw.amber_canyon +
           colCryo.b * bw.cryo_timber
       );
+
+      // Give sunken canyon & basalt valley floors lush green moss contrasting sharply with elevated cliffs!
+      if (vy < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
+        const valleyGreenT = (1 - vy / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
+        tmp.lerp(colValleyLush, valleyGreenT);
+      }
 
       // Elevation-based ridge & alpine peak blending on outer mountain rim
       if (vy >= 8 && vy < 20) {
@@ -1278,10 +1285,10 @@ export class WorldRenderer {
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
 
-    const FLORA_LOAD_DIST = 108;
-    const FLORA_UNLOAD_DIST = 124;
+    const FLORA_LOAD_DIST = 118;
+    const FLORA_UNLOAD_DIST = 136;
     let spawnedThisFrame = 0;
-    const MAX_FLORA_PER_FRAME = 10;
+    const MAX_FLORA_PER_FRAME = 16;
 
     // 1. Stream in nearby viewed flora (budgeted per frame), update chop-shake & frustum visibility
     for (const f of Object.values(state.flora)) {
@@ -1418,12 +1425,44 @@ export class WorldRenderer {
 
     if (f.kind === 'tree') {
       const g = new THREE.Group();
-      const trunkMat = new THREE.MeshStandardMaterial({ color: '#3b2e23', roughness: 0.92 });
-      const leafDark = new THREE.MeshStandardMaterial({ color: '#273c24', roughness: 0.85 });
-      const leafBright = new THREE.MeshStandardMaterial({ color: '#4c6932', roughness: 0.82 });
+      const biome = getBiomeAt(f.x, f.z);
+
+      // Cached shared flora materials by biome palette (zero per-tree material leaks!)
+      const matCache = this.itemMatCache;
+      const getMat = (key: string, color: string, roughness = 0.85) => {
+        let m = matCache.get(key);
+        if (!m) {
+          m = new THREE.MeshStandardMaterial({ color, roughness });
+          matCache.set(key, m);
+        }
+        return m;
+      };
+
+      const isCrimson = biome === 'cryo_timber';
+      const isPine = biome === 'basalt_ridge';
+      const isBlossom = biome === 'starter_meadow' && rand() < 0.14;
+
+      const trunkMat = isCrimson
+        ? getMat('flora_bark_pale', '#787c70', 0.92)
+        : getMat('flora_bark_dark', '#3b2e23', 0.92);
+
+      const leafDark = isCrimson
+        ? getMat('flora_leaf_crimson_dark', '#b5344b', 0.84)
+        : isPine
+          ? getMat('flora_leaf_pine_dark', '#1c382b', 0.86)
+          : isBlossom
+            ? getMat('flora_leaf_blossom_dark', '#c77591', 0.82)
+            : getMat('flora_leaf_emerald_dark', '#254524', 0.85);
+      const leafBright = isCrimson
+        ? getMat('flora_leaf_crimson_bright', '#e86684', 0.82)
+        : isPine
+          ? getMat('flora_leaf_pine_bright', '#2c5446', 0.84)
+          : isBlossom
+            ? getMat('flora_leaf_blossom_bright', '#e89bb4', 0.8)
+            : getMat('flora_leaf_emerald_bright', '#4c7532', 0.82);
 
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.17, 0.36, f.height, 7),
+        new THREE.CylinderGeometry(isCrimson ? 0.22 : 0.17, isCrimson ? 0.4 : 0.38, f.height, 7),
         trunkMat
       );
       trunk.position.y = f.height / 2;
@@ -1433,20 +1472,48 @@ export class WorldRenderer {
       trunk.receiveShadow = true;
       g.add(trunk);
 
-      const clusterCount = 3 + Math.floor(rand() * 2);
-      for (let i = 0; i < clusterCount; i++) {
-        const rad = 2.0 + rand() * 2.1;
-        const mat = i === clusterCount - 1 ? leafBright : leafDark;
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), mat);
-        crown.scale.set(1.25, 0.48 + rand() * 0.2, 1.15);
-        crown.position.set(
-          (rand() - 0.5) * 2.3,
-          f.height * (0.76 + i * 0.09),
-          (rand() - 0.5) * 2.3
+      // Flared buttress / stilt roots anchoring harvestable trees organically to the mossy forest floor
+      const rootCount = isCrimson ? 4 : 3;
+      for (let r = 0; r < rootCount; r++) {
+        const a = (r / rootCount) * Math.PI * 2 + rand() * 0.4;
+        const root = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.2, isCrimson ? 3.2 : 2.2, 5),
+          trunkMat
         );
-        crown.rotation.y = rand() * Math.PI * 2;
-        crown.castShadow = true;
-        g.add(crown);
+        root.position.set(Math.cos(a) * (isCrimson ? 0.58 : 0.36), isCrimson ? 1.1 : 0.8, Math.sin(a) * (isCrimson ? 0.58 : 0.36));
+        root.rotation.set(Math.sin(a) * 0.46, 0, -Math.cos(a) * 0.46);
+        g.add(root);
+      }
+
+      if (isPine) {
+        // Multi-tier conifer pine silhouette
+        for (let i = 0; i < 3; i++) {
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(2.6 - i * 0.55, 3.8 - i * 0.4, 7),
+            i === 2 ? leafBright : leafDark
+          );
+          cone.position.y = f.height * (0.56 + i * 0.22);
+          cone.rotation.y = rand() * Math.PI * 2;
+          cone.castShadow = true;
+          g.add(cone);
+        }
+      } else {
+        // Layered broad umbrella / crimson billowing canopy clusters
+        const clusterCount = 4 + Math.floor(rand() * 2);
+        for (let i = 0; i < clusterCount; i++) {
+          const rad = 2.1 + rand() * 2.2;
+          const mat = i >= clusterCount - 2 ? leafBright : leafDark;
+          const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), mat);
+          crown.scale.set(1.32, isCrimson ? 0.62 + rand() * 0.18 : 0.42 + rand() * 0.18, 1.24);
+          crown.position.set(
+            (rand() - 0.5) * 2.8,
+            f.height * (0.74 + i * 0.08),
+            (rand() - 0.5) * 2.8
+          );
+          crown.rotation.y = rand() * Math.PI * 2;
+          crown.castShadow = true;
+          g.add(crown);
+        }
       }
       return g;
     }

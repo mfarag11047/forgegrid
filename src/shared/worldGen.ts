@@ -52,7 +52,15 @@ export interface WorldStructureDef {
   accent: 'crimson' | 'acidLime' | 'bioTeal' | 'magenta';
 }
 
-export type NaturalLandmarkKind = 'rock_arch' | 'basalt_columns' | 'crystal_spire' | 'mesa_butte';
+export type NaturalLandmarkKind =
+  | 'rock_arch'
+  | 'basalt_columns'
+  | 'crystal_spire'
+  | 'mesa_butte'
+  | 'titan_tree'
+  | 'tiered_spire'
+  | 'coral_reef_shelf'
+  | 'crimson_cairn_grove';
 
 export interface NaturalLandmarkDef {
   id: string;
@@ -235,6 +243,56 @@ export const WORLD_STRUCTURES: WorldStructureDef[] = [
  * natural stone arches, volcanic hexagonal basalt column clusters, glowing cryogenic crystal spires & canyon mesas.
  */
 export const WORLD_LANDMARKS: NaturalLandmarkDef[] = [
+  // --- Monumental Ancient Titan Mega-Trees (Framing the Spawn Dense Forest & Valley Ridges!) ---
+  { id: 'lm_titan_spawn_nw', kind: 'titan_tree', x: -32, z: -26, rotY: 0.4, scale: 1.05 },
+  { id: 'lm_titan_spawn_ne', kind: 'titan_tree', x: 34, z: -8, rotY: 1.9, scale: 1.1 },
+  { id: 'lm_titan_spawn_w', kind: 'titan_tree', x: -26, z: 10, rotY: 2.6, scale: 1.0 },
+  { id: 'lm_titan_spawn_e', kind: 'titan_tree', x: 25, z: 16, rotY: 0.9, scale: 1.05 },
+  { id: 'lm_titan_spawn_s', kind: 'titan_tree', x: -4, z: 28, rotY: 3.8, scale: 1.15 },
+  { id: 'lm_titan_spawn_n', kind: 'titan_tree', x: 4, z: -38, rotY: 5.1, scale: 1.12 },
+  // Outer Titan Canopy Giants crowning elevated forest ridges & sunken valley overlooks
+  { id: 'lm_titan_mid_nw', kind: 'titan_tree', x: -54, z: -14, rotY: 1.2, scale: 1.2 },
+  { id: 'lm_titan_mid_s', kind: 'titan_tree', x: 36, z: 54, rotY: 2.4, scale: 1.18 },
+  { id: 'lm_titan_mid_sw', kind: 'titan_tree', x: -52, z: 48, rotY: 4.2, scale: 1.22 },
+  { id: 'lm_titan_mid_ne', kind: 'titan_tree', x: 56, z: -16, rotY: 0.6, scale: 1.15 },
+  { id: 'lm_titan_outer_s', kind: 'titan_tree', x: -32, z: 146, rotY: 3.1, scale: 1.25 },
+  { id: 'lm_titan_outer_n', kind: 'titan_tree', x: -28, z: -146, rotY: 5.4, scale: 1.2 },
+
+  // --- Elevated Terraced Rock Spires (Flanking Winding Sunken Valleys & Spire Coast Lagoons!) ---
+  // NE Spire Coast terraced lagoon spires (overhanging slate-teal shelves + violet coral crowns)
+  { id: 'lm_spire_ne1', kind: 'tiered_spire', x: 74, z: -102, rotY: 0.3, scale: 1.15 },
+  { id: 'lm_spire_ne2', kind: 'tiered_spire', x: 128, z: -70, rotY: 1.7, scale: 1.25 },
+  { id: 'lm_spire_ne3', kind: 'tiered_spire', x: 164, z: -112, rotY: 2.9, scale: 1.3 },
+  { id: 'lm_spire_ne4', kind: 'tiered_spire', x: 96, z: -164, rotY: 4.5, scale: 1.2 },
+  { id: 'lm_spire_ne5', kind: 'tiered_spire', x: 192, z: -42, rotY: 0.8, scale: 1.25 },
+  // SE Terraced Spire Valley spires (flanking winding lush canyon corridors)
+  { id: 'lm_spire_se1', kind: 'tiered_spire', x: 64, z: 26, rotY: 1.1, scale: 1.12 },
+  { id: 'lm_spire_se2', kind: 'tiered_spire', x: 108, z: 86, rotY: 2.4, scale: 1.28 },
+  { id: 'lm_spire_se3', kind: 'tiered_spire', x: 138, z: 18, rotY: 3.9, scale: 1.22 },
+  { id: 'lm_spire_se4', kind: 'tiered_spire', x: 192, z: 128, rotY: 5.2, scale: 1.32 },
+  { id: 'lm_spire_se5', kind: 'tiered_spire', x: 52, z: 132, rotY: 0.5, scale: 1.18 },
+  // NW Obsidian Spire Valley spires (towering volcanic shelves framing misty pine corridors)
+  { id: 'lm_spire_nw1', kind: 'tiered_spire', x: -56, z: -56, rotY: 0.9, scale: 1.15 },
+  { id: 'lm_spire_nw2', kind: 'tiered_spire', x: -116, z: -50, rotY: 2.1, scale: 1.25 },
+  { id: 'lm_spire_nw3', kind: 'tiered_spire', x: -158, z: -98, rotY: 3.6, scale: 1.32 },
+  { id: 'lm_spire_nw4', kind: 'tiered_spire', x: -86, z: -168, rotY: 4.8, scale: 1.24 },
+  // SW Valley-Rim Titan Spires (mossy spire shelves with crown trees overlooking Crimson Bamboo Valley)
+  { id: 'lm_spire_sw1', kind: 'tiered_spire', x: -54, z: 92, rotY: 1.5, scale: 1.18 },
+  { id: 'lm_spire_sw2', kind: 'tiered_spire', x: -136, z: 162, rotY: 3.2, scale: 1.28 },
+
+  // --- NE Spire Coast Cantilevered Coral Reef Shelves (Alien Violet/Indigo Coral Outcrops) ---
+  { id: 'lm_coral_1', kind: 'coral_reef_shelf', x: 78, z: -62, rotY: 0.4, scale: 1.05 },
+  { id: 'lm_coral_2', kind: 'coral_reef_shelf', x: 102, z: -86, rotY: 2.1, scale: 1.15 },
+  { id: 'lm_coral_3', kind: 'coral_reef_shelf', x: 150, z: -112, rotY: 3.7, scale: 1.2 },
+  { id: 'lm_coral_4', kind: 'coral_reef_shelf', x: 162, z: -62, rotY: 5.0, scale: 1.1 },
+  { id: 'lm_coral_5', kind: 'coral_reef_shelf', x: 122, z: -152, rotY: 1.3, scale: 1.15 },
+
+  // --- SW Crimson Bamboo Forest Zen Cairn Groves (Stilt-Root Giants + Stacked Stone Cairns) ---
+  { id: 'lm_cairn_1', kind: 'crimson_cairn_grove', x: -78, z: 36, rotY: 0.6, scale: 1.05 },
+  { id: 'lm_cairn_2', kind: 'crimson_cairn_grove', x: -118, z: 62, rotY: 2.3, scale: 1.15 },
+  { id: 'lm_cairn_3', kind: 'crimson_cairn_grove', x: -166, z: 114, rotY: 4.1, scale: 1.12 },
+  { id: 'lm_cairn_4', kind: 'crimson_cairn_grove', x: -82, z: 146, rotY: 1.2, scale: 1.1 },
+
   // Natural Walk-Under Stone Archways (Amber Canyon & Basalt Ridge passes)
   { id: 'lm_arch_se1', kind: 'rock_arch', x: 92, z: 48, rotY: 0.55, scale: 1.1 },
   { id: 'lm_arch_se2', kind: 'rock_arch', x: 158, z: 142, rotY: -0.75, scale: 1.25 },
@@ -248,14 +306,14 @@ export const WORLD_LANDMARKS: NaturalLandmarkDef[] = [
   { id: 'lm_basalt_4', kind: 'basalt_columns', x: -48, z: -168, rotY: 0.9, scale: 1.25 },
   { id: 'lm_basalt_5', kind: 'basalt_columns', x: -214, z: -92, rotY: 2.1, scale: 1.2 },
 
-  // Giant Translucent Cryo / Sekiguchi Crystal Spires (SW Cryo-Mist Timberlands & Anomaly zones)
+  // Giant Translucent Cryo / Sekiguchi Crystal Spires (SW Crimson Gorge & Anomaly zones)
   { id: 'lm_crystal_1', kind: 'crystal_spire', x: -78, z: 68, rotY: 0.4, scale: 1.05 },
   { id: 'lm_crystal_2', kind: 'crystal_spire', x: -146, z: 54, rotY: -1.1, scale: 1.25 },
   { id: 'lm_crystal_3', kind: 'crystal_spire', x: -174, z: 184, rotY: 0.85, scale: 1.35 },
   { id: 'lm_crystal_4', kind: 'crystal_spire', x: -96, z: 178, rotY: 2.2, scale: 1.2 },
   { id: 'lm_crystal_5', kind: 'crystal_spire', x: 112, z: -186, rotY: -0.5, scale: 1.15 },
 
-  // Sculpted Layered Ochre Sandstone Mesa Buttes (SE Amber Badlands)
+  // Sculpted Layered Ochre Sandstone Mesa Buttes (SE Amber Spire Valleys)
   { id: 'lm_mesa_1', kind: 'mesa_butte', x: 72, z: 86, rotY: 0.25, scale: 1.05 },
   { id: 'lm_mesa_2', kind: 'mesa_butte', x: 144, z: 52, rotY: 1.1, scale: 1.2 },
   { id: 'lm_mesa_3', kind: 'mesa_butte', x: 204, z: 96, rotY: -0.6, scale: 1.35 },
@@ -380,8 +438,9 @@ export function isPointInMarsh(x: number, z: number, margin = 0): boolean {
 export function getTerrainHeight(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
 
-  // Keep starter factory clearing & immediate starter deposits perfectly level
-  const spawnBlend = smoothstep(32, 56, distOrigin);
+  // Keep starter factory clearing & immediate starter deposits perfectly level (r < 28m),
+  // then transition smoothly into mossy Titan Forest shelves & winding sunken trails
+  const spawnBlend = smoothstep(28, 52, distOrigin);
 
   // Flatten around every frontier Marathon outpost plateau so players can expand factories cleanly
   let padBlend = 1;
@@ -408,6 +467,18 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
+  // Ensure every frontier resource deposit sits on a cleanly buildable flat clearing (never on a steep terrace riser)
+  for (const np of WORLD_ORE_NODE_WORLD_COORDS) {
+    const dx = x - np.x;
+    const dz = z - np.z;
+    if (dx > -13 && dx < 13 && dz > -13 && dz < 13) {
+      const d = Math.hypot(dx, dz);
+      if (d < 12.5) {
+        padBlend = Math.min(padBlend, smoothstep(5.5, 12.5, d));
+      }
+    }
+  }
+
   // Keep marsh basins flat at waterline (y = 0)
   let marshBlend = 1;
   for (const p of MARSH_POOLS) {
@@ -426,29 +497,39 @@ export function getTerrainHeight(x: number, z: number): number {
   const valleyFlatMask = spawnBlend * padBlend * marshBlend;
   const bw = getBiomeWeights(x, z);
 
-  // Base rolling meadow hills
-  const hillA = Math.sin(x * 0.022 + 0.6) * Math.cos(z * 0.02 - 0.4);
-  const hillB = Math.sin((x + z) * 0.015 + 1.4) * 0.7;
+  // Base rolling mossy Titan Forest shelves & gentle valley trails
+  const hillA = Math.sin(x * 0.024 + 0.6) * Math.cos(z * 0.022 - 0.4);
+  const hillB = Math.sin((x + z) * 0.016 + 1.4) * 0.72;
   const hillC = Math.cos(x * 0.048 - z * 0.042) * 0.35;
-  const meadowHills = Math.max(0, (hillA + hillB + hillC + 0.35) * 4.2);
+  const meadowRaw = Math.max(0, (hillA + hillB + hillC + 0.38) * 4.4);
+  const meadowHills = Math.floor(meadowRaw / 2.2) * 2.2 + smoothstep(0.12, 0.88, (meadowRaw % 2.2) / 2.2) * 2.2;
 
-  // NW Obsidian Basalt Ridge: taller rugged terraced ridges (up to ~12m)
-  const basaltRaw = Math.max(0, (Math.sin(x * 0.024 - 0.8) * Math.cos(z * 0.022 + 0.5) + 0.62) * 7.0);
-  const basaltTerrace = Math.floor(basaltRaw / 3.0) * 3.0 + smoothstep(0.08, 0.92, (basaltRaw % 3.0) / 3.0) * 3.0;
+  // Winding sunken valley channel carving through outer highlands so elevated spires flank lush middle valleys
+  const valleyWiggleA = Math.sin((x - z) * 0.024 + Math.sin((x + z) * 0.014) * 1.45);
+  const valleyWiggleB = Math.sin((x + z) * 0.021 + Math.cos((x - z) * 0.013) * 1.35);
+  const valleyCorridorMask = smoothstep(0.18, 0.68, Math.min(Math.abs(valleyWiggleA), Math.abs(valleyWiggleB)));
 
-  // NE Bio-Teal Marsh Lagoons: low undulating wetland hummocks (0m–3.5m)
-  const marshHills = Math.max(0, (Math.sin(x * 0.03) * Math.sin(z * 0.028) + 0.35) * 2.2);
+  // NW Obsidian Spire Highlands: towering terraced basalt ridges (up to ~14m) flanking misty pine valleys
+  const basaltWave = Math.sin(x * 0.025 - 0.8) * Math.cos(z * 0.023 + 0.5) + 0.68;
+  const basaltRaw = Math.max(0, basaltWave * 7.8) * (0.18 + 0.82 * valleyCorridorMask);
+  const basaltTerrace = Math.floor(basaltRaw / 3.2) * 3.2 + smoothstep(0.08, 0.92, (basaltRaw % 3.2) / 3.2) * 3.2;
 
-  // SE Amber Canyon Badlands: stepped ochre mesas & dry canyon corridors (up to ~10.5m)
-  const canyonWave = Math.sin(x * 0.019 - z * 0.017 + 0.4) + 0.52 * Math.cos((x + z) * 0.015);
-  const canyonRaw = Math.max(0, (canyonWave + 0.46) * 6.0);
-  const canyonBench = Math.floor(canyonRaw / 3.2) * 3.2 + smoothstep(0.08, 0.92, (canyonRaw % 3.2) / 3.2) * 3.2;
+  // NE Spire Coast Lagoons: flat sandy-teal pools with stepped coastal limestone terraces rising between lagoons
+  const marshWave = Math.sin(x * 0.028 + 0.5) * Math.cos(z * 0.026 - 0.3) + 0.42;
+  const marshRaw = Math.max(0, marshWave * 3.6);
+  const marshHills = Math.floor(marshRaw / 1.8) * 1.8 + smoothstep(0.1, 0.9, (marshRaw % 1.8) / 1.8) * 1.8;
 
-  // SW Cryo-Mist Timberlands: sweeping pine-covered ridges & gorge basins (up to ~10m)
-  const cryoHills = Math.max(
+  // SE Amber Spire Valleys: bold stepped ochre sandstone ledges & elevated mesas split by lush sunken canyon floors
+  const canyonWave = Math.sin(x * 0.02 - z * 0.018 + 0.4) + 0.54 * Math.cos((x + z) * 0.016);
+  const canyonRaw = Math.max(0, (canyonWave + 0.52) * 6.8) * (0.16 + 0.84 * valleyCorridorMask);
+  const canyonBench = Math.floor(canyonRaw / 3.4) * 3.4 + smoothstep(0.08, 0.92, (canyonRaw % 3.4) / 3.4) * 3.4;
+
+  // SW Crimson Bamboo Jungle: undulating misty terraced ridges & winding moss-boulder stream gorges
+  const cryoRaw = Math.max(
     0,
-    (Math.sin(x * 0.019 + 1.2) * Math.cos(z * 0.023 - 0.7) + 0.5 * Math.sin(z * 0.036) + 0.45) * 5.8
-  );
+    (Math.sin(x * 0.021 + 1.2) * Math.cos(z * 0.024 - 0.7) + 0.48 * Math.sin(z * 0.035) + 0.46) * 5.8
+  ) * (0.25 + 0.75 * valleyCorridorMask);
+  const cryoHills = Math.floor(cryoRaw / 2.6) * 2.6 + smoothstep(0.12, 0.88, (cryoRaw % 2.6) / 2.6) * 2.6;
 
   const biomeHills =
     meadowHills * bw.starter_meadow +
@@ -575,6 +656,11 @@ export function getWorldOreNodes(): Array<{
   ];
 }
 
+const WORLD_ORE_NODE_WORLD_COORDS: Array<{ x: number; z: number }> = getWorldOreNodes().map((n) => ({
+  x: n.gx * TILE_SIZE,
+  z: n.gz * TILE_SIZE,
+}));
+
 /** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes). */
 export function isGameplayClearZone(
   x: number,
@@ -640,17 +726,31 @@ export function generateWorldFlora(
     };
   };
 
-  // Accessible edge trees & bushes right around the starter clearing perimeter
+  // Dense harvestable Titan Forest perimeter trees right around the starter clearing
   const starterEdgeTrees: Array<[number, number, number]> = [
-    [-13.5, -5.5, 12.5],
-    [-12.5, 2.5, 11.2],
-    [10.2, -7.2, 13.4],
-    [9.5, 4.5, 11.8],
-    [-6.5, 11.5, 13.0],
-    [6.5, 12.0, 12.2],
+    [-13.5, -5.5, 13.5],
+    [-12.5, 2.5, 12.2],
+    [-16.0, 8.5, 14.8],
+    [-15.0, -14.0, 14.2],
+    [10.2, -7.2, 13.8],
+    [9.5, 4.5, 12.6],
+    [13.8, 9.8, 15.0],
+    [14.2, -16.2, 13.6],
+    [-6.5, 11.5, 14.0],
+    [6.5, 12.0, 13.2],
+    [0.5, 16.5, 15.2],
+    [-10.8, 15.2, 13.8],
+    [11.2, 15.8, 14.4],
+    [-19.5, -1.5, 15.5],
+    [18.0, 11.2, 14.0],
+    [-2.5, -22.5, 14.8],
+    [8.2, -23.0, 13.4],
+    [-17.5, -21.5, 15.0],
   ];
   for (const [x, z, h] of starterEdgeTrees) {
-    addFlora('tree', x, z, h);
+    if (!isGameplayClearZone(x, z, oreNodes, 1.0) && !isPointInMarsh(x, z, -0.4)) {
+      addFlora('tree', x, z, h);
+    }
   }
 
   const starterEdgeBushes: Array<[number, number]> = [
@@ -662,49 +762,59 @@ export function generateWorldFlora(
     [-5.2, 3.8],
     [10.5, -14.5],
     [-10.5, -17.0],
+    [-14.2, 5.4],
+    [12.4, 6.8],
+    [-3.2, 13.4],
+    [4.6, 14.0],
+    [-15.8, -9.2],
+    [13.6, -11.4],
   ];
   for (const [x, z] of starterEdgeBushes) {
-    addFlora('bush', x, z, 0.85 + rand() * 0.35);
+    addFlora('bush', x, z, 0.85 + rand() * 0.45);
   }
 
-  // Forest groves distributed across Starter Valley + lush SW Cryo-Mist Timberlands + wetland edges
-  // (Deliberately sparser in SE Amber Canyon & NW Basalt Ridge so biomes look visually distinct!)
+  // Dense harvestable forest groves distributed across the Spawn Titan Forest, SW Crimson Bamboo Jungle,
+  // NE Spire Coast, and sunken valleys of NW/SE (complemented by GPU-instanced chunk canopy density!)
   const groveClusters = [
-    // Inner groves framing starter valley
-    { cx: 28, cz: -12, count: 12, spread: 11 },
-    { cx: 30, cz: 10, count: 9, spread: 10 },
-    { cx: -28, cz: -8, count: 12, spread: 11 },
-    { cx: -30, cz: 12, count: 10, spread: 10 },
-    { cx: -26, cz: -46, count: 10, spread: 14 },
-    { cx: 22, cz: -52, count: 12, spread: 14 },
-    { cx: 0, cz: 36, count: 10, spread: 16 },
+    // Dense Spawn Titan Forest ring framing starter valley (close canopy sightlines!)
+    { cx: 24, cz: -12, count: 22, spread: 14 },
+    { cx: 26, cz: 14, count: 20, spread: 14 },
+    { cx: -26, cz: -10, count: 22, spread: 14 },
+    { cx: -28, cz: 14, count: 20, spread: 14 },
+    { cx: -24, cz: -40, count: 18, spread: 16 },
+    { cx: 20, cz: -44, count: 18, spread: 16 },
+    { cx: 0, cz: 32, count: 22, spread: 18 },
+    { cx: -44, cz: 2, count: 20, spread: 18 },
+    { cx: 44, cz: 4, count: 18, spread: 18 },
+    { cx: -38, cz: 36, count: 18, spread: 18 },
+    { cx: 36, cz: 38, count: 16, spread: 18 },
 
-    // SW Cryo-Mist Timberlands — dense towering pine forests!
-    { cx: -74, cz: 52, count: 22, spread: 24 },
-    { cx: -124, cz: 34, count: 24, spread: 26 },
-    { cx: -168, cz: 76, count: 22, spread: 26 },
-    { cx: -116, cz: 136, count: 24, spread: 28 },
-    { cx: -62, cz: 146, count: 20, spread: 24 },
-    { cx: -186, cz: 128, count: 20, spread: 26 },
-    { cx: -144, cz: 192, count: 18, spread: 26 },
+    // SW Crimson Bamboo Canopy Jungle — towering stilt-root red/coral forests!
+    { cx: -74, cz: 52, count: 28, spread: 24 },
+    { cx: -124, cz: 34, count: 28, spread: 26 },
+    { cx: -168, cz: 76, count: 26, spread: 26 },
+    { cx: -116, cz: 136, count: 28, spread: 28 },
+    { cx: -62, cz: 146, count: 24, spread: 24 },
+    { cx: -186, cz: 128, count: 24, spread: 26 },
+    { cx: -144, cz: 192, count: 22, spread: 26 },
 
-    // NE Marsh Lagoon cypress & shoreline groves
-    { cx: 68, cz: -98, count: 14, spread: 22 },
-    { cx: 146, cz: -52, count: 14, spread: 22 },
-    { cx: 126, cz: -146, count: 14, spread: 22 },
-    { cx: 196, cz: -102, count: 14, spread: 24 },
+    // NE Spire Coast Lagoon groves
+    { cx: 68, cz: -98, count: 16, spread: 22 },
+    { cx: 146, cz: -52, count: 16, spread: 22 },
+    { cx: 126, cz: -146, count: 16, spread: 22 },
+    { cx: 196, cz: -102, count: 16, spread: 24 },
 
-    // NW Basalt Ridge sparse foothill pines
-    { cx: -86, cz: -54, count: 10, spread: 20 },
-    { cx: -146, cz: -112, count: 10, spread: 22 },
-    { cx: -48, cz: -132, count: 12, spread: 22 },
-    { cx: 12, cz: -144, count: 12, spread: 22 },
+    // NW Obsidian Spire Valley pine groves
+    { cx: -86, cz: -54, count: 14, spread: 20 },
+    { cx: -146, cz: -112, count: 14, spread: 22 },
+    { cx: -48, cz: -132, count: 16, spread: 22 },
+    { cx: 12, cz: -144, count: 16, spread: 22 },
 
-    // SE Amber Canyon oasis pockets (sparse arid scrubland feel)
-    { cx: 74, cz: 68, count: 8, spread: 20 },
-    { cx: 152, cz: 82, count: 8, spread: 22 },
-    { cx: 92, cz: 164, count: 10, spread: 24 },
-    { cx: 28, cz: 118, count: 12, spread: 22 },
+    // SE Spire Valley floor lush oasis pockets
+    { cx: 74, cz: 68, count: 12, spread: 20 },
+    { cx: 152, cz: 82, count: 12, spread: 22 },
+    { cx: 92, cz: 164, count: 14, spread: 24 },
+    { cx: 28, cz: 118, count: 16, spread: 22 },
   ];
 
   for (const cluster of groveClusters) {
@@ -995,8 +1105,37 @@ export interface ChunkContent {
   cx: number;
   cz: number;
   grass: Array<{ x: number; y: number; z: number; sx: number; sy: number; rotY: number; leanX: number; leanZ: number }>;
-  ferns: Array<{ x: number; y: number; z: number; scale: number; rotY: number }>;
+  ferns: Array<{ x: number; y: number; z: number; scale: number; rotY: number; tint: number }>;
   boulders: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; rotY: number; mossy: boolean }>;
+  canopyTrees: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    crownScale: number;
+    rotY: number;
+    style: 'umbrella' | 'pine' | 'crimson';
+    tint: number;
+  }>;
+  bambooClusters: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scaleX: number;
+    scaleY: number;
+    rotY: number;
+    tint: number;
+  }>;
+  coralClusters: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+    tint: number;
+  }>;
   marshPools: MarshPoolDef[];
   outposts: OutpostDef[];
   structures: WorldStructureDef[];
@@ -1004,8 +1143,10 @@ export interface ChunkContent {
 }
 
 /**
- * Generates deterministic decorative content (grass, ferns, boulders, marsh pools, outposts,
- * man-made frontier structures, and natural geological landmarks) strictly scoped to a single 32m x 32m chunk.
+ * Generates deterministic decorative & dense forest content (grass, ferns, mossy boulders,
+ * GPU-instanced canopy/understory trees, dense crimson bamboo thickets, alien violet coral clusters,
+ * marsh pools, outposts, man-made structures, and natural spire/mega-tree landmarks) strictly scoped
+ * to a single 32m x 32m chunk.
  */
 export function generateChunkContent(
   cx: number,
@@ -1024,6 +1165,9 @@ export function generateChunkContent(
   const grass: ChunkContent['grass'] = [];
   const ferns: ChunkContent['ferns'] = [];
   const boulders: ChunkContent['boulders'] = [];
+  const canopyTrees: ChunkContent['canopyTrees'] = [];
+  const bambooClusters: ChunkContent['bambooClusters'] = [];
+  const coralClusters: ChunkContent['coralClusters'] = [];
 
   // Assign marsh pools, outposts, man-made structures & natural landmarks whose center falls inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -1035,16 +1179,170 @@ export function generateChunkContent(
   const centerZ = minZ + CHUNK_SIZE * 0.5;
   const centerDist = Math.hypot(centerX, centerZ);
   if (centerDist > 344) {
-    return { cx, cz, grass, ferns, boulders, marshPools, outposts, structures, landmarks };
+    return {
+      cx,
+      cz,
+      grass,
+      ferns,
+      boulders,
+      canopyTrees,
+      bambooClusters,
+      coralClusters,
+      marshPools,
+      outposts,
+      structures,
+      landmarks,
+    };
   }
 
   const chunkBiome = getBiomeAt(centerX, centerZ);
 
-  // Dense shoreline reeds around any marsh pools owned by this chunk
+  // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
+  if (centerDist < 268) {
+    const targetTrees =
+      chunkBiome === 'starter_meadow'
+        ? 18
+        : chunkBiome === 'cryo_timber'
+          ? 16
+          : chunkBiome === 'basalt_ridge'
+            ? 14
+            : chunkBiome === 'amber_canyon'
+              ? 12
+              : 10; // marsh_lagoon
+
+    for (let i = 0; i < targetTrees; i++) {
+      const tx = minX + rand() * CHUNK_SIZE;
+      const tz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(tx, tz) > 264) continue;
+      if (isGameplayClearZone(tx, tz, oreNodes, 1.35) || isPointInMarsh(tx, tz, -0.35)) continue;
+      const slope = getTerrainSlope(tx, tz);
+      if (slope > 0.52) continue;
+
+      const ty = getTerrainHeight(tx, tz);
+      const b = getBiomeAt(tx, tz);
+
+      // Height-reactive valley vs. elevated spire density in canyon & basalt biomes
+      if (b === 'amber_canyon' && ty > 5.0 && rand() > 0.28) continue;
+      if (b === 'basalt_ridge' && ty > 6.5 && rand() > 0.34) continue;
+
+      let style: 'umbrella' | 'pine' | 'crimson' = 'umbrella';
+      let tint = 0;
+      let height = 9.0 + rand() * 8.5;
+      let crownScale = 1.0 + rand() * 0.65;
+
+      if (b === 'starter_meadow') {
+        // Dense Titan Forest: layered emerald & lime umbrella canopies + occasional pink/violet blossom understory!
+        style = rand() < 0.16 ? 'pine' : 'umbrella';
+        const roll = rand();
+        if (roll < 0.38) {
+          tint = 0; // Deep emerald
+        } else if (roll < 0.7) {
+          tint = 1; // Lush mid-green
+        } else if (roll < 0.86) {
+          tint = 2; // Sunlit moss lime
+        } else if (roll < 0.95) {
+          tint = 3; // Pastel rose blossom understory (Image 1!)
+          height = 5.5 + rand() * 4.5;
+          crownScale = 0.8 + rand() * 0.45;
+        } else {
+          tint = 4; // Soft lavender blossom understory
+          height = 5.2 + rand() * 4.0;
+          crownScale = 0.78 + rand() * 0.4;
+        }
+      } else if (b === 'cryo_timber') {
+        // SW Crimson Bamboo Canopy Forest (Image 2!): towering coral-pink & scarlet canopies
+        style = 'crimson';
+        const roll = rand();
+        tint = roll < 0.44 ? 5 : roll < 0.78 ? 6 : 7;
+        height = 12.5 + rand() * 11.0;
+        crownScale = 1.15 + rand() * 0.65;
+      } else if (b === 'basalt_ridge') {
+        // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
+        style = 'pine';
+        tint = rand() < 0.6 ? 8 : 9;
+        height = 10.5 + rand() * 10.0;
+        crownScale = 0.95 + rand() * 0.55;
+      } else if (b === 'amber_canyon') {
+        // SE Spire Valleys: lush green/blossom valley oasis groves, windswept umbrella crowns on shelves
+        style = 'umbrella';
+        const roll = rand();
+        tint = ty < 4.5 ? (roll < 0.45 ? 1 : roll < 0.8 ? 2 : 3) : 2;
+        height = ty < 4.5 ? 8.5 + rand() * 7.5 : 6.2 + rand() * 4.5;
+        crownScale = 0.9 + rand() * 0.55;
+      } else {
+        // NE Spire Coast Lagoons: coastal umbrella canopies & dark cypress
+        style = rand() < 0.35 ? 'pine' : 'umbrella';
+        tint = rand() < 0.5 ? 9 : rand() < 0.85 ? 1 : 4;
+        height = 8.0 + rand() * 7.5;
+        crownScale = 0.95 + rand() * 0.55;
+      }
+
+      canopyTrees.push({
+        x: tx,
+        y: ty,
+        z: tz,
+        height,
+        crownScale,
+        rotY: rand() * Math.PI * 2,
+        style,
+        tint,
+      });
+    }
+  }
+
+  // --- 2. Dense Vertical Bamboo Stalk Thickets (SW Crimson Jungle + light wetland edges!) ---
+  if (centerDist < 262 && (chunkBiome === 'cryo_timber' || chunkBiome === 'starter_meadow' || chunkBiome === 'marsh_lagoon')) {
+    const bambooCount = chunkBiome === 'cryo_timber' ? 20 : chunkBiome === 'marsh_lagoon' ? 5 : 4;
+    for (let i = 0; i < bambooCount; i++) {
+      const bx = minX + rand() * CHUNK_SIZE;
+      const bz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(bx, bz) > 258) continue;
+      if (isGameplayClearZone(bx, bz, oreNodes, 1.1) || isPointInMarsh(bx, bz, -0.15)) continue;
+      if (getTerrainSlope(bx, bz) > 0.5) continue;
+      const by = getTerrainHeight(bx, bz);
+      if (by > 13) continue;
+      const b = getBiomeAt(bx, bz);
+      if (b !== 'cryo_timber' && b !== 'marsh_lagoon' && rand() > 0.35) continue;
+
+      bambooClusters.push({
+        x: bx,
+        y: by,
+        z: bz,
+        scaleX: 0.75 + rand() * 0.65,
+        scaleY: b === 'cryo_timber' ? 0.9 + rand() * 0.85 : 0.65 + rand() * 0.5,
+        rotY: rand() * Math.PI * 2,
+        tint: b === 'cryo_timber' ? (rand() < 0.65 ? 0 : 1) : 2, // 0: rust-red bamboo, 1: dark umber, 2: olive-teal reed
+      });
+    }
+  }
+
+  // --- 3. Alien Branching Violet/Indigo Coral Clusters (NE Spire Coast Lagoons — Image 3 left!) ---
+  if (centerDist < 262 && chunkBiome === 'marsh_lagoon') {
+    for (let i = 0; i < 14; i++) {
+      const rx = minX + rand() * CHUNK_SIZE;
+      const rz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(rx, rz) > 258) continue;
+      if (isGameplayClearZone(rx, rz, oreNodes, 1.1)) continue;
+      if (getTerrainSlope(rx, rz) > 0.62) continue;
+      const ry = getTerrainHeight(rx, rz);
+      coralClusters.push({
+        x: rx,
+        y: ry,
+        z: rz,
+        scale: 0.8 + rand() * 1.15,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.25,
+        leanZ: (rand() - 0.5) * 0.25,
+        tint: rand() < 0.55 ? 0 : rand() < 0.85 ? 1 : 2, // 0: indigo-violet, 1: orchid-magenta, 2: coastal cyan-purple
+      });
+    }
+  }
+
+  // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
   for (const p of marshPools) {
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 42; i++) {
       const a = rand() * Math.PI * 2;
-      const rf = 0.92 + rand() * 0.34;
+      const rf = 0.92 + rand() * 0.36;
       const lx = Math.cos(a) * p.rx * rf;
       const lz = Math.sin(a) * p.rz * rf;
       const c = Math.cos(p.rot);
@@ -1057,7 +1355,7 @@ export function generateChunkContent(
         y: getTerrainHeight(gx, gz),
         z: gz,
         sx: 0.8 + rand() * 0.65,
-        sy: 0.75 + rand() * 1.05,
+        sy: 0.8 + rand() * 1.15,
         rotY: rand() * Math.PI * 2,
         leanX: (rand() - 0.5) * 0.3,
         leanZ: (rand() - 0.5) * 0.3,
@@ -1065,58 +1363,78 @@ export function generateChunkContent(
     }
   }
 
-  // Biome-varied meadow grass density (lush in Starter/Marsh/Cryo, sparser in Basalt/Amber Canyon)
+  // --- 5. Biome-Varied Lush Forest Floor Grass ---
   const baseGrass =
-    chunkBiome === 'amber_canyon'
-      ? 22
-      : chunkBiome === 'basalt_ridge'
-        ? 26
-        : chunkBiome === 'marsh_lagoon'
-          ? 64
-          : 54;
-  const grassCount = centerDist < 252 ? baseGrass : 18;
+    chunkBiome === 'starter_meadow'
+      ? 86
+      : chunkBiome === 'marsh_lagoon'
+        ? 78
+        : chunkBiome === 'cryo_timber'
+          ? 74
+          : chunkBiome === 'amber_canyon'
+            ? 42
+            : 46;
+  const grassCount = centerDist < 258 ? baseGrass : 18;
   for (let i = 0; i < grassCount; i++) {
     const gx = minX + rand() * CHUNK_SIZE;
     const gz = minZ + rand() * CHUNK_SIZE;
     if (isGameplayClearZone(gx, gz, oreNodes, 0.2) || isPointInMarsh(gx, gz, -0.3)) continue;
     const gy = getTerrainHeight(gx, gz);
-    if (gy > 14) continue;
+    if (gy > 15) continue;
     grass.push({
       x: gx,
       y: gy,
       z: gz,
-      sx: 0.7 + rand() * 0.85,
-      sy: 0.45 + rand() * 0.85,
+      sx: 0.72 + rand() * 0.9,
+      sy: 0.5 + rand() * 0.95,
       rotY: rand() * Math.PI * 2,
-      leanX: (rand() - 0.5) * 0.28,
-      leanZ: (rand() - 0.5) * 0.28,
+      leanX: (rand() - 0.5) * 0.3,
+      leanZ: (rand() - 0.5) * 0.3,
     });
   }
 
-  // Broad woodland ferns (dense in Cryo Timberlands & Marsh, rare in Amber Canyon)
+  // --- 6. Dense Multi-Frond Woodland Ferns & Forest Understory ---
   const baseFerns =
-    chunkBiome === 'cryo_timber' || chunkBiome === 'marsh_lagoon'
-      ? 18
-      : chunkBiome === 'amber_canyon'
-        ? 4
-        : 12;
-  const fernCount = centerDist < 252 ? baseFerns : 5;
+    chunkBiome === 'starter_meadow'
+      ? 28
+      : chunkBiome === 'cryo_timber'
+        ? 26
+        : chunkBiome === 'marsh_lagoon'
+          ? 22
+          : chunkBiome === 'basalt_ridge'
+            ? 18
+            : 14;
+  const fernCount = centerDist < 258 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
     const fz = minZ + rand() * CHUNK_SIZE;
-    if (isGameplayClearZone(fx, fz, oreNodes, 0.7) || isPointInMarsh(fx, fz, -0.2)) continue;
+    if (isGameplayClearZone(fx, fz, oreNodes, 0.6) || isPointInMarsh(fx, fz, -0.2)) continue;
     const fy = getTerrainHeight(fx, fz);
-    if (fy > 12) continue;
+    if (fy > 14) continue;
+    const fb = getBiomeAt(fx, fz);
+    const tint =
+      fb === 'cryo_timber'
+        ? rand() < 0.65
+          ? 1 // warm crimson/rust understory fern
+          : 0
+        : fb === 'marsh_lagoon'
+          ? 2 // teal-moss coastal fern
+          : fb === 'amber_canyon'
+            ? fy < 4.5
+              ? 0
+              : 3 // arid golden scrub
+            : 0; // lush emerald forest fern
     ferns.push({
       x: fx,
       y: fy,
       z: fz,
-      scale: 0.65 + rand() * 1.1,
+      scale: 0.75 + rand() * 1.25,
       rotY: rand() * Math.PI * 2,
+      tint,
     });
   }
 
-  // Distant mountain rim rock outcrops (all playable interior stones <= 254m are mineable WorldState.flora stones)
+  // --- 7. Mossy Forest Ledge Rocks & Outer Mountain Outcrops ---
   if (centerDist > 246) {
     const boulderCount = 6;
     for (let i = 0; i < boulderCount; i++) {
@@ -1136,7 +1454,46 @@ export function generateChunkContent(
         mossy: false,
       });
     }
+  } else if (
+    chunkBiome === 'starter_meadow' ||
+    chunkBiome === 'cryo_timber' ||
+    chunkBiome === 'basalt_ridge' ||
+    chunkBiome === 'marsh_lagoon'
+  ) {
+    // Low mossy forest floor rock outcrops for organic ground layering (like Images 1 & 2!)
+    const outcropCount = chunkBiome === 'starter_meadow' || chunkBiome === 'cryo_timber' ? 3 : 2;
+    for (let i = 0; i < outcropCount; i++) {
+      const rx = minX + rand() * CHUNK_SIZE;
+      const rz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(rx, rz, oreNodes, 1.5) || isPointInMarsh(rx, rz, -0.1)) continue;
+      if (getTerrainSlope(rx, rz) > 0.5) continue;
+      const ry = getTerrainHeight(rx, rz);
+      const baseScale = 1.15 + rand() * 1.45;
+      boulders.push({
+        x: rx,
+        y: ry + baseScale * 0.16,
+        z: rz,
+        sx: baseScale * (1.1 + rand() * 0.5),
+        sy: baseScale * (0.42 + rand() * 0.28),
+        sz: baseScale * (1.0 + rand() * 0.45),
+        rotY: rand() * Math.PI * 2,
+        mossy: chunkBiome !== 'basalt_ridge' || rand() < 0.45,
+      });
+    }
   }
 
-  return { cx, cz, grass, ferns, boulders, marshPools, outposts, structures, landmarks };
+  return {
+    cx,
+    cz,
+    grass,
+    ferns,
+    boulders,
+    canopyTrees,
+    bambooClusters,
+    coralClusters,
+    marshPools,
+    outposts,
+    structures,
+    landmarks,
+  };
 }

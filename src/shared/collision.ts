@@ -188,6 +188,23 @@ function buildStaticOBBs(): OBBCollider[] {
     } else if (lm.kind === 'mesa_butte') {
       pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 7.2, 7.2, -1, 4.0);
       pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0.3, -0.2, 5.4, 5.4, 3.8, 10.8);
+    } else if (lm.kind === 'titan_tree') {
+      // Monumental ancient Titan Mega-Tree flared buttress base & soaring trunk
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 3.4, 3.4, -1.5, 4.8);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 2.35, 2.35, 4.6, 22.0);
+    } else if (lm.kind === 'tiered_spire') {
+      // Elevated terraced rock spire with stepped walkable lower plinth & towering cantilevered shaft
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 5.6, 5.2, -1.5, 5.2);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0.4, -0.2, 4.2, 3.9, 5.0, 14.5);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, -0.3, 0.3, 3.5, 3.3, 14.2, 23.0);
+    } else if (lm.kind === 'coral_reef_shelf') {
+      // Cantilevered coastal limestone shelf + alien coral outcrop
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 4.8, 3.6, -1.0, 3.2);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0.8, 0.2, 3.6, 2.8, 3.0, 6.4);
+    } else if (lm.kind === 'crimson_cairn_grove') {
+      // Zen stacked river-stone cairn in center + towering stilt-rooted crimson giant beside it
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 2.2, 2.2, -1.0, 4.6);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, -4.6, -1.2, 2.1, 2.1, -1.0, 18.5);
     }
   }
 
@@ -196,7 +213,7 @@ function buildStaticOBBs(): OBBCollider[] {
 
 const STATIC_OBB_COLLIDERS: OBBCollider[] = buildStaticOBBs();
 
-/** Lightweight cache of deterministic boulder colliders per 32m chunk (matches WorldChunkStreamer). */
+/** Lightweight cache of deterministic boulder, canopy tree & coral colliders per 32m chunk (matches WorldChunkStreamer). */
 const chunkBoulderCache = new Map<string, CylinderCollider[]>();
 
 function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCollider[] {
@@ -213,6 +230,36 @@ function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCo
     minY: b.y - b.sy,
     maxY: b.y + b.sy * 0.72,
   }));
+
+  for (const t of content.canopyTrees) {
+    colliders.push({
+      x: t.x,
+      z: t.z,
+      radius: t.style === 'crimson' ? 0.56 : 0.42,
+      minY: t.y - 0.5,
+      maxY: t.y + t.height * 0.78,
+    });
+  }
+
+  for (const bm of content.bambooClusters) {
+    colliders.push({
+      x: bm.x,
+      z: bm.z,
+      radius: 0.45 * bm.scaleX,
+      minY: bm.y - 0.5,
+      maxY: bm.y + 8.5 * bm.scaleY,
+    });
+  }
+
+  for (const cr of content.coralClusters) {
+    colliders.push({
+      x: cr.x,
+      z: cr.z,
+      radius: 0.78 * cr.scale,
+      minY: cr.y - 0.5,
+      maxY: cr.y + 2.4 * cr.scale,
+    });
+  }
 
   // Cap cache size cleanly so memory stays tiny during huge exploration
   if (chunkBoulderCache.size > 48) {

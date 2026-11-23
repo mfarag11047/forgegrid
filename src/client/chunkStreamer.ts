@@ -20,10 +20,69 @@ import {
 } from './marathonStyle';
 
 const LOAD_RADIUS_CHUNKS = 5; // ~160-180m around player across doubled map
-const DETAIL_LOD_DIST = 92;   // grass, ferns, lily pads & fine props visible only inside active view <= 92m
-const MACRO_LOD_DIST = 195;   // outpost megastructures, viaducts, arches & lagoons visible inside view <= 195m
+const DETAIL_LOD_DIST = 104;  // grass, ferns, lily pads & fine understory props visible <= 104m
+const MACRO_LOD_DIST = 195;   // forest canopies, spires, titan trees, outposts & lagoons visible <= 195m
 const UNLOAD_DIST = 215;      // chunks beyond 215m are disposed from GPU memory
 const MAX_CHUNKS_PER_FRAME = 2; // frame-budgeted streaming to prevent frame hitches
+
+/** Merges multiple primitive BufferGeometries into a single GPU-instantiable BufferGeometry (1 draw call!). */
+function mergeStaticGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const parts = geos.map((src) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    return g;
+  });
+  let totalVerts = 0;
+  for (const p of parts) totalVerts += p.attributes.position.count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const p of parts) {
+    const pos = p.attributes.position as THREE.BufferAttribute;
+    const norm = p.attributes.normal as THREE.BufferAttribute;
+    positions.set(pos.array as Float32Array, offset);
+    normals.set(norm.array as Float32Array, offset);
+    offset += pos.count * 3;
+    p.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+const CANOPY_TINT_PALETTE = [
+  new THREE.Color('#254624'), // 0: Deep Titan Forest emerald
+  new THREE.Color('#39632c'), // 1: Lush canopy mid-green
+  new THREE.Color('#5a8436'), // 2: Sunlit moss lime
+  new THREE.Color('#df8ba4'), // 3: Pastel rose blossom understory
+  new THREE.Color('#8e7ec8'), // 4: Soft lavender understory
+  new THREE.Color('#db4c6c'), // 5: Vibrant crimson jungle canopy
+  new THREE.Color('#b53349'), // 6: Deep autumn scarlet canopy
+  new THREE.Color('#f092a8'), // 7: Pale sakura rose canopy
+  new THREE.Color('#1d3a2c'), // 8: Dark alpine pine
+  new THREE.Color('#294f47'), // 9: Blue-spruce / coastal cypress
+];
+
+const FERN_TINT_PALETTE = [
+  new THREE.Color('#375c28'), // 0: Emerald forest fern
+  new THREE.Color('#7a3235'), // 1: Crimson bamboo understory fern
+  new THREE.Color('#2c6654'), // 2: Coastal spire teal fern
+  new THREE.Color('#7b6d36'), // 3: Arid golden scrub
+];
+
+const BAMBOO_TINT_PALETTE = [
+  new THREE.Color('#7d3228'), // 0: Burnt rust crimson bamboo
+  new THREE.Color('#4d2621'), // 1: Deep umber bamboo culms
+  new THREE.Color('#4a6636'), // 2: Wetland reed bamboo
+];
+
+const CORAL_TINT_PALETTE = [
+  new THREE.Color('#6646a8'), // 0: Indigo-violet alien coral
+  new THREE.Color('#9a489c'), // 1: Orchid-magenta coral
+  new THREE.Color('#4d70b5'), // 2: Coastal blue-violet coral
+];
 
 interface AnimatedPoiDoor {
   worldX: number;
@@ -77,6 +136,24 @@ export class WorldChunkStreamer {
   private rockMat: THREE.MeshStandardMaterial;
   private mossCapGeo: THREE.BufferGeometry;
   private mossCapMat: THREE.MeshStandardMaterial;
+  // Shared GPU-instanced dense forest, crimson bamboo & alien coral pools
+  private umbrellaTrunkGeo: THREE.BufferGeometry;
+  private umbrellaCrownGeo: THREE.BufferGeometry;
+  private pineTrunkGeo: THREE.BufferGeometry;
+  private pineCrownGeo: THREE.BufferGeometry;
+  private crimsonTrunkGeo: THREE.BufferGeometry;
+  private crimsonCrownGeo: THREE.BufferGeometry;
+  private bambooGeo: THREE.BufferGeometry;
+  private coralGeo: THREE.BufferGeometry;
+  private barkDarkMat: THREE.MeshStandardMaterial;
+  private barkPaleMat: THREE.MeshStandardMaterial;
+  private foliageTintMat: THREE.MeshStandardMaterial;
+  private bambooTintMat: THREE.MeshStandardMaterial;
+  private coralTintMat: THREE.MeshStandardMaterial;
+  private coastalRockMat: THREE.MeshStandardMaterial;
+  private coastalRockDarkMat: THREE.MeshStandardMaterial;
+  private cairnStoneMat: THREE.MeshStandardMaterial;
+  private vineMat: THREE.MeshStandardMaterial;
   private bankGeo: THREE.BufferGeometry;
   private bankMat: THREE.MeshStandardMaterial;
   private waterGeo: THREE.BufferGeometry;
@@ -111,11 +188,161 @@ export class WorldChunkStreamer {
   constructor(private scene: THREE.Scene) {
     this.bladeGeo = new THREE.ConeGeometry(0.11, 0.95, 3);
     this.bladeGeo.translate(0, 0.45, 0);
-    this.grassMat = new THREE.MeshStandardMaterial({ color: '#587036', roughness: 0.88 });
+    this.grassMat = new THREE.MeshStandardMaterial({ color: '#567534', roughness: 0.88 });
 
-    this.fernGeo = new THREE.ConeGeometry(0.75, 0.45, 5);
-    this.fernGeo.translate(0, 0.22, 0);
-    this.fernMat = new THREE.MeshStandardMaterial({ color: '#39572b', roughness: 0.84 });
+    // Multi-frond radiating woodland fern rosette (5 angled fronds merged into 1 draw call!)
+    const frondParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const frond = new THREE.ConeGeometry(0.26, 1.05, 4);
+      frond.scale(1.0, 1.0, 0.24);
+      frond.rotateX(0.95);
+      frond.rotateY(a);
+      frond.translate(Math.sin(a) * 0.32, 0.28, Math.cos(a) * 0.32);
+      frondParts.push(frond);
+    }
+    this.fernGeo = mergeStaticGeos(frondParts);
+    for (const p of frondParts) p.dispose();
+    this.fernMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
+
+    // Shared GPU-instanced dense canopy & understory tree geometries (normalized height = 1.0)
+    const uTrunkParts: THREE.BufferGeometry[] = [];
+    const uStem = new THREE.CylinderGeometry(0.16, 0.36, 0.88, 7);
+    uStem.translate(0, 0.44, 0);
+    uTrunkParts.push(uStem);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.3;
+      const root = new THREE.CylinderGeometry(0.08, 0.22, 0.34, 5);
+      root.rotateZ(0.42);
+      root.rotateY(a);
+      root.translate(Math.cos(a) * 0.24, 0.14, -Math.sin(a) * 0.24);
+      uTrunkParts.push(root);
+    }
+    this.umbrellaTrunkGeo = mergeStaticGeos(uTrunkParts);
+    for (const p of uTrunkParts) p.dispose();
+
+    const uCrownParts: THREE.BufferGeometry[] = [];
+    const uCap1 = new THREE.DodecahedronGeometry(2.6, 0);
+    uCap1.scale(1.25, 0.38, 1.18);
+    uCap1.translate(0, 0.2, 0);
+    const uCap2 = new THREE.DodecahedronGeometry(2.0, 0);
+    uCap2.scale(1.2, 0.36, 1.15);
+    uCap2.translate(1.3, -0.55, 0.85);
+    const uCap3 = new THREE.DodecahedronGeometry(1.85, 0);
+    uCap3.scale(1.18, 0.35, 1.15);
+    uCap3.translate(-1.25, -0.4, -0.75);
+    uCrownParts.push(uCap1, uCap2, uCap3);
+    this.umbrellaCrownGeo = mergeStaticGeos(uCrownParts);
+    for (const p of uCrownParts) p.dispose();
+
+    // Tall Alpine Conifer / Pine (3 stacked flared tiers)
+    this.pineTrunkGeo = new THREE.CylinderGeometry(0.11, 0.32, 0.85, 6);
+    this.pineTrunkGeo.translate(0, 0.42, 0);
+    const pCrownParts: THREE.BufferGeometry[] = [];
+    const pTier1 = new THREE.ConeGeometry(2.35, 3.2, 7);
+    pTier1.translate(0, -1.2, 0);
+    const pTier2 = new THREE.ConeGeometry(1.85, 2.9, 7);
+    pTier2.translate(0, 0.65, 0);
+    const pTier3 = new THREE.ConeGeometry(1.2, 2.5, 6);
+    pTier3.translate(0, 2.35, 0);
+    pCrownParts.push(pTier1, pTier2, pTier3);
+    this.pineCrownGeo = mergeStaticGeos(pCrownParts);
+    for (const p of pCrownParts) p.dispose();
+
+    // Crimson Bamboo Canopy Giant (pale trunk + 5 arched exposed stilt/prop roots + high billowing canopy!)
+    const cTrunkParts: THREE.BufferGeometry[] = [];
+    const cStem = new THREE.CylinderGeometry(0.22, 0.34, 0.92, 7);
+    cStem.translate(0, 0.46, 0);
+    cTrunkParts.push(cStem);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const stilt = new THREE.CylinderGeometry(0.07, 0.14, 0.34, 5);
+      stilt.rotateZ(0.55);
+      stilt.rotateY(a);
+      stilt.translate(Math.cos(a) * 0.42, 0.13, -Math.sin(a) * 0.42);
+      cTrunkParts.push(stilt);
+    }
+    this.crimsonTrunkGeo = mergeStaticGeos(cTrunkParts);
+    for (const p of cTrunkParts) p.dispose();
+
+    const cCrownParts: THREE.BufferGeometry[] = [];
+    const cDome1 = new THREE.DodecahedronGeometry(2.75, 0);
+    cDome1.scale(1.22, 0.68, 1.18);
+    cDome1.translate(0, 0.4, 0);
+    const cDome2 = new THREE.DodecahedronGeometry(2.1, 0);
+    cDome2.scale(1.15, 0.6, 1.12);
+    cDome2.translate(1.45, -0.5, 0.95);
+    const cDome3 = new THREE.DodecahedronGeometry(1.95, 0);
+    cDome3.scale(1.12, 0.58, 1.15);
+    cDome3.translate(-1.35, -0.25, -1.05);
+    cCrownParts.push(cDome1, cDome2, cDome3);
+    this.crimsonCrownGeo = mergeStaticGeos(cCrownParts);
+    for (const p of cCrownParts) p.dispose();
+
+    // Dense Bamboo Reed Stalk Cluster (7 slender tall vertical culms + upper leaf tufts -> 1 draw call!)
+    const bmParts: THREE.BufferGeometry[] = [];
+    const bmOffsets: Array<[number, number, number, number, number]> = [
+      [0, 0, 9.6, 0.03, -0.02],
+      [0.42, 0.28, 8.4, -0.05, 0.04],
+      [-0.38, 0.32, 10.2, 0.04, 0.05],
+      [0.24, -0.45, 7.8, -0.04, -0.05],
+      [-0.44, -0.26, 9.0, 0.06, -0.03],
+      [0.62, -0.1, 6.8, -0.07, 0.03],
+      [-0.14, 0.58, 7.5, 0.02, 0.06],
+    ];
+    for (const [ox, oz, h, rx, rz] of bmOffsets) {
+      const stalk = new THREE.CylinderGeometry(0.055, 0.095, h, 5);
+      stalk.rotateX(rx);
+      stalk.rotateZ(rz);
+      stalk.translate(ox, h * 0.5, oz);
+      bmParts.push(stalk);
+
+      const tuft = new THREE.ConeGeometry(0.42, 1.35, 5);
+      tuft.translate(ox + rz * h * 0.3, h * 0.88, oz - rx * h * 0.3);
+      bmParts.push(tuft);
+    }
+    this.bambooGeo = mergeStaticGeos(bmParts);
+    for (const p of bmParts) p.dispose();
+
+    // Alien Branching Violet/Indigo Coral Cluster (6 radiating antler prongs -> 1 draw call!)
+    const coralParts: THREE.BufferGeometry[] = [];
+    const coralBase = new THREE.DodecahedronGeometry(0.62, 0);
+    coralBase.scale(1.2, 0.55, 1.2);
+    coralBase.translate(0, 0.22, 0);
+    coralParts.push(coralBase);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.2;
+      const len = 1.4 + (i % 3) * 0.45;
+      const branch = new THREE.CylinderGeometry(0.11, 0.24, len, 5);
+      branch.rotateZ(0.48 + (i % 2) * 0.18);
+      branch.rotateY(a);
+      branch.translate(Math.cos(a) * (len * 0.36), len * 0.48, -Math.sin(a) * (len * 0.36));
+      coralParts.push(branch);
+
+      const fork = new THREE.CylinderGeometry(0.07, 0.14, len * 0.52, 5);
+      fork.rotateZ(-0.35);
+      fork.rotateY(a + 0.3);
+      fork.translate(Math.cos(a) * (len * 0.55), len * 0.72, -Math.sin(a) * (len * 0.55));
+      coralParts.push(fork);
+    }
+    this.coralGeo = mergeStaticGeos(coralParts);
+    for (const p of coralParts) p.dispose();
+
+    this.barkDarkMat = new THREE.MeshStandardMaterial({ color: '#3b3328', roughness: 0.94 });
+    this.barkPaleMat = new THREE.MeshStandardMaterial({ color: '#787d72', roughness: 0.9 });
+    this.foliageTintMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
+    this.bambooTintMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86 });
+    this.coralTintMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.58,
+      metalness: 0.08,
+      emissive: '#221038',
+      emissiveIntensity: 0.22,
+    });
+    this.coastalRockMat = new THREE.MeshStandardMaterial({ color: '#4c6564', roughness: 0.9, metalness: 0.08 });
+    this.coastalRockDarkMat = new THREE.MeshStandardMaterial({ color: '#35484a', roughness: 0.94, metalness: 0.1 });
+    this.cairnStoneMat = new THREE.MeshStandardMaterial({ color: '#8f9694', roughness: 0.86, metalness: 0.05 });
+    this.vineMat = new THREE.MeshStandardMaterial({ color: '#3b5f2c', roughness: 0.9 });
 
     this.boulderGeo = new THREE.DodecahedronGeometry(1, 0);
     this.rockMat = new THREE.MeshStandardMaterial({ color: '#465047', roughness: 0.92, metalness: 0.05 });
@@ -333,21 +560,116 @@ export class WorldChunkStreamer {
       disposables.push(grassInst);
     }
 
-    // --- Detail LOD: Batched Instanced Ferns (1 draw call!) ---
+    // --- Detail LOD: Batched Instanced Multi-Frond Ferns (1 draw call with biome tinting!) ---
     if (content.ferns.length > 0) {
       const fernInst = new THREE.InstancedMesh(this.fernGeo, this.fernMat, content.ferns.length);
       for (let i = 0; i < content.ferns.length; i++) {
         const f = content.ferns[i];
         this.dummy.position.set(f.x, f.y, f.z);
         this.dummy.rotation.set(0, f.rotY, 0);
-        this.dummy.scale.set(f.scale, f.scale * 0.85, f.scale);
+        this.dummy.scale.set(f.scale, f.scale * 0.9, f.scale);
         this.dummy.updateMatrix();
         fernInst.setMatrixAt(i, this.dummy.matrix);
+        fernInst.setColorAt(i, FERN_TINT_PALETTE[f.tint % FERN_TINT_PALETTE.length]);
       }
       fernInst.instanceMatrix.needsUpdate = true;
+      if (fernInst.instanceColor) fernInst.instanceColor.needsUpdate = true;
       fernInst.frustumCulled = false;
       detailGroup.add(fernInst);
       disposables.push(fernInst);
+    }
+
+    // --- Macro LOD: GPU-Instanced Dense Forest Canopy & Understory Trees (by species!) ---
+    if (content.canopyTrees.length > 0) {
+      const umbrellaList = content.canopyTrees.filter((t) => t.style === 'umbrella');
+      const pineList = content.canopyTrees.filter((t) => t.style === 'pine');
+      const crimsonList = content.canopyTrees.filter((t) => t.style === 'crimson');
+
+      const spawnTreeBatch = (
+        list: typeof content.canopyTrees,
+        trunkGeo: THREE.BufferGeometry,
+        crownGeo: THREE.BufferGeometry,
+        barkMat: THREE.MeshStandardMaterial,
+        crownHeightFrac: number
+      ) => {
+        if (list.length === 0) return;
+        const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, list.length);
+        const crowns = new THREE.InstancedMesh(crownGeo, this.foliageTintMat, list.length);
+        for (let i = 0; i < list.length; i++) {
+          const t = list[i];
+          const trunkW = Math.max(0.8, t.height / 11.5);
+          this.dummy.position.set(t.x, t.y - 0.15, t.z);
+          this.dummy.rotation.set(0, t.rotY, 0);
+          this.dummy.scale.set(trunkW, t.height, trunkW);
+          this.dummy.updateMatrix();
+          trunks.setMatrixAt(i, this.dummy.matrix);
+
+          this.dummy.position.set(t.x, t.y + t.height * crownHeightFrac, t.z);
+          this.dummy.rotation.set(0, t.rotY * 1.37, 0);
+          this.dummy.scale.set(t.crownScale, t.crownScale, t.crownScale);
+          this.dummy.updateMatrix();
+          crowns.setMatrixAt(i, this.dummy.matrix);
+          crowns.setColorAt(i, CANOPY_TINT_PALETTE[t.tint % CANOPY_TINT_PALETTE.length]);
+        }
+        trunks.instanceMatrix.needsUpdate = true;
+        trunks.castShadow = true;
+        trunks.receiveShadow = true;
+        trunks.frustumCulled = false;
+        macroGroup.add(trunks);
+        disposables.push(trunks);
+
+        crowns.instanceMatrix.needsUpdate = true;
+        if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+        crowns.castShadow = true;
+        crowns.receiveShadow = true;
+        crowns.frustumCulled = false;
+        macroGroup.add(crowns);
+        disposables.push(crowns);
+      };
+
+      spawnTreeBatch(umbrellaList, this.umbrellaTrunkGeo, this.umbrellaCrownGeo, this.barkDarkMat, 0.84);
+      spawnTreeBatch(pineList, this.pineTrunkGeo, this.pineCrownGeo, this.barkDarkMat, 0.68);
+      spawnTreeBatch(crimsonList, this.crimsonTrunkGeo, this.crimsonCrownGeo, this.barkPaleMat, 0.88);
+    }
+
+    // --- Macro/Detail LOD: Dense Vertical Crimson Bamboo Stalk Thickets (1 draw call!) ---
+    if (content.bambooClusters.length > 0) {
+      const bmInst = new THREE.InstancedMesh(this.bambooGeo, this.bambooTintMat, content.bambooClusters.length);
+      for (let i = 0; i < content.bambooClusters.length; i++) {
+        const b = content.bambooClusters[i];
+        this.dummy.position.set(b.x, b.y - 0.1, b.z);
+        this.dummy.rotation.set(0, b.rotY, 0);
+        this.dummy.scale.set(b.scaleX, b.scaleY, b.scaleX);
+        this.dummy.updateMatrix();
+        bmInst.setMatrixAt(i, this.dummy.matrix);
+        bmInst.setColorAt(i, BAMBOO_TINT_PALETTE[b.tint % BAMBOO_TINT_PALETTE.length]);
+      }
+      bmInst.instanceMatrix.needsUpdate = true;
+      if (bmInst.instanceColor) bmInst.instanceColor.needsUpdate = true;
+      bmInst.castShadow = true;
+      bmInst.frustumCulled = false;
+      macroGroup.add(bmInst);
+      disposables.push(bmInst);
+    }
+
+    // --- Macro/Detail LOD: Alien Branching Violet/Indigo Coral Clusters (NE Spire Coast, 1 draw call!) ---
+    if (content.coralClusters.length > 0) {
+      const crInst = new THREE.InstancedMesh(this.coralGeo, this.coralTintMat, content.coralClusters.length);
+      for (let i = 0; i < content.coralClusters.length; i++) {
+        const c = content.coralClusters[i];
+        this.dummy.position.set(c.x, c.y - 0.08, c.z);
+        this.dummy.rotation.set(c.leanX, c.rotY, c.leanZ);
+        this.dummy.scale.setScalar(c.scale);
+        this.dummy.updateMatrix();
+        crInst.setMatrixAt(i, this.dummy.matrix);
+        crInst.setColorAt(i, CORAL_TINT_PALETTE[c.tint % CORAL_TINT_PALETTE.length]);
+      }
+      crInst.instanceMatrix.needsUpdate = true;
+      if (crInst.instanceColor) crInst.instanceColor.needsUpdate = true;
+      crInst.castShadow = true;
+      crInst.frustumCulled = false;
+      macroGroup.add(crInst);
+      disposables.push(crInst);
     }
 
     // --- Macro/Detail: Batched Boulders & Moss Caps ---
@@ -482,11 +804,11 @@ export class WorldChunkStreamer {
       detailGroup.add(detail);
     }
 
-    const minX = cx * CHUNK_SIZE - 8;
-    const maxX = (cx + 1) * CHUNK_SIZE + 8;
-    const minZ = cz * CHUNK_SIZE - 8;
-    const maxZ = (cz + 1) * CHUNK_SIZE + 8;
-    const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 44, maxZ));
+    const minX = cx * CHUNK_SIZE - 12;
+    const maxX = (cx + 1) * CHUNK_SIZE + 12;
+    const minZ = cz * CHUNK_SIZE - 12;
+    const maxZ = (cz + 1) * CHUNK_SIZE + 12;
+    const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 56, maxZ));
 
     this.scene.add(root);
     this.chunks.set(key, {
@@ -1406,6 +1728,236 @@ export class WorldChunkStreamer {
       cap.castShadow = true;
       cap.receiveShadow = true;
       macro.add(cap);
+    } else if (lm.kind === 'titan_tree') {
+      // Monumental Ancient Titan Mega-Tree (flared mossy buttress roots, gnarled limbs, cathedral canopy & hanging vines!)
+      const mossBarkMat = new THREE.MeshStandardMaterial({ color: '#39462d', roughness: 0.94 });
+      const canopyDeepMat = new THREE.MeshStandardMaterial({ color: '#214221', roughness: 0.86 });
+      const canopyMidMat = new THREE.MeshStandardMaterial({ color: '#38642b', roughness: 0.84 });
+      const canopySunMat = new THREE.MeshStandardMaterial({ color: '#588535', roughness: 0.82 });
+
+      // Massive deeply-anchored tapering column trunk
+      const mainTrunk = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.85, 22.5, 9), mossBarkMat);
+      mainTrunk.position.y = 9.8;
+      mainTrunk.castShadow = true;
+      mainTrunk.receiveShadow = true;
+      macro.add(mainTrunk);
+
+      // 6 flaring ancient root buttresses gripping the forest floor
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.25;
+        const buttress = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 7.2, 6), mossBarkMat);
+        buttress.position.set(Math.cos(a) * 2.55, 2.2, Math.sin(a) * 2.55);
+        buttress.rotation.set(Math.sin(a) * 0.42, 0, -Math.cos(a) * 0.42);
+        buttress.castShadow = true;
+        buttress.receiveShadow = true;
+        macro.add(buttress);
+      }
+
+      // 5 sweeping colossal canopy limbs + broad layered cathedral foliage crowns
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + 0.4;
+        const reach = 6.2 + (i % 2) * 2.2;
+        const limbY = 18.2 + (i % 3) * 1.4;
+        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.95, reach, 6), this.barkDarkMat);
+        limb.position.set(Math.cos(a) * (reach * 0.45), limbY, Math.sin(a) * (reach * 0.45));
+        limb.rotation.set(Math.sin(a) * 0.82, 0, -Math.cos(a) * 0.82);
+        limb.castShadow = true;
+        macro.add(limb);
+
+        const pad = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(4.6 + (i % 2) * 1.1, 0),
+          i % 3 === 0 ? canopySunMat : i % 2 === 0 ? canopyMidMat : canopyDeepMat
+        );
+        pad.scale.set(1.38, 0.44, 1.32);
+        pad.position.set(Math.cos(a) * (reach * 0.88), limbY + 2.8, Math.sin(a) * (reach * 0.88));
+        pad.castShadow = true;
+        pad.receiveShadow = true;
+        macro.add(pad);
+
+        // Hanging forest vine tendrils draping beneath major canopy boughs
+        const vine = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.04, 5.2 + (i % 3) * 1.4, 4), this.vineMat);
+        vine.position.set(Math.cos(a) * (reach * 0.72), limbY - 0.8, Math.sin(a) * (reach * 0.72));
+        detail.add(vine);
+      }
+
+      // Towering central cathedral crown cap
+      const crownCap = new THREE.Mesh(new THREE.DodecahedronGeometry(6.2, 0), canopyMidMat);
+      crownCap.scale.set(1.32, 0.46, 1.28);
+      crownCap.position.set(0, 23.6, 0);
+      crownCap.castShadow = true;
+      macro.add(crownCap);
+    } else if (lm.kind === 'tiered_spire') {
+      // Dramatic Satisfactory-style Elevated Terraced Rock Spire with cantilevered stone strata shelves!
+      const isCoast = biome === 'marsh_lagoon';
+      const isBasalt = biome === 'basalt_ridge';
+      const isCrimson = biome === 'cryo_timber';
+      const mainRock = isCoast
+        ? this.coastalRockMat
+        : isBasalt
+          ? this.basaltMat
+          : isCrimson
+            ? this.cairnStoneMat
+            : this.sandstoneMat;
+      const darkRock = isCoast
+        ? this.coastalRockDarkMat
+        : isBasalt
+          ? this.rockMat
+          : isCrimson
+            ? this.rockMat
+            : this.sandstoneDarkMat;
+
+      // Deep anchor plinth + 6 irregular cantilevered rock shelf strata rising to ~23m!
+      const tiers: Array<[number, number, number, number, number, number]> = [
+        // [ox, oz, y, topR, botR, h]
+        [0, 0, 0.6, 5.8, 7.6, 5.6],
+        [0.6, -0.4, 5.2, 6.4, 4.9, 3.6],
+        [-0.4, 0.5, 8.8, 4.8, 5.6, 3.8],
+        [0.7, 0.2, 12.6, 5.9, 4.3, 3.4],
+        [-0.5, -0.4, 16.2, 4.2, 4.9, 3.8],
+        [0.2, 0.3, 19.8, 5.4, 3.9, 3.2],
+      ];
+      for (let i = 0; i < tiers.length; i++) {
+        const [ox, oz, ty, tr, br, th] = tiers[i];
+        const slab = new THREE.Mesh(
+          new THREE.CylinderGeometry(tr, br, th, 8),
+          i % 2 === 0 ? darkRock : mainRock
+        );
+        slab.position.set(ox, ty, oz);
+        slab.rotation.y = i * 0.55;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        macro.add(slab);
+      }
+
+      if (isCoast) {
+        // Spire Coast crown: alien violet/indigo coral antlers cresting the top ledge & mid shelves!
+        const coralMat = new THREE.MeshStandardMaterial({
+          color: '#734db8',
+          emissive: '#2e1065',
+          emissiveIntensity: 0.3,
+          roughness: 0.55,
+        });
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.3;
+          const coral = new THREE.Mesh(this.coralGeo, coralMat);
+          coral.position.set(Math.cos(a) * 2.2, 21.3, Math.sin(a) * 2.2);
+          coral.scale.setScalar(1.35 + (i % 2) * 0.45);
+          coral.rotation.y = a;
+          coral.castShadow = true;
+          macro.add(coral);
+        }
+      } else {
+        // Inland Valley Spire crown: mossy top cap + dramatic spire-top gnarled canopy tree (Image 3 right!)
+        const mossCap = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.4, 0.7, 8), this.mossCapMat);
+        mossCap.position.set(0.2, 21.6, 0.3);
+        macro.add(mossCap);
+
+        const topTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.85, 6.2, 7), this.barkPaleMat);
+        topTrunk.position.set(0.2, 24.4, 0.3);
+        topTrunk.castShadow = true;
+        macro.add(topTrunk);
+
+        const topLeafMat = new THREE.MeshStandardMaterial({
+          color: isCrimson ? '#d95272' : isBasalt ? '#224436' : '#3d692e',
+          roughness: 0.84,
+        });
+        const topCrown = new THREE.Mesh(this.umbrellaCrownGeo, topLeafMat);
+        topCrown.position.set(0.2, 27.6, 0.3);
+        topCrown.scale.setScalar(1.9);
+        topCrown.castShadow = true;
+        macro.add(topCrown);
+      }
+    } else if (lm.kind === 'coral_reef_shelf') {
+      // NE Spire Coast Cantilevered Coastal Limestone Shelves + Dense Alien Violet/Magenta Coral Outcrop (Image 3 left!)
+      const shelves: Array<[number, number, number, number, number]> = [
+        [0, 0, 1.0, 5.2, 2.4],
+        [1.1, 0.4, 3.0, 4.4, 1.6],
+        [-0.9, -0.6, 4.4, 3.2, 1.3],
+      ];
+      for (let i = 0; i < shelves.length; i++) {
+        const [sx, sz, sy, sr, sh] = shelves[i];
+        const shelf = new THREE.Mesh(
+          new THREE.CylinderGeometry(sr * 1.12, sr * 0.78, sh, 8),
+          i % 2 === 0 ? this.coastalRockDarkMat : this.coastalRockMat
+        );
+        shelf.position.set(sx, sy, sz);
+        shelf.rotation.y = i * 0.8;
+        shelf.castShadow = true;
+        shelf.receiveShadow = true;
+        macro.add(shelf);
+      }
+
+      const coralA = new THREE.MeshStandardMaterial({
+        color: '#6b47b5',
+        emissive: '#2a1259',
+        emissiveIntensity: 0.28,
+        roughness: 0.52,
+      });
+      const coralB = new THREE.MeshStandardMaterial({
+        color: '#a34a9e',
+        emissive: '#421247',
+        emissiveIntensity: 0.3,
+        roughness: 0.52,
+      });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const r = 1.6 + (i % 2) * 1.4;
+        const cMesh = new THREE.Mesh(this.coralGeo, i % 2 === 0 ? coralA : coralB);
+        cMesh.position.set(Math.cos(a) * r, i < 3 ? 2.1 : 3.7, Math.sin(a) * r);
+        cMesh.scale.setScalar(1.05 + (i % 3) * 0.35);
+        cMesh.rotation.y = a;
+        cMesh.castShadow = true;
+        macro.add(cMesh);
+      }
+    } else if (lm.kind === 'crimson_cairn_grove') {
+      // SW Crimson Bamboo Zen Cairn Grove (Stacked Smooth River-Stone Cairn + Glowing Emerald Shard + Stilt-Root Giant!)
+      const pebbleBed = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.38, 12), this.rockMat);
+      pebbleBed.position.y = 0.14;
+      pebbleBed.receiveShadow = true;
+      macro.add(pebbleBed);
+
+      // 4 smoothly balanced stacked river stones (Image 2 centerpiece!)
+      const stones: Array<[number, number, number]> = [
+        [2.05, 0.85, 0.82],
+        [1.35, 0.62, 1.98],
+        [0.95, 0.48, 2.86],
+        [1.45, 0.32, 3.46],
+      ];
+      for (const [rx, ry, sy] of stones) {
+        const stone = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), this.cairnStoneMat);
+        stone.scale.set(rx, ry, rx * 0.92);
+        stone.position.y = sy;
+        stone.castShadow = true;
+        stone.receiveShadow = true;
+        macro.add(stone);
+      }
+
+      // Luminous pale-emerald mineral cluster crowning the stacked zen cairn
+      const cairnGlowMat = new THREE.MeshStandardMaterial({
+        color: '#a7f3d0',
+        emissive: '#34d399',
+        emissiveIntensity: 0.72,
+        roughness: 0.2,
+      });
+      const crownCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), cairnGlowMat);
+      crownCrystal.scale.set(1.25, 0.85, 1.1);
+      crownCrystal.position.y = 4.05;
+      macro.add(crownCrystal);
+
+      // Towering stilt-rooted Crimson Canopy Giant standing watch right beside the cairn
+      const giantTrunk = new THREE.Mesh(this.crimsonTrunkGeo, this.barkPaleMat);
+      giantTrunk.position.set(-4.6, -0.1, -1.2);
+      giantTrunk.scale.set(2.4, 21.0, 2.4);
+      giantTrunk.castShadow = true;
+      giantTrunk.receiveShadow = true;
+      macro.add(giantTrunk);
+
+      const giantLeafMat = new THREE.MeshStandardMaterial({ color: '#df5676', roughness: 0.84 });
+      const giantCrown = new THREE.Mesh(this.crimsonCrownGeo, giantLeafMat);
+      giantCrown.position.set(-4.6, 18.4, -1.2);
+      giantCrown.scale.setScalar(2.25);
+      giantCrown.castShadow = true;
+      macro.add(giantCrown);
     }
 
     return { macro, detail };
