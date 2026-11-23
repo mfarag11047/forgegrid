@@ -1180,7 +1180,7 @@ export class WorldRenderer {
       belt_mk3: 0.8,
       belt_mk4: 0.8,
       belt_mk5: 0.8,
-      pipe: 0.72,
+      pipe: 1.12,
       storage: 1.7,
       orbital_uplink: 3.6,
       sink: 2.25,
@@ -2428,10 +2428,12 @@ export class WorldRenderer {
   }
 
   /**
-   * Builds a Satisfactory-style dynamic connected 3D pipeline tile (world-oriented by 4-bit `mask`):
-   * - Straight sections with periodic glass fluid-color sight window & 3 pulsing flow-indicator rings,
-   * - Smooth swept quarter-circle 3D curved pipe elbows (`TorusGeometry`) with bolted flanges,
-   * - Heavy bolted T-junction and 4-way manifold hubs with zero unused stray stubs!
+   * Builds a Marathon Graphic Realism modular Fluid Pipe (P-04) tile (world-oriented by 4-bit `mask`):
+   * - Thick glossy industrial copper-orange / matte-carbon clad tubes aligned to `y = 0.72m` (flush with machine ports),
+   * - Chunky bubbly rounded chalk-white pressure-collar couplings with acid-lime flow indicator bands & bolted flanges,
+   * - Transparent glowing fluid-color sight-glass window ring with pulsing flow indicator rings,
+   * - Smooth swept quarter-circle 90° elbows, armored T-junction / 4-way manifolds, ramp incline snapping,
+   *   and sturdy matte-carbon A-frame support brackets.
    */
   private createConnectedPipeMesh(
     mask: number,
@@ -2441,29 +2443,166 @@ export class WorldRenderer {
     rampDir?: Dir
   ): { group: THREE.Group; led?: THREE.Mesh; flowRings: THREE.Mesh[] } {
     const group = new THREE.Group();
-    const pipeY = 0.6;
-    const pipeR = 0.23;
+    const pipeY = 0.72;
+    const pipeR = 0.3;
 
-    // Warm industrial burnt-orange copper-steel pipe shell matching Satisfactory's unmistakable pipelines!
-    const pipeMat = new THREE.MeshStandardMaterial({ color: '#cf5d24', roughness: 0.36, metalness: 0.42 });
-    const flangeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.52, metalness: 0.5 });
+    // Glossy copper-orange pressure tube + matte-carbon armor cladding + bubbly chalk-white couplings (Page 26)
+    const pipeMat = new THREE.MeshStandardMaterial({ color: '#d96226', roughness: 0.2, metalness: 0.58 });
+    const carbonCladMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.44, metalness: 0.42 });
+    const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.46, metalness: 0.62 });
+    const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.18, metalness: 0.08 });
+    const acidLimeMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: MARATHON_PALETTE.acidLime,
+      emissiveIntensity: 0.45,
+      roughness: 0.24,
+      metalness: 0.1,
+    });
     const chromeMat = new THREE.MeshStandardMaterial({ color: '#cfd8e3', roughness: 0.24, metalness: 0.82 });
     const glassColor = previewFluidColor ?? '#1e293b';
     const glassMat = new THREE.MeshStandardMaterial({
       color: glassColor,
       emissive: glassColor,
-      emissiveIntensity: previewFluidColor ? 0.85 : 0.18,
-      roughness: 0.14,
-      metalness: 0.12,
+      emissiveIntensity: previewFluidColor ? 0.95 : 0.18,
+      roughness: 0.12,
+      metalness: 0.1,
+    });
+
+    const pipeCladTex = createMarathonBannerTexture({
+      bg: MARATHON_PALETTE.carbon,
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: '#d96226',
+      code: 'P-04',
+      subcode: 'NUCALORIC // PIPE',
+      leftPlus: true,
+      hazardRight: true,
+      width: 512,
+      height: 160,
+    });
+    const pipeCladStencilMat = new THREE.MeshStandardMaterial({
+      map: pipeCladTex,
+      roughness: 0.34,
+      metalness: 0.28,
     });
 
     let led: THREE.Mesh | undefined;
     const flowRings: THREE.Mesh[] = [];
 
-    // Automatic 26.6° Ramp Incline Snapping for Fluid Pipes!
-    // Whenever a pipe sits on a Ramp aligned with the ramp's incline axis (straight, end-cap, or standalone),
-    // pitch the entire pipe tube + flanges + sight-glass window by +RAMP_PITCH_RAD and stretch by RAMP_HYPOT_SCALE
-    // so both ends dock seamlessly into flat lower & upper pipelines with zero gap!
+    // Sturdy matte-carbon twin-pillar A-frame pipe support bracket (matching Page 26!)
+    const addSupportBracket = (sx = 0, sz = 0, rotY = 0, baseYOffset = 0, parent: THREE.Object3D = group) => {
+      const brk = new THREE.Group();
+      brk.position.set(sx, baseYOffset, sz);
+      brk.rotation.y = rotY;
+
+      // Wide bolted matte-carbon base footpad
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.09, 0.34), darkSteelMat);
+      foot.position.y = 0.045;
+      foot.castShadow = true;
+      foot.receiveShadow = true;
+      brk.add(foot);
+
+      // Twin angled matte-carbon A-frame support pillars cradling the pipe underside
+      for (const lx of [-0.26, 0.26]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.24), carbonCladMat);
+        leg.position.set(lx, 0.28, 0);
+        leg.rotation.z = lx < 0 ? -0.22 : 0.22;
+        leg.castShadow = true;
+        brk.add(leg);
+      }
+      // Cross tie bar + brushed-steel pipe cradle saddle
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.18), darkSteelMat);
+      tie.position.y = 0.22;
+      brk.add(tie);
+
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.26), chromeMat);
+      saddle.position.y = 0.46;
+      saddle.castShadow = true;
+      brk.add(saddle);
+
+      parent.add(brk);
+    };
+
+    // Chunky bubbly rounded chalk-white pressure-collar coupling + acid-lime flow band + bolted flange (Page 26!)
+    const addPressureCoupling = (
+      fx: number,
+      fy: number,
+      fz: number,
+      axis: 'x' | 'z',
+      limeDir: -1 | 1 = 1,
+      parent: THREE.Object3D = group
+    ) => {
+      const cGrp = new THREE.Group();
+      cGrp.position.set(fx, fy, fz);
+      if (axis === 'x') cGrp.rotation.y = Math.PI / 2;
+
+      // Inflated bubbly chalk-white collar body (cylinder + dual rounded torus bevel shoulders)
+      const whiteCore = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.105, pipeR + 0.105, 0.16, 18), glossyWhiteMat);
+      whiteCore.rotation.x = Math.PI / 2;
+      whiteCore.castShadow = true;
+      cGrp.add(whiteCore);
+      for (const ez of [-0.075, 0.075]) {
+        const bevel = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.078, 0.036, 8, 18), glossyWhiteMat);
+        bevel.position.z = ez;
+        cGrp.add(bevel);
+      }
+
+      // Matte-carbon flange collar + crisp acid-lime pressure indicator ring right beside the white coupling
+      const darkNeck = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.068, pipeR + 0.068, 0.1, 16), darkSteelMat);
+      darkNeck.rotation.x = Math.PI / 2;
+      darkNeck.position.z = limeDir * 0.12;
+      cGrp.add(darkNeck);
+
+      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.078, pipeR + 0.078, 0.048, 16), acidLimeMat);
+      limeBand.rotation.x = Math.PI / 2;
+      limeBand.position.z = limeDir * 0.145;
+      cGrp.add(limeBand);
+
+      // 6 radial industrial flange bolts around the chalk-white coupling face
+      for (let bi = 0; bi < 6; bi++) {
+        const a = (bi / 6) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.23, 6), chromeMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(Math.cos(a) * (pipeR + 0.075), Math.sin(a) * (pipeR + 0.075), 0);
+        cGrp.add(bolt);
+      }
+
+      parent.add(cGrp);
+    };
+
+    // Transparent glowing fluid-flow sight window + pulsing acid-lime & steel flow indicator rings
+    const addSightGauge = (axis: 'x' | 'z', yCenter = pipeY, parent: THREE.Object3D = group) => {
+      const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.014, pipeR + 0.014, 0.72, 18), glassMat);
+      if (axis === 'z') win.rotation.x = Math.PI / 2;
+      else win.rotation.z = Math.PI / 2;
+      win.position.set(0, yCenter, 0);
+      win.userData.isFluidWindow = true;
+      parent.add(win);
+      led = win;
+
+      // Chunky bubbly chalk-white pressure-collar couplings framing both sides of the sight glass
+      if (axis === 'z') {
+        addPressureCoupling(0, yCenter, -0.48, 'z', 1, parent);
+        addPressureCoupling(0, yCenter, 0.48, 'z', -1, parent);
+      } else {
+        addPressureCoupling(-0.48, yCenter, 0, 'x', 1, parent);
+        addPressureCoupling(0.48, yCenter, 0, 'x', -1, parent);
+      }
+
+      // 3 pulsing flow-indicator rings encircling the glass window (center acid-lime + twin brushed steel!)
+      const ringOffsets = [-0.21, 0, 0.21];
+      ringOffsets.forEach((offset, idx) => {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(pipeR + 0.044, idx === 1 ? 0.036 : 0.028, 8, 18),
+          idx === 1 ? acidLimeMat : chromeMat
+        );
+        if (axis === 'x') ring.rotation.y = Math.PI / 2;
+        ring.position.set(axis === 'x' ? offset : 0, yCenter, axis === 'z' ? offset : 0);
+        parent.add(ring);
+        flowRings.push(ring);
+      });
+    };
+
+    // Automatic 26.6° Ramp Incline Snapping for Fluid Pipes
     if (rampDir !== undefined) {
       const isNS = rampDir === 0 || rampDir === 2;
       const straightOrSingleAlongRamp =
@@ -2480,125 +2619,41 @@ export class WorldRenderer {
         tilted.scale.set(1, 1, RAMP_HYPOT_SCALE);
 
         if (showGauge) {
-          for (const endZ of [-0.71, 0.71]) {
-            const stub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.62, 14), pipeMat);
+          for (const endZ of [-0.74, 0.74]) {
+            const stub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.56, 16), pipeMat);
             stub.rotation.x = Math.PI / 2;
             stub.position.set(0, 0, endZ);
             stub.castShadow = true;
             stub.receiveShadow = true;
             tilted.add(stub);
           }
-          const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.01, pipeR + 0.01, 0.84, 14), glassMat);
-          win.rotation.x = Math.PI / 2;
-          win.userData.isFluidWindow = true;
-          tilted.add(win);
-          led = win;
-
-          for (const rOff of [-0.26, 0, 0.26]) {
-            const ring = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.036, 0.036, 8, 18), chromeMat);
-            ring.position.set(0, 0, rOff);
-            tilted.add(ring);
-            flowRings.push(ring);
-          }
-          for (const fOff of [-0.45, 0.45]) {
-            const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
-            collar.rotation.x = Math.PI / 2;
-            collar.position.set(0, 0, fOff);
-            tilted.add(collar);
-          }
+          addSightGauge('z', 0, tilted);
         } else {
-          const tube = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.06, 14), pipeMat);
+          const tube = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.06, 16), pipeMat);
           tube.rotation.x = Math.PI / 2;
           tube.castShadow = true;
           tube.receiveShadow = true;
           tilted.add(tube);
-          for (const fOff of [-0.76, 0.76]) {
-            const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
-            collar.rotation.x = Math.PI / 2;
-            collar.position.set(0, 0, fOff);
-            tilted.add(collar);
-          }
+          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.04, pipeR + 0.04, 0.92, 16), carbonCladMat);
+          sleeve.rotation.x = Math.PI / 2;
+          tilted.add(sleeve);
+          addPressureCoupling(0, 0, -0.78, 'z', 1, tilted);
+          addPressureCoupling(0, 0, 0.78, 'z', -1, tilted);
         }
         rampPivot.add(tilted);
 
-        // Grounded pipe support stanchions seated directly onto the inclined ramp tread
-        for (const [sz, sy] of [[-0.68, 0.34], [0.68, -0.34]] as Array<[number, number]>) {
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), flangeMat);
-          foot.position.set(0, sy + 0.04, sz);
-          rampPivot.add(foot);
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.18), flangeMat);
-          post.position.set(0, sy + 0.26, sz);
-          rampPivot.add(post);
-          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.22), chromeMat);
-          saddle.position.set(0, sy + 0.44, sz);
-          rampPivot.add(saddle);
-        }
+        // Grounded A-frame pipe brackets seated directly onto the inclined ramp tread
+        addSupportBracket(0, -0.68, 0, 0.34, rampPivot);
+        addSupportBracket(0, 0.68, 0, -0.34, rampPivot);
 
         group.add(rampPivot);
         return { group, led, flowRings };
       }
     }
 
-    const addSupportLeg = (sx = 0, sz = 0) => {
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), flangeMat);
-      foot.position.set(sx, 0.04, sz);
-      foot.castShadow = true;
-      foot.receiveShadow = true;
-      group.add(foot);
-
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.18), flangeMat);
-      post.position.set(sx, 0.26, sz);
-      post.castShadow = true;
-      group.add(post);
-
-      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.22), chromeMat);
-      saddle.position.set(sx, 0.44, sz);
-      group.add(saddle);
-    };
-
-    const addFlange = (fx: number, fz: number, axis: 'x' | 'z') => {
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.075, pipeR + 0.075, 0.12, 14), flangeMat);
-      if (axis === 'z') collar.rotation.x = Math.PI / 2;
-      else collar.rotation.z = Math.PI / 2;
-      collar.position.set(fx, pipeY, fz);
-      collar.castShadow = true;
-      group.add(collar);
-
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.09, pipeR + 0.09, 0.04, 14), chromeMat);
-      if (axis === 'z') rim.rotation.x = Math.PI / 2;
-      else rim.rotation.z = Math.PI / 2;
-      rim.position.set(fx, pipeY, fz);
-      group.add(rim);
-    };
-
-    const addSightGauge = (axis: 'x' | 'z') => {
-      const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.01, pipeR + 0.01, 0.84, 14), glassMat);
-      if (axis === 'z') win.rotation.x = Math.PI / 2;
-      else win.rotation.z = Math.PI / 2;
-      win.position.set(0, pipeY, 0);
-      win.userData.isFluidWindow = true;
-      group.add(win);
-      led = win;
-
-      // Twin heavy bolted bracket flanges framing the glass flow window
-      for (const offset of [-0.44, 0.44]) {
-        if (axis === 'z') addFlange(0, offset, 'z');
-        else addFlange(offset, 0, 'x');
-      }
-
-      // 3 Satisfactory-style metallic flow-indicator rings encircling the glass window (pulse when fluid flows!)
-      for (const offset of [-0.24, 0, 0.24]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.042, 0.032, 8, 16), chromeMat);
-        if (axis === 'x') ring.rotation.y = Math.PI / 2;
-        ring.position.set(axis === 'x' ? offset : 0, pipeY, axis === 'z' ? offset : 0);
-        group.add(ring);
-        flowRings.push(ring);
-      }
-    };
-
     // Case 1: Smooth 90-degree swept quarter-circle elbow (N|E=3, E|S=6, S|W=12, W|N=9)
     if (mask === 3 || mask === 6 || mask === 12 || mask === 9) {
-      const elbowGeo = new THREE.TorusGeometry(1.0, pipeR, 12, 18, Math.PI / 2);
+      const elbowGeo = new THREE.TorusGeometry(1.0, pipeR, 14, 22, Math.PI / 2);
       elbowGeo.rotateX(Math.PI / 2);
       const elbow = new THREE.Mesh(elbowGeo, pipeMat);
       elbow.castShadow = true;
@@ -2606,40 +2661,45 @@ export class WorldRenderer {
 
       let midX = 0;
       let midZ = 0;
+      let brkRot = 0;
       if (mask === 9) {
-        // W (-1,0) <-> N (0,-1): center at (-1, -1), rotY = 0
+        // W (-1,0) <-> N (0,-1): center at (-1, -1)
         elbow.position.set(-1, pipeY, -1);
         midX = -1 + 0.707;
         midZ = -1 + 0.707;
-        addFlange(-0.98, 0, 'x');
-        addFlange(0, -0.98, 'z');
+        brkRot = Math.PI / 4;
+        addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
+        addPressureCoupling(0, pipeY, -0.88, 'z', 1);
       } else if (mask === 3) {
-        // N (0,-1) <-> E (+1,0): center at (+1, -1), rotY = -PI/2
+        // N (0,-1) <-> E (+1,0): center at (+1, -1)
         elbow.position.set(1, pipeY, -1);
         elbow.rotation.y = -Math.PI / 2;
         midX = 1 - 0.707;
         midZ = -1 + 0.707;
-        addFlange(0, -0.98, 'z');
-        addFlange(0.98, 0, 'x');
+        brkRot = -Math.PI / 4;
+        addPressureCoupling(0, pipeY, -0.88, 'z', 1);
+        addPressureCoupling(0.88, pipeY, 0, 'x', -1);
       } else if (mask === 6) {
-        // E (+1,0) <-> S (0,+1): center at (+1, +1), rotY = PI
+        // E (+1,0) <-> S (0,+1): center at (+1, +1)
         elbow.position.set(1, pipeY, 1);
         elbow.rotation.y = Math.PI;
         midX = 1 - 0.707;
         midZ = 1 - 0.707;
-        addFlange(0.98, 0, 'x');
-        addFlange(0, 0.98, 'z');
+        brkRot = Math.PI / 4;
+        addPressureCoupling(0.88, pipeY, 0, 'x', -1);
+        addPressureCoupling(0, pipeY, 0.88, 'z', -1);
       } else {
-        // S (0,+1) <-> W (-1,0): center at (-1, +1), rotY = +PI/2
+        // S (0,+1) <-> W (-1,0): center at (-1, +1)
         elbow.position.set(-1, pipeY, 1);
         elbow.rotation.y = Math.PI / 2;
         midX = -1 + 0.707;
         midZ = 1 - 0.707;
-        addFlange(0, 0.98, 'z');
-        addFlange(-0.98, 0, 'x');
+        brkRot = -Math.PI / 4;
+        addPressureCoupling(0, pipeY, 0.88, 'z', -1);
+        addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
       }
       group.add(elbow);
-      addSupportLeg(midX, midZ);
+      addSupportBracket(midX, midZ, brkRot);
       return { group, led, flowRings };
     }
 
@@ -2649,15 +2709,15 @@ export class WorldRenderer {
     if (isStraightZ || isStraightX) {
       const axis: 'x' | 'z' = isStraightZ ? 'z' : 'x';
       if (showGauge) {
-        // Two outer solid pipe sleeves meeting the central sight-glass flow indicator window
+        // Two glossy copper-orange pipe barrels meeting the central glowing sight-glass window & chalk-white couplings
         for (const sign of [-1, 1]) {
-          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.62, 14), pipeMat);
+          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.56, 16), pipeMat);
           if (axis === 'z') {
             sleeve.rotation.x = Math.PI / 2;
-            sleeve.position.set(0, pipeY, sign * 0.71);
+            sleeve.position.set(0, pipeY, sign * 0.74);
           } else {
             sleeve.rotation.z = Math.PI / 2;
-            sleeve.position.set(sign * 0.71, pipeY, 0);
+            sleeve.position.set(sign * 0.74, pipeY, 0);
           }
           sleeve.castShadow = true;
           sleeve.receiveShadow = true;
@@ -2665,46 +2725,86 @@ export class WorldRenderer {
         }
         addSightGauge(axis);
       } else {
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.04, 14), pipeMat);
+        // Glossy copper-orange straight pipe wrapped in matte-carbon "P-04" armor cladding + chalk-white end couplings
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.04, 16), pipeMat);
         if (axis === 'z') body.rotation.x = Math.PI / 2;
         else body.rotation.z = Math.PI / 2;
         body.position.set(0, pipeY, 0);
         body.castShadow = true;
         body.receiveShadow = true;
         group.add(body);
-        if (axis === 'z') addFlange(0, 0, 'z');
-        else addFlange(0, 0, 'x');
+
+        // Matte-carbon central armor sleeve with crisp "P-04 / NUCALORIC // PIPE" stencil plate
+        const armorSleeve = new THREE.Mesh(
+          new THREE.CylinderGeometry(pipeR + 0.045, pipeR + 0.045, 0.94, 16),
+          carbonCladMat
+        );
+        if (axis === 'z') armorSleeve.rotation.x = Math.PI / 2;
+        else armorSleeve.rotation.z = Math.PI / 2;
+        armorSleeve.position.set(0, pipeY, 0);
+        armorSleeve.castShadow = true;
+        group.add(armorSleeve);
+
+        // Side stencil decals mounted flush on the matte-carbon cladding sleeve
+        for (const sSign of [-1, 1]) {
+          const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.24), pipeCladStencilMat);
+          if (axis === 'z') {
+            decal.position.set(sSign * (pipeR + 0.052), pipeY + 0.02, 0);
+            decal.rotation.y = sSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+          } else {
+            decal.position.set(0, pipeY + 0.02, sSign * (pipeR + 0.052));
+            decal.rotation.y = sSign > 0 ? 0 : Math.PI;
+          }
+          group.add(decal);
+        }
+
+        // Bubbly chalk-white pressure-collar couplings framing the matte-carbon armor sleeve
+        if (axis === 'z') {
+          addPressureCoupling(0, pipeY, -0.58, 'z', 1);
+          addPressureCoupling(0, pipeY, 0.58, 'z', -1);
+        } else {
+          addPressureCoupling(-0.58, pipeY, 0, 'x', 1);
+          addPressureCoupling(0.58, pipeY, 0, 'x', -1);
+        }
       }
+
       if (mask === 0) {
         // Bolted end-caps on isolated single pipe
         if (axis === 'z') {
-          addFlange(0, -0.96, 'z');
-          addFlange(0, 0.96, 'z');
+          addPressureCoupling(0, pipeY, -0.88, 'z', 1);
+          addPressureCoupling(0, pipeY, 0.88, 'z', -1);
         } else {
-          addFlange(-0.96, 0, 'x');
-          addFlange(0.96, 0, 'x');
+          addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
+          addPressureCoupling(0.88, pipeY, 0, 'x', -1);
         }
       }
-      addSupportLeg(0, 0);
+
+      addSupportBracket(0, 0, axis === 'x' ? Math.PI / 2 : 0);
       return { group, led, flowRings };
     }
 
-    // Case 3: Single-connection capped end (1,2,4,8) OR T-Junction (3-way) OR 4-Way Cross Manifold!
-    const hub = new THREE.Mesh(new THREE.SphereGeometry(pipeR + 0.09, 14, 12), pipeMat);
+    // Case 3: Single-connection capped end (1,2,4,8) OR T-Junction (3-way) OR 4-Way Cross Manifold (Page 26!)
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.14, pipeR + 0.14, pipeR * 2.1, 18), carbonCladMat);
     hub.position.set(0, pipeY, 0);
     hub.castShadow = true;
+    hub.receiveShadow = true;
     group.add(hub);
 
-    // Top circular fluid-color pressure lens on the manifold junction hub
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.09, 12), glassMat);
-    lens.position.set(0, pipeY + pipeR + 0.07, 0);
+    // Top circular glowing fluid-color pressure sight dome/window on the manifold hub
+    const lensBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.14, 18), glossyWhiteMat);
+    lensBezel.position.set(0, pipeY + pipeR + 0.08, 0);
+    lensBezel.castShadow = true;
+    group.add(lensBezel);
+
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 16), glassMat);
+    lens.position.set(0, pipeY + pipeR + 0.14, 0);
     lens.userData.isFluidWindow = true;
     group.add(lens);
     led = lens;
 
-    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.032, 8, 14), chromeMat);
+    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.036, 8, 18), acidLimeMat);
     lensRim.rotation.x = Math.PI / 2;
-    lensRim.position.set(0, pipeY + pipeR + 0.1, 0);
+    lensRim.position.set(0, pipeY + pipeR + 0.18, 0);
     group.add(lensRim);
     flowRings.push(lensRim);
 
@@ -2717,25 +2817,26 @@ export class WorldRenderer {
 
     for (const arm of arms) {
       if (mask & arm.bit) {
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 1.04, 14), pipeMat);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 1.04, 16), pipeMat);
         if (arm.axis === 'z') cyl.rotation.x = Math.PI / 2;
         else cyl.rotation.z = Math.PI / 2;
-        cyl.position.set(arm.dx * 0.51, pipeY, arm.dz * 0.51);
+        cyl.position.set(arm.dx * 0.52, pipeY, arm.dz * 0.52);
         cyl.castShadow = true;
         cyl.receiveShadow = true;
         group.add(cyl);
-        addFlange(arm.dx * 0.56, arm.dz * 0.56, arm.axis);
+        const limeSign: -1 | 1 = arm.dx + arm.dz > 0 ? -1 : 1;
+        addPressureCoupling(arm.dx * 0.62, pipeY, arm.dz * 0.62, arm.axis, limeSign);
       } else {
-        // Bolted circular blind cover cap sealing the unused port on the T-junction manifold
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.05, pipeR + 0.05, 0.09, 12), pipeMat);
+        // Bolted copper/carbon circular blind cover plate sealing the unused port on the T-junction manifold
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.04, pipeR + 0.06, 0.1, 14), darkSteelMat);
         if (arm.axis === 'z') cap.rotation.x = Math.PI / 2;
         else cap.rotation.z = Math.PI / 2;
-        cap.position.set(arm.dx * 0.31, pipeY, arm.dz * 0.31);
+        cap.position.set(arm.dx * 0.42, pipeY, arm.dz * 0.42);
         group.add(cap);
       }
     }
 
-    addSupportLeg(0, 0);
+    addSupportBracket(0, 0, 0);
     return { group, led, flowRings };
   }
 

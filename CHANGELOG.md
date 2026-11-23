@@ -468,3 +468,16 @@
     - **`L-04` (Mk.4)**: Glossy cobalt-blue semi-shrouded rounded polymer rails overhanging the track edges with glowing cyan inner guide strips & telescopic pylon.
     - **`L-05` (Mk.5)**: Apex hot-magenta & chalk-white aerodynamic mag-lev cowlings (`"L-05"`), floating glowing magenta inner guide strips & glowing magenta pylon collar.
 - Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless `L-01 → L-05` in-place upgrade audit, and live browser 5-tier lineup + curve inspection at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2341.png`).
+
+
+
+## Machine Visual & Sizing Overhaul (Batch 14: Fluid Pipe `P-04`)
+- **Scale, Port Alignment & Collision (`src/shared/collision.ts`, `src/client/renderer.ts`)**:
+  - Raised pipeline centerline to `y = 0.72m` (flush with every redesigned machine's circular pipe nozzle) and thickened tube radius to `0.30m` (`~0.84m` across pressure couplings), updating OBB collision to `0.96m × 0.96m × 1.12m`.
+- **Modular Marathon Pressurized Pipeline Kit (`src/client/renderer.ts`)**:
+  - Rebuilt straight segments, ramp inclines, smooth 90° swept elbows, and 3-/4-way manifold junctions in `createConnectedPipeMesh`:
+    - Glossy industrial copper-orange pressure tubes clad with matte-carbon `"P-04 / NUCALORIC // PIPE"` armor sleeves and hazard stripes.
+    - Chunky bubbly rounded chalk-white pressure-collar couplings with 6 radial chrome bolts and acid-lime flow indicator bands.
+    - Recessed glowing fluid-color sight-glass windows (and manifold top sight domes) encircled by pulsing acid-lime & brushed-steel flow rings.
+    - Sturdy matte-carbon twin-pillar A-frame support brackets with brushed-steel cradle saddles.
+- Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live browser inspection of straight, 90° elbow, and T-junction assemblies at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2374.png`).
