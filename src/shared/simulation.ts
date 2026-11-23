@@ -194,14 +194,14 @@ export class FactorySimulation {
     };
 
     // Starter automation line (Project Tau Ceti Layer 0):
-    // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6) -> Belt (2,-6) -> Auto-Fabricator 2x3 (anchor 5,-6) -> Belt (6,-6) -> Crate (7,-6)
+    // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6) -> Belt (2,-6) -> Auto-Fabricator 2x3 (anchor 5,-6) -> Belt (6,-6) -> Crate 2x3 (anchor 9,-6)
     addInitial('miner', -4, -6, 1);
     addInitial('belt', -2, -6, 1);
     addInitial('smelter', 1, -6, 1, 'rec_ingot_ferrite');
     addInitial('belt', 2, -6, 1);
     addInitial('constructor', 5, -6, 1, 'rec_part_deimos_plate');
     addInitial('belt', 6, -6, 1);
-    addInitial('storage', 7, -6, 1);
+    addInitial('storage', 9, -6, 1);
 
     // Pre-wired starter Power Grid: Biomass Burner 2x2 (-4,-3) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
     const burner = addInitial('biomass_burner', -4, -3, 1);
@@ -241,17 +241,17 @@ export class FactorySimulation {
         }
       };
 
-      // Crate 1 (-2, 1): Every unique construction ingredient required to build all 26 machines (50x each)
+      // Crate 1 (-2, 0): Every unique construction ingredient required to build all 26 machines (50x each)
       const buildMaterialIds: ItemId[] = [];
       for (const def of Object.values(BUILDINGS)) {
         for (const c of def.costs) {
           if (!buildMaterialIds.includes(c.item)) buildMaterialIds.push(c.item);
         }
       }
-      stockCrate(-2, 1, buildMaterialIds);
+      stockCrate(-2, 0, buildMaterialIds);
 
-      // Crate 2 (-4, 1): Raw Ores, Ingots, Bio/Fuels, Overclock Cores & Early Components (Layers 0–3, 50x each)
-      stockCrate(-4, 1, [
+      // Crate 2 (-5, 0): Raw Ores, Ingots, Bio/Fuels, Overclock Cores & Early Components (Layers 0–3, 50x each)
+      stockCrate(-5, 0, [
         'ore_ferrite',
         'ore_cuprite',
         'ore_regolith',
@@ -278,8 +278,8 @@ export class FactorySimulation {
         'part_stator',
       ]);
 
-      // Crate 3 (2, 1): Mid-to-Endgame Crafting Components, Canisters, Quantum & Fission Supplies (Layers 4–8, 50x each)
-      stockCrate(2, 1, [
+      // Crate 3 (2, 0): Mid-to-Endgame Crafting Components, Canisters, Quantum & Fission Supplies (Layers 4–8, 50x each)
+      stockCrate(2, 0, [
         'part_silica',
         'part_opt_crys',
         'part_anom_wire',
@@ -305,6 +305,20 @@ export class FactorySimulation {
         'part_sing_cell',
         'nuc_iso_rod',
       ]);
+    }
+
+    // Prune any harvestable flora/boulders overlapping pre-placed starter buildings & supply crates
+    const starterTiles: Array<{ wx: number; wz: number }> = [];
+    for (const b of Object.values(state.buildings)) {
+      for (const t of getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir)) {
+        starterTiles.push({ wx: t.gx * TILE_SIZE, wz: t.gz * TILE_SIZE });
+      }
+    }
+    for (const [fId, f] of Object.entries(state.flora)) {
+      const pad = f.kind === 'tree' ? 2.4 : 1.75;
+      if (starterTiles.some((t) => Math.hypot(f.x - t.wx, f.z - t.wz) < pad)) {
+        delete state.flora[fId];
+      }
     }
 
     // Run one initial power evaluation so initial HUD/LED state is immediately accurate

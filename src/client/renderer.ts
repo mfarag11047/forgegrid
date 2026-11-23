@@ -1181,7 +1181,7 @@ export class WorldRenderer {
       belt_mk4: 0.8,
       belt_mk5: 0.8,
       pipe: 1.12,
-      storage: 1.7,
+      storage: 4.5,
       orbital_uplink: 3.6,
       sink: 2.25,
       shell_armory: 2.0,
@@ -6758,37 +6758,272 @@ export class WorldRenderer {
       group.add(a77Led);
       led = a77Led;
     } else if (type === 'storage') {
-      // Stark Chalk White `ST8` cargo container with Bio-Teal bumper frame (Image 1 crates!)
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.chalkWhite,
-        fg: MARATHON_PALETTE.carbon,
-        accent: MARATHON_PALETTE.bioTeal,
-        code: 'ST8',
-        subcode: 'CARGO // C35',
-        stripes: true,
+      // =========================================================================
+      // 4.3 STORAGE CRATE (ST-08) — ~4.5m tall, 4.5m wide, 6m long (2x3 footprint)
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+5.0] (cz = +2.0)
+      // Crisp rectilinear chalk-white & matte-carbon armored shipping-container shell
+      // with chunky rounded bubbly Bio-Teal polymer corner bumpers, ribbed structural
+      // side panels, bold "ST-08 / TRAXUS // CARGO" flank typography, recessed vertical
+      // LED fill-level bar strip on both sides, overhead Acid-Lime crane lifting frame
+      // with hoist lugs & shock cables, 1 orange back INPUT chute (lx=0, z=+5.005),
+      // and 1 emerald-green front OUTPUT chute (lx=0, z=-1.005).
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 2.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.36, metalness: 0.74 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.46, metalness: 0.62 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.18, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.22, metalness: 0.08 });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
       });
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.74, 1.46, 1.74),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.48, metalness: 0.12 })
-      );
-      body.position.y = 0.73;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
+      const emeraldBodyMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34d399',
+        emissive: '#10b981',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
+      });
 
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.18, 1.82), carbonMat);
-      lid.position.y = 1.54;
-      lid.castShadow = true;
-      group.add(lid);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      // Bio-Teal vertical corner guards
-      for (const [cx, cz] of [[-0.86, -0.86], [0.86, -0.86], [-0.86, 0.86], [0.86, 0.86]]) {
-        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), tealMat);
-        guard.position.set(cx, 0.75, cz);
-        group.add(guard);
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 16) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 8, false), mat);
+        m.castShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. RECTILINEAR ARMORED MATTE-CARBON & CHALK-WHITE CARGO CONTAINER SHELL ---
+      // Heavy lower ground skid rails & recessed container floor deck
+      addRounded(3.76, 0.28, 5.66, 0.08, cx, 0.14, cz, darkSteelMat);
+      // Main armored matte-carbon container hull (3.64m W x 3.42m H x 5.68m L, y = 0.24..3.66m)
+      addRounded(3.64, 3.42, 5.68, 0.14, cx, 1.95, cz, carbonMat);
+      // Recessed heavy dark roof hatch deck cap
+      addRounded(3.38, 0.2, 5.18, 0.06, cx, 3.68, cz, darkSteelMat);
+
+      // Ribbed structural shipping-container side pockets (upper & lower rows on BOTH long flanks, matching Page 27!)
+      for (const sxSign of [-1, 1]) {
+        const flankX = cx + sxSign * 1.83;
+        // Upper & lower recessed dark shadow bays + 6 raised armored vertical structural ribs
+        addBox(0.08, 0.72, 3.85, flankX, 3.04, cz + 0.18, darkSteelMat);
+        addBox(0.08, 0.72, 3.85, flankX, 0.78, cz + 0.18, darkSteelMat);
+        for (let ri = 0; ri < 6; ri++) {
+          const rz = cz - 1.38 + ri * 0.62;
+          addRounded(0.16, 0.6, 0.34, 0.04, flankX + sxSign * 0.03, 3.04, rz, gunmetalMat);
+          addRounded(0.16, 0.6, 0.34, 0.04, flankX + sxSign * 0.03, 0.78, rz, gunmetalMat);
+        }
+
+        // Crisp Chalk-White mid-body graphic fascia panel ("ST-08 / TRAXUS // CARGO" + hazard stripes!)
+        addRounded(0.12, 1.42, 4.18, 0.04, flankX + sxSign * 0.02, 1.92, cz + 0.14, glossyWhiteMat);
       }
 
-      addStatusLed(1.68);
+      const cargoBannerTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: '#ea6c12',
+        code: 'ST-08',
+        subcode: 'TRAXUS // CARGO',
+        leftPlus: false,
+        hazardRight: true,
+        dotCluster: false,
+        width: 1024,
+        height: 256,
+      });
+      const cargoBannerMat = new THREE.MeshStandardMaterial({ map: cargoBannerTex, roughness: 0.26, metalness: 0.08 });
+      // Right (+X) and Left (-X) bold flank signs
+      const rightCargoSign = new THREE.Mesh(new THREE.PlaneGeometry(3.86, 1.28), cargoBannerMat);
+      rightCargoSign.position.set(cx + 1.915, 1.92, cz + 0.16);
+      rightCargoSign.rotation.y = Math.PI / 2;
+      group.add(rightCargoSign);
+      const leftCargoSign = new THREE.Mesh(new THREE.PlaneGeometry(3.86, 1.28), cargoBannerMat);
+      leftCargoSign.position.set(cx - 1.915, 1.92, cz + 0.16);
+      leftCargoSign.rotation.y = -Math.PI / 2;
+      group.add(leftCargoSign);
+
+      // Front (-Z) & Back (+Z) crisp chalk-white vertical perimeter armor panels framing the dark recessed port bays
+      for (const zSign of [-1, 1]) {
+        const endZ = cz + zSign * 2.84;
+        addRounded(0.46, 3.12, 0.14, 0.05, cx - 1.28, 1.95, endZ, glossyWhiteMat);
+        addRounded(0.46, 3.12, 0.14, 0.05, cx + 1.28, 1.95, endZ, glossyWhiteMat);
+        addRounded(2.12, 0.56, 0.14, 0.05, cx, 3.24, endZ, glossyWhiteMat);
+      }
+
+      // --- 2. CHUNKY ROUNDED BUBBLY BIO-TEAL POLYMER CORNER BUMPERS (ALL 4 CORNERS!) ---
+      for (const [bxSign, bzSign] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ] as Array<[-1 | 1, -1 | 1]>) {
+        const cornerX = cx + bxSign * 1.78;
+        const cornerZ = cz + bzSign * 2.66;
+        // Upper chunky bubbly rounded polymer bumper cap
+        addRounded(0.68, 0.92, 0.72, 0.22, cornerX, 3.22, cornerZ, glossyTealMat);
+        // Middle cushioned vertical bio-teal corner bumper column
+        addRounded(0.62, 1.56, 0.66, 0.2, cornerX, 1.95, cornerZ, glossyTealMat);
+        // Lower chunky bubbly rounded polymer foot bumper
+        addRounded(0.68, 0.92, 0.72, 0.22, cornerX, 0.64, cornerZ, glossyTealMat);
+        // Dark carbon shock-band seams separating upper/mid/lower bumper pillows
+        addBox(0.64, 0.1, 0.68, cornerX, 2.74, cornerZ, darkSteelMat);
+        addBox(0.64, 0.1, 0.68, cornerX, 1.14, cornerZ, darkSteelMat);
+      }
+
+      // --- 3. RECESSED VERTICAL LED FILL-LEVEL BAR STRIP ON BOTH LONG FLANKS ---
+      const fillLedMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.55,
+        roughness: 0.2,
+      });
+      let primaryLedMesh: THREE.Mesh | undefined;
+      for (const sxSign of [-1, 1]) {
+        const ledX = cx + sxSign * 1.88;
+        const ledZ = cz - 2.02;
+        // Armored matte-carbon recessed vertical gauge frame
+        addBox(0.14, 2.76, 0.34, ledX, 1.95, ledZ, darkSteelMat);
+        // Continuous glowing LED fill strip sharing the exact dynamic material instance
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.48, 0.14), fillLedMat);
+        strip.position.set(ledX + sxSign * 0.04, 1.95, ledZ);
+        group.add(strip);
+        if (!primaryLedMesh) primaryLedMesh = strip;
+        // 7 segmented horizontal divider louvers so it reads as an LED bar-graph meter
+        for (let seg = -3; seg <= 3; seg++) {
+          addBox(0.18, 0.055, 0.24, ledX + sxSign * 0.03, 1.95 + seg * 0.34, ledZ, carbonMat);
+        }
+      }
+      led = primaryLedMesh;
+
+      // --- 4. OVERHEAD ACID-LIME CRANE LIFTING FRAME (y = 3.7..4.48m, matching Page 27!) ---
+      // Longitudinal twin Acid-Lime crane hoist beams running along top roof edges
+      for (const sxOff of [-1.22, 1.22]) {
+        addRounded(0.24, 0.24, 4.48, 0.06, cx + sxOff, 4.28, cz, glossyLimeMat);
+        // 4 angled lifting legs anchoring crane frame down into roof corner mounts
+        for (const szOff of [-1.85, 1.85]) {
+          addBox(0.22, 0.62, 0.24, cx + sxOff, 3.96, cz + szOff, glossyLimeMat, szOff < 0 ? 0.22 : -0.22, 0, 0);
+          addRounded(0.38, 0.18, 0.42, 0.04, cx + sxOff, 3.74, cz + szOff, darkSteelMat);
+        }
+        // Brushed-steel heavy crane hoist eyes (lifting lugs) on top of each longitudinal beam
+        for (const hzOff of [-1.25, 1.25]) {
+          const lug = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.042, 8, 16), gunmetalMat);
+          lug.rotation.y = Math.PI / 2;
+          lug.position.set(cx + sxOff, 4.42, cz + hzOff);
+          lug.castShadow = true;
+          group.add(lug);
+        }
+      }
+      // Crosswise Acid-Lime spreader bars tying the overhead lifting frame together
+      for (const tzOff of [-1.65, 0, 1.65]) {
+        addRounded(2.62, 0.2, 0.22, 0.05, cx, 4.28, cz + tzOff, glossyLimeMat);
+      }
+      // Thick ribbed black shock-absorber harness cables looping from the crane frame into roof deck
+      for (const sxSign of [-1, 1]) {
+        addTube(
+          [
+            new THREE.Vector3(cx + sxSign * 1.15, 4.24, cz - 0.65),
+            new THREE.Vector3(cx + sxSign * 0.85, 4.42, cz - 0.1),
+            new THREE.Vector3(cx + sxSign * 0.55, 3.76, cz + 0.35),
+          ],
+          0.072,
+          rubberHoseMat,
+          14
+        );
+      }
+
+      // --- 5. FLUSH BELT I/O CHUTES (lx = 0 -> x = 0.0): Back Orange IN + Front Emerald OUT ---
+      const portX = 0.0;
+
+      // 5a. Back Face (+Z = +5.005): Orange Square Conveyor INPUT Chute
+      addRounded(1.42, 1.3, 0.34, 0.12, portX, 0.72, 4.86, orangeBodyMat);
+      addBox(1.06, 0.96, 0.38, portX, 0.72, 4.88, darkSteelMat);
+      const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), orangeGlowMat);
+      inGlowRim.position.set(portX, 0.72, 5.005);
+      group.add(inGlowRim);
+      const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
+      inVoid.position.set(portX, 0.72, 5.015);
+      group.add(inVoid);
+      const inTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fb923c',
+        subcode: 'INPUT',
+        width: 256,
+        height: 96,
+      });
+      const inTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.96, 0.26),
+        new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 })
+      );
+      inTag.position.set(portX, 1.56, 4.95);
+      group.add(inTag);
+
+      // 5b. Front Face (-Z = -1.005): Emerald-Green Square Conveyor OUTPUT Chute
+      addRounded(1.42, 1.3, 0.34, 0.12, portX, 0.72, -0.86, emeraldBodyMat);
+      addBox(1.06, 0.96, 0.38, portX, 0.72, -0.88, darkSteelMat);
+      const outGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), emeraldGlowMat);
+      outGlowRim.position.set(portX, 0.72, -1.005);
+      group.add(outGlowRim);
+      const outVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
+      outVoid.position.set(portX, 0.72, -1.015);
+      group.add(outVoid);
+      const outTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#34d399',
+        subcode: 'OUTPUT',
+        width: 256,
+        height: 96,
+      });
+      const outTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.96, 0.26),
+        new THREE.MeshStandardMaterial({ map: outTagTex, roughness: 0.4 })
+      );
+      outTag.position.set(portX, 1.56, -0.95);
+      outTag.rotation.y = Math.PI;
+      group.add(outTag);
     } else if (isPowerPoleType(type)) {
       // =========================================================================
       // 3.6 POWER POLES Mk.1 / Mk.2 / Mk.3 (P-01: 5m, P-02: 6.5m, P-03: 8.5m)

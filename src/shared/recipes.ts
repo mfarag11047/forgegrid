@@ -1180,7 +1180,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   synchrotron: { width: 7, depth: 6 },
   transmuter: { width: 4, depth: 5 },
   quantum_loom: { width: 8, depth: 6 },
-  storage: { width: 1, depth: 1 },
+  storage: { width: 2, depth: 3 },
   power_pole: { width: 1, depth: 1 },
   power_pole_mk2: { width: 1, depth: 1 },
   power_pole_mk3: { width: 1, depth: 1 },

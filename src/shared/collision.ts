@@ -438,9 +438,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 7.05;
       break;
     case 'storage':
-      halfX = 0.9;
-      halfZ = 0.9;
-      height = 1.63;
+      halfX = 2.06;
+      halfZ = 2.98;
+      useCustomHalfExtents = true;
+      height = 4.48;
       break;
     case 'biomass_burner':
       halfX = 1.96;

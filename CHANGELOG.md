@@ -481,3 +481,14 @@
     - Recessed glowing fluid-color sight-glass windows (and manifold top sight domes) encircled by pulsing acid-lime & brushed-steel flow rings.
     - Sturdy matte-carbon twin-pillar A-frame support brackets with brushed-steel cradle saddles.
 - Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), and live browser inspection of straight, 90° elbow, and T-junction assemblies at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2374.png`).
+
+
+
+## Machine Visual & Sizing Overhaul (Batch 15: Storage Crate `ST-08`)
+- **Footprint, Starter Layout, Flora Pruning & Collision (`src/shared/recipes.ts`, `src/shared/collision.ts`, `src/shared/simulation.ts`)**:
+  - Upgraded `storage` (`ST-08`) to a **`2×3` footprint** (`4m × 6m`, linear `lx = 0` back orange belt IN + front emerald belt OUT) with physical OBB collision `4.12m × 5.96m × 4.48m`.
+  - Repositioned the starter automation line's end crate to `(9, -6)` (`dir = 1`, docking flush to belt `(6, -6)`) and spaced the three Dev Supply Crates along `(-5, 0)`, `(-2, 0)`, and `(2, 0)` with a clean central avenue from spawn.
+  - Added automatic starter flora/boulder pruning in `createDefaultWorld` so zero rocks or bushes ever intersect pre-placed starter buildings or supply crates.
+- **High-Detail Marathon Cargo Container 3D Model (`src/client/renderer.ts`)**:
+  - **Storage Crate (`ST-08`, ~4.5m tall × 4.5m wide × 6m long)**: Rectilinear chalk-white & matte-carbon armored shipping container shell with 6 upper/lower structural side ribs, bold `"ST-08 / TRAXUS // CARGO"` + orange hazard-striped side panels, chunky rounded bubbly bio-teal polymer corner bumpers across all 4 vertical corners, recessed dual-flank segmented vertical LED fill-level bar strips dynamically reflecting live fill state, overhead acid-lime crane lifting frame with steel hoist rings & shock cables, and flush rear orange `INPUT` + front emerald-green `OUTPUT` conveyor chutes.
+- Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless starter audit (`0` overlaps, `0` flora hits, live belt delivery into `(9, -6)`), and live browser inspection at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2425.png`).
