@@ -669,7 +669,7 @@ export function isGameplayClearZone(
   pad = 2.0
 ): boolean {
   // Starter factory pad + burner/poles + spawn corridor
-  if (x > -11.5 - pad && x < 7.5 + pad && z > -15.5 - pad && z < 8.5 + pad) return true;
+  if (x > -11.5 - pad && x < 11.5 + pad && z > -15.5 - pad && z < 8.5 + pad) return true;
 
   // Outpost POI pads (keep trees/boulders well clear of the 20x16m buildings & exterior stairs)
   for (const op of MARATHON_OUTPOSTS) {
