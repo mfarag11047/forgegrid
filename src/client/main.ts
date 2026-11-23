@@ -1504,7 +1504,7 @@ function frame(now: number): void {
       );
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
-      const directExisting = state.buildings[tileKey(target.gx, target.gz)];
+      const directExisting = getBuildingAtTile(state.buildings, target.gx, target.gz);
       const isDirectUpgrade = Boolean(directExisting && canUpgradeBuildingInPlace(directExisting.type, activeTool));
 
       if (isDirectUpgrade && directExisting) {

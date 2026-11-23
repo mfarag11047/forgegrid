@@ -282,6 +282,7 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
 
   let halfX = (fp.width * TILE_SIZE) / 2 - 0.06;
   let halfZ = (fp.depth * TILE_SIZE) / 2 - 0.06;
+  let useCustomHalfExtents = false;
   let height = 1.7;
 
   switch (b.type) {
@@ -317,14 +318,16 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 1.65;
       break;
     case 'miner':
-      halfX = 0.88;
-      halfZ = 0.88;
-      height = 2.0;
+      halfX = 2.08;
+      halfZ = 2.18;
+      useCustomHalfExtents = true;
+      height = 6.0;
       break;
     case 'miner_mk2':
-      halfX = 0.9;
-      halfZ = 0.9;
-      height = 2.45;
+      halfX = 2.45;
+      halfZ = 2.38;
+      useCustomHalfExtents = true;
+      height = 8.0;
       break;
     case 'miner_mk3':
       halfX = 0.92;
@@ -448,8 +451,8 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       break;
   }
 
-  const finalHalfX = isMultiTile ? (fp.width * TILE_SIZE) / 2 - 0.06 : halfX;
-  const finalHalfZ = isMultiTile ? (fp.depth * TILE_SIZE) / 2 - 0.06 : halfZ;
+  const finalHalfX = isMultiTile && !useCustomHalfExtents ? (fp.width * TILE_SIZE) / 2 - 0.06 : halfX;
+  const finalHalfZ = isMultiTile && !useCustomHalfExtents ? (fp.depth * TILE_SIZE) / 2 - 0.06 : halfZ;
   const rotY = isMultiTile ? -b.dir * (Math.PI / 2) : 0;
 
   return {

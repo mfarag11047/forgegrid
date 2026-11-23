@@ -194,14 +194,14 @@ export class FactorySimulation {
     };
 
     // Starter automation line (Project Tau Ceti Layer 0):
-    // Extractor (-4,-6) -> Belt (-3,-6) -> Thermal Kiln (-2,-6) -> Belt (-1,-6) -> Auto-Fabricator (0,-6) -> Belt (1,-6) -> Crate (2,-6)
+    // Extractor Mk.1 3x3 centered (-4,-6) -> Belt (-2,-6) -> Thermal Kiln (-1,-6) -> Belt (0,-6) -> Auto-Fabricator (1,-6) -> Belt (2,-6) -> Crate (3,-6)
     addInitial('miner', -4, -6, 1);
-    addInitial('belt', -3, -6, 1);
-    addInitial('smelter', -2, -6, 1, 'rec_ingot_ferrite');
-    addInitial('belt', -1, -6, 1);
-    addInitial('constructor', 0, -6, 1, 'rec_part_deimos_plate');
-    addInitial('belt', 1, -6, 1);
-    addInitial('storage', 2, -6, 1);
+    addInitial('belt', -2, -6, 1);
+    addInitial('smelter', -1, -6, 1, 'rec_ingot_ferrite');
+    addInitial('belt', 0, -6, 1);
+    addInitial('constructor', 1, -6, 1, 'rec_part_deimos_plate');
+    addInitial('belt', 2, -6, 1);
+    addInitial('storage', 3, -6, 1);
 
     // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (0,-4) powering Extractor, Kiln & Fabricator
     const burner = addInitial('biomass_burner', -4, -4, 1);
@@ -220,9 +220,9 @@ export class FactorySimulation {
 
     addWire(-4, -4, -2, -4); // Burner -> Pole 1
     addWire(-2, -4, -4, -6); // Pole 1 -> Miner
-    addWire(-2, -4, -2, -6); // Pole 1 -> Smelter
+    addWire(-2, -4, -1, -6); // Pole 1 -> Smelter
     addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
-    addWire(0, -4, 0, -6);   // Pole 2 -> Fabricator
+    addWire(0, -4, 1, -6);   // Pole 2 -> Fabricator
 
     // Pre-placed Orbital DCON Uplink (2x1 facing North so twin Orange IN bays face the starter factory) & Cradle Telemetry Lab
     addInitial('orbital_uplink', 6, -10, 0);
@@ -579,7 +579,7 @@ export class FactorySimulation {
           return { ok: false, message: 'Use PLACE_STRUCTURE for architectural blocks' };
         }
         const key = tileKey(cmd.gx, cmd.gz);
-        const existingAtAnchor = this.state.buildings[key];
+        const existingAtAnchor = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
         if (existingAtAnchor && canUpgradeBuildingInPlace(existingAtAnchor.type, cmd.buildingType)) {
           return this.upgradeBuildingInPlace(p, existingAtAnchor, cmd.buildingType);
         }
@@ -1656,6 +1656,15 @@ export class FactorySimulation {
           ok: false,
           message: `Disconnect ${currentConns - targetMax} cable(s) first (${currentConns}/${targetMax} ports)`,
         };
+      }
+    }
+
+    // If upgrading between different footprint sizes, ensure no other building blocks the target footprint
+    const targetTiles = getBuildingOccupiedTiles(targetType, existing.gx, existing.gz, existing.dir);
+    for (const ft of targetTiles) {
+      const occ = getBuildingAtTile(this.state.buildings, ft.gx, ft.gz);
+      if (occ && occ.id !== existing.id) {
+        return { ok: false, message: 'Upgrade blocked — clear adjacent building inside footprint first' };
       }
     }
 

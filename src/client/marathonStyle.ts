@@ -611,3 +611,281 @@ export function createSolarCellTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Builds a chunky, inflated, bubbly rounded-corner 3D polymer box geometry
+ * (Marathon "Graphic Realism" sculpted casings, motor hoods, and dome-caps).
+ * Exact outer dimensions match `(width, height, depth)` centered at `(0, 0, 0)`.
+ */
+export function createRoundedBoxGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  radius: number,
+  smoothness = 5
+): THREE.BufferGeometry {
+  const r = Math.min(radius, width * 0.45, height * 0.45, depth * 0.45);
+  const w = Math.max(0.004, width - r * 2);
+  const h = Math.max(0.004, height - r * 2);
+  const d = Math.max(0.004, depth - r * 2);
+  const r2 = Math.min(r * 0.55, w * 0.44, h * 0.44);
+
+  const shape = new THREE.Shape();
+  const hw = w / 2;
+  const hh = h / 2;
+  shape.moveTo(-hw + r2, -hh);
+  shape.lineTo(hw - r2, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r2);
+  shape.lineTo(hw, hh - r2);
+  shape.quadraticCurveTo(hw, hh, hw - r2, hh);
+  shape.lineTo(-hw + r2, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r2);
+  shape.lineTo(-hw, -hh + r2);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r2, -hh);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: d,
+    bevelEnabled: true,
+    bevelSegments: smoothness,
+    steps: 1,
+    bevelSize: r - 0.0002,
+    bevelThickness: r,
+    curveSegments: smoothness * 2,
+  });
+  geo.center();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function drawMicroDotCluster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cols: number,
+  rows: number,
+  step: number,
+  color: string,
+  seed: number
+): void {
+  ctx.fillStyle = color;
+  let s = seed;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      if (s % 5 !== 0) {
+        const px = x + c * step;
+        const py = y + r * step;
+        ctx.fillRect(px, py, Math.max(2, step * 0.48), Math.max(2, step * 0.48));
+      }
+    }
+  }
+}
+
+export interface MarathonBannerOptions {
+  bg?: string;
+  fg?: string;
+  accent?: string;
+  code?: string;
+  subcode?: string;
+  leftPlus?: boolean;
+  rightPlus?: boolean;
+  hazardRight?: boolean;
+  hazardRatio?: number;
+  dotCluster?: boolean;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Generates a crisp wide-aspect Marathon graphic header beam / armor plate texture
+ * with bold Swiss stencil codes, "+" crosshairs, micro dot-matrix blocks, and diagonal hazard slashes.
+ */
+export function createMarathonBannerTexture(opts: MarathonBannerOptions): THREE.CanvasTexture {
+  const key = `banner:${JSON.stringify(opts)}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = opts.width ?? 1024;
+  const H = opts.height ?? 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const bg = opts.bg ?? MARATHON_PALETTE.carbon;
+  const fg = opts.fg ?? MARATHON_PALETTE.chalkWhite;
+  const accent = opts.accent ?? MARATHON_PALETTE.acidLime;
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
+  for (let i = 0; i < 90; i++) {
+    ctx.fillRect((i * 113) % W, (i * 59) % H, 10, 2);
+  }
+
+  const drawPlus = (cx: number, cy: number, r: number, thick: number) => {
+    ctx.fillStyle = fg;
+    ctx.fillRect(cx - r, cy - thick / 2, r * 2, thick);
+    ctx.fillRect(cx - thick / 2, cy - r, thick, r * 2);
+  };
+
+  if (opts.leftPlus) {
+    drawPlus(Math.round(H * 0.42), Math.round(H * 0.5), Math.round(H * 0.16), Math.round(H * 0.05));
+  }
+
+  const hazardRatio = opts.hazardRatio ?? 0.44;
+  const hazardStartX = Math.round(W * (1 - hazardRatio));
+  if (opts.hazardRight) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(hazardStartX, Math.round(H * 0.16), W - hazardStartX - 28, Math.round(H * 0.68));
+    ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(hazardStartX, 0, W - hazardStartX, H);
+    ctx.fillStyle = accent;
+    const stripePitch = Math.max(24, Math.round(H * 0.18));
+    const stripeW = Math.round(stripePitch * 0.48);
+    for (let x = hazardStartX - H; x < W + H; x += stripePitch) {
+      ctx.beginPath();
+      ctx.moveTo(x, H);
+      ctx.lineTo(x + stripeW, H);
+      ctx.lineTo(x + stripeW + H * 0.68, 0);
+      ctx.lineTo(x + H * 0.68, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (opts.code) {
+    const startX = opts.leftPlus ? Math.round(H * 0.85) : Math.round(H * 0.24);
+    const fontSize = opts.subcode ? Math.round(H * 0.48) : Math.round(H * 0.6);
+    ctx.fillStyle = fg;
+    ctx.font = `900 ${fontSize}px "Segoe UI", "Arial Black", sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.code, startX, opts.subcode ? H * 0.4 : H * 0.52);
+
+    if (opts.subcode) {
+      ctx.fillStyle = 'rgba(236,239,242,0.82)';
+      ctx.font = `700 ${Math.round(H * 0.145)}px Consolas, "Courier New", monospace`;
+      ctx.fillText(opts.subcode, startX + 4, H * 0.76);
+    }
+  }
+
+  if (opts.dotCluster) {
+    const dx = opts.hazardRight ? hazardStartX - Math.round(H * 0.62) : W - Math.round(H * 0.68);
+    drawMicroDotCluster(ctx, dx, Math.round(H * 0.24), 5, 4, Math.round(H * 0.08), 'rgba(236,239,242,0.72)', 77);
+  }
+
+  if (opts.rightPlus && !opts.hazardRight) {
+    drawPlus(W - Math.round(H * 0.36), Math.round(H * 0.34), Math.round(H * 0.11), Math.round(H * 0.036));
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export interface MarathonColumnOptions {
+  bg?: string;
+  fg?: string;
+  accent?: string;
+  verticalLabel?: string;
+  bottomHazard?: boolean;
+  topCode?: string;
+}
+
+/**
+ * Generates a tall vertical Marathon gantry column texture with rotated technical stencil typography,
+ * "+" registration marks, dot-matrix clusters, and crisp lower-half diagonal hazard slashes.
+ */
+export function createMarathonColumnTexture(opts: MarathonColumnOptions): THREE.CanvasTexture {
+  const key = `column:${JSON.stringify(opts)}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const bg = opts.bg ?? MARATHON_PALETTE.carbon;
+  const fg = opts.fg ?? MARATHON_PALETTE.chalkWhite;
+  const accent = opts.accent ?? MARATHON_PALETTE.acidLime;
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  drawMicroDotCluster(ctx, 48, 36, 5, 4, 16, 'rgba(236,239,242,0.65)', 19);
+
+  if (opts.topCode) {
+    ctx.fillStyle = fg;
+    ctx.font = '900 54px "Segoe UI", "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.topCode, W / 2, 165);
+    ctx.textAlign = 'left';
+  }
+
+  if (opts.verticalLabel) {
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.34);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = 'rgba(236,239,242,0.9)';
+    ctx.font = '800 34px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.verticalLabel, 0, 0);
+    ctx.restore();
+  }
+
+  const drawPlus = (cx: number, cy: number, r: number, thick: number) => {
+    ctx.fillStyle = fg;
+    ctx.fillRect(cx - r, cy - thick / 2, r * 2, thick);
+    ctx.fillRect(cx - thick / 2, cy - r, thick, r * 2);
+  };
+  drawPlus(W * 0.5, H * 0.55, 22, 7);
+
+  if (opts.bottomHazard) {
+    const bandTop = Math.round(H * 0.62);
+    const bandH = Math.round(H * 0.28);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(24, bandTop, W - 48, bandH);
+    ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(24, bandTop, W - 48, bandH);
+    ctx.fillStyle = accent;
+    for (let y = bandTop - W; y < bandTop + bandH + W; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y - W * 0.72);
+      ctx.lineTo(W, y - W * 0.72 + 21);
+      ctx.lineTo(0, y + 21);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawMicroDotCluster(ctx, 48, H - 84, 5, 3, 16, 'rgba(236,239,242,0.6)', 53);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

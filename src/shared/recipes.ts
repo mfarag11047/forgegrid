@@ -1136,25 +1136,30 @@ export interface BuildingFootprint {
   width: number;
   /** Number of grid tiles along local +Z (back). */
   depth: number;
+  /**
+   * When true, the building's anchor `(gx, gz)` is its center tile instead of front-left `(0, 0)`:
+   * `lx` spans `[-Math.floor(width / 2) .. Math.floor((width - 1) / 2)]` and
+   * `lz` spans `[-Math.floor(depth / 2) .. Math.floor((depth - 1) / 2)]` (`-lz` = front, `+lz` = back).
+   * Keeps ore extractors anchored dead-center over resource nodes with centered front output chutes.
+   */
+  centered?: boolean;
 }
 
 export interface BuildingPortSlot {
   /** Satisfactory linear flow: all INPUTS on `back` (+Z), all OUTPUTS on `front` (-Z). */
   side: 'front' | 'back';
-  /** Local tile column index along width (`0 .. width - 1`) so parallel belts/pipes never overlap. */
+  /** Local tile column index along width (`0 .. width - 1`, or centered `lx` when `footprint.centered` is true). */
   lx: number;
   kind: BeltPortKind;
   media: PortMedia;
 }
 
 /**
- * Authoritative multi-tile footprints matching each machine's side-by-side port budget
- * (just like Satisfactory: 1-wide Smelter/Constructor, 2-wide Foundry/Assembler/Refinery,
- * 3-wide Synchrotron, 4-wide Manufacturer/Blender/Quantum Loom).
+ * Authoritative multi-tile footprints matching each machine's real-world scale & port budget.
  */
 export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
-  miner: { width: 1, depth: 1 },
-  miner_mk2: { width: 1, depth: 1 },
+  miner: { width: 3, depth: 3, centered: true },
+  miner_mk2: { width: 3, depth: 3, centered: true },
   miner_mk3: { width: 1, depth: 1 },
   fluid_extractor: { width: 1, depth: 1 },
   well_pressurizer: { width: 1, depth: 1 },
@@ -1317,6 +1322,23 @@ export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {
   return ((buildingDir + offset) % 4) as Dir;
 }
 
+/** Returns the inclusive local tile bounds `[lxMin..lxMax]` and `[lzMin..lzMax]` for a building footprint. */
+export function getFootprintLocalBounds(fp: BuildingFootprint): {
+  lxMin: number;
+  lxMax: number;
+  lzMin: number;
+  lzMax: number;
+} {
+  const lxMin = fp.centered ? -Math.floor(fp.width / 2) : 0;
+  const lzMin = fp.centered ? -Math.floor(fp.depth / 2) : 0;
+  return {
+    lxMin,
+    lxMax: lxMin + fp.width - 1,
+    lzMin,
+    lzMax: lzMin + fp.depth - 1,
+  };
+}
+
 /** Returns every grid tile occupied by a building anchored at `(gx, gz)` facing `dir`. */
 export function getBuildingOccupiedTiles(
   type: BuildingType,
@@ -1325,11 +1347,12 @@ export function getBuildingOccupiedTiles(
   dir: Dir
 ): Array<{ gx: number; gz: number; lx: number; lz: number }> {
   const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
+  const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
   const right = dirDelta(((dir + 1) % 4) as Dir);
   const back = dirDelta(((dir + 2) % 4) as Dir);
   const tiles: Array<{ gx: number; gz: number; lx: number; lz: number }> = [];
-  for (let lz = 0; lz < fp.depth; lz++) {
-    for (let lx = 0; lx < fp.width; lx++) {
+  for (let lz = lzMin; lz <= lzMax; lz++) {
+    for (let lx = lxMin; lx <= lxMax; lx++) {
       tiles.push({
         gx: gx + right.dx * lx + back.dx * lz,
         gz: gz + right.dz * lx + back.dz * lz,
@@ -1349,13 +1372,14 @@ export function getBuildingCenterWorld(
   dir: Dir
 ): { cx: number; cz: number } {
   const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
+  const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
   const right = dirDelta(((dir + 1) % 4) as Dir);
   const back = dirDelta(((dir + 2) % 4) as Dir);
-  const halfRight = ((fp.width - 1) * TILE_SIZE) / 2;
-  const halfBack = ((fp.depth - 1) * TILE_SIZE) / 2;
+  const midRight = ((lxMin + lxMax) / 2) * TILE_SIZE;
+  const midBack = ((lzMin + lzMax) / 2) * TILE_SIZE;
   return {
-    cx: gx * TILE_SIZE + right.dx * halfRight + back.dx * halfBack,
-    cz: gz * TILE_SIZE + right.dz * halfRight + back.dz * halfBack,
+    cx: gx * TILE_SIZE + right.dx * midRight + back.dx * midBack,
+    cz: gz * TILE_SIZE + right.dz * midRight + back.dz * midBack,
   };
 }
 
@@ -1370,7 +1394,7 @@ export function getBuildingAtTile(
   for (const b of Object.values(buildings)) {
     const fp = BUILDING_FOOTPRINTS[b.type];
     if (!fp || (fp.width === 1 && fp.depth === 1)) continue;
-    if (Math.abs(b.gx - gx) > 4 || Math.abs(b.gz - gz) > 4) continue;
+    if (Math.abs(b.gx - gx) > 8 || Math.abs(b.gz - gz) > 8) continue;
     const occupied = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
     if (occupied.some((t) => t.gx === gx && t.gz === gz)) {
       return b;
@@ -1401,11 +1425,12 @@ export function getBuildingWorldPorts(b: {
   const slots = BUILDING_PORTS[b.type];
   if (!slots || slots.length === 0) return [];
   const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+  const { lzMin, lzMax } = getFootprintLocalBounds(fp);
   const right = dirDelta(((b.dir + 1) % 4) as Dir);
   const back = dirDelta(((b.dir + 2) % 4) as Dir);
 
   return slots.map((slot) => {
-    const lz = slot.side === 'front' ? 0 : fp.depth - 1;
+    const lz = slot.side === 'front' ? lzMin : lzMax;
     const hostGx = b.gx + right.dx * slot.lx + back.dx * lz;
     const hostGz = b.gz + right.dz * slot.lx + back.dz * lz;
     const outwardDir = localSideToWorldDir(b.dir, slot.side);

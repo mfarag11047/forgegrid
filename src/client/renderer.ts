@@ -12,6 +12,7 @@ import {
   getBuildingBeltPortAtTile,
   getBuildingCenterWorld,
   getBuildingPipePortAtTile,
+  getFootprintLocalBounds,
   getMinerTier,
   getPowerPoleTier,
   isBeltType,
@@ -59,11 +60,14 @@ import {
   createBeltPortBadgeTexture,
   createBuildHoloGridTexture,
   createHazardChevronTexture,
+  createMarathonBannerTexture,
   createMarathonBeltTexture,
+  createMarathonColumnTexture,
   createMarathonDeckTexture,
   createMarathonPanelTexture,
   createNaturalTerrainTexture,
   createPlanetTexture,
+  createRoundedBoxGeometry,
   createSolarCellTexture,
   MARATHON_PALETTE,
 } from './marathonStyle';
@@ -1147,8 +1151,8 @@ export class WorldRenderer {
       coal_generator: 3.15,
       fuel_generator: 3.35,
       fission_reactor: 4.35,
-      miner: 2.35,
-      miner_mk2: 2.85,
+      miner: 6.08,
+      miner_mk2: 8.12,
       miner_mk3: 3.45,
       fluid_extractor: 2.55,
       well_pressurizer: 3.15,
@@ -1183,6 +1187,21 @@ export class WorldRenderer {
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+    let ox = 0;
+    let oz = 0;
+    if (b.type === 'miner') {
+      ox = -1.18;
+      oz = 1.15;
+    } else if (b.type === 'miner_mk2') {
+      ox = -1.12;
+      oz = 0.95;
+    }
+    if (ox !== 0 || oz !== 0) {
+      const rotY = -b.dir * (Math.PI / 2);
+      const c = Math.cos(rotY);
+      const s = Math.sin(rotY);
+      return new THREE.Vector3(center.cx + ox * c + oz * s, baseY + heights[b.type], center.cz - ox * s + oz * c);
+    }
     return new THREE.Vector3(center.cx, baseY + heights[b.type], center.cz);
   }
 
@@ -1205,6 +1224,7 @@ export class WorldRenderer {
       activeIds.add(line.id);
 
       let mesh = this.powerLineMeshes.get(line.id);
+      const endpointTypeSig = `${a.type}|${b.type}`;
       if (!mesh) {
         const geo = this.createCableGeometry(this.getPowerPinPos(a, state), this.getPowerPinPos(b, state), 0.034);
         const mat = new THREE.MeshStandardMaterial({
@@ -1216,8 +1236,13 @@ export class WorldRenderer {
         });
         mesh = new THREE.Mesh(geo, mat);
         mesh.castShadow = true;
+        mesh.userData.typeSig = endpointTypeSig;
         this.scene.add(mesh);
         this.powerLineMeshes.set(line.id, mesh);
+      } else if (mesh.userData.typeSig !== endpointTypeSig) {
+        mesh.geometry.dispose();
+        mesh.geometry = this.createCableGeometry(this.getPowerPinPos(a, state), this.getPowerPinPos(b, state), 0.034);
+        mesh.userData.typeSig = endpointTypeSig;
       }
 
       const mat = mesh.material as THREE.MeshStandardMaterial;
@@ -2072,7 +2097,7 @@ export class WorldRenderer {
 
     // Show subtle local holographic snap grid centered beneath the full building footprint
     this.buildGridOverlay.visible = true;
-    const gridScale = Math.max(1, fp.width * 0.48);
+    const gridScale = Math.max(1, Math.max(fp.width, fp.depth) * 0.48);
     this.buildGridOverlay.scale.set(gridScale, gridScale, 1);
     this.buildGridOverlay.position.set(center.cx, gy + 0.055, center.cz);
 
@@ -3702,8 +3727,10 @@ export class WorldRenderer {
     let beltSpurs: { left: THREE.Group; right: THREE.Group } | undefined;
 
     const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
-    const cx = ((fp.width - 1) * TILE_SIZE) / 2;
+    const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
+    const cx = ((lxMin + lxMax) / 2) * TILE_SIZE;
     const fullW = fp.width * TILE_SIZE - 0.14;
+    let hasCustomPorts = false;
     const hazardMat = new THREE.MeshStandardMaterial({
       map: createHazardChevronTexture('#f59e0b', MARATHON_PALETTE.carbon),
       roughness: 0.65,
@@ -3714,11 +3741,12 @@ export class WorldRenderer {
     /**
      * Satisfactory-style industrial I/O docking port placed strictly on `back` (+Z, inputs)
      * or `front` (-Z, outputs), aligned dead-center to tile column `slot.lx` (`x = slot.lx * TILE_SIZE`)
-     * so parallel conveyor belts & pipes sit cleanly side-by-side with zero gaps.
+     * and outer depth row (`lzMin` for front, `lzMax` for back) so parallel belts & pipes dock flush.
      */
     const addPortSlot = (slot: BuildingPortSlot) => {
       const portGroup = new THREE.Group();
-      portGroup.position.set(slot.lx * TILE_SIZE, 0, 0);
+      const portLz = slot.side === 'front' ? lzMin : lzMax;
+      portGroup.position.set(slot.lx * TILE_SIZE, 0, portLz * TILE_SIZE);
       portGroup.rotation.y = slot.side === 'front' ? 0 : Math.PI;
 
       const glowMat = slot.kind === 'in' ? inPortGlowMat : outPortGlowMat;
@@ -4072,23 +4100,833 @@ export class WorldRenderer {
           group.add(crossbeam);
         }
       }
+    } else if (type === 'miner') {
+      // =========================================================================
+      // 1.1 EXTRACTOR MK.1 (M-01) — ~6m tall, 4m wide (3x3 centered footprint)
+      // Matte-carbon rectangular gantry, bubbly acid-lime motor housing, horizontal
+      // chalk-white pill tank, rotary bore & pistons, white waist cradle, glowing
+      // emerald-green square OUTPUT chute, and right-side maintenance ladder.
+      // =========================================================================
+      hasCustomPorts = true;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b323c', roughness: 0.34, metalness: 0.78 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.22, metalness: 0.06 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.25, metalness: 0.08 });
+      const emeraldBodyMat = new THREE.MeshStandardMaterial({ color: '#25c95e', roughness: 0.28, metalness: 0.12 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34f57a',
+        emissive: '#10d958',
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+        metalness: 0.1,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
+
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.18 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
+
+      // 1. Matte-carbon rectangular gantry exoskeleton (4m wide x 3.8m deep x 4.58m frame top)
+      const colX = 1.72;
+      const colZ = 1.66;
+      const colH = 4.46;
+      const colThick = 0.44;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          // Heavy bolted footplate
+          addBox(0.72, 0.14, 0.72, sx * colX, 0.07, sz * colZ, carbonMat);
+          addBox(0.56, 0.08, 0.56, sx * colX, 0.18, sz * colZ, gunmetalMat);
+          // Main vertical carbon steel column
+          addBox(colThick, colH, colThick, sx * colX, 0.14 + colH / 2, sz * colZ, carbonMat);
+          // Upper inner corner gusset bracket
+          addBox(0.36, 0.36, 0.36, sx * (colX - 0.24), 3.86, sz * (colZ - 0.24), gunmetalMat);
+        }
+      }
+
+      // Ground perimeter tie-rails (left, right, back — front stays open around drill & white cradle)
+      addBox(0.34, 0.24, colZ * 2, -colX, 0.18, 0, carbonMat);
+      addBox(0.34, 0.24, colZ * 2, colX, 0.18, 0, carbonMat);
+      addBox(colX * 2, 0.24, 0.34, 0, 0.18, colZ, carbonMat);
+
+      // Vertical Marathon stencil decals on front columns ("TRAXUS // EXT", "+", lower acid-lime hazard slashes)
+      const colStencilTex = createMarathonColumnTexture({
+        verticalLabel: 'TRAXUS // EXT',
+        bottomHazard: true,
+      });
+      addDecal(0.38, 3.65, -colX, 2.1, -colZ - colThick / 2 - 0.008, Math.PI, colStencilTex);
+      addDecal(0.38, 3.65, colX, 2.1, -colZ - colThick / 2 - 0.008, Math.PI, colStencilTex);
+      addDecal(0.38, 3.65, -colX - colThick / 2 - 0.008, 2.1, -colZ, -Math.PI / 2, colStencilTex);
+
+      // Heavy upper perimeter header beams (y = 4.02..4.60)
+      const beamY = 4.31;
+      const beamH = 0.58;
+      const beamT = 0.48;
+      const spanW = colX * 2 + colThick; // 3.88m
+      const spanD = colZ * 2 + colThick; // 3.76m
+      addBox(spanW, beamH, beamT, 0, beamY, -colZ, carbonMat);
+      addBox(spanW, beamH, beamT, 0, beamY, colZ, carbonMat);
+      addBox(beamT, beamH, spanD, -colX, beamY, 0, carbonMat);
+      addBox(beamT, beamH, spanD, colX, beamY, 0, carbonMat);
+      // Central bearing bridge spanning the top gantry to support motor & drill head
+      addBox(spanW - 0.4, 0.36, 1.48, 0, 4.24, 0, gunmetalMat);
+      addBox(spanW - 0.2, 0.12, spanD - 0.2, 0, 4.56, 0, carbonMat);
+
+      // Crisp Swiss graphic header banners on all 4 upper beams (matching Page 3 concept art)
+      const frontHeaderTex = createMarathonBannerTexture({
+        leftPlus: true,
+        dotCluster: true,
+        hazardRight: true,
+        hazardRatio: 0.48,
+      });
+      addDecal(spanW - 0.24, beamH - 0.08, 0, beamY, -colZ - beamT / 2 - 0.008, Math.PI, frontHeaderTex);
+
+      const sideHeaderTex = createMarathonBannerTexture({
+        code: 'M-01',
+        dotCluster: true,
+        rightPlus: true,
+      });
+      addDecal(spanD - 0.24, beamH - 0.08, -colX - beamT / 2 - 0.008, beamY, 0, -Math.PI / 2, sideHeaderTex);
+      addDecal(spanD - 0.24, beamH - 0.08, colX + beamT / 2 + 0.008, beamY, 0, Math.PI / 2, sideHeaderTex);
+
+      const rearHeaderTex = createMarathonBannerTexture({
+        code: 'M-01',
+        subcode: 'TRAXUS // EXT',
+        hazardRight: true,
+        hazardRatio: 0.36,
+      });
+      addDecal(spanW - 0.24, beamH - 0.08, 0, beamY, colZ + beamT / 2 + 0.008, 0, rearHeaderTex);
+
+      // 2. Chunky bubbly rounded-corner glossy acid-lime polymer motor housing (y = 4.56..6.02m)
+      const motorDome = new THREE.Mesh(createRoundedBoxGeometry(2.34, 1.46, 2.24, 0.42, 5), glossyLimeMat);
+      motorDome.position.set(0, 5.29, -0.22);
+      motorDome.castShadow = true;
+      motorDome.receiveShadow = true;
+      group.add(motorDome);
+
+      // Molded subtle vertical recessed seam channels & top louver panel on motor dome
+      for (const sx of [-0.54, 0.54]) {
+        const seam = new THREE.Mesh(createRoundedBoxGeometry(0.06, 1.38, 2.28, 0.025, 2), carbonMat);
+        seam.position.set(sx, 5.29, -0.22);
+        group.add(seam);
+      }
+      addBox(0.92, 0.08, 0.72, 0, 6.01, -0.22, gunmetalMat);
+
+      // Horizontal pill-shaped chalk-white hydraulic tank bolted to the back-right of the motor dome
+      const tankGroup = new THREE.Group();
+      tankGroup.position.set(0.46, 5.18, 1.18);
+      const whitePill = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.06, 10, 20), glossyWhiteMat);
+      whitePill.rotation.z = Math.PI / 2;
+      whitePill.castShadow = true;
+      whitePill.receiveShadow = true;
+      tankGroup.add(whitePill);
+      for (const tx of [-0.42, 0.42]) {
+        const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.475, 0.475, 0.1, 18), carbonMat);
+        strap.rotation.z = Math.PI / 2;
+        strap.position.x = tx;
+        tankGroup.add(strap);
+        const mountLeg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.34), gunmetalMat);
+        mountLeg.position.set(tx, -0.36, 0);
+        tankGroup.add(mountLeg);
+      }
+      const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.16, 12), chromeMat);
+      tankCap.rotation.z = Math.PI / 2;
+      tankCap.position.x = 0.98;
+      tankGroup.add(tankCap);
+      group.add(tankGroup);
+
+      // Insulated rooftop power terminal mast on rear-left crown (matches getPowerPinPos y = 6.08)
+      const pMast = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 1.38, 10), gunmetalMat);
+      pMast.position.set(-1.18, 5.28, 1.15);
+      pMast.castShadow = true;
+      group.add(pMast);
+      const pInsulator = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.22, 12), glossyWhiteMat);
+      pInsulator.position.set(-1.18, 5.92, 1.15);
+      group.add(pInsulator);
+      const pCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), glossyLimeMat);
+      pCap.position.set(-1.18, 6.08, 1.15);
+      group.add(pCap);
+
+      // 3. Central vertical rotary bore drill assembly & ribbed dark hydraulic pistons
+      const gearbox = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.64, 0.88, 16), gunmetalMat);
+      gearbox.position.set(0, 3.66, 0);
+      gearbox.castShadow = true;
+      group.add(gearbox);
+      const gearFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 0.14, 16), carbonMat);
+      gearFlange.position.set(0, 3.24, 0);
+      group.add(gearFlange);
+
+      // Twin heavy ribbed dark hydraulic pistons flanking the bore head
+      for (const px of [-0.88, 0.88]) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1.75, 12), carbonMat);
+        cyl.position.set(px, 3.12, 0.24);
+        cyl.castShadow = true;
+        group.add(cyl);
+        for (let r = 0; r < 6; r++) {
+          const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.08, 12), gunmetalMat);
+          rib.position.set(px, 2.38 + r * 0.28, 0.24);
+          group.add(rib);
+        }
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 1.48, 10), chromeMat);
+        rod.position.set(px, 1.62, 0.24);
+        group.add(rod);
+        addBox(0.32, 0.22, 0.32, px, 0.94, 0.24, gunmetalMat);
+      }
+
+      // Looping black ribbed rubber conduits draping from upper gantry underside into bore head
+      for (const hOff of [-0.22, 0, 0.22]) {
+        const hoseCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(1.18, 4.08, -0.82 + hOff),
+          new THREE.Vector3(0.95, 3.42, -0.58 + hOff),
+          new THREE.Vector3(0.58, 3.36, -0.35 + hOff),
+          new THREE.Vector3(0.42, 3.68, -0.15 + hOff),
+        ]);
+        const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 14, 0.055, 8, false), rubberHoseMat);
+        hose.castShadow = true;
+        group.add(hose);
+      }
+
+      // Animated rotating rotary drill column + auger flights
+      const drillGroup = new THREE.Group();
+      drillGroup.position.set(0, 0, 0);
+      const mainShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 3.25, 14), gunmetalMat);
+      mainShaft.position.y = 1.85;
+      mainShaft.castShadow = true;
+      drillGroup.add(mainShaft);
+
+      const chuck = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.44, 0.56, 8), carbonMat);
+      chuck.position.y = 2.68;
+      chuck.castShadow = true;
+      drillGroup.add(chuck);
+
+      const augerCone = new THREE.Mesh(new THREE.ConeGeometry(0.58, 1.45, 6), chromeMat);
+      augerCone.rotation.x = Math.PI;
+      augerCone.position.y = 0.72;
+      augerCone.castShadow = true;
+      drillGroup.add(augerCone);
+
+      for (let i = 0; i < 4; i++) {
+        const flight = new THREE.Mesh(new THREE.TorusGeometry(0.46 - i * 0.06, 0.075, 6, 14), carbonMat);
+        flight.rotation.x = Math.PI / 2 + 0.16;
+        flight.rotation.y = i * 0.95;
+        flight.position.y = 1.65 - i * 0.34;
+        drillGroup.add(flight);
+      }
+      group.add(drillGroup);
+      animPart = drillGroup;
+
+      // 4. Chalk-white rectangular structural cradle & glowing emerald-green square OUTPUT chute
+      // Internal ore collector hopper connecting drill bore forward to waist chute
+      addBox(1.24, 1.08, 1.56, 0, 1.05, -0.82, gunmetalMat);
+      addBox(1.36, 0.24, 1.44, 0, 1.68, -0.82, carbonMat);
+
+      // Crisp chalk-white grounded U-frame cradle wrapping lower front (matching Page 3)
+      const cradleZ = -1.72;
+      addBox(1.62, 0.18, 0.28, 0, 0.09, cradleZ, glossyWhiteMat);
+      addBox(1.62, 0.18, 0.32, 0, 0.46, cradleZ, glossyWhiteMat);
+      for (const wx of [-0.72, 0.72]) {
+        addBox(0.2, 2.02, 0.28, wx, 1.08, cradleZ, glossyWhiteMat);
+        addBox(0.2, 0.22, 1.04, wx, 2.0, -1.24, glossyWhiteMat);
+      }
+      addBox(1.64, 0.18, 0.28, 0, 2.04, cradleZ, glossyWhiteMat);
+
+      // Bubbly glowing emerald-green square OUTPUT chute projecting seamlessly to belt docking edge (z = -3.005)
+      const chuteShroud = new THREE.Mesh(createRoundedBoxGeometry(1.42, 1.18, 1.14, 0.2, 4), glossyLimeMat);
+      chuteShroud.position.set(0, 1.02, -2.26);
+      chuteShroud.castShadow = true;
+      chuteShroud.receiveShadow = true;
+      group.add(chuteShroud);
+
+      // Extended docking throat & belt sill flush at z = -3.005, belt height y = 0.55..1.16
+      addBox(1.16, 0.14, 0.78, 0, 0.55, -2.64, carbonMat);
+      addBox(1.06, 0.06, 0.08, 0, 0.52, -3.005, steelRimMat);
+      for (const fx of [-0.52, 0.52]) {
+        addBox(0.2, 0.12, 0.42, fx, 0.06, -2.84, hazardMat);
+        addBox(0.16, 0.46, 0.26, fx, 0.31, -2.84, carbonMat);
+      }
+
+      const chuteTunnel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.72, 1.12), chuteInteriorMat);
+      chuteTunnel.position.set(0, 0.98, -2.44);
+      group.add(chuteTunnel);
+
+      // Glowing emerald-green inner perimeter frame + protruding docking bezel (tagged portKind='out' for holo)
+      const chuteFrameGroup = new THREE.Group();
+      chuteFrameGroup.position.set(0, 0.98, -2.86);
+      const outerEmeraldRim = new THREE.Mesh(createRoundedBoxGeometry(1.22, 0.98, 0.28, 0.14, 3), emeraldBodyMat);
+      outerEmeraldRim.castShadow = true;
+      outerEmeraldRim.userData.portKind = 'out';
+      chuteFrameGroup.add(outerEmeraldRim);
+
+      const recessBox = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.66, 0.32), chuteInteriorMat);
+      recessBox.position.z = -0.02;
+      chuteFrameGroup.add(recessBox);
+
+      const glowBars: Array<[number, number, number, number, number, number]> = [
+        [0.98, 0.085, 0.14, 0, 0.37, -0.11],
+        [0.98, 0.085, 0.14, 0, -0.37, -0.11],
+        [0.085, 0.82, 0.14, -0.47, 0, -0.11],
+        [0.085, 0.82, 0.14, 0.47, 0, -0.11],
+      ];
+      for (const [gw, gh, gd, gx, gy, gz] of glowBars) {
+        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), emeraldGlowMat);
+        gb.position.set(gx, gy, gz);
+        gb.userData.portKind = 'out';
+        chuteFrameGroup.add(gb);
+      }
+      group.add(chuteFrameGroup);
+
+      // Top directional OUT stencil badge plate
+      const outBadgeTex = createBeltPortBadgeTexture('out');
+      const outBadge = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.96, 0.3),
+        new THREE.MeshStandardMaterial({
+          map: outBadgeTex,
+          emissive: BELT_PORT_COLORS.outEmissive,
+          emissiveMap: outBadgeTex,
+          emissiveIntensity: 0.48,
+          roughness: 0.38,
+        })
+      );
+      outBadge.rotation.x = -Math.PI / 2;
+      outBadge.position.set(0, 1.62, -2.26);
+      outBadge.userData.portKind = 'out';
+      group.add(outBadge);
+
+      // 5. Compact dark steel maintenance ladder up the right gantry flank
+      const ladX = colX + colThick / 2 + 0.14;
+      for (const rz of [-0.72, -0.28]) {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 4.46, 8), gunmetalMat);
+        rail.position.set(ladX, 2.26, rz);
+        rail.castShadow = true;
+        group.add(rail);
+      }
+      for (let r = 0; r < 14; r++) {
+        const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.44, 8), chromeMat);
+        rung.rotation.x = Math.PI / 2;
+        rung.position.set(ladX, 0.28 + r * 0.31, -0.5);
+        group.add(rung);
+      }
+      for (const by of [0.85, 2.15, 3.45, 4.3]) {
+        addBox(0.18, 0.06, 0.08, ladX - 0.08, by, -0.72, carbonMat);
+        addBox(0.18, 0.06, 0.08, ladX - 0.08, by, -0.28, carbonMat);
+      }
+
+      // Status LED bar integrated into the upper front header
+      const m1Led = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.1, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.0,
+        })
+      );
+      m1Led.position.set(0, 4.62, -colZ - beamT / 2 + 0.02);
+      group.add(m1Led);
+      led = m1Led;
+    } else if (type === 'miner_mk2') {
+      // =========================================================================
+      // 1.2 EXTRACTOR MK.2 (M-02) — ~8m tall, 4.5m wide stance (3x3 centered)
+      // Splayed heavy hydraulic footpads & armored legs, towering matte-carbon
+      // frame, bubbly bio-teal dome-cap, twin vertical chalk-white stabilizer
+      // tanks with acid-lime collar rings & braided looping conduits, heavy
+      // twin-piston rotary bore, bio-teal/emerald OUTPUT chute, and right-side
+      // elevated mini-catwalk with acid-lime safety railings & steel ladder.
+      // =========================================================================
+      hasCustomPorts = true;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#28303b', roughness: 0.32, metalness: 0.8 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#161b22', roughness: 0.78, metalness: 0.12 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.2, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.24, metalness: 0.08 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34f57a',
+        emissive: '#10d958',
+        emissiveIntensity: 1.3,
+        roughness: 0.22,
+        metalness: 0.1,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
+
+      const addStrutBetween = (
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        w: number,
+        d: number,
+        mat: THREE.Material,
+        cylindrical = false
+      ) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        const geo = cylindrical
+          ? new THREE.CylinderGeometry(w * 0.5, d * 0.5, len, 10)
+          : new THREE.BoxGeometry(w, len, d);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      };
+
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48, metalness: 0.2 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
+
+      // 1. Four heavy splayed matte-carbon hydraulic legs & armored footpads (~4.5m stance)
+      const legAnkleTex = createMarathonColumnTexture({
+        topCode: 'M-02',
+        bottomHazard: true,
+      });
+      const legPlusTex = createMarathonColumnTexture({
+        topCode: '+',
+        bottomHazard: false,
+      });
+
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const fx = sx * 2.02;
+          const fz = sz * 1.96;
+          // Wide heavy beveled hydraulic footpad + cleats
+          addBox(0.92, 0.16, 0.92, fx, 0.08, fz, carbonMat);
+          addBox(0.74, 0.1, 0.74, fx, 0.2, fz, gunmetalMat);
+          addBox(0.24, 0.1, 0.98, fx, 0.05, fz, gunmetalMat);
+
+          // Upright armored lower ankle housing
+          const ax = sx * 1.92;
+          const az = sz * 1.84;
+          addBox(0.62, 1.32, 0.58, ax, 0.86, az, carbonMat);
+          addBox(0.42, 0.24, 0.66, ax, 1.48, az, gunmetalMat);
+
+          // Marathon leg decals on front legs
+          if (sz < 0) {
+            addDecal(
+              0.52,
+              1.18,
+              ax,
+              0.86,
+              az - 0.298,
+              Math.PI,
+              sx > 0 ? legAnkleTex : legPlusTex
+            );
+          }
+
+          // Heavy angled upper thigh strut linking ankle up into lower tower collar
+          addStrutBetween(
+            new THREE.Vector3(ax, 1.32, az),
+            new THREE.Vector3(sx * 0.98, 2.78, sz * 0.96),
+            0.4,
+            0.38,
+            carbonMat
+          );
+          // Parallel articulated hydraulic shock piston + dark actuator sleeve
+          addStrutBetween(
+            new THREE.Vector3(sx * 1.72, 0.45, sz * 1.66),
+            new THREE.Vector3(sx * 1.18, 1.72, sz * 1.14),
+            0.22,
+            0.22,
+            gunmetalMat,
+            true
+          );
+          addStrutBetween(
+            new THREE.Vector3(sx * 1.18, 1.72, sz * 1.14),
+            new THREE.Vector3(sx * 0.84, 2.52, sz * 0.82),
+            0.12,
+            0.12,
+            chromeMat,
+            true
+          );
+        }
+      }
+
+      // 2. Tall broader matte-carbon armored structural tower frame (y = 2.5..6.8m)
+      addBox(2.74, 0.48, 2.58, 0, 2.74, 0, carbonMat);
+      addBox(2.86, 0.14, 2.7, 0, 2.98, 0, gunmetalMat);
+
+      const towerColX = 1.16;
+      const towerColZ = 1.08;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(0.42, 4.18, 0.42, sx * towerColX, 4.78, sz * towerColZ, carbonMat);
+          // Vertical outer I-beam reinforcement ribs
+          addBox(0.14, 3.88, 0.5, sx * (towerColX + 0.18), 4.78, sz * towerColZ, gunmetalMat);
+        }
+      }
+      // Mid-tower ring girder & top crown girder
+      addBox(2.76, 0.34, 2.58, 0, 4.66, 0, gunmetalMat);
+      addBox(2.96, 0.5, 2.7, 0, 6.62, 0, carbonMat);
+
+      // Diagonal structural X-bracing on back & side bays
+      addStrutBetween(new THREE.Vector3(-1.12, 3.05, 1.12), new THREE.Vector3(1.12, 4.6, 1.12), 0.14, 0.14, gunmetalMat);
+      addStrutBetween(new THREE.Vector3(1.12, 3.05, 1.12), new THREE.Vector3(-1.12, 4.6, 1.12), 0.14, 0.14, gunmetalMat);
+
+      // Upper front armored header shield with crisp "M-02 / CYBERACME // MK2" banner & side hazard slashes
+      addBox(2.72, 1.24, 0.28, 0, 5.96, -1.32, carbonMat);
+      const mk2FrontBanner = createMarathonBannerTexture({
+        code: 'M-02',
+        subcode: 'CYBERACME // MK2',
+        rightPlus: true,
+        dotCluster: true,
+        width: 1024,
+        height: 440,
+      });
+      addDecal(2.14, 1.06, 0.22, 5.98, -1.468, Math.PI, mk2FrontBanner);
+
+      const mk2SideHazard = createMarathonBannerTexture({
+        hazardRight: true,
+        hazardRatio: 0.92,
+        width: 512,
+        height: 360,
+      });
+      addDecal(0.56, 0.96, -1.06, 5.98, -1.468, Math.PI, mk2SideHazard);
+      addDecal(2.36, 1.02, 0, 5.98, 1.38, 0, mk2FrontBanner);
+
+      // Mid-front "CYBERACME // MK2" nameplate right above output chute
+      addBox(2.44, 0.44, 0.2, 0, 2.84, -1.34, carbonMat);
+      const midFrontPlate = createMarathonBannerTexture({
+        subcode: 'CYBERACME // MK2',
+        rightPlus: true,
+        width: 1024,
+        height: 180,
+      });
+      addDecal(2.3, 0.36, 0, 2.84, -1.448, Math.PI, midFrontPlate);
+
+      // 3. Oversized bubbly bio-teal glossy polymer dome-cap crowning the rig (y = 6.62..8.04m)
+      const tealCrown = new THREE.Mesh(createRoundedBoxGeometry(2.86, 1.46, 2.54, 0.56, 6), glossyTealMat);
+      tealCrown.position.set(0, 7.34, 0);
+      tealCrown.castShadow = true;
+      tealCrown.receiveShadow = true;
+      group.add(tealCrown);
+
+      // Molded polymer center rib channels & dark structural collar bezel
+      for (const sx of [-0.62, 0.62]) {
+        const crownSeam = new THREE.Mesh(createRoundedBoxGeometry(0.07, 1.38, 2.58, 0.03, 2), carbonMat);
+        crownSeam.position.set(sx, 7.34, 0);
+        group.add(crownSeam);
+      }
+      addBox(0.95, 0.14, 0.95, 0, 8.04, 0.25, gunmetalMat);
+
+      // High-voltage insulated rooftop power pin mast (matches getPowerPinPos y = 8.12)
+      const pMast2 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.32, 10), gunmetalMat);
+      pMast2.position.set(-1.12, 7.38, 0.95);
+      pMast2.castShadow = true;
+      group.add(pMast2);
+      const pIns2 = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.24, 12), glossyWhiteMat);
+      pIns2.position.set(-1.12, 7.96, 0.95);
+      group.add(pIns2);
+      const pCap2 = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), glossyTealMat);
+      pCap2.position.set(-1.12, 8.12, 0.95);
+      group.add(pCap2);
+
+      // 4. Twin vertical pill-shaped chalk-white stabilizer tanks with acid-lime collar rings & braided conduits
+      for (const sx of [-1, 1]) {
+        const tx = sx * 1.82;
+        const tz = -0.22;
+        const pillTank = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.32, 10, 20), glossyWhiteMat);
+        pillTank.position.set(tx, 5.44, tz);
+        pillTank.castShadow = true;
+        pillTank.receiveShadow = true;
+        group.add(pillTank);
+
+        // Twin bold acid-lime collar rings per tank (exact Page 4 accent!)
+        for (const ringY of [5.96, 4.9]) {
+          const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.495, 0.495, 0.18, 20), glossyLimeMat);
+          collar.position.set(tx, ringY, tz);
+          collar.castShadow = true;
+          group.add(collar);
+          // Heavy carbon clamp bracket bolting tank to tower column
+          addBox(0.62, 0.22, 0.34, sx * 1.44, ringY, tz, carbonMat);
+        }
+
+        // Bottom brushed-steel manifold valve bell
+        const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.26, 12), gunmetalMat);
+        valve.position.set(tx, 4.24, tz);
+        group.add(valve);
+
+        // Thick braided dark conduits looping gracefully down from both stabilizer tanks into the drill collar
+        for (const cOff of [-0.14, 0.14]) {
+          const conduitCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(tx, 4.22, tz + cOff),
+            new THREE.Vector3(sx * 1.62, 3.62, -0.58 + cOff),
+            new THREE.Vector3(sx * 1.05, 3.52, -0.78 + cOff),
+            new THREE.Vector3(sx * 0.56, 4.18, -0.42 + cOff),
+          ]);
+          const conduit = new THREE.Mesh(new THREE.TubeGeometry(conduitCurve, 16, 0.088, 8, false), rubberHoseMat);
+          conduit.castShadow = true;
+          group.add(conduit);
+        }
+      }
+
+      // 5. Heavy twin-piston rotary bore column (animated!)
+      for (const px of [-0.66, 0.66]) {
+        const pistonBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.4, 12), carbonMat);
+        pistonBarrel.position.set(px, 4.55, 0.24);
+        pistonBarrel.castShadow = true;
+        group.add(pistonBarrel);
+        for (let r = 0; r < 5; r++) {
+          const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.09, 12), gunmetalMat);
+          rib.position.set(px, 3.6 + r * 0.42, 0.24);
+          group.add(rib);
+        }
+        const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.85, 10), chromeMat);
+        pistonRod.position.set(px, 2.48, 0.24);
+        group.add(pistonRod);
+      }
+
+      const drillGroup = new THREE.Group();
+      drillGroup.position.set(0, 0, 0);
+      const boreCore = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 5.2, 16), gunmetalMat);
+      boreCore.position.y = 2.9;
+      boreCore.castShadow = true;
+      drillGroup.add(boreCore);
+
+      const boreDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.62, 0.96, 12), carbonMat);
+      boreDrum.position.y = 3.72;
+      boreDrum.castShadow = true;
+      drillGroup.add(boreDrum);
+
+      const coreGlowRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.075, 8, 18),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.bioTeal,
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 0.95,
+          roughness: 0.25,
+        })
+      );
+      coreGlowRing.rotation.x = Math.PI / 2;
+      coreGlowRing.position.y = 2.38;
+      drillGroup.add(coreGlowRing);
+
+      const lowerHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 1.15, 10), carbonMat);
+      lowerHousing.position.y = 1.62;
+      lowerHousing.castShadow = true;
+      drillGroup.add(lowerHousing);
+
+      const boreCone = new THREE.Mesh(new THREE.ConeGeometry(0.66, 1.55, 8), chromeMat);
+      boreCone.rotation.x = Math.PI;
+      boreCone.position.y = 0.78;
+      boreCone.castShadow = true;
+      drillGroup.add(boreCone);
+
+      for (let i = 0; i < 5; i++) {
+        const flight = new THREE.Mesh(new THREE.TorusGeometry(0.54 - i * 0.06, 0.085, 6, 14), carbonMat);
+        flight.rotation.x = Math.PI / 2 + 0.18;
+        flight.rotation.y = i * 0.85;
+        flight.position.y = 1.92 - i * 0.34;
+        drillGroup.add(flight);
+      }
+      group.add(drillGroup);
+      animPart = drillGroup;
+
+      // 6. Chunky sculpted bio-teal & glowing emerald-green square conveyor OUTPUT chute (flush to z = -3.005)
+      addBox(1.48, 1.24, 1.56, 0, 1.16, -0.82, gunmetalMat);
+      const chuteOuter = new THREE.Mesh(createRoundedBoxGeometry(1.56, 1.36, 1.38, 0.24, 4), glossyTealMat);
+      chuteOuter.position.set(0, 1.12, -2.14);
+      chuteOuter.castShadow = true;
+      chuteOuter.receiveShadow = true;
+      chuteOuter.userData.portKind = 'out';
+      group.add(chuteOuter);
+
+      // Bolted bio-teal side ear flanges matching Page 4
+      for (const sx of [-0.82, 0.82]) {
+        const ear = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.72, 0.64, 0.07, 3), glossyTealMat);
+        ear.position.set(sx, 1.12, -2.28);
+        ear.castShadow = true;
+        group.add(ear);
+      }
+
+      // Extended docking throat & grounded steel conveyor sill reaching exact tile border (z = -3.005)
+      addBox(1.22, 0.14, 0.86, 0, 0.55, -2.62, carbonMat);
+      addBox(1.08, 0.06, 0.08, 0, 0.52, -3.005, steelRimMat);
+      for (const fx of [-0.54, 0.54]) {
+        addBox(0.22, 0.12, 0.44, fx, 0.06, -2.84, hazardMat);
+        addBox(0.18, 0.46, 0.28, fx, 0.31, -2.84, carbonMat);
+      }
+
+      const chuteInnerVoid = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.74, 1.16), chuteInteriorMat);
+      chuteInnerVoid.position.set(0, 1.04, -2.48);
+      group.add(chuteInnerVoid);
+
+      const mk2GlowFrame = new THREE.Group();
+      mk2GlowFrame.position.set(0, 1.04, -2.88);
+      const mk2Rim = new THREE.Mesh(createRoundedBoxGeometry(1.26, 1.02, 0.26, 0.15, 3), glossyTealMat);
+      mk2Rim.userData.portKind = 'out';
+      mk2GlowFrame.add(mk2Rim);
+      const mk2Hole = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.68, 0.3), chuteInteriorMat);
+      mk2Hole.position.z = -0.02;
+      mk2GlowFrame.add(mk2Hole);
+      for (const [gw, gh, gd, gx, gy, gz] of [
+        [1.0, 0.09, 0.14, 0, 0.38, -0.1],
+        [1.0, 0.09, 0.14, 0, -0.38, -0.1],
+        [0.09, 0.84, 0.14, -0.48, 0, -0.1],
+        [0.09, 0.84, 0.14, 0.48, 0, -0.1],
+      ] as Array<[number, number, number, number, number, number]>) {
+        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), emeraldGlowMat);
+        gb.position.set(gx, gy, gz);
+        gb.userData.portKind = 'out';
+        mk2GlowFrame.add(gb);
+      }
+      group.add(mk2GlowFrame);
+
+      const mk2OutBadgeTex = createBeltPortBadgeTexture('out');
+      const mk2OutBadge = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.98, 0.3),
+        new THREE.MeshStandardMaterial({
+          map: mk2OutBadgeTex,
+          emissive: BELT_PORT_COLORS.outEmissive,
+          emissiveMap: mk2OutBadgeTex,
+          emissiveIntensity: 0.48,
+          roughness: 0.38,
+        })
+      );
+      mk2OutBadge.rotation.x = -Math.PI / 2;
+      mk2OutBadge.position.set(0, 1.82, -2.14);
+      mk2OutBadge.userData.portKind = 'out';
+      group.add(mk2OutBadge);
+
+      // 7. Elevated right-side mini-catwalk platform with bright acid-lime safety railings & steel ladder
+      const cwX0 = 1.34;
+      const cwX1 = 2.78;
+      const cwZ0 = -1.04;
+      const cwZ1 = 1.24;
+      const cwY = 2.72;
+      addBox(cwX1 - cwX0, 0.14, cwZ1 - cwZ0, (cwX0 + cwX1) / 2, cwY, (cwZ0 + cwZ1) / 2, carbonMat);
+      addBox(cwX1 - cwX0 - 0.14, 0.04, cwZ1 - cwZ0 - 0.14, (cwX0 + cwX1) / 2, cwY + 0.08, (cwZ0 + cwZ1) / 2, gunmetalMat);
+      // Angled structural knee-braces supporting cantilevered catwalk
+      for (const bz of [-0.72, 0.88]) {
+        addStrutBetween(new THREE.Vector3(1.16, 1.62, bz), new THREE.Vector3(2.64, cwY - 0.05, bz), 0.14, 0.14, carbonMat);
+      }
+      // Bright acid-lime tubular handrails (outer +X, rear +Z, front-inner -Z leaving front-right ladder gap)
+      const railH = 1.04;
+      const addRailSpan = (ax: number, az: number, bx: number, bz: number) => {
+        for (const ry of [cwY + railH, cwY + railH * 0.54]) {
+          addStrutBetween(new THREE.Vector3(ax, ry, az), new THREE.Vector3(bx, ry, bz), 0.052, 0.052, glossyLimeMat, true);
+        }
+        addStrutBetween(new THREE.Vector3(ax, cwY + 0.12, az), new THREE.Vector3(bx, cwY + 0.12, bz), 0.04, 0.1, glossyLimeMat);
+      };
+      addRailSpan(cwX1 - 0.04, cwZ0 + 0.04, cwX1 - 0.04, cwZ1 - 0.04); // Outer right rail
+      addRailSpan(cwX0 + 0.04, cwZ1 - 0.04, cwX1 - 0.04, cwZ1 - 0.04); // Rear rail
+      addRailSpan(cwX0 + 0.04, cwZ0 + 0.04, cwX0 + 0.72, cwZ0 + 0.04); // Front-inner guard before ladder gate
+      // Vertical railing stanchions
+      const stanchions: Array<[number, number]> = [
+        [cwX1 - 0.04, cwZ0 + 0.04],
+        [cwX1 - 0.04, 0.1],
+        [cwX1 - 0.04, cwZ1 - 0.04],
+        [cwX0 + 0.72, cwZ1 - 0.04],
+        [cwX0 + 0.04, cwZ1 - 0.04],
+        [cwX0 + 0.04, cwZ0 + 0.04],
+        [cwX0 + 0.72, cwZ0 + 0.04],
+      ];
+      for (const [px, pz] of stanchions) {
+        addBox(0.055, railH, 0.055, px, cwY + railH / 2 + 0.04, pz, glossyLimeMat);
+      }
+
+      // Vertical brushed-steel maintenance ladder descending from catwalk front-right edge down to ground
+      const ladZ2 = cwZ0 - 0.08;
+      for (const lx of [2.16, 2.64]) {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, cwY + 0.42, 8), chromeMat);
+        rail.position.set(lx, (cwY + 0.42) / 2, ladZ2);
+        rail.castShadow = true;
+        group.add(rail);
+      }
+      for (let r = 0; r < 9; r++) {
+        const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.48, 8), chromeMat);
+        rung.rotation.z = Math.PI / 2;
+        rung.position.set(2.4, 0.28 + r * 0.3, ladZ2);
+        group.add(rung);
+      }
+
+      // Status LED strip integrated into upper front header
+      const m2Led = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.11, 0.09),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.05,
+        })
+      );
+      m2Led.position.set(0, 6.66, -1.42);
+      group.add(m2Led);
+      led = m2Led;
     } else if (isMinerType(type)) {
+      // Legacy Miner Mk.3 (M-03) — preserved untouched until its dedicated visual overhaul batch
       const mTier = getMinerTier(type);
-      const legH = mTier === 3 ? 2.15 : mTier === 2 ? 1.85 : 1.55;
-      const bodyBg =
-        mTier === 3 ? '#d946ef' : mTier === 2 ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.acidLime;
-      const bodyFg = mTier === 3 ? MARATHON_PALETTE.chalkWhite : MARATHON_PALETTE.carbon;
-      const accentColor = mTier === 3 ? '#f0abfc' : mTier === 2 ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.magenta;
+      const legH = 2.15;
+      const bodyBg = '#d946ef';
+      const bodyFg = MARATHON_PALETTE.chalkWhite;
+      const accentColor = '#f0abfc';
       const accentMat = new THREE.MeshStandardMaterial({
         color: accentColor,
         roughness: 0.32,
         metalness: 0.35,
-        emissive: mTier === 3 ? '#c026d3' : '#000000',
-        emissiveIntensity: mTier === 3 ? 0.45 : 0,
+        emissive: '#c026d3',
+        emissiveIntensity: 0.45,
       });
 
-      // Carbon exoskeleton legs (beefier struts on Mk.2 & Mk.3)
-      const legThick = mTier === 3 ? 0.28 : mTier === 2 ? 0.25 : 0.22;
+      const legThick = 0.28;
       for (const [lx, lz] of [[-0.72, -0.72], [0.72, -0.72], [-0.72, 0.72], [0.72, 0.72]]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(legThick, legH, legThick), carbonMat);
         leg.position.set(lx, legH / 2, lz);
@@ -4096,7 +4934,6 @@ export class WorldRenderer {
         group.add(leg);
       }
 
-      // Graphic upper housing block with M01 / M02 / M03 stencil decal
       const panelTex = createMarathonPanelTexture({
         bg: bodyBg,
         fg: bodyFg,
@@ -4104,9 +4941,9 @@ export class WorldRenderer {
         code: `M0${mTier}`,
         subcode: `EXTRACT // MK${mTier}`,
         stripes: true,
-        dotGrid: mTier >= 2,
+        dotGrid: true,
       });
-      const housingH = mTier === 3 ? 0.96 : mTier === 2 ? 0.84 : 0.72;
+      const housingH = 0.96;
       const housingY = legH + housingH * 0.42 - 0.18;
       const housing = new THREE.Mesh(
         new THREE.BoxGeometry(1.74, housingH, 1.74),
@@ -4116,65 +4953,52 @@ export class WorldRenderer {
       housing.castShadow = true;
       group.add(housing);
 
-      // Exterior rooftop manifold piping (dual pipes on Mk.2+, plasma turbine crown & mast on Mk.3!)
       const roofY = housingY + housingH * 0.5;
       const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.62, 10), accentMat);
       pipe.rotation.z = Math.PI / 2;
       pipe.position.set(0, roofY + 0.14, 0.45);
       group.add(pipe);
 
-      if (mTier >= 2) {
-        const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.62, 10), carbonMat);
-        pipe2.rotation.z = Math.PI / 2;
-        pipe2.position.set(0, roofY + 0.14, -0.42);
-        group.add(pipe2);
+      const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.62, 10), carbonMat);
+      pipe2.rotation.z = Math.PI / 2;
+      pipe2.position.set(0, roofY + 0.14, -0.42);
+      group.add(pipe2);
 
-        const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.08, 8, 16), accentMat);
-        collarRing.rotation.x = Math.PI / 2;
-        collarRing.position.y = 1.12;
-        group.add(collarRing);
-      }
+      const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.08, 8, 16), accentMat);
+      collarRing.rotation.x = Math.PI / 2;
+      collarRing.position.y = 1.12;
+      group.add(collarRing);
 
-      if (mTier === 3) {
-        // Heavy plasma-core bore turbine housing + glowing stabilizer fin + tall telemetry mast
-        const coreDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 0.62, 12), carbonMat);
-        coreDrum.position.set(0, roofY + 0.34, 0);
-        coreDrum.castShadow = true;
-        group.add(coreDrum);
+      const coreDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 0.62, 12), carbonMat);
+      coreDrum.position.set(0, roofY + 0.34, 0);
+      coreDrum.castShadow = true;
+      group.add(coreDrum);
 
-        const glowBand = new THREE.Mesh(
-          new THREE.TorusGeometry(0.58, 0.075, 8, 18),
-          new THREE.MeshStandardMaterial({ color: '#e879f9', emissive: '#d946ef', emissiveIntensity: 1.1 })
-        );
-        glowBand.rotation.x = Math.PI / 2;
-        glowBand.position.set(0, roofY + 0.42, 0);
-        group.add(glowBand);
+      const glowBand = new THREE.Mesh(
+        new THREE.TorusGeometry(0.58, 0.075, 8, 18),
+        new THREE.MeshStandardMaterial({ color: '#e879f9', emissive: '#d946ef', emissiveIntensity: 1.1 })
+      );
+      glowBand.rotation.x = Math.PI / 2;
+      glowBand.position.set(0, roofY + 0.42, 0);
+      group.add(glowBand);
 
-        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.95, 6), chromeMat);
-        mast.position.set(0.62, roofY + 0.48, 0.62);
-        group.add(mast);
-      }
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.95, 6), chromeMat);
+      mast.position.set(0.62, roofY + 0.48, 0.62);
+      group.add(mast);
 
-      // Rotating drill auger (scales up with tier, plasma-tipped on Mk.3)
       const drillGroup = new THREE.Group();
       drillGroup.position.y = 0.72;
-      const drill = new THREE.Mesh(
-        new THREE.ConeGeometry(mTier === 3 ? 0.52 : mTier === 2 ? 0.46 : 0.4, mTier === 3 ? 1.5 : 1.25, 6),
-        mTier === 3 ? accentMat : chromeMat
-      );
+      const drill = new THREE.Mesh(new THREE.ConeGeometry(0.52, 1.5, 6), accentMat);
       drill.rotation.x = Math.PI;
       drill.castShadow = true;
       drillGroup.add(drill);
-      if (mTier >= 2) {
-        const flute = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12), carbonMat);
-        flute.rotation.x = Math.PI / 2;
-        flute.position.y = 0.18;
-        drillGroup.add(flute);
-      }
+      const flute = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12), carbonMat);
+      flute.rotation.x = Math.PI / 2;
+      flute.position.y = 0.18;
+      drillGroup.add(flute);
       group.add(drillGroup);
       animPart = drillGroup;
 
-      // Feeder chute connecting auger to elevated belt height
       const chute = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.58), carbonMat);
       chute.position.set(0, 0.62, -0.58);
       group.add(chute);
@@ -5609,7 +6433,7 @@ export class WorldRenderer {
 
     // Attach Satisfactory-style side-by-side I/O ports strictly on back (+Z = IN) and front (-Z = OUT)
     const ports = BUILDING_PORTS[type];
-    if (ports) {
+    if (ports && !hasCustomPorts) {
       for (const slot of ports) {
         addPortSlot(slot);
       }
