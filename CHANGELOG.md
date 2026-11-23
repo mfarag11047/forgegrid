@@ -276,3 +276,16 @@
   - Reduced detection (`26m` Trooper / `22m` Spider Bot) and hard chase leash radii (`patrolRadius + 12m` for Troopers, `patrolRadius + 10m` for Spider Bots — ~`17–19m` from their guarded node/outpost).
   - Added an explicit `returningHome` state: once an enemy reaches its territorial boundary or the player retreats outside the guarded zone, it immediately drops combat aggro (visor resets to White), marches/skitters directly back inside its patrol ring, and seamlessly resumes patrolling its protected node/base.
 - Verified with `npm.cmd run build` (0 errors) and a headless pull-and-leash test proving enemies strictly stop at `<= 18.5m`, drop aggro, and return to patrolling their guarded zone.
+
+
+
+## AI Enemy Locomotion Polish — Smooth Interpolation & Independent Articulated Gaits
+- Eliminated 20Hz simulation-to-render judder and binary frame-to-frame leg snapping in `src/client/renderer.ts`:
+  - Added smooth exponential frame-rate-independent visual interpolation (`renderX`, `renderY`, `renderZ`, shortest-angle `renderYaw`) plus low-pass filtered ground speed (`smoothedSpeed`) and eased `moveBlend` transitions so enemies glide smoothly at 60–144Hz and settle cleanly when stopping or pivoting.
+  - Tied leg stride cadence directly to actual visual ground distance covered (plus angular turn travel) instead of fixed high-frequency timers.
+- **Arachne Spider Bot — 6-Leg Independent Articulated Metachronal Wave Gait (`createSpiderBotMesh`, `syncEnemies`)**:
+  - Split each of the 6 legs into separate **hip** (preserving each leg's splayed `baseYaw` + forward/backward sweep + femur lift) and **knee** (steel hinge drum articulating lower tibia + foot tip) pivots.
+  - Replaced vibrating alternating tripod locking with 6 staggered wave phase offsets (`0.00, 0.16, 0.33, 0.50, 0.66, 0.83`) and an asymmetric biomechanical swing (`36%` lifted reach-forward) vs. planted stance (`64%` grounded propulsion push) curve, plus subtle chassis suspension sway.
+- **UESC Security Trooper — Articulated Bipedal Walk & Combat Jog (`createTrooperMesh`, `syncEnemies`)**:
+  - Added separate **hip** and **knee** hinges on both legs (natural backward knee flexion peaking mid-swing, extending cleanly into heel-strike, plus subtle weight-acceptance cushion), a waist **upperBody** pivot for torso counter-twist and athletic forward lean, opposite-phase left support arm swing (blending into a braced combat hold), double-frequency vertical stride bob, and smoothly damped pulse-rifle aiming.
+- Verified with `npm.cmd run build` (0 errors) and live Outpost H01 browser verification at `http://127.0.0.1:5173/` (0 console errors, smooth independent leg stepping confirmed).

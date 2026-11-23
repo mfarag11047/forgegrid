@@ -179,18 +179,32 @@ export class WorldRenderer {
       eyeMat: THREE.MeshBasicMaterial;
       flareMesh?: THREE.Mesh;
       weaponArm?: THREE.Object3D;
+      leftArm?: THREE.Object3D;
+      upperBody?: THREE.Object3D;
       muzzleObj?: THREE.Object3D;
-      leftLeg?: THREE.Object3D;
-      rightLeg?: THREE.Object3D;
-      spiderLegs?: THREE.Object3D[];
+      leftLeg?: { hip: THREE.Group; knee: THREE.Group };
+      rightLeg?: { hip: THREE.Group; knee: THREE.Group };
+      spiderLegs?: Array<{
+        hip: THREE.Group;
+        knee: THREE.Group;
+        side: -1 | 1;
+        baseYaw: number;
+        phaseOffset: number;
+      }>;
       bodyPivot: THREE.Object3D;
       hpBarGroup: THREE.Group;
       hpFill: THREE.Mesh;
       hpFillMat: THREE.MeshBasicMaterial;
       armorMats: THREE.MeshStandardMaterial[];
-      lastX: number;
-      lastZ: number;
-      walkPhase: number;
+      renderX: number;
+      renderY: number;
+      renderZ: number;
+      renderYaw: number;
+      smoothedSpeed: number;
+      moveBlend: number;
+      aimAngle: number;
+      stridePhase: number;
+      phaseSeed: number;
       lastRenderedShotTick: number;
     }
   >();
@@ -5551,6 +5565,12 @@ export class WorldRenderer {
 
   private syncEnemies(state: WorldState, timeSec: number, dt: number, frustum: THREE.Frustum): void {
     const activeIds = new Set<string>();
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const posFollow = 1 - Math.exp(-14 * safeDt);
+    const yawFollow = 1 - Math.exp(-11 * safeDt);
+    const speedFollow = 1 - Math.exp(-9 * safeDt);
+    const blendFollow = 1 - Math.exp(-10 * safeDt);
+    const aimFollow = 1 - Math.exp(-9 * safeDt);
 
     for (const [id, e] of Object.entries(state.enemies)) {
       const dist = Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z);
@@ -5560,28 +5580,55 @@ export class WorldRenderer {
       let entry = this.enemyMeshes.get(id);
       if (!entry) {
         entry = e.kind === 'trooper' ? this.createTrooperMesh(id) : this.createSpiderBotMesh(id);
-        entry.lastX = e.x;
-        entry.lastZ = e.z;
+        entry.renderX = e.x;
+        entry.renderY = e.y;
+        entry.renderZ = e.z;
+        entry.renderYaw = e.yaw;
         entry.lastRenderedShotTick = e.lastShotTick;
         this.scene.add(entry.group);
         this.enemyMeshes.set(id, entry);
       }
 
-      entry.group.position.set(e.x, e.y, e.z);
-      entry.group.rotation.y = e.yaw;
+      // Smooth frame-rate-independent interpolation between 20Hz simulation snapshots (eliminates 20Hz stutter)
+      const prevRenderX = entry.renderX;
+      const prevRenderZ = entry.renderZ;
+      const prevRenderYaw = entry.renderYaw;
+      const snapDist = Math.hypot(e.x - entry.renderX, e.z - entry.renderZ);
+      if (snapDist > 6) {
+        entry.renderX = e.x;
+        entry.renderY = e.y;
+        entry.renderZ = e.z;
+        entry.renderYaw = e.yaw;
+      } else {
+        entry.renderX += (e.x - entry.renderX) * posFollow;
+        entry.renderY += (e.y - entry.renderY) * posFollow;
+        entry.renderZ += (e.z - entry.renderZ) * posFollow;
+        let yawDiff = e.yaw - entry.renderYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        entry.renderYaw += yawDiff * yawFollow;
+      }
 
-      this.floraSphere.set(new THREE.Vector3(e.x, e.y + 1.1, e.z), e.kind === 'trooper' ? 2.2 : 1.5);
+      entry.group.position.set(entry.renderX, entry.renderY, entry.renderZ);
+      entry.group.rotation.y = entry.renderYaw;
+
+      // Measure smooth visual ground travel & yaw turn to drive distance-locked articulated gaits
+      const frameDisp = snapDist > 6 ? 0 : Math.hypot(entry.renderX - prevRenderX, entry.renderZ - prevRenderZ);
+      let yawStep = entry.renderYaw - prevRenderYaw;
+      while (yawStep > Math.PI) yawStep -= Math.PI * 2;
+      while (yawStep < -Math.PI) yawStep += Math.PI * 2;
+      const turnTravel = Math.abs(yawStep) * (e.kind === 'spider_bot' ? 0.42 : 0.24);
+      const instantSpeed = (frameDisp + turnTravel) / safeDt;
+      entry.smoothedSpeed += (instantSpeed - entry.smoothedSpeed) * speedFollow;
+      const targetBlend = Math.min(1, Math.max(0, (entry.smoothedSpeed - 0.16) / 1.05));
+      entry.moveBlend += (targetBlend - entry.moveBlend) * blendFollow;
+
+      this.floraSphere.set(
+        new THREE.Vector3(entry.renderX, entry.renderY + 1.1, entry.renderZ),
+        e.kind === 'trooper' ? 2.2 : 1.5
+      );
       entry.group.visible = frustum.intersectsSphere(this.floraSphere);
       if (!entry.group.visible) continue;
-
-      // Compute instantaneous horizontal travel speed to drive smooth walk / skitter animations
-      const stepDist = Math.hypot(e.x - entry.lastX, e.z - entry.lastZ);
-      entry.lastX = e.x;
-      entry.lastZ = e.z;
-      const moving = stepDist > 0.008;
-      if (moving) {
-        entry.walkPhase += dt * (e.kind === 'spider_bot' ? 18 : 8.5);
-      }
 
       // 3-Stage Marathon Eye Sigil Color + Anamorphic Crimson Lens Flare Pop!
       if (e.alertState === 'combat') {
@@ -5608,16 +5655,54 @@ export class WorldRenderer {
       }
 
       if (e.kind === 'trooper') {
-        // Bipedal UESC Security Trooper stride & rifle recoil
-        const swing = moving ? Math.sin(entry.walkPhase) * 0.42 : 0;
-        if (entry.leftLeg) entry.leftLeg.rotation.x = swing;
-        if (entry.rightLeg) entry.rightLeg.rotation.x = -swing;
-        entry.bodyPivot.position.y = moving ? Math.abs(Math.sin(entry.walkPhase)) * 0.06 : Math.sin(timeSec * 2.2) * 0.015;
-        if (entry.weaponArm) {
-          const aimRaise = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
-          const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
-          entry.weaponArm.rotation.x = aimRaise + recoil;
+        // Distance-locked bipedal stride: 2.35m per full 2-step gait cycle (~1.0 Hz patrol, ~1.7 Hz combat jog)
+        entry.stridePhase += ((frameDisp + turnTravel) / 2.35) * Math.PI * 2;
+        const speedNorm = Math.min(1, entry.smoothedSpeed / 4.2);
+        const blend = entry.moveBlend;
+        const strideAmp = (0.36 + 0.14 * speedNorm) * blend;
+        const combatStance = e.alertState === 'combat' ? 1 : 0;
+
+        const animateHumanLeg = (leg: { hip: THREE.Group; knee: THREE.Group } | undefined, phase: number) => {
+          if (!leg) return;
+          // Hip: negative X swings thigh forward (+Z), positive X pushes backward (-Z)
+          leg.hip.rotation.x = -Math.sin(phase) * strideAmp;
+          // Knee: positive X bends shin naturally backward (-Z); peaks mid-swing, extends clean for heel-strike
+          const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
+          const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
+          leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatStance * 0.07 * (1 - blend);
+        };
+        animateHumanLeg(entry.leftLeg, entry.stridePhase);
+        animateHumanLeg(entry.rightLeg, entry.stridePhase + Math.PI);
+
+        // Natural double-frequency vertical stride bob (highest at mid-stance, lowest at heel-strike) + gentle idle breath
+        const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
+        const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.012 * (1 - blend);
+        entry.bodyPivot.position.y = walkBob + idleBreath - combatStance * 0.03 * (1 - blend);
+        entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.028 * blend;
+
+        // Upper torso counter-twist & athletic forward lean
+        if (entry.upperBody) {
+          const twistScale = combatStance ? 0.35 : 1.0;
+          entry.upperBody.rotation.y = Math.sin(entry.stridePhase) * 0.085 * blend * twistScale;
+          entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + combatStance * 0.05;
         }
+
+        // Left support arm: swings opposite left leg on patrol, braces toward rifle in combat
+        if (entry.leftArm) {
+          const patrolSwing = Math.sin(entry.stridePhase) * 0.36 * blend;
+          const combatBrace = -0.34 + Math.sin(entry.stridePhase) * 0.07 * blend;
+          entry.leftArm.rotation.x = patrolSwing * (1 - combatStance) + combatBrace * combatStance;
+        }
+
+        // Smoothly damped rifle aim + recoil
+        if (entry.weaponArm) {
+          const targetAim = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
+          entry.aimAngle += (targetAim - entry.aimAngle) * aimFollow;
+          const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
+          const walkSway = Math.cos(entry.stridePhase) * 0.04 * blend;
+          entry.weaponArm.rotation.x = entry.aimAngle + recoil + walkSway;
+        }
+
         // Spawn streaking crimson plasma bolt whenever Trooper fires a shot!
         if (
           e.lastShotTick > entry.lastRenderedShotTick &&
@@ -5630,7 +5715,7 @@ export class WorldRenderer {
           if (entry.muzzleObj) {
             entry.muzzleObj.getWorldPosition(muzzlePos);
           } else {
-            muzzlePos.set(e.x, e.y + 1.55, e.z);
+            muzzlePos.set(entry.renderX, entry.renderY + 1.55, entry.renderZ);
           }
           this.spawnWeaponTracer(
             muzzlePos,
@@ -5640,18 +5725,51 @@ export class WorldRenderer {
           );
         }
       } else {
-        // 6-Legged Arachne Spider Bot alternating tripod skitter gait + close lunge bob
+        // 6-Legged Arachne Spider Bot: independent staggered metachronal wave gait (each leg lifts, reaches, plants, pushes)
+        entry.stridePhase += (frameDisp + turnTravel) / 1.95;
+        const speedNorm = Math.min(1, entry.smoothedSpeed / 6.2);
+        const blend = entry.moveBlend;
+        const sweepAmp = (0.24 + 0.08 * speedNorm) * blend;
+        const liftAmp = (0.28 + 0.08 * speedNorm) * blend;
+        const SWING_FRAC = 0.36; // 36% lifted forward step, 64% grounded propulsion stance
+
         if (entry.spiderLegs) {
-          for (let i = 0; i < entry.spiderLegs.length; i++) {
-            const phase = entry.walkPhase + (i % 2 === 0 ? 0 : Math.PI);
-            const legAmp = moving ? 0.32 : 0.04;
-            entry.spiderLegs[i].rotation.z = (i < 3 ? 1 : -1) * Math.sin(phase) * legAmp;
-            entry.spiderLegs[i].rotation.y = Math.cos(phase) * legAmp * 0.55;
+          for (const leg of entry.spiderLegs) {
+            const u = (((entry.stridePhase + leg.phaseOffset) % 1) + 1) % 1;
+            let forwardSweep: number;
+            let lift: number;
+            let kneeExtend: number;
+
+            if (u < SWING_FRAC) {
+              // Swing phase: pick foot cleanly off terrain, flex knee, reach forward, open knee for touchdown
+              const s = u / SWING_FRAC;
+              const eased = s * s * (3 - 2 * s);
+              forwardSweep = -1 + 2 * eased;
+              lift = Math.sin(s * Math.PI);
+              kneeExtend = -0.24 * Math.sin(s * Math.PI) + 0.16 * Math.sin(s * Math.PI * 0.9) * s;
+            } else {
+              // Stance phase: foot stays planted low, sweeping steadily backward to drive chassis forward
+              const st = (u - SWING_FRAC) / (1 - SWING_FRAC);
+              forwardSweep = 1 - 2 * st;
+              lift = -0.04 * Math.sin(st * Math.PI);
+              kneeExtend = 0.06 - 0.14 * Math.sin(st * Math.PI);
+            }
+
+            // Preserve each leg's splayed baseYaw while sweeping forward/back & lifting hip/articulating knee
+            leg.hip.rotation.y = leg.baseYaw - leg.side * forwardSweep * sweepAmp;
+            leg.hip.rotation.z = leg.side * lift * liftAmp;
+            leg.knee.rotation.z = leg.side * kneeExtend * blend;
           }
         }
+
         const lungeBoost = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.32) * Math.PI) * 0.24 : 0;
-        entry.bodyPivot.position.y = 0.42 + (moving ? Math.abs(Math.sin(entry.walkPhase)) * 0.04 : 0) + lungeBoost;
-        entry.bodyPivot.rotation.x = e.attackAnim > 0 ? -0.28 : 0;
+        const waveRad = entry.stridePhase * Math.PI * 2;
+        const idleHover = Math.sin(timeSec * 2.1 + entry.phaseSeed) * 0.01 * (1 - blend);
+        const walkSuspension = Math.sin(waveRad * 2) * 0.018 * blend;
+        entry.bodyPivot.position.y = 0.42 + walkSuspension + idleHover + lungeBoost;
+        entry.bodyPivot.rotation.z = Math.sin(waveRad) * 0.042 * blend;
+        entry.bodyPivot.rotation.x =
+          (e.attackAnim > 0 ? -0.28 : 0) + (0.04 * speedNorm + Math.cos(waveRad) * 0.025) * blend;
       }
 
       // Floating compact HP bar above damaged or alerted enemies
@@ -5687,7 +5805,8 @@ export class WorldRenderer {
   /**
    * Builds the UESC Security Trooper (strong humanoid Marathon combatant):
    * deep tactical navy-blue & carbon-black heavy armor, white crosshair stencils, broad pauldrons,
-   * cantilevered boxy `UESC` head block with 3-state White/Yellow/Red pixel eye sigil + Crimson Lens Flare pop!
+   * articulated hip + knee joints & waist torso pivot, cantilevered boxy `UESC` head block with
+   * 3-state White/Yellow/Red pixel eye sigil + Crimson Lens Flare pop!
    */
   private createTrooperMesh(enemyId: string) {
     const group = new THREE.Group();
@@ -5720,33 +5839,38 @@ export class WorldRenderer {
     const bodyPivot = new THREE.Group();
     group.add(bodyPivot);
 
-    // Articulated Armored Legs
-    const makeLeg = (side: -1 | 1): THREE.Group => {
-      const leg = new THREE.Group();
-      leg.position.set(side * 0.24, 0.98, 0);
+    // Articulated Armored Legs (Separate Hip + Knee Hinges for Natural Bipedal Gait)
+    const makeLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.24, 0.98, 0);
 
       const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.3), navySolid);
       thigh.position.y = -0.24;
       thigh.castShadow = true;
-      leg.add(thigh);
+      hip.add(thigh);
 
-      const knee = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), darkCarbon);
-      knee.position.set(0, -0.5, 0.04);
-      leg.add(knee);
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.5, 0);
+      hip.add(knee);
+
+      const kneeCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), darkCarbon);
+      kneeCap.position.set(0, 0, 0.04);
+      knee.add(kneeCap);
 
       const shin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.28), navySolid);
-      shin.position.y = -0.74;
+      shin.position.y = -0.24;
       shin.castShadow = true;
-      leg.add(shin);
+      knee.add(shin);
 
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.38), darkCarbon);
-      boot.position.set(0, -0.94, 0.06);
-      leg.add(boot);
-      return leg;
+      boot.position.set(0, -0.44, 0.06);
+      knee.add(boot);
+
+      return { hip, knee };
     };
     const leftLeg = makeLeg(-1);
     const rightLeg = makeLeg(1);
-    bodyPivot.add(leftLeg, rightLeg);
+    bodyPivot.add(leftLeg.hip, rightLeg.hip);
 
     // Pelvis + Waist Armored Pouches
     const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.22, 0.38), darkCarbon);
@@ -5759,38 +5883,43 @@ export class WorldRenderer {
       bodyPivot.add(pouch);
     }
 
+    // Upper Torso Pivot (enables natural counter-twist & forward lean while marching/engaging)
+    const upperBody = new THREE.Group();
+    upperBody.position.y = 1.12;
+    bodyPivot.add(upperBody);
+
     // Broad Angular Heavy Chestplate + Rear Power Pack
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.44), navyArmor);
-    torso.position.y = 1.5;
+    torso.position.y = 0.38;
     torso.castShadow = true;
-    bodyPivot.add(torso);
+    upperBody.add(torso);
 
     const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.14), navySolid);
-    chestPlate.position.set(0, 1.56, 0.24);
+    chestPlate.position.set(0, 0.44, 0.24);
     chestPlate.rotation.x = -0.14;
     chestPlate.castShadow = true;
-    bodyPivot.add(chestPlate);
+    upperBody.add(chestPlate);
 
     const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.28), darkCarbon);
-    backpack.position.set(0, 1.54, -0.32);
+    backpack.position.set(0, 0.42, -0.32);
     backpack.castShadow = true;
-    bodyPivot.add(backpack);
+    upperBody.add(backpack);
 
     // Broad Tactical Shoulder Pauldrons (Black/Navy with White Insignia Band)
     for (const sx of [-0.52, 0.52]) {
       const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.42), darkCarbon);
-      pauldron.position.set(sx, 1.72, 0);
+      pauldron.position.set(sx, 0.6, 0);
       pauldron.castShadow = true;
-      bodyPivot.add(pauldron);
+      upperBody.add(pauldron);
 
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.26), whiteTrim);
-      stripe.position.set(sx, 1.76, 0);
-      bodyPivot.add(stripe);
+      stripe.position.set(sx, 0.64, 0);
+      upperBody.add(stripe);
     }
 
     // Left Support Arm
     const leftArm = new THREE.Group();
-    leftArm.position.set(-0.54, 1.62, 0);
+    leftArm.position.set(-0.54, 0.5, 0);
     const lUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.58, 0.22), navySolid);
     lUpper.position.set(0, -0.26, 0.08);
     lUpper.rotation.x = -0.35;
@@ -5798,11 +5927,11 @@ export class WorldRenderer {
     const lGlove = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.2), whiteTrim);
     lGlove.position.set(0.06, -0.5, 0.24);
     leftArm.add(lGlove);
-    bodyPivot.add(leftArm);
+    upperBody.add(leftArm);
 
     // Right Weapon Arm + UESC Pulse Carbine
     const weaponArm = new THREE.Group();
-    weaponArm.position.set(0.54, 1.62, 0);
+    weaponArm.position.set(0.54, 0.5, 0);
     const rUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.54, 0.22), navySolid);
     rUpper.position.set(0, -0.22, 0.14);
     rUpper.rotation.x = -0.65;
@@ -5823,23 +5952,23 @@ export class WorldRenderer {
     );
     muzzleObj.position.set(-0.08, -0.28, 1.06);
     weaponArm.add(muzzleObj);
-    bodyPivot.add(weaponArm);
+    upperBody.add(weaponArm);
 
     // Signature Cantilevered Boxy `UESC` Head Unit
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.2, 8), slateJoint);
-    neck.position.y = 1.9;
-    bodyPivot.add(neck);
+    neck.position.y = 0.78;
+    upperBody.add(neck);
 
     const headBlock = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.64), headMat);
-    headBlock.position.set(0, 2.12, -0.04);
+    headBlock.position.set(0, 1.0, -0.04);
     headBlock.castShadow = true;
-    bodyPivot.add(headBlock);
+    upperBody.add(headBlock);
 
     // Front Pixel Eye Sigil Visor (White -> Flickering Yellow -> Blazing Red!)
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
     const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.05), eyeMat);
-    eyeVisor.position.set(0, 2.1, 0.28);
-    bodyPivot.add(eyeVisor);
+    eyeVisor.position.set(0, 0.98, 0.28);
+    upperBody.add(eyeVisor);
 
     // Horizontal Crimson Anamorphic Lens Flare Bar (pops dramatically in Combat state!)
     const flareMesh = new THREE.Mesh(
@@ -5852,20 +5981,23 @@ export class WorldRenderer {
         depthWrite: false,
       })
     );
-    flareMesh.position.set(0, 2.1, 0.34);
+    flareMesh.position.set(0, 0.98, 0.34);
     flareMesh.visible = false;
-    bodyPivot.add(flareMesh);
+    upperBody.add(flareMesh);
 
     // Floating HP Bar
     const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(2.62);
     group.add(hpBarGroup);
 
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
     return {
       group,
       kind: 'trooper' as const,
       eyeMat,
       flareMesh,
       weaponArm,
+      leftArm,
+      upperBody,
       muzzleObj,
       leftLeg,
       rightLeg,
@@ -5874,17 +6006,24 @@ export class WorldRenderer {
       hpFill,
       hpFillMat,
       armorMats,
-      lastX: 0,
-      lastZ: 0,
-      walkPhase: 0,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0.12,
+      stridePhase: phaseSeed,
+      phaseSeed,
       lastRenderedShotTick: -100,
     };
   }
 
   /**
-   * Builds the Arachne Spider Bot (weaker, faster 6-legged skittering security drone):
+   * Builds the Arachne Spider Bot (weaker, agile 6-legged security drone):
    * sleek weathered chalk-white armored carapace & twin front sensor/mandible pods,
-   * carbon-black inner core, glowing status eye, and 6 articulated angled mechanical legs!
+   * carbon-black inner core, glowing status eye, and 6 independently articulated
+   * 2-joint (hip + knee) mechanical spider legs driven by a staggered wave gait!
    */
   private createSpiderBotMesh(enemyId: string) {
     const group = new THREE.Group();
@@ -5933,19 +6072,25 @@ export class WorldRenderer {
     eye.position.set(0, 0.12, 0.36);
     bodyPivot.add(eye);
 
-    // 6 Articulated 2-Segment Mechanical Spider Legs (White Outer Armor + Black Stripe + Steel Tips!)
-    const spiderLegs: THREE.Object3D[] = [];
-    const legSpecs: Array<[number, number, number]> = [
-      // Left 3 legs
-      [-1, 0.26, 0.52],
-      [-1, 0.0, 0.05],
-      [-1, -0.28, -0.48],
-      // Right 3 legs
-      [1, 0.26, -0.52],
-      [1, 0.0, -0.05],
-      [1, -0.28, 0.48],
+    // 6 Independently Articulated 2-Joint Mechanical Spider Legs (Hip + Knee Pivots + Staggered Wave Phases!)
+    const spiderLegs: Array<{
+      hip: THREE.Group;
+      knee: THREE.Group;
+      side: -1 | 1;
+      baseYaw: number;
+      phaseOffset: number;
+    }> = [];
+    const legSpecs: Array<[-1 | 1, number, number, number]> = [
+      // Left 3 legs (rear -> mid -> front wave: 0.00 -> 0.33 -> 0.66)
+      [-1, 0.26, 0.52, 0.66],
+      [-1, 0.0, 0.05, 0.33],
+      [-1, -0.28, -0.48, 0.0],
+      // Right 3 legs (opposite half-cycle wave: 0.50 -> 0.83 -> 0.16)
+      [1, 0.26, -0.52, 0.16],
+      [1, 0.0, -0.05, 0.83],
+      [1, -0.28, 0.48, 0.5],
     ];
-    for (const [side, zOff, yawSpread] of legSpecs) {
+    for (const [side, zOff, yawSpread, phaseOffset] of legSpecs) {
       const hip = new THREE.Group();
       hip.position.set(side * 0.28, 0.06, zOff);
       hip.rotation.y = yawSpread;
@@ -5962,36 +6107,40 @@ export class WorldRenderer {
       femurStripe.rotation.z = side * 0.55;
       hip.add(femurStripe);
 
-      // Steel knee hinge drum
-      const knee = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), steelJoint);
-      knee.rotation.x = Math.PI / 2;
+      // Independent Knee Joint Pivot at the outer femur elbow
+      const knee = new THREE.Group();
       knee.position.set(side * 0.52, 0.3, 0);
       hip.add(knee);
 
+      const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), steelJoint);
+      kneeDrum.rotation.x = Math.PI / 2;
+      knee.add(kneeDrum);
+
       // Lower tibia plunging steeply down to grounded mechanical foot tip
       const tibia = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.13), whiteArmor);
-      tibia.position.set(side * 0.64, -0.04, 0);
+      tibia.position.set(side * 0.12, -0.34, 0);
       tibia.rotation.z = side * 0.26;
       tibia.castShadow = true;
-      hip.add(tibia);
+      knee.add(tibia);
 
       const tibiaStripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.06), carbonCore);
-      tibiaStripe.position.set(side * 0.64, -0.02, 0.04);
+      tibiaStripe.position.set(side * 0.12, -0.32, 0.04);
       tibiaStripe.rotation.z = side * 0.26;
-      hip.add(tibiaStripe);
+      knee.add(tibiaStripe);
 
       const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 5), steelJoint);
       tip.rotation.x = Math.PI;
-      tip.position.set(side * 0.72, -0.4, 0);
-      hip.add(tip);
+      tip.position.set(side * 0.2, -0.7, 0);
+      knee.add(tip);
 
       bodyPivot.add(hip);
-      spiderLegs.push(hip);
+      spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset });
     }
 
     const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(1.22);
     group.add(hpBarGroup);
 
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 0.29;
     return {
       group,
       kind: 'spider_bot' as const,
@@ -6002,9 +6151,15 @@ export class WorldRenderer {
       hpFill,
       hpFillMat,
       armorMats,
-      lastX: 0,
-      lastZ: 0,
-      walkPhase: 0,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0,
+      stridePhase: phaseSeed,
+      phaseSeed,
       lastRenderedShotTick: -100,
     };
   }
