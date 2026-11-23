@@ -1042,8 +1042,10 @@ export class WorldRenderer {
         } else if (b.type === 'manufacturer') {
           entry.animPart.rotation.y = timeSec * 1.15;
           entry.animPart.position.y = 2.75 + Math.sin(timeSec * 3.6) * 0.18;
-        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fuel_generator' || b.type === 'fission_reactor') {
+        } else if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fission_reactor') {
           entry.animPart.rotation.y = timeSec * 7.5;
+        } else if (b.type === 'fuel_generator') {
+          entry.animPart.rotation.z = timeSec * 11.5;
         } else if (b.type === 'orbital_uplink') {
           entry.animPart.rotation.y = timeSec * 0.9;
         } else if (b.type === 'sink') {
@@ -1154,8 +1156,8 @@ export class WorldRenderer {
       power_pole_mk3: 5.45,
       solar_panel: 3.52,
       biomass_burner: 4.56,
-      coal_generator: 3.15,
-      fuel_generator: 3.35,
+      coal_generator: 14.05,
+      fuel_generator: 13.08,
       fission_reactor: 4.35,
       miner: 6.08,
       miner_mk2: 8.12,
@@ -1249,6 +1251,12 @@ export class WorldRenderer {
     } else if (b.type === 'solar_panel') {
       ox = 0.0;
       oz = -0.82;
+    } else if (b.type === 'coal_generator') {
+      ox = 1.35;
+      oz = 2.95;
+    } else if (b.type === 'fuel_generator') {
+      ox = 0.0;
+      oz = 0.65;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -7800,81 +7808,618 @@ export class WorldRenderer {
       group.add(builtPipe.group);
       led = builtPipe.led;
     } else if (type === 'coal_generator') {
-      // Traxus Thermal Generator (TG-75 — 2x1 double-wide boiler plant: Carbonite belt bay + Coolant pipe bay)
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4, metalness: 0.35 });
-      const cyanMat = new THREE.MeshStandardMaterial({
+      // =========================================================================
+      // 3.3 THERMAL GENERATOR (TG-75) — ~14m tall, 8m wide, 11m long (4x6 footprint)
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+11.0] (cz = +5.0)
+      // Long brutalist matte-black turbine hall deck supporting a huge bubbly
+      // pill-shaped crimson-and-black horizontal boiler drum, twin tall angular
+      // chalk-white & orange-striped steam exhaust smokestacks soaring to 14m,
+      // glossy bio-teal water-condenser side pod, acid-lime rooftop service catwalk
+      // & graphic turbine fascia, insulated lattice power pylon (pin at 14.05m),
+      // and side-by-side rear INPUT ports: orange belt (lx=1) + water pipe (lx=2).
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 5.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const glossyCrimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.18, metalness: 0.08 });
+      const glossyBlackMat = new THREE.MeshStandardMaterial({ color: '#141820', roughness: 0.22, metalness: 0.28 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.18, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.22, metalness: 0.08 });
+      const stackOrangeMat = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.28, metalness: 0.12 });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
+      });
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
         color: '#38bdf8',
-        emissive: '#0284c7',
-        emissiveIntensity: 0.55,
+        emissive: '#0ea5e9',
+        emissiveIntensity: 1.25,
+        roughness: 0.2,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#f97316',
-        accent: '#38bdf8',
-        code: 'TG75',
-        subcode: '75MW // THERMAL',
-        stripes: true,
-        dotGrid: true,
+      const emberGlowMat = new THREE.MeshStandardMaterial({
+        color: '#fb923c',
+        emissive: '#ea580c',
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
       });
+      const grateMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.42, metalness: 0.72 });
 
-      const boiler = new THREE.Mesh(
-        new THREE.BoxGeometry(fullW, 1.72, 1.86),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 })
-      );
-      boiler.position.set(cx, 0.86, 0);
-      boiler.castShadow = true;
-      boiler.receiveShadow = true;
-      group.add(boiler);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      // Orange thermal ember window (-Z) + cyan condenser cylinder on the right hydro bay
-      const ember = new THREE.Mesh(
-        new THREE.BoxGeometry(1.5, 0.34, 0.1),
-        new THREE.MeshStandardMaterial({
-          color: '#fb923c',
-          emissive: '#ea580c',
-          emissiveIntensity: 1.25,
-        })
-      );
-      ember.position.set(0, 1.15, -0.95);
-      group.add(ember);
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      const condenser = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.35, 12), cyanMat);
-      condenser.position.set(2.0, 2.05, 0.1);
-      group.add(condenser);
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 24) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 10, false), mat);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
 
-      // Twin tall thermal exhaust stacks across the 4m roof
-      for (const sx of [cx - 1.2, cx + 0.4]) {
-        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 1.75, 10), carbonMat);
-        stack.position.set(sx, 2.45, 0.42);
-        stack.castShadow = true;
-        group.add(stack);
-        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 10), orangeMat);
-        rim.position.set(sx, 3.28, 0.42);
-        group.add(rim);
+      // --- 1. LONG BRUTALIST MATTE-BLACK TURBINE HALL DECK (7.6m W x 11.4m L x 2.35m H) ---
+      // Base footprint spans x:[-0.8..+6.8], z:[-0.4..+11.0] (11.4m long, flush at rear port wall z=+11.0)
+      addRounded(7.68, 0.42, 11.44, 0.12, cx, 0.21, 5.3, darkSteelMat);
+      addRounded(7.44, 1.98, 11.24, 0.16, cx, 1.38, 5.32, carbonMat);
+
+      // Chalk-white structural C-frame outer ribs wrapping the turbine hall deck (matching Page 21)
+      for (const rz of [0.1, 4.65, 9.2]) {
+        addRounded(7.66, 0.24, 0.34, 0.08, cx, 2.34, rz, glossyWhiteMat);
+        for (const sx of [-0.74, 6.74]) {
+          addRounded(0.24, 2.18, 0.34, 0.07, sx, 1.24, rz, glossyWhiteMat);
+        }
+      }
+      // Continuous white lower/upper sill strips along both long flanks
+      for (const sx of [-0.76, 6.76]) {
+        addBox(0.16, 0.16, 10.6, sx, 2.34, 5.2, glossyWhiteMat);
+        addBox(0.16, 0.16, 10.6, sx, 0.44, 5.2, gunmetalMat);
       }
 
-      // Spinning top steam turbine rotor centered on roof
-      const rotorGroup = new THREE.Group();
-      rotorGroup.position.set(cx - 0.55, 1.96, -0.22);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.28, 10), chromeMat);
-      rotorGroup.add(hub);
+      // Recessed dark cooling louvers on the front-lower deck face (z = -0.32) & glowing ember slit
+      addBox(5.6, 1.25, 0.14, cx, 1.35, -0.32, darkSteelMat);
       for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.1, 0.2), orangeMat);
-        blade.rotation.y = (i * Math.PI) / 4;
+        addBox(5.2, 0.09, 0.18, cx, 0.92 + i * 0.26, -0.35, gunmetalMat);
+      }
+      // Warm orange firebox sight slit along the lower front deck
+      addBox(2.6, 0.16, 0.12, cx, 2.02, -0.33, emberGlowMat);
+
+      // Bold Marathon deck banners: "+ TG-75" + yellow-lime hazard stripes on both long sides & front fascia
+      const deckBannerTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'TG-75',
+        subcode: 'TRAXUS // PWR',
+        leftPlus: true,
+        hazardRight: true,
+        dotCluster: true,
+        width: 1024,
+        height: 256,
+      });
+      const deckBannerMat = new THREE.MeshStandardMaterial({ map: deckBannerTex, roughness: 0.35, metalness: 0.18 });
+      // Right flank (+X = 6.76)
+      const rightDeckSign = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 1.12), deckBannerMat);
+      rightDeckSign.position.set(6.74, 1.36, 2.4);
+      rightDeckSign.rotation.y = Math.PI / 2;
+      group.add(rightDeckSign);
+      // Left flank (-X = -0.76)
+      const leftDeckSign = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 1.12), deckBannerMat);
+      leftDeckSign.position.set(-0.74, 1.36, 2.4);
+      leftDeckSign.rotation.y = -Math.PI / 2;
+      group.add(leftDeckSign);
+      // Front upper rim sign (-Z = -0.36)
+      const frontDeckSign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.86), deckBannerMat);
+      frontDeckSign.position.set(cx, 1.35, -0.36);
+      frontDeckSign.rotation.y = Math.PI;
+      group.add(frontDeckSign);
+
+      // Rear-side dark louver access doors near the back ports
+      for (const sx of [-0.74, 6.74]) {
+        addBox(0.12, 1.24, 2.8, sx, 1.35, 7.1, darkSteelMat);
+      }
+
+      // --- 2. REAR I/O PORT MANIFOLD (z = +11.005): Belt IN (lx=1, x=2.0) + Water Pipe IN (lx=2, x=4.0) ---
+      addRounded(5.4, 2.1, 0.56, 0.12, cx, 1.18, 10.74, darkSteelMat);
+
+      // 2a. Orange Square Conveyor Belt INPUT Chute (lx = 1 -> x = 2.0, z = +11.005)
+      const beltInX = 2.0;
+      addRounded(1.42, 1.3, 0.32, 0.12, beltInX, 0.72, 10.88, orangeBodyMat);
+      addBox(1.06, 0.96, 0.38, beltInX, 0.72, 10.9, darkSteelMat);
+      const beltGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), orangeGlowMat);
+      beltGlowRim.position.set(beltInX, 0.72, 11.005);
+      group.add(beltGlowRim);
+      const beltDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
+      beltDarkVoid.position.set(beltInX, 0.72, 11.015);
+      group.add(beltDarkVoid);
+      const beltInTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fb923c',
+        subcode: 'BELT INPUT',
+        width: 512,
+        height: 128,
+      });
+      const beltInTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.26, 0.28),
+        new THREE.MeshStandardMaterial({ map: beltInTagTex, roughness: 0.4 })
+      );
+      beltInTag.position.set(beltInX, 1.62, 11.03);
+      group.add(beltInTag);
+
+      // 2b. Circular Flanged Water Pipe INPUT Nozzle (lx = 2 -> x = 4.0, z = +11.005)
+      const pipeInX = 4.0;
+      const pipeFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.26, 20), gunmetalMat);
+      pipeFlange.rotation.x = Math.PI / 2;
+      pipeFlange.position.set(pipeInX, 0.72, 10.92);
+      pipeFlange.castShadow = true;
+      group.add(pipeFlange);
+      const pipeRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.075, 12, 24), cyanGlowMat);
+      pipeRing.position.set(pipeInX, 0.72, 11.02);
+      group.add(pipeRing);
+      const pipeBore = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 18), rubberHoseMat);
+      pipeBore.rotation.x = Math.PI / 2;
+      pipeBore.position.set(pipeInX, 0.72, 10.98);
+      group.add(pipeBore);
+      for (let bi = 0; bi < 8; bi++) {
+        const a = (bi / 8) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.08, 6), chromeMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(pipeInX + Math.cos(a) * 0.51, 0.72 + Math.sin(a) * 0.51, 11.04);
+        group.add(bolt);
+      }
+      const pipeInTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#38bdf8',
+        subcode: 'WATER PIPE',
+        width: 512,
+        height: 128,
+      });
+      const pipeInTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.26, 0.28),
+        new THREE.MeshStandardMaterial({ map: pipeInTagTex, roughness: 0.4 })
+      );
+      pipeInTag.position.set(pipeInX, 1.62, 11.03);
+      group.add(pipeInTag);
+
+      // --- 3. HUGE BUBBLY PILL-SHAPED CRIMSON-AND-BLACK HORIZONTAL BOILER DRUM ---
+      // Spans horizontally across the front-mid deck (z = 2.45, y = 4.35, radius 1.78m, total length ~5.9m)
+      const boilerCenterX = 2.35;
+      const boilerY = 4.32;
+      const boilerZ = 2.45;
+      const boilerR = 1.76;
+      const boilerStraightLen = 2.65;
+
+      // Two-tone horizontal capsule: glossy Crimson upper shell + glossy Matte-Black lower cradle
+      const crimsonHalfCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(boilerR, boilerR, boilerStraightLen, 28, 1, false, 0, Math.PI),
+        glossyCrimsonMat
+      );
+      crimsonHalfCyl.rotation.z = Math.PI / 2;
+      crimsonHalfCyl.rotation.x = -Math.PI / 2;
+      crimsonHalfCyl.position.set(boilerCenterX, boilerY, boilerZ);
+      crimsonHalfCyl.castShadow = true;
+      crimsonHalfCyl.receiveShadow = true;
+      group.add(crimsonHalfCyl);
+
+      const blackHalfCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(boilerR * 0.995, boilerR * 0.995, boilerStraightLen, 28, 1, false, Math.PI, Math.PI),
+        glossyBlackMat
+      );
+      blackHalfCyl.rotation.z = Math.PI / 2;
+      blackHalfCyl.rotation.x = -Math.PI / 2;
+      blackHalfCyl.position.set(boilerCenterX, boilerY, boilerZ);
+      blackHalfCyl.castShadow = true;
+      blackHalfCyl.receiveShadow = true;
+      group.add(blackHalfCyl);
+
+      // Left & right two-tone rounded hemisphere pill endcaps
+      for (const sideSign of [-1, 1]) {
+        const capX = boilerCenterX + sideSign * (boilerStraightLen / 2);
+        const topDome = new THREE.Mesh(
+          new THREE.SphereGeometry(boilerR, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+          glossyCrimsonMat
+        );
+        topDome.position.set(capX, boilerY, boilerZ);
+        topDome.castShadow = true;
+        group.add(topDome);
+
+        const botDome = new THREE.Mesh(
+          new THREE.SphereGeometry(boilerR * 0.995, 24, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+          glossyBlackMat
+        );
+        botDome.position.set(capX, boilerY, boilerZ);
+        botDome.castShadow = true;
+        group.add(botDome);
+      }
+
+      // Machined gunmetal equatorial seam band & heavy twin carbon clamping saddle rings
+      addBox(boilerStraightLen + boilerR * 1.92, 0.14, boilerR * 2.04, boilerCenterX, boilerY, boilerZ, gunmetalMat);
+      for (const clampX of [boilerCenterX - 1.15, boilerCenterX + 1.15]) {
+        const clampRing = new THREE.Mesh(new THREE.TorusGeometry(boilerR + 0.07, 0.11, 12, 32), darkSteelMat);
+        clampRing.rotation.y = Math.PI / 2;
+        clampRing.position.set(clampX, boilerY, boilerZ);
+        clampRing.castShadow = true;
+        group.add(clampRing);
+        // Heavy cradle stanchions anchoring boiler to turbine deck
+        addBox(0.36, 1.75, 2.75, clampX, 3.1, boilerZ, darkSteelMat);
+      }
+
+      // Bold white-on-crimson curved boiler stencil ("TG-75 / TRAXUS // PWR") on front (-Z) & top-front face
+      const boilerTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.crimson,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'TG-75',
+        subcode: 'TRAXUS // PWR',
+        dotCluster: true,
+        width: 1024,
+        height: 320,
+      });
+      const boilerSignMat = new THREE.MeshStandardMaterial({ map: boilerTex, roughness: 0.24, metalness: 0.08 });
+      const boilerFrontPlate = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.84), boilerSignMat);
+      boilerFrontPlate.position.set(boilerCenterX, boilerY + 0.68, boilerZ - boilerR * 0.93);
+      boilerFrontPlate.rotation.y = Math.PI;
+      boilerFrontPlate.rotation.x = 0.38;
+      group.add(boilerFrontPlate);
+
+      // Thick black ribbed steam pressure hoses looping beneath boiler drum into deck
+      for (let hi = 0; hi < 3; hi++) {
+        const hx = boilerCenterX - 0.7 + hi * 0.7;
+        addTube(
+          [
+            new THREE.Vector3(hx, boilerY - 1.45, boilerZ - 0.65),
+            new THREE.Vector3(hx, 2.48, boilerZ - 1.25),
+            new THREE.Vector3(hx, 2.15, boilerZ - 0.72),
+          ],
+          0.11,
+          rubberHoseMat,
+          14
+        );
+      }
+
+      // Side matte-carbon & acid-lime valve blister flanking the left boiler nose (matching Page 21)
+      addRounded(0.85, 2.3, 1.45, 0.14, -0.15, 3.55, 2.45, carbonMat);
+      const leftBlisterTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.acidLime,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        hazardRight: true,
+        leftPlus: true,
+        width: 512,
+        height: 256,
+      });
+      const leftBlisterSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.96, 1.42),
+        new THREE.MeshStandardMaterial({ map: leftBlisterTex, roughness: 0.3 })
+      );
+      leftBlisterSign.position.set(-0.59, 3.65, 2.45);
+      leftBlisterSign.rotation.y = -Math.PI / 2;
+      group.add(leftBlisterSign);
+
+      // --- 4. GLOSSY BIO-TEAL WATER-CONDENSER SIDE POD (x = 5.55, z = 7.25, y = 2.35..8.25m) ---
+      const condX = 5.52;
+      const condZ = 7.35;
+      // Dark carbon cradle collar & base valve manifold feeding directly from water pipe port
+      addRounded(2.35, 1.2, 2.65, 0.18, condX, 2.95, condZ, darkSteelMat);
+      // Tall glossy bubbly bio-teal vertical condenser capsule pod
+      addRounded(2.15, 4.45, 2.35, 0.68, condX, 5.72, condZ, glossyTealMat);
+      // Sculpted lower intake blister on the outer bio-teal face
+      addRounded(0.65, 1.35, 1.42, 0.24, condX + 0.92, 4.82, condZ, glossyTealMat);
+      // Glowing cyan water level sight-glass tube recessed in the outer flank
+      addBox(0.18, 2.4, 0.32, condX + 1.06, 6.05, condZ - 0.38, darkSteelMat);
+      addBox(0.22, 2.15, 0.18, condX + 1.08, 6.05, condZ - 0.38, cyanGlowMat);
+      // Crisp white stencil on the bio-teal condenser pod
+      const condTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.bioTeal,
+        fg: MARATHON_PALETTE.chalkWhite,
+        code: 'H2O',
+        subcode: 'CONDENSER',
+        dotCluster: true,
+        width: 512,
+        height: 256,
+      });
+      const condMat = new THREE.MeshStandardMaterial({ map: condTex, roughness: 0.22, metalness: 0.08 });
+      const condRightSign = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.74), condMat);
+      condRightSign.position.set(condX + 1.09, 6.62, condZ + 0.22);
+      condRightSign.rotation.y = Math.PI / 2;
+      group.add(condRightSign);
+      const condBackSign = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.68), condMat);
+      condBackSign.position.set(condX, 6.62, condZ + 1.19);
+      group.add(condBackSign);
+
+      // Thick black ribbed condenser pipes arcing from top of bio-teal pod into turbine hall & down to rear water pipe
+      addTube(
+        [
+          new THREE.Vector3(condX - 0.25, 7.82, condZ - 0.25),
+          new THREE.Vector3(condX - 0.25, 8.65, condZ - 0.25),
+          new THREE.Vector3(3.85, 8.65, condZ - 0.25),
+          new THREE.Vector3(3.65, 7.9, condZ - 0.25),
+        ],
+        0.2,
+        rubberHoseMat,
+        20
+      );
+      addTube(
+        [
+          new THREE.Vector3(condX + 0.15, 7.82, condZ + 0.32),
+          new THREE.Vector3(condX + 0.15, 8.52, condZ + 0.32),
+          new THREE.Vector3(3.95, 8.52, condZ + 0.32),
+          new THREE.Vector3(3.65, 7.75, condZ + 0.32),
+        ],
+        0.16,
+        gunmetalMat,
+        20
+      );
+      // Rear feed conduit from water pipe intake (x=4.0, z=10.5) up into the bio-teal condenser cradle
+      addTube(
+        [
+          new THREE.Vector3(pipeInX, 1.05, 10.45),
+          new THREE.Vector3(4.95, 1.45, 9.55),
+          new THREE.Vector3(condX, 2.75, condZ + 0.65),
+        ],
+        0.24,
+        gunmetalMat,
+        16
+      );
+
+      // --- 5. CENTRAL TURBINE HALL & ACID-LIME GRAPHIC SUPERSTRUCTURE (y = 2.35..8.85m) ---
+      const coreX = 2.35;
+      const coreZ = 6.75;
+      // Matte-carbon armored turbine core housing
+      addRounded(3.75, 6.45, 4.15, 0.2, coreX, 5.58, coreZ, carbonMat);
+      // Heavy angled white/gunmetal structural corner columns
+      for (const [kx, kz] of [
+        [coreX - 1.84, coreZ - 2.02],
+        [coreX + 1.84, coreZ - 2.02],
+        [coreX - 1.84, coreZ + 2.02],
+        [coreX + 1.84, coreZ + 2.02],
+      ]) {
+        addBox(0.28, 6.45, 0.28, kx, 5.58, kz, gunmetalMat);
+      }
+
+      // Vibrant Acid-Lime upper turbine fascia block ("TG-75" + diagonal black hazard slashes, matching Page 21)
+      addRounded(3.94, 2.35, 4.28, 0.18, coreX, 7.42, coreZ, glossyLimeMat);
+      const limeFasciaTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.acidLime,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'TG-75',
+        subcode: '75MW // STEAM',
+        hazardRight: true,
+        dotCluster: true,
+        width: 1024,
+        height: 320,
+      });
+      const limeFasciaMat = new THREE.MeshStandardMaterial({ map: limeFasciaTex, roughness: 0.28, metalness: 0.08 });
+      // Front (-Z), Right (+X), Back (+Z) acid-lime banners
+      const limeFront = new THREE.Mesh(new THREE.PlaneGeometry(3.55, 1.75), limeFasciaMat);
+      limeFront.position.set(coreX, 7.42, coreZ - 2.155);
+      limeFront.rotation.y = Math.PI;
+      group.add(limeFront);
+      const limeRight = new THREE.Mesh(new THREE.PlaneGeometry(3.85, 1.75), limeFasciaMat);
+      limeRight.position.set(coreX + 1.985, 7.42, coreZ);
+      limeRight.rotation.y = Math.PI / 2;
+      group.add(limeRight);
+      const limeBack = new THREE.Mesh(new THREE.PlaneGeometry(3.55, 1.75), limeFasciaMat);
+      limeBack.position.set(coreX, 7.42, coreZ + 2.155);
+      group.add(limeBack);
+
+      // Spinning rooftop steam-turbine cooling fan recessed in an illuminated circular shroud (animPart)
+      const fanRing = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.14, 12, 28), gunmetalMat);
+      fanRing.rotation.x = Math.PI / 2;
+      fanRing.position.set(coreX, 8.98, coreZ - 0.15);
+      group.add(fanRing);
+      const fanWell = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 0.22, 24), darkSteelMat);
+      fanWell.position.set(coreX, 8.82, coreZ - 0.15);
+      group.add(fanWell);
+
+      const rotorGroup = new THREE.Group();
+      rotorGroup.position.set(coreX, 8.95, coreZ - 0.15);
+      const rotorHub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.26, 14), chromeMat);
+      rotorGroup.add(rotorHub);
+      const rotorGlowCap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.29, 12), orangeGlowMat);
+      rotorGroup.add(rotorGlowCap);
+      for (let bi = 0; bi < 6; bi++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.08, 0.26), stackOrangeMat);
+        blade.rotation.y = (bi * Math.PI) / 3;
+        blade.rotation.x = 0.24;
         rotorGroup.add(blade);
       }
       group.add(rotorGroup);
       animPart = rotorGroup;
 
-      // Overhead cable pin centered on roof
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.15, 6), whiteMat);
-      pinMast.position.set(cx, 2.55, -0.62);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), orangeMat);
-      pinCap.position.set(cx, 3.15, -0.62);
-      group.add(pinCap);
+      // --- 6. ACID-LIME ROOFTOP SERVICE CATWALK (y = 8.92m) & INSULATED POWER PYLON (y = 14.05m) ---
+      // Catwalk deck cantilevered around top of turbine hall
+      addBox(4.85, 0.16, 4.95, coreX + 0.35, 8.84, coreZ, grateMat);
+      // Acid-lime perimeter safety railings (top rail + mid rail + posts)
+      const catMinX = coreX - 2.02;
+      const catMaxX = coreX + 2.72;
+      const catMinZ = coreZ - 2.42;
+      const catMaxZ = coreZ + 2.42;
+      for (const railY of [9.38, 9.88]) {
+        addBox(catMaxX - catMinX, 0.065, 0.065, (catMinX + catMaxX) / 2, railY, catMinZ, glossyLimeMat);
+        addBox(catMaxX - catMinX, 0.065, 0.065, (catMinX + catMaxX) / 2, railY, catMaxZ, glossyLimeMat);
+        addBox(0.065, 0.065, catMaxZ - catMinZ, catMinX, railY, (catMinZ + catMaxZ) / 2, glossyLimeMat);
+        addBox(0.065, 0.065, catMaxZ - catMinZ, catMaxX, railY, (catMinZ + catMaxZ) / 2, glossyLimeMat);
+      }
+      for (const px of [catMinX, (catMinX + catMaxX) / 2, catMaxX]) {
+        for (const pz of [catMinZ, catMaxZ]) {
+          addBox(0.075, 1.06, 0.075, px, 9.38, pz, glossyLimeMat);
+        }
+      }
+      for (const pz of [catMinZ + 1.6, catMaxZ - 1.6]) {
+        addBox(0.075, 1.06, 0.075, catMinX, 9.38, pz, glossyLimeMat);
+        addBox(0.075, 1.06, 0.075, catMaxX, 9.38, pz, glossyLimeMat);
+      }
 
-      addStatusLed(1.86);
+      // Exterior maintenance ladder running from deck up to the acid-lime catwalk along the right-front edge
+      const ladX = coreX + 2.06;
+      const ladZ = coreZ - 2.05;
+      for (const railOff of [-0.22, 0.22]) {
+        addBox(0.06, 6.6, 0.06, ladX + railOff, 5.6, ladZ, gunmetalMat);
+      }
+      for (let r = 0; r < 14; r++) {
+        addBox(0.46, 0.045, 0.05, ladX, 2.65 + r * 0.45, ladZ, chromeMat);
+      }
+
+      // Insulated Lattice Power Pylon rising cleanly to y = 14.05m at local (cx + 1.35, cz + 2.95) = (4.35, 7.95)
+      const pyX = cx + 1.35;
+      const pyZ = cz + 2.95;
+      addRounded(0.88, 0.34, 0.88, 0.08, pyX, 9.0, pyZ, darkSteelMat);
+      // 4 tapered corner lattice legs
+      for (const [lx, lz] of [
+        [-0.26, -0.26],
+        [0.26, -0.26],
+        [-0.26, 0.26],
+        [0.26, 0.26],
+      ]) {
+        const legStart = new THREE.Vector3(pyX + lx, 9.1, pyZ + lz);
+        const legEnd = new THREE.Vector3(pyX + lx * 0.48, 13.45, pyZ + lz * 0.48);
+        const legLen = legStart.distanceTo(legEnd);
+        const legMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.055, legLen, 6), chromeMat);
+        legMesh.position.copy(legStart).add(legEnd).multiplyScalar(0.5);
+        legMesh.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          legEnd.clone().sub(legStart).normalize()
+        );
+        legMesh.castShadow = true;
+        group.add(legMesh);
+      }
+      // Horizontal lattice tie rings + crossbars
+      for (let tier = 0; tier < 5; tier++) {
+        const ty = 9.75 + tier * 0.86;
+        const tFrac = tier / 4;
+        const w = 0.54 * (1 - tFrac * 0.48);
+        addBox(w, 0.045, 0.045, pyX, ty, pyZ - w / 2, gunmetalMat);
+        addBox(w, 0.045, 0.045, pyX, ty, pyZ + w / 2, gunmetalMat);
+        addBox(0.045, 0.045, w, pyX - w / 2, ty, pyZ, gunmetalMat);
+        addBox(0.045, 0.045, w, pyX + w / 2, ty, pyZ, gunmetalMat);
+      }
+      // Insulator crossarm & ceramic insulator rings at top of pylon (matching getPowerPinPos = 14.05m)
+      addBox(1.15, 0.1, 0.14, pyX, 13.35, pyZ, darkSteelMat);
+      const pylonSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.72, 8), chromeMat);
+      pylonSpire.position.set(pyX, 13.68, pyZ);
+      group.add(pylonSpire);
+      for (const iy of [13.52, 13.68, 13.84]) {
+        const cerRing = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 12), glossyWhiteMat);
+        cerRing.position.set(pyX, iy, pyZ);
+        group.add(cerRing);
+      }
+      const pylonPinOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), orangeGlowMat);
+      pylonPinOrb.position.set(pyX, 14.05, pyZ);
+      group.add(pylonPinOrb);
+
+      // --- 7. TWO TALL ANGULAR CHALK-WHITE & ORANGE-STRIPED SMOKESTACKS (soaring to ~14m) ---
+      const stackSpecs = [
+        { sx: 0.22, sz: 5.55, topY: 13.95 },
+        { sx: 0.22, sz: 8.25, topY: 13.35 },
+      ];
+      const stackCodeTex = createMarathonColumnTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: '#ea580c',
+        topCode: 'TG-75',
+        bottomHazard: false,
+      });
+      const stackCodeMat = new THREE.MeshStandardMaterial({ map: stackCodeTex, roughness: 0.3, metalness: 0.08 });
+
+      for (const st of stackSpecs) {
+        const shaftH = st.topY - 2.35;
+        // Heavy matte-carbon ribbed chimney foundation pedestal
+        addRounded(1.62, 1.55, 1.82, 0.16, st.sx, 3.05, st.sz, darkSteelMat);
+        // Tall angular chalk-white rectangular-chamfered smokestack shaft
+        addRounded(1.26, shaftH - 0.9, 1.48, 0.14, st.sx, 2.35 + shaftH * 0.5, st.sz, glossyWhiteMat);
+        // Subtle matte-carbon vertical spine rib down the outer face
+        addBox(0.14, shaftH - 1.2, 0.32, st.sx - 0.64, 2.35 + shaftH * 0.5, st.sz, gunmetalMat);
+        // Crisp "TG-75" technical plate on the lower-mid outer chalk-white flank
+        const stPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 2.1), stackCodeMat);
+        stPlate.position.set(st.sx - 0.645, 6.25, st.sz);
+        stPlate.rotation.y = -Math.PI / 2;
+        group.add(stPlate);
+        // Bold twin industrial-orange horizontal exhaust stripes near the top third (matching Page 21)
+        addBox(1.32, 0.42, 1.54, st.sx, st.topY - 2.35, st.sz, stackOrangeMat);
+        addBox(1.32, 0.24, 1.54, st.sx, st.topY - 1.72, st.sz, stackOrangeMat);
+        // Slanted chamfered angular top flue crown + dark exhaust bore
+        addBox(1.34, 0.52, 1.56, st.sx, st.topY - 0.28, st.sz, glossyWhiteMat, 0.18, 0, 0);
+        addBox(0.92, 0.22, 1.12, st.sx, st.topY - 0.02, st.sz, rubberHoseMat, 0.18, 0, 0);
+      }
+
+      // Thick metallic curved exhaust manifolds connecting the crimson boiler drum into the two smokestacks
+      addTube(
+        [
+          new THREE.Vector3(0.95, 5.45, 3.35),
+          new THREE.Vector3(0.45, 5.95, 4.35),
+          new THREE.Vector3(0.28, 5.45, 5.15),
+        ],
+        0.34,
+        gunmetalMat,
+        16
+      );
+      addTube(
+        [
+          new THREE.Vector3(1.15, 5.05, 6.25),
+          new THREE.Vector3(0.55, 5.35, 7.15),
+          new THREE.Vector3(0.28, 5.05, 7.85),
+        ],
+        0.32,
+        gunmetalMat,
+        16
+      );
+
+      // High-visibility status LED bar on the front upper boiler/turbine fascia
+      const tgLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.18, 0.14),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.6,
+          roughness: 0.2,
+        })
+      );
+      tgLed.position.set(coreX, 6.18, coreZ - 2.12);
+      group.add(tgLed);
+      led = tgLed;
     } else if (type === 'telemetry_lab') {
       // Sekiguchi Cradle Telemetry Lab (CTL-03): Emerald & Ceramic-White holographic xenobiology & faction research console
       const greenMat = new THREE.MeshStandardMaterial({
@@ -8702,58 +9247,458 @@ export class WorldRenderer {
       group.add(csLed);
       led = csLed;
     } else if (type === 'fuel_generator') {
-      // NuCaloric Fuel-Powered Generator (FG-250): Amber/Carbon 250 MW liquid/gas turbine plant
-      const amberMat = new THREE.MeshStandardMaterial({
-        color: '#f59e0b',
-        emissive: '#d97706',
-        emissiveIntensity: 0.85,
-        roughness: 0.3,
+      // =========================================================================
+      // 3.4 FUEL-POWERED GENERATOR (FG-250) — ~13m tall, 7m wide (4x4 footprint)
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
+      // Heavy 4-legged splayed matte-carbon gantry base lifting a sleek vertical
+      // jet-turbine core surrounded by 4 chunky glossy bubbly amber-yellow,
+      // hot-magenta & acid-lime pressurized fuel-injection pods curving organically
+      // around the core, crowned by a sharp rectilinear chalk-white exhaust shroud
+      // with spinning recessed jet-turbine intake fan, thick looping rear fuel lines,
+      // rooftop power pin (13.08m), and 1 circular flanged fuel PIPE INPUT at rear
+      // base (lx=1 -> x=2.0, z=+7.005).
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 3.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.44, metalness: 0.65 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyAmberMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.16, metalness: 0.08 });
+      const glossyMagentaMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.16, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.2, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.2, metalness: 0.08 });
+      const amberGlowMat = new THREE.MeshStandardMaterial({
+        color: '#fbbf24',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
       });
-      const panelTex = createMarathonPanelTexture({
+      const intakeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#e0f2fe',
+        emissive: '#bae6fd',
+        emissiveIntensity: 1.35,
+        roughness: 0.18,
+      });
+
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 24) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 10, false), mat);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // --- 1. HEAVY FOUR-LEGGED MATTE-CARBON GANTRY BASE (~7m wide splayed stance) ---
+      // Elevated central turbine pedestal hub suspended cleanly between the 4 legs
+      const baseHub = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 1.92, 1.35, 16), carbonMat);
+      baseHub.position.set(cx, 1.72, cz);
+      baseHub.castShadow = true;
+      baseHub.receiveShadow = true;
+      group.add(baseHub);
+
+      const lowerSump = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 0.92, 0.72, 16), darkSteelMat);
+      lowerSump.position.set(cx, 0.88, cz);
+      lowerSump.castShadow = true;
+      group.add(lowerSump);
+
+      const hubTrimRing = new THREE.Mesh(new THREE.TorusGeometry(1.86, 0.11, 10, 28), gunmetalMat);
+      hubTrimRing.rotation.x = Math.PI / 2;
+      hubTrimRing.position.set(cx, 2.38, cz);
+      group.add(hubTrimRing);
+
+      // 4 massive diagonal splayed matte-carbon armored gantry legs (45°, 135°, 225°, 315°)
+      const legAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+      for (const ang of legAngles) {
+        const legPivot = new THREE.Group();
+        legPivot.position.set(cx, 0, cz);
+        legPivot.rotation.y = ang;
+
+        // Heavy vertical shoulder/knee block clamping the central hub
+        const knee = new THREE.Mesh(createRoundedBoxGeometry(0.92, 1.55, 1.05, 0.14, 3), carbonMat);
+        knee.position.set(0, 1.85, 1.82);
+        knee.castShadow = true;
+        knee.receiveShadow = true;
+        legPivot.add(knee);
+
+        // Brushed-steel knee joint pin + chevron armor accent
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.04, 12), gunmetalMat);
+        pin.rotation.z = Math.PI / 2;
+        pin.position.set(0, 1.85, 1.82);
+        legPivot.add(pin);
+
+        // Splayed heavy angled structural leg strut plunging outward to radius ~3.35m (~6.7m wide span)
+        const strut = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.62, 2.15, 0.1, 3), carbonMat);
+        strut.position.set(0, 1.04, 2.58);
+        strut.rotation.x = 0.66;
+        strut.castShadow = true;
+        strut.receiveShadow = true;
+        legPivot.add(strut);
+
+        // Lower hydraulic brace bar tying leg back to central sump
+        const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.55, 8), gunmetalMat);
+        brace.position.set(0, 0.92, 1.75);
+        brace.rotation.x = Math.PI / 2 - 0.18;
+        legPivot.add(brace);
+
+        // Wide bolted industrial footpad resting solidly at y = 0
+        const foot = new THREE.Mesh(createRoundedBoxGeometry(1.12, 0.36, 1.28, 0.08, 3), darkSteelMat);
+        foot.position.set(0, 0.18, 3.36);
+        foot.castShadow = true;
+        foot.receiveShadow = true;
+        legPivot.add(foot);
+        const toePlate = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.36), gunmetalMat);
+        toePlate.position.set(0, 0.07, 3.84);
+        legPivot.add(toePlate);
+
+        group.add(legPivot);
+      }
+
+      // --- 2. REAR BASE CIRCULAR FLANGED FUEL PIPE INPUT PORT (lx=1 -> x=2.0, z=+7.005) ---
+      const fuelPipeX = 2.0;
+      const pipePlinth = addRounded(1.24, 0.96, 0.85, 0.12, fuelPipeX, 0.52, 6.56, darkSteelMat);
+      void pipePlinth;
+      const flangeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.28, 20), gunmetalMat);
+      flangeCollar.rotation.x = Math.PI / 2;
+      flangeCollar.position.set(fuelPipeX, 0.72, 6.92);
+      flangeCollar.castShadow = true;
+      group.add(flangeCollar);
+      const flangeGlow = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.075, 12, 24), amberGlowMat);
+      flangeGlow.position.set(fuelPipeX, 0.72, 7.02);
+      group.add(flangeGlow);
+      const flangeVoid = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.22, 18), rubberHoseMat);
+      flangeVoid.rotation.x = Math.PI / 2;
+      flangeVoid.position.set(fuelPipeX, 0.72, 6.98);
+      group.add(flangeVoid);
+      for (let bi = 0; bi < 8; bi++) {
+        const a = (bi / 8) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.08, 6), chromeMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(fuelPipeX + Math.cos(a) * 0.51, 0.72 + Math.sin(a) * 0.51, 7.05);
+        group.add(bolt);
+      }
+      // Curved heavy industrial intake pipeline routing cleanly from rear flange into central fuel plenum
+      addTube(
+        [
+          new THREE.Vector3(fuelPipeX, 0.72, 6.72),
+          new THREE.Vector3(fuelPipeX + 0.15, 0.82, 5.45),
+          new THREE.Vector3(cx - 0.32, 1.38, cz + 1.55),
+          new THREE.Vector3(cx, 1.65, cz + 0.85),
+        ],
+        0.34,
+        gunmetalMat,
+        20
+      );
+      const fuelPipeTagTex = createMarathonBannerTexture({
         bg: MARATHON_PALETTE.carbon,
         fg: '#fbbf24',
-        accent: '#f59e0b',
-        code: 'FG250',
-        subcode: '250MW // TURBINE',
-        stripes: true,
-        dotGrid: true,
+        subcode: 'FUEL PIPE IN',
+        width: 512,
+        height: 128,
       });
-
-      const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(1.94, 1.65, 1.94),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.38 })
+      const fuelPipeTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.16, 0.26),
+        new THREE.MeshStandardMaterial({ map: fuelPipeTagTex, roughness: 0.4 })
       );
-      hull.position.y = 0.82;
-      hull.castShadow = true;
-      hull.receiveShadow = true;
-      group.add(hull);
+      fuelPipeTag.position.set(fuelPipeX, 1.15, 7.0);
+      group.add(fuelPipeTag);
 
-      // Glowing amber fuel-injection sight cylinder
-      const fuelDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.0, 14), amberMat);
-      fuelDrum.position.set(0, 1.95, 0.24);
-      group.add(fuelDrum);
+      // --- 3. SLEEK CENTRAL VERTICAL JET-TURBINE CORE (y = 2.2..10.3m) ---
+      const coreCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.38, 7.95, 24), carbonMat);
+      coreCyl.position.set(cx, 6.28, cz);
+      coreCyl.castShadow = true;
+      coreCyl.receiveShadow = true;
+      group.add(coreCyl);
 
-      // High-speed 6-blade turbine crown
-      const rotorGroup = new THREE.Group();
-      rotorGroup.position.set(0, 2.55, 0.24);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.22, 10), chromeMat);
-      rotorGroup.add(hub);
-      for (let i = 0; i < 6; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.08, 0.16), amberMat);
-        blade.rotation.y = (i * Math.PI) / 3;
-        rotorGroup.add(blade);
+      // Ribbed horizontal turbine compression rings + subtle glowing combustion bands
+      for (let ri = 0; ri < 6; ri++) {
+        const ry = 3.15 + ri * 1.24;
+        const compRing = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.09, 10, 28), gunmetalMat);
+        compRing.rotation.x = Math.PI / 2;
+        compRing.position.set(cx, ry, cz);
+        group.add(compRing);
       }
-      group.add(rotorGroup);
-      animPart = rotorGroup;
+      // 4 sharp matte-carbon vertical structural spine ribs separating the 4 pods (at cardinal axes 0°, 90°, 180°, 270°)
+      for (let si = 0; si < 4; si++) {
+        const sAng = si * (Math.PI / 2);
+        const rx = cx + Math.sin(sAng) * 1.55;
+        const rz = cz + Math.cos(sAng) * 1.55;
+        addRounded(0.46, 7.6, 0.86, 0.08, rx, 6.25, rz, carbonMat);
+        // Glowing vertical amber combustion seam recessed inside each spine rib
+        const glowX = cx + Math.sin(sAng) * 1.92;
+        const glowZ = cz + Math.cos(sAng) * 1.92;
+        addBox(
+          si % 2 === 0 ? 0.14 : 0.08,
+          5.6,
+          si % 2 === 0 ? 0.08 : 0.14,
+          glowX,
+          6.25,
+          glowZ,
+          amberGlowMat
+        );
+      }
 
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.25, 6), whiteMat);
-      pinMast.position.set(0, 2.7, -0.62);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), amberMat);
-      pinCap.position.set(0, 3.35, -0.62);
+      // Upper turbine neck collar + bolted flange supporting the chalk-white exhaust shroud
+      const topNeck = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.36, 0.95, 20), darkSteelMat);
+      topNeck.position.set(cx, 10.15, cz);
+      topNeck.castShadow = true;
+      group.add(topNeck);
+
+      // --- 4. FOUR CHUNKY GLOSSY BUBBLY AMBER-YELLOW, HOT-MAGENTA & ACID-LIME FUEL PODS ---
+      // Arranged radially at the 4 diagonal quadrants (45°, 135°, 225°, 315°), matching Page 22's organic curves!
+      const podSignLimeTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.acidLime,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'FG-250',
+        subcode: 'NUCALORIC // TURB',
+        hazardRight: true,
+        dotCluster: true,
+        width: 1024,
+        height: 320,
+      });
+      const podSignLimeMat = new THREE.MeshStandardMaterial({ map: podSignLimeTex, roughness: 0.22, metalness: 0.08 });
+
+      const podSignAmberTex = createMarathonBannerTexture({
+        bg: '#f59e0b',
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'FG-250',
+        subcode: '250MW // JET',
+        leftPlus: true,
+        dotCluster: true,
+        width: 1024,
+        height: 320,
+      });
+      const podSignAmberMat = new THREE.MeshStandardMaterial({ map: podSignAmberTex, roughness: 0.2, metalness: 0.08 });
+
+      for (let pi = 0; pi < 4; pi++) {
+        const ang = Math.PI * 0.25 + pi * (Math.PI / 2);
+        const podGroup = new THREE.Group();
+        podGroup.position.set(cx, 0, cz);
+        podGroup.rotation.y = ang;
+
+        const isAlt = pi % 2 === 1;
+
+        // Top organically-curving glossy amber-yellow inflated elbow sweeping into upper core (y = 8.4..9.7m)
+        const topCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 9.25, 1.05),
+          new THREE.Vector3(0, 9.28, 1.98),
+          new THREE.Vector3(0, 8.38, 2.24),
+        ]);
+        const topElbow = new THREE.Mesh(new THREE.TubeGeometry(topCurve, 18, 0.72, 16, false), glossyAmberMat);
+        topElbow.castShadow = true;
+        topElbow.receiveShadow = true;
+        podGroup.add(topElbow);
+        const topElbowBulb = new THREE.Mesh(new THREE.SphereGeometry(0.72, 16, 14), glossyAmberMat);
+        topElbowBulb.position.set(0, 9.18, 1.92);
+        topElbowBulb.castShadow = true;
+        podGroup.add(topElbowBulb);
+
+        // Bottom organically-curving inflated elbow (alternating amber-yellow and hot-magenta!)
+        const botMat = isAlt ? glossyMagentaMat : glossyAmberMat;
+        const botCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 4.12, 2.24),
+          new THREE.Vector3(0, 3.22, 1.98),
+          new THREE.Vector3(0, 3.25, 1.05),
+        ]);
+        const botElbow = new THREE.Mesh(new THREE.TubeGeometry(botCurve, 18, 0.72, 16, false), botMat);
+        botElbow.castShadow = true;
+        botElbow.receiveShadow = true;
+        podGroup.add(botElbow);
+        const botElbowBulb = new THREE.Mesh(new THREE.SphereGeometry(0.72, 16, 14), botMat);
+        botElbowBulb.position.set(0, 3.32, 1.92);
+        botElbowBulb.castShadow = true;
+        podGroup.add(botElbowBulb);
+
+        // Main vertical inflated mid-pod barrel (y = 4.1..8.4m) with signature twin-lobe color blocking
+        const mainSleeveMat = isAlt ? glossyLimeMat : glossyAmberMat;
+        const mainBarrel = new THREE.Mesh(
+          createRoundedBoxGeometry(1.36, 4.35, 1.18, 0.36, 4),
+          mainSleeveMat
+        );
+        mainBarrel.position.set(0.18, 6.25, 2.15);
+        mainBarrel.castShadow = true;
+        mainBarrel.receiveShadow = true;
+        podGroup.add(mainBarrel);
+
+        // Nested glossy hot-magenta vertical pressure bolster hugging the inner flank of each pod (matching Page 22!)
+        const bolster = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.46, 3.35, 10, 16),
+          glossyMagentaMat
+        );
+        bolster.position.set(-0.56, 6.25, 1.98);
+        bolster.castShadow = true;
+        podGroup.add(bolster);
+
+        // Bio-teal pressure collar band at base of alt pods (matching Page 22's crisp color accent!)
+        if (isAlt) {
+          const tealBand = new THREE.Mesh(
+            createRoundedBoxGeometry(1.42, 0.68, 1.24, 0.16, 3),
+            glossyTealMat
+          );
+          tealBand.position.set(0.18, 4.55, 2.15);
+          podGroup.add(tealBand);
+        }
+
+        // Dark recessed carbon clamping straps wrapping top & bottom of the mid-barrel
+        for (const strapY of [4.25, 8.25]) {
+          const strap = new THREE.Mesh(createRoundedBoxGeometry(1.44, 0.18, 1.26, 0.05, 2), darkSteelMat);
+          strap.position.set(0.18, strapY, 2.15);
+          podGroup.add(strap);
+        }
+
+        // Crisp vertical/horizontal Marathon stencil fascia on the outer face of each pod
+        const signMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.65, 0.86),
+          isAlt ? podSignLimeMat : podSignAmberMat
+        );
+        signMesh.position.set(0.18, 6.38, 2.755);
+        signMesh.rotation.z = Math.PI / 2;
+        podGroup.add(signMesh);
+
+        group.add(podGroup);
+      }
+
+      // --- 5. SHARP RECTILINEAR CHALK-WHITE OVERHEAD EXHAUST SHROUD (y = 10.35..12.95m) ---
+      // Cantilevered rectangular brutalist chalk-white head (2.9m W x 2.55m H x 4.55m L)
+      const headY = 11.65;
+      addRounded(2.88, 2.55, 4.55, 0.14, cx, headY, cz + 0.18, glossyWhiteMat);
+      // Dark carbon armored side exhaust vent louvers & chamfered top cap
+      for (const sx of [cx - 1.46, cx + 1.46]) {
+        addBox(0.1, 1.65, 2.6, sx, headY, cz + 0.45, darkSteelMat);
+        for (let vi = 0; vi < 4; vi++) {
+          addBox(0.14, 0.12, 2.25, sx, headY - 0.48 + vi * 0.34, cz + 0.45, gunmetalMat);
+        }
+      }
+      // Subtle chalk-white stencil plate on both sides of the overhead shroud
+      const headTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: '#f59e0b',
+        code: 'FG-250',
+        subcode: 'TURBINE EXHAUST',
+        leftPlus: true,
+        width: 1024,
+        height: 256,
+      });
+      const headSignMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.26, metalness: 0.08 });
+      const headLeftSign = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.64), headSignMat);
+      headLeftSign.position.set(cx - 1.45, headY + 0.86, cz + 0.2);
+      headLeftSign.rotation.y = -Math.PI / 2;
+      group.add(headLeftSign);
+      const headRightSign = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.64), headSignMat);
+      headRightSign.position.set(cx + 1.45, headY + 0.86, cz + 0.2);
+      headRightSign.rotation.y = Math.PI / 2;
+      group.add(headRightSign);
+
+      // Front Recessed Jet-Turbine Intake Cowl (-Z face at z = cz - 2.1 = 0.9) with spinning fan (animPart)
+      const intakeZ = cz - 2.08;
+      addRounded(2.54, 2.18, 0.42, 0.1, cx, headY, intakeZ, darkSteelMat);
+      const intakeBacking = new THREE.Mesh(new THREE.BoxGeometry(2.12, 1.78, 0.14), rubberHoseMat);
+      intakeBacking.position.set(cx, headY, intakeZ + 0.12);
+      group.add(intakeBacking);
+      // Glowing intake ring halo
+      const intakeHalo = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.075, 12, 28), intakeGlowMat);
+      intakeHalo.position.set(cx, headY, intakeZ - 0.12);
+      group.add(intakeHalo);
+
+      // High-speed 8-blade jet compressor fan spinning around Z axis (entry.animPart.rotation.z)
+      const fanGroup = new THREE.Group();
+      fanGroup.position.set(cx, headY, intakeZ - 0.06);
+      const fanCone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 14), chromeMat);
+      fanCone.rotation.x = -Math.PI / 2;
+      fanCone.position.z = -0.14;
+      fanGroup.add(fanCone);
+      for (let bi = 0; bi < 8; bi++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.16, 0.05), chromeMat);
+        blade.rotation.z = (bi * Math.PI) / 4;
+        blade.rotation.y = 0.25;
+        fanGroup.add(blade);
+      }
+      group.add(fanGroup);
+      animPart = fanGroup;
+
+      // Thick Looping Black Ribbed Fuel Lines curving dramatically out the rear of the white shroud into upper core
+      for (let li = -1; li <= 1; li++) {
+        const lxOff = li * 0.42;
+        addTube(
+          [
+            new THREE.Vector3(cx + lxOff, headY + 0.28, cz + 2.38),
+            new THREE.Vector3(cx + lxOff * 1.15, headY + 0.12, cz + 3.18),
+            new THREE.Vector3(cx + lxOff * 1.15, 10.25, cz + 3.05),
+            new THREE.Vector3(cx + lxOff * 0.9, 9.75, cz + 1.55),
+          ],
+          0.14,
+          rubberHoseMat,
+          20
+        );
+      }
+
+      // Rooftop Insulated Power Terminal Pin at local (cx, 13.08, cz + 0.65) matching getPowerPinPos
+      const pinX = cx;
+      const pinZ = cz + 0.65;
+      const pinBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.16, 12), darkSteelMat);
+      pinBase.position.set(pinX, 12.92, pinZ);
+      group.add(pinBase);
+      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), amberGlowMat);
+      pinCap.position.set(pinX, 13.08, pinZ);
       group.add(pinCap);
 
-      addStatusLed(1.78);
+      // High-visibility status LED bar beneath front shroud chin
+      const fgLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.16, 0.14),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.6,
+          roughness: 0.2,
+        })
+      );
+      fgLed.position.set(cx, headY - 1.24, intakeZ - 0.08);
+      group.add(fgLed);
+      led = fgLed;
     } else if (type === 'manufacturer') {
       // =========================================================================
       // 2.5 QUAD-CORE ASSEMBLER (QA-55) — ~10m tall, 12m wide, 11m long (6x6 footprint)

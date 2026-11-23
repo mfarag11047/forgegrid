@@ -360,14 +360,16 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 0.72;
       break;
     case 'coal_generator':
-      halfX = 0.96;
-      halfZ = 0.96;
-      height = 2.6;
+      halfX = 3.88;
+      halfZ = 5.62;
+      useCustomHalfExtents = true;
+      height = 14.0;
       break;
     case 'fuel_generator':
-      halfX = 0.96;
-      halfZ = 0.96;
-      height = 2.95;
+      halfX = 3.45;
+      halfZ = 3.45;
+      useCustomHalfExtents = true;
+      height = 13.0;
       break;
     case 'fission_reactor':
       halfX = 0.98;
