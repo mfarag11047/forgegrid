@@ -311,3 +311,12 @@
   - Raised natural terrain slope limits from `0.44` (~23.7°) to **`MAX_BELT_TERRAIN_SLOPE = 1.35` (~53.5°)** for Conveyor Belts (Mk.1–Mk.5), Fluid Pipes, and Power Poles, and **`MAX_BUILDING_TERRAIN_SLOPE = 0.65` (~33°)** for standard factory machines, plus extended active belt/pipe/wire drag reach (`26m` → **`46m`**).
   - Upgraded conveyor belt geometry, single-tile ghosts, multi-segment drag holograms, and riding belt items (`computeBeltRiseDeltaY` in `src/client/renderer.ts`) to **continuously pitch and stretch along natural terrain slopes** with extended terrain-anchored steel support legs so uphill/downhill belts connect flush without floating or clipping.
 - Verified with `npm.cmd run build` (0 errors) and headless steep-slope traversal (`6.57m` climb up a `52.6°` hillside at full speed) + uphill 7-segment `PLACE_BELT_RUN` placement tests.
+
+
+
+## Seamless C1-Continuous Sloped & Curved Conveyor Belt Ribbons
+- Replaced rigid flat/tilted belt boxes on sloped terrain with a unified **C1-continuous 3D Hermite swept ribbon builder** in `src/client/renderer.ts` (`sampleBeltBorder`, `computeBeltElevationProfile`, `evalBeltRibbonFrame`, `createBeltRibbonGeometry`):
+  - Computes identical shared-border elevation (`edgeY`) and crossing vertical tangent (`slope = dy/ds`) at every tile boundary so adjacent belt tiles match **C0 position** and **C1 vertical slope** to 0mm—eliminating all stair-step gaps and kinks across flat-to-uphill transitions, valley troughs, hill crests, foundations/ramps, and **90° horizontal curves climbing/descending hills**.
+  - Sweeps the full belt cross-section (chevron-mapped deck, carbon side rails, neon tier trim caps, and Mk.5 mag-lev strips) using an orthogonal slope-aligned frame along the Hermite spline, paired with centered adaptive-height vertical steel support pylons anchored solidly into the hillside underneath.
+  - Updated live built belts, single-tile ghosts (`syncGhost`), multi-segment drag holograms (`syncBeltRunPreview`), and items riding on belts (`evalBeltRibbonFrame`) to share the exact same continuous 3D Hermite curve.
+- Verified with `npm.cmd run build` (0 errors) and live hillside build verification of an 11-segment uphill + 90° curved conveyor run at `http://127.0.0.1:5173/` (0 console errors, single unbroken curving ribbon confirmed in `final_step_1107.png`).

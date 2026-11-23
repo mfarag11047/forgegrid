@@ -26,6 +26,7 @@ import {
 import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
+  getRampSurfaceYAtPoint,
   isStructureType,
   RAMP_HYPOT_SCALE,
   RAMP_PITCH_RAD,
@@ -110,6 +111,30 @@ export interface StructureGhostPreview {
 
 type BeltCurveKind = 'straight' | 'left' | 'right';
 
+interface BeltElevationProfile {
+  /** Entry edge Y offset relative to tile baseY. */
+  ry0: number;
+  /** Exit edge Y offset relative to tile baseY. */
+  ry1: number;
+  /** Vertical slope (dy/ds) at entry edge in flow direction. */
+  slope0: number;
+  /** Vertical slope (dy/ds) at exit edge in flow direction. */
+  slope1: number;
+  /** Stable signature for mesh rebuild checks. */
+  sig: string;
+  /** True when completely horizontal with zero slope or elevation delta. */
+  isFlat: boolean;
+}
+
+const FLAT_BELT_PROFILE: BeltElevationProfile = {
+  ry0: 0,
+  ry1: 0,
+  slope0: 0,
+  slope1: 0,
+  sig: 'flat',
+  isFlat: true,
+};
+
 function getBeltCurveKind(dir: Dir, entryDir?: Dir): BeltCurveKind {
   if (entryDir === undefined) return 'straight';
   const rel = (entryDir - dir + 4) % 4;
@@ -154,7 +179,7 @@ export class WorldRenderer {
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
       beltCurve?: BeltCurveKind;
-      beltSlope?: number;
+      beltProfileSig?: string;
       pipeSig?: string;
       flowRings?: THREE.Mesh[];
     }
@@ -218,7 +243,7 @@ export class WorldRenderer {
 
   private ghostGroup: THREE.Group | null = null;
   private ghostType: BuildingType | null = null;
-  private ghostBeltSlope = 0;
+  private ghostBeltSig = 'flat';
   private buildGridOverlay: THREE.Mesh;
   private itemGeoCache = new Map<string, THREE.BufferGeometry>();
   private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -847,9 +872,10 @@ export class WorldRenderer {
       const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
       const baseY = surf.centerY;
       const desiredCurve: BeltCurveKind = isBeltType(b.type) ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
-      const desiredBeltSlope = isBeltType(b.type)
-        ? this.computeBeltRiseDeltaY(state, b.gx, b.gz, b.dir, desiredCurve, surf)
-        : 0;
+      const beltEntryDir: Dir = b.beltEntryDir ?? (((b.dir + 2) % 4) as Dir);
+      const desiredBeltProfile = isBeltType(b.type)
+        ? this.computeBeltElevationProfile(state, b.gx, b.gz, b.dir, beltEntryDir, surf)
+        : FLAT_BELT_PROFILE;
       let desiredPipeSig: string | undefined;
       let desiredPipeMask = 0;
       let desiredPipeGauge = false;
@@ -862,7 +888,8 @@ export class WorldRenderer {
       if (
         entry &&
         (entry.type !== b.type ||
-          (isBeltType(b.type) && (entry.beltCurve !== desiredCurve || (entry.beltSlope ?? 0) !== desiredBeltSlope)) ||
+          (isBeltType(b.type) &&
+            (entry.beltCurve !== desiredCurve || (entry.beltProfileSig ?? 'flat') !== desiredBeltProfile.sig)) ||
           (b.type === 'pipe' && entry.pipeSig !== desiredPipeSig))
       ) {
         this.scene.remove(entry.group);
@@ -888,7 +915,7 @@ export class WorldRenderer {
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = 0; // Connected pipe meshes are world-oriented by mask
         } else {
-          entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltSlope);
+          entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltProfile);
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = -b.dir * (Math.PI / 2);
         }
@@ -1053,24 +1080,15 @@ export class WorldRenderer {
             this.scene.add(itemMesh);
             this.beltItemMeshes.set(bi.id, itemMesh);
           }
+          const t = Math.max(0, Math.min(1, bi.progress));
+          const pt = this.evalBeltRibbonFrame(curve, desiredBeltProfile, t);
+          const wxOff = pt.x * cosR + pt.z * sinR;
+          const wzOff = -pt.x * sinR + pt.z * cosR;
+          itemMesh.position.set(bwx + wxOff, baseY + pt.relY + 0.85, bwz + wzOff);
           if (curve === 'left' || curve === 'right') {
-            const t = Math.max(0, Math.min(1, bi.progress));
-            const theta = curve === 'left' ? (1 - t) * (Math.PI / 2) : Math.PI / 2 + t * (Math.PI / 2);
-            const pivotX = curve === 'left' ? -1 : 1;
-            const lx = pivotX + Math.cos(theta);
-            const lz = -1 + Math.sin(theta);
-            const wxOff = lx * cosR + lz * sinR;
-            const wzOff = -lx * sinR + lz * cosR;
-            itemMesh.position.set(bwx + wxOff, baseY + 0.85, bwz + wzOff);
-            // Smoothly follow curve tangent yaw as item glides around the 90° bend
             const localYaw = curve === 'left' ? -(Math.PI / 2) * (1 - t) : (Math.PI / 2) * (1 - t);
             itemMesh.rotation.y = rotY + localYaw;
           } else {
-            const offset = (bi.progress - 0.5) * TILE_SIZE;
-            const ix = bwx + dx * offset;
-            const iz = bwz + dz * offset;
-            const itemY = baseY + (bi.progress - 0.5) * desiredBeltSlope + 0.85;
-            itemMesh.position.set(ix, itemY, iz);
             itemMesh.rotation.y = timeSec * 1.4;
           }
         }
@@ -1810,35 +1828,198 @@ export class WorldRenderer {
   }
 
   /**
-   * Computes the vertical rise (meters across 1 tile) along a straight belt's travel direction:
-   * - Exact ±FLOOR_HEIGHT (±1.0m -> ±26.6°) on architectural Ramps
-   * - Continuous terrain-following rise (quantized to 0.05m steps) on natural upward/downward slopes!
+   * Deterministic shared-border height & vertical slope sampler for conveyor belts.
+   * Depends ONLY on the shared world tile-border midpoint `(edgeX, edgeZ)` and crossing `flowDir`,
+   * guaranteeing exact C0 position matching and C1 slope continuity across every adjacent belt tile
+   * (straight, uphill/downhill, valley troughs, hill crests, foundations, ramps, and 90° curves!).
    */
-  private computeBeltRiseDeltaY(
-    _state: WorldState,
+  private sampleBeltBorder(
+    state: WorldState,
+    edgeX: number,
+    edgeZ: number,
+    flowDir: Dir
+  ): { edgeY: number; slope: number } {
+    const { dx: fx, dz: fz } = dirDelta(flowDir);
+    const bGx = Math.round((edgeX - fx) / TILE_SIZE);
+    const bGz = Math.round((edgeZ - fz) / TILE_SIZE);
+    const aGx = Math.round((edgeX + fx) / TILE_SIZE);
+    const aGz = Math.round((edgeZ + fz) / TILE_SIZE);
+
+    const bSurf = getFactorySurfaceInfo(state, bGx, bGz);
+    const aSurf = getFactorySurfaceInfo(state, aGx, aGz);
+
+    const structHeightAt = (surf: ReturnType<typeof getFactorySurfaceInfo>): number | null => {
+      if (surf.topLevel < 0) return null;
+      if (surf.rampDir !== undefined && surf.topFloor) {
+        return getRampSurfaceYAtPoint(surf.topFloor, edgeX, edgeZ);
+      }
+      return surf.centerY;
+    };
+
+    const bBld = getBuildingAtTile(state.buildings, bGx, bGz);
+    const aBld = getBuildingAtTile(state.buildings, aGx, aGz);
+    const bMachineY = bBld && !isBeltType(bBld.type) ? bSurf.centerY : null;
+    const aMachineY = aBld && !isBeltType(aBld.type) ? aSurf.centerY : null;
+
+    const hB = structHeightAt(bSurf);
+    const hA = structHeightAt(aSurf);
+
+    let edgeY: number;
+    if (hB !== null && hA !== null) edgeY = Math.max(hB, hA);
+    else if (hB !== null) edgeY = hB;
+    else if (hA !== null) edgeY = hA;
+    else if (bMachineY !== null && aMachineY !== null) edgeY = (bMachineY + aMachineY) * 0.5;
+    else if (bMachineY !== null) edgeY = bMachineY;
+    else if (aMachineY !== null) edgeY = aMachineY;
+    else edgeY = getTerrainHeight(edgeX, edgeZ);
+
+    let slope = 0;
+    const bFlatStruct = bSurf.topLevel >= 0 && bSurf.rampDir === undefined;
+    const aFlatStruct = aSurf.topLevel >= 0 && aSurf.rampDir === undefined;
+    const bAlignedRamp = bSurf.rampDir !== undefined && (bSurf.rampDir === flowDir || ((bSurf.rampDir + 2) % 4) === flowDir);
+    const aAlignedRamp = aSurf.rampDir !== undefined && (aSurf.rampDir === flowDir || ((aSurf.rampDir + 2) % 4) === flowDir);
+
+    if (bMachineY !== null || aMachineY !== null || bFlatStruct || aFlatStruct) {
+      // Plug dead-horizontal into machine chutes and flat foundations, curving smoothly away onto hills!
+      slope = 0;
+    } else if (bAlignedRamp && aAlignedRamp) {
+      slope = bSurf.rampDir === flowDir ? FLOOR_HEIGHT / TILE_SIZE : -FLOOR_HEIGHT / TILE_SIZE;
+    } else if (bAlignedRamp || aAlignedRamp) {
+      const rDir = bAlignedRamp ? bSurf.rampDir! : aSurf.rampDir!;
+      slope = rDir === flowDir ? FLOOR_HEIGHT / TILE_SIZE : -FLOOR_HEIGHT / TILE_SIZE;
+    } else {
+      const yPrev = getTerrainHeight(edgeX - fx * 1.0, edgeZ - fz * 1.0);
+      const yNext = getTerrainHeight(edgeX + fx * 1.0, edgeZ + fz * 1.0);
+      const rawSlope = (yNext - yPrev) / 2.0;
+      slope = Math.abs(rawSlope) < 0.015 ? 0 : Math.max(-1.35, Math.min(1.35, rawSlope));
+    }
+
+    return { edgeY, slope };
+  }
+
+  /**
+   * Computes the full C1-continuous Hermite elevation profile for any conveyor belt tile (straight OR 90° curved).
+   */
+  private computeBeltElevationProfile(
+    state: WorldState,
     gx: number,
     gz: number,
     dir: Dir,
-    curve: BeltCurveKind,
+    entryDir: Dir,
     surf: ReturnType<typeof getFactorySurfaceInfo>
-  ): number {
-    if (curve !== 'straight') return 0;
-    if (surf.rampDir !== undefined) {
-      if (dir === surf.rampDir) return FLOOR_HEIGHT;
-      if (dir === ((surf.rampDir + 2) % 4)) return -FLOOR_HEIGHT;
-      return 0;
-    }
-    if (surf.topLevel >= 0) return 0;
-    const { dx, dz } = dirDelta(dir);
+  ): BeltElevationProfile {
     const wx = gx * TILE_SIZE;
     const wz = gz * TILE_SIZE;
     const half = TILE_SIZE * 0.5;
-    const backY = getTerrainHeight(wx - dx * half, wz - dz * half);
-    const frontY = getTerrainHeight(wx + dx * half, wz + dz * half);
-    const raw = frontY - backY;
-    if (Math.abs(raw) < 0.05) return 0;
-    const clamped = Math.max(-2.6, Math.min(2.6, raw));
-    return Math.round(clamped * 20) / 20;
+
+    const e0d = dirDelta(entryDir);
+    const inFlowDir = ((entryDir + 2) % 4) as Dir;
+    const b0 = this.sampleBeltBorder(state, wx + e0d.dx * half, wz + e0d.dz * half, inFlowDir);
+
+    const e1d = dirDelta(dir);
+    const b1 = this.sampleBeltBorder(state, wx + e1d.dx * half, wz + e1d.dz * half, dir);
+
+    const baseY = surf.centerY;
+    const ry0 = b0.edgeY - baseY;
+    const ry1 = b1.edgeY - baseY;
+    const slope0 = b0.slope;
+    const slope1 = b1.slope;
+
+    const isFlat =
+      Math.abs(ry0) < 0.012 &&
+      Math.abs(ry1) < 0.012 &&
+      Math.abs(slope0) < 0.015 &&
+      Math.abs(slope1) < 0.015;
+
+    if (isFlat) return FLAT_BELT_PROFILE;
+
+    const sig = `${Math.round(ry0 * 100)},${Math.round(ry1 * 100)},${Math.round(slope0 * 100)},${Math.round(slope1 * 100)}`;
+    return { ry0, ry1, slope0, slope1, sig, isFlat: false };
+  }
+
+  /**
+   * Evaluates the exact local position, vertical Hermite elevation, horizontal right vector,
+   * and 3D perpendicular up vector along a straight or 90° curved belt at `t ∈ [0, 1]`.
+   */
+  private evalBeltRibbonFrame(
+    curve: BeltCurveKind,
+    profile: BeltElevationProfile,
+    t: number
+  ): {
+    x: number;
+    z: number;
+    relY: number;
+    tx: number;
+    tz: number;
+    rx: number;
+    rz: number;
+    ux: number;
+    uy: number;
+    uz: number;
+  } {
+    let x: number;
+    let z: number;
+    let tx: number;
+    let tz: number;
+    let rx: number;
+    let rz: number;
+    let arcLen: number;
+
+    if (curve === 'left') {
+      const a = (Math.PI / 2) * (1 - t);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      x = -1 + ca;
+      z = -1 + sa;
+      tx = sa;
+      tz = -ca;
+      rx = ca;
+      rz = sa;
+      arcLen = Math.PI / 2;
+    } else if (curve === 'right') {
+      const a = (Math.PI / 2) * (1 + t);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      x = 1 + ca;
+      z = -1 + sa;
+      tx = -sa;
+      tz = ca;
+      rx = -ca;
+      rz = -sa;
+      arcLen = Math.PI / 2;
+    } else {
+      x = 0;
+      z = 1 - 2 * t;
+      tx = 0;
+      tz = -1;
+      rx = 1;
+      rz = 0;
+      arcLen = TILE_SIZE;
+    }
+
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const m0 = profile.slope0 * arcLen;
+    const m1 = profile.slope1 * arcLen;
+
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    const relY = h00 * profile.ry0 + h10 * m0 + h01 * profile.ry1 + h11 * m1;
+
+    const dh00 = 6 * t2 - 6 * t;
+    const dh10 = 3 * t2 - 4 * t + 1;
+    const dh01 = -6 * t2 + 6 * t;
+    const dh11 = 3 * t2 - 2 * t;
+    const dyDs = (dh00 * profile.ry0 + dh10 * m0 + dh01 * profile.ry1 + dh11 * m1) / arcLen;
+
+    const invLen = 1 / Math.sqrt(1 + dyDs * dyDs);
+    const ux = -tx * dyDs * invLen;
+    const uy = invLen;
+    const uz = -tz * dyDs * invLen;
+
+    return { x, z, relY, tx, tz, rx, rz, ux, uy, uz };
   }
 
   private syncGhost(state: WorldState, ghost: GhostPreview | null): void {
@@ -1848,16 +2029,17 @@ export class WorldRenderer {
       return;
     }
     const ghostSurf = getFactorySurfaceInfo(state, ghost.gx, ghost.gz);
-    const desiredGhostSlope = isBeltType(ghost.buildingType)
-      ? this.computeBeltRiseDeltaY(state, ghost.gx, ghost.gz, ghost.dir, 'straight', ghostSurf)
-      : 0;
+    const ghostEntryDir = ((ghost.dir + 2) % 4) as Dir;
+    const desiredGhostProfile = isBeltType(ghost.buildingType)
+      ? this.computeBeltElevationProfile(state, ghost.gx, ghost.gz, ghost.dir, ghostEntryDir, ghostSurf)
+      : FLAT_BELT_PROFILE;
     if (
       this.ghostType !== ghost.buildingType ||
       !this.ghostGroup ||
-      (isBeltType(ghost.buildingType) && this.ghostBeltSlope !== desiredGhostSlope)
+      (isBeltType(ghost.buildingType) && this.ghostBeltSig !== desiredGhostProfile.sig)
     ) {
       if (this.ghostGroup) this.scene.remove(this.ghostGroup);
-      const created = this.createBuildingMesh(ghost.buildingType, 'straight', desiredGhostSlope);
+      const created = this.createBuildingMesh(ghost.buildingType, 'straight', desiredGhostProfile);
       this.ghostGroup = created.group;
       this.ghostGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -1874,7 +2056,7 @@ export class WorldRenderer {
         }
       });
       this.ghostType = ghost.buildingType;
-      this.ghostBeltSlope = desiredGhostSlope;
+      this.ghostBeltSig = desiredGhostProfile.sig;
       this.scene.add(this.ghostGroup);
     }
 
@@ -1998,9 +2180,8 @@ export class WorldRenderer {
     const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
       .map((s) => {
         const surf = getFactorySurfaceInfo(state, s.gx, s.gz);
-        const curve = getBeltCurveKind(s.dir, s.entryDir);
-        const dy = this.computeBeltRiseDeltaY(state, s.gx, s.gz, s.dir, curve, surf);
-        return `${s.gx},${s.gz},${s.dir},${s.entryDir},${surf.topLevel},${surf.rampDir ?? -1},${dy}`;
+        const prof = this.computeBeltElevationProfile(state, s.gx, s.gz, s.dir, s.entryDir, surf);
+        return `${s.gx},${s.gz},${s.dir},${s.entryDir},${surf.topLevel},${surf.rampDir ?? -1},${prof.sig}`;
       })
       .join(';')}`;
 
@@ -2034,8 +2215,8 @@ export class WorldRenderer {
       for (const seg of preview.segments) {
         const curve = getBeltCurveKind(seg.dir, seg.entryDir);
         const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
-        const segSlope = this.computeBeltRiseDeltaY(state, seg.gx, seg.gz, seg.dir, curve, surf);
-        const created = this.createBuildingMesh(beltType, curve, segSlope);
+        const segProfile = this.computeBeltElevationProfile(state, seg.gx, seg.gz, seg.dir, seg.entryDir, surf);
+        const created = this.createBuildingMesh(beltType, curve, segProfile);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
         const gy = surf.centerY;
@@ -2567,20 +2748,18 @@ export class WorldRenderer {
   }
 
   /**
-   * Builds a smooth swept quarter-circle curved ribbon prism (for curved conveyor decks & side rails)
-   * with guaranteed outward normals and arc-aligned scrolling UVs matching straight belts.
+   * Builds a C1-continuous 3D swept conveyor belt ribbon prism along any straight OR 90° curved path
+   * with smooth Hermite vertical elevation bending (`BeltElevationProfile`), guaranteed outward normals,
+   * and seamless chevron-aligned scrolling UVs matching across every tile boundary!
    */
-  private createArcRibbonGeometry(
-    pivotX: number,
-    pivotZ: number,
-    rInner: number,
-    rOuter: number,
-    yBottom: number,
-    yTop: number,
-    theta0: number,
-    theta1: number,
-    steps = 12,
-    flipU = false
+  private createBeltRibbonGeometry(
+    curve: BeltCurveKind,
+    profile: BeltElevationProfile,
+    sideLeft: number,
+    sideRight: number,
+    upBottom: number,
+    upTop: number,
+    steps = 12
   ): THREE.BufferGeometry {
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -2615,41 +2794,54 @@ export class WorldRenderer {
       }
     };
 
-    const uIn = flipU ? 1 : 0;
-    const uOut = flipU ? 0 : 1;
-    const vScale = Math.PI / 4; // matches quarter-circle arc length (1.57m) relative to 2.0m straight tile
+    const datumY = 0.62;
+    const vScale = curve === 'straight' ? 1.0 : Math.PI / 4;
 
+    const sampleVert = (
+      f: ReturnType<WorldRenderer['evalBeltRibbonFrame']>,
+      s: number,
+      u: number
+    ): [number, number, number] => [
+      f.x + f.rx * s + f.ux * u,
+      f.relY + datumY + f.uy * u,
+      f.z + f.rz * s + f.uz * u,
+    ];
+
+    let f0 = this.evalBeltRibbonFrame(curve, profile, 0);
     for (let i = 0; i < steps; i++) {
       const t0 = i / steps;
       const t1 = (i + 1) / steps;
-      const a0 = theta0 + (theta1 - theta0) * t0;
-      const a1 = theta0 + (theta1 - theta0) * t1;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const midA = (a0 + a1) * 0.5;
-      const cm = Math.cos(midA), sm = Math.sin(midA);
+      const f1 = this.evalBeltRibbonFrame(curve, profile, t1);
 
-      const in0Top: [number, number, number] = [pivotX + c0 * rInner, yTop, pivotZ + s0 * rInner];
-      const out0Top: [number, number, number] = [pivotX + c0 * rOuter, yTop, pivotZ + s0 * rOuter];
-      const out1Top: [number, number, number] = [pivotX + c1 * rOuter, yTop, pivotZ + s1 * rOuter];
-      const in1Top: [number, number, number] = [pivotX + c1 * rInner, yTop, pivotZ + s1 * rInner];
+      const l0Top = sampleVert(f0, sideLeft, upTop);
+      const r0Top = sampleVert(f0, sideRight, upTop);
+      const r1Top = sampleVert(f1, sideRight, upTop);
+      const l1Top = sampleVert(f1, sideLeft, upTop);
 
-      const in0Bot: [number, number, number] = [pivotX + c0 * rInner, yBottom, pivotZ + s0 * rInner];
-      const out0Bot: [number, number, number] = [pivotX + c0 * rOuter, yBottom, pivotZ + s0 * rOuter];
-      const out1Bot: [number, number, number] = [pivotX + c1 * rOuter, yBottom, pivotZ + s1 * rOuter];
-      const in1Bot: [number, number, number] = [pivotX + c1 * rInner, yBottom, pivotZ + s1 * rInner];
+      const l0Bot = sampleVert(f0, sideLeft, upBottom);
+      const r0Bot = sampleVert(f0, sideRight, upBottom);
+      const r1Bot = sampleVert(f1, sideRight, upBottom);
+      const l1Bot = sampleVert(f1, sideLeft, upBottom);
 
       const v0 = t0 * vScale;
       const v1 = t1 * vScale;
 
-      // Top face (+Y)
-      pushQuadOriented(in0Top, [uIn, v0], out0Top, [uOut, v0], out1Top, [uOut, v1], in1Top, [uIn, v1], 0, 1, 0);
-      // Bottom face (-Y)
-      pushQuadOriented(in0Bot, [uIn, v0], out0Bot, [uOut, v0], out1Bot, [uOut, v1], in1Bot, [uIn, v1], 0, -1, 0);
-      // Outer curved wall (+radial)
-      pushQuadOriented(out0Bot, [0, v0], out0Top, [1, v0], out1Top, [1, v1], out1Bot, [0, v1], cm, 0, sm);
-      // Inner curved wall (-radial)
-      pushQuadOriented(in0Bot, [0, v0], in0Top, [1, v0], in1Top, [1, v1], in1Bot, [0, v1], -cm, 0, -sm);
+      const umx = (f0.ux + f1.ux) * 0.5;
+      const umy = (f0.uy + f1.uy) * 0.5;
+      const umz = (f0.uz + f1.uz) * 0.5;
+      const rmx = (f0.rx + f1.rx) * 0.5;
+      const rmz = (f0.rz + f1.rz) * 0.5;
+
+      // Top face (+U)
+      pushQuadOriented(l0Top, [0, v0], r0Top, [1, v0], r1Top, [1, v1], l1Top, [0, v1], umx, umy, umz);
+      // Bottom face (-U)
+      pushQuadOriented(l0Bot, [0, v0], r0Bot, [1, v0], r1Bot, [1, v1], l1Bot, [0, v1], -umx, -umy, -umz);
+      // Right outer wall (+R)
+      pushQuadOriented(r0Bot, [0, v0], r0Top, [1, v0], r1Top, [1, v1], r1Bot, [0, v1], rmx, 0, rmz);
+      // Left outer wall (-R)
+      pushQuadOriented(l0Bot, [0, v0], l0Top, [1, v0], l1Top, [1, v1], l1Bot, [0, v1], -rmx, 0, -rmz);
+
+      f0 = f1;
     }
 
     const geo = new THREE.BufferGeometry();
@@ -3468,7 +3660,7 @@ export class WorldRenderer {
   private createBuildingMesh(
     type: BuildingType,
     beltCurve: BeltCurveKind = 'straight',
-    beltSlope = 0
+    beltProfile: BeltElevationProfile = FLAT_BELT_PROFILE
   ): {
     group: THREE.Group;
     type: BuildingType;
@@ -3476,7 +3668,7 @@ export class WorldRenderer {
     led?: THREE.Mesh;
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
     beltCurve?: BeltCurveKind;
-    beltSlope?: number;
+    beltProfileSig?: string;
   } {
     if (isStructureType(type)) {
       return { group: this.createStructureMesh(type), type };
@@ -3695,83 +3887,130 @@ export class WorldRenderer {
         metalness: tier >= 3 ? 0.42 : 0.25,
       });
 
-      if (beltCurve === 'left' || beltCurve === 'right') {
-        // Smooth C1-continuous quarter-circle curved conveyor track (R = 1.0m) matching straight belt rails & deck!
-        const pivotX = beltCurve === 'left' ? -1 : 1;
-        const pivotZ = -1;
-        const theta0 = Math.PI / 2;
-        const theta1 = beltCurve === 'left' ? 0 : Math.PI;
-        const flipU = beltCurve === 'right';
-        const pad = beltCurve === 'left' ? 0.025 : -0.025;
-        const aStart = theta0 + pad;
-        const aEnd = theta1 - pad;
+      const railH = tier >= 4 ? 0.34 : tier >= 3 ? 0.3 : 0.26;
+      const railTopOff = -0.07 + railH;
 
-        const curvedBed = new THREE.Mesh(
-          this.createArcRibbonGeometry(pivotX, pivotZ, 0.54, 1.46, 0.54, 0.7, aStart, aEnd, 14, flipU),
+      const createSideSpur = (signX: -1 | 1, spurYOff = 0): THREE.Group => {
+        const spur = new THREE.Group();
+        spur.position.y = spurYOff;
+        const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
+        spurBed.position.set(signX * 0.74, 0.618, 0);
+        spurBed.castShadow = true;
+        spurBed.receiveShadow = true;
+        spur.add(spurBed);
+
+        for (const sz of [-0.51, 0.51]) {
+          const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
+          sRail.position.set(signX * 0.74, 0.68, sz);
+          spur.add(sRail);
+
+          const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.115), beltTierAccentMat);
+          sCap.position.set(signX * 0.74, 0.818, sz);
+          spur.add(sCap);
+        }
+        spur.visible = false;
+        group.add(spur);
+        return spur;
+      };
+
+      if (beltCurve !== 'straight' || !beltProfile.isFlat) {
+        // Unified C1-continuous 3D swept conveyor ribbon (seamlessly bends vertically over hills, crests,
+        // valleys, foundation transitions & 90° horizontal curves with ZERO gaps or chopped steps!)
+        const steps = beltCurve === 'straight' ? 10 : 14;
+
+        const ribbonBed = new THREE.Mesh(
+          this.createBeltRibbonGeometry(beltCurve, beltProfile, -0.46, 0.46, -0.08, 0.08, steps),
           beltBedMat
         );
-        curvedBed.userData.isBeltDeck = true;
-        curvedBed.castShadow = true;
-        curvedBed.receiveShadow = true;
-        group.add(curvedBed);
+        ribbonBed.userData.isBeltDeck = true;
+        ribbonBed.castShadow = true;
+        ribbonBed.receiveShadow = true;
+        group.add(ribbonBed);
 
-        // Curved inner & outer carbon rails + tier-colored rail caps
-        for (const [rIn, rOut] of [
-          [0.425, 0.535],
-          [1.465, 1.575],
+        for (const [sL, sR] of [
+          [-0.575, -0.465],
+          [0.465, 0.575],
         ]) {
-          const cRail = new THREE.Mesh(
-            this.createArcRibbonGeometry(pivotX, pivotZ, rIn, rOut, 0.55, 0.81 + (tier >= 3 ? 0.04 : 0), aStart, aEnd, 14, false),
+          const rMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.07, railTopOff, steps),
             carbonMat
           );
-          cRail.castShadow = true;
-          group.add(cRail);
+          rMesh.castShadow = true;
+          group.add(rMesh);
 
-          const cCap = new THREE.Mesh(
-            this.createArcRibbonGeometry(pivotX, pivotZ, rIn - 0.005, rOut + 0.005, 0.8 + (tier >= 3 ? 0.04 : 0), 0.855 + (tier >= 3 ? 0.04 : 0), aStart, aEnd, 14, false),
+          const cMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              sL - 0.006,
+              sR + 0.006,
+              railTopOff - 0.01,
+              railTopOff + 0.045,
+              steps
+            ),
             beltTierAccentMat
           );
-          group.add(cCap);
+          group.add(cMesh);
         }
 
-        const midAngle = (theta0 + theta1) * 0.5;
-        const midX = pivotX + Math.cos(midAngle);
-        const midZ = pivotZ + Math.sin(midAngle);
-        const pylon = new THREE.Group();
-        pylon.position.set(midX, 0, midZ);
-        pylon.rotation.y = beltCurve === 'left' ? -Math.PI / 4 : Math.PI / 4;
+        if (tier >= 5) {
+          for (const [mL, mR] of [
+            [-0.462, -0.432],
+            [0.432, 0.462],
+          ]) {
+            const magMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, mL, mR, 0.085, 0.155, steps),
+              beltTierAccentMat
+            );
+            group.add(magMesh);
+          }
+        }
 
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.26), carbonMat);
-        foot.position.y = 0.04;
+        // Centered adaptive-height steel support pylon cleanly anchored from belt underside into terrain!
+        const mid = this.evalBeltRibbonFrame(beltCurve, beltProfile, 0.5);
+        const pylon = new THREE.Group();
+        pylon.position.set(mid.x, 0, mid.z);
+        pylon.rotation.y = Math.atan2(-mid.tx, -mid.tz);
+
+        const beamY = mid.relY + 0.52;
+        const footY = Math.min(0, mid.relY) - 0.48;
+        const legH = Math.max(0.45, beamY - footY);
+        const legMidY = (beamY + footY) * 0.5;
+
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 0.26), carbonMat);
+        foot.position.y = footY + 0.05;
         foot.castShadow = true;
         foot.receiveShadow = true;
         pylon.add(foot);
 
         for (const px of [-0.46, 0.46]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
-          leg.position.set(px, 0.32, 0);
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, legH, 0.14), carbonMat);
+          leg.position.set(px, legMidY, 0);
           leg.castShadow = true;
           pylon.add(leg);
 
           const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
-          collar.position.set(px, 0.24, 0);
+          collar.position.set(px, beamY - 0.26, 0);
           pylon.add(collar);
         }
 
         const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-        crossbeam.position.y = 0.53;
+        crossbeam.position.y = beamY;
         crossbeam.castShadow = true;
         pylon.add(crossbeam);
         group.add(pylon);
-      } else {
-        const beltLen = TILE_SIZE + 0.04;
 
+        if (beltCurve === 'straight') {
+          beltSpurs = {
+            left: createSideSpur(-1, mid.relY),
+            right: createSideSpur(1, mid.relY),
+          };
+        }
+      } else {
+        // Fast, crisp flat straight belt mesh (zero slope or curve!)
+        const beltLen = TILE_SIZE + 0.02;
         const trackGroup = new THREE.Group();
         trackGroup.position.set(0, 0.62, 0);
-        if (beltSlope !== 0) {
-          trackGroup.rotation.x = Math.atan2(beltSlope, TILE_SIZE);
-          trackGroup.scale.set(1, 1, Math.hypot(TILE_SIZE, beltSlope) / TILE_SIZE);
-        }
 
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
         bed.userData.isBeltDeck = true;
@@ -3779,8 +4018,6 @@ export class WorldRenderer {
         bed.receiveShadow = true;
         trackGroup.add(bed);
 
-        // Tier-upgraded side rails (taller armor shroud on Mk.3–Mk.5 + glowing mag-lev strip on Mk.4–Mk.5)
-        const railH = tier >= 4 ? 0.34 : tier >= 3 ? 0.3 : 0.26;
         for (const sx of [-0.52, 0.52]) {
           const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, railH, beltLen), carbonMat);
           rail.position.set(sx, 0.06 + (railH - 0.26) * 0.5, 0);
@@ -3791,7 +4028,6 @@ export class WorldRenderer {
           cap.position.set(sx, 0.2 + (railH - 0.26), 0);
           trackGroup.add(cap);
 
-          // Higher-tier side armor ribs & mag-lev accelerator fins
           if (tier >= 3) {
             for (const rz of [-0.62, 0, 0.62]) {
               const rib = new THREE.Mesh(new THREE.BoxGeometry(0.15, railH * 0.72, 0.14), chromeMat);
@@ -3807,55 +4043,31 @@ export class WorldRenderer {
         }
         group.add(trackGroup);
 
-        const createSideSpur = (signX: -1 | 1): THREE.Group => {
-          const spur = new THREE.Group();
-          const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
-          spurBed.position.set(signX * 0.74, 0.618, 0);
-          spurBed.castShadow = true;
-          spurBed.receiveShadow = true;
-          spur.add(spurBed);
-
-          for (const sz of [-0.51, 0.51]) {
-            const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
-            sRail.position.set(signX * 0.74, 0.68, sz);
-            spur.add(sRail);
-
-            const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.115), beltTierAccentMat);
-            sCap.position.set(signX * 0.74, 0.818, sz);
-            spur.add(sCap);
-          }
-          spur.visible = false;
-          group.add(spur);
-          return spur;
-        };
         beltSpurs = {
-          left: createSideSpur(-1),
-          right: createSideSpur(1),
+          left: createSideSpur(-1, 0),
+          right: createSideSpur(1, 0),
         };
 
-        const legExtra = beltSlope !== 0 ? Math.min(0.85, Math.abs(beltSlope) * 0.35 + 0.18) : 0;
         for (const pz of [-0.78, 0.78]) {
-          const pylonY = (beltSlope / TILE_SIZE) * -pz;
           const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
-          foot.position.set(0, pylonY + 0.04 - legExtra, pz);
+          foot.position.set(0, 0.04, pz);
           foot.castShadow = true;
           foot.receiveShadow = true;
           group.add(foot);
 
           for (const px of [-0.46, 0.46]) {
-            const legH = 0.52 + legExtra;
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, legH, 0.14), carbonMat);
-            leg.position.set(px, pylonY + 0.32 - legExtra * 0.5, pz);
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
+            leg.position.set(px, 0.32, pz);
             leg.castShadow = true;
             group.add(leg);
 
             const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
-            collar.position.set(px, pylonY + 0.24, pz);
+            collar.position.set(px, 0.24, pz);
             group.add(collar);
           }
 
           const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-          crossbeam.position.set(0, pylonY + 0.53, pz);
+          crossbeam.position.set(0, 0.53, pz);
           crossbeam.castShadow = true;
           group.add(crossbeam);
         }
@@ -5410,7 +5622,7 @@ export class WorldRenderer {
       led,
       beltSpurs,
       beltCurve: isBeltType(type) ? beltCurve : undefined,
-      beltSlope: isBeltType(type) ? beltSlope : undefined,
+      beltProfileSig: isBeltType(type) ? beltProfile.sig : undefined,
     };
   }
 
