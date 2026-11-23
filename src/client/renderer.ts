@@ -1027,7 +1027,7 @@ export class WorldRenderer {
         } else if (b.type === 'foundry' || b.type === 'refinery' || b.type === 'blender') {
           entry.animPart.rotation.y = timeSec * 3.2;
         } else if (b.type === 'synchrotron') {
-          entry.animPart.rotation.y = timeSec * 9.5;
+          entry.animPart.rotation.z = timeSec * 6.5;
         } else if (b.type === 'transmuter') {
           entry.animPart.rotation.y = timeSec * 2.4;
           entry.animPart.position.y = 2.0 + Math.sin(timeSec * 3.0) * 0.14;
@@ -1169,8 +1169,8 @@ export class WorldRenderer {
       manufacturer: 10.28,
       refinery: 14.05,
       packager: 6.08,
-      blender: 3.05,
-      synchrotron: 3.35,
+      blender: 11.06,
+      synchrotron: 12.08,
       transmuter: 3.45,
       quantum_loom: 3.85,
       belt: 0.8,
@@ -1231,6 +1231,12 @@ export class WorldRenderer {
     } else if (b.type === 'packager') {
       ox = -1.65;
       oz = 1.45;
+    } else if (b.type === 'blender') {
+      ox = -3.85;
+      oz = 1.45;
+    } else if (b.type === 'synchrotron') {
+      ox = -4.25;
+      oz = 1.25;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -8800,60 +8806,379 @@ export class WorldRenderer {
       group.add(qaLed);
       led = qaLed;
     } else if (type === 'blender') {
-      // Sekiguchi Phase-Mix Reactor (PM-75 — 4x1 full 8m wide Blender: 2 belt bays + 2 pipe bays)
-      const greenMat = new THREE.MeshStandardMaterial({
-        color: '#22c55e',
-        emissive: '#16a34a',
-        emissiveIntensity: 0.85,
-        roughness: 0.22,
+      // =========================================================================
+      // 2.8 PHASE-MIX REACTOR (PM-75) — ~11m tall, 11m wide, 10m long (6x5 footprint)
+      // Local X: [-1.0..+11.0] (cx = +5.0), Local Z: [-1.0..+9.0] (cz = +4.0)
+      // Heavy boxy matte-carbon industrial cradle framing a massive central spherical/
+      // bubbly glossy emerald-green & acid-lime pressurized mixing chamber (with flared
+      // sculpted polymer buttress pillars & glowing crimson/white equatorial seam bands),
+      // flanked by twin angled chalk-white cryo-condenser pill drums & looping overhead
+      // conduits. 2 orange belt IN + 2 pipe IN across back (lx=1..4; z=+9.005) and
+      // 1 emerald belt OUT + 1 pipe OUT on front (lx=2, 3; z=-1.005).
+      // =========================================================================
+      hasCustomPorts = true;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyEmeraldMat = new THREE.MeshStandardMaterial({ color: '#14a852', roughness: 0.18, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.2, metalness: 0.08 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const seamRedGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff4d6d',
+        emissive: '#e62e4d',
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#14261c',
-        fg: '#86efac',
-        accent: '#22c55e',
-        code: 'PM75',
-        subcode: 'SEKIGUCHI // MIXER',
-        stripes: true,
-        dotGrid: true,
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
+        color: '#38f8ff',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+      });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.25,
+        roughness: 0.24,
+      });
+      const emeraldBodyMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34f57a',
+        emissive: '#10d958',
+        emissiveIntensity: 1.25,
+        roughness: 0.24,
       });
 
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(fullW, 1.24, 1.88),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.35 })
-      );
-      base.position.set(cx, 0.62, 0);
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
 
-      // Giant central pressurized spherical reactor chamber
-      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.95, 16, 14), chromeMat);
-      sphere.position.set(cx, 2.02, 0);
-      sphere.castShadow = true;
-      group.add(sphere);
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.34, metalness: 0.1 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
 
-      // Spinning glowing orbital impeller collar around sphere
-      const impeller = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.1, 8, 22), greenMat);
-      impeller.rotation.x = Math.PI / 2;
-      impeller.position.set(cx, 2.02, 0);
-      group.add(impeller);
-      animPart = impeller;
+      // 1. Heavy boxy matte-carbon industrial base & twin flanking cradle towers (w = 10.9m, d = 9.3m, centered at (5, y, 4))
+      addBox(11.0, 0.26, 9.35, 5.0, 0.13, 4.0, gunmetalMat);
+      const pmBase = new THREE.Mesh(createRoundedBoxGeometry(10.85, 1.48, 9.15, 0.24, 3), carbonMat);
+      pmBase.position.set(5.0, 0.86, 4.0);
+      pmBase.castShadow = true;
+      pmBase.receiveShadow = true;
+      group.add(pmBase);
 
-      // Four flanking glowing emerald reagent silos across the 8m chassis
-      for (const sx of [0.2, 1.7, 4.3, 5.8]) {
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.45, 10), greenMat);
-        cyl.position.set(sx, 1.92, 0.22);
-        group.add(cyl);
+      // Left & right boxy matte-carbon structural cradle pylons flanking the massive green sphere (Page 15!)
+      const pmSideTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'PM-75',
+        subcode: 'SEKIGUCHI // MIX',
+        hazardRight: true,
+        hazardRatio: 0.34,
+        dotCluster: true,
+        width: 1024,
+        height: 440,
+      });
+      for (const sx of [-1, 1]) {
+        const px = 5.0 + sx * 4.35;
+        const pylon = new THREE.Mesh(createRoundedBoxGeometry(2.15, 7.35, 6.25, 0.22, 3), carbonMat);
+        pylon.position.set(px, 5.12, 4.25);
+        pylon.castShadow = true;
+        pylon.receiveShadow = true;
+        group.add(pylon);
+
+        addDecal(4.45, 1.85, px + sx * 1.085, 5.45, 4.25, sx > 0 ? Math.PI / 2 : -Math.PI / 2, pmSideTex);
       }
 
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.35, 6), whiteMat);
-      pinMast.position.set(cx, 2.42, -0.62);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), greenMat);
-      pinCap.position.set(cx, 3.05, -0.62);
-      group.add(pinCap);
+      // Overhead heavy matte-carbon central manifold crown block bridging the sphere top (y = 8.8..10.45m)
+      const crownManifold = new THREE.Mesh(createRoundedBoxGeometry(3.25, 1.68, 2.85, 0.22, 3), carbonMat);
+      crownManifold.position.set(5.0, 9.65, 4.25);
+      crownManifold.castShadow = true;
+      group.add(crownManifold);
 
-      addStatusLed(2.48);
+      // 2. Massive Central Spherical / Bubbly Glossy Emerald-Green & Acid-Lime Pressurized Mixing Chamber (Page 15 centerpiece!)
+      const sphereCore = new THREE.Mesh(new THREE.SphereGeometry(3.48, 28, 22), glossyEmeraldMat);
+      sphereCore.position.set(5.0, 5.38, 4.0);
+      sphereCore.castShadow = true;
+      sphereCore.receiveShadow = true;
+      group.add(sphereCore);
+
+      // Glowing crimson-red & chalk-white equatorial seam bands wrapping the massive emerald chamber (Page 15!)
+      const redSeam = new THREE.Mesh(new THREE.TorusGeometry(3.49, 0.085, 10, 36), seamRedGlowMat);
+      redSeam.rotation.x = Math.PI / 2;
+      redSeam.position.set(5.0, 5.38, 4.0);
+      group.add(redSeam);
+      for (const ry of [5.14, 5.62]) {
+        const whiteTrim = new THREE.Mesh(new THREE.TorusGeometry(3.47, 0.045, 8, 36), glossyWhiteMat);
+        whiteTrim.rotation.x = Math.PI / 2;
+        whiteTrim.position.set(5.0, ry, 4.0);
+        group.add(whiteTrim);
+      }
+
+      // Four flared sculpted glossy Acid-Lime polymer buttress pillars hugging the 4 diagonal corners of the sphere (Page 15!)
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2 + Math.PI / 4;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const buttressCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(5.0 + cosA * 3.55, 1.45, 4.0 + sinA * 3.55),
+          new THREE.Vector3(5.0 + cosA * 3.68, 3.65, 4.0 + sinA * 3.68),
+          new THREE.Vector3(5.0 + cosA * 3.62, 6.25, 4.0 + sinA * 3.62),
+          new THREE.Vector3(5.0 + cosA * 2.45, 8.65, 4.0 + sinA * 2.45),
+        ]);
+        const buttress = new THREE.Mesh(new THREE.TubeGeometry(buttressCurve, 18, 0.62, 12, false), glossyLimeMat);
+        buttress.castShadow = true;
+        buttress.receiveShadow = true;
+        group.add(buttress);
+
+        // Flared wide polymer foot pad anchoring each buttress to the base deck
+        const footPad = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 1.05, 0.68, 14), glossyLimeMat);
+        footPad.position.set(5.0 + cosA * 3.45, 1.52, 4.0 + sinA * 3.45);
+        footPad.castShadow = true;
+        group.add(footPad);
+      }
+
+      // Upper acid-lime sculpted dome collar crowning the emerald mixing sphere
+      const upperLimeRing = new THREE.Mesh(new THREE.TorusGeometry(2.38, 0.42, 12, 28), glossyLimeMat);
+      upperLimeRing.rotation.x = Math.PI / 2;
+      upperLimeRing.position.set(5.0, 8.52, 4.0);
+      upperLimeRing.castShadow = true;
+      group.add(upperLimeRing);
+
+      // Bold "PM-75 / SEKIGUCHI // MIX" stencil plate curved cleanly across the front emerald chamber face
+      const pmFrontSphereTex = createMarathonBannerTexture({
+        bg: '#14a852',
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'PM-75',
+        subcode: 'SEKIGUCHI // MIX',
+        hazardRight: true,
+        hazardRatio: 0.34,
+        dotCluster: true,
+        width: 1024,
+        height: 440,
+      });
+      addDecal(3.45, 1.48, 5.0, 6.22, 0.56, Math.PI, pmFrontSphereTex);
+
+      // Animated high-pressure orbital impeller ring spinning around the upper crown collar!
+      const impellerGroup = new THREE.Group();
+      impellerGroup.position.set(5.0, 8.78, 4.0);
+      const impRing = new THREE.Mesh(new THREE.TorusGeometry(2.72, 0.14, 10, 28), chromeMat);
+      impRing.rotation.x = Math.PI / 2;
+      impellerGroup.add(impRing);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.55, 0.42), glossyLimeMat);
+        fin.position.set(Math.cos(a) * 2.72, 0.1, Math.sin(a) * 2.72);
+        fin.rotation.y = -a;
+        impellerGroup.add(fin);
+      }
+      group.add(impellerGroup);
+      animPart = impellerGroup;
+
+      // 3. Twin Angled Chalk-White Cryo-Condenser Pill Drums & Thick Looping Overhead Conduits (Page 15!)
+      const cryoLabelTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        subcode: 'CRYO-CONDENSER',
+        leftPlus: true,
+        dotCluster: true,
+        width: 768,
+        height: 240,
+      });
+      for (const sx of [-1, 1]) {
+        const drumPivot = new THREE.Group();
+        drumPivot.position.set(5.0 + sx * 3.85, 8.25, 2.25);
+        drumPivot.rotation.z = -sx * 0.56;
+        drumPivot.rotation.x = 0.24;
+
+        const whiteDrum = new THREE.Mesh(new THREE.CapsuleGeometry(1.04, 2.38, 12, 22), glossyWhiteMat);
+        whiteDrum.castShadow = true;
+        whiteDrum.receiveShadow = true;
+        drumPivot.add(whiteDrum);
+
+        for (const dy of [-0.75, 0.75]) {
+          const clamp = new THREE.Mesh(new THREE.CylinderGeometry(1.07, 1.07, 0.18, 22), carbonMat);
+          clamp.position.y = dy;
+          drumPivot.add(clamp);
+        }
+        const drumDecal = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.85, 0.56),
+          new THREE.MeshStandardMaterial({ map: cryoLabelTex, roughness: 0.28 })
+        );
+        drumDecal.position.set(0, 0, -1.055);
+        drumDecal.rotation.y = Math.PI;
+        drumDecal.rotation.z = Math.PI / 2;
+        drumPivot.add(drumDecal);
+        group.add(drumPivot);
+
+        // Heavy looping overhead dark rubber conduits arching from each angled white condenser drum into the crown manifold
+        for (const hOff of [-0.32, 0.32]) {
+          const hoseCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(5.0 + sx * 3.15, 9.55, 2.65 + hOff),
+            new THREE.Vector3(5.0 + sx * 2.55, 10.75, 3.35 + hOff),
+            new THREE.Vector3(5.0 + sx * 1.45, 10.65, 3.95 + hOff),
+            new THREE.Vector3(5.0 + sx * 1.15, 9.75, 4.15 + hOff),
+          ]);
+          const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 18, 0.22, 10, false), rubberHoseMat);
+          hose.castShadow = true;
+          group.add(hose);
+        }
+      }
+
+      // High-voltage rooftop power terminal mast on left pylon (matches getPowerPinPos local (1.15, 11.06, 5.45))
+      const pMastPm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 2.35, 10), gunmetalMat);
+      pMastPm.position.set(1.15, 9.86, 5.45);
+      pMastPm.castShadow = true;
+      group.add(pMastPm);
+      const pCapPm = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), glossyLimeMat);
+      pCapPm.position.set(1.15, 11.06, 5.45);
+      group.add(pCapPm);
+
+      // 4. Dedicated Mixed Belt + Pipe Ports (Back: lx=1,2 belt IN + lx=3,4 pipe IN; Front: lx=2 belt OUT + lx=3 pipe OUT)
+      const buildPmBeltChute = (side: 'front' | 'back', lx: number) => {
+        const isOut = side === 'front';
+        const sign = isOut ? -1 : 1;
+        const edgeZ = isOut ? -1.005 : 9.005;
+        const cxPort = lx * TILE_SIZE;
+        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
+        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
+        const kind: BeltPortKind = isOut ? 'out' : 'in';
+
+        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
+        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
+        for (const fx of [-0.52, 0.52]) {
+          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
+          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
+        }
+        const cFrame = new THREE.Group();
+        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
+        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
+        rim.castShadow = true;
+        rim.userData.portKind = kind;
+        cFrame.add(rim);
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
+        cFrame.add(hole);
+        for (const [gw, gh, gd, gx, gy] of [
+          [1.0, 0.085, 0.14, 0, 0.38],
+          [1.0, 0.085, 0.14, 0, -0.38],
+          [0.085, 0.84, 0.14, -0.47, 0],
+          [0.085, 0.84, 0.14, 0.47, 0],
+        ] as Array<[number, number, number, number, number]>) {
+          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
+          gb.position.set(gx, gy, sign * 0.19);
+          gb.userData.portKind = kind;
+          cFrame.add(gb);
+        }
+        group.add(cFrame);
+
+        const badgeTex = createBeltPortBadgeTexture(kind);
+        const badge = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.92, 0.28),
+          new THREE.MeshStandardMaterial({
+            map: badgeTex,
+            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
+            emissiveMap: badgeTex,
+            emissiveIntensity: 0.48,
+            roughness: 0.38,
+          })
+        );
+        badge.rotation.x = -Math.PI / 2;
+        if (!isOut) badge.rotation.z = Math.PI;
+        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
+        badge.userData.portKind = kind;
+        group.add(badge);
+      };
+
+      const buildPmPipePort = (side: 'front' | 'back', lx: number) => {
+        const isOut = side === 'front';
+        const sign = isOut ? -1 : 1;
+        const edgeZ = isOut ? -1.005 : 9.005;
+        const cxPort = lx * TILE_SIZE;
+        const kind: BeltPortKind = isOut ? 'out' : 'in';
+
+        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - sign * 0.3, carbonMat);
+        pBox.userData.portKind = kind;
+        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
+        flange.rotation.x = Math.PI / 2;
+        flange.position.set(cxPort, 0.6, edgeZ - sign * 0.12);
+        flange.castShadow = true;
+        flange.userData.portKind = kind;
+        group.add(flange);
+        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
+        bore.rotation.x = Math.PI / 2;
+        bore.position.set(cxPort, 0.6, edgeZ - sign * 0.08);
+        group.add(bore);
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), isOut ? cyanGlowMat : orangeGlowMat);
+        collar.position.set(cxPort, 0.6, edgeZ);
+        collar.userData.portKind = kind;
+        group.add(collar);
+
+        const badgeTex = createBeltPortBadgeTexture(kind);
+        const badge = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.84, 0.26),
+          new THREE.MeshStandardMaterial({
+            map: badgeTex,
+            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
+            emissiveMap: badgeTex,
+            emissiveIntensity: 0.48,
+            roughness: 0.38,
+          })
+        );
+        badge.rotation.x = -Math.PI / 2;
+        if (!isOut) badge.rotation.z = Math.PI;
+        badge.position.set(cxPort, 1.18, edgeZ - sign * 0.28);
+        badge.userData.portKind = kind;
+        group.add(badge);
+      };
+
+      buildPmBeltChute('back', 1);
+      buildPmBeltChute('back', 2);
+      buildPmPipePort('back', 3);
+      buildPmPipePort('back', 4);
+      buildPmBeltChute('front', 2);
+      buildPmPipePort('front', 3);
+
+      // Status LED bar integrated into the upper front crown manifold
+      const pmLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.12, 0.14, 0.1),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.05,
+        })
+      );
+      pmLed.position.set(5.0, 9.82, 2.8);
+      group.add(pmLed);
+      led = pmLed;
     } else if (type === 'well_pressurizer') {
       // =========================================================================
       // 1.5 RESOURCE WELL PRESSURIZER (WP-150) — ~11m tall, 6m wide (3x3 centered)
@@ -9124,62 +9449,364 @@ export class WorldRenderer {
       group.add(wpLed);
       led = wpLed;
     } else if (type === 'synchrotron') {
-      // Arachne Synchrotron Collider (SC-500 — 3x1 6m wide accelerator: 2 belt bays + 1 pipe bay)
-      const plasmaMat = new THREE.MeshStandardMaterial({
-        color: '#f0abfc',
-        emissive: '#d946ef',
-        emissiveIntensity: 1.4,
+      // =========================================================================
+      // 2.9 SYNCHROTRON COLLIDER (SC-500) — ~12m tall, 14m wide, 12m long (7x6 footprint)
+      // Local X: [-1.0..+13.0] (cx = +6.0), Local Z: [-1.0..+11.0] (cz = +5.0)
+      // Massive matte-carbon brutalist structural cradle & chalk-white anchor buttresses
+      // suspending a colossal accelerator ring wrapped in 16 chunky segmented bubbly
+      // hot-magenta, chalk-white, and matte-black superconducting magnet coils, with
+      // glowing electric-violet plasma conduits pulsing through an open central collision
+      // chamber, heavy diagonal cable harnesses, and an overhead observation bridge.
+      // 2 orange belt IN + 1 pipe IN on back (lx=2, 3, 4; z=+11.005) and 1 emerald belt
+      // OUT centered on front (lx=3; z=-1.005).
+      // =========================================================================
+      hasCustomPorts = true;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.82 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyMagentaMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.magenta, roughness: 0.18, metalness: 0.08 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const plasmaVioletMat = new THREE.MeshStandardMaterial({
+        color: '#d8b4fe',
+        emissive: '#a855f7',
+        emissiveIntensity: 1.7,
         roughness: 0.15,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#181024',
-        fg: '#f0abfc',
-        accent: '#d946ef',
-        code: 'SC500',
-        subcode: 'SYNCHROTRON // 1.5GW',
-        stripes: true,
-        dotGrid: true,
+      const plasmaCoreMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: '#c084fc',
+        emissiveIntensity: 2.1,
+        roughness: 0.1,
+      });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.25,
+        roughness: 0.24,
+      });
+      const emeraldBodyMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34f57a',
+        emissive: '#10d958',
+        emissiveIntensity: 1.25,
+        roughness: 0.24,
       });
 
-      const plinth = new THREE.Mesh(
-        new THREE.BoxGeometry(fullW, 1.18, 1.88),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.45 })
-      );
-      plinth.position.set(cx, 0.59, 0);
-      plinth.castShadow = true;
-      plinth.receiveShadow = true;
-      group.add(plinth);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
 
-      // Heavy monumental accelerator containment torus spanning the 3-wide plinth
-      const torusHousing = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.3, 12, 28), carbonMat);
-      torusHousing.rotation.x = Math.PI / 2;
-      torusHousing.position.set(cx, 1.72, 0);
-      torusHousing.castShadow = true;
-      group.add(torusHousing);
+      const addStrutBetween = (
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        w: number,
+        d: number,
+        mat: THREE.Material,
+        cylindrical = false
+      ) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        const geo = cylindrical
+          ? new THREE.CylinderGeometry(w * 0.5, d * 0.5, len, 10)
+          : new THREE.BoxGeometry(w, len, d);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      };
 
-      // High-speed spinning plasma accelerator ring & energy nodes
-      const beamGroup = new THREE.Group();
-      beamGroup.position.set(cx, 1.72, 0);
-      const beamRing = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.12, 8, 28), plasmaMat);
-      beamRing.rotation.x = Math.PI / 2;
-      beamGroup.add(beamRing);
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
-        const coil = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.62, 0.26), plasmaMat);
-        coil.position.set(Math.cos(a) * 1.38, 0.16, Math.sin(a) * 1.38);
-        beamGroup.add(coil);
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.36, metalness: 0.1 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
+
+      // 1. Massive matte-carbon brutalist base & monumental chamfered gantry arch cradle (w = 13.4m, d = 11.2m, h = 12m!)
+      addBox(13.4, 0.3, 11.2, 6.0, 0.15, 5.0, gunmetalMat);
+      addBox(13.1, 0.72, 10.9, 6.0, 0.62, 5.0, carbonMat);
+
+      // Rear input bunker manifold & front output platform beneath the giant collider arch
+      addBox(9.2, 2.45, 2.35, 6.0, 1.85, 9.45, carbonMat);
+      addBox(4.4, 1.95, 2.15, 6.0, 1.55, 0.45, carbonMat);
+
+      // Monumental matte-carbon chamfered gantry arch straddling the colossal superconducting ring (Page 16!)
+      for (const sx of [-1, 1]) {
+        const ax = 6.0 + sx * 5.65;
+        // Heavy vertical gantry leg pillars
+        addBox(1.85, 8.65, 3.85, ax, 4.95, 5.0, carbonMat);
+        // Chamfered diagonal upper arch shoulder beams rising up to the 11.6m crown
+        addStrutBetween(
+          new THREE.Vector3(ax, 8.85, 5.0),
+          new THREE.Vector3(6.0 + sx * 3.15, 11.35, 5.0),
+          1.45,
+          3.45,
+          carbonMat
+        );
       }
-      group.add(beamGroup);
-      animPart = beamGroup;
+      // Horizontal brutalist upper arch crown beam (y = 11.15m) + cantilevered steel observation bridge (y = 11.72m!)
+      addBox(7.2, 1.15, 3.55, 6.0, 11.25, 5.0, carbonMat);
+      addBox(4.8, 0.22, 2.85, 6.0, 11.75, 3.45, gunmetalMat);
+      // Brushed-steel observation bridge guardrails
+      const obY = 11.86;
+      const obRailH = 0.62;
+      for (const ry of [obY + obRailH, obY + obRailH * 0.5]) {
+        addStrutBetween(new THREE.Vector3(3.65, ry, 2.08), new THREE.Vector3(8.35, ry, 2.08), 0.05, 0.05, steelRimMat, true);
+        addStrutBetween(new THREE.Vector3(3.65, ry, 2.08), new THREE.Vector3(3.65, ry, 4.82), 0.05, 0.05, steelRimMat, true);
+        addStrutBetween(new THREE.Vector3(8.35, ry, 2.08), new THREE.Vector3(8.35, ry, 4.82), 0.05, 0.05, steelRimMat, true);
+      }
+      for (const px of [3.65, 5.2, 6.8, 8.35]) {
+        addBox(0.055, obRailH, 0.055, px, obY + obRailH / 2, 2.08, steelRimMat);
+      }
 
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.4, 6), whiteMat);
-      pinMast.position.set(cx, 2.65, -0.62);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), plasmaMat);
-      pinCap.position.set(cx, 3.35, -0.62);
-      group.add(pinCap);
+      // Bold Crisp Chalk-White Armored Anchor Buttresses clamping the front-left & front-right flanks ("SC-500", Page 16!)
+      const scButtressTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'SC-500',
+        subcode: 'ARACHNE // SYNC',
+        hazardRight: true,
+        hazardRatio: 0.34,
+        dotCluster: true,
+        width: 1024,
+        height: 440,
+      });
+      for (const sx of [-1, 1]) {
+        const bx = 6.0 + sx * 5.05;
+        const whitePillar = new THREE.Mesh(createRoundedBoxGeometry(2.15, 5.25, 2.85, 0.24, 3), glossyWhiteMat);
+        whitePillar.position.set(bx, 3.25, 2.15);
+        whitePillar.castShadow = true;
+        whitePillar.receiveShadow = true;
+        group.add(whitePillar);
 
-      addStatusLed(2.32);
+        addDecal(1.88, 1.05, bx, 4.45, 0.718, Math.PI, scButtressTex);
+        addDecal(2.35, 1.15, bx + sx * 1.085, 4.45, 2.15, sx > 0 ? Math.PI / 2 : -Math.PI / 2, scButtressTex);
+      }
+
+      // 2. Colossal Suspended Ring Accelerator wrapped in 16 Chunky Segmented Bubbly Hot-Magenta, Chalk-White & Matte-Black Coils!
+      const ringCenterY = 5.95;
+      const ringCenterZ = 5.0;
+      const ringRadius = 4.18;
+
+      // Inner dark carbon vacuum acceleration torus
+      const vacuumRing = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.78, 16, 40), carbonMat);
+      vacuumRing.position.set(6.0, ringCenterY, ringCenterZ);
+      vacuumRing.castShadow = true;
+      vacuumRing.receiveShadow = true;
+      group.add(vacuumRing);
+
+      // 16 alternating chunky inflated superconducting magnet coil collars wrapped radially around the ring tangent (exact Page 16!)
+      const coilMats = [glossyMagentaMat, glossyWhiteMat, carbonMat];
+      const numCoils = 16;
+      const zAxis = new THREE.Vector3(0, 0, 1);
+      for (let i = 0; i < numCoils; i++) {
+        const ang = (i / numCoils) * Math.PI * 2;
+        const coilMat = coilMats[i % 3];
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.44, 12, 18), coilMat);
+        coil.position.set(6.0 + Math.cos(ang) * ringRadius, ringCenterY + Math.sin(ang) * ringRadius, ringCenterZ);
+        const tangent = new THREE.Vector3(-Math.sin(ang), Math.cos(ang), 0).normalize();
+        coil.quaternion.setFromUnitVectors(zAxis, tangent);
+        coil.castShadow = true;
+        coil.receiveShadow = true;
+        group.add(coil);
+      }
+
+      // 3. Glowing Electric-Violet Plasma Conduits & High-Speed Spinning Central Collision Chamber (animPart spins on Z!)
+      const plasmaChamber = new THREE.Group();
+      plasmaChamber.position.set(6.0, ringCenterY, ringCenterZ);
+
+      // Outer & inner electric-violet glowing plasma accelerator rings
+      const outerPlasmaRing = new THREE.Mesh(new THREE.TorusGeometry(3.05, 0.16, 10, 32), plasmaVioletMat);
+      plasmaChamber.add(outerPlasmaRing);
+      const innerPlasmaRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.14, 10, 28), plasmaVioletMat);
+      plasmaChamber.add(innerPlasmaRing);
+      // Blazing central particle collision singularity core
+      const collisionCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.78, 1), plasmaCoreMat);
+      plasmaChamber.add(collisionCore);
+      const coreCage = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 8, 18), chromeMat);
+      coreCage.rotation.x = Math.PI / 3;
+      plasmaChamber.add(coreCage);
+
+      // 8 radial glowing plasma injector conduits & dark focusing magnets spanning the open center
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.15, 8), i % 2 === 0 ? plasmaVioletMat : gunmetalMat);
+        spoke.position.set(Math.cos(a) * 1.95, Math.sin(a) * 1.95, 0);
+        spoke.rotation.z = a - Math.PI / 2;
+        plasmaChamber.add(spoke);
+
+        const node = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.65), i % 2 === 0 ? glossyMagentaMat : gunmetalMat);
+        node.position.set(Math.cos(a) * 3.05, Math.sin(a) * 3.05, 0);
+        node.rotation.z = a;
+        plasmaChamber.add(node);
+      }
+      group.add(plasmaChamber);
+      animPart = plasmaChamber;
+
+      // 4. Heavy Diagonal Matte-Black Cable Harnesses sweeping from observation bridge down into the accelerator ring (Page 16!)
+      for (const sx of [-1, 1]) {
+        for (const hOff of [-0.35, 0.35]) {
+          const harnessCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(6.0 + sx * 1.65, 11.45, 3.85 + hOff),
+            new THREE.Vector3(6.0 + sx * 3.45, 9.65, 4.15 + hOff),
+            new THREE.Vector3(6.0 + sx * 4.55, 7.65, 4.55 + hOff),
+          ]);
+          const harness = new THREE.Mesh(new THREE.TubeGeometry(harnessCurve, 16, 0.16, 8, false), rubberHoseMat);
+          harness.castShadow = true;
+          group.add(harness);
+        }
+      }
+
+      // High-voltage rooftop power pin mast (matches getPowerPinPos local (1.75, 12.08, 6.25))
+      const pMastSc = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 2.35, 10), gunmetalMat);
+      pMastSc.position.set(1.75, 10.88, 6.25);
+      pMastSc.castShadow = true;
+      group.add(pMastSc);
+      const pCapSc = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), plasmaVioletMat);
+      pCapSc.position.set(1.75, 12.08, 6.25);
+      group.add(pCapSc);
+
+      // 5. Dedicated Mixed Ports:
+      //    Back (z=+11.005): 2 orange belt IN (lx=2, 3 -> x=4, 6) + 1 circular pipe IN (lx=4 -> x=8)
+      //    Front (z=-1.005): 1 emerald belt OUT centered (lx=3 -> x=6)
+      const buildScBeltChute = (side: 'front' | 'back', lx: number) => {
+        const isOut = side === 'front';
+        const sign = isOut ? -1 : 1;
+        const edgeZ = isOut ? -1.005 : 11.005;
+        const cxPort = lx * TILE_SIZE;
+        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
+        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
+        const kind: BeltPortKind = isOut ? 'out' : 'in';
+
+        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
+        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
+        for (const fx of [-0.52, 0.52]) {
+          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
+          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
+        }
+        const cFrame = new THREE.Group();
+        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
+        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
+        rim.castShadow = true;
+        rim.userData.portKind = kind;
+        cFrame.add(rim);
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
+        cFrame.add(hole);
+        for (const [gw, gh, gd, gx, gy] of [
+          [1.0, 0.085, 0.14, 0, 0.38],
+          [1.0, 0.085, 0.14, 0, -0.38],
+          [0.085, 0.84, 0.14, -0.47, 0],
+          [0.085, 0.84, 0.14, 0.47, 0],
+        ] as Array<[number, number, number, number, number]>) {
+          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
+          gb.position.set(gx, gy, sign * 0.19);
+          gb.userData.portKind = kind;
+          cFrame.add(gb);
+        }
+        group.add(cFrame);
+
+        const badgeTex = createBeltPortBadgeTexture(kind);
+        const badge = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.92, 0.28),
+          new THREE.MeshStandardMaterial({
+            map: badgeTex,
+            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
+            emissiveMap: badgeTex,
+            emissiveIntensity: 0.48,
+            roughness: 0.38,
+          })
+        );
+        badge.rotation.x = -Math.PI / 2;
+        if (!isOut) badge.rotation.z = Math.PI;
+        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
+        badge.userData.portKind = kind;
+        group.add(badge);
+      };
+
+      const buildScPipeIn = (lx: number) => {
+        const edgeZ = 11.005;
+        const cxPort = lx * TILE_SIZE;
+        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - 0.3, carbonMat);
+        pBox.userData.portKind = 'in';
+        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
+        flange.rotation.x = Math.PI / 2;
+        flange.position.set(cxPort, 0.6, edgeZ - 0.12);
+        flange.castShadow = true;
+        flange.userData.portKind = 'in';
+        group.add(flange);
+        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
+        bore.rotation.x = Math.PI / 2;
+        bore.position.set(cxPort, 0.6, edgeZ - 0.08);
+        group.add(bore);
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), orangeGlowMat);
+        collar.position.set(cxPort, 0.6, edgeZ);
+        collar.userData.portKind = 'in';
+        group.add(collar);
+
+        const badgeTex = createBeltPortBadgeTexture('in');
+        const badge = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.84, 0.26),
+          new THREE.MeshStandardMaterial({
+            map: badgeTex,
+            emissive: BELT_PORT_COLORS.inEmissive,
+            emissiveMap: badgeTex,
+            emissiveIntensity: 0.48,
+            roughness: 0.38,
+          })
+        );
+        badge.rotation.x = -Math.PI / 2;
+        badge.rotation.z = Math.PI;
+        badge.position.set(cxPort, 1.18, edgeZ - 0.28);
+        badge.userData.portKind = 'in';
+        group.add(badge);
+      };
+
+      buildScBeltChute('back', 2);
+      buildScBeltChute('back', 3);
+      buildScPipeIn(4);
+      buildScBeltChute('front', 3);
+
+      // Status LED bar integrated into the upper front arch crown
+      const scLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.32, 0.15, 0.1),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.05,
+        })
+      );
+      scLed.position.set(6.0, 11.32, 3.2);
+      group.add(scLed);
+      led = scLed;
     } else if (type === 'fission_reactor') {
       // MIDA Fission Reactor (FR-2500 — 2x1 double-wide nuclear plant: Fuel Rod belt bay + Coolant pipe bay)
       const radMat = new THREE.MeshStandardMaterial({
