@@ -1158,7 +1158,7 @@ export class WorldRenderer {
       biomass_burner: 4.56,
       coal_generator: 14.05,
       fuel_generator: 13.08,
-      fission_reactor: 4.35,
+      fission_reactor: 15.65,
       miner: 6.08,
       miner_mk2: 8.12,
       miner_mk3: 10.56,
@@ -1257,6 +1257,9 @@ export class WorldRenderer {
     } else if (b.type === 'fuel_generator') {
       ox = 0.0;
       oz = 0.65;
+    } else if (b.type === 'fission_reactor') {
+      ox = -3.6;
+      oz = -4.2;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -11085,63 +11088,570 @@ export class WorldRenderer {
       group.add(scLed);
       led = scLed;
     } else if (type === 'fission_reactor') {
-      // MIDA Fission Reactor (FR-2500 — 2x1 double-wide nuclear plant: Fuel Rod belt bay + Coolant pipe bay)
-      const radMat = new THREE.MeshStandardMaterial({
+      // =========================================================================
+      // 3.5 FISSION REACTOR (FR-2500) — ~20m tall, 14m wide, 14m long (7x7 footprint)
+      // Local X: [-1.0..+13.0] (cx = +6.0), Local Z: [-1.0..+13.0] (cz = +6.0)
+      // Monumental brutalist matte-black & chalk-white nuclear containment fortress
+      // featuring a dramatic 20m flared glossy bubbly acid-lime & dark-slate hyperbolic
+      // cooling tower integrated into a boxy armored reactor hall, flanked by chunky
+      // rounded crimson-and-white radiation-shielded coolant capsule tanks, glowing
+      // neon-green Cherenkov core slits behind armored louvers, bold hazard chevron
+      // blast doors, wrap-around multi-level steel catwalks & stairs, 2.5 GW roof
+      // power mast (15.65m), rear fuel-rod belt IN (lx=2) + large water pipe IN (lx=4),
+      // and front nuclear-waste emerald belt OUT (lx=3).
+      // =========================================================================
+      hasCustomPorts = true;
+      const cz = 6.0;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.44, metalness: 0.65 });
+      const darkSlateGlossMat = new THREE.MeshStandardMaterial({ color: '#2b3442', roughness: 0.22, metalness: 0.25 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.16, metalness: 0.08 });
+      const glossyCrimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.18, metalness: 0.08 });
+      const grateMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.42, metalness: 0.72 });
+      const cherenkovGlowMat = new THREE.MeshStandardMaterial({
         color: '#a3e635',
-        emissive: '#84cc16',
-        emissiveIntensity: 1.45,
-        roughness: 0.15,
+        emissive: '#65a30d',
+        emissiveIntensity: 1.85,
+        roughness: 0.14,
       });
-      const crimsonMat = new THREE.MeshStandardMaterial({ color: '#e62e4d', roughness: 0.4, metalness: 0.35 });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#1c1418',
-        fg: '#a3e635',
-        accent: '#e62e4d',
-        code: 'FR2500',
-        subcode: 'MIDA // 2.5GW RAD',
-        stripes: true,
-        dotGrid: true,
+      const neonCoreMat = new THREE.MeshStandardMaterial({
+        color: '#4ade80',
+        emissive: '#22c55e',
+        emissiveIntensity: 2.1,
+        roughness: 0.12,
+      });
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
+      });
+      const emeraldBodyMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const emeraldGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34d399',
+        emissive: '#10b981',
+        emissiveIntensity: 1.35,
+        roughness: 0.24,
+      });
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0ea5e9',
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
       });
 
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(fullW, 1.38, 1.88),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.44, metalness: 0.36 })
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addRounded = (
+        w: number,
+        h: number,
+        d: number,
+        r: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ) => {
+        const m = new THREE.Mesh(createRoundedBoxGeometry(w, h, d, r, 4), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      const addTube = (pts: THREE.Vector3[], radius: number, mat: THREE.Material, segs = 22) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, radius, 10, false), mat);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+        return m;
+      };
+
+      // Helper to build a bold MIDA downward-chevron armored blast door (matching Page 23)
+      const addChevronBlastDoor = (x: number, y: number, z: number, rotY: number, w = 2.25, h = 3.1) => {
+        const doorGrp = new THREE.Group();
+        doorGrp.position.set(x, y, z);
+        doorGrp.rotation.y = rotY;
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, h + 0.26, 0.28), darkSteelMat);
+        frame.castShadow = true;
+        doorGrp.add(frame);
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.2), carbonMat);
+        leaf.position.z = 0.08;
+        doorGrp.add(leaf);
+        // Crimson warning lintel header bar
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.16, 0.32), glossyCrimsonMat);
+        lintel.position.set(0, h * 0.5 + 0.05, 0.06);
+        doorGrp.add(lintel);
+        // 3 bold chalk-white downward-pointing chevron V-bars
+        for (let ci = 0; ci < 3; ci++) {
+          const cy = -h * 0.26 + ci * (h * 0.27);
+          const armL = new THREE.Mesh(new THREE.BoxGeometry(w * 0.44, 0.18, 0.08), glossyWhiteMat);
+          armL.position.set(-w * 0.17, cy, 0.19);
+          armL.rotation.z = -0.58;
+          doorGrp.add(armL);
+          const armR = new THREE.Mesh(new THREE.BoxGeometry(w * 0.44, 0.18, 0.08), glossyWhiteMat);
+          armR.position.set(w * 0.17, cy, 0.19);
+          armR.rotation.z = 0.58;
+          doorGrp.add(armR);
+        }
+        group.add(doorGrp);
+      };
+
+      // --- 1. MONUMENTAL REINFORCED CONTAINMENT FOUNDATION & CIRCULAR COOLING DRUM (14m x 14m) ---
+      // Heavy lower rectangular fortress base pad spanning x:[-0.65..+12.65], z:[-0.85..+12.85]
+      addRounded(13.2, 0.52, 13.5, 0.16, cx, 0.26, cz, darkSteelMat);
+
+      // Rear massive circular ribbed concrete/carbon cooling tower plinth drum (centered at cx=6.0, z=7.95)
+      const towerX = cx;
+      const towerZ = 7.95;
+      const drumBase = new THREE.Mesh(new THREE.CylinderGeometry(4.65, 4.88, 4.35, 32), carbonMat);
+      drumBase.position.set(towerX, 2.38, towerZ);
+      drumBase.castShadow = true;
+      drumBase.receiveShadow = true;
+      group.add(drumBase);
+
+      // Vertical brutalist buttress ribs wrapping around the circular cooling drum
+      for (let ri = 0; ri < 16; ri++) {
+        const ang = (ri / 16) * Math.PI * 2;
+        const rx = towerX + Math.sin(ang) * 4.76;
+        const rz = towerZ + Math.cos(ang) * 4.76;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.44, 4.35, 0.48), darkSteelMat);
+        rib.position.set(rx, 2.38, rz);
+        rib.rotation.y = ang;
+        rib.castShadow = true;
+        group.add(rib);
+      }
+
+      // Upper heavy circular collar deck ring at y = 4.48m
+      const drumCollar = new THREE.Mesh(new THREE.CylinderGeometry(4.96, 4.86, 0.34, 32), gunmetalMat);
+      drumCollar.position.set(towerX, 4.48, towerZ);
+      drumCollar.castShadow = true;
+      drumCollar.receiveShadow = true;
+      group.add(drumCollar);
+
+      // --- 2. DRAMATIC 20m FLARED GLOSSY ACID-LIME & DARK-SLATE HYPERBOLIC COOLING TOWER ---
+      // Smooth sculpted LatheGeometry profile from y = 4.55m up to y = 19.95m (20m monumental height!)
+      const towerRadiusAt = (t: number): number => {
+        // Hyperbolic pinched-waist curve: base 4.25m -> pinch 2.48m at t=0.58 -> flared lip 3.42m at t=1.0
+        const waist = 0.58;
+        const dt = t - waist;
+        if (dt <= 0) {
+          const u = dt / waist; // -1..0
+          return 2.48 + 1.77 * (u * u);
+        } else {
+          const u = dt / (1 - waist); // 0..1
+          return 2.48 + 0.94 * Math.pow(u, 1.75);
+        }
+      };
+
+      // Lower glossy dark-slate cooling tower skirt (y = 4.55 .. 11.45m, t: 0.0 .. 0.45)
+      const lowerPts: THREE.Vector2[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = (i / 14) * 0.45;
+        lowerPts.push(new THREE.Vector2(towerRadiusAt(t), 4.55 + t * 15.35));
+      }
+      const lowerTowerGeo = new THREE.LatheGeometry(lowerPts, 36);
+      const lowerTower = new THREE.Mesh(lowerTowerGeo, darkSlateGlossMat);
+      lowerTower.position.set(towerX, 0, towerZ);
+      lowerTower.castShadow = true;
+      lowerTower.receiveShadow = true;
+      group.add(lowerTower);
+
+      // Upper vivid glossy bubbly acid-lime flared bell (y = 11.45 .. 19.90m, t: 0.45 .. 1.0)
+      const upperPts: THREE.Vector2[] = [];
+      for (let i = 0; i <= 18; i++) {
+        const t = 0.45 + (i / 18) * 0.55;
+        upperPts.push(new THREE.Vector2(towerRadiusAt(t), 4.55 + t * 15.35));
+      }
+      const upperTowerGeo = new THREE.LatheGeometry(upperPts, 36);
+      const upperTower = new THREE.Mesh(upperTowerGeo, glossyLimeMat);
+      upperTower.position.set(towerX, 0, towerZ);
+      upperTower.castShadow = true;
+      upperTower.receiveShadow = true;
+      group.add(upperTower);
+
+      // Inner shadowed dark-slate liner throat inside the open cooling tower mouth (so it looks genuinely hollow & deep!)
+      const innerPts: THREE.Vector2[] = [
+        new THREE.Vector2(3.38, 19.9),
+        new THREE.Vector2(2.75, 17.5),
+        new THREE.Vector2(2.25, 13.8),
+        new THREE.Vector2(0.1, 13.6),
+      ];
+      const innerLinerMat = new THREE.MeshStandardMaterial({
+        color: '#111820',
+        roughness: 0.85,
+        metalness: 0.15,
+        side: THREE.BackSide,
+      });
+      const innerLiner = new THREE.Mesh(new THREE.LatheGeometry(innerPts, 32), innerLinerMat);
+      innerLiner.position.set(towerX, 0, towerZ);
+      group.add(innerLiner);
+
+      // Inflated glossy acid-lime rolled torus lip crowning the 20m cooling tower rim
+      const crownRim = new THREE.Mesh(new THREE.TorusGeometry(3.46, 0.24, 14, 40), glossyLimeMat);
+      crownRim.rotation.x = Math.PI / 2;
+      crownRim.position.set(towerX, 19.86, towerZ);
+      crownRim.castShadow = true;
+      group.add(crownRim);
+
+      // Equatorial containment collar ring at the dark-slate / acid-lime transition (y = 11.45m)
+      const waistCollar = new THREE.Mesh(new THREE.TorusGeometry(towerRadiusAt(0.45) + 0.08, 0.16, 12, 36), darkSteelMat);
+      waistCollar.rotation.x = Math.PI / 2;
+      waistCollar.position.set(towerX, 11.45, towerZ);
+      group.add(waistCollar);
+
+      // Animated spinning neon-green Cherenkov containment vortex ring visible around the tower collar & inner glow
+      const vortexGroup = new THREE.Group();
+      vortexGroup.position.set(towerX, 14.2, towerZ);
+      const innerGlowDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.22, 2.22, 0.18, 28), cherenkovGlowMat);
+      vortexGroup.add(innerGlowDisc);
+      for (let vi = 0; vi < 6; vi++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 0.28), neonCoreMat);
+        fin.rotation.y = (vi * Math.PI) / 3;
+        vortexGroup.add(fin);
+      }
+      // Exterior pulsing Cherenkov telemetry beacons orbiting the mid-tower transition collar
+      for (let bi = 0; bi < 8; bi++) {
+        const ba = (bi / 8) * Math.PI * 2;
+        const r = towerRadiusAt(0.45) + 0.22;
+        const orb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.22), neonCoreMat);
+        orb.position.set(Math.sin(ba) * r, -2.75, Math.cos(ba) * r);
+        orb.rotation.y = ba;
+        vortexGroup.add(orb);
+      }
+      group.add(vortexGroup);
+      animPart = vortexGroup;
+
+      // --- 3. MONUMENTAL BOXY REACTOR HALL FORTRESS (front half: x = 1.65..10.35, z = 0.1..7.2, y = 0..11.4m) ---
+      const hallW = 8.7;
+      const hallD = 7.1;
+      const hallZ = 3.65;
+      addRounded(hallW, 11.2, hallD, 0.22, cx, 5.75, hallZ, carbonMat);
+
+      // Heavy chalk-white armored facade framing the front upper reactor hall & side flanks (matching Page 23)
+      addRounded(hallW + 0.24, 3.85, 0.52, 0.12, cx, 9.15, hallZ - hallD * 0.5 - 0.04, glossyWhiteMat);
+      addRounded(0.42, 3.85, hallD + 0.16, 0.1, cx - hallW * 0.5 - 0.04, 9.15, hallZ, glossyWhiteMat);
+      addRounded(0.42, 3.85, hallD + 0.16, 0.1, cx + hallW * 0.5 + 0.04, 9.15, hallZ, glossyWhiteMat);
+
+      // Iconic oversized "FR-2500 / MIDA // FISSION" architectural signage on front (-Z) & both flanks
+      const heroBannerTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'FR-2500',
+        subcode: 'MIDA // FISSION',
+        hazardRight: true,
+        dotCluster: true,
+        width: 1024,
+        height: 360,
+      });
+      const heroBannerMat = new THREE.MeshStandardMaterial({ map: heroBannerTex, roughness: 0.26, metalness: 0.08 });
+      // Huge front marquee (-Z)
+      const frontMarquee = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 2.85), heroBannerMat);
+      frontMarquee.position.set(cx, 9.15, hallZ - hallD * 0.5 - 0.32);
+      frontMarquee.rotation.y = Math.PI;
+      group.add(frontMarquee);
+      // Left & right upper reactor hall marquees
+      const leftMarquee = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.55), heroBannerMat);
+      leftMarquee.position.set(cx - hallW * 0.5 - 0.27, 9.15, hallZ);
+      leftMarquee.rotation.y = -Math.PI / 2;
+      group.add(leftMarquee);
+      const rightMarquee = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.55), heroBannerMat);
+      rightMarquee.position.set(cx + hallW * 0.5 + 0.27, 9.15, hallZ);
+      rightMarquee.rotation.y = Math.PI / 2;
+      group.add(rightMarquee);
+
+      // Glowing Neon-Green Cherenkov Core Slits behind Armored Radiation Louvers (y = 4.9..6.9m)
+      // Front core window bay (-Z)
+      addBox(7.2, 2.05, 0.38, cx, 5.88, hallZ - hallD * 0.5 - 0.04, darkSteelMat);
+      addBox(6.7, 1.56, 0.16, cx, 5.88, hallZ - hallD * 0.5 - 0.16, neonCoreMat);
+      // Vertical matte-black radiation shield louvers slicing across the glowing Cherenkov core!
+      for (let li = -4; li <= 4; li++) {
+        addBox(0.24, 1.92, 0.34, cx + li * 0.78, 5.88, hallZ - hallD * 0.5 - 0.22, carbonMat);
+      }
+      addBox(6.9, 0.14, 0.3, cx, 5.88, hallZ - hallD * 0.5 - 0.22, darkSteelMat);
+
+      // Side glowing Cherenkov core bays on left (-X) and right (+X)
+      for (const sxSign of [-1, 1]) {
+        const bx = cx + sxSign * (hallW * 0.5 + 0.05);
+        addBox(0.36, 1.9, 4.6, bx, 5.88, hallZ, darkSteelMat);
+        addBox(0.18, 1.44, 4.1, bx + sxSign * 0.12, 5.88, hallZ, neonCoreMat);
+        for (let li = -2; li <= 2; li++) {
+          addBox(0.34, 1.78, 0.26, bx + sxSign * 0.16, 5.88, hallZ + li * 0.86, carbonMat);
+        }
+      }
+
+      // Bold MIDA Downward-Chevron Armored Blast Doors on lower front face (flanking waste chute) & upper sides
+      addChevronBlastDoor(cx - 2.65, 2.05, hallZ - hallD * 0.5 - 0.1, Math.PI, 2.05, 3.05);
+      addChevronBlastDoor(cx + 2.65, 2.05, hallZ - hallD * 0.5 - 0.1, Math.PI, 2.05, 3.05);
+
+      // Rooftop Armored Control-Rod Containment Hatches & Hoist Frames (y = 11.4..12.35m)
+      for (const hz of [1.45, 4.35]) {
+        addRounded(6.6, 0.82, 2.25, 0.14, cx, 11.72, hz, darkSteelMat);
+        addBox(5.8, 0.14, 1.45, cx, 12.16, hz, gunmetalMat);
+      }
+      // Rooftop glowing green coolant vent strips
+      addBox(6.2, 0.12, 0.24, cx, 11.42, 2.9, cherenkovGlowMat);
+
+      // Insulated 2.5 GW High-Voltage Power Mast on Front-Left Roof Corner (local x=2.4, z=1.8 -> ox=-3.6, oz=-4.2, y=15.65m)
+      const mastX = cx - 3.6;
+      const mastZ = cz - 4.2;
+      addRounded(0.95, 0.45, 0.95, 0.08, mastX, 11.55, mastZ, darkSteelMat);
+      const mastCol = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 3.85, 10), gunmetalMat);
+      mastCol.position.set(mastX, 13.52, mastZ);
+      mastCol.castShadow = true;
+      group.add(mastCol);
+      for (const ry of [13.9, 14.3, 14.7, 15.1]) {
+        const cerDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 16), glossyWhiteMat);
+        cerDisc.position.set(mastX, ry, mastZ);
+        group.add(cerDisc);
+      }
+      addBox(1.45, 0.12, 0.16, mastX, 13.65, mastZ, darkSteelMat);
+      const mastPinOrb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), cherenkovGlowMat);
+      mastPinOrb.position.set(mastX, 15.65, mastZ);
+      group.add(mastPinOrb);
+
+      // --- 4. CHUNKY ROUNDED CRIMSON-AND-WHITE RADIATION-SHIELDED COOLANT CAPSULE TANKS ---
+      // Flanking BOTH sides of the reactor hall (4 giant pill tanks: 2 left, 2 right, matching Page 23!)
+      const tankPositions: Array<[number, number]> = [
+        [0.45, 1.35],
+        [0.45, 4.95],
+        [11.55, 1.35],
+        [11.55, 4.95],
+      ];
+      for (const [tx, tz] of tankPositions) {
+        const sideDir = tx < cx ? -1 : 1;
+        // Heavy matte-carbon pedestal saddle anchoring tank to ground deck
+        addRounded(2.25, 0.95, 2.35, 0.16, tx, 0.72, tz, darkSteelMat);
+        // Bottom glossy crimson capsule skirt
+        const botDome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.06, 20, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+          glossyCrimsonMat
+        );
+        botDome.position.set(tx, 1.85, tz);
+        botDome.castShadow = true;
+        group.add(botDome);
+        const botCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.06, 1.35, 22), glossyCrimsonMat);
+        botCyl.position.set(tx, 2.52, tz);
+        botCyl.castShadow = true;
+        group.add(botCyl);
+        // Middle crisp chalk-white radiation-shielded pressure sleeve band
+        const midWhite = new THREE.Mesh(new THREE.CylinderGeometry(1.09, 1.09, 1.48, 22), glossyWhiteMat);
+        midWhite.position.set(tx, 3.92, tz);
+        midWhite.castShadow = true;
+        group.add(midWhite);
+        // Upper glossy crimson dome & crown
+        const topCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.06, 1.15, 22), glossyCrimsonMat);
+        topCyl.position.set(tx, 5.22, tz);
+        topCyl.castShadow = true;
+        group.add(topCyl);
+        const topDome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.06, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+          glossyCrimsonMat
+        );
+        topDome.position.set(tx, 5.8, tz);
+        topDome.castShadow = true;
+        group.add(topDome);
+        // Dark steel clamping bands + horizontal bridge brace into reactor hall wall
+        for (const bandY of [3.18, 4.66]) {
+          const clamp = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.09, 10, 24), darkSteelMat);
+          clamp.rotation.x = Math.PI / 2;
+          clamp.position.set(tx, bandY, tz);
+          group.add(clamp);
+        }
+        // Thick black ribbed coolant transfer hose sweeping from bottom into reactor base
+        addTube(
+          [
+            new THREE.Vector3(tx, 1.25, tz),
+            new THREE.Vector3(tx - sideDir * 0.75, 0.85, tz),
+            new THREE.Vector3(tx - sideDir * 1.4, 1.15, tz),
+          ],
+          0.22,
+          rubberHoseMat,
+          12
+        );
+      }
+
+      // --- 5. WRAP-AROUND MULTI-LEVEL CATWALKS & EXTERIOR STEEL STAIRCASE (y = 4.45m & y = 7.35m) ---
+      // Front-to-side wrap-around mid-level catwalk gallery (y = 4.45m, 100% inside 14m footprint)
+      addBox(12.6, 0.16, 1.05, cx, 4.42, -0.42, grateMat);
+      // Catwalk safety handrails along front gallery
+      for (const railY of [4.98, 5.46]) {
+        addBox(12.6, 0.065, 0.065, cx, railY, -0.92, chromeMat);
+      }
+      for (let pi = 0; pi <= 8; pi++) {
+        addBox(0.07, 1.06, 0.07, -0.2 + pi * 1.55, 4.96, -0.92, darkSteelMat);
+      }
+
+      // Circular wrap-around catwalk handrail around the rear cooling-tower plinth collar (y = 4.65..5.65m)
+      for (const ringY of [5.12, 5.58]) {
+        const cRail = new THREE.Mesh(new THREE.TorusGeometry(4.92, 0.055, 8, 36), chromeMat);
+        cRail.rotation.x = Math.PI / 2;
+        cRail.position.set(towerX, ringY, towerZ);
+        group.add(cRail);
+      }
+      for (let si = 0; si < 16; si++) {
+        const a = (si / 16) * Math.PI * 2;
+        addBox(0.07, 1.05, 0.07, towerX + Math.sin(a) * 4.92, 5.1, towerZ + Math.cos(a) * 4.92, darkSteelMat);
+      }
+
+      // Upper service bridge catwalk framing the Cherenkov louver bay on front (y = 7.32m)
+      addBox(9.6, 0.16, 0.88, cx, 7.28, -0.34, grateMat);
+      for (const railY of [7.82, 8.28]) {
+        addBox(9.6, 0.06, 0.06, cx, railY, -0.76, glossyLimeMat);
+      }
+      for (let pi = 0; pi <= 6; pi++) {
+        addBox(0.07, 1.0, 0.07, 1.3 + pi * 1.56, 7.8, -0.76, glossyLimeMat);
+      }
+
+      // Exterior diagonal steel staircase descending along the front-left flank from the 4.45m gallery to ground
+      const stairX = -0.58;
+      for (let step = 0; step < 12; step++) {
+        const sy = 0.35 + step * 0.35;
+        const sz = 2.6 + step * 0.42;
+        addBox(0.92, 0.08, 0.36, stairX, sy, sz, grateMat);
+      }
+      addBox(0.08, 0.18, 5.65, stairX - 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
+      addBox(0.08, 0.18, 5.65, stairX + 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
+      addBox(0.06, 0.06, 5.65, stairX - 0.48, 3.25, 4.9, chromeMat, -0.68, 0, 0);
+
+      // --- 6. AUTHORITATIVE FLUSH I/O PORTS ---
+      // 6a. Rear Orange Fuel-Rod Belt INPUT Chute (lx = 2 -> x = 4.0, z = +13.005)
+      const fuelInX = 4.0;
+      addRounded(1.85, 1.95, 1.35, 0.14, fuelInX, 1.05, 12.35, darkSteelMat);
+      addRounded(1.44, 1.32, 0.32, 0.12, fuelInX, 0.72, 12.88, orangeBodyMat);
+      addBox(1.08, 0.98, 0.36, fuelInX, 0.72, 12.9, darkSteelMat);
+      const fuelGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
+      fuelGlowRim.position.set(fuelInX, 0.72, 13.005);
+      group.add(fuelGlowRim);
+      const fuelDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
+      fuelDarkVoid.position.set(fuelInX, 0.72, 13.015);
+      group.add(fuelDarkVoid);
+      const fuelInTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#fb923c',
+        subcode: 'FUEL-ROD IN',
+        width: 512,
+        height: 128,
+      });
+      const fuelInTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.42, 0.3),
+        new THREE.MeshStandardMaterial({ map: fuelInTagTex, roughness: 0.4 })
       );
-      base.position.set(cx, 0.69, 0);
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      fuelInTag.position.set(fuelInX, 1.72, 13.04);
+      group.add(fuelInTag);
 
-      // Hyperbolic concrete/carbon cooling tower cone centered on the 4m plinth
-      const lowerCone = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 1.12, 1.55, 16), carbonMat);
-      lowerCone.position.set(cx, 2.1, 0);
-      lowerCone.castShadow = true;
-      group.add(lowerCone);
+      // 6b. Rear Large Water Pipe INPUT Nozzle (lx = 4 -> x = 8.0, z = +13.005)
+      const waterInX = 8.0;
+      addRounded(2.05, 2.05, 1.35, 0.14, waterInX, 1.08, 12.35, darkSteelMat);
+      const wFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 0.3, 24), gunmetalMat);
+      wFlange.rotation.x = Math.PI / 2;
+      wFlange.position.set(waterInX, 0.72, 12.9);
+      wFlange.castShadow = true;
+      group.add(wFlange);
+      const wRing = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.085, 12, 28), cyanGlowMat);
+      wRing.position.set(waterInX, 0.72, 13.02);
+      group.add(wRing);
+      const wVoid = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.24, 20), rubberHoseMat);
+      wVoid.rotation.x = Math.PI / 2;
+      wVoid.position.set(waterInX, 0.72, 12.98);
+      group.add(wVoid);
+      for (let bi = 0; bi < 10; bi++) {
+        const a = (bi / 10) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.08, 6), chromeMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(waterInX + Math.cos(a) * 0.6, 0.72 + Math.sin(a) * 0.6, 13.06);
+        group.add(bolt);
+      }
+      const waterInTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#38bdf8',
+        subcode: 'WATER PIPE IN',
+        width: 512,
+        height: 128,
+      });
+      const waterInTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.48, 0.3),
+        new THREE.MeshStandardMaterial({ map: waterInTagTex, roughness: 0.4 })
+      );
+      waterInTag.position.set(waterInX, 1.76, 13.04);
+      group.add(waterInTag);
+      // Heavy industrial water intake conduit plunging into circular cooling drum
+      addTube(
+        [
+          new THREE.Vector3(waterInX, 0.85, 12.25),
+          new THREE.Vector3(waterInX - 0.35, 1.45, 11.45),
+          new THREE.Vector3(waterInX - 0.75, 2.25, 10.65),
+        ],
+        0.42,
+        gunmetalMat,
+        14
+      );
 
-      const upperCone = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.76, 1.35, 16), whiteMat);
-      upperCone.position.set(cx, 3.45, 0);
-      upperCone.castShadow = true;
-      group.add(upperCone);
+      // 6c. Front Emerald-Green Nuclear-Waste Belt OUTPUT Chute (lx = 3 -> x = 6.0, z = -1.005)
+      const wasteOutX = 6.0;
+      addRounded(1.92, 1.95, 1.1, 0.14, wasteOutX, 1.04, -0.46, darkSteelMat);
+      addRounded(1.44, 1.32, 0.32, 0.12, wasteOutX, 0.72, -0.88, emeraldBodyMat);
+      addBox(1.08, 0.98, 0.36, wasteOutX, 0.72, -0.9, darkSteelMat);
+      const wasteGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), emeraldGlowMat);
+      wasteGlowRim.position.set(wasteOutX, 0.72, -1.005);
+      group.add(wasteGlowRim);
+      const wasteDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
+      wasteDarkVoid.position.set(wasteOutX, 0.72, -1.015);
+      group.add(wasteDarkVoid);
+      const wasteOutTagTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: '#34d399',
+        subcode: 'WASTE OUTPUT',
+        width: 512,
+        height: 128,
+      });
+      const wasteOutTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.46, 0.3),
+        new THREE.MeshStandardMaterial({ map: wasteOutTagTex, roughness: 0.4 })
+      );
+      wasteOutTag.position.set(wasteOutX, 1.72, -1.02);
+      wasteOutTag.rotation.y = Math.PI;
+      group.add(wasteOutTag);
 
-      const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.94, 0.22, 16), crimsonMat);
-      crownBand.position.set(cx, 4.05, 0);
-      group.add(crownBand);
-
-      // Spinning glowing radioactive Cherenkov control ring around reactor waist
-      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.11, 8, 20), radMat);
-      coreRing.rotation.x = Math.PI / 2;
-      coreRing.position.set(cx, 2.75, 0);
-      group.add(coreRing);
-      animPart = coreRing;
-
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 6), whiteMat);
-      pinMast.position.set(cx, 3.55, -0.68);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), radMat);
-      pinCap.position.set(cx, 4.35, -0.68);
-      group.add(pinCap);
-
-      addStatusLed(1.48);
+      // High-visibility status LED bar on the front upper reactor hall cornice
+      const frLed = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.24, 0.16),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.65,
+          roughness: 0.2,
+        })
+      );
+      frLed.position.set(cx, 11.24, hallZ - hallD * 0.5 - 0.18);
+      group.add(frLed);
+      led = frLed;
     } else if (type === 'transmuter') {
       // =========================================================================
       // 2.10 ANOMALY TRANSMUTER (AT-250) — ~11m tall, 8m wide, 9m long (4x5 footprint)

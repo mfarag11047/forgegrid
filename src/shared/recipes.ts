@@ -1188,7 +1188,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   biomass_burner: { width: 2, depth: 2 },
   coal_generator: { width: 4, depth: 6 },
   fuel_generator: { width: 4, depth: 4 },
-  fission_reactor: { width: 2, depth: 1 },
+  fission_reactor: { width: 7, depth: 7 },
   orbital_uplink: { width: 2, depth: 1 },
   sink: { width: 1, depth: 1 },
   shell_armory: { width: 1, depth: 1 },
@@ -1298,9 +1298,9 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   ],
   fuel_generator: [{ side: 'back', lx: 1, kind: 'in', media: 'pipe' }],
   fission_reactor: [
-    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
-    { side: 'back', lx: 1, kind: 'in', media: 'pipe' },
-    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 4, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 3, kind: 'out', media: 'belt' },
   ],
   orbital_uplink: [
     { side: 'back', lx: 0, kind: 'in', media: 'belt' },
