@@ -1,5 +1,11 @@
 import './style.css';
-import { BeltAnchor, computeBeltRunPlan, computePipeRunPlan } from '../shared/beltRouter';
+import {
+  BeltAnchor,
+  computeBeltRunPlan,
+  computePipeRunPlan,
+  MAX_BELT_TERRAIN_SLOPE,
+  MAX_BUILDING_TERRAIN_SLOPE,
+} from '../shared/beltRouter';
 import {
   BeltSnapTarget,
   BUILDING_FOOTPRINTS,
@@ -608,7 +614,9 @@ function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { val
   const wx = gx * TILE_SIZE;
   const wz = gz * TILE_SIZE;
   const surf = getFactorySurfaceInfo(state, gx, gz);
-  if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) return { valid: false, reason: 'Terrain too steep' };
+  if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > MAX_BELT_TERRAIN_SLOPE) {
+    return { valid: false, reason: 'Terrain too steep' };
+  }
   const obs = Object.values(state.flora).find(
     (f) =>
       (f.kind === 'tree' || f.kind === 'stone') &&
@@ -793,7 +801,8 @@ function performPrimaryAction(): void {
     return;
   }
 
-  const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool());
+  const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
+  const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach);
   if (!target) return;
   const key = tileKey(target.gx, target.gz);
 
@@ -1307,8 +1316,9 @@ function frame(now: number): void {
   let wirePreview: WirePreview | null = null;
   let beltRunPreview: BeltRunPreview | null = null;
   let pipeRunPreview: PipeRunPreview | null = null;
+  const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
   const target = !ui.isAnyModalOpen()
-    ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool())
+    ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach)
     : null;
   const aimedEnemyHit =
     !ui.isAnyModalOpen() && activeTool === 'interact' ? controller.getAimedEnemy(renderer, 58) : null;
@@ -1545,7 +1555,11 @@ function frame(now: number): void {
           const twx = ft.gx * TILE_SIZE;
           const twz = ft.gz * TILE_SIZE;
           const ftSurf = getFactorySurfaceInfo(state, ft.gx, ft.gz);
-          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) tooSteep = true;
+          const maxSlope =
+            isBeltType(activeTool) || activeTool === 'pipe' || isPowerPoleType(activeTool)
+              ? MAX_BELT_TERRAIN_SLOPE
+              : MAX_BUILDING_TERRAIN_SLOPE;
+          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > maxSlope) tooSteep = true;
           if (!blockingObstacle) {
             blockingObstacle = Object.values(state.flora).find(
               (f) =>

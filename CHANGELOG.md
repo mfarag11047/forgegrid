@@ -300,3 +300,14 @@
   - **SE Spire Valleys (`amber_canyon`) & NW Obsidian Spire Highlands (`basalt_ridge`)**: Sculpted winding sunken valleys carved between stepped elevated cliff benches (`valleyCorridorMask`) flanked by **11 towering terraced rock spires** crowned with windswept spire-top trees, with height-reactive foliage packing lush green/blossom groves and dark alpine conifers down inside the winding valleys while keeping high spire ledges dramatic and rocky.
   - **GPU-Instanced Performance & Spatial Safety**: Merged multi-part canopy/pine/stilt-root/bamboo/coral/fern geometries into single-draw-call `THREE.InstancedMesh` chunk batches with per-instance `setColorAt` palette variation and cached chunk trunk/coral collision in `src/shared/collision.ts`, plus flat buildable pads under all 57 frontier resource deposits (`Total Landmarks: 56, Issues: 0`).
 - Verified with `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), spatial landmark/node audit (`Issues: 0`), and live browser verification across the Spawn Titan Forest, SW Crimson Bamboo Jungle, and NE Spire Coast at `http://127.0.0.1:5173/` (0 console errors).
+
+
+
+## Steep Terrain Traversal & Sloped Natural-Terrain Conveyor Belts
+- **Steeper Slope Walking & Jump Vaulting (`src/shared/collision.ts`, `src/shared/simulation.ts`)**:
+  - Fixed the steep-cliff invisible-wall bug in `resolvePlayerCollisions`: raised walkable terrain slope tolerance from `0.95` (~43.5°) to **`1.85` (~61.6°)**, checked player vertical altitude (`feetY` / jump clearance / elevated Foundations & Ramps) so jumping over steep ledges and walking on foundations is never blocked horizontally, and raised `STEP_TOLERANCE` (`0.36` → `0.42m`) & `DOWNHILL_SNAP_MAX` (`0.50` → `0.72m`) for silky uphill/downhill traversal and responsive jumping.
+  - Raised AI enemy slope tolerance (`0.70` → `1.15`) so patrols traverse terraced forest shelves cleanly.
+- **Conveyor Belts & Pipes on Natural Upward/Downward Terrain Slopes (`src/shared/beltRouter.ts`, `src/shared/simulation.ts`, `src/client/main.ts`, `src/client/renderer.ts`)**:
+  - Raised natural terrain slope limits from `0.44` (~23.7°) to **`MAX_BELT_TERRAIN_SLOPE = 1.35` (~53.5°)** for Conveyor Belts (Mk.1–Mk.5), Fluid Pipes, and Power Poles, and **`MAX_BUILDING_TERRAIN_SLOPE = 0.65` (~33°)** for standard factory machines, plus extended active belt/pipe/wire drag reach (`26m` → **`46m`**).
+  - Upgraded conveyor belt geometry, single-tile ghosts, multi-segment drag holograms, and riding belt items (`computeBeltRiseDeltaY` in `src/client/renderer.ts`) to **continuously pitch and stretch along natural terrain slopes** with extended terrain-anchored steel support legs so uphill/downhill belts connect flush without floating or clipping.
+- Verified with `npm.cmd run build` (0 errors) and headless steep-slope traversal (`6.57m` climb up a `52.6°` hillside at full speed) + uphill 7-segment `PLACE_BELT_RUN` placement tests.

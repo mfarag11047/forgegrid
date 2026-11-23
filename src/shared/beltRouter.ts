@@ -7,6 +7,10 @@ import { getTerrainSlope } from './worldGen';
 export const MAX_BELT_RUN_LENGTH = 24;
 /** Maximum cumulative turning allowed in a single belt drag (2 × 90° = 180°). */
 export const MAX_BELT_RUN_TURN_DEGREES = 180;
+/** Maximum natural terrain slope (rise/run) for conveyor belts, pipes & poles (~53.5°). */
+export const MAX_BELT_TERRAIN_SLOPE = 1.35;
+/** Maximum natural terrain slope (rise/run) for standard factory machines (~33°). */
+export const MAX_BUILDING_TERRAIN_SLOPE = 0.65;
 
 export interface BeltAnchor {
   gx: number;
@@ -379,7 +383,7 @@ export function computeBeltRunPlan(
       const wx = seg.gx * TILE_SIZE;
       const wz = seg.gz * TILE_SIZE;
       const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
-      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
+      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > MAX_BELT_TERRAIN_SLOPE) {
         invalidReason = 'Terrain too steep along belt path';
         break;
       }
@@ -583,7 +587,7 @@ export function computePipeRunPlan(
       const wx = seg.gx * TILE_SIZE;
       const wz = seg.gz * TILE_SIZE;
       const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
-      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
+      if (surf.topLevel < 0 && getTerrainSlope(wx, wz) > MAX_BELT_TERRAIN_SLOPE) {
         invalidReason = 'Terrain too steep along pipe path';
         break;
       }

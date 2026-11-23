@@ -154,7 +154,7 @@ export class WorldRenderer {
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
       beltCurve?: BeltCurveKind;
-      beltSlope?: -1 | 0 | 1;
+      beltSlope?: number;
       pipeSig?: string;
       flowRings?: THREE.Mesh[];
     }
@@ -218,6 +218,7 @@ export class WorldRenderer {
 
   private ghostGroup: THREE.Group | null = null;
   private ghostType: BuildingType | null = null;
+  private ghostBeltSlope = 0;
   private buildGridOverlay: THREE.Mesh;
   private itemGeoCache = new Map<string, THREE.BufferGeometry>();
   private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -846,11 +847,9 @@ export class WorldRenderer {
       const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
       const baseY = surf.centerY;
       const desiredCurve: BeltCurveKind = isBeltType(b.type) ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
-      let desiredBeltSlope: -1 | 0 | 1 = 0;
-      if (isBeltType(b.type) && desiredCurve === 'straight' && surf.rampDir !== undefined) {
-        if (b.dir === surf.rampDir) desiredBeltSlope = 1;
-        else if (b.dir === ((surf.rampDir + 2) % 4)) desiredBeltSlope = -1;
-      }
+      const desiredBeltSlope = isBeltType(b.type)
+        ? this.computeBeltRiseDeltaY(state, b.gx, b.gz, b.dir, desiredCurve, surf)
+        : 0;
       let desiredPipeSig: string | undefined;
       let desiredPipeMask = 0;
       let desiredPipeGauge = false;
@@ -1070,12 +1069,7 @@ export class WorldRenderer {
             const offset = (bi.progress - 0.5) * TILE_SIZE;
             const ix = bwx + dx * offset;
             const iz = bwz + dz * offset;
-            const itemY =
-              desiredBeltSlope === 1
-                ? surf.lowY + bi.progress * FLOOR_HEIGHT + 0.85
-                : desiredBeltSlope === -1
-                  ? surf.highY - bi.progress * FLOOR_HEIGHT + 0.85
-                  : baseY + 0.85;
+            const itemY = baseY + (bi.progress - 0.5) * desiredBeltSlope + 0.85;
             itemMesh.position.set(ix, itemY, iz);
             itemMesh.rotation.y = timeSec * 1.4;
           }
@@ -1815,15 +1809,55 @@ export class WorldRenderer {
     return false;
   }
 
+  /**
+   * Computes the vertical rise (meters across 1 tile) along a straight belt's travel direction:
+   * - Exact ±FLOOR_HEIGHT (±1.0m -> ±26.6°) on architectural Ramps
+   * - Continuous terrain-following rise (quantized to 0.05m steps) on natural upward/downward slopes!
+   */
+  private computeBeltRiseDeltaY(
+    _state: WorldState,
+    gx: number,
+    gz: number,
+    dir: Dir,
+    curve: BeltCurveKind,
+    surf: ReturnType<typeof getFactorySurfaceInfo>
+  ): number {
+    if (curve !== 'straight') return 0;
+    if (surf.rampDir !== undefined) {
+      if (dir === surf.rampDir) return FLOOR_HEIGHT;
+      if (dir === ((surf.rampDir + 2) % 4)) return -FLOOR_HEIGHT;
+      return 0;
+    }
+    if (surf.topLevel >= 0) return 0;
+    const { dx, dz } = dirDelta(dir);
+    const wx = gx * TILE_SIZE;
+    const wz = gz * TILE_SIZE;
+    const half = TILE_SIZE * 0.5;
+    const backY = getTerrainHeight(wx - dx * half, wz - dz * half);
+    const frontY = getTerrainHeight(wx + dx * half, wz + dz * half);
+    const raw = frontY - backY;
+    if (Math.abs(raw) < 0.05) return 0;
+    const clamped = Math.max(-2.6, Math.min(2.6, raw));
+    return Math.round(clamped * 20) / 20;
+  }
+
   private syncGhost(state: WorldState, ghost: GhostPreview | null): void {
     if (!ghost) {
       if (this.ghostGroup) this.ghostGroup.visible = false;
       this.buildGridOverlay.visible = false;
       return;
     }
-    if (this.ghostType !== ghost.buildingType || !this.ghostGroup) {
+    const ghostSurf = getFactorySurfaceInfo(state, ghost.gx, ghost.gz);
+    const desiredGhostSlope = isBeltType(ghost.buildingType)
+      ? this.computeBeltRiseDeltaY(state, ghost.gx, ghost.gz, ghost.dir, 'straight', ghostSurf)
+      : 0;
+    if (
+      this.ghostType !== ghost.buildingType ||
+      !this.ghostGroup ||
+      (isBeltType(ghost.buildingType) && this.ghostBeltSlope !== desiredGhostSlope)
+    ) {
       if (this.ghostGroup) this.scene.remove(this.ghostGroup);
-      const created = this.createBuildingMesh(ghost.buildingType);
+      const created = this.createBuildingMesh(ghost.buildingType, 'straight', desiredGhostSlope);
       this.ghostGroup = created.group;
       this.ghostGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -1840,12 +1874,13 @@ export class WorldRenderer {
         }
       });
       this.ghostType = ghost.buildingType;
+      this.ghostBeltSlope = desiredGhostSlope;
       this.scene.add(this.ghostGroup);
     }
 
     const wx = ghost.gx * TILE_SIZE;
     const wz = ghost.gz * TILE_SIZE;
-    const gy = getFactorySurfaceInfo(state, ghost.gx, ghost.gz).centerY;
+    const gy = ghostSurf.centerY;
     const center = getBuildingCenterWorld(ghost.buildingType, ghost.gx, ghost.gz, ghost.dir);
     const fp = BUILDING_FOOTPRINTS[ghost.buildingType] ?? { width: 1, depth: 1 };
 
@@ -1963,7 +1998,9 @@ export class WorldRenderer {
     const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
       .map((s) => {
         const surf = getFactorySurfaceInfo(state, s.gx, s.gz);
-        return `${s.gx},${s.gz},${s.dir},${s.entryDir},${surf.topLevel},${surf.rampDir ?? -1}`;
+        const curve = getBeltCurveKind(s.dir, s.entryDir);
+        const dy = this.computeBeltRiseDeltaY(state, s.gx, s.gz, s.dir, curve, surf);
+        return `${s.gx},${s.gz},${s.dir},${s.entryDir},${surf.topLevel},${surf.rampDir ?? -1},${dy}`;
       })
       .join(';')}`;
 
@@ -1997,11 +2034,7 @@ export class WorldRenderer {
       for (const seg of preview.segments) {
         const curve = getBeltCurveKind(seg.dir, seg.entryDir);
         const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
-        let segSlope: -1 | 0 | 1 = 0;
-        if (curve === 'straight' && surf.rampDir !== undefined) {
-          if (seg.dir === surf.rampDir) segSlope = 1;
-          else if (seg.dir === ((surf.rampDir + 2) % 4)) segSlope = -1;
-        }
+        const segSlope = this.computeBeltRiseDeltaY(state, seg.gx, seg.gz, seg.dir, curve, surf);
         const created = this.createBuildingMesh(beltType, curve, segSlope);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
@@ -3435,7 +3468,7 @@ export class WorldRenderer {
   private createBuildingMesh(
     type: BuildingType,
     beltCurve: BeltCurveKind = 'straight',
-    beltSlope: -1 | 0 | 1 = 0
+    beltSlope = 0
   ): {
     group: THREE.Group;
     type: BuildingType;
@@ -3443,7 +3476,7 @@ export class WorldRenderer {
     led?: THREE.Mesh;
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
     beltCurve?: BeltCurveKind;
-    beltSlope?: -1 | 0 | 1;
+    beltSlope?: number;
   } {
     if (isStructureType(type)) {
       return { group: this.createStructureMesh(type), type };
@@ -3736,8 +3769,8 @@ export class WorldRenderer {
         const trackGroup = new THREE.Group();
         trackGroup.position.set(0, 0.62, 0);
         if (beltSlope !== 0) {
-          trackGroup.rotation.x = beltSlope * RAMP_PITCH_RAD;
-          trackGroup.scale.set(1, 1, RAMP_HYPOT_SCALE);
+          trackGroup.rotation.x = Math.atan2(beltSlope, TILE_SIZE);
+          trackGroup.scale.set(1, 1, Math.hypot(TILE_SIZE, beltSlope) / TILE_SIZE);
         }
 
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
@@ -3800,17 +3833,19 @@ export class WorldRenderer {
           right: createSideSpur(1),
         };
 
+        const legExtra = beltSlope !== 0 ? Math.min(0.85, Math.abs(beltSlope) * 0.35 + 0.18) : 0;
         for (const pz of [-0.78, 0.78]) {
-          const pylonY = beltSlope * (-pz * 0.5);
+          const pylonY = (beltSlope / TILE_SIZE) * -pz;
           const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
-          foot.position.set(0, pylonY + 0.04, pz);
+          foot.position.set(0, pylonY + 0.04 - legExtra, pz);
           foot.castShadow = true;
           foot.receiveShadow = true;
           group.add(foot);
 
           for (const px of [-0.46, 0.46]) {
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
-            leg.position.set(px, pylonY + 0.32, pz);
+            const legH = 0.52 + legExtra;
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, legH, 0.14), carbonMat);
+            leg.position.set(px, pylonY + 0.32 - legExtra * 0.5, pz);
             leg.castShadow = true;
             group.add(leg);
 

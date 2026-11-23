@@ -20,8 +20,8 @@ import {
 export const PLAYER_RADIUS = 0.38;
 export const PLAYER_EYE_HEIGHT = 1.7;
 export const PLAYER_HEIGHT = 1.85;
-const STEP_TOLERANCE = 0.36; // auto-climbable 0.25m POI stairs + clean landing on belts, crates & boulders
-const DOWNHILL_SNAP_MAX = 0.5; // keeps player smoothly glued to downhill slopes so jumping always works
+const STEP_TOLERANCE = 0.42; // auto-climbable 0.25m POI stairs + clean landing on belts, crates, boulders & low ledges
+const DOWNHILL_SNAP_MAX = 0.72; // keeps player smoothly glued to steeper downhill slopes so jumping always works
 
 export interface OBBCollider {
   cx: number;
@@ -558,6 +558,9 @@ export function resolvePlayerCollisions(
   let px = nextX;
   let pz = nextZ;
 
+  const prevFeetY = prevEyeY - PLAYER_EYE_HEIGHT;
+  let feetY = nextEyeY - PLAYER_EYE_HEIGHT;
+
   // Keep player smoothly inside the outer mountain valley boundary
   const distFromOrigin = Math.hypot(px, pz);
   if (distFromOrigin > WORLD_PLAYABLE_RADIUS) {
@@ -566,19 +569,23 @@ export function resolvePlayerCollisions(
     pz *= scale;
   }
 
-  // Smooth sideways cliff sliding ONLY on genuine steep mountain cliffs (normal valley hills are always climbable!)
+  // Smooth sideways cliff sliding ONLY on genuine sheer mountain walls (> ~61.5°) when actually pressed against
+  // ground higher than the player's jump/step clearance (never blocks normal hills, terrace slopes, jumps, or foundations!)
   const eps = 0.8;
+  const terrainAtPrev = getTerrainHeight(prevX, prevZ);
+  const terrainAtNext = getTerrainHeight(px, pz);
   const gradX = (getTerrainHeight(px + eps, pz) - getTerrainHeight(px - eps, pz)) / (2 * eps);
   const gradZ = (getTerrainHeight(px, pz + eps) - getTerrainHeight(px, pz - eps)) / (2 * eps);
   const slope = Math.hypot(gradX, gradZ);
-  if (slope > 0.95) {
+  const elevatedAboveGround = prevFeetY > terrainAtPrev + 0.35 || (!wasOnGround && feetY >= terrainAtNext - 0.55);
+  if (slope > 1.85 && !elevatedAboveGround && terrainAtNext > feetY + 0.58) {
     const mvx = px - prevX;
     const mvz = pz - prevZ;
     const nx = gradX / slope;
     const nz = gradZ / slope;
     const uphillDot = mvx * nx + mvz * nz;
     if (uphillDot > 0) {
-      // Remove only the uphill component so the player slides cleanly along the mountain face
+      // Remove only the uphill component so the player slides cleanly along sheer mountain faces
       px -= nx * uphillDot;
       pz -= nz * uphillDot;
     }
@@ -676,9 +683,6 @@ export function resolvePlayerCollisions(
       }
     }
   }
-
-  const prevFeetY = prevEyeY - PLAYER_EYE_HEIGHT;
-  let feetY = nextEyeY - PLAYER_EYE_HEIGHT;
 
   // 3. Horizontal collision push-out (2 iterations for silky corner sliding)
   for (let pass = 0; pass < 2; pass++) {

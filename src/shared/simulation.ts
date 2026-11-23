@@ -1,5 +1,11 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
-import { getSegmentTurnDegrees, MAX_BELT_RUN_LENGTH, MAX_PIPE_RUN_LENGTH } from './beltRouter';
+import {
+  getSegmentTurnDegrees,
+  MAX_BELT_RUN_LENGTH,
+  MAX_BELT_TERRAIN_SLOPE,
+  MAX_BUILDING_TERRAIN_SLOPE,
+  MAX_PIPE_RUN_LENGTH,
+} from './beltRouter';
 import {
   getFactorySurfaceInfo,
   getStructureSlot,
@@ -520,7 +526,7 @@ export class FactorySimulation {
         if (cmd.knockbackX || cmd.knockbackZ) {
           const nx = enemy.x + (cmd.knockbackX ?? 0) * kbMult;
           const nz = enemy.z + (cmd.knockbackZ ?? 0) * kbMult;
-          if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.7) {
+          if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
             enemy.x = nx;
             enemy.z = nz;
             enemy.y = getTerrainHeight(nx, nz);
@@ -589,7 +595,11 @@ export class FactorySimulation {
           const twx = ft.gx * TILE_SIZE;
           const twz = ft.gz * TILE_SIZE;
           const ftSurf = getFactorySurfaceInfo(this.state, ft.gx, ft.gz);
-          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > 0.44) {
+          const maxSlope =
+            isBeltType(cmd.buildingType) || cmd.buildingType === 'pipe' || isPowerPoleType(cmd.buildingType)
+              ? MAX_BELT_TERRAIN_SLOPE
+              : MAX_BUILDING_TERRAIN_SLOPE;
+          if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > maxSlope) {
             return { ok: false, message: 'Terrain too steep — build on flatter ground or Foundations' };
           }
           const blockingObstacle = Object.values(this.state.flora).find(
@@ -753,7 +763,7 @@ export class FactorySimulation {
           const wx = seg.gx * TILE_SIZE;
           const wz = seg.gz * TILE_SIZE;
           const segSurf = getFactorySurfaceInfo(this.state, seg.gx, seg.gz);
-          if (segSurf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
+          if (segSurf.topLevel < 0 && getTerrainSlope(wx, wz) > MAX_BELT_TERRAIN_SLOPE) {
             return { ok: false, message: 'Terrain too steep along belt path' };
           }
           const obs = Object.values(this.state.flora).find(
@@ -871,7 +881,7 @@ export class FactorySimulation {
           const wx = seg.gx * TILE_SIZE;
           const wz = seg.gz * TILE_SIZE;
           const pipeSurf = getFactorySurfaceInfo(this.state, seg.gx, seg.gz);
-          if (pipeSurf.topLevel < 0 && getTerrainSlope(wx, wz) > 0.44) {
+          if (pipeSurf.topLevel < 0 && getTerrainSlope(wx, wz) > MAX_BELT_TERRAIN_SLOPE) {
             return { ok: false, message: 'Terrain too steep along pipeline' };
           }
           const obs = Object.values(this.state.flora).find(
@@ -1471,7 +1481,7 @@ export class FactorySimulation {
         const step = Math.min(len, maxSpeed * dt);
         const nx = e.x + (mx / len) * step;
         const nz = e.z + (mz / len) * step;
-        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 0.68) {
+        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
           e.x = nx;
           e.z = nz;
           e.y = getTerrainHeight(nx, nz);
