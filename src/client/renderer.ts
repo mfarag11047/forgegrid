@@ -1152,8 +1152,8 @@ export class WorldRenderer {
       power_pole: 3.72,
       power_pole_mk2: 4.55,
       power_pole_mk3: 5.45,
-      solar_panel: 1.92,
-      biomass_burner: 2.68,
+      solar_panel: 3.52,
+      biomass_burner: 4.56,
       coal_generator: 3.15,
       fuel_generator: 3.35,
       fission_reactor: 4.35,
@@ -1243,6 +1243,12 @@ export class WorldRenderer {
     } else if (b.type === 'quantum_loom') {
       ox = -4.35;
       oz = 1.15;
+    } else if (b.type === 'biomass_burner') {
+      ox = -1.25;
+      oz = 1.38;
+    } else if (b.type === 'solar_panel') {
+      ox = 0.0;
+      oz = -0.82;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -6460,182 +6466,502 @@ export class WorldRenderer {
       group.add(crown);
       led = crown;
     } else if (type === 'solar_panel') {
-      // CyberAcme Solar Array SP-12: Fuel-free +12 MW photovoltaic tracker with 2 daisy-chainable cable ports
-      const plinthTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.chalkWhite,
-        fg: MARATHON_PALETTE.carbon,
-        accent: MARATHON_PALETTE.bioTeal,
-        code: 'SP12',
-        subcode: 'SOLAR // 12MW',
-        dotGrid: true,
-      });
+      // =========================================================================
+      // 3.2 SOLAR ARRAY (SP-12) — ~3.5m tall, 4m wide, 3m deep (2x2 footprint)
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // Chunky matte-carbon triangular/A-frame pedestal base ("SP-12 / CYBERACME // SOL")
+      // with a bubbly rounded chalk-white & cobalt-blue battery-pack housing tucked
+      // underneath, supporting a crisp tilted dark cobalt-blue photovoltaic panel frame
+      // with clean acid-lime corner brackets, brushed aluminum tracking struts, and twin
+      // top power cable insulator pins.
+      // =========================================================================
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+      const glossyCobaltMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.cobalt, roughness: 0.22, metalness: 0.12 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.24, metalness: 0.08 });
 
-      // Heavy bolted matte-carbon foundation pad
-      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.16, 1.36), carbonMat);
-      baseFoot.position.y = 0.08;
-      baseFoot.castShadow = true;
-      baseFoot.receiveShadow = true;
-      group.add(baseFoot);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
 
-      // Chalk-white inverter / telemetry pedestal housing
-      const inverter = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.62, 0.92),
-        new THREE.MeshStandardMaterial({ map: plinthTex, roughness: 0.45, metalness: 0.2 })
-      );
-      inverter.position.y = 0.46;
-      inverter.castShadow = true;
-      inverter.receiveShadow = true;
-      group.add(inverter);
+      const addStrutBetween = (
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        w: number,
+        d: number,
+        mat: THREE.Material,
+        cylindrical = false
+      ) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        const geo = cylindrical
+          ? new THREE.CylinderGeometry(w * 0.5, d * 0.5, len, 10)
+          : new THREE.BoxGeometry(w, len, d);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      };
 
-      // Central hydraulic elevation mast supporting the tilted solar wing
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.72, 10), carbonMat);
-      mast.position.y = 0.96;
-      mast.castShadow = true;
-      group.add(mast);
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.12 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
 
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.12, 10), tealMat);
-      collar.position.y = 0.88;
-      group.add(collar);
-
-      // Tilted photovoltaic panel assembly (gently sun-tracks via animPart!)
-      const panelPivot = new THREE.Group();
-      panelPivot.position.set(0, 1.32, 0);
-      panelPivot.rotation.x = 0.44; // ~25° tilt catching the golden Tau Ceti sunlight
-
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 1.72), carbonMat);
-      frame.castShadow = true;
-      frame.receiveShadow = true;
-      panelPivot.add(frame);
-
-      // CyberAcme bio-teal structural side rails along the solar wing
-      for (const sx of [-0.95, 0.95]) {
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.095, 1.74), tealMat);
-        trim.position.set(sx, 0, 0);
-        panelPivot.add(trim);
+      // 1. Chunky matte-carbon A-frame pedestal base with 4 splayed armored legs (centered at (1.0, y, 1.0))
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const fx = 1.0 + sx * 1.66;
+          const fz = 1.0 + sz * 1.24;
+          addBox(0.62, 0.16, 0.62, fx, 0.08, fz, carbonMat);
+          addStrutBetween(
+            new THREE.Vector3(fx, 0.14, fz),
+            new THREE.Vector3(1.0 + sx * 1.12, 1.18, 1.0 + sz * 0.78),
+            0.38,
+            0.38,
+            carbonMat
+          );
+        }
       }
 
-      // Glossy monocrystalline sapphire-blue solar wafer glass face
+      // Upper matte-carbon & chalk-white split-color inverter collar deck (y = 0.92..1.52m, Page 20!)
+      const pedDeck = new THREE.Mesh(createRoundedBoxGeometry(2.85, 0.68, 2.15, 0.14, 3), carbonMat);
+      pedDeck.position.set(1.0, 1.22, 1.0);
+      pedDeck.castShadow = true;
+      pedDeck.receiveShadow = true;
+      group.add(pedDeck);
+
+      // Right-flank crisp chalk-white angled graphic panel matching Page 20's carbon/white contrast
+      const whiteSideCap = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.62, 1.98, 0.05, 2), glossyWhiteMat);
+      whiteSideCap.position.set(2.42, 1.22, 1.0);
+      group.add(whiteSideCap);
+
+      const spCarbonTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'SP-12',
+        subcode: 'CYBERACME // SOL',
+        dotCluster: true,
+        width: 768,
+        height: 300,
+      });
+      const spWhiteTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'SP-12',
+        hazardRight: true,
+        hazardRatio: 0.42,
+        width: 768,
+        height: 300,
+      });
+      addDecal(2.25, 0.56, 1.0, 1.24, -0.082, Math.PI, spCarbonTex);
+      addDecal(2.25, 0.56, 1.0, 1.24, 2.082, 0, spCarbonTex);
+      addDecal(1.82, 0.54, 2.51, 1.24, 1.0, Math.PI / 2, spWhiteTex);
+      addDecal(1.82, 0.54, -0.432, 1.24, 1.0, -Math.PI / 2, spCarbonTex);
+
+      // 2. Bubbly rounded Chalk-White & Cobalt-Blue battery-pack housing tucked underneath the pedestal (Page 20!)
+      const battTop = new THREE.Mesh(createRoundedBoxGeometry(2.55, 0.44, 1.82, 0.18, 5), glossyWhiteMat);
+      battTop.position.set(1.0, 0.68, 1.0);
+      battTop.castShadow = true;
+      battTop.receiveShadow = true;
+      group.add(battTop);
+
+      const battBot = new THREE.Mesh(createRoundedBoxGeometry(2.55, 0.44, 1.82, 0.18, 5), glossyCobaltMat);
+      battBot.position.set(1.0, 0.32, 1.0);
+      battBot.castShadow = true;
+      battBot.receiveShadow = true;
+      group.add(battBot);
+
+      const battSeam = new THREE.Mesh(createRoundedBoxGeometry(2.58, 0.06, 1.85, 0.02, 2), carbonMat);
+      battSeam.position.set(1.0, 0.5, 1.0);
+      group.add(battSeam);
+
+      // 3. Central gimbal drum, twin brushed-aluminum tracking struts & looping power cables
+      const gimbal = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.68, 16), gunmetalMat);
+      gimbal.position.set(1.0, 1.78, 1.05);
+      gimbal.castShadow = true;
+      group.add(gimbal);
+
+      for (const sx of [-1, 1]) {
+        // Brushed-aluminum angled tracking strut
+        addStrutBetween(
+          new THREE.Vector3(1.0 + sx * 1.18, 1.48, 0.62),
+          new THREE.Vector3(1.0 + sx * 1.38, 2.68, 0.48),
+          0.14,
+          0.14,
+          chromeMat,
+          true
+        );
+        // Draped dark armored feeder cable looping from pedestal to panel underside
+        const cableCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(1.0 + sx * 0.72, 1.52, 1.45),
+          new THREE.Vector3(1.0 + sx * 0.92, 1.82, 1.72),
+          new THREE.Vector3(1.0 + sx * 0.68, 2.25, 1.42),
+        ]);
+        const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 12, 0.055, 8, false), rubberHoseMat);
+        group.add(cable);
+      }
+
+      // 4. Crisp Tilted Dark Cobalt-Blue Photovoltaic Panel Frame with Acid-Lime Corner Brackets (animPart! ~3.5m tall!)
+      const panelPivot = new THREE.Group();
+      panelPivot.position.set(1.0, 2.52, 0.96);
+      panelPivot.rotation.x = 0.48; // Sleek ~27.5° tilt catching Tau Ceti sunlight
+
+      const pW = 3.86;
+      const pD = 2.58;
+      // Sleek matte-carbon structural perimeter chassis
+      addBox(pW, 0.14, pD, 0, 0, 0, carbonMat, panelPivot);
+      // Dark cobalt-blue inner trim bezel
+      addBox(pW - 0.14, 0.16, pD - 0.14, 0, 0.01, 0, glossyCobaltMat, panelPivot);
+
+      // Glossy monocrystalline sapphire-blue solar wafer face
       const solarTex = createSolarCellTexture();
       const glassFace = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.78, 1.62),
+        new THREE.PlaneGeometry(pW - 0.28, pD - 0.28),
         new THREE.MeshStandardMaterial({
           map: solarTex,
           emissive: '#0c4a6e',
-          emissiveIntensity: 0.28,
+          emissiveIntensity: 0.3,
           roughness: 0.14,
           metalness: 0.48,
         })
       );
       glassFace.rotation.x = -Math.PI / 2;
-      glassFace.position.y = 0.044;
+      glassFace.position.y = 0.095;
       panelPivot.add(glassFace);
 
-      // Underside aluminum structural ribs
-      for (const rx of [-0.52, 0.52]) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 1.54), chromeMat);
-        rib.position.set(rx, -0.06, 0);
-        panelPivot.add(rib);
+      // Clean Acid-Lime L-shaped corner bumper brackets on all 4 corners of the solar wing (Page 20 signature!)
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(0.42, 0.19, 0.16, sx * (pW / 2 - 0.14), 0.015, sz * (pD / 2 - 0.02), glossyLimeMat, panelPivot);
+          addBox(0.16, 0.19, 0.42, sx * (pW / 2 - 0.02), 0.015, sz * (pD / 2 - 0.14), glossyLimeMat, panelPivot);
+        }
+      }
+
+      // Brushed-aluminum underside support rails
+      for (const rx of [-1.15, 0, 1.15]) {
+        addBox(0.14, 0.12, pD - 0.28, rx, -0.1, 0, chromeMat, panelPivot);
+      }
+
+      // Twin top ceramic power cable insulator pins protruding cleanly from the upper solar frame edge (Page 20!)
+      for (const ix of [-0.62, 0.62]) {
+        const insPin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.42, 10), gunmetalMat);
+        insPin.position.set(ix, 0.14, -pD / 2 - 0.14);
+        insPin.rotation.x = -0.48;
+        panelPivot.add(insPin);
+        for (const ry of [0.06, 0.18, 0.3]) {
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10), glossyWhiteMat);
+          disc.position.set(ix, ry, -pD / 2 - 0.14);
+          disc.rotation.x = -0.48;
+          panelPivot.add(disc);
+        }
       }
 
       group.add(panelPivot);
       animPart = panelPivot;
 
-      // Rear daisy-chain cable mast pin (2 cable ports — chain panels across a solar farm!)
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.065, 1.15, 6), whiteMat);
-      pinMast.position.set(0, 1.34, -0.68);
-      group.add(pinMast);
-
-      const pinCap = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.11, 0),
-        new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#0ea5e9',
-          emissiveIntensity: 0.95,
-        })
+      // Central top ceramic power pin anchor matching getPowerPinPos local (1.0, 3.52, 0.18)
+      const spPinCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.095, 8, 8),
+        new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 0.95 })
       );
-      pinCap.position.set(0, 1.92, -0.68);
-      group.add(pinCap);
+      spPinCap.position.set(1.0, 3.52, 0.18);
+      group.add(spPinCap);
 
       // Front inverter status LED bar
       const statusBar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, 0.08, 0.08),
+        new THREE.BoxGeometry(0.68, 0.09, 0.08),
         new THREE.MeshStandardMaterial({
           color: MARATHON_PALETTE.acidLime,
           emissive: MARATHON_PALETTE.acidLime,
-          emissiveIntensity: 0.95,
+          emissiveIntensity: 1.0,
         })
       );
-      statusBar.position.set(0, 0.62, 0.48);
+      statusBar.position.set(1.0, 1.54, -0.04);
       group.add(statusBar);
       led = statusBar;
     } else if (type === 'biomass_burner') {
-      // Marathon Biomass Burner G-01: Acid-Lime & Carbon generator with combustion window & spinning turbine
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.acidLime,
-        accent: MARATHON_PALETTE.acidLime,
-        code: 'G01',
-        subcode: '30MW // BIO-GEN',
-        stripes: true,
-        dotGrid: true,
+      // =========================================================================
+      // 3.1 BIOMASS BURNER (G-01) — ~4.5m tall, 3.8m wide, 4.5m long (2x2 footprint)
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // Rugged boxy matte-carbon & chalk-white ribbed generator base with a chunky
+      // bubbly rounded acid-lime glossy polymer fuel hopper casing bulging on one side
+      // ("G-01 / NUCALORIC // BIO"), stubby angled black exhaust muffler with red trim
+      // band on top, insulated copper/bio-teal power terminal mast on the corner (~4.5m),
+      // glowing green internal combustion vents, and 1 orange back INPUT chute (lx=0, z=+3.005).
+      // =========================================================================
+      hasCustomPorts = true;
+
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
+      const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.08 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.2, metalness: 0.08 });
+      const glossyTealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.22, metalness: 0.1 });
+      const glossyCrimsonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.crimson, roughness: 0.28, metalness: 0.1 });
+      const copperMat = new THREE.MeshStandardMaterial({ color: '#b86b3a', roughness: 0.28, metalness: 0.86 });
+      const ventGlowMat = new THREE.MeshStandardMaterial({
+        color: '#86efac',
+        emissive: '#22c55e',
+        emissiveIntensity: 1.55,
+        roughness: 0.2,
       });
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.82, 1.48, 1.82),
-        new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.45, metalness: 0.3 })
-      );
-      body.position.y = 0.74;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
+      const orangeBodyMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.3, metalness: 0.15 });
+      const orangeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff9e2c',
+        emissive: '#ff6a00',
+        emissiveIntensity: 1.25,
+        roughness: 0.24,
+      });
 
-      // Acid-Lime top housing cowl
-      const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.24, 1.74), limeMat);
-      cowl.position.y = 1.6;
-      cowl.castShadow = true;
-      group.add(cowl);
+      const addBox = (
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material,
+        parent: THREE.Object3D = group
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      };
 
-      // Glowing organic combustion chamber window on front (-Z, elevated above front IN port)
-      const fireWindow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.26, 0.08),
-        new THREE.MeshStandardMaterial({
-          color: '#b8e617',
-          emissive: '#84cc16',
-          emissiveIntensity: 1.1,
-        })
-      );
-      fireWindow.position.set(0, 1.24, -0.92);
-      group.add(fireWindow);
+      const addDecal = (
+        w: number,
+        h: number,
+        x: number,
+        y: number,
+        z: number,
+        rotY: number,
+        tex: THREE.CanvasTexture
+      ) => {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.34, metalness: 0.08 })
+        );
+        plate.position.set(x, y, z);
+        plate.rotation.y = rotY;
+        group.add(plate);
+      };
 
-      // Twin exhaust stacks
-      for (const sx of [-0.55, 0.55]) {
-        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.95, 8), carbonMat);
-        stack.position.set(sx, 2.15, 0.45);
-        stack.castShadow = true;
-        group.add(stack);
+      // 1. Boxy matte-carbon & chalk-white ribbed generator base chassis (w = 3.1m core + bulging lime hopper = 3.8m wide, d = 3.85m, h = 3.55m)
+      addBox(3.45, 0.2, 4.02, 0.85, 0.1, 1.0, gunmetalMat);
+      const genCore = new THREE.Mesh(createRoundedBoxGeometry(3.12, 3.35, 3.82, 0.16, 3), carbonMat);
+      genCore.position.set(0.72, 1.82, 1.0);
+      genCore.castShadow = true;
+      genCore.receiveShadow = true;
+      group.add(genCore);
+
+      // Iconic crisp Chalk-White vertical beveled architectural perimeter frame collars (Page 19!)
+      for (const wz of [-0.72, 2.72]) {
+        const rib = new THREE.Mesh(createRoundedBoxGeometry(3.32, 3.48, 0.38, 0.1, 3), glossyWhiteMat);
+        rib.position.set(0.72, 1.82, wz);
+        rib.castShadow = true;
+        rib.receiveShadow = true;
+        group.add(rib);
+      }
+      addBox(3.26, 0.24, 3.65, 0.72, 3.42, 1.0, glossyWhiteMat);
+      addBox(3.26, 0.24, 3.65, 0.72, 0.24, 1.0, glossyWhiteMat);
+
+      // Matte-carbon rear & front header graphics ("G-01", "+", acid-lime hazard slashes)
+      const g01CarbonTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'G-01',
+        hazardRight: true,
+        hazardRatio: 0.42,
+        dotCluster: true,
+        width: 768,
+        height: 300,
+      });
+      addDecal(2.35, 0.85, 0.72, 2.78, -0.922, Math.PI, g01CarbonTex);
+      addDecal(1.68, 0.68, 1.38, 2.86, 2.922, 0, g01CarbonTex);
+
+      // 2. Chunky Bubbly Rounded Acid-Lime Glossy Polymer Fuel Hopper bulging boldly on the right side (Page 19 centerpiece!)
+      const limeHopper = new THREE.Mesh(createRoundedBoxGeometry(1.36, 2.38, 2.48, 0.38, 5), glossyLimeMat);
+      limeHopper.position.set(2.38, 1.66, 0.96);
+      limeHopper.castShadow = true;
+      limeHopper.receiveShadow = true;
+      group.add(limeHopper);
+
+      const g01HopperTex = createMarathonBannerTexture({
+        bg: MARATHON_PALETTE.acidLime,
+        fg: MARATHON_PALETTE.carbon,
+        accent: MARATHON_PALETTE.carbon,
+        code: 'G-01',
+        subcode: 'NUCALORIC // BIO',
+        hazardRight: true,
+        hazardRatio: 0.36,
+        dotCluster: true,
+        width: 768,
+        height: 440,
+      });
+      addDecal(1.92, 1.35, 3.068, 1.66, 0.96, Math.PI / 2, g01HopperTex);
+
+      // Thick ribbed black rubber hoses curving around the rear and under the acid-lime hopper (Page 19!)
+      for (const sx of [-1, 1]) {
+        const hx = sx < 0 ? -0.84 : 2.32;
+        const hoseCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(hx, 1.55, 2.65),
+          new THREE.Vector3(hx + sx * 0.24, 0.98, 2.75),
+          new THREE.Vector3(hx + sx * 0.2, 0.48, 1.85),
+          new THREE.Vector3(hx, 0.56, 1.05),
+        ]);
+        const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 14, 0.11, 8, false), rubberHoseMat);
+        hose.castShadow = true;
+        group.add(hose);
       }
 
-      // Spinning chrome/lime turbine rotor on top
+      // 3. Glowing Green Internal Combustion Vents (Page 19 signature glow!)
+      // Upper horizontal combustion vent slot above the hopper & vertical vent louvers on the front flank
+      addBox(0.32, 0.42, 1.48, 2.18, 3.06, 0.96, gunmetalMat);
+      for (let i = 0; i < 3; i++) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.075, 1.24), ventGlowMat);
+        slit.position.set(2.32, 2.94 + i * 0.12, 0.96);
+        group.add(slit);
+      }
+      addBox(0.48, 1.35, 0.18, 1.58, 1.72, -0.88, gunmetalMat);
+      for (let i = 0; i < 6; i++) {
+        const vSlit = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.09, 0.1), ventGlowMat);
+        vSlit.position.set(1.58, 1.18 + i * 0.2, -0.94);
+        group.add(vSlit);
+      }
+
+      // 4. Stubby Angled Matte-Black Exhaust Muffler with Red Trim Band on Top (Page 19!)
+      const mufBase = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 0.18, 16), glossyCrimsonMat);
+      mufBase.position.set(1.05, 3.58, 0.52);
+      group.add(mufBase);
+      const mufCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(1.05, 3.62, 0.52),
+        new THREE.Vector3(1.05, 4.18, 0.52),
+        new THREE.Vector3(1.58, 4.28, 0.52),
+      ]);
+      const muffler = new THREE.Mesh(new THREE.TubeGeometry(mufCurve, 14, 0.26, 12, false), carbonMat);
+      muffler.castShadow = true;
+      group.add(muffler);
+
+      // Subtle animated internal bio-combustion cooling turbine visible recessed in the top deck grate
       const rotorGroup = new THREE.Group();
-      rotorGroup.position.set(0, 1.92, -0.15);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 10), chromeMat);
-      rotorGroup.add(hub);
+      rotorGroup.position.set(0.35, 3.58, 1.45);
+      const rotorShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.18, 16), gunmetalMat);
+      rotorGroup.add(rotorShroud);
       for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.16), limeMat);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.06, 0.16), glossyLimeMat);
+        blade.position.y = 0.08;
         blade.rotation.y = (i * Math.PI) / 4;
         rotorGroup.add(blade);
       }
       group.add(rotorGroup);
       animPart = rotorGroup;
 
-      // Overhead cable mast pin on generator
-      const pinMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.95, 6), whiteMat);
-      pinMast.position.set(0, 2.2, -0.55);
-      group.add(pinMast);
-      const pinCap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), tealMat);
-      pinCap.position.set(0, 2.68, -0.55);
-      group.add(pinCap);
+      // 5. Insulated Copper & Bio-Teal Power Terminal Mast on the rear-left corner (~4.56m tall! Page 19!)
+      const mastCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 14), glossyTealMat);
+      mastCollar.position.set(-0.25, 3.62, 2.38);
+      group.add(mastCollar);
+      const copperShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.72, 14), copperMat);
+      copperShaft.position.set(-0.25, 4.02, 2.38);
+      copperShaft.castShadow = true;
+      group.add(copperShaft);
+      const tealTip = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.22, 8, 14), glossyTealMat);
+      tealTip.position.set(-0.25, 4.42, 2.38);
+      tealTip.castShadow = true;
+      group.add(tealTip);
 
-      addStatusLed(1.78);
+      // 6. Dedicated Back Orange Square Conveyor INPUT Chute (lx = 0 -> x = 0.0, z = +3.005)
+      addBox(1.24, 0.14, 0.58, 0, 0.55, 2.72, carbonMat);
+      addBox(1.06, 0.06, 0.08, 0, 0.52, 3.005, steelRimMat);
+      for (const fx of [-0.52, 0.52]) {
+        addBox(0.2, 0.12, 0.4, fx, 0.06, 2.82, hazardMat);
+        addBox(0.16, 0.44, 0.24, fx, 0.31, 2.82, carbonMat);
+      }
+      const inFrame = new THREE.Group();
+      inFrame.position.set(0, 1.0, 2.76);
+      const inRim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), orangeBodyMat);
+      inRim.castShadow = true;
+      inRim.userData.portKind = 'in';
+      inFrame.add(inRim);
+      const inHole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
+      inFrame.add(inHole);
+      for (const [gw, gh, gd, gx, gy] of [
+        [1.0, 0.085, 0.14, 0, 0.38],
+        [1.0, 0.085, 0.14, 0, -0.38],
+        [0.085, 0.84, 0.14, -0.47, 0],
+        [0.085, 0.84, 0.14, 0.47, 0],
+      ] as Array<[number, number, number, number, number]>) {
+        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), orangeGlowMat);
+        gb.position.set(gx, gy, 0.19);
+        gb.userData.portKind = 'in';
+        inFrame.add(gb);
+      }
+      group.add(inFrame);
+
+      const inBadgeTex = createBeltPortBadgeTexture('in');
+      const inBadge = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.92, 0.28),
+        new THREE.MeshStandardMaterial({
+          map: inBadgeTex,
+          emissive: BELT_PORT_COLORS.inEmissive,
+          emissiveMap: inBadgeTex,
+          emissiveIntensity: 0.48,
+          roughness: 0.38,
+        })
+      );
+      inBadge.rotation.x = -Math.PI / 2;
+      inBadge.rotation.z = Math.PI;
+      inBadge.position.set(0, 1.56, 2.76);
+      inBadge.userData.portKind = 'in';
+      group.add(inBadge);
+
+      // Status LED bar integrated into the upper front header brow
+      const g01Led = new THREE.Mesh(
+        new THREE.BoxGeometry(0.74, 0.11, 0.09),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.0,
+        })
+      );
+      g01Led.position.set(0.72, 3.44, -0.92);
+      group.add(g01Led);
+      led = g01Led;
     } else if (type === 'orbital_uplink') {
       // CyberAcme Orbital DCON Uplink (DCON-01 — 2x1 double-wide dual-intake orbital pad)
       const panelTex = createMarathonPanelTexture({

@@ -203,8 +203,8 @@ export class FactorySimulation {
     addInitial('belt', 6, -6, 1);
     addInitial('storage', 7, -6, 1);
 
-    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
-    const burner = addInitial('biomass_burner', -4, -4, 1);
+    // Pre-wired starter Power Grid: Biomass Burner 2x2 (-4,-3) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
+    const burner = addInitial('biomass_burner', -4, -3, 1);
     burner.fuelInventory.bio_raw = 25;
     burner.fuelInventory.fuel_biocell = 10;
     addInitial('power_pole', -2, -4, 0);
@@ -218,7 +218,7 @@ export class FactorySimulation {
       });
     };
 
-    addWire(-4, -4, -2, -4); // Burner -> Pole 1
+    addWire(-4, -3, -2, -4); // Burner -> Pole 1
     addWire(-2, -4, -4, -6); // Pole 1 -> Miner
     addWire(-2, -4, 1, -6);  // Pole 1 -> Thermal Kiln
     addWire(-2, -4, 3, -4);  // Pole 1 -> Pole 2

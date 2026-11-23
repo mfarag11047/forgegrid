@@ -313,9 +313,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 5.45;
       break;
     case 'solar_panel':
-      halfX = 0.88;
-      halfZ = 0.86;
-      height = 1.65;
+      halfX = 1.94;
+      halfZ = 1.56;
+      useCustomHalfExtents = true;
+      height = 3.5;
       break;
     case 'miner':
       halfX = 2.08;
@@ -439,9 +440,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 1.63;
       break;
     case 'biomass_burner':
-      halfX = 0.92;
-      halfZ = 0.92;
-      height = 1.72;
+      halfX = 1.96;
+      halfZ = 2.08;
+      useCustomHalfExtents = true;
+      height = 4.55;
       break;
     case 'orbital_uplink':
       halfX = 0.96;
