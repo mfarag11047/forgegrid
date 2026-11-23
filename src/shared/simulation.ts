@@ -194,21 +194,21 @@ export class FactorySimulation {
     };
 
     // Starter automation line (Project Tau Ceti Layer 0):
-    // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6; IN at -1,-6, OUT at 1,-6) -> Belt (2,-6) -> Auto-Fabricator (3,-6) -> Belt (4,-6) -> Crate (5,-6)
+    // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6) -> Belt (2,-6) -> Auto-Fabricator 2x3 (anchor 5,-6) -> Belt (6,-6) -> Crate (7,-6)
     addInitial('miner', -4, -6, 1);
     addInitial('belt', -2, -6, 1);
     addInitial('smelter', 1, -6, 1, 'rec_ingot_ferrite');
     addInitial('belt', 2, -6, 1);
-    addInitial('constructor', 3, -6, 1, 'rec_part_deimos_plate');
-    addInitial('belt', 4, -6, 1);
-    addInitial('storage', 5, -6, 1);
+    addInitial('constructor', 5, -6, 1, 'rec_part_deimos_plate');
+    addInitial('belt', 6, -6, 1);
+    addInitial('storage', 7, -6, 1);
 
-    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (0,-4) powering Extractor, Kiln & Fabricator
+    // Pre-wired starter Power Grid: Biomass Burner (-4,-4) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
     const burner = addInitial('biomass_burner', -4, -4, 1);
     burner.fuelInventory.bio_raw = 25;
     burner.fuelInventory.fuel_biocell = 10;
     addInitial('power_pole', -2, -4, 0);
-    addInitial('power_pole', 0, -4, 0);
+    addInitial('power_pole', 3, -4, 0);
 
     const addWire = (ax: number, az: number, bx: number, bz: number) => {
       state.powerLines.push({
@@ -221,8 +221,8 @@ export class FactorySimulation {
     addWire(-4, -4, -2, -4); // Burner -> Pole 1
     addWire(-2, -4, -4, -6); // Pole 1 -> Miner
     addWire(-2, -4, 1, -6);  // Pole 1 -> Thermal Kiln
-    addWire(-2, -4, 0, -4);  // Pole 1 -> Pole 2
-    addWire(0, -4, 3, -6);   // Pole 2 -> Fabricator
+    addWire(-2, -4, 3, -4);  // Pole 1 -> Pole 2
+    addWire(3, -4, 5, -6);   // Pole 2 -> Fabricator
 
     // Pre-placed Orbital DCON Uplink (2x1 facing North so twin Orange IN bays face the starter factory) & Cradle Telemetry Lab
     addInitial('orbital_uplink', 6, -10, 0);

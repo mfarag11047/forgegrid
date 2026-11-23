@@ -763,17 +763,34 @@ export function createMarathonBannerTexture(opts: MarathonBannerOptions): THREE.
   }
 
   if (opts.code) {
-    const startX = opts.leftPlus ? Math.round(H * 0.85) : Math.round(H * 0.24);
-    const fontSize = opts.subcode ? Math.round(H * 0.48) : Math.round(H * 0.6);
+    const startX = opts.leftPlus ? Math.round(H * 0.82) : Math.round(H * 0.22);
+    const rightLimit = opts.hazardRight
+      ? hazardStartX - 24
+      : opts.rightPlus
+        ? W - Math.round(H * 0.62)
+        : W - 28;
+    const maxCodeW = Math.max(80, rightLimit - startX);
+    let fontSize = opts.subcode ? Math.round(H * 0.44) : Math.round(H * 0.54);
     ctx.fillStyle = fg;
     ctx.font = `900 ${fontSize}px "Segoe UI", "Arial Black", sans-serif`;
+    const measured = ctx.measureText(opts.code).width;
+    if (measured > maxCodeW) {
+      fontSize = Math.max(24, Math.floor(fontSize * (maxCodeW / measured)));
+      ctx.font = `900 ${fontSize}px "Segoe UI", "Arial Black", sans-serif`;
+    }
     ctx.textBaseline = 'middle';
-    ctx.fillText(opts.code, startX, opts.subcode ? H * 0.4 : H * 0.52);
+    ctx.fillText(opts.code, startX, opts.subcode ? H * 0.38 : H * 0.52);
 
     if (opts.subcode) {
-      ctx.fillStyle = 'rgba(236,239,242,0.82)';
-      ctx.font = `700 ${Math.round(H * 0.145)}px Consolas, "Courier New", monospace`;
-      ctx.fillText(opts.subcode, startX + 4, H * 0.76);
+      ctx.fillStyle = fg === MARATHON_PALETTE.carbon ? 'rgba(20,24,31,0.88)' : 'rgba(236,239,242,0.84)';
+      let subSize = Math.round(H * 0.145);
+      ctx.font = `700 ${subSize}px Consolas, "Courier New", monospace`;
+      const subW = ctx.measureText(opts.subcode).width;
+      if (subW > maxCodeW) {
+        subSize = Math.max(14, Math.floor(subSize * (maxCodeW / subW)));
+        ctx.font = `700 ${subSize}px Consolas, "Courier New", monospace`;
+      }
+      ctx.fillText(opts.subcode, startX + 2, H * 0.76);
     }
   }
 

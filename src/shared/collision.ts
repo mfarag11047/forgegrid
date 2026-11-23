@@ -342,9 +342,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 5.5;
       break;
     case 'foundry':
-      halfX = 0.94;
-      halfZ = 0.94;
-      height = 2.05;
+      halfX = 3.65;
+      halfZ = 3.65;
+      useCustomHalfExtents = true;
+      height = 7.5;
       break;
     case 'fluid_extractor':
       halfX = 2.48;
@@ -414,9 +415,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 3.6;
       break;
     case 'constructor':
-      halfX = 0.9;
-      halfZ = 0.9;
-      height = 1.92;
+      halfX = 2.05;
+      halfZ = 2.88;
+      useCustomHalfExtents = true;
+      height = 5.5;
       break;
     case 'assembler':
       halfX = 0.94;

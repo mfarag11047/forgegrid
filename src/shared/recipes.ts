@@ -1170,8 +1170,8 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   belt_mk5: { width: 1, depth: 1 },
   pipe: { width: 1, depth: 1 },
   smelter: { width: 2, depth: 3 },
-  foundry: { width: 2, depth: 1 },
-  constructor: { width: 1, depth: 1 },
+  foundry: { width: 4, depth: 4 },
+  constructor: { width: 2, depth: 3 },
   assembler: { width: 2, depth: 1 },
   manufacturer: { width: 4, depth: 1 },
   refinery: { width: 2, depth: 1 },
@@ -1223,9 +1223,9 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
     { side: 'front', lx: 0, kind: 'out', media: 'belt' },
   ],
   foundry: [
-    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
     { side: 'back', lx: 1, kind: 'in', media: 'belt' },
-    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 1, kind: 'out', media: 'belt' },
   ],
   constructor: [
     { side: 'back', lx: 0, kind: 'in', media: 'belt' },
