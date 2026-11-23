@@ -453,3 +453,18 @@
   - **Power Pole Mk.2 (`P-02`, ~6.5m tall)**: Split matte-carbon/white base pedestal (`P-02`), 5-bay X-braced open steel truss shaft with central cable bundle, two-tone bubbly acid-lime & amber mid-shaft voltage regulator capsule, and dual crossarms carrying 7 glowing acid-lime stacked insulator lugs.
   - **Power Pole Mk.3 (`P-03`, ~8.5m tall)**: Flared matte-carbon brutalist pylon base (`P-03`), 6-bay tapered steel lattice tower, twin flanking bubbly cobalt-blue & chalk-white harmonic capacitor drums with jumper hoses, and heavy quad-arm high-voltage crown with 10 glowing cyan cable anchor nodes.
 - Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless in-place upgrade audit (`P-01 → P-02 → P-03` preserving all power lines & powered state), and live browser side-by-side wired lineup check at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2163.png`).
+
+
+
+## Machine Visual & Sizing Overhaul (Batch 13: Conveyor Belts Mk.1–Mk.5 — `L-01` to `L-05`)
+- **Tier-Specific Belt Textures & Collision (`src/client/marathonStyle.ts`, `src/shared/collision.ts`)**:
+  - Upgraded `createMarathonBeltTexture` with distinct scrolling tread designs across all 5 tiers: matte-black ribbed rubber chevron (`L-01`/`L-02`), heavy brushed-steel articulated roller slats (`L-03`), precision cobalt/cyan dual-channel track (`L-04`), and obsidian mag-lev induction deck with glowing magenta flux rails (`L-05`).
+  - Widened belt OBB collision half-width from `0.56m` to `0.60m` (`1.20m` width, `0.88m` height) to match the new 1.2m rail silhouettes while keeping the exact `0.70m` item ride height.
+- **5-Tier Marathon Evolution 3D Models (`src/client/renderer.ts`)**:
+  - Rebuilt both flat straight segments and C1-continuous 3D curved/sloped ribbons + side spurs with sleek centered matte-carbon telescopic/architectural pylons and glowing trim collars:
+    - **`L-01` (Mk.1)**: Matte-black rubber chevron track, beveled acid-lime rail caps, chalk-white & carbon `"L-01"` hazard stencil skirts, cylindrical telescopic pylon.
+    - **`L-02` (Mk.2)**: Reinforced glossy bio-teal side bumpers with recessed chalk-white `"L-02"` stencil plates & chamfered carbon architectural stanchion.
+    - **`L-03` (Mk.3)**: Heavy industrial-orange armored side ribs clamping exposed brushed-steel roller housings over a brutalist carbon stanchion.
+    - **`L-04` (Mk.4)**: Glossy cobalt-blue semi-shrouded rounded polymer rails overhanging the track edges with glowing cyan inner guide strips & telescopic pylon.
+    - **`L-05` (Mk.5)**: Apex hot-magenta & chalk-white aerodynamic mag-lev cowlings (`"L-05"`), floating glowing magenta inner guide strips & glowing magenta pylon collar.
+- Verified via `npm.cmd run test:dag` (0 errors), `npm.cmd run build` (0 errors), headless `L-01 → L-05` in-place upgrade audit, and live browser 5-tier lineup + curve inspection at `http://127.0.0.1:5173/` (`0` console/WebGL errors, verified in `final_step_2341.png`).

@@ -319,10 +319,14 @@ export function createMarathonDeckTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Conveyor belt surface texture with bold tier-colored directional chevrons on carbon track.
+ * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
+ * plus bold directional chevrons pointing toward -Z (top of texture).
  */
-export function createMarathonBeltTexture(accentColor: string = MARATHON_PALETTE.acidLime): THREE.CanvasTexture {
-  const key = `marathon_belt_surface_${accentColor}`;
+export function createMarathonBeltTexture(
+  accentColor: string = MARATHON_PALETTE.acidLime,
+  tier: 1 | 2 | 3 | 4 | 5 = 1
+): THREE.CanvasTexture {
+  const key = `marathon_belt_surface_${accentColor}_t${tier}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -332,23 +336,68 @@ export function createMarathonBeltTexture(accentColor: string = MARATHON_PALETTE
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#181c24';
+  // Tier-specific base belt material
+  ctx.fillStyle = tier === 5 ? '#101218' : tier === 4 ? '#131a26' : tier === 3 ? '#1e2229' : '#161a21';
   ctx.fillRect(0, 0, size, size);
 
-  // Side white stencil guide strips
-  ctx.fillStyle = 'rgba(236, 239, 242, 0.55)';
-  ctx.fillRect(12, 0, 8, size);
-  ctx.fillRect(size - 20, 0, 8, size);
+  if (tier <= 2) {
+    // Matte-black ribbed rubber chevron tread
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 6;
+    for (let y = 16; y < size + 32; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(24, y + 18);
+      ctx.lineTo(size / 2, y);
+      ctx.lineTo(size - 24, y + 18);
+      ctx.stroke();
+    }
+  } else if (tier === 3) {
+    // Heavy brushed-steel articulated roller slats across the bed
+    for (let y = 0; y < size; y += 32) {
+      ctx.fillStyle = y % 64 === 0 ? '#2b323d' : '#232932';
+      ctx.fillRect(20, y + 3, size - 40, 24);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(20, y + 3, size - 40, 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(20, y + 27, size - 40, 4);
+    }
+  } else if (tier === 4) {
+    // High-speed Cobalt/Cyan precision composite track with twin recessed guide channels
+    ctx.fillStyle = 'rgba(46, 107, 255, 0.16)';
+    ctx.fillRect(28, 0, 28, size);
+    ctx.fillRect(size - 56, 0, 28, size);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.fillRect(38, 0, 6, size);
+    ctx.fillRect(size - 44, 0, 6, size);
+  } else {
+    // Apex Mag-Lev induction deck with glowing magenta flux rails & center coil bars
+    ctx.fillStyle = 'rgba(235, 54, 120, 0.18)';
+    ctx.fillRect(24, 0, 34, size);
+    ctx.fillRect(size - 58, 0, 34, size);
+    ctx.fillStyle = '#ff5ca8';
+    ctx.fillRect(34, 0, 8, size);
+    ctx.fillRect(size - 42, 0, 8, size);
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.25)';
+    for (let y = 0; y < size; y += 24) {
+      ctx.fillRect(size / 2 - 22, y + 8, 44, 6);
+    }
+  }
+
+  // Crisp side stencil guide lines
+  ctx.fillStyle = tier >= 4 ? accentColor : 'rgba(236, 239, 242, 0.55)';
+  ctx.fillRect(10, 0, 7, size);
+  ctx.fillRect(size - 17, 0, 7, size);
 
   // Bold tier-colored forward chevrons (pointing toward -Z / top of texture)
   ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 18;
+  ctx.lineWidth = tier >= 4 ? 15 : 17;
   ctx.lineCap = 'square';
-  for (let y = 52; y < size + 40; y += 84) {
+  const pitch = tier >= 4 ? 64 : 84;
+  for (let y = 40; y < size + 40; y += pitch) {
     ctx.beginPath();
-    ctx.moveTo(46, y + 36);
+    ctx.moveTo(54, y + 32);
     ctx.lineTo(size / 2, y);
-    ctx.lineTo(size - 46, y + 36);
+    ctx.lineTo(size - 54, y + 32);
     ctx.stroke();
   }
 

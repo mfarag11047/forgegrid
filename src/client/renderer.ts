@@ -273,11 +273,11 @@ export class WorldRenderer {
     this.renderer.toneMappingExposure = 1.06;
 
     this.beltSurfaceTexByTier = {
-      belt: createMarathonBeltTexture(BUILDINGS.belt.color),
-      belt_mk2: createMarathonBeltTexture(BUILDINGS.belt_mk2.color),
-      belt_mk3: createMarathonBeltTexture(BUILDINGS.belt_mk3.color),
-      belt_mk4: createMarathonBeltTexture(BUILDINGS.belt_mk4.color),
-      belt_mk5: createMarathonBeltTexture(BUILDINGS.belt_mk5.color),
+      belt: createMarathonBeltTexture(MARATHON_PALETTE.acidLime, 1),
+      belt_mk2: createMarathonBeltTexture(MARATHON_PALETTE.bioTeal, 2),
+      belt_mk3: createMarathonBeltTexture('#f97316', 3),
+      belt_mk4: createMarathonBeltTexture('#38bdf8', 4),
+      belt_mk5: createMarathonBeltTexture(MARATHON_PALETTE.magenta, 5),
     };
 
     // Golden-mist Tau Ceti forest sunlight + cool marsh skylight bounce
@@ -3965,23 +3965,159 @@ export class WorldRenderer {
     };
 
     if (isBeltType(type)) {
+      // =========================================================================
+      // 4.1 CONVEYOR BELTS Mk.1–Mk.5 (L-01 to L-05) — ~1.2m wide elevated tracks
+      // - L-01 (Mk.1): Matte-black rubber chevron track, beveled Acid-Lime rail caps,
+      //   chalk-white & carbon side stencil plates ("L-01"), cylindrical telescopic pylon.
+      // - L-02 (Mk.2): Reinforced Bio-Teal side bumpers with chalk-white "L-02" stencil
+      //   plates and chamfered carbon architectural support stanchion.
+      // - L-03 (Mk.3): Heavy Industrial-Orange armored side ribs & exposed brushed-steel
+      //   roller housings over a heavy brutalist carbon support stanchion ("L-03").
+      // - L-04 (Mk.4): Sleek enclosed Cobalt-Blue glossy semi-shrouded rounded polymer
+      //   rails with glowing Cyan inner guide strips & telescopic pylon ("L-04").
+      // - L-05 (Mk.5): Apex Hot-Magenta & Chalk-White mag-lev accelerator rails with
+      //   floating glowing guide strips, aerodynamic side cowlings & telescopic pylon ("L-05").
+      // =========================================================================
       const tier = getBeltTier(type);
-      const tierColor = BUILDINGS[type].color;
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a1f27', roughness: 0.44, metalness: 0.65 });
+      const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.08 });
+
+      const tierPrimaryColor =
+        tier === 1
+          ? MARATHON_PALETTE.acidLime
+          : tier === 2
+            ? MARATHON_PALETTE.bioTeal
+            : tier === 3
+              ? '#ea6c12'
+              : tier === 4
+                ? MARATHON_PALETTE.cobalt
+                : MARATHON_PALETTE.magenta;
+      const tierGlowColor =
+        tier === 1
+          ? MARATHON_PALETTE.acidLime
+          : tier === 2
+            ? MARATHON_PALETTE.bioTeal
+            : tier === 3
+              ? '#f97316'
+              : tier === 4
+                ? '#38bdf8'
+                : '#ff4d9e';
+
       const beltTierAccentMat = new THREE.MeshStandardMaterial({
-        color: tierColor,
-        roughness: tier >= 4 ? 0.25 : 0.4,
-        metalness: tier >= 3 ? 0.45 : 0.2,
-        emissive: tier >= 4 ? tierColor : '#000000',
-        emissiveIntensity: tier === 5 ? 0.65 : tier === 4 ? 0.3 : 0,
+        color: tierPrimaryColor,
+        roughness: tier >= 4 ? 0.18 : tier === 2 ? 0.22 : 0.28,
+        metalness: tier === 3 ? 0.32 : 0.12,
+      });
+      const beltGlowMat = new THREE.MeshStandardMaterial({
+        color: tierGlowColor,
+        emissive: tierGlowColor,
+        emissiveIntensity: tier === 5 ? 1.55 : tier === 4 ? 1.15 : 0.85,
+        roughness: 0.2,
       });
       const beltBedMat = new THREE.MeshStandardMaterial({
         map: this.beltSurfaceTexByTier[type],
-        roughness: tier >= 4 ? 0.35 : 0.55,
-        metalness: tier >= 3 ? 0.42 : 0.25,
+        roughness: tier >= 4 ? 0.32 : tier === 3 ? 0.42 : 0.56,
+        metalness: tier === 3 ? 0.52 : tier >= 4 ? 0.36 : 0.18,
       });
 
-      const railH = tier >= 4 ? 0.34 : tier >= 3 ? 0.3 : 0.26;
+      const beltCode = `L-0${tier}`;
+      const sideStencilTex = createMarathonBannerTexture({
+        bg:
+          tier === 1 || tier === 2
+            ? MARATHON_PALETTE.chalkWhite
+            : tier === 4
+              ? MARATHON_PALETTE.cobalt
+              : tier === 5
+                ? MARATHON_PALETTE.chalkWhite
+                : MARATHON_PALETTE.carbon,
+        fg:
+          tier === 1 || tier === 2 || tier === 5
+            ? MARATHON_PALETTE.carbon
+            : MARATHON_PALETTE.chalkWhite,
+        accent: tier === 1 || tier === 2 ? MARATHON_PALETTE.carbon : tierPrimaryColor,
+        code: beltCode,
+        hazardRight: tier <= 2,
+        dotCluster: tier <= 2,
+        width: 512,
+        height: 128,
+      });
+      const sideStencilMat = new THREE.MeshStandardMaterial({
+        map: sideStencilTex,
+        roughness: tier >= 4 ? 0.22 : 0.32,
+        metalness: 0.12,
+      });
+
+      const railH = tier === 5 ? 0.34 : tier === 4 ? 0.34 : tier === 3 ? 0.31 : tier === 2 ? 0.29 : 0.27;
       const railTopOff = -0.07 + railH;
+
+      // Helper: sleek Marathon telescopic / architectural support pylon (shared by flat & curved belts!)
+      const buildBeltPylon = (beamY: number, footY: number): THREE.Group => {
+        const pylon = new THREE.Group();
+        const colH = Math.max(0.32, beamY - footY);
+        const colMidY = (beamY + footY) * 0.5;
+
+        // Wide cradle crossbeam hugging the 1.2m underside of the belt
+        const cradle = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.09, 0.24), darkSteelMat);
+        cradle.position.y = beamY;
+        cradle.castShadow = true;
+        pylon.add(cradle);
+
+        if (tier === 2 || tier === 3) {
+          // Architectural chamfered twin-flange carbon support stanchion (L-02 & L-03)
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.08, 0.34), darkSteelMat);
+          foot.position.y = footY + 0.04;
+          foot.castShadow = true;
+          foot.receiveShadow = true;
+          pylon.add(foot);
+
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.62, colH, 0.22), carbonMat);
+          post.position.y = colMidY;
+          post.castShadow = true;
+          pylon.add(post);
+
+          for (const sx of [-0.33, 0.33]) {
+            const flange = new THREE.Mesh(new THREE.BoxGeometry(0.08, colH * 0.92, 0.28), gunmetalMat);
+            flange.position.set(sx, colMidY, 0);
+            pylon.add(flange);
+          }
+
+          const accentBand = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.075, 0.26), beltTierAccentMat);
+          accentBand.position.y = beamY - 0.12;
+          pylon.add(accentBand);
+        } else {
+          // Sleek matte-carbon cylindrical telescopic support pylon with glowing trim collar (L-01, L-04, L-05)
+          const footDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.08, 14), darkSteelMat);
+          footDisc.position.y = footY + 0.04;
+          footDisc.castShadow = true;
+          footDisc.receiveShadow = true;
+          pylon.add(footDisc);
+
+          const lowerSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, colH * 0.62, 12), carbonMat);
+          lowerSleeve.position.y = footY + colH * 0.31;
+          lowerSleeve.castShadow = true;
+          pylon.add(lowerSleeve);
+
+          const upperPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, colH * 0.48, 12), gunmetalMat);
+          upperPiston.position.y = beamY - colH * 0.24;
+          upperPiston.castShadow = true;
+          pylon.add(upperPiston);
+
+          // Signature Marathon glowing/accent trim collar ring around the telescopic joint
+          const collarRing = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.185, 0.185, 0.055, 14),
+            tier >= 4 ? beltGlowMat : beltTierAccentMat
+          );
+          collarRing.position.y = footY + colH * 0.58;
+          pylon.add(collarRing);
+
+          // Subtle foot trim ring
+          const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.31, 0.025, 14), chromeMat);
+          baseRing.position.y = footY + 0.085;
+          pylon.add(baseRing);
+        }
+        return pylon;
+      };
 
       const createSideSpur = (signX: -1 | 1, spurYOff = 0): THREE.Group => {
         const spur = new THREE.Group();
@@ -3992,13 +4128,19 @@ export class WorldRenderer {
         spurBed.receiveShadow = true;
         spur.add(spurBed);
 
-        for (const sz of [-0.51, 0.51]) {
-          const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 0.1), carbonMat);
+        for (const sz of [-0.52, 0.52]) {
+          const sRail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.56, railH, 0.12),
+            tier === 4 ? beltTierAccentMat : carbonMat
+          );
           sRail.position.set(signX * 0.74, 0.68, sz);
           spur.add(sRail);
 
-          const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.115), beltTierAccentMat);
-          sCap.position.set(signX * 0.74, 0.818, sz);
+          const sCap = new THREE.Mesh(
+            new THREE.BoxGeometry(0.56, 0.06, 0.135),
+            tier === 4 ? beltGlowMat : beltTierAccentMat
+          );
+          sCap.position.set(signX * 0.74, 0.68 + railH * 0.5, sz);
           spur.add(sCap);
         }
         spur.visible = false;
@@ -4008,7 +4150,7 @@ export class WorldRenderer {
 
       if (beltCurve !== 'straight' || !beltProfile.isFlat) {
         // Unified C1-continuous 3D swept conveyor ribbon (seamlessly bends vertically over hills, crests,
-        // valleys, foundation transitions & 90° horizontal curves with ZERO gaps or chopped steps!)
+        // valleys, foundation transitions & 90° horizontal curves with tier-accurate L-01..L-05 profiles!)
         const steps = beltCurve === 'straight' ? 10 : 14;
 
         const ribbonBed = new THREE.Mesh(
@@ -4021,76 +4163,147 @@ export class WorldRenderer {
         group.add(ribbonBed);
 
         for (const [sL, sR] of [
-          [-0.575, -0.465],
-          [0.465, 0.575],
+          [-0.6, -0.465],
+          [0.465, 0.6],
         ]) {
-          const rMesh = new THREE.Mesh(
-            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.07, railTopOff, steps),
-            carbonMat
-          );
-          rMesh.castShadow = true;
-          group.add(rMesh);
-
-          const cMesh = new THREE.Mesh(
-            this.createBeltRibbonGeometry(
-              beltCurve,
-              beltProfile,
-              sL - 0.006,
-              sR + 0.006,
-              railTopOff - 0.01,
-              railTopOff + 0.045,
-              steps
-            ),
-            beltTierAccentMat
-          );
-          group.add(cMesh);
-        }
-
-        if (tier >= 5) {
-          for (const [mL, mR] of [
-            [-0.462, -0.432],
-            [0.432, 0.462],
-          ]) {
-            const magMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, mL, mR, 0.085, 0.155, steps),
+          const isLeft = sL < 0;
+          if (tier === 1) {
+            // L-01: Matte-carbon rail + chalk-white lower outer trim + beveled Acid-Lime cap
+            const rMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.07, railTopOff, steps),
+              carbonMat
+            );
+            rMesh.castShadow = true;
+            group.add(rMesh);
+            const wTrim = new THREE.Mesh(
+              this.createBeltRibbonGeometry(
+                beltCurve,
+                beltProfile,
+                isLeft ? sL - 0.014 : sR - 0.015,
+                isLeft ? sL + 0.015 : sR + 0.014,
+                -0.06,
+                0.08,
+                steps
+              ),
+              glossyWhiteMat
+            );
+            group.add(wTrim);
+            const cMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, railTopOff - 0.01, railTopOff + 0.05, steps),
               beltTierAccentMat
             );
-            group.add(magMesh);
+            group.add(cMesh);
+          } else if (tier === 2) {
+            // L-02: Reinforced Bio-Teal glossy side bumpers + chalk-white upper inlay strip
+            const rMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.08, railTopOff + 0.02, steps),
+              beltTierAccentMat
+            );
+            rMesh.castShadow = true;
+            group.add(rMesh);
+            const wInlay = new THREE.Mesh(
+              this.createBeltRibbonGeometry(
+                beltCurve,
+                beltProfile,
+                isLeft ? sL - 0.012 : sR - 0.01,
+                isLeft ? sL + 0.01 : sR + 0.012,
+                0.02,
+                railTopOff - 0.03,
+                steps
+              ),
+              glossyWhiteMat
+            );
+            group.add(wInlay);
+          } else if (tier === 3) {
+            // L-03: Matte-carbon rail core + brushed-steel roller track + heavy Industrial-Orange cap
+            const rMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.08, railTopOff - 0.02, steps),
+              carbonMat
+            );
+            rMesh.castShadow = true;
+            group.add(rMesh);
+            const steelBand = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.012, sR + 0.012, -0.04, 0.04, steps),
+              chromeMat
+            );
+            group.add(steelBand);
+            const oCap = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, railTopOff - 0.04, railTopOff + 0.055, steps),
+              beltTierAccentMat
+            );
+            group.add(oCap);
+          } else if (tier === 4) {
+            // L-04: Enclosed glossy Cobalt-Blue semi-shrouded curved polymer rails + inner Cyan glow strip
+            const rMesh = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, -0.09, railTopOff + 0.02, steps),
+              beltTierAccentMat
+            );
+            rMesh.castShadow = true;
+            group.add(rMesh);
+            // Semi-shroud inward lip curving over outer track edge
+            const shroudLip = new THREE.Mesh(
+              this.createBeltRibbonGeometry(
+                beltCurve,
+                beltProfile,
+                isLeft ? -0.58 : 0.34,
+                isLeft ? -0.34 : 0.58,
+                railTopOff - 0.03,
+                railTopOff + 0.055,
+                steps
+              ),
+              beltTierAccentMat
+            );
+            shroudLip.castShadow = true;
+            group.add(shroudLip);
+            const glowStrip = new THREE.Mesh(
+              this.createBeltRibbonGeometry(
+                beltCurve,
+                beltProfile,
+                isLeft ? -0.47 : 0.44,
+                isLeft ? -0.44 : 0.47,
+                0.085,
+                0.135,
+                steps
+              ),
+              beltGlowMat
+            );
+            group.add(glowStrip);
+          } else {
+            // L-05: Hot-Magenta & Chalk-White aerodynamic mag-lev cowlings + floating glowing guide strips
+            const lowerCowling = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.014, sR + 0.014, -0.08, 0.1, steps),
+              glossyWhiteMat
+            );
+            lowerCowling.castShadow = true;
+            group.add(lowerCowling);
+            const upperCowling = new THREE.Mesh(
+              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, 0.1, railTopOff + 0.04, steps),
+              beltTierAccentMat
+            );
+            upperCowling.castShadow = true;
+            group.add(upperCowling);
+            // Floating glowing Hot-Magenta mag-lev accelerator guide rails hovering along inner channel!
+            const magStrip = new THREE.Mesh(
+              this.createBeltRibbonGeometry(
+                beltCurve,
+                beltProfile,
+                isLeft ? -0.46 : 0.42,
+                isLeft ? -0.42 : 0.46,
+                0.12,
+                0.185,
+                steps
+              ),
+              beltGlowMat
+            );
+            group.add(magStrip);
           }
         }
 
-        // Centered adaptive-height steel support pylon cleanly anchored from belt underside into terrain!
+        // Centered adaptive-height Marathon telescopic support pylon cleanly anchored into terrain
         const mid = this.evalBeltRibbonFrame(beltCurve, beltProfile, 0.5);
-        const pylon = new THREE.Group();
+        const pylon = buildBeltPylon(mid.relY + 0.52, Math.min(0, mid.relY) - 0.48);
         pylon.position.set(mid.x, 0, mid.z);
         pylon.rotation.y = Math.atan2(-mid.tx, -mid.tz);
-
-        const beamY = mid.relY + 0.52;
-        const footY = Math.min(0, mid.relY) - 0.48;
-        const legH = Math.max(0.45, beamY - footY);
-        const legMidY = (beamY + footY) * 0.5;
-
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 0.26), carbonMat);
-        foot.position.y = footY + 0.05;
-        foot.castShadow = true;
-        foot.receiveShadow = true;
-        pylon.add(foot);
-
-        for (const px of [-0.46, 0.46]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, legH, 0.14), carbonMat);
-          leg.position.set(px, legMidY, 0);
-          leg.castShadow = true;
-          pylon.add(leg);
-
-          const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
-          collar.position.set(px, beamY - 0.26, 0);
-          pylon.add(collar);
-        }
-
-        const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-        crossbeam.position.y = beamY;
-        crossbeam.castShadow = true;
-        pylon.add(crossbeam);
         group.add(pylon);
 
         if (beltCurve === 'straight') {
@@ -4100,38 +4313,149 @@ export class WorldRenderer {
           };
         }
       } else {
-        // Fast, crisp flat straight belt mesh (zero slope or curve!)
+        // Crisp flat straight Marathon conveyor belt mesh (1.2m wide, seamless 2.02m tile overlap)
         const beltLen = TILE_SIZE + 0.02;
         const trackGroup = new THREE.Group();
         trackGroup.position.set(0, 0.62, 0);
 
+        // Main scrolling track bed (top surface at y = 0.62 + 0.08 = 0.70m)
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
         bed.userData.isBeltDeck = true;
         bed.castShadow = true;
         bed.receiveShadow = true;
         trackGroup.add(bed);
 
-        for (const sx of [-0.52, 0.52]) {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, railH, beltLen), carbonMat);
-          rail.position.set(sx, 0.06 + (railH - 0.26) * 0.5, 0);
-          rail.castShadow = true;
-          trackGroup.add(rail);
+        // Underside structural chassis spine
+        const underPan = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, beltLen), darkSteelMat);
+        underPan.position.y = -0.09;
+        trackGroup.add(underPan);
 
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.055, beltLen), beltTierAccentMat);
-          cap.position.set(sx, 0.2 + (railH - 0.26), 0);
-          trackGroup.add(cap);
+        // Tier-specific side rails, armored ribs, cowlings & crisp side stencil plates (matching Page 25!)
+        for (const sxSign of [-1, 1] as const) {
+          const sx = sxSign * 0.535;
+          if (tier === 1) {
+            // L-01: Matte-carbon rail body, chalk-white lower stencil skirt ("L-01"), beveled Acid-Lime top rail cap
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.25, beltLen), carbonMat);
+            rail.position.set(sx, 0.055, 0);
+            rail.castShadow = true;
+            trackGroup.add(rail);
 
-          if (tier >= 3) {
-            for (const rz of [-0.62, 0, 0.62]) {
-              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.15, railH * 0.72, 0.14), chromeMat);
-              rib.position.set(sx, 0.07, rz);
+            const cap = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.06, beltLen), beltTierAccentMat);
+            cap.position.set(sx, 0.205, 0);
+            cap.castShadow = true;
+            trackGroup.add(cap);
+
+            // Chalk-white & carbon "L-01" side fascia plate
+            const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 1.56), glossyWhiteMat);
+            skirt.position.set(sxSign * 0.605, 0.03, 0);
+            trackGroup.add(skirt);
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.145), sideStencilMat);
+            plate.position.set(sxSign * 0.622, 0.03, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            trackGroup.add(plate);
+          } else if (tier === 2) {
+            // L-02: Reinforced Bio-Teal polymer side bumpers + recessed chalk-white "L-02" stencil plates
+            const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.28, beltLen), beltTierAccentMat);
+            bumper.position.set(sx, 0.075, 0);
+            bumper.castShadow = true;
+            trackGroup.add(bumper);
+
+            const innerTrim = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, beltLen), darkSteelMat);
+            innerTrim.position.set(sxSign * 0.47, 0.19, 0);
+            trackGroup.add(innerTrim);
+
+            // Crisp chalk-white side stencil inlay ("L-02" + hazard stripes)
+            const plateBack = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.18, 1.48), glossyWhiteMat);
+            plateBack.position.set(sxSign * 0.612, 0.075, 0);
+            trackGroup.add(plateBack);
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.165), sideStencilMat);
+            plate.position.set(sxSign * 0.63, 0.075, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            trackGroup.add(plate);
+          } else if (tier === 3) {
+            // L-03: Heavy Industrial-Orange armored side ribs & exposed brushed-steel roller housings
+            const coreRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, beltLen), carbonMat);
+            coreRail.position.set(sx, 0.055, 0);
+            coreRail.castShadow = true;
+            trackGroup.add(coreRail);
+
+            // Exposed brushed-steel cylindrical roller bearings along the rail flank
+            for (const rz of [-0.72, -0.24, 0.24, 0.72]) {
+              const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 10), chromeMat);
+              roller.rotation.z = Math.PI / 2;
+              roller.position.set(sxSign * 0.56, 0.01, rz);
+              trackGroup.add(roller);
+              // Heavy Industrial-Orange armored rib bracket clamping each roller bay
+              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.24, 0.22), beltTierAccentMat);
+              rib.position.set(sxSign * 0.545, 0.095, rz);
+              rib.castShadow = true;
               trackGroup.add(rib);
             }
-          }
-          if (tier >= 5) {
-            const magStrip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, beltLen), beltTierAccentMat);
-            magStrip.position.set(sx * 0.86, 0.12, 0);
-            trackGroup.add(magStrip);
+            const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.06, beltLen), beltTierAccentMat);
+            topBar.position.set(sx, 0.22, 0);
+            trackGroup.add(topBar);
+
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.13), sideStencilMat);
+            plate.position.set(sxSign * 0.636, 0.095, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            trackGroup.add(plate);
+          } else if (tier === 4) {
+            // L-04: Sleek enclosed Cobalt-Blue semi-shrouded glossy rounded polymer rails + glowing Cyan strips
+            const outerShell = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.31, beltLen), beltTierAccentMat);
+            outerShell.position.set(sxSign * 0.54, 0.095, 0);
+            outerShell.castShadow = true;
+            trackGroup.add(outerShell);
+
+            // Rounded glossy cylindrical shoulder bevel along upper outer edge
+            const bevelCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, beltLen, 10), beltTierAccentMat);
+            bevelCyl.rotation.x = Math.PI / 2;
+            bevelCyl.position.set(sxSign * 0.54, 0.245, 0);
+            trackGroup.add(bevelCyl);
+
+            // Semi-shrouded inward hood lip overhanging outer track edge (matching Page 25 L-04!)
+            const shroudHood = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, beltLen), beltTierAccentMat);
+            shroudHood.position.set(sxSign * 0.45, 0.275, 0);
+            shroudHood.castShadow = true;
+            trackGroup.add(shroudHood);
+
+            // Glowing Cyan inner accelerator guide strip
+            const cyanStrip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, beltLen), beltGlowMat);
+            cyanStrip.position.set(sxSign * 0.455, 0.135, 0);
+            trackGroup.add(cyanStrip);
+
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 0.16), sideStencilMat);
+            plate.position.set(sxSign * 0.625, 0.095, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            trackGroup.add(plate);
+          } else {
+            // L-05: Apex Hot-Magenta & Chalk-White mag-lev accelerator rails + floating glowing guide strips
+            // Sleek bubbly chalk-white lower aerodynamic side cowling
+            const whiteCowl = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.16, beltLen), glossyWhiteMat);
+            whiteCowl.position.set(sxSign * 0.545, 0.025, 0);
+            whiteCowl.castShadow = true;
+            trackGroup.add(whiteCowl);
+
+            // Glossy Hot-Magenta upper sculpted aerodynamic accelerator rail
+            const magRail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, beltLen), beltTierAccentMat);
+            magRail.position.set(sxSign * 0.54, 0.185, 0);
+            magRail.castShadow = true;
+            trackGroup.add(magRail);
+
+            const magBevel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, beltLen, 10), beltTierAccentMat);
+            magBevel.rotation.x = Math.PI / 2;
+            magBevel.position.set(sxSign * 0.535, 0.255, 0);
+            trackGroup.add(magBevel);
+
+            // Floating glowing Hot-Magenta mag-lev guide strip suspended cleanly inside the rail channel
+            const floatStrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.058, beltLen), beltGlowMat);
+            floatStrip.position.set(sxSign * 0.43, 0.16, 0);
+            trackGroup.add(floatStrip);
+
+            // White aerodynamic cowling side stencil ("L-05")
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.14), sideStencilMat);
+            plate.position.set(sxSign * 0.632, 0.025, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            trackGroup.add(plate);
           }
         }
         group.add(trackGroup);
@@ -4141,29 +4465,10 @@ export class WorldRenderer {
           right: createSideSpur(1, 0),
         };
 
-        for (const pz of [-0.78, 0.78]) {
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.26), carbonMat);
-          foot.position.set(0, 0.04, pz);
-          foot.castShadow = true;
-          foot.receiveShadow = true;
-          group.add(foot);
-
-          for (const px of [-0.46, 0.46]) {
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.14), carbonMat);
-            leg.position.set(px, 0.32, pz);
-            leg.castShadow = true;
-            group.add(leg);
-
-            const collar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.08, 0.165), beltTierAccentMat);
-            collar.position.set(px, 0.24, pz);
-            group.add(collar);
-          }
-
-          const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.16), chromeMat);
-          crossbeam.position.set(0, 0.53, pz);
-          crossbeam.castShadow = true;
-          group.add(crossbeam);
-        }
+        // Single clean centered telescopic / architectural Marathon support pylon per 2m segment
+        const pylon = buildBeltPylon(0.51, 0);
+        pylon.position.set(0, 0, 0);
+        group.add(pylon);
       }
     } else if (type === 'miner') {
       // =========================================================================

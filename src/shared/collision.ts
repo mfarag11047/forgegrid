@@ -292,9 +292,9 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
     case 'belt_mk4':
     case 'belt_mk5': {
       const northSouth = b.dir === 0 || b.dir === 2;
-      halfX = northSouth ? 0.56 : 1.0;
-      halfZ = northSouth ? 1.0 : 0.56;
-      height = 0.84;
+      halfX = northSouth ? 0.6 : 1.0;
+      halfZ = northSouth ? 1.0 : 0.6;
+      height = 0.88;
       break;
     }
     case 'power_pole':
