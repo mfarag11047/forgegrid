@@ -410,14 +410,16 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 12.0;
       break;
     case 'transmuter':
-      halfX = 0.96;
-      halfZ = 0.96;
-      height = 3.2;
+      halfX = 3.82;
+      halfZ = 4.62;
+      useCustomHalfExtents = true;
+      height = 11.0;
       break;
     case 'quantum_loom':
-      halfX = 0.98;
-      halfZ = 0.98;
-      height = 3.6;
+      halfX = 7.45;
+      halfZ = 5.75;
+      useCustomHalfExtents = true;
+      height = 15.0;
       break;
     case 'constructor':
       halfX = 2.05;

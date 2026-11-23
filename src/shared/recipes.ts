@@ -1178,8 +1178,8 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   packager: { width: 3, depth: 3 },
   blender: { width: 6, depth: 5 },
   synchrotron: { width: 7, depth: 6 },
-  transmuter: { width: 2, depth: 1 },
-  quantum_loom: { width: 4, depth: 1 },
+  transmuter: { width: 4, depth: 5 },
+  quantum_loom: { width: 8, depth: 6 },
   storage: { width: 1, depth: 1 },
   power_pole: { width: 1, depth: 1 },
   power_pole_mk2: { width: 1, depth: 1 },
@@ -1270,18 +1270,18 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
     { side: 'front', lx: 3, kind: 'out', media: 'belt' },
   ],
   transmuter: [
-    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
-    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
-    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
-    { side: 'front', lx: 1, kind: 'out', media: 'pipe' },
-  ],
-  quantum_loom: [
-    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
     { side: 'back', lx: 1, kind: 'in', media: 'belt' },
     { side: 'back', lx: 2, kind: 'in', media: 'belt' },
-    { side: 'back', lx: 3, kind: 'in', media: 'pipe' },
     { side: 'front', lx: 1, kind: 'out', media: 'belt' },
     { side: 'front', lx: 2, kind: 'out', media: 'pipe' },
+  ],
+  quantum_loom: [
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 3, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 4, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 5, kind: 'in', media: 'pipe' },
+    { side: 'front', lx: 3, kind: 'out', media: 'belt' },
+    { side: 'front', lx: 4, kind: 'out', media: 'pipe' },
   ],
   storage: [
     { side: 'back', lx: 0, kind: 'in', media: 'belt' },
@@ -1394,7 +1394,7 @@ export function getBuildingAtTile(
   for (const b of Object.values(buildings)) {
     const fp = BUILDING_FOOTPRINTS[b.type];
     if (!fp || (fp.width === 1 && fp.depth === 1)) continue;
-    if (Math.abs(b.gx - gx) > 8 || Math.abs(b.gz - gz) > 8) continue;
+    if (Math.abs(b.gx - gx) > 10 || Math.abs(b.gz - gz) > 10) continue;
     const occupied = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
     if (occupied.some((t) => t.gx === gx && t.gz === gz)) {
       return b;
