@@ -764,11 +764,12 @@ export function createMarathonBannerTexture(opts: MarathonBannerOptions): THREE.
 
   if (opts.code) {
     const startX = opts.leftPlus ? Math.round(H * 0.82) : Math.round(H * 0.22);
+    const dotReserve = opts.dotCluster ? Math.round(H * 0.68) : 0;
     const rightLimit = opts.hazardRight
-      ? hazardStartX - 24
+      ? hazardStartX - 24 - dotReserve
       : opts.rightPlus
-        ? W - Math.round(H * 0.62)
-        : W - 28;
+        ? W - Math.round(H * 0.62) - dotReserve
+        : W - 28 - dotReserve;
     const maxCodeW = Math.max(80, rightLimit - startX);
     let fontSize = opts.subcode ? Math.round(H * 0.44) : Math.round(H * 0.54);
     ctx.fillStyle = fg;
