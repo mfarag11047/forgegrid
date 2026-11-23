@@ -792,6 +792,24 @@ export function createMarathonBannerTexture(opts: MarathonBannerOptions): THREE.
       }
       ctx.fillText(opts.subcode, startX + 2, H * 0.76);
     }
+  } else if (opts.subcode) {
+    const startX = opts.leftPlus ? Math.round(H * 0.86) : Math.round(H * 0.24);
+    const rightLimit = opts.hazardRight
+      ? hazardStartX - 24
+      : opts.rightPlus
+        ? W - Math.round(H * 0.72)
+        : W - 28;
+    const maxSubW = Math.max(80, rightLimit - startX);
+    let subSize = Math.round(H * 0.34);
+    ctx.fillStyle = fg;
+    ctx.font = `800 ${subSize}px Consolas, "Courier New", monospace`;
+    const subW = ctx.measureText(opts.subcode).width;
+    if (subW > maxSubW) {
+      subSize = Math.max(18, Math.floor(subSize * (maxSubW / subW)));
+      ctx.font = `800 ${subSize}px Consolas, "Courier New", monospace`;
+    }
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.subcode, startX, H * 0.52);
   }
 
   if (opts.dotCluster) {
