@@ -1160,8 +1160,8 @@ export interface BuildingPortSlot {
 export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   miner: { width: 3, depth: 3, centered: true },
   miner_mk2: { width: 3, depth: 3, centered: true },
-  miner_mk3: { width: 1, depth: 1 },
-  fluid_extractor: { width: 1, depth: 1 },
+  miner_mk3: { width: 3, depth: 3, centered: true },
+  fluid_extractor: { width: 3, depth: 3, centered: true },
   well_pressurizer: { width: 1, depth: 1 },
   belt: { width: 1, depth: 1 },
   belt_mk2: { width: 1, depth: 1 },
