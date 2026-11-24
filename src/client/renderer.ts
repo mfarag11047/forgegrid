@@ -55,7 +55,7 @@ import {
   WorldState,
   ZiplineEntity,
 } from '../shared/types';
-import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
+import { getBiomeAt, getTerrainHeight } from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
 import { ChunkPropHitMeta, WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
@@ -397,7 +397,6 @@ export class WorldRenderer {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
-  public readonly groundPlane: THREE.Mesh;
   public readonly viewmodel: FirstPersonViewmodel;
   public readonly chunkStreamer: WorldChunkStreamer;
   private sunLight: THREE.DirectionalLight;
@@ -628,12 +627,9 @@ export class WorldRenderer {
     sideBounce.position.set(22, 14, 34);
     this.scene.add(sideBounce);
 
-    // Sculpted 3D Tau Ceti IV heightfield terrain (flat starter valley & outpost plateaus, rolling hills, outer mountain ring)
-    this.groundPlane = this.createSculptedTerrainMesh();
-    this.scene.add(this.groundPlane);
-
-    // Spatial active-view chunk streamer (loads/renders grass, ferns, rocks, marsh lagoons & frontier outposts only where viewed)
+    // Spatial active-view chunk streamer (seamless chunk-streamed terrain + grass, ferns, rocks, marsh lagoons & frontier outposts)
     this.chunkStreamer = new WorldChunkStreamer(this.scene);
+    this.chunkStreamer.preloadTerrainAround(0, 6);
 
     // Local holographic placement grid — appears ONLY under cursor in Build Mode
     this.buildGridOverlay = new THREE.Mesh(
@@ -728,88 +724,6 @@ export class WorldRenderer {
     skyGeo.dispose();
     pmrem.dispose();
     return envRT.texture;
-  }
-
-  private createSculptedTerrainMesh(): THREE.Mesh {
-    const size = 768;
-    const segments = 224;
-    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
-    geo.rotateX(-Math.PI / 2);
-
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const colStarter = new THREE.Color('#a4bf8d');     // Dense Titan Forest mossy floor
-    const colBasalt = new THREE.Color('#5f6974');      // NW Obsidian Spire Highlands
-    const colMarsh = new THREE.Color('#8bb8aa');       // NE Spire Coast sandy-teal lagoons
-    const colAmber = new THREE.Color('#d89460');       // SE Amber Spire cliffs
-    const colValleyLush = new THREE.Color('#88ab72');  // Lush sunken valley floor contrast!
-    const colCryo = new THREE.Color('#b09686');        // SW Crimson Bamboo Jungle warm mossy-rose loam
-    const colHill = new THREE.Color('#8c967c');
-    const colMountain = new THREE.Color('#5a666f');
-    const colPeak = new THREE.Color('#9aa8b0');
-    const tmp = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vz = pos.getZ(i);
-      const vy = getTerrainHeight(vx, vz);
-      pos.setY(i, vy);
-
-      // Smooth biome-blended base turf color
-      const bw = getBiomeWeights(vx, vz);
-      tmp.setRGB(
-        colStarter.r * bw.starter_meadow +
-          colBasalt.r * bw.basalt_ridge +
-          colMarsh.r * bw.marsh_lagoon +
-          colAmber.r * bw.amber_canyon +
-          colCryo.r * bw.cryo_timber,
-        colStarter.g * bw.starter_meadow +
-          colBasalt.g * bw.basalt_ridge +
-          colMarsh.g * bw.marsh_lagoon +
-          colAmber.g * bw.amber_canyon +
-          colCryo.g * bw.cryo_timber,
-        colStarter.b * bw.starter_meadow +
-          colBasalt.b * bw.basalt_ridge +
-          colMarsh.b * bw.marsh_lagoon +
-          colAmber.b * bw.amber_canyon +
-          colCryo.b * bw.cryo_timber
-      );
-
-      // Give sunken canyon & basalt valley floors lush green moss contrasting sharply with elevated cliffs!
-      if (vy < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
-        const valleyGreenT = (1 - vy / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
-        tmp.lerp(colValleyLush, valleyGreenT);
-      }
-
-      // Elevation-based ridge & alpine peak blending on outer mountain rim
-      if (vy >= 8 && vy < 20) {
-        tmp.lerp(colHill, ((vy - 8) / 12) * 0.45);
-      } else if (vy >= 20 && vy < 42) {
-        tmp.lerp(colMountain, (vy - 20) / 22);
-      } else if (vy >= 42) {
-        tmp.copy(colMountain).lerp(colPeak, Math.min(1, (vy - 42) / 26));
-      }
-
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-
-    const terrainTex = createNaturalTerrainTexture();
-    terrainTex.repeat.set(76, 76);
-
-    const mat = new THREE.MeshStandardMaterial({
-      map: terrainTex,
-      vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.03,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.receiveShadow = true;
-    return mesh;
   }
 
   private buildMarathonWilderness(): void {
@@ -2796,7 +2710,13 @@ export class WorldRenderer {
       }
     }
 
-    const groundHits = raycaster.intersectObject(this.groundPlane);
+    const terrainMeshes = this.chunkStreamer.getNearbyTerrainMeshes(
+      raycaster.ray.origin.x,
+      raycaster.ray.origin.z,
+      maxReach
+    );
+    if (terrainMeshes.length === 0) return null;
+    const groundHits = raycaster.intersectObjects(terrainMeshes, false);
     if (groundHits.length === 0) return null;
     const gHit = groundHits[0];
     if (gHit.distance > maxReach) return null;
@@ -2820,7 +2740,13 @@ export class WorldRenderer {
     startFoot: THREE.Vector3,
     maxSpan = ZIPLINE_MAX_LENGTH
   ): { point: THREE.Vector3; distance: number; hitSurface: boolean } {
-    const targets: THREE.Object3D[] = [this.groundPlane];
+    const targets: THREE.Object3D[] = [
+      ...this.chunkStreamer.getNearbyTerrainMeshes(
+        raycaster.ray.origin.x,
+        raycaster.ray.origin.z,
+        maxSpan + 24
+      ),
+    ];
     for (const sGroup of this.structureMeshes.values()) targets.push(sGroup);
     for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
     for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
