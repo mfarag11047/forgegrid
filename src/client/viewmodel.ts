@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
 import {
   createFirstPersonKineticChisel,
+  createFirstPersonScanner,
   createFirstPersonSpikeGun,
   FirstPersonChiselRig,
+  FirstPersonScannerRig,
   FirstPersonSpikeGunRig,
 } from './itemMeshes';
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
@@ -43,8 +45,7 @@ export class FirstPersonViewmodel {
   private batonFlash: THREE.Mesh;
   private spikeRig: FirstPersonSpikeGunRig;
   private muzzleLight: THREE.PointLight;
-  private scannerScreenMat: THREE.MeshStandardMaterial;
-  private scannerRing: THREE.Mesh;
+  private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
   private buildHoloRing: THREE.Mesh;
@@ -64,6 +65,7 @@ export class FirstPersonViewmodel {
   private buildModeBlend = 0; // 0 = interact/mine, 1 = build mode
   private spikePoseBlend = 0; // 0 = standard handheld, 1 = Rail-Spike Launcher stance
   private chiselPoseBlend = 1; // 0 = other tool, 1 = Kinetic Chisel utility stance
+  private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -148,37 +150,10 @@ export class FirstPersonViewmodel {
     this.spikeGunTool.visible = false;
     this.rightArm.add(this.spikeGunTool);
 
-    // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner ---
-    const scanBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.16), armorDark);
-    scanBody.position.set(0, 0.06, -0.08);
-    scanBody.rotation.x = 0.35;
-    this.scannerTool.add(scanBody);
-
-    this.scannerScreenMat = new THREE.MeshStandardMaterial({
-      color: '#38bdf8',
-      emissive: '#0284c7',
-      emissiveIntensity: 1.15,
-      roughness: 0.15,
-    });
-    const scanScreen = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.012, 0.12), this.scannerScreenMat);
-    scanScreen.position.set(0, 0.098, -0.08);
-    scanScreen.rotation.x = 0.35;
-    this.scannerTool.add(scanScreen);
-
-    for (const ax of [-0.042, 0.042]) {
-      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.12, 6), steelMat);
-      ant.position.set(ax, 0.12, -0.17);
-      ant.rotation.x = -0.35;
-      this.scannerTool.add(ant);
-    }
-
-    this.scannerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.07, 0.008, 8, 24),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0 })
-    );
-    this.scannerRing.position.set(0, 0.11, -0.24);
-    this.scannerTool.add(this.scannerRing);
-    this.scannerTool.position.set(-0.02, 0.04, -0.25);
+    // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
+    this.scannerRig = createFirstPersonScanner();
+    this.scannerTool.add(this.scannerRig.group);
+    this.scannerTool.position.set(0, 0.02, -0.27);
     this.scannerTool.visible = false;
     this.rightArm.add(this.scannerTool);
 
@@ -398,7 +373,7 @@ export class FirstPersonViewmodel {
         this.actionDuration = 0.34;
         break;
       case 'scan':
-        this.actionDuration = 0.55;
+        this.actionDuration = 0.78;
         break;
       case 'place':
         this.actionDuration = 0.28;
@@ -414,13 +389,15 @@ export class FirstPersonViewmodel {
   }
 
   public update(dt: number, timeSec: number, motion: ViewmodelMotion): void {
-    // Smoothly blend between Mine/Use posture, Build-Mode posture, Kinetic Chisel stance, and Rail-Spike Launcher stance
+    // Smoothly blend between Mine/Use posture, Build-Mode posture, Kinetic Chisel, Rail-Spike Launcher, and Telemetry Scanner
     const targetBuild = this.currentTool !== 'interact' ? 1 : 0;
     this.buildModeBlend += (targetBuild - this.buildModeBlend) * Math.min(1, dt * 10);
     const targetSpike = this.currentTool === 'interact' && this.currentHandItem === 'spike_gun' ? 1 : 0;
     this.spikePoseBlend += (targetSpike - this.spikePoseBlend) * Math.min(1, dt * 12);
     const targetChisel = this.currentTool === 'interact' && this.currentHandItem === 'chisel' ? 1 : 0;
     this.chiselPoseBlend += (targetChisel - this.chiselPoseBlend) * Math.min(1, dt * 12);
+    const targetScanner = this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
+    this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
     // Equip raise curve
     if (this.equipTimer < 1) {
@@ -466,11 +443,19 @@ export class FirstPersonViewmodel {
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.07, this.chiselPoseBlend);
 
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.spikePoseBlend);
-    rPosY = THREE.MathUtils.lerp(rPosY, -0.295, this.spikePoseBlend) + equipDropY;
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.295, this.spikePoseBlend);
     rPosZ = THREE.MathUtils.lerp(rPosZ, -0.39, this.spikePoseBlend);
-    rRotX = THREE.MathUtils.lerp(rRotX, 0.04, this.spikePoseBlend) + equipPitch;
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.04, this.spikePoseBlend);
     rRotY = THREE.MathUtils.lerp(rRotY, 0.095, this.spikePoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.025, this.spikePoseBlend);
+
+    // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.40, this.scannerPoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.12, this.scannerPoseBlend) + equipPitch;
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.26, this.scannerPoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, 0.04, this.scannerPoseBlend);
 
     // Left arm rests lower-left in Mine mode, tucks cleanly out of sightline for 1-handed tools,
     // or raises the Wrist Holo-Pad in Build Mode
@@ -481,7 +466,7 @@ export class FirstPersonViewmodel {
     let lRotY = THREE.MathUtils.lerp(-0.22, -0.38, this.buildModeBlend);
     let lRotZ = THREE.MathUtils.lerp(0.15, 0.28, this.buildModeBlend);
 
-    const oneHandTuck = Math.max(this.spikePoseBlend, this.chiselPoseBlend);
+    const oneHandTuck = Math.max(this.spikePoseBlend, this.chiselPoseBlend, this.scannerPoseBlend);
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
     lPosY = THREE.MathUtils.lerp(lPosY, -0.54, oneHandTuck) + equipDropY * 0.6;
     lPosZ = THREE.MathUtils.lerp(lPosZ, -0.44, oneHandTuck);
@@ -504,7 +489,15 @@ export class FirstPersonViewmodel {
     this.spikeRig.triggerMesh.rotation.z = 0.25;
     this.spikeRig.chargeLedMat.color.set(MARATHON_PALETTE.acidLime);
     this.spikeRig.chargeLedMat.emissive.set(MARATHON_PALETTE.acidLime);
-    (this.scannerRing.material as THREE.MeshBasicMaterial).opacity = 0;
+    this.scannerRig.pulseRingPrimary.visible = false;
+    this.scannerRig.pulseRingSecondary.visible = false;
+    this.scannerRig.emitterLight.intensity = 0.22;
+    this.scannerRig.screenMat.emissiveIntensity = 0.82 + Math.sin(timeSec * 3.8) * 0.16;
+    this.scannerRig.waveMat.emissiveIntensity = 1.85 + Math.sin(timeSec * 7.2) * 0.35;
+    this.scannerRig.antennaTipMat.emissiveIntensity = 1.3 + Math.sin(timeSec * 5.5) * 0.4;
+    // Continuous smooth oscilloscope sweep bar traveling left-to-right across the scanner screen
+    const sweepCycle = (timeSec * 0.72) % 1;
+    this.scannerRig.radarSweepBar.position.x = THREE.MathUtils.lerp(-0.078, 0.078, sweepCycle);
     (this.buildBeam.material as THREE.MeshBasicMaterial).opacity = 0;
 
     // Action overlay animations
@@ -598,13 +591,35 @@ export class FirstPersonViewmodel {
           this.muzzleLight.intensity = f * 2.4;
         }
       } else if (this.actionType === 'scan') {
-        // Raise Telemetry Scanner & emit expanding cyan radar pulse ring
+        // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!
         const raise = Math.sin(t * Math.PI);
-        rPosY += raise * 0.08;
-        rPosZ -= raise * 0.06;
-        rRotX += raise * 0.16;
-        (this.scannerRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t) * 0.9;
-        this.scannerRing.scale.setScalar(0.6 + t * 2.8);
+        rPosX -= raise * 0.05;
+        rPosY += raise * 0.065;
+        rPosZ -= raise * 0.03;
+        rRotX += raise * 0.1;
+        rRotY += raise * 0.06;
+
+        // Fast sweep + intense cyan screen/antenna flare
+        this.scannerRig.radarSweepBar.position.x = THREE.MathUtils.lerp(-0.078, 0.078, (t * 2.6) % 1);
+        this.scannerRig.screenMat.emissiveIntensity = 1.45 + raise * 1.1;
+        this.scannerRig.waveMat.emissiveIntensity = 2.8 + raise * 1.4;
+        this.scannerRig.antennaTipMat.emissiveIntensity = 2.8 + raise * 1.8;
+        this.scannerRig.emitterLight.intensity = 0.6 + raise * 2.4;
+
+        // Primary sonar wave ring expanding visibly above & forward of the sensor head
+        this.scannerRig.pulseRingPrimary.visible = true;
+        this.scannerRig.pulseRingPrimary.scale.setScalar(0.65 + t * 2.1);
+        this.scannerRig.pulseRingPrimary.position.set(0.01, 0.09 + t * 0.05, -0.23 - t * 0.12);
+        (this.scannerRig.pulseRingPrimary.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t) * 0.95;
+
+        // Staggered secondary Bio-Teal echo ring
+        if (t > 0.14) {
+          const t2 = Math.min(1, (t - 0.14) / 0.86);
+          this.scannerRig.pulseRingSecondary.visible = true;
+          this.scannerRig.pulseRingSecondary.scale.setScalar(0.55 + t2 * 1.75);
+          this.scannerRig.pulseRingSecondary.position.set(0.01, 0.09 + t2 * 0.04, -0.23 - t2 * 0.1);
+          (this.scannerRig.pulseRingSecondary.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t2) * 0.88;
+        }
       } else if (this.actionType === 'place' || this.actionType === 'dismantle') {
         const kick = Math.sin(t * Math.PI);
         rPosZ += kick * 0.11;
@@ -659,9 +674,6 @@ export class FirstPersonViewmodel {
     }
     if (this.arcBatonTool.visible) {
       this.batonCoreMat.emissiveIntensity = 1.05 + Math.sin(timeSec * 14) * 0.45;
-    }
-    if (this.scannerTool.visible) {
-      this.scannerScreenMat.emissiveIntensity = 0.95 + Math.sin(timeSec * 4.2) * 0.25;
     }
   }
 }

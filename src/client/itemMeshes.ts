@@ -8401,120 +8401,290 @@ function buildEqPatchKit(): THREE.Group {
   return finalizeGroundedGroup(g);
 }
 
+export interface FirstPersonScannerRig {
+  group: THREE.Group;
+  screenMat: THREE.MeshStandardMaterial;
+  waveMat: THREE.MeshStandardMaterial;
+  radarSweepBar: THREE.Mesh;
+  antennaTipMat: THREE.MeshStandardMaterial;
+  pulseRingPrimary: THREE.Mesh;
+  pulseRingSecondary: THREE.Mesh;
+  emitterLight: THREE.PointLight;
+}
+
 /**
- * Telemetry Scanner (`eq_scanner`)
- * Rugged white-and-black handheld Marathon biometric/resource scanner with
- * waisted grip shell, dark recessed screen bezel, glowing cyan ECG waveform,
- * three tactile control keys, and angled top-right stub antenna.
+ * Shared Telemetry Scanner (`eq_scanner`) core assembly.
+ * Rugged Marathon Chalk-White & Matte-Carbon handheld biometric/resource scanner with
+ * waisted grip shell, ribbed side bumpers, dark recessed screen bezel, glowing cyan ECG
+ * waveform, animated radar sweep line, three tactile control keys with status LEDs,
+ * and angled top-right whip antenna with glowing transceiver tip.
  */
-function buildEqScanner(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqScannerCore(): {
+  root: THREE.Group;
+  screenMat: THREE.MeshStandardMaterial;
+  waveMat: THREE.MeshStandardMaterial;
+  radarSweepBar: THREE.Mesh;
+  antennaTipMat: THREE.MeshStandardMaterial;
+  pulseRingPrimary: THREE.Mesh;
+  pulseRingSecondary: THREE.Mesh;
+  emitterLight: THREE.PointLight;
+} {
   const root = new THREE.Group();
-  // Gently pitched upward so the glowing cyan telemetry screen reads clearly from above
-  root.rotation.set(0.24, -0.18, 0);
-  g.add(root);
 
   const whiteMat = new THREE.MeshStandardMaterial({
-    color: '#e7ecf1',
-    roughness: 0.34,
+    color: '#eceff2',
+    roughness: 0.32,
     metalness: 0.1,
     emissive: '#181f26',
     emissiveIntensity: 0.08,
   });
   const chassisMat = new THREE.MeshStandardMaterial({
-    color: '#222730',
-    roughness: 0.64,
-    metalness: 0.22,
+    color: '#1c212a',
+    roughness: 0.62,
+    metalness: 0.24,
   });
   const bezelMat = new THREE.MeshStandardMaterial({
-    color: '#2f3844',
-    roughness: 0.42,
-    metalness: 0.32,
+    color: '#2c3542',
+    roughness: 0.4,
+    metalness: 0.36,
   });
-  const screenBgMat = new THREE.MeshStandardMaterial({
-    color: '#0a252d',
-    roughness: 0.18,
-    metalness: 0.22,
-    emissive: '#0c3a44',
-    emissiveIntensity: 0.55,
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c8d4e0',
+    roughness: 0.22,
+    metalness: 0.72,
+  });
+  const bioTealMat = new THREE.MeshStandardMaterial({
+    color: '#15d4b6',
+    emissive: '#0d9488',
+    emissiveIntensity: 0.7,
+    roughness: 0.24,
+  });
+  const limeDotMat = new THREE.MeshStandardMaterial({
+    color: '#b8e617',
+    emissive: '#b8e617',
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
+  });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: '#0b2d38',
+    roughness: 0.16,
+    metalness: 0.2,
+    emissive: '#0e4c5c',
+    emissiveIntensity: 0.85,
   });
   const waveMat = new THREE.MeshStandardMaterial({
-    color: '#5cf8ff',
+    color: '#67f8ff',
     emissive: '#22e6ff',
-    emissiveIntensity: 1.8,
-    roughness: 0.16,
+    emissiveIntensity: 1.9,
+    roughness: 0.15,
+  });
+  const antennaTipMat = new THREE.MeshStandardMaterial({
+    color: '#38bdf8',
+    emissive: '#38bdf8',
+    emissiveIntensity: 1.45,
+    roughness: 0.18,
   });
 
-  // Rugged dark-charcoal lower bumper chassis (upper display half + slightly waisted lower grip half)
-  const upperChassis = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.072, 0.245), chassisMat);
+  // Rugged dark-charcoal lower bumper chassis (upper display half + waisted lower grip half)
+  const upperChassis = new THREE.Mesh(new THREE.BoxGeometry(0.278, 0.072, 0.248), chassisMat);
   upperChassis.position.set(0, 0.036, -0.095);
   root.add(upperChassis);
 
-  const lowerChassis = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.068, 0.24), chassisMat);
+  const lowerChassis = new THREE.Mesh(new THREE.BoxGeometry(0.236, 0.068, 0.242), chassisMat);
   lowerChassis.position.set(0, 0.034, 0.125);
   root.add(lowerChassis);
 
-  // Side protective rubber rails
-  for (const sx of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.064, 0.43), chassisMat);
+  // Side protective rubber rails + subtle tactile grip notches on lower waist
+  for (const sx of [-1, 1] as const) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.064, 0.432), chassisMat);
     rail.position.set(sx * 0.132, 0.04, 0.015);
     root.add(rail);
+
+    for (let gi = 0; gi < 4; gi++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.044, 0.016), bezelMat);
+      rib.position.set(sx * 0.146, 0.04, 0.045 + gi * 0.036);
+      root.add(rib);
+    }
   }
 
-  // Sculpted white polycarbonate faceplates (upper bezel wrap + lower ergonomic palm deck)
-  const upperFace = new THREE.Mesh(new THREE.BoxGeometry(0.252, 0.024, 0.225), whiteMat);
+  // Sculpted Chalk-White polycarbonate faceplates (upper bezel wrap + lower ergonomic palm deck)
+  const upperFace = new THREE.Mesh(new THREE.BoxGeometry(0.252, 0.024, 0.226), whiteMat);
   upperFace.position.set(0, 0.076, -0.095);
   root.add(upperFace);
 
-  const lowerFace = new THREE.Mesh(new THREE.BoxGeometry(0.218, 0.024, 0.225), whiteMat);
+  const lowerFace = new THREE.Mesh(new THREE.BoxGeometry(0.214, 0.024, 0.224), whiteMat);
   lowerFace.position.set(0, 0.076, 0.122);
   root.add(lowerFace);
 
-  // Dark recessed screen bezel + backlit dark-teal telemetry glass
-  const screenBezel = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.016, 0.168), bezelMat);
+  // CyberAcme Bio-Teal accent header stripe along top faceplate edge + micro status dots
+  const headerStripe = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.008, 0.014), bioTealMat);
+  headerStripe.position.set(0, 0.089, -0.195);
+  root.add(headerStripe);
+
+  const powerLed = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.01, 0.012), limeDotMat);
+  powerLed.position.set(-0.088, 0.09, -0.024);
+  root.add(powerLed);
+
+  const linkLed = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.01, 0.012), antennaTipMat);
+  linkLed.position.set(0.088, 0.09, -0.024);
+  root.add(linkLed);
+
+  // Dark recessed screen bezel + backlit dark-teal telemetry glass + subtle grid hairlines
+  const screenBezel = new THREE.Mesh(new THREE.BoxGeometry(0.198, 0.016, 0.172), bezelMat);
   screenBezel.position.set(0, 0.088, -0.098);
   root.add(screenBezel);
 
-  const screenGlass = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.012, 0.124), screenBgMat);
+  const screenGlass = new THREE.Mesh(new THREE.BoxGeometry(0.172, 0.012, 0.128), screenMat);
   screenGlass.position.set(0, 0.094, -0.106);
   root.add(screenGlass);
 
+  // Faint cyan oscilloscope reticle lines on the glass
+  const gridMat = new THREE.MeshBasicMaterial({ color: '#15d4b6', transparent: true, opacity: 0.28 });
+  for (const gz of [-0.142, -0.106, -0.07]) {
+    const hLine = new THREE.Mesh(new THREE.BoxGeometry(0.164, 0.002, 0.0025), gridMat);
+    hLine.position.set(0, 0.101, gz);
+    root.add(hLine);
+  }
+  for (const gx of [-0.055, 0, 0.055]) {
+    const vLine = new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.002, 0.12), gridMat);
+    vLine.position.set(gx, 0.101, -0.106);
+    root.add(vLine);
+  }
+
+  // Animated cyan radar sweep bar scanning smoothly left-to-right across the display
+  const radarSweepBar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.012, 0.004, 0.122),
+    new THREE.MeshBasicMaterial({ color: '#67f8ff', transparent: true, opacity: 0.65 })
+  );
+  radarSweepBar.position.set(0, 0.102, -0.106);
+  root.add(radarSweepBar);
+
   // Glowing electric-cyan ECG / telemetry waveform line across the display
   const wavePts = [
-    new THREE.Vector3(-0.074, 0.103, -0.104),
-    new THREE.Vector3(-0.048, 0.103, -0.104),
-    new THREE.Vector3(-0.036, 0.103, -0.124),
-    new THREE.Vector3(-0.024, 0.103, -0.086),
-    new THREE.Vector3(-0.008, 0.103, -0.144),
-    new THREE.Vector3(0.009, 0.103, -0.068),
-    new THREE.Vector3(0.024, 0.103, -0.122),
-    new THREE.Vector3(0.038, 0.103, -0.092),
-    new THREE.Vector3(0.052, 0.103, -0.106),
-    new THREE.Vector3(0.074, 0.103, -0.106),
+    new THREE.Vector3(-0.074, 0.104, -0.104),
+    new THREE.Vector3(-0.048, 0.104, -0.104),
+    new THREE.Vector3(-0.036, 0.104, -0.126),
+    new THREE.Vector3(-0.024, 0.104, -0.084),
+    new THREE.Vector3(-0.008, 0.104, -0.146),
+    new THREE.Vector3(0.009, 0.104, -0.066),
+    new THREE.Vector3(0.024, 0.104, -0.124),
+    new THREE.Vector3(0.038, 0.104, -0.09),
+    new THREE.Vector3(0.052, 0.104, -0.106),
+    new THREE.Vector3(0.074, 0.104, -0.106),
   ];
   for (let i = 0; i < wavePts.length - 1; i++) {
     addStrut(root, wavePts[i], wavePts[i + 1], 0.0048, waveMat);
   }
 
-  // Three tactile angled charcoal buttons directly under the screen
-  for (const bx of [-0.052, 0, 0.052]) {
-    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.016, 0.022), chassisMat);
+  // Three tactile angled charcoal control keys directly under the screen
+  for (const bx of [-0.048, 0, 0.048]) {
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.022), chassisMat);
     btn.position.set(bx, 0.094, -0.024);
     root.add(btn);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.004, 0.006), bx === 0 ? bioTealMat : steelMat);
+    cap.position.set(bx, 0.103, -0.024);
+    root.add(cap);
   }
 
-  // Subtle top-right whip antenna stub jutting upward-back
-  const antennaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.036, 12), bezelMat);
+  // Top forward sensor bar (emits telemetry waves) + top-right whip antenna stub with glowing transceiver tip
+  const sensorEmitter = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.022), bezelMat);
+  sensorEmitter.position.set(-0.035, 0.054, -0.224);
+  root.add(sensorEmitter);
+
+  const sensorLens = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.014, 0.01), antennaTipMat);
+  sensorLens.position.set(-0.035, 0.054, -0.236);
+  root.add(sensorLens);
+
+  const antennaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.038, 12), steelMat);
   antennaBase.rotation.x = Math.PI / 2;
-  antennaBase.position.set(0.085, 0.052, -0.225);
+  antennaBase.position.set(0.086, 0.054, -0.226);
   root.add(antennaBase);
 
-  const antennaMast = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.015, 0.145, 10), chassisMat);
+  const antennaMast = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.015, 0.155, 10), chassisMat);
   antennaMast.rotation.x = Math.PI / 2 + 0.18;
-  antennaMast.position.set(0.085, 0.066, -0.295);
+  antennaMast.position.set(0.086, 0.07, -0.302);
   root.add(antennaMast);
 
+  const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 10), antennaTipMat);
+  antennaTip.position.set(0.086, 0.085, -0.378);
+  root.add(antennaTip);
+
+  // Two concentric holographic cyan/Bio-Teal sonar pulse rings radiating cleanly from the top sensor bar
+  const pulseRingPrimary = new THREE.Mesh(
+    new THREE.TorusGeometry(0.085, 0.012, 10, 32),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0, depthWrite: false })
+  );
+  pulseRingPrimary.rotation.x = -0.65;
+  pulseRingPrimary.position.set(0.01, 0.09, -0.23);
+  pulseRingPrimary.visible = false;
+  root.add(pulseRingPrimary);
+
+  const pulseRingSecondary = new THREE.Mesh(
+    new THREE.TorusGeometry(0.068, 0.009, 10, 32),
+    new THREE.MeshBasicMaterial({ color: '#15d4b6', transparent: true, opacity: 0, depthWrite: false })
+  );
+  pulseRingSecondary.rotation.x = -0.65;
+  pulseRingSecondary.position.set(0.01, 0.09, -0.23);
+  pulseRingSecondary.visible = false;
+  root.add(pulseRingSecondary);
+
+  const emitterLight = new THREE.PointLight('#38bdf8', 0, 2.2);
+  emitterLight.position.set(0.02, 0.14, -0.24);
+  root.add(emitterLight);
+
+  return {
+    root,
+    screenMat,
+    waveMat,
+    radarSweepBar,
+    antennaTipMat,
+    pulseRingPrimary,
+    pulseRingSecondary,
+    emitterLight,
+  };
+}
+
+/**
+ * Telemetry Scanner (`eq_scanner`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqScanner(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqScannerCore();
+  // Gently pitched upward so the glowing cyan telemetry screen reads clearly from above
+  root.rotation.set(0.24, -0.18, 0);
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Telemetry Scanner (`eq_scanner`),
+ * pitched cleanly upward toward the player's camera so the backlit cyan oscilloscope screen,
+ * live radar sweep bar, control keys, and glowing whip antenna read crisply in hand.
+ */
+export function createFirstPersonScanner(): FirstPersonScannerRig {
+  const group = new THREE.Group();
+  const core = buildEqScannerCore();
+
+  const mount = new THREE.Group();
+  // Pitch screen cleanly toward player eyes (~50°) at sleek handheld field-scanner proportions
+  mount.rotation.set(0.88, 0, 0);
+  mount.scale.setScalar(0.74);
+  // Seat waisted lower grip cleanly inside the Runner's gloved right palm at (0, 0, 0)
+  core.root.position.set(0, -0.028, -0.145);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    screenMat: core.screenMat,
+    waveMat: core.waveMat,
+    radarSweepBar: core.radarSweepBar,
+    antennaTipMat: core.antennaTipMat,
+    pulseRingPrimary: core.pulseRingPrimary,
+    pulseRingSecondary: core.pulseRingSecondary,
+    emitterLight: core.emitterLight,
+  };
 }
 
 /**
