@@ -1,3 +1,4 @@
+import { BUILDING_TRAVERSAL, LocalStairSpec } from './buildingTraversal';
 import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
 import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
 import {
@@ -6,7 +7,7 @@ import {
   getRampSurfaceYAtPoint,
   WALL_HEIGHT,
 } from './structures';
-import { BuildingEntity, dirDelta, StructureEntity, TILE_SIZE, WorldState } from './types';
+import { BuildingEntity, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
 import {
   CHUNK_SIZE,
   generateChunkContent,
@@ -43,6 +44,33 @@ export interface CylinderCollider {
   maxY: number;
 }
 
+export interface WorldStairVolume {
+  buildingKey: string;
+  originX: number;
+  originZ: number;
+  rotY: number;
+  baseY: number;
+  spec: LocalStairSpec;
+}
+
+export interface WorldLadder {
+  buildingKey: string;
+  /** World center of the ladder face */
+  wx: number;
+  wz: number;
+  /** World outward unit normal pointing AWAY from the building wall toward the climber */
+  nx: number;
+  nz: number;
+  /** World tangent unit vector along the ladder rungs */
+  tx: number;
+  tz: number;
+  halfWidth: number;
+  bottomY: number;
+  topY: number;
+  /** Inward step distance from (wx, wz) onto the top deck when finishing a climb */
+  topStepIn: number;
+}
+
 /** Transforms a local point inside a Three.js Y-rotated group into world (x, z). */
 function localToWorldXZ(
   originX: number,
@@ -57,6 +85,110 @@ function localToWorldXZ(
     x: originX + lx * c + lz * s,
     z: originZ - lx * s + lz * c,
   };
+}
+
+function worldToLocalXZ(
+  originX: number,
+  originZ: number,
+  rotY: number,
+  wx: number,
+  wz: number
+): { lx: number; lz: number } {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  const dx = wx - originX;
+  const dz = wz - originZ;
+  return {
+    lx: dx * c - dz * s,
+    lz: dx * s + dz * c,
+  };
+}
+
+/** Evaluates stair surface Y at world (wx, wz) if the player is within the stair flight footprint. */
+function sampleWorldStairY(stair: WorldStairVolume, wx: number, wz: number): number | null {
+  const { lx, lz } = worldToLocalXZ(stair.originX, stair.originZ, stair.rotY, wx, wz);
+  const s = stair.spec;
+  const coord = s.axis === 'z' ? lz : lx;
+  const perp = s.axis === 'z' ? lx : lz;
+  if (Math.abs(perp - s.centerPerp) > s.halfWidth + PLAYER_RADIUS * 0.45) {
+    return null;
+  }
+  const minC = Math.min(s.startCoord, s.endCoord);
+  const maxC = Math.max(s.startCoord, s.endCoord);
+  if (coord < minC - 0.35 || coord > maxC + 0.35) {
+    return null;
+  }
+  const span = s.endCoord - s.startCoord;
+  const t = Math.abs(span) > 1e-5 ? Math.max(0, Math.min(1, (coord - s.startCoord) / span)) : 0;
+  return stair.baseY + s.bottomY + t * (s.topY - s.bottomY);
+}
+
+/** Finds a climbable building ladder near world (px, feetY, pz), if any. */
+export function findNearbyLadder(
+  state: WorldState,
+  px: number,
+  feetY: number,
+  pz: number
+): { ladder: WorldLadder; distOut: number; lateral: number } | null {
+  let best: { ladder: WorldLadder; distOut: number; lateral: number; score: number } | null = null;
+  for (const b of Object.values(state.buildings)) {
+    const trav = BUILDING_TRAVERSAL[b.type];
+    if (!trav?.ladders || trav.ladders.length === 0) continue;
+    const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 3.0;
+    if (Math.abs(center.cx - px) > maxSpan || Math.abs(center.cz - pz) > maxSpan) continue;
+
+    const originX = b.gx * TILE_SIZE;
+    const originZ = b.gz * TILE_SIZE;
+    const rotY = -b.dir * (Math.PI / 2);
+    const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    const bKey = tileKey(b.gx, b.gz);
+
+    for (const l of trav.ladders) {
+      const wp = localToWorldXZ(originX, originZ, rotY, l.lx, l.lz);
+      const wnx = l.nx * c + l.nz * s;
+      const wnz = -l.nx * s + l.nz * c;
+      const wtx = -wnz;
+      const wtz = wnx;
+      const dx = px - wp.x;
+      const dz = pz - wp.z;
+      const distOut = dx * wnx + dz * wnz;
+      const lateral = dx * wtx + dz * wtz;
+      const halfWidth = (l.width ?? 0.52) * 0.5;
+      const bottomY = baseY + l.bottomY;
+      const topY = baseY + l.topY;
+
+      if (feetY < bottomY - 0.55 || feetY > topY + 0.42) continue;
+      if (Math.abs(lateral) > halfWidth + 0.34) continue;
+      if (distOut < -0.45 || distOut > 0.78) continue;
+
+      const score = Math.abs(distOut - 0.44) + Math.abs(lateral) * 0.6;
+      if (!best || score < best.score) {
+        best = {
+          ladder: {
+            buildingKey: bKey,
+            wx: wp.x,
+            wz: wp.z,
+            nx: wnx,
+            nz: wnz,
+            tx: wtx,
+            tz: wtz,
+            halfWidth,
+            bottomY,
+            topY,
+            topStepIn: l.topStepIn ?? 0.68,
+          },
+          distOut,
+          lateral,
+          score,
+        };
+      }
+    }
+  }
+  return best ? { ladder: best.ladder, distOut: best.distOut, lateral: best.lateral } : null;
 }
 
 function buildStaticOBBs(): OBBCollider[] {
@@ -631,12 +763,46 @@ export function resolvePlayerCollisions(
       obbs.push(sb);
     }
   }
+  const nearbyStairs: WorldStairVolume[] = [];
   for (const b of Object.values(state.buildings)) {
     const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 2.5;
+    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 3.0;
     if (Math.abs(center.cx - px) <= maxSpan && Math.abs(center.cz - pz) <= maxSpan) {
-      obbs.push(getBuildingCollider(b, state));
+      const trav = BUILDING_TRAVERSAL[b.type];
+      if (trav) {
+        const originX = b.gx * TILE_SIZE;
+        const originZ = b.gz * TILE_SIZE;
+        const rotY = -b.dir * (Math.PI / 2);
+        const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+        const bKey = tileKey(b.gx, b.gz);
+        for (const box of trav.colliders) {
+          const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
+          obbs.push({
+            cx: wp.x,
+            cz: wp.z,
+            halfX: box.halfX,
+            halfZ: box.halfZ,
+            rotY,
+            minY: baseY + box.minY,
+            maxY: baseY + box.maxY,
+          });
+        }
+        if (trav.stairs) {
+          for (const st of trav.stairs) {
+            nearbyStairs.push({
+              buildingKey: bKey,
+              originX,
+              originZ,
+              rotY,
+              baseY,
+              spec: st,
+            });
+          }
+        }
+      } else {
+        obbs.push(getBuildingCollider(b, state));
+      }
     }
   }
 
@@ -712,9 +878,22 @@ export function resolvePlayerCollisions(
   }
 
   // 3. Horizontal collision push-out (2 iterations for silky corner sliding)
+  // Pre-check if player is currently climbing/descending a machine exterior staircase so the adjacent
+  // deck wall does not block stepping cleanly onto the stair landing.
+  let activeStairTopY = -Infinity;
+  for (const st of nearbyStairs) {
+    const sy = sampleWorldStairY(st, px, pz);
+    if (sy !== null && prevFeetY >= sy - 0.65 && feetY <= sy + 0.55) {
+      activeStairTopY = Math.max(activeStairTopY, st.baseY + st.spec.topY);
+    }
+  }
+
   for (let pass = 0; pass < 2; pass++) {
     for (const obb of obbs) {
       if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY >= obb.maxY - STEP_TOLERANCE) {
+        continue;
+      }
+      if (activeStairTopY > -Infinity && obb.maxY <= activeStairTopY + 0.18 && feetY >= activeStairTopY - 1.35) {
         continue;
       }
       if (feetY >= obb.maxY || feetY + PLAYER_HEIGHT <= obb.minY) continue;
@@ -788,6 +967,14 @@ export function resolvePlayerCollisions(
       if (prevFeetY >= rampY - 0.55 && feetY <= rampY + 0.35) {
         supportY = Math.max(supportY, rampY);
       }
+    }
+  }
+
+  // Smooth continuous walking up & down exterior factory machine staircases (Orbital Uplink, Manufacturer, Fission Reactor)
+  for (const st of nearbyStairs) {
+    const stairY = sampleWorldStairY(st, px, pz);
+    if (stairY !== null && prevFeetY >= stairY - 0.65 && feetY <= stairY + 0.45) {
+      supportY = Math.max(supportY, stairY);
     }
   }
 

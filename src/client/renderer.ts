@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BUILDING_TRAVERSAL } from '../shared/buildingTraversal';
 import {
   BELT_TIERS,
   BeltPortKind,
@@ -13731,6 +13732,14 @@ export class WorldRenderer {
       addBox(0.08, 0.18, 5.65, stairX - 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
       addBox(0.08, 0.18, 5.65, stairX + 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
       addBox(0.06, 0.06, 5.65, stairX - 0.48, 3.25, 4.9, chromeMat, -0.68, 0, 0);
+      // Top stair landing pad at z = 7.55 connecting the exterior diagonal staircase cleanly onto the y = 4.42 containment deck
+      addBox(1.06, 0.16, 1.25, stairX, 4.42, 7.55, grateMat);
+      for (const railY of [4.98, 5.46]) {
+        addBox(0.065, 0.065, 1.25, stairX - 0.5, railY, 7.55, chromeMat);
+        addBox(1.06, 0.065, 0.065, stairX, railY, 8.14, chromeMat);
+      }
+      addBox(0.07, 1.06, 0.07, stairX - 0.5, 4.96, 8.14, darkSteelMat);
+      addBox(0.07, 1.06, 0.07, stairX + 0.5, 4.96, 8.14, darkSteelMat);
 
       // --- 6. AUTHORITATIVE FLUSH I/O PORTS ---
       // 6a. Rear Orange Fuel-Rod Belt INPUT Chute (lx = 2 -> x = 4.0, z = +13.005)
@@ -14583,6 +14592,87 @@ export class WorldRenderer {
     if (ports && !hasCustomPorts) {
       for (const slot of ports) {
         addPortSlot(slot);
+      }
+    }
+
+    // Mount climbable Marathon industrial service ladders directly from the shared traversal spec
+    const travSpec = BUILDING_TRAVERSAL[type];
+    if (travSpec?.ladders) {
+      const ladRailMat = new THREE.MeshStandardMaterial({ color: '#242b35', roughness: 0.38, metalness: 0.52 });
+      const ladRungMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.24, metalness: 0.54 });
+      const ladLimeMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        emissive: '#4d6608',
+        emissiveIntensity: 0.25,
+        roughness: 0.26,
+        metalness: 0.14,
+      });
+      const ladTealMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        emissive: '#084e43',
+        emissiveIntensity: 0.25,
+        roughness: 0.26,
+        metalness: 0.14,
+      });
+
+      for (const lad of travSpec.ladders) {
+        if (!lad.renderMesh) continue;
+        const ladGroup = new THREE.Group();
+        const halfW = (lad.width ?? 0.52) * 0.5;
+        const climbH = Math.max(0.6, lad.topY - lad.bottomY);
+        const railH = climbH + 0.78;
+        const accentMat = lad.accent === 'teal' ? ladTealMat : lad.accent === 'steel' ? ladRungMat : ladLimeMat;
+
+        // Build ladder in local +Z outward space, then orient to (lad.nx, lad.nz)
+        const railGeo = new THREE.CylinderGeometry(0.032, 0.032, railH, 8);
+        const topGripGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.56, 8);
+        const topHoopsGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.36, 8);
+        for (const sx of [-halfW, halfW]) {
+          const rail = new THREE.Mesh(railGeo, ladRailMat);
+          rail.position.set(sx, lad.bottomY + railH * 0.5, 0);
+          rail.castShadow = true;
+          ladGroup.add(rail);
+
+          // High-visibility safety grip sleeve on top stanchion rising above the deck
+          const grip = new THREE.Mesh(topGripGeo, accentMat);
+          grip.position.set(sx, lad.topY + 0.48, 0);
+          ladGroup.add(grip);
+
+          // Curved return rail anchoring back into the roof/balcony deck edge
+          const topReturn = new THREE.Mesh(topHoopsGeo, accentMat);
+          topReturn.rotation.x = Math.PI / 2;
+          topReturn.position.set(sx, lad.topY + 0.76, -0.18);
+          ladGroup.add(topReturn);
+        }
+
+        // Brushed-chrome rungs every 0.32m (bottom entry rung accented for instant readability)
+        const rungStep = 0.32;
+        const rungCount = Math.max(2, Math.floor((climbH - 0.1) / rungStep) + 1);
+        const rungGeo = new THREE.CylinderGeometry(0.02, 0.02, halfW * 2 + 0.02, 8);
+        rungGeo.rotateZ(Math.PI / 2);
+        for (let r = 0; r < rungCount; r++) {
+          const ry = lad.bottomY + 0.24 + r * rungStep;
+          if (ry > lad.topY - 0.04) break;
+          const rung = new THREE.Mesh(rungGeo, r === 0 ? accentMat : ladRungMat);
+          rung.position.set(0, ry, 0);
+          ladGroup.add(rung);
+        }
+
+        // Structural stand-off mounting brackets tying rails cleanly back into the machine wall
+        const bracketGeo = new THREE.BoxGeometry(0.07, 0.07, 0.26);
+        const bracketCount = Math.max(2, Math.ceil(climbH / 1.65) + 1);
+        for (let bi = 0; bi < bracketCount; bi++) {
+          const by = lad.bottomY + 0.45 + (bi / Math.max(1, bracketCount - 1)) * Math.max(0.2, climbH - 0.65);
+          for (const sx of [-halfW, halfW]) {
+            const br = new THREE.Mesh(bracketGeo, ladRailMat);
+            br.position.set(sx, by, -0.13);
+            ladGroup.add(br);
+          }
+        }
+
+        ladGroup.position.set(lad.lx, 0, lad.lz);
+        ladGroup.rotation.y = Math.atan2(lad.nx, lad.nz);
+        group.add(ladGroup);
       }
     }
 

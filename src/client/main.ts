@@ -1388,7 +1388,12 @@ function frame(now: number): void {
       ? BUILDINGS[activeDismantleStructure.type].name
       : null;
 
-  if (dismantleProgress > 0 && dismantleTargetKey && activeDismantleName) {
+  if (controller.climbingLadder) {
+    const climbHint = isGp
+      ? '<span class="xb-shoulder">LS</span> Climb &nbsp;•&nbsp; <span class="xb-btn xb-a">A</span> Jump Off'
+      : '<kbd>W</kbd>/<kbd>S</kbd> Climb &nbsp;•&nbsp; <kbd>SHIFT</kbd> Fast &nbsp;•&nbsp; <kbd>SPACE</kbd> Jump Off';
+    ui.setTargetPromptHtml(`<span style="color:#b8e617;font-weight:800">▲ LADDER</span> &nbsp;•&nbsp; ${climbHint}`);
+  } else if (dismantleProgress > 0 && dismantleTargetKey && activeDismantleName) {
     const pct = Math.min(100, Math.round(dismantleProgress * 100));
     ui.setTargetPromptHtml(
       `<div>${dismantleGlyph} Dismantling ${activeDismantleName} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,

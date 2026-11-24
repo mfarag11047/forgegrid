@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { resolvePlayerCollisions } from '../shared/collision';
+import {
+  findNearbyLadder,
+  PLAYER_EYE_HEIGHT,
+  resolvePlayerCollisions,
+  WorldLadder,
+} from '../shared/collision';
 import { Dir, StructureType, WorldState } from '../shared/types';
 import { GamepadFrameState } from './gamepad';
 import { WorldRenderer } from './renderer';
@@ -40,6 +45,8 @@ export class FirstPersonController {
 
   private velocityY = 0;
   private onGround = true;
+  private activeLadder: WorldLadder | null = null;
+  private ladderCooldown = 0;
   public lastMoveSpeed = 0;
   private keys = new Set<string>();
   private isPointerLocked = false;
@@ -120,13 +127,27 @@ export class FirstPersonController {
     return this.onGround;
   }
 
+  public get climbingLadder(): boolean {
+    return this.activeLadder !== null;
+  }
+
   public update(dt: number, modalOpen: boolean, worldState: WorldState, gp?: GamepadFrameState): void {
     const prevX = this.position.x;
     const prevY = this.position.y;
     const prevZ = this.position.z;
+    const prevFeetY = prevY - PLAYER_EYE_HEIGHT;
+
+    if (this.ladderCooldown > 0) {
+      this.ladderCooldown = Math.max(0, this.ladderCooldown - dt);
+    }
 
     let nextX = prevX;
     let nextZ = prevZ;
+    let forwardInput = 0;
+    let strafeInput = 0;
+    let jumpPressed = false;
+    let sprinting = false;
+    const moveDir = new THREE.Vector3();
 
     if (!modalOpen) {
       // Arrow-key look fallback + Xbox Right Stick analog look
@@ -143,36 +164,162 @@ export class FirstPersonController {
         this.pitch = THREE.MathUtils.clamp(this.pitch + gp.lookY * gpPitchSpeed * dt, -1.42, 1.42);
       }
 
-      const sprinting = this.keys.has('ShiftLeft') || Boolean(gp?.sprint);
-      const moveSpeed = sprinting ? 13 : 7.5;
+      sprinting = this.keys.has('ShiftLeft') || Boolean(gp?.sprint);
+      if (this.keys.has('KeyW')) forwardInput += 1;
+      if (this.keys.has('KeyS')) forwardInput -= 1;
+      if (this.keys.has('KeyD')) strafeInput += 1;
+      if (this.keys.has('KeyA')) strafeInput -= 1;
+
+      if (gp && (gp.moveX !== 0 || gp.moveY !== 0)) {
+        forwardInput += gp.moveY;
+        strafeInput += gp.moveX;
+      }
+      forwardInput = THREE.MathUtils.clamp(forwardInput, -1, 1);
+      strafeInput = THREE.MathUtils.clamp(strafeInput, -1, 1);
+
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      const move = new THREE.Vector3();
+      moveDir.addScaledVector(forward, forwardInput);
+      moveDir.addScaledVector(right, strafeInput);
 
-      if (this.keys.has('KeyW')) move.add(forward);
-      if (this.keys.has('KeyS')) move.sub(forward);
-      if (this.keys.has('KeyD')) move.add(right);
-      if (this.keys.has('KeyA')) move.sub(right);
+      jumpPressed = this.keys.has('Space') || Boolean(gp?.jumpPressed);
+    }
 
-      // Blend analog Xbox Left Stick movement seamlessly
-      if (gp && (gp.moveX !== 0 || gp.moveY !== 0)) {
-        move.addScaledVector(forward, gp.moveY);
-        move.addScaledVector(right, gp.moveX);
-      }
-
-      const len = move.length();
-      if (len > 0) {
-        const scale = Math.min(1, len);
-        const desiredSpeed = moveSpeed * scale;
-        move.divideScalar(len).multiplyScalar(desiredSpeed * dt);
-        nextX += move.x;
-        nextZ += move.z;
-      }
-
-      if ((this.keys.has('Space') || gp?.jumpPressed) && this.onGround) {
-        this.velocityY = 7.2;
+    // Active ladder climbing mode (suspend gravity, climb smoothly up/down, mantle top deck, or jump off!)
+    if (this.activeLadder) {
+      const lad = this.activeLadder;
+      if (!worldState.buildings[lad.buildingKey]) {
+        this.activeLadder = null;
+      } else if (jumpPressed) {
+        this.activeLadder = null;
+        this.ladderCooldown = 0.35;
+        this.velocityY = 5.6;
         this.onGround = false;
+        this.position.set(prevX + lad.nx * 0.36, prevY + 0.08, prevZ + lad.nz * 0.36);
+        this.camera.position.copy(this.position);
+        this.camera.rotation.y = this.yaw;
+        this.camera.rotation.x = this.pitch;
+        return;
+      } else {
+        const climbInput = forwardInput > 0.05 && this.pitch < -0.58 ? -forwardInput : forwardInput;
+        const climbSpeed = sprinting ? 7.2 : 5.0;
+        let nextFeetY = prevFeetY + climbInput * climbSpeed * dt;
+
+        // Subtle lateral movement along the rungs; strafing off the side dismounts cleanly
+        const curLat = (prevX - lad.wx) * lad.tx + (prevZ - lad.wz) * lad.tz;
+        const rightX = Math.cos(this.yaw);
+        const rightZ = -Math.sin(this.yaw);
+        const latAlign = rightX * lad.tx + rightZ * lad.tz >= 0 ? 1 : -1;
+        const nextLat = curLat + strafeInput * latAlign * 2.4 * dt;
+
+        if (Math.abs(nextLat) > lad.halfWidth + 0.38) {
+          this.activeLadder = null;
+          this.ladderCooldown = 0.28;
+        } else if (nextFeetY >= lad.topY - 0.08 && climbInput > 0.05) {
+          // Mantle cleanly onto the top catwalk / balcony / rooftop deck!
+          const landX = lad.wx - lad.nx * lad.topStepIn;
+          const landZ = lad.wz - lad.nz * lad.topStepIn;
+          this.position.set(landX, lad.topY + 0.04 + PLAYER_EYE_HEIGHT, landZ);
+          this.velocityY = 0;
+          this.onGround = true;
+          this.activeLadder = null;
+          this.ladderCooldown = 0.35;
+          this.lastMoveSpeed = climbSpeed;
+          this.camera.position.copy(this.position);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          return;
+        } else if (nextFeetY <= lad.bottomY + 0.04 && climbInput < -0.05) {
+          // Step cleanly off the bottom rung onto the ground or lower deck
+          nextFeetY = Math.max(nextFeetY, lad.bottomY);
+          const offX = lad.wx + lad.nx * 0.56 + lad.tx * THREE.MathUtils.clamp(nextLat, -lad.halfWidth, lad.halfWidth);
+          const offZ = lad.wz + lad.nz * 0.56 + lad.tz * THREE.MathUtils.clamp(nextLat, -lad.halfWidth, lad.halfWidth);
+          this.position.set(offX, nextFeetY + PLAYER_EYE_HEIGHT, offZ);
+          this.velocityY = 0;
+          this.onGround = true;
+          this.activeLadder = null;
+          this.ladderCooldown = 0.28;
+          this.lastMoveSpeed = climbSpeed;
+          this.camera.position.copy(this.position);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          return;
+        } else {
+          nextFeetY = THREE.MathUtils.clamp(nextFeetY, lad.bottomY, lad.topY);
+          const clampedLat = THREE.MathUtils.clamp(nextLat, -lad.halfWidth - 0.1, lad.halfWidth + 0.1);
+          const targetX = lad.wx + lad.nx * 0.48 + lad.tx * clampedLat;
+          const targetZ = lad.wz + lad.nz * 0.48 + lad.tz * clampedLat;
+          const blend = Math.min(1, dt * 14);
+          const outX = prevX + (targetX - prevX) * blend;
+          const outZ = prevZ + (targetZ - prevZ) * blend;
+          this.position.set(outX, nextFeetY + PLAYER_EYE_HEIGHT, outZ);
+          this.velocityY = 0;
+          this.onGround = false;
+          this.lastMoveSpeed = Math.abs(climbInput) * climbSpeed;
+          this.camera.position.copy(this.position);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          return;
+        }
       }
+    }
+
+    // Normal walking / jumping movement
+    const moveSpeed = sprinting ? 13 : 7.5;
+    const len = moveDir.length();
+    if (len > 0) {
+      const scale = Math.min(1, len);
+      const desiredSpeed = moveSpeed * scale;
+      const stepVec = moveDir.clone().divideScalar(len).multiplyScalar(desiredSpeed * dt);
+      nextX += stepVec.x;
+      nextZ += stepVec.z;
+    }
+
+    // Auto-engage nearby building ladder when walking into its rungs (or stepping onto top rung to descend)
+    if (!modalOpen && this.ladderCooldown <= 0) {
+      const hit = findNearbyLadder(worldState, nextX, prevFeetY, nextZ);
+      if (hit) {
+        const lad = hit.ladder;
+        const unitMoveX = len > 0.01 ? moveDir.x / len : 0;
+        const unitMoveZ = len > 0.01 ? moveDir.z / len : 0;
+        const moveIntoWall = -(unitMoveX * lad.nx + unitMoveZ * lad.nz);
+        const moveOutward = unitMoveX * lad.nx + unitMoveZ * lad.nz;
+        const nearTop = prevFeetY >= lad.topY - 0.35;
+
+        const shouldGrabFromWall =
+          !nearTop &&
+          hit.distOut >= -0.05 &&
+          hit.distOut <= 0.72 &&
+          (moveIntoWall > 0.18 || (!this.onGround && hit.distOut <= 0.62));
+        const shouldGrabFromTop =
+          nearTop &&
+          hit.distOut >= -0.35 &&
+          hit.distOut <= 0.65 &&
+          (moveOutward > 0.25 || (forwardInput < -0.15 && hit.distOut > -0.15));
+
+        if (shouldGrabFromWall || shouldGrabFromTop) {
+          this.activeLadder = lad;
+          this.velocityY = 0;
+          this.onGround = false;
+          const startFeetY = shouldGrabFromTop
+            ? Math.min(prevFeetY, lad.topY - 0.2)
+            : Math.max(prevFeetY, lad.bottomY + 0.08);
+          this.position.set(
+            lad.wx + lad.nx * 0.48 + lad.tx * THREE.MathUtils.clamp(hit.lateral, -lad.halfWidth, lad.halfWidth),
+            startFeetY + PLAYER_EYE_HEIGHT,
+            lad.wz + lad.nz * 0.48 + lad.tz * THREE.MathUtils.clamp(hit.lateral, -lad.halfWidth, lad.halfWidth)
+          );
+          this.camera.position.copy(this.position);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          return;
+        }
+      }
+    }
+
+    if (jumpPressed && this.onGround) {
+      this.velocityY = 7.2;
+      this.onGround = false;
     }
 
     // Gravity & physical collision resolution (passing wasOnGround for smooth downhill hill-snapping!)
