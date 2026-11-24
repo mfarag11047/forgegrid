@@ -4307,6 +4307,739 @@ function buildPartCupPowder(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 06 — ELECTRONICS, CIRCUITS, COMPUTE & QUANTUM PROCESSORS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #043 Logic Limiter (`elec_logic_lim`)
+ * Chalk-white ceramic square micro-circuit substrate with centered black silicon die,
+ * dual rows of gleaming gold DIP leg pins, and a glowing cyan micro status LED.
+ */
+function buildElecLogicLim(): THREE.Group {
+  const g = new THREE.Group();
+  const ceramicMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.28, metalness: 0.1 });
+  const siliconMat = new THREE.MeshStandardMaterial({ color: '#1d222c', roughness: 0.36, metalness: 0.4 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#805a00',
+    emissiveIntensity: 0.24,
+  });
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: '#5cf9f0',
+    emissive: '#06d6c4',
+    emissiveIntensity: 1.5,
+    roughness: 0.16,
+  });
+
+  // Ceramic square chip carrier body lifted cleanly on gold DIP legs
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.052, 0.36), ceramicMat);
+  body.position.y = 0.08;
+  g.add(body);
+
+  // Dark matte silicon IC die centered on top + tiny perimeter leads
+  const die = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.022, 0.165), siliconMat);
+  die.position.y = 0.114;
+  g.add(die);
+
+  // Glowing cyan micro status indicator strip
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.11), ledMat);
+  led.position.set(-0.125, 0.106, 0.04);
+  g.add(led);
+
+  // Two rows of 8 gleaming gold DIP leg pins along left & right flanks
+  const pinGeo = new THREE.BoxGeometry(0.016, 0.072, 0.016);
+  for (const sx of [-0.155, 0.155]) {
+    for (let i = 0; i < 8; i++) {
+      const pz = -0.14 + i * 0.04;
+      const pin = new THREE.Mesh(pinGeo, goldMat);
+      pin.position.set(sx, 0.036, pz);
+      g.add(pin);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #047 Thoughtwave Oscillator (`elec_oscillator`)
+ * Anodized matte-black aluminum housing with recessed top cradle exposing twin glowing
+ * violet-magenta vacuum oscillator tubes and front gold terminal pins.
+ */
+function buildElecOscillator(): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: '#232833',
+    roughness: 0.36,
+    metalness: 0.5,
+    emissive: '#0b0e14',
+    emissiveIntensity: 0.18,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#f2d4ff',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.36,
+  });
+  const filamentMat = new THREE.MeshStandardMaterial({
+    color: '#f094ff',
+    emissive: '#c026d3',
+    emissiveIntensity: 1.85,
+    roughness: 0.15,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f2c444',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#755000',
+    emissiveIntensity: 0.22,
+  });
+  const silverCapMat = new THREE.MeshStandardMaterial({ color: '#b8c4d4', roughness: 0.24, metalness: 0.54 });
+
+  // Lower dark aluminum chassis + raised side walls framing the recessed tube bay
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.115, 0.44), bodyMat);
+  base.position.y = 0.058;
+  g.add(base);
+  for (const sx of [-1, 1]) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.085, 0.44), bodyMat);
+    wall.position.set(sx * 0.134, 0.145, 0);
+    g.add(wall);
+  }
+  for (const sz of [-1, 1]) {
+    const endWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.085, 0.042), bodyMat);
+    endWall.position.set(0, 0.145, sz * 0.199);
+    g.add(endWall);
+  }
+
+  // Twin horizontal glowing violet-magenta glass vacuum oscillator tubes
+  for (const tx of [-0.062, 0.062]) {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.3, 16), glassMat);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(tx, 0.15, 0);
+    g.add(tube);
+
+    const fil = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 12), filamentMat);
+    fil.rotation.x = Math.PI / 2;
+    fil.position.set(tx, 0.15, 0);
+    g.add(fil);
+
+    for (const sz of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.04, 14), silverCapMat);
+      cap.rotation.x = Math.PI / 2;
+      cap.position.set(tx, 0.15, sz * 0.15);
+      g.add(cap);
+    }
+  }
+
+  // Front gleaming gold connector pin array
+  for (const px of [-0.08, -0.04, 0.04, 0.08]) {
+    for (const py of [0.05, 0.085]) {
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.065, 8), goldMat);
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set(px, py, 0.245);
+      g.add(pin);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #067 Fractal Circuit (`elec_fractal`)
+ * Matte teal-green PCB expansion card with notched gleaming gold edge-connector fingers,
+ * centered dark ASIC processor chip, SMD capacitors, and copper trace buses.
+ */
+function buildElecFractal(): THREE.Group {
+  const g = new THREE.Group();
+  const pcbMat = new THREE.MeshStandardMaterial({
+    color: '#22665e',
+    roughness: 0.42,
+    metalness: 0.16,
+    emissive: '#0a2622',
+    emissiveIntensity: 0.2,
+  });
+  const icMat = new THREE.MeshStandardMaterial({ color: '#1e242e', roughness: 0.42, metalness: 0.35 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#7d5800',
+    emissiveIntensity: 0.24,
+  });
+  const smdMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.28, metalness: 0.5 });
+
+  // Main matte teal PCB board
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.026, 0.42), pcbMat);
+  board.position.set(0, 0.013, -0.025);
+  g.add(board);
+
+  // Notched gold edge-connector finger tabs along front edge
+  const tabL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.068), goldMat);
+  tabL.position.set(-0.08, 0.012, 0.215);
+  g.add(tabL);
+  const tabR = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.024, 0.068), goldMat);
+  tabR.position.set(0.122, 0.012, 0.215);
+  g.add(tabR);
+
+  // Central square ASIC processor chip + secondary memory chips
+  const mainChip = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.026, 0.115), icMat);
+  mainChip.position.set(0, 0.036, -0.02);
+  g.add(mainChip);
+
+  const subChips: Array<[number, number, number, number]> = [
+    [-0.11, -0.13, 0.06, 0.08],
+    [0.11, -0.12, 0.07, 0.06],
+    [-0.11, 0.09, 0.065, 0.055],
+    [0.11, 0.08, 0.055, 0.075],
+  ];
+  for (const [cx, cz, cw, cd] of subChips) {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.018, cd), icMat);
+    ch.position.set(cx, 0.032, cz);
+    g.add(ch);
+  }
+
+  // Gold circuit trace buses & tiny metallic SMD capacitors
+  for (const tx of [-0.04, 0.0, 0.04]) {
+    const trace = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.006, 0.34), goldMat);
+    trace.position.set(tx, 0.028, 0.0);
+    g.add(trace);
+  }
+  for (let i = 0; i < 6; i++) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.028, 10), smdMat);
+    cap.position.set(-0.13 + (i % 3) * 0.13, 0.038, i < 3 ? -0.185 : 0.145);
+    g.add(cap);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #068 Synapse Connector (`elec_synapse`)
+ * Chunky chalk-white & anodized cyan-teal Marathon industrial plug module with a knurled
+ * rear locking collar and dense double row of gleaming gold precision bus pins.
+ */
+function buildElecSynapse(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.24, metalness: 0.1 });
+  const cyanMat = new THREE.MeshStandardMaterial({
+    color: '#2aaad0',
+    roughness: 0.26,
+    metalness: 0.24,
+    emissive: '#0c4a63',
+    emissiveIntensity: 0.24,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1d232c', roughness: 0.5, metalness: 0.35 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#7d5800',
+    emissiveIntensity: 0.24,
+  });
+
+  const y = 0.095;
+
+  // Chalk-white central ergonomic plug chassis
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.24), whiteMat);
+  body.position.set(0, y, -0.02);
+  g.add(body);
+
+  // Anodized cyan-teal front connector shroud hood
+  const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.145, 0.12), cyanMat);
+  shroud.position.set(0, y, 0.145);
+  g.add(shroud);
+  const cavity = new THREE.Mesh(new THREE.BoxGeometry(0.265, 0.1, 0.06), darkMat);
+  cavity.position.set(0, y, 0.185);
+  g.add(cavity);
+
+  // Double row of 10 gleaming gold bus pins extending cleanly from the cyan shroud
+  const pinGeo = new THREE.BoxGeometry(0.012, 0.012, 0.085);
+  for (const py of [y - 0.022, y + 0.022]) {
+    for (let i = 0; i < 10; i++) {
+      const px = -0.108 + i * 0.024;
+      const pin = new THREE.Mesh(pinGeo, goldMat);
+      pin.position.set(px, py, 0.22);
+      g.add(pin);
+    }
+  }
+
+  // Knurled cylindrical cyan-teal & white rear cable locking collar
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.094, 0.065, 18), whiteMat);
+  neck.rotation.x = Math.PI / 2;
+  neck.position.set(0, y, -0.165);
+  g.add(neck);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.085, 18), cyanMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, y, -0.225);
+  g.add(collar);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #082 CyberAcme Compute Core (`elec_compute`)
+ * Heavy chalk-white & matte-black modular CyberAcme server blade brick with dense top
+ * radiator heatsink fins, glowing cyan LED front diagnostic matrix, and gold side pins.
+ */
+function buildElecCompute(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#edf2f7', roughness: 0.24, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.44, metalness: 0.44 });
+  const finMat = new THREE.MeshStandardMaterial({
+    color: '#b8c4d4',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#1b2432',
+    emissiveIntensity: 0.16,
+  });
+  const cyanLedMat = new THREE.MeshStandardMaterial({
+    color: '#4af7e8',
+    emissive: '#06d6c4',
+    emissiveIntensity: 1.55,
+    roughness: 0.16,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+  });
+
+  // Main dark inner chassis core
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.23, 0.44), darkMat);
+  core.position.y = 0.115;
+  g.add(core);
+
+  // Chalk-white front & rear armor cowls framing the recessed top heatsink
+  const frontCowl = new THREE.Mesh(new THREE.BoxGeometry(0.305, 0.245, 0.12), whiteMat);
+  frontCowl.position.set(0, 0.124, 0.145);
+  g.add(frontCowl);
+  const rearCowl = new THREE.Mesh(new THREE.BoxGeometry(0.305, 0.245, 0.12), whiteMat);
+  rearCowl.position.set(0, 0.124, -0.145);
+  g.add(rearCowl);
+  // Lower white side skirts
+  for (const sx of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.12, 0.44), whiteMat);
+    skirt.position.set(sx * 0.145, 0.068, 0);
+    g.add(skirt);
+  }
+
+  // Dense brushed-aluminum top cooling fin array spanning the middle bay
+  for (let i = 0; i < 11; i++) {
+    const fx = -0.11 + i * 0.022;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.085, 0.2), finMat);
+    fin.position.set(fx, 0.228, 0);
+    g.add(fin);
+  }
+
+  // Front dark backplane face glowing with cyan LED diagnostic matrix dots + gold pin columns
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.2, 0.02), darkMat);
+  frontPlate.position.set(0, 0.12, 0.215);
+  g.add(frontPlate);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      const dot = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, 0.014), cyanLedMat);
+      dot.position.set(-0.048 + c * 0.032, 0.145 + r * 0.028, 0.226);
+      g.add(dot);
+    }
+  }
+  for (const sx of [-0.105, 0.105]) {
+    const pinBar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.026), goldMat);
+    pinBar.position.set(sx, 0.12, 0.226);
+    g.add(pinBar);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #097 Telemetry Relay Unit (`elec_relay`)
+ * Chalk-white & deep teal-blue rounded transceiver base unit with twin gold SMA coax ports,
+ * green status LED, and a tilted diamond-shaped copper directional micro-dish antenna on top.
+ */
+function buildElecRelay(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.24, metalness: 0.1 });
+  const tealBaseMat = new THREE.MeshStandardMaterial({
+    color: '#176e7f',
+    roughness: 0.3,
+    metalness: 0.2,
+    emissive: '#072c36',
+    emissiveIntensity: 0.22,
+  });
+  const copperDishMat = new THREE.MeshStandardMaterial({
+    color: '#f09c68',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#753810',
+    emissiveIntensity: 0.22,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.22,
+    metalness: 0.54,
+  });
+  const greenLedMat = new THREE.MeshStandardMaterial({
+    color: '#4ade80',
+    emissive: '#22c55e',
+    emissiveIntensity: 1.5,
+  });
+
+  // Lower deep-teal transceiver chassis + upper chalk-white deck plate
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.095, 0.34), tealBaseMat);
+  lower.position.y = 0.048;
+  g.add(lower);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.386, 0.036, 0.346), whiteMat);
+  deck.position.y = 0.112;
+  g.add(deck);
+
+  // Twin gleaming gold SMA coax connectors on front face + tiny green LED
+  for (const sx of [-0.095, 0.095]) {
+    const coax = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 12), goldMat);
+    coax.rotation.x = Math.PI / 2;
+    coax.position.set(sx, 0.055, 0.19);
+    g.add(coax);
+  }
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.01, 0.012), greenLedMat);
+  led.position.set(0, 0.132, 0.115);
+  g.add(led);
+
+  // Articulated gimbal pedestal + tilted diamond-shaped hammered copper directional micro-dish
+  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.042, 0.12), tealBaseMat);
+  mount.position.set(0, 0.15, -0.02);
+  g.add(mount);
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.09, 12), copperDishMat);
+  stalk.position.set(0, 0.205, -0.02);
+  g.add(stalk);
+
+  const dishGroup = new THREE.Group();
+  dishGroup.position.set(0, 0.285, -0.01);
+  dishGroup.rotation.set(0.32, Math.PI / 4, 0);
+
+  // Concave diamond copper dish constructed from 4 angled petal facets around central feed horn
+  const dishBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.018, 0.24), copperDishMat);
+  dishGroup.add(dishBase);
+  const feedHorn = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.065, 10), whiteMat);
+  feedHorn.position.y = 0.038;
+  dishGroup.add(feedHorn);
+  for (const sign of [-1, 1]) {
+    const lipX = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.032, 0.02), copperDishMat);
+    lipX.position.set(0, 0.018, sign * 0.12);
+    lipX.rotation.x = sign * -0.35;
+    dishGroup.add(lipX);
+    const lipZ = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.032, 0.25), copperDishMat);
+    lipZ.position.set(sign * 0.12, 0.018, 0);
+    lipZ.rotation.z = sign * 0.35;
+    dishGroup.add(lipZ);
+  }
+  g.add(dishGroup);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #098 Paradox Supercomputer (`elec_paradox`)
+ * Iconic chalk-white chamfered exoskeleton cube housing gleaming 24k gold processor dies
+ * surrounded by glowing cyan-blue circuit pin arrays embedded across all 5 visible faces.
+ */
+function buildElecParadox(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.22, metalness: 0.12 });
+  const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#1b202b', roughness: 0.48, metalness: 0.42 });
+  const goldDieMat = new THREE.MeshStandardMaterial({
+    color: '#fad048',
+    roughness: 0.18,
+    metalness: 0.54,
+    emissive: '#8a6000',
+    emissiveIntensity: 0.26,
+  });
+  const cyanBusMat = new THREE.MeshStandardMaterial({
+    color: '#4cf0ff',
+    emissive: '#08b8d8',
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+  });
+
+  const s = 0.35;
+  const h = s * 0.5;
+  const cy = h;
+
+  // Inner dark compute chassis cube
+  const inner = new THREE.Mesh(new THREE.BoxGeometry(s * 0.88, s * 0.88, s * 0.88), darkCoreMat);
+  inner.position.y = cy;
+  g.add(inner);
+
+  // Chalk-white 12-edge chamfered outer exoskeleton frame
+  const b = 0.048;
+  for (const x of [-1, 1]) {
+    for (const y of [-1, 1]) {
+      const ex = new THREE.Mesh(new THREE.BoxGeometry(s, b, b), whiteMat);
+      ex.position.set(0, cy + x * (h - b * 0.45), y * (h - b * 0.45));
+      g.add(ex);
+      const ey = new THREE.Mesh(new THREE.BoxGeometry(b, s, b), whiteMat);
+      ey.position.set(x * (h - b * 0.45), cy, y * (h - b * 0.45));
+      g.add(ey);
+      const ez = new THREE.Mesh(new THREE.BoxGeometry(b, b, s), whiteMat);
+      ez.position.set(x * (h - b * 0.45), cy + y * (h - b * 0.45), 0);
+      g.add(ez);
+    }
+  }
+
+  // Gold processor die + glowing cyan radial bus traces mounted on all 5 visible faces
+  const addProcessorFace = (pos: [number, number, number], rot: [number, number, number]) => {
+    const fg = new THREE.Group();
+    fg.position.set(...pos);
+    fg.rotation.set(...rot);
+
+    // Glowing cyan pin trace grid backing
+    const busH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.012), cyanBusMat);
+    fg.add(busH);
+    const busV = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 0.012), cyanBusMat);
+    fg.add(busV);
+
+    // Raised 24k gold processor die
+    const die = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.135, 0.026), goldDieMat);
+    die.position.z = 0.012;
+    fg.add(die);
+
+    g.add(fg);
+  };
+
+  const fOff = h - 0.022;
+  addProcessorFace([0, cy, fOff], [0, 0, 0]);
+  addProcessorFace([0, cy, -fOff], [0, Math.PI, 0]);
+  addProcessorFace([fOff, cy, 0], [0, Math.PI / 2, 0]);
+  addProcessorFace([-fOff, cy, 0], [0, -Math.PI / 2, 0]);
+  addProcessorFace([0, s - 0.022, 0], [-Math.PI / 2, 0, 0]);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #135 Anomaly Fluctuator (`elec_fluctuator`)
+ * Lavender-slate beveled circuit blade module with twin glowing violet-white circular
+ * harmonic resonance rings and 4 gleaming gold edge contact pads at both ends.
+ */
+function buildElecFluctuator(): THREE.Group {
+  const g = new THREE.Group();
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: '#9b8fb8',
+    roughness: 0.3,
+    metalness: 0.3,
+    emissive: '#261e3d',
+    emissiveIntensity: 0.22,
+  });
+  const bayMat = new THREE.MeshStandardMaterial({ color: '#39344f', roughness: 0.42, metalness: 0.4 });
+  const glowRingMat = new THREE.MeshStandardMaterial({
+    color: '#f2c8ff',
+    emissive: '#b855f7',
+    emissiveIntensity: 1.65,
+    roughness: 0.14,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+  });
+
+  // Sleek lavender-slate beveled chassis slab
+  const body = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.29, topW: 0.265, height: 0.068, botL: 0.48, topL: 0.455 }),
+    shellMat
+  );
+  g.add(body);
+
+  // Recessed dark center bay
+  const bay = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.012, 0.35), bayMat);
+  bay.position.y = 0.066;
+  g.add(bay);
+
+  // Twin side-by-side glowing violet harmonic resonance emitters
+  for (const rz of [-0.09, 0.09]) {
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.012, 10, 22), glowRingMat);
+    outerRing.rotation.x = Math.PI / 2;
+    outerRing.position.set(0, 0.076, rz);
+    g.add(outerRing);
+
+    const innerDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.014, 16), bayMat);
+    innerDisk.position.set(0, 0.075, rz);
+    g.add(innerDisk);
+
+    const innerHalo = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 8, 16), glowRingMat);
+    innerHalo.rotation.x = Math.PI / 2;
+    innerHalo.position.set(0, 0.083, rz);
+    g.add(innerHalo);
+  }
+
+  // 4 gleaming gold edge contact pads along front & rear nose edges
+  for (const sz of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const px = -0.072 + i * 0.048;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.032), goldMat);
+      pad.position.set(px, 0.032, sz * 0.238);
+      g.add(pad);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #145 Superposition Resonator (`elec_super_res`)
+ * Horizontal borosilicate glass vacuum cylinder capped by machined titanium end-bells,
+ * housing a luminous violet-indigo triple-electrode quantum filament assembly inside.
+ */
+function buildElecSuperRes(): THREE.Group {
+  const g = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#b8c4d4',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#1e2736',
+    emissiveIntensity: 0.18,
+  });
+  const darkCapMat = new THREE.MeshStandardMaterial({ color: '#242936', roughness: 0.36, metalness: 0.5 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#dcc8ff',
+    roughness: 0.08,
+    metalness: 0.14,
+    transparent: true,
+    opacity: 0.34,
+  });
+  const plasmaFilMat = new THREE.MeshStandardMaterial({
+    color: '#e6b8ff',
+    emissive: '#9333ea',
+    emissiveIntensity: 1.85,
+    roughness: 0.12,
+  });
+
+  const y = 0.12;
+
+  // Clear horizontal borosilicate glass chamber
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.34, 22), glassMat);
+  glass.rotation.x = Math.PI / 2;
+  glass.position.y = y;
+  g.add(glass);
+
+  // Twin stepped machined dark-titanium & silver end caps
+  for (const sz of [-1, 1]) {
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.118, 0.042, 20), titaniumMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, y, sz * 0.185);
+    g.add(collar);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.068, 20), darkCapMat);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, y, sz * 0.232);
+    g.add(cap);
+
+    const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.025, 16), titaniumMat);
+    boss.rotation.x = Math.PI / 2;
+    boss.position.set(0, y, sz * 0.27);
+    g.add(boss);
+  }
+
+  // Luminous violet-indigo triple parallel quantum filament electrodes suspended inside
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.28, 10), plasmaFilMat);
+    rod.rotation.x = Math.PI / 2;
+    rod.position.set(Math.cos(a) * 0.042, y + Math.sin(a) * 0.042, 0);
+    g.add(rod);
+  }
+  const coreGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.22, 14), plasmaFilMat);
+  coreGlow.rotation.x = Math.PI / 2;
+  coreGlow.position.y = y;
+  coreGlow.scale.set(0.55, 1, 0.55);
+  g.add(coreGlow);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #146 Neural-Quantum Core (`elec_nq_core`)
+ * Chamfered cuboctahedron mirror-white & dark obsidian quantum processor core with
+ * gold perimeter pins revealing a blazing violet-magenta neural energy lattice inside.
+ */
+function buildElecNqCore(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteFrameMat = new THREE.MeshStandardMaterial({
+    color: '#e6edf6',
+    roughness: 0.22,
+    metalness: 0.34,
+    emissive: '#283242',
+    emissiveIntensity: 0.18,
+  });
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: '#1d212e',
+    roughness: 0.32,
+    metalness: 0.5,
+  });
+  const violetPlasmaMat = new THREE.MeshStandardMaterial({
+    color: '#ee8cff',
+    emissive: '#b832ff',
+    emissiveIntensity: 1.9,
+    roughness: 0.12,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f5ca48',
+    roughness: 0.2,
+    metalness: 0.54,
+  });
+
+  const cy = 0.185;
+
+  // Blazing glowing neural-quantum octahedron plasma core inside
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.145, 0), violetPlasmaMat);
+  core.position.y = cy;
+  g.add(core);
+
+  // Dark inner structural ribs crisscrossing the glowing core
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.015, 8, 16), obsidianMat);
+    ring.position.y = cy;
+    if (i === 0) ring.rotation.x = Math.PI / 2;
+    if (i === 1) ring.rotation.y = Math.PI / 2;
+    g.add(ring);
+  }
+
+  // Chamfered white exoskeleton outer cage (3 orthogonal octagonal collar hoops)
+  for (let i = 0; i < 3; i++) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.025, 8, 8), whiteFrameMat);
+    hoop.position.y = cy;
+    if (i === 0) {
+      hoop.rotation.x = Math.PI / 2;
+      hoop.rotation.z = Math.PI / 8;
+    } else if (i === 1) {
+      hoop.rotation.y = Math.PI / 2;
+      hoop.rotation.z = Math.PI / 8;
+    } else {
+      hoop.rotation.z = Math.PI / 8;
+    }
+    g.add(hoop);
+  }
+
+  // 8 dark obsidian chamfered corner armor nodes seated flush onto the white cuboctahedron vertices
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), obsidianMat);
+        cap.position.set(sx * 0.098, cy + sy * 0.098, sz * 0.098);
+        g.add(cap);
+      }
+    }
+  }
+  for (const sx of [-1, 1]) {
+    const pinBar = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.09, 0.024), goldMat);
+    pinBar.position.set(sx * 0.195, cy, 0);
+    g.add(pinBar);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -4389,6 +5122,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   part_silica: buildPartSilica,
   part_epoxy: buildPartEpoxy,
   part_cup_powder: buildPartCupPowder,
+
+  // Batch 06 — Electronics, Circuits, Compute & Quantum Processors (10 Models)
+  elec_logic_lim: buildElecLogicLim,
+  elec_oscillator: buildElecOscillator,
+  elec_fractal: buildElecFractal,
+  elec_synapse: buildElecSynapse,
+  elec_compute: buildElecCompute,
+  elec_relay: buildElecRelay,
+  elec_paradox: buildElecParadox,
+  elec_fluctuator: buildElecFluctuator,
+  elec_super_res: buildElecSuperRes,
+  elec_nq_core: buildElecNqCore,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -4465,6 +5210,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'part_epoxy',
     'part_cup_powder',
   ]);
+  const batch06Set = new Set<ItemId>([
+    'elec_logic_lim',
+    'elec_oscillator',
+    'elec_fractal',
+    'elec_synapse',
+    'elec_compute',
+    'elec_relay',
+    'elec_paradox',
+    'elec_fluctuator',
+    'elec_super_res',
+    'elec_nq_core',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -4485,9 +5242,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
               ? allIds.filter((id) => batch04Set.has(id))
               : filter === 'batch05'
                 ? allIds.filter((id) => batch05Set.has(id))
-                : filter && filter !== 'all'
-                  ? allIds.filter((id) => id.includes(filter))
-                  : allIds;
+                : filter === 'batch06'
+                  ? allIds.filter((id) => batch06Set.has(id))
+                  : filter && filter !== 'all'
+                    ? allIds.filter((id) => id.includes(filter))
+                    : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
