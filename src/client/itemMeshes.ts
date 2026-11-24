@@ -5951,35 +5951,61 @@ function buildOrdPropellant(): THREE.Group {
   return finalizeGroundedGroup(g);
 }
 
+export interface FirstPersonClusterChargeRig {
+  group: THREE.Group;
+  chargeBody: THREE.Group;
+  ledMat: THREE.MeshStandardMaterial;
+}
+
+export interface WorldClusterChargeRig {
+  group: THREE.Group;
+  body: THREE.Group;
+  ledMat: THREE.MeshStandardMaterial;
+  beaconRing: THREE.Mesh;
+}
+
+export interface FirstPersonDetonatorRig {
+  group: THREE.Group;
+  plungerGroup: THREE.Group;
+  armedLedMat: THREE.MeshStandardMaterial;
+  flashLight: THREE.PointLight;
+}
+
 /**
- * #070 Cluster Charge (`ord_cluster`)
- * Heavy hexagonal MIDA crimson-red & gunmetal multi-submunition cluster grenade surrounded by
- * 6 vertical beveled bomblet pods and topped with a tactical grenade spoon & steel pull-pin ring.
+ * Shared #070 MIDA Cluster Charge (`ord_cluster`) core assembly:
+ * Heavy hexagonal crimson-red & gunmetal multi-submunition cluster grenade surrounded by
+ * 6 vertical beveled bomblet pods, topped with fuse assembly, blinking armed LED, spoon & pull-pin ring.
  */
-function buildOrdCluster(): THREE.Group {
-  const g = new THREE.Group();
+function buildOrdClusterCore(): { root: THREE.Group; ledMat: THREE.MeshStandardMaterial } {
+  const root = new THREE.Group();
   const crimsonMat = new THREE.MeshStandardMaterial({
-    color: '#b52632',
+    color: '#c42736',
     roughness: 0.32,
     metalness: 0.22,
     emissive: '#4d0b11',
-    emissiveIntensity: 0.2,
+    emissiveIntensity: 0.22,
   });
   const podMat = new THREE.MeshStandardMaterial({
-    color: '#434c5a',
+    color: '#465060',
     roughness: 0.38,
     metalness: 0.48,
   });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.46, metalness: 0.44 });
-  const ringMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.54 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#262d3a', roughness: 0.46, metalness: 0.44 });
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#c8d4e0', roughness: 0.24, metalness: 0.56 });
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: '#ff3355',
+    emissive: '#ff1f44',
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
 
   // Central hexagonal crimson demolition core
   const core = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.31, 6), crimsonMat);
   core.position.y = 0.16;
-  g.add(core);
+  root.add(core);
   const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.138, 0.045, 6), crimsonMat);
   topCap.position.y = 0.335;
-  g.add(topCap);
+  root.add(topCap);
 
   // 6 vertical dark gunmetal bomblet submunition pods belted by crimson retention bands
   for (let i = 0; i < 6; i++) {
@@ -5990,28 +6016,164 @@ function buildOrdCluster(): THREE.Group {
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.275, 0.072), podMat);
     pod.position.set(px, 0.15, pz);
     pod.rotation.y = -a;
-    g.add(pod);
+    root.add(pod);
 
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.088, 0.078), crimsonMat);
     band.position.set(px, 0.15, pz);
     band.rotation.y = -a;
-    g.add(band);
+    root.add(band);
   }
 
-  // Tactical top fuse assembly, hinged striker spoon & steel pull-pin ring
+  // Tactical top fuse assembly, glowing armed beacon LED, hinged striker spoon & steel pull-pin ring
   const fuse = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.068, 0.075), darkMat);
   fuse.position.set(0, 0.385, 0);
-  g.add(fuse);
+  root.add(fuse);
+
+  const armedLed = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), ledMat);
+  armedLed.position.set(0, 0.428, 0.024);
+  root.add(armedLed);
+
   const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.024, 0.115), podMat);
   spoon.position.set(0, 0.408, -0.032);
   spoon.rotation.x = 0.22;
-  g.add(spoon);
+  root.add(spoon);
   const pullRing = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 8, 18), ringMat);
   pullRing.position.set(0.065, 0.375, 0.032);
   pullRing.rotation.set(0.35, 0.55, 0.2);
-  g.add(pullRing);
+  root.add(pullRing);
 
+  return { root, ledMat };
+}
+
+/**
+ * #070 Cluster Charge (`ord_cluster`) — catalog icon & belt drop model.
+ */
+function buildOrdCluster(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildOrdClusterCore();
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person held Cluster Charge (`ord_cluster`) cradled cleanly in the Runner's right gloved hand.
+ */
+export function createFirstPersonClusterCharge(): FirstPersonClusterChargeRig {
+  const group = new THREE.Group();
+  const { root, ledMat } = buildOrdClusterCore();
+  const chargeBody = new THREE.Group();
+  chargeBody.scale.setScalar(0.62);
+  chargeBody.rotation.set(0.18, -0.4, 0.08);
+  root.position.set(0, -0.14, 0);
+  chargeBody.add(root);
+  group.add(chargeBody);
+  return { group, chargeBody, ledMat };
+}
+
+/**
+ * World-space thrown & deployed Cluster Charge with pulsing crimson armed beacon ring.
+ */
+export function createWorldClusterChargeMesh(): WorldClusterChargeRig {
+  const group = new THREE.Group();
+  const { root, ledMat } = buildOrdClusterCore();
+  const body = new THREE.Group();
+  body.scale.setScalar(1.05);
+  root.position.set(0, -0.14, 0);
+  body.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+  body.add(root);
+  group.add(body);
+
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.34, 20),
+    new THREE.MeshBasicMaterial({
+      color: '#ff3355',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.y = -0.11;
+  group.add(beaconRing);
+
+  return { group, body, ledMat, beaconRing };
+}
+
+/**
+ * Compact MIDA left-hand remote thumb-plunger detonator for triggering all deployed Cluster Charges.
+ */
+export function createFirstPersonDetonator(): FirstPersonDetonatorRig {
+  const group = new THREE.Group();
+
+  const charcoalMat = new THREE.MeshStandardMaterial({ color: '#28303d', roughness: 0.54, metalness: 0.34 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#e6ecf2', roughness: 0.34, metalness: 0.12 });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#e62e4d',
+    emissive: '#7f1224',
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#b4c0ce', roughness: 0.28, metalness: 0.7 });
+  const armedLedMat = new THREE.MeshStandardMaterial({
+    color: '#ff3355',
+    emissive: '#ff1f44',
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+  });
+
+  // Ergonomic palm transceiver chassis
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.13, 0.056), charcoalMat);
+  chassis.position.set(0, 0.02, 0);
+  group.add(chassis);
+
+  // Crisp Marathon white face plate + crimson safety bezel
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.095, 0.012), whiteMat);
+  face.position.set(0, 0.032, 0.03);
+  group.add(face);
+
+  const topCollar = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.022, 0.06), whiteMat);
+  topCollar.position.set(0, 0.092, 0);
+  group.add(topCollar);
+
+  // Blinking armed status LED bar on face
+  const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.014, 0.008), armedLedMat);
+  ledStrip.position.set(0, 0.06, 0.038);
+  group.add(ledStrip);
+
+  // Short steel telemetry whip antenna + glowing beacon tip
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.095, 8), steelMat);
+  antenna.position.set(-0.022, 0.145, -0.012);
+  group.add(antenna);
+
+  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), armedLedMat);
+  antTip.position.set(-0.022, 0.195, -0.012);
+  group.add(antTip);
+
+  // Depressible bright-crimson thumb plunger button
+  const plungerGroup = new THREE.Group();
+  plungerGroup.position.set(0.01, 0.112, 0.005);
+  group.add(plungerGroup);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.026, 10), steelMat);
+  plungerGroup.add(stem);
+
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.018, 14), crimsonMat);
+  cap.position.y = 0.018;
+  plungerGroup.add(cap);
+
+  const flashLight = new THREE.PointLight('#ff3355', 0, 2.2);
+  flashLight.position.set(0, 0.16, 0.06);
+  group.add(flashLight);
+
+  group.scale.setScalar(1.08);
+  return { group, plungerGroup, armedLedMat, flashLight };
 }
 
 /**

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
 import {
   createFirstPersonArcBaton,
+  createFirstPersonClusterCharge,
+  createFirstPersonDetonator,
   createFirstPersonDropDrill,
   createFirstPersonKineticChisel,
   createFirstPersonPatchKit,
@@ -11,6 +13,8 @@ import {
   createFirstPersonZipline,
   FirstPersonArcBatonRig,
   FirstPersonChiselRig,
+  FirstPersonClusterChargeRig,
+  FirstPersonDetonatorRig,
   FirstPersonDropDrillRig,
   FirstPersonPatchKitRig,
   FirstPersonPulseRifleRig,
@@ -29,6 +33,8 @@ export type ViewmodelAction =
   | 'heal'
   | 'zipline_deploy'
   | 'drop_deploy'
+  | 'cluster_throw'
+  | 'cluster_detonate'
   | 'scan'
   | 'place'
   | 'dismantle'
@@ -61,6 +67,8 @@ export class FirstPersonViewmodel {
   private patchKitTool = new THREE.Group();
   private ziplineTool = new THREE.Group();
   private dropDrillTool = new THREE.Group();
+  private clusterChargeTool = new THREE.Group();
+  private detonatorTool = new THREE.Group();
   private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
@@ -79,6 +87,8 @@ export class FirstPersonViewmodel {
   private patchRig: FirstPersonPatchKitRig;
   private ziplineRig: FirstPersonZiplineRig;
   private dropDrillRig: FirstPersonDropDrillRig;
+  private clusterChargeRig: FirstPersonClusterChargeRig;
+  private detonatorRig: FirstPersonDetonatorRig;
   private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
@@ -105,6 +115,8 @@ export class FirstPersonViewmodel {
   private ziplinePoseBlend = 0; // 0 = other tool, 1 = Line-Zipper aiming/deploy stance
   private ziplineRideBlend = 0; // 0 = walking, 1 = overhead pulley engaged on zipline cable
   private dropDrillPoseBlend = 0; // 0 = other tool, 1 = Traxus Drop-Drill portable carry stance
+  private clusterPoseBlend = 0; // 0 = other tool, 1 = MIDA Cluster Charge held-in-hand stance
+  private detonatorRaiseBlend = 0; // 0 = tucked, 1 = left-hand detonator raised when charges armed/detonating
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
   private spikeAmmoLoaded = true;
   private pulseAmmoLoaded = true;
@@ -112,6 +124,8 @@ export class FirstPersonViewmodel {
   private dropDrillAvailable = true;
   private dropDrillTargetValid = false;
   private dropDrillAugerAngle = 0;
+  private clusterChargesAvailable = true;
+  private deployedClusterCount = 0;
   private ziplineTargetValid = false;
   private ziplineRiding = false;
   private ziplineRideSpeed = 0;
@@ -195,6 +209,20 @@ export class FirstPersonViewmodel {
     this.dropDrillTool.position.set(0.01, -0.02, -0.28);
     this.dropDrillTool.visible = false;
     this.rightArm.add(this.dropDrillTool);
+
+    // --- Right Hand Tool A3f: MIDA Cluster Charge (`ord_cluster` held cleanly in right gloved palm!) ---
+    this.clusterChargeRig = createFirstPersonClusterCharge();
+    this.clusterChargeTool.add(this.clusterChargeRig.group);
+    this.clusterChargeTool.position.set(-0.01, 0.04, -0.27);
+    this.clusterChargeTool.visible = false;
+    this.rightArm.add(this.clusterChargeTool);
+
+    // --- Left Hand Companion: MIDA Remote Plunger Detonator (rises cleanly on detonate!) ---
+    this.detonatorRig = createFirstPersonDetonator();
+    this.detonatorTool.add(this.detonatorRig.group);
+    this.detonatorTool.position.set(0.01, 0.05, -0.27);
+    this.detonatorTool.visible = false;
+    this.leftArm.add(this.detonatorTool);
 
     // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
     this.scannerRig = createFirstPersonScanner();
@@ -359,6 +387,22 @@ export class FirstPersonViewmodel {
     this.dropDrillTargetValid = targetValid;
   }
 
+  /** Syncs remaining Cluster Charges in inventory and count of live deployed charges on the map. */
+  public setClusterChargeState(available: boolean, deployedCount: number): void {
+    this.clusterChargesAvailable = available;
+    this.deployedClusterCount = deployedCount;
+    this.syncVisibleHandModels();
+  }
+
+  /** Returns the world-space launch origin of the right-hand held Cluster Charge. */
+  public getClusterThrowOriginWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    if (this.clusterChargeTool.visible) {
+      return this.clusterChargeTool.getWorldPosition(out);
+    }
+    return this.rightArm.getWorldPosition(out);
+  }
+
   /** Syncs live Line-Zipper rangefinder lock status & overhead riding state. */
   public setZiplineState(targetValid: boolean, riding: boolean, rideSpeed = 0): void {
     const rideChanged = this.ziplineRiding !== riding;
@@ -448,11 +492,14 @@ export class FirstPersonViewmodel {
       this.patchKitTool.visible = false;
       this.ziplineTool.visible = true;
       this.dropDrillTool.visible = false;
+      this.clusterChargeTool.visible = false;
+      this.detonatorTool.visible = false;
       this.scannerTool.visible = false;
       this.wristPad.visible = false;
       return;
     }
     const isBuildOrDismantle = this.currentTool !== 'interact';
+    const isCluster = !isBuildOrDismantle && this.currentHandItem === 'cluster_charge';
     this.buildGun.visible = isBuildOrDismantle;
     this.miningTool.visible = !isBuildOrDismantle && this.currentHandItem === 'chisel';
     this.arcBatonTool.visible = !isBuildOrDismantle && this.currentHandItem === 'arc_baton';
@@ -461,8 +508,10 @@ export class FirstPersonViewmodel {
     this.patchKitTool.visible = !isBuildOrDismantle && this.currentHandItem === 'patch_kit';
     this.ziplineTool.visible = !isBuildOrDismantle && this.currentHandItem === 'zipline';
     this.dropDrillTool.visible = !isBuildOrDismantle && this.currentHandItem === 'drop_drill';
+    this.clusterChargeTool.visible = isCluster;
+    this.detonatorTool.visible = isCluster && (this.deployedClusterCount > 0 || this.actionType === 'cluster_detonate');
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
-    this.wristPad.visible = isBuildOrDismantle || this.currentHandItem !== 'pulse_rifle';
+    this.wristPad.visible = isBuildOrDismantle || (this.currentHandItem !== 'pulse_rifle' && !isCluster);
   }
 
   public setHandItem(item: HandItemId, immediate = false): void {
@@ -483,9 +532,11 @@ export class FirstPersonViewmodel {
                   ? '#22d3ee'
                   : item === 'drop_drill'
                     ? '#ee6e1e'
-                    : item === 'scanner'
-                      ? '#38bdf8'
-                      : MARATHON_PALETTE.acidLime;
+                    : item === 'cluster_charge'
+                      ? '#e62e4d'
+                      : item === 'scanner'
+                        ? '#38bdf8'
+                        : MARATHON_PALETTE.acidLime;
       this.padScreenMat.color.set(handTint);
       this.padScreenMat.emissive.set(handTint);
     }
@@ -563,6 +614,13 @@ export class FirstPersonViewmodel {
       case 'drop_deploy':
         this.actionDuration = 0.48;
         break;
+      case 'cluster_throw':
+        this.actionDuration = 0.4;
+        break;
+      case 'cluster_detonate':
+        this.actionDuration = 0.46;
+        this.syncVisibleHandModels();
+        break;
       case 'scan':
         this.actionDuration = 0.78;
         break;
@@ -599,6 +657,11 @@ export class FirstPersonViewmodel {
     this.ziplineRideBlend += (targetZiplineRide - this.ziplineRideBlend) * Math.min(1, dt * 14);
     const targetDropDrill = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'drop_drill' ? 1 : 0;
     this.dropDrillPoseBlend += (targetDropDrill - this.dropDrillPoseBlend) * Math.min(1, dt * 12);
+    const targetCluster = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'cluster_charge' ? 1 : 0;
+    this.clusterPoseBlend += (targetCluster - this.clusterPoseBlend) * Math.min(1, dt * 12);
+    const targetDetonator =
+      targetCluster > 0.5 && (this.deployedClusterCount > 0 || this.actionType === 'cluster_detonate') ? 1 : 0;
+    this.detonatorRaiseBlend += (targetDetonator - this.detonatorRaiseBlend) * Math.min(1, dt * 12);
     const targetScanner = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
@@ -692,6 +755,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.14, this.dropDrillPoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.06, this.dropDrillPoseBlend);
 
+    // MIDA Cluster Charge held-in-hand stance: cradled cleanly in right palm with crimson 6-pod core & pull-ring visible!
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.28, this.clusterPoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.265, this.clusterPoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.37, this.clusterPoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.1, this.clusterPoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.22, this.clusterPoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, 0.05, this.clusterPoseBlend);
+
     // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
@@ -728,6 +799,7 @@ export class FirstPersonViewmodel {
       this.ziplinePoseBlend,
       this.ziplineRideBlend,
       this.dropDrillPoseBlend,
+      this.clusterPoseBlend,
       this.scannerPoseBlend
     );
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
@@ -736,6 +808,16 @@ export class FirstPersonViewmodel {
     lRotX = THREE.MathUtils.lerp(lRotX, 0.14, oneHandTuck);
     lRotY = THREE.MathUtils.lerp(lRotY, -0.18, oneHandTuck);
     lRotZ = THREE.MathUtils.lerp(lRotZ, 0.12, oneHandTuck);
+
+    // Raise left-hand MIDA remote plunger detonator cleanly when Cluster Charges are armed on the map!
+    if (this.detonatorRaiseBlend > 0.001) {
+      lPosX = THREE.MathUtils.lerp(lPosX, -0.29, this.detonatorRaiseBlend);
+      lPosY = THREE.MathUtils.lerp(lPosY, -0.28, this.detonatorRaiseBlend);
+      lPosZ = THREE.MathUtils.lerp(lPosZ, -0.4, this.detonatorRaiseBlend);
+      lRotX = THREE.MathUtils.lerp(lRotX, 0.08, this.detonatorRaiseBlend);
+      lRotY = THREE.MathUtils.lerp(lRotY, -0.24, this.detonatorRaiseBlend);
+      lRotZ = THREE.MathUtils.lerp(lRotZ, -0.04, this.detonatorRaiseBlend);
+    }
 
     // Two-handed support grip for the MIDA Pulse Rifle: left hand reaches cleanly beneath the forward handguard
     lPosX = THREE.MathUtils.lerp(lPosX, 0.06, this.pulsePoseBlend);
@@ -854,6 +936,14 @@ export class FirstPersonViewmodel {
     this.dropDrillRig.fuelGlowMat.emissiveIntensity = this.dropDrillAvailable
       ? 1.0 + Math.sin(timeSec * 3.5) * 0.22
       : 0.25;
+
+    // MIDA Cluster Charge & left-hand remote detonator resting state
+    this.clusterChargeRig.chargeBody.visible = this.clusterChargesAvailable;
+    this.clusterChargeRig.ledMat.emissiveIntensity = 1.2 + Math.sin(timeSec * 6.5) * 0.45;
+    this.detonatorRig.plungerGroup.position.y = 0.112;
+    this.detonatorRig.flashLight.intensity = 0;
+    const detBlink = this.deployedClusterCount > 0 ? 1.4 + Math.sin(timeSec * 12) * 0.9 : 0.35;
+    this.detonatorRig.armedLedMat.emissiveIntensity = detBlink;
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -1163,6 +1253,39 @@ export class FirstPersonViewmodel {
         this.dropDrillAugerAngle += dt * (22 * (1 - t));
         this.dropDrillRig.augerGroup.rotation.y = this.dropDrillAugerAngle;
         this.dropDrillRig.deployLight.intensity = (1 - t) * 2.2;
+      } else if (this.actionType === 'cluster_throw') {
+        // Snappy wind-back -> crisp overhand lob forward -> brief empty hand -> draw next charge!
+        if (t < 0.25) {
+          const w = t / 0.25;
+          rPosZ += w * 0.1;
+          rPosY += w * 0.08;
+          rRotX += w * 0.36;
+        } else if (t < 0.62) {
+          const p = (t - 0.25) / 0.37;
+          const flick = Math.sin(p * Math.PI);
+          rPosZ -= flick * 0.22;
+          rPosY += (1 - p) * 0.06 - flick * 0.1;
+          rRotX -= flick * 0.58;
+          if (p > 0.2) this.clusterChargeRig.chargeBody.visible = false;
+        } else {
+          const draw = (t - 0.62) / 0.38;
+          rPosY -= (1 - draw) * 0.18;
+          rRotX -= (1 - draw) * 0.28;
+        }
+      } else if (this.actionType === 'cluster_detonate') {
+        // Raise left-hand MIDA detonator cleanly -> slam crimson thumb plunger down -> flash!
+        const lift = Math.sin(t * Math.PI);
+        lPosX += lift * 0.07;
+        lPosY += lift * 0.095;
+        lPosZ -= lift * 0.04;
+        lRotX += lift * 0.12;
+        lRotY -= lift * 0.12;
+        if (t > 0.22 && t < 0.72) {
+          const press = Math.sin(((t - 0.22) / 0.5) * Math.PI);
+          this.detonatorRig.plungerGroup.position.y = 0.112 - press * 0.024;
+          this.detonatorRig.armedLedMat.emissiveIntensity = 3.6;
+          this.detonatorRig.flashLight.intensity = press * 2.6;
+        }
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!
         const raise = Math.sin(t * Math.PI);
@@ -1227,7 +1350,11 @@ export class FirstPersonViewmodel {
       }
 
       if (this.actionTimer >= this.actionDuration) {
+        const finished = this.actionType;
         this.actionType = null;
+        if (finished === 'cluster_detonate') {
+          this.syncVisibleHandModels();
+        }
       }
     }
 

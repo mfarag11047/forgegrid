@@ -75,13 +75,14 @@ export type HandItemId =
   | 'patch_kit'
   | 'zipline'
   | 'drop_drill'
+  | 'cluster_charge'
   | 'scanner';
 
 export interface HandItemDef {
   id: HandItemId;
   name: string;
   shortName: string;
-  role: 'UTILITY' | 'MELEE' | 'RANGED' | 'MEDICAL' | 'SCANNER';
+  role: 'UTILITY' | 'MELEE' | 'RANGED' | 'MEDICAL' | 'EXPLOSIVE' | 'SCANNER';
   color: string;
   desc: string;
   iconItemId: ItemId;
@@ -165,6 +166,17 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     iconItemId: 'eq_drop_drill',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="8" y="4" width="8" height="9" rx="1"/><path d="M9 13l3 7 3-7"/><path d="M8 10L4 19M16 10l4 9"/></svg>',
+  },
+  {
+    id: 'cluster_charge',
+    name: 'Cluster Charge',
+    shortName: 'Cluster',
+    role: 'EXPLOSIVE',
+    color: '#e62e4d',
+    desc: 'LMB/RT throw short-range charge • RMB/LT detonate all deployed charges',
+    iconItemId: 'ord_cluster',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><polygon points="12,3 19,7 19,17 12,21 5,17 5,7"/><circle cx="12" cy="12" r="3"/></svg>',
   },
   {
     id: 'scanner',
@@ -290,6 +302,8 @@ export class GameUI {
   private lastPulseAmmoCount = -1;
   private lastPatchKitCount = -1;
   private lastDropDrillCount = -1;
+  private lastClusterCount = -1;
+  private lastDeployedClusterCount = -1;
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -767,10 +781,14 @@ export class GameUI {
     const pulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const patchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
     const dropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
+    const clusterCharges = localPlayer?.inventory.ord_cluster ?? 0;
+    const deployedClusters = (this.transport.getWorldState().clusterCharges ?? []).length;
     this.lastSpikeAmmoCount = spikeAmmo;
     this.lastPulseAmmoCount = pulseAmmo;
     this.lastPatchKitCount = patchKits;
     this.lastDropDrillCount = dropDrills;
+    this.lastClusterCount = clusterCharges;
+    this.lastDeployedClusterCount = deployedClusters;
 
     for (const item of HAND_EQUIPMENT) {
       const isSelected = item.id === activeHandItem;
@@ -792,7 +810,9 @@ export class GameUI {
               ? `${item.role} &nbsp;•&nbsp; <span style="color:${patchKits > 0 ? '#4ade80' : '#e62e4d'};font-weight:800">${patchKits > 0 ? `${patchKits} KITS` : 'EMPTY'}</span>`
               : item.id === 'drop_drill'
                 ? `${item.role} &nbsp;•&nbsp; <span style="color:${dropDrills > 0 ? '#ee6e1e' : '#e62e4d'};font-weight:800">${dropDrills > 0 ? `${dropDrills} UNITS` : 'EMPTY'}</span>`
-                : item.role;
+                : item.id === 'cluster_charge'
+                  ? `${item.role} &nbsp;•&nbsp; <span style="color:${clusterCharges > 0 ? '#ff6b81' : '#9aa4ae'};font-weight:800">${clusterCharges > 0 ? `${clusterCharges}` : '0'}</span>${deployedClusters > 0 ? ` <span style="color:#facc15;font-weight:800">[${deployedClusters} ARMED]</span>` : ''}`
+                  : item.role;
       card.innerHTML = `
         <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
           <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
@@ -1079,11 +1099,15 @@ export class GameUI {
     const curPulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const curPatchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
     const curDropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
+    const curClusters = localPlayer?.inventory.ord_cluster ?? 0;
+    const curDeployedClusters = (state.clusterCharges ?? []).length;
     if (
       curSpikeAmmo !== this.lastSpikeAmmoCount ||
       curPulseAmmo !== this.lastPulseAmmoCount ||
       curPatchKits !== this.lastPatchKitCount ||
-      curDropDrills !== this.lastDropDrillCount
+      curDropDrills !== this.lastDropDrillCount ||
+      curClusters !== this.lastClusterCount ||
+      curDeployedClusters !== this.lastDeployedClusterCount
     ) {
       this.renderHandEquipment(this.activeHandItem, this.activeTool);
     }

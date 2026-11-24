@@ -63,7 +63,9 @@ import {
   createCustomItemMesh,
   createKineticSpikeProjectile,
   createResourceNodeCenterOutcrop,
+  createWorldClusterChargeMesh,
   createWorldDropDrillMesh,
+  WorldClusterChargeRig,
 } from './itemMeshes';
 import {
   BELT_PORT_COLORS,
@@ -545,6 +547,29 @@ export class WorldRenderer {
   private ghostType: BuildingType | null = null;
   private ghostBeltSig = 'flat';
   private ziplineMeshes = new Map<string, THREE.Group>();
+  private clusterChargeMeshes = new Map<string, WorldClusterChargeRig>();
+  private seenExplosionIds = new Set<string>();
+  private activeExplosions: Array<{
+    group: THREE.Group;
+    core: THREE.Mesh;
+    coreMat: THREE.MeshBasicMaterial;
+    fireball: THREE.Mesh;
+    fireballMat: THREE.MeshBasicMaterial;
+    shockRing: THREE.Mesh;
+    shockMat: THREE.MeshBasicMaterial;
+    light: THREE.PointLight;
+    subBlasts: Array<{
+      mesh: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      delay: number;
+      maxRadius: number;
+      sparked: boolean;
+      worldPos: THREE.Vector3;
+    }>;
+    radius: number;
+    age: number;
+    maxAge: number;
+  }> = [];
   private ziplinePreviewGroup: THREE.Group | null = null;
   private ziplinePreviewStartPost: THREE.Group | null = null;
   private ziplinePreviewEndPost: THREE.Group | null = null;
@@ -1552,6 +1577,9 @@ export class WorldRenderer {
     // 4b. Sync persistent world ziplines + live 25m Line-Zipper preview hologram
     this.syncZiplines(state, ziplinePreview, timeSec, dismantleTarget);
 
+    // 4c. Sync deployed Cluster Charges + multi-stage MIDA cluster explosion VFX
+    this.syncClusterCharges(state, timeSec, syncDt);
+
     // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
     this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
     this.syncStructureGhost(state, structureGhost);
@@ -2171,6 +2199,199 @@ export class WorldRenderer {
 
   public render(): void {
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private spawnClusterExplosionVfx(x: number, y: number, z: number, radius: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.35, z);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: '#fff7ed',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), coreMat);
+    group.add(core);
+
+    const fireballMat = new THREE.MeshBasicMaterial({
+      color: '#ff451a',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fireball = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), fireballMat);
+    group.add(fireball);
+
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: '#ff2e4d',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.0, 32), shockMat);
+    shockRing.rotation.x = -Math.PI / 2;
+    shockRing.position.y = -0.2;
+    group.add(shockRing);
+
+    const light = new THREE.PointLight('#ff5522', 14, radius * 2.6);
+    light.position.set(0, 1.8, 0);
+    group.add(light);
+
+    // 5 staggered secondary cluster submunition pops around the main blast!
+    const subBlasts: (typeof this.activeExplosions)[number]['subBlasts'] = [];
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2 + (x * 0.37 + z * 0.23);
+      const dist = 2.1 + (i % 3) * 1.15;
+      const sx = Math.cos(ang) * dist;
+      const sz = Math.sin(ang) * dist;
+      const subMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#fb923c' : '#ff2e4d',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const subMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85, 1), subMat);
+      subMesh.position.set(sx, 0.25 + (i % 2) * 0.45, sz);
+      subMesh.visible = false;
+      group.add(subMesh);
+      subBlasts.push({
+        mesh: subMesh,
+        mat: subMat,
+        delay: 0.07 + i * 0.045,
+        maxRadius: 2.2 + (i % 2) * 0.65,
+        sparked: false,
+        worldPos: new THREE.Vector3(x + sx, y + 0.5, z + sz),
+      });
+    }
+
+    this.scene.add(group);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), '#ff6b1a', 18);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), '#fef08a', 12);
+
+    this.activeExplosions.push({
+      group,
+      core,
+      coreMat,
+      fireball,
+      fireballMat,
+      shockRing,
+      shockMat,
+      light,
+      subBlasts,
+      radius,
+      age: 0,
+      maxAge: 0.85,
+    });
+  }
+
+  private syncClusterCharges(state: WorldState, timeSec: number, dt: number): void {
+    const activeIds = new Set<string>();
+    const list = state.clusterCharges ?? [];
+
+    for (const chg of list) {
+      activeIds.add(chg.id);
+      let rig = this.clusterChargeMeshes.get(chg.id);
+      if (!rig) {
+        rig = createWorldClusterChargeMesh();
+        this.scene.add(rig.group);
+        this.clusterChargeMeshes.set(chg.id, rig);
+      }
+      rig.group.position.set(chg.x, chg.y, chg.z);
+      if (!chg.landed) {
+        rig.body.rotation.x += dt * 9.5;
+        rig.body.rotation.z += dt * 6.2;
+        rig.beaconRing.visible = false;
+      } else {
+        rig.body.rotation.set(0.12, (chg.x * 1.7 + chg.z * 2.3) % (Math.PI * 2), 0.08);
+        rig.beaconRing.visible = true;
+        const pulse = 0.85 + Math.sin(timeSec * 12) * 0.25;
+        rig.beaconRing.scale.set(pulse, pulse, 1);
+      }
+      const blink = Math.sin(timeSec * 14 + chg.placedTick) > -0.15;
+      rig.ledMat.emissiveIntensity = blink ? 3.2 : 0.35;
+    }
+
+    for (const [id, rig] of this.clusterChargeMeshes) {
+      if (!activeIds.has(id)) {
+        rig.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry) m.geometry.dispose();
+          if (m.material) {
+            if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+            else m.material.dispose();
+          }
+        });
+        this.scene.remove(rig.group);
+        this.clusterChargeMeshes.delete(id);
+      }
+    }
+
+    // Spawn 3D VFX once for each authoritative simulation explosion event
+    for (const exp of state.explosions ?? []) {
+      if (this.seenExplosionIds.has(exp.id)) continue;
+      this.seenExplosionIds.add(exp.id);
+      this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius);
+      if (this.seenExplosionIds.size > 128) {
+        const oldest = this.seenExplosionIds.values().next().value;
+        if (oldest) this.seenExplosionIds.delete(oldest);
+      }
+    }
+
+    // Animate & dispose active cluster explosion fireballs, shockwaves & staggered submunition pops
+    for (let i = this.activeExplosions.length - 1; i >= 0; i--) {
+      const ex = this.activeExplosions[i];
+      ex.age += dt;
+      const t = Math.min(1, ex.age / ex.maxAge);
+
+      const coreScale = 0.6 + Math.pow(t, 0.45) * (ex.radius * 0.38);
+      ex.core.scale.setScalar(coreScale);
+      ex.coreMat.opacity = Math.max(0, 1 - t * 2.1);
+
+      const fbScale = 0.8 + Math.pow(t, 0.52) * (ex.radius * 0.56);
+      ex.fireball.scale.setScalar(fbScale);
+      ex.fireball.rotation.y += dt * 3.8;
+      ex.fireball.rotation.x += dt * 2.4;
+      ex.fireballMat.opacity = Math.max(0, (1 - t) * 0.88);
+
+      const ringScale = 0.8 + Math.pow(t, 0.55) * ex.radius;
+      ex.shockRing.scale.set(ringScale, ringScale, 1);
+      ex.shockMat.opacity = Math.max(0, (1 - t) * 0.85);
+
+      ex.light.intensity = Math.max(0, (1 - t * 1.45) * 14);
+
+      for (const sub of ex.subBlasts) {
+        const subAge = ex.age - sub.delay;
+        if (subAge <= 0) continue;
+        if (!sub.sparked) {
+          sub.sparked = true;
+          this.spawnImpactSparks(sub.worldPos, '#ff451a', 10);
+        }
+        const st = Math.min(1, subAge / 0.45);
+        sub.mesh.visible = st < 1;
+        sub.mesh.scale.setScalar(0.45 + Math.pow(st, 0.5) * sub.maxRadius);
+        sub.mesh.rotation.y += dt * 5;
+        sub.mat.opacity = Math.max(0, (1 - st) * 0.9);
+      }
+
+      if (ex.age >= ex.maxAge) {
+        ex.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry) m.geometry.dispose();
+          if (m.material) {
+            if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+            else m.material.dispose();
+          }
+        });
+        this.scene.remove(ex.group);
+        this.activeExplosions.splice(i, 1);
+      }
+    }
   }
 
   /**

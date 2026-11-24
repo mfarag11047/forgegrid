@@ -63,6 +63,7 @@ import {
 import {
   BuildingEntity,
   BuildingType,
+  chunkPropKey,
   CommandResult,
   Dir,
   dirDelta,
@@ -79,14 +80,19 @@ import {
   WorldState,
 } from './types';
 import {
+  CHUNK_SIZE,
+  generateChunkContent,
   generateWorldEnemies,
   generateWorldFlora,
   getTerrainHeight,
   getTerrainSlope,
   getWorldOreNodes,
+  isChunkBoulderMineable,
   isPointInMarsh,
   WORLD_PLAYABLE_RADIUS,
 } from './worldGen';
+
+const CLUSTER_BLAST_RADIUS = 9.5; // meters radius of MIDA Cluster Charge demolition blast
 
 const MAX_MACHINE_BUFFER = 50;
 const CABLE_ITEM_ID: ItemId = 'part_alt_wire';
@@ -126,6 +132,12 @@ export class FactorySimulation {
     this.state = initialState ?? this.createDefaultWorld();
     if (!Array.isArray(this.state.ziplines)) {
       this.state.ziplines = [];
+    }
+    if (!Array.isArray(this.state.clusterCharges)) {
+      this.state.clusterCharges = [];
+    }
+    if (!Array.isArray(this.state.explosions)) {
+      this.state.explosions = [];
     }
     if (!this.state.chunkPropHp) {
       this.state.chunkPropHp = {};
@@ -181,6 +193,8 @@ export class FactorySimulation {
       structures: {},
       powerLines: [],
       ziplines: [],
+      clusterCharges: [],
+      explosions: [],
       players: {},
       progression: {
         orbitalPhase: 1,
@@ -372,6 +386,7 @@ export class FactorySimulation {
             ammo_pulse: 60,
             eq_patch_kit: 5,
             eq_drop_drill: 3,
+            ord_cluster: 8,
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
@@ -399,6 +414,9 @@ export class FactorySimulation {
             }
             if (ITEMS.eq_drop_drill) {
               startingInventory.eq_drop_drill = 10;
+            }
+            if (ITEMS.ord_cluster) {
+              startingInventory.ord_cluster = 25;
             }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
@@ -1764,6 +1782,203 @@ export class FactorySimulation {
         this.state.ziplines.splice(idx, 1);
         return { ok: true, message: 'Dismantled Zipline' };
       }
+
+      case 'THROW_CLUSTER_CHARGE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const have = p.inventory.ord_cluster ?? 0;
+        if (have < 1) {
+          return { ok: false, message: 'Out of Cluster Charges! Craft more in Directory [C]' };
+        }
+        this.removeItem(p.inventory, 'ord_cluster', 1);
+        if (!Array.isArray(this.state.clusterCharges)) this.state.clusterCharges = [];
+        const id = `chg_${this.state.nextEntityId++}`;
+        this.state.clusterCharges.push({
+          id,
+          x: cmd.x,
+          y: cmd.y,
+          z: cmd.z,
+          vx: cmd.vx,
+          vy: cmd.vy,
+          vz: cmd.vz,
+          landed: false,
+          ownerId: cmd.playerId,
+          placedTick: this.state.tick,
+        });
+        return {
+          ok: true,
+          message: `Cluster Charge armed (${this.state.clusterCharges.length} deployed • ${p.inventory.ord_cluster ?? 0} left)`,
+        };
+      }
+
+      case 'DETONATE_CLUSTER_CHARGES': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.clusterCharges) || this.state.clusterCharges.length === 0) {
+          return { ok: false, message: 'No deployed Cluster Charges to detonate' };
+        }
+        if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+        if (!this.state.chunkPropHp) this.state.chunkPropHp = {};
+
+        const charges = [...this.state.clusterCharges];
+        this.state.clusterCharges = [];
+
+        const oreNodes = Object.values(this.state.nodes);
+        let enemiesHit = 0;
+        let enemiesKilled = 0;
+        let propsCleared = 0;
+
+        for (const chg of charges) {
+          const ex = chg.x;
+          const ey = chg.y;
+          const ez = chg.z;
+
+          this.state.explosions.push({
+            id: `exp_${this.state.nextEntityId++}`,
+            x: ex,
+            y: ey,
+            z: ez,
+            radius: CLUSTER_BLAST_RADIUS,
+            createdTick: this.state.tick,
+          });
+
+          // 1. Damage & knock back enemies in blast radius
+          for (const [enemyId, enemy] of Object.entries(this.state.enemies)) {
+            const dx = enemy.x - ex;
+            const dy = enemy.y + 0.8 - ey;
+            const dz = enemy.z - ez;
+            const dist = Math.hypot(dx, dy, dz);
+            if (dist > CLUSTER_BLAST_RADIUS) continue;
+            const falloff = 1 - (dist / CLUSTER_BLAST_RADIUS) * 0.6;
+            const dmg = Math.max(45, Math.round(145 * falloff));
+            enemy.hp = Math.max(0, enemy.hp - dmg);
+            enemy.hitFlash = 0.25;
+            enemy.perception = 1.0;
+            enemy.alertState = 'combat';
+            enemiesHit++;
+
+            // Radial shockwave knockback
+            const hDist = Math.max(0.15, Math.hypot(dx, dz));
+            const kb = 2.4 * falloff;
+            const nx = enemy.x + (dx / hDist) * kb;
+            const nz = enemy.z + (dz / hDist) * kb;
+            if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
+              enemy.x = nx;
+              enemy.z = nz;
+              enemy.y = getTerrainHeight(nx, nz);
+            }
+
+            if (enemy.hp <= 0) {
+              enemiesKilled++;
+              delete this.state.enemies[enemyId];
+              if (enemy.kind === 'trooper') {
+                this.addItem(p.inventory, 'part_reinf_plate', 2);
+                this.addItem(p.inventory, 'part_cond_cable', 3);
+                this.addItem(p.inventory, 'elec_logic_lim', 1);
+              } else {
+                this.addItem(p.inventory, 'part_alt_wire', 4);
+                this.addItem(p.inventory, 'part_deimos_plate', 2);
+              }
+            }
+          }
+
+          // 2. Blast destructible state.flora (trees, bushes, stone boulders — keep rare collectibles safe!)
+          for (const [floraId, flora] of Object.entries(this.state.flora)) {
+            if (flora.kind !== 'tree' && flora.kind !== 'bush' && flora.kind !== 'stone') continue;
+            if (Math.hypot(flora.x - ex, flora.z - ez) > CLUSTER_BLAST_RADIUS) continue;
+            delete this.state.flora[floraId];
+            propsCleared++;
+            if (flora.kind === 'stone') {
+              this.addItem(p.inventory, 'ore_regolith', 5);
+            } else if (flora.kind === 'tree') {
+              this.addItem(p.inventory, 'bio_raw', 4);
+              this.addItem(p.inventory, 'bio_sparkleaf', 2);
+            } else {
+              this.addItem(p.inventory, 'bio_sparkleaf', 3);
+            }
+          }
+
+          // 3. Blast ALL destructible streamed chunk trees, bamboo, coral, ferns & mineable ground rocks in radius!
+          const minCx = Math.floor((ex - CLUSTER_BLAST_RADIUS) / CHUNK_SIZE);
+          const maxCx = Math.floor((ex + CLUSTER_BLAST_RADIUS) / CHUNK_SIZE);
+          const minCz = Math.floor((ez - CLUSTER_BLAST_RADIUS) / CHUNK_SIZE);
+          const maxCz = Math.floor((ez + CLUSTER_BLAST_RADIUS) / CHUNK_SIZE);
+
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            for (let cx = minCx; cx <= maxCx; cx++) {
+              const content = generateChunkContent(cx, cz, oreNodes);
+
+              content.canopyTrees.forEach((t, i) => {
+                if (Math.hypot(t.x - ex, t.z - ez) > CLUSTER_BLAST_RADIUS) return;
+                const k = chunkPropKey(cx, cz, 'tree', i);
+                if (this.state.chunkPropHp[k] === 0) return;
+                this.state.chunkPropHp[k] = 0;
+                propsCleared++;
+                this.addItem(p.inventory, 'bio_raw', 4);
+                this.addItem(p.inventory, 'bio_sparkleaf', 2);
+              });
+
+              content.bambooClusters.forEach((b, i) => {
+                if (Math.hypot(b.x - ex, b.z - ez) > CLUSTER_BLAST_RADIUS) return;
+                const k = chunkPropKey(cx, cz, 'bamboo', i);
+                if (this.state.chunkPropHp[k] === 0) return;
+                this.state.chunkPropHp[k] = 0;
+                propsCleared++;
+                this.addItem(p.inventory, 'bio_raw', 3);
+                this.addItem(p.inventory, 'bio_sparkleaf', 2);
+              });
+
+              content.coralClusters.forEach((c, i) => {
+                if (Math.hypot(c.x - ex, c.z - ez) > CLUSTER_BLAST_RADIUS) return;
+                const k = chunkPropKey(cx, cz, 'coral', i);
+                if (this.state.chunkPropHp[k] === 0) return;
+                this.state.chunkPropHp[k] = 0;
+                propsCleared++;
+                this.addItem(p.inventory, 'bio_sparkleaf', 3);
+                this.addItem(p.inventory, 'bio_raw', 2);
+              });
+
+              content.ferns.forEach((f, i) => {
+                if (Math.hypot(f.x - ex, f.z - ez) > CLUSTER_BLAST_RADIUS) return;
+                const k = chunkPropKey(cx, cz, 'fern', i);
+                if (this.state.chunkPropHp[k] === 0) return;
+                this.state.chunkPropHp[k] = 0;
+                propsCleared++;
+                this.addItem(p.inventory, 'bio_sparkleaf', 2);
+              });
+
+              content.boulders.forEach((b, i) => {
+                if (!isChunkBoulderMineable(b)) return;
+                if (Math.hypot(b.x - ex, b.z - ez) > CLUSTER_BLAST_RADIUS + Math.max(b.sx, b.sz) * 0.4) return;
+                const k = chunkPropKey(cx, cz, 'boulder', i);
+                if (this.state.chunkPropHp[k] === 0) return;
+                this.state.chunkPropHp[k] = 0;
+                propsCleared++;
+                this.addItem(p.inventory, 'ore_regolith', 5);
+              });
+            }
+          }
+
+          // 4. Sever any zipline whose anchor sits inside the blast radius
+          if (Array.isArray(this.state.ziplines)) {
+            this.state.ziplines = this.state.ziplines.filter((zl) => {
+              const hitStart = Math.hypot(zl.startX - ex, zl.startZ - ez) <= CLUSTER_BLAST_RADIUS * 0.7;
+              const hitEnd = Math.hypot(zl.endX - ex, zl.endZ - ez) <= CLUSTER_BLAST_RADIUS * 0.7;
+              return !hitStart && !hitEnd;
+            });
+          }
+        }
+
+        const parts: string[] = [];
+        if (enemiesKilled > 0) parts.push(`${enemiesKilled} hostiles neutralized`);
+        else if (enemiesHit > 0) parts.push(`${enemiesHit} hostiles damaged`);
+        if (propsCleared > 0) parts.push(`${propsCleared} trees/rocks cleared`);
+        const detail = parts.length > 0 ? ` — ${parts.join(', ')}` : '';
+        return {
+          ok: true,
+          message: `DETONATED ${charges.length} CLUSTER CHARGE${charges.length === 1 ? '' : 'S'}${detail}`,
+        };
+      }
     }
   }
 
@@ -1807,6 +2022,76 @@ export class FactorySimulation {
 
     // 5. Update Frontier AI Enemies (UESC Troopers + Spider Bots) & Player Health Regen
     this.tickEnemies(dt);
+
+    // 6. Step airborne thrown Cluster Charges & expire transient explosion events
+    this.tickClusterCharges(dt);
+  }
+
+  private tickClusterCharges(dt: number): void {
+    if (Array.isArray(this.state.explosions) && this.state.explosions.length > 0) {
+      this.state.explosions = this.state.explosions.filter((e) => this.state.tick - e.createdTick <= 24);
+    }
+    if (!Array.isArray(this.state.clusterCharges) || this.state.clusterCharges.length === 0) return;
+
+    for (const chg of this.state.clusterCharges) {
+      if (chg.landed) {
+        if (chg.stuckEnemyId) {
+          const e = this.state.enemies[chg.stuckEnemyId];
+          if (e) {
+            chg.x = e.x;
+            chg.y = e.y + (e.kind === 'trooper' ? 1.15 : 0.48);
+            chg.z = e.z;
+          } else {
+            chg.stuckEnemyId = undefined;
+            chg.landed = false;
+            chg.vx = 0;
+            chg.vy = 0;
+            chg.vz = 0;
+          }
+        }
+        continue;
+      }
+
+      // Parabolic short-throw arc
+      chg.vy -= 22 * dt;
+      chg.x += chg.vx * dt;
+      chg.y += chg.vy * dt;
+      chg.z += chg.vz * dt;
+
+      // Stick directly onto any enemy hit mid-air!
+      let stuck = false;
+      for (const e of Object.values(this.state.enemies)) {
+        const ey = e.y + (e.kind === 'trooper' ? 1.05 : 0.45);
+        if (Math.hypot(chg.x - e.x, chg.y - ey, chg.z - e.z) <= 1.25) {
+          chg.landed = true;
+          chg.stuckEnemyId = e.id;
+          chg.vx = 0;
+          chg.vy = 0;
+          chg.vz = 0;
+          chg.x = e.x;
+          chg.y = ey;
+          chg.z = e.z;
+          stuck = true;
+          break;
+        }
+      }
+      if (stuck) continue;
+
+      // Land cleanly on terrain or elevated structure deck
+      const gx = Math.round(chg.x / TILE_SIZE);
+      const gz = Math.round(chg.z / TILE_SIZE);
+      const surf = getFactorySurfaceInfo(this.state, gx, gz);
+      const terrainY = getTerrainHeight(chg.x, chg.z);
+      const floorY = surf.topLevel >= 0 ? Math.max(terrainY, surf.centerY) : terrainY;
+
+      if (chg.y <= floorY + 0.14) {
+        chg.y = floorY + 0.14;
+        chg.vx = 0;
+        chg.vy = 0;
+        chg.vz = 0;
+        chg.landed = true;
+      }
+    }
   }
 
   private tickEnemies(dt: number): void {

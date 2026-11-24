@@ -1,6 +1,6 @@
 import { BodyEquipmentSlot, EquipmentSlotType, ItemId, PlayerEquipment } from './types';
 
-export const HAND_EQUIPMENT_SLOT_COUNT = 8;
+export const HAND_EQUIPMENT_SLOT_COUNT = 9;
 
 export const BODY_EQUIPMENT_SLOTS: readonly BodyEquipmentSlot[] = ['head', 'body', 'back', 'legs'];
 
@@ -41,6 +41,7 @@ export const EQUIPMENT_ITEM_SLOT: Partial<Record<ItemId, EquipmentSlotType>> = {
   eq_patch_kit: 'hands',
   eq_zipline: 'hands',
   eq_pulse_rifle: 'hands',
+  ord_cluster: 'hands',
 };
 
 export function getEquipmentSlotForItem(itemId: ItemId): EquipmentSlotType | null {
@@ -65,6 +66,7 @@ export function createDefaultPlayerEquipment(): PlayerEquipment {
       'eq_patch_kit',
       'eq_zipline',
       'eq_drop_drill',
+      'ord_cluster',
       'eq_scanner',
     ],
   };

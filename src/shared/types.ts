@@ -116,6 +116,29 @@ export interface ZiplineEntity {
   ownerId?: string;
 }
 
+export interface DeployedClusterCharge {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  landed: boolean;
+  stuckEnemyId?: string;
+  ownerId?: string;
+  placedTick: number;
+}
+
+export interface WorldExplosionEvent {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  createdTick: number;
+}
+
 export interface ItemDef {
   id: ItemId;
   name: string;
@@ -370,6 +393,8 @@ export interface WorldState {
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
   powerLines: PowerLine[];
   ziplines: ZiplineEntity[];
+  clusterCharges: DeployedClusterCharge[];
+  explosions: WorldExplosionEvent[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
 }
@@ -439,7 +464,18 @@ export type GameCommand =
       endY: number;
       endZ: number;
     }
-  | { type: 'REMOVE_ZIPLINE'; playerId: string; ziplineId: string };
+  | { type: 'REMOVE_ZIPLINE'; playerId: string; ziplineId: string }
+  | {
+      type: 'THROW_CLUSTER_CHARGE';
+      playerId: string;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+    }
+  | { type: 'DETONATE_CLUSTER_CHARGES'; playerId: string };
 
 export interface CommandResult {
   ok: boolean;

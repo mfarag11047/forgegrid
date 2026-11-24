@@ -154,6 +154,8 @@ let pulseFireCooldown = 0;
 let patchKitCooldown = 0;
 let ziplineDeployCooldown = 0;
 let dropDrillDeployCooldown = 0;
+let clusterThrowCooldown = 0;
+let clusterDetonateCooldown = 0;
 let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
@@ -161,6 +163,9 @@ const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic 
 const PATCH_KIT_COOLDOWN = 0.8; // seconds between Bio-Patch Kit applications
 const ZIPLINE_DEPLOY_COOLDOWN = 0.45; // seconds between Line-Zipper anchor deployments
 const DROP_DRILL_DEPLOY_COOLDOWN = 0.4; // seconds between Drop-Drill Unit deployments
+const CLUSTER_THROW_COOLDOWN = 0.42; // seconds between Cluster Charge throws
+const CLUSTER_DETONATE_COOLDOWN = 0.48; // seconds between remote detonator pushes
+let rmbDownPos: { x: number; y: number } | null = null;
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
@@ -851,6 +856,38 @@ function performPrimaryAction(): void {
       return;
     }
 
+    if (activeHandItem === 'cluster_charge') {
+      if (clusterThrowCooldown > 0) return;
+      const ray = controller.getAimRay();
+      const origin = renderer.viewmodel.getClusterThrowOriginWorldPos();
+      // Short-range tactical parabolic toss (~10-18m depending on pitch)
+      const throwSpeed = 14.5;
+      const vx = ray.direction.x * throwSpeed;
+      const vy = ray.direction.y * throwSpeed + 3.8;
+      const vz = ray.direction.z * throwSpeed;
+      const res = transport.sendCommand({
+        type: 'THROW_CLUSTER_CHARGE',
+        playerId: transport.localPlayerId,
+        x: origin.x,
+        y: origin.y,
+        z: origin.z,
+        vx,
+        vy,
+        vz,
+      });
+      if (!res.ok) {
+        if (res.message) ui.showToast(res.message);
+        return;
+      }
+      clusterThrowCooldown = CLUSTER_THROW_COOLDOWN;
+      renderer.viewmodel.triggerAction('cluster_throw');
+      const nextState = transport.getWorldState();
+      const left = nextState.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0;
+      renderer.viewmodel.setClusterChargeState(left > 0, (nextState.clusterCharges ?? []).length);
+      if (res.message) ui.showToast(res.message);
+      return;
+    }
+
     if (activeHandItem === 'patch_kit') {
       if (patchKitCooldown > 0) return;
       const healRes = transport.sendCommand({
@@ -1425,6 +1462,24 @@ function performZiplineDismantleAction(ziplineId: string): void {
   if (res.message) ui.showToast(res.message);
 }
 
+function performClusterDetonate(): void {
+  if (clusterDetonateCooldown > 0) return;
+  const res = transport.sendCommand({
+    type: 'DETONATE_CLUSTER_CHARGES',
+    playerId: transport.localPlayerId,
+  });
+  if (!res.ok) {
+    if (res.message) ui.showToast(res.message);
+    return;
+  }
+  clusterDetonateCooldown = CLUSTER_DETONATE_COOLDOWN;
+  renderer.viewmodel.triggerAction('cluster_detonate');
+  const nextState = transport.getWorldState();
+  const left = nextState.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0;
+  renderer.viewmodel.setClusterChargeState(left > 0, (nextState.clusterCharges ?? []).length);
+  if (res.message) ui.showToast(`💥 ${res.message}`);
+}
+
 // Keyboard bindings
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
@@ -1514,20 +1569,26 @@ window.addEventListener('keyup', (e) => {
 // Mouse click & hold: lock pointer and perform primary action (hold LMB to continuously mine ore)
 canvas.addEventListener('mousedown', (e) => {
   if (ui.isAnyModalOpen()) return;
-  if (e.button === 2 && controller.locked) {
-    if (beltDragStart) {
-      beltDragStart = null;
-      beltCurveFlip = 0;
-      ui.showToast('Belt drag cancelled');
-    } else if (pipeDragStart) {
-      pipeDragStart = null;
-      pipeCurveFlip = 0;
-      ui.showToast('Pipe drag cancelled');
-    } else if (wireStartTile) {
-      wireStartTile = null;
-      ui.showToast('Cable cancelled');
-    } else if (activeTool !== 'interact') {
-      exitBuildMode();
+  if (e.button === 2) {
+    if (controller.locked) {
+      if (beltDragStart) {
+        beltDragStart = null;
+        beltCurveFlip = 0;
+        ui.showToast('Belt drag cancelled');
+      } else if (pipeDragStart) {
+        pipeDragStart = null;
+        pipeCurveFlip = 0;
+        ui.showToast('Pipe drag cancelled');
+      } else if (wireStartTile) {
+        wireStartTile = null;
+        ui.showToast('Cable cancelled');
+      } else if (activeTool !== 'interact') {
+        exitBuildMode();
+      } else if (activeHandItem === 'cluster_charge') {
+        performClusterDetonate();
+      }
+    } else if (activeTool === 'interact' && activeHandItem === 'cluster_charge') {
+      rmbDownPos = { x: e.clientX, y: e.clientY };
     }
     return;
   }
@@ -1541,6 +1602,13 @@ canvas.addEventListener('mousedown', (e) => {
 
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) mousePrimaryHeld = false;
+  if (e.button === 2 && rmbDownPos) {
+    const moved = Math.hypot(e.clientX - rmbDownPos.x, e.clientY - rmbDownPos.y);
+    rmbDownPos = null;
+    if (moved < 6 && !ui.isAnyModalOpen() && activeTool === 'interact' && activeHandItem === 'cluster_charge') {
+      performClusterDetonate();
+    }
+  }
 });
 
 window.addEventListener('blur', () => {
@@ -1605,6 +1673,10 @@ function frame(now: number): void {
       if (gp.rotatePressed) rotateBuildDir();
       if (gp.inspectPressed) performInspectAction();
       if (gp.primaryPressed) performPrimaryAction();
+      if (gp.dismantlePressed && activeTool === 'interact' && activeHandItem === 'cluster_charge') {
+        performClusterDetonate();
+        dismantleWaitRelease = true;
+      }
       if (gp.cancelPressed) {
         if (beltDragStart) {
           beltDragStart = null;
@@ -1640,6 +1712,12 @@ function frame(now: number): void {
   }
   if (dropDrillDeployCooldown > 0) {
     dropDrillDeployCooldown = Math.max(0, dropDrillDeployCooldown - dt);
+  }
+  if (clusterThrowCooldown > 0) {
+    clusterThrowCooldown = Math.max(0, clusterThrowCooldown - dt);
+  }
+  if (clusterDetonateCooldown > 0) {
+    clusterDetonateCooldown = Math.max(0, clusterDetonateCooldown - dt);
   }
   if (
     !ui.isAnyModalOpen() &&
@@ -1937,6 +2015,20 @@ function frame(now: number): void {
         `<span style="color:#ff6b81;font-weight:700">${ziplinePreview.reason ?? 'Invalid Zipline Target'}</span> (${ziplinePreview.distance.toFixed(1)}m)${rideTag}`
       );
     }
+  } else if (!ui.isAnyModalOpen() && activeTool === 'interact' && activeHandItem === 'cluster_charge') {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const detonateGlyph = isGp ? '<span class="xb-shoulder">LT</span>' : '<kbd>RMB</kbd>';
+    const chargesLeft = state.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0;
+    const armedCount = (state.clusterCharges ?? []).length;
+    const throwPart =
+      chargesLeft > 0
+        ? `${primaryGlyph} Throw Cluster Charge (${chargesLeft} left)`
+        : `<span style="color:#ff6b81;font-weight:700">0 Cluster Charges left</span>`;
+    const detPart =
+      armedCount > 0
+        ? ` &nbsp;•&nbsp; ${detonateGlyph} <span style="color:#ff6b81;font-weight:800">DETONATE ALL (${armedCount} ARMED)</span>`
+        : '';
+    ui.setTargetPromptHtml(`${throwPart}${detPart}`, armedCount > 0);
   } else if (!ui.isAnyModalOpen() && isStructureType(activeTool)) {
     const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
     const rotateGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
@@ -2427,6 +2519,10 @@ function frame(now: number): void {
     );
     renderer.viewmodel.setPatchKitsAvailable(
       (state.players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0) > 0
+    );
+    renderer.viewmodel.setClusterChargeState(
+      (state.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0) > 0,
+      (state.clusterCharges ?? []).length
     );
     if (activeHandItem !== 'drop_drill' || activeTool !== 'interact' || !target) {
       renderer.viewmodel.setDropDrillState(
