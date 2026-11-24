@@ -6643,6 +6643,641 @@ function buildPartDiamond(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 10 — COMPILER RELICS, QUANTUM CRYSTALS & ORBITAL PAYLOADS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #134 Stabilized Anomaly (`part_stab_anom`)
+ * Slender matte-black carbon wireframe containment cube suspending a levitating,
+ * glowing translucent purple-amethyst faceted anomaly crystal dead-center inside.
+ */
+function buildPartStabAnom(): THREE.Group {
+  const g = new THREE.Group();
+  const cageMat = new THREE.MeshStandardMaterial({ color: '#242936', roughness: 0.36, metalness: 0.52 });
+  const crystalOuterMat = new THREE.MeshStandardMaterial({
+    color: '#a855f7',
+    emissive: '#7e22ce',
+    emissiveIntensity: 1.05,
+    roughness: 0.12,
+    metalness: 0.14,
+    transparent: true,
+    opacity: 0.84,
+    flatShading: true,
+  });
+  const crystalCoreMat = new THREE.MeshStandardMaterial({
+    color: '#f3d4ff',
+    emissive: '#c026d3',
+    emissiveIntensity: 1.85,
+    roughness: 0.1,
+    flatShading: true,
+  });
+
+  const h = 0.175;
+  const cy = h + 0.015;
+  const c = (sx: number, sy: number, sz: number) => new THREE.Vector3(sx * h, cy + sy * h, sz * h);
+
+  // Ultra-sleek 12-edge open carbon wireframe cube + tiny corner emitter brackets
+  for (const a of [-1, 1]) {
+    for (const b of [-1, 1]) {
+      addStrut(g, c(-1, a, b), c(1, a, b), 0.018, cageMat);
+      addStrut(g, c(a, -1, b), c(a, 1, b), 0.018, cageMat);
+      addStrut(g, c(a, b, -1), c(a, b, 1), 0.018, cageMat);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const node = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.032), cageMat);
+        node.position.copy(c(sx, sy, sz));
+        g.add(node);
+      }
+    }
+  }
+
+  // Suspended levitating faceted amethyst anomaly crystal + radiant core
+  const outer = new THREE.Mesh(new THREE.IcosahedronGeometry(0.125, 0), crystalOuterMat);
+  outer.position.y = cy;
+  g.add(outer);
+  const inner = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 0), crystalCoreMat);
+  inner.position.y = cy;
+  g.add(inner);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #136 Compiler Artifact (`art_compiler`)
+ * Faceted dark iridescent obsidian icosahedron monolith whose recessed geometric grooves
+ * glow with alien violet-purple Compiler energy seams.
+ */
+function buildArtCompiler(): THREE.Group {
+  const g = new THREE.Group();
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: '#282c3d',
+    roughness: 0.22,
+    metalness: 0.52,
+    emissive: '#140e24',
+    emissiveIntensity: 0.28,
+    flatShading: true,
+  });
+  const runeGlowMat = new THREE.MeshStandardMaterial({
+    color: '#d988ff',
+    emissive: '#9333ea',
+    emissiveIntensity: 1.7,
+    roughness: 0.16,
+  });
+
+  const cy = 0.21;
+
+  // Inner glowing violet polyhedron core shining subtly through the armored facet seams
+  const glowCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.184, 0), runeGlowMat);
+  glowCore.position.y = cy;
+  g.add(glowCore);
+
+  // Dark obsidian faceted icosahedron armor shell + crisp overlaid geometric edge ribs
+  const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 0), obsidianMat);
+  shell.position.y = cy;
+  shell.rotation.y = Math.PI / 5;
+  g.add(shell);
+
+  // Crisp beveled dark metallic triangular exoskeleton frame rings hugging the artifact
+  for (let i = 0; i < 3; i++) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.186, 0.017, 6, 6), obsidianMat);
+    band.position.y = cy;
+    if (i === 0) band.rotation.set(Math.PI / 2, 0, 0);
+    if (i === 1) band.rotation.set(Math.PI / 5, Math.PI / 3, 0);
+    if (i === 2) band.rotation.set(-Math.PI / 5, -Math.PI / 3, 0);
+    g.add(band);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #137 Resonance Loop (`art_res_loop`)
+ * Sleek intertwined mirrored chrome-titanium torus knot loop illuminated continuously
+ * along its recessed inner groove by a blazing neon magenta-pink plasma energy ribbon.
+ */
+function buildArtResLoop(): THREE.Group {
+  const g = new THREE.Group();
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: '#cfd8e6',
+    roughness: 0.16,
+    metalness: 0.56,
+    emissive: '#262f40',
+    emissiveIntensity: 0.22,
+  });
+  const darkChromeMat = new THREE.MeshStandardMaterial({
+    color: '#465063',
+    roughness: 0.24,
+    metalness: 0.54,
+  });
+  const magentaPlasmaMat = new THREE.MeshStandardMaterial({
+    color: '#ff70e0',
+    emissive: '#e600b8',
+    emissiveIntensity: 1.9,
+    roughness: 0.12,
+  });
+
+  const cy = 0.085;
+
+  // Dual intertwined metallic loops forming a sculpted flat infinity/Möbius ring
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.034, 14, 32), chromeMat);
+  outerRing.rotation.x = Math.PI / 2;
+  outerRing.position.y = cy;
+  g.add(outerRing);
+
+  const innerTwist = new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.026, 12, 32), darkChromeMat);
+  innerTwist.rotation.set(Math.PI / 2 + 0.14, 0.08, 0);
+  innerTwist.position.y = cy + 0.018;
+  g.add(innerTwist);
+
+  // Blazing continuous neon magenta-pink plasma ribbon seated cleanly along the sculpted groove
+  const plasmaTop = new THREE.Mesh(new THREE.TorusGeometry(0.174, 0.015, 10, 32), magentaPlasmaMat);
+  plasmaTop.rotation.set(Math.PI / 2 - 0.06, -0.05, 0);
+  plasmaTop.position.y = cy + 0.032;
+  g.add(plasmaTop);
+
+  const plasmaInner = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.012, 8, 32), magentaPlasmaMat);
+  plasmaInner.rotation.x = Math.PI / 2;
+  plasmaInner.position.y = cy + 0.012;
+  g.add(plasmaInner);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #139 Chrono-Crystal (`part_chrono`)
+ * Brushed-silver circular clamping collar cradling a dramatic tall radiating cluster of
+ * 6 luminous icy glacier-blue translucent hexagonal crystal spires.
+ */
+function buildPartChrono(): THREE.Group {
+  const g = new THREE.Group();
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: '#c2cdd9',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#1e2836',
+    emissiveIntensity: 0.16,
+  });
+  const iceBrightMat = new THREE.MeshStandardMaterial({
+    color: '#9ee8ff',
+    emissive: '#0ea5e9',
+    emissiveIntensity: 0.92,
+    roughness: 0.1,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.88,
+    flatShading: true,
+  });
+  const iceDeepMat = new THREE.MeshStandardMaterial({
+    color: '#5cc4f5',
+    emissive: '#0284c7',
+    emissiveIntensity: 0.68,
+    roughness: 0.14,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.9,
+    flatShading: true,
+  });
+
+  // Machined brushed-silver circular specimen collar base
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.132, 0.072, 22), collarMat);
+  collar.position.y = 0.036;
+  g.add(collar);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.012, 8, 22), collarMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.072;
+  g.add(rim);
+
+  // 6 tall radiating icy glacier-blue hexagonal crystal spires
+  const spires: Array<{ rb: number; h: number; p: [number, number, number]; r: [number, number, number]; deep?: boolean }> = [
+    { rb: 0.064, h: 0.44, p: [0, 0.04, 0], r: [0.04, 0.2, -0.05] },
+    { rb: 0.054, h: 0.34, p: [-0.065, 0.04, 0.01], r: [0.08, 0.5, 0.36], deep: true },
+    { rb: 0.052, h: 0.33, p: [0.068, 0.04, 0.02], r: [0.1, -0.4, -0.38] },
+    { rb: 0.046, h: 0.29, p: [-0.03, 0.04, -0.06], r: [-0.28, 0.8, 0.2], deep: true },
+    { rb: 0.044, h: 0.27, p: [0.05, 0.04, -0.05], r: [-0.32, -0.7, -0.25] },
+    { rb: 0.042, h: 0.23, p: [0.01, 0.04, 0.065], r: [0.38, 0.1, 0.06], deep: true },
+  ];
+  for (const sp of spires) {
+    const m = new THREE.Mesh(
+      createCrystalSpireGeo({ radiusBottom: sp.rb, radiusTop: sp.rb * 0.86, height: sp.h, sides: 6, tipRatio: 0.24 }),
+      sp.deep ? iceDeepMat : iceBrightMat
+    );
+    m.position.set(...sp.p);
+    m.rotation.set(...sp.r);
+    g.add(m);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #144 Dark-Space Crystal (`part_dark_crys`)
+ * Dark obsidian-titanium spiked clamping collar cradling a razor-sharp tall cluster of
+ * 6 deep cosmic indigo-violet translucent crystal spires.
+ */
+function buildPartDarkCrys(): THREE.Group {
+  const g = new THREE.Group();
+  const collarMat = new THREE.MeshStandardMaterial({ color: '#2b3040', roughness: 0.34, metalness: 0.52 });
+  const darkCrysMat = new THREE.MeshStandardMaterial({
+    color: '#5234f2',
+    emissive: '#3b10c4',
+    emissiveIntensity: 0.95,
+    roughness: 0.12,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.9,
+    flatShading: true,
+  });
+  const deepVoidMat = new THREE.MeshStandardMaterial({
+    color: '#32189c',
+    emissive: '#220a78',
+    emissiveIntensity: 0.82,
+    roughness: 0.16,
+    metalness: 0.22,
+    flatShading: true,
+  });
+
+  // Dark obsidian clamping ring collar with 4 perimeter lock tabs
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.125, 0.065, 16), collarMat);
+  collar.position.y = 0.033;
+  g.add(collar);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const lug = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.075, 0.026), collarMat);
+    lug.position.set(Math.cos(a) * 0.124, 0.038, Math.sin(a) * 0.124);
+    lug.rotation.y = -a + Math.PI / 2;
+    g.add(lug);
+  }
+
+  // 6 razor-sharp deep cosmic indigo-violet crystal spires
+  const spires: Array<{ rb: number; h: number; p: [number, number, number]; r: [number, number, number]; deep?: boolean }> = [
+    { rb: 0.066, h: 0.45, p: [0, 0.04, 0], r: [0.05, 0.3, -0.06] },
+    { rb: 0.054, h: 0.34, p: [-0.062, 0.04, 0.02], r: [0.12, 0.6, 0.4], deep: true },
+    { rb: 0.052, h: 0.32, p: [0.065, 0.04, 0.01], r: [0.1, -0.5, -0.42] },
+    { rb: 0.046, h: 0.28, p: [-0.035, 0.04, -0.058], r: [-0.32, 0.9, 0.22], deep: true },
+    { rb: 0.044, h: 0.26, p: [0.048, 0.04, -0.052], r: [-0.3, -0.8, -0.28] },
+    { rb: 0.04, h: 0.22, p: [0.0, 0.04, 0.065], r: [0.42, 0.2, 0.08], deep: true },
+  ];
+  for (const sp of spires) {
+    const m = new THREE.Mesh(
+      createCrystalSpireGeo({ radiusBottom: sp.rb, radiusTop: sp.rb * 0.82, height: sp.h, sides: 5, tipRatio: 0.32 }),
+      sp.deep ? deepVoidMat : darkCrysMat
+    );
+    m.position.set(...sp.p);
+    m.rotation.set(...sp.r);
+    g.add(m);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #147 Singularity Containment Cell (`part_sing_cell`)
+ * Faceted dark obsidian magnetic icosahedral cage suspending a pitch-black micro-singularity
+ * event horizon sphere encircled by a blazing white-violet gravitational lensing ring.
+ */
+function buildPartSingCell(): THREE.Group {
+  const g = new THREE.Group();
+  const cageMat = new THREE.MeshStandardMaterial({
+    color: '#2c3242',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#100e1c',
+    emissiveIntensity: 0.2,
+  });
+  const blackHoleMat = new THREE.MeshStandardMaterial({
+    color: '#040508',
+    roughness: 0.08,
+    metalness: 0.1,
+  });
+  const accretionMat = new THREE.MeshStandardMaterial({
+    color: '#f8e6ff',
+    emissive: '#b855f7',
+    emissiveIntensity: 2.2,
+    roughness: 0.1,
+  });
+  const lensGlassMat = new THREE.MeshStandardMaterial({
+    color: '#c4a8ff',
+    roughness: 0.06,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.24,
+  });
+
+  const cy = 0.21;
+
+  // Pitch-black micro-singularity event horizon sphere
+  const singularity = new THREE.Mesh(new THREE.SphereGeometry(0.076, 18, 16), blackHoleMat);
+  singularity.position.y = cy;
+  g.add(singularity);
+
+  // Blazing white-violet relativistic gravitational lensing accretion rings
+  const diskH = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.013, 10, 28), accretionMat);
+  diskH.rotation.x = Math.PI / 2 - 0.18;
+  diskH.position.y = cy;
+  g.add(diskH);
+
+  const diskV = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.009, 8, 24), accretionMat);
+  diskV.position.y = cy;
+  g.add(diskV);
+
+  // Translucent gravitational distortion containment field sphere
+  const field = new THREE.Mesh(new THREE.SphereGeometry(0.142, 18, 14), lensGlassMat);
+  field.position.y = cy;
+  g.add(field);
+
+  // Heavy dark obsidian geometric 3-ring hexagonal containment cage
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.02, 6, 6), cageMat);
+    ring.position.y = cy;
+    if (i === 0) ring.rotation.set(Math.PI / 2, 0, 0);
+    if (i === 1) ring.rotation.set(Math.PI / 4, Math.PI / 3, 0);
+    if (i === 2) ring.rotation.set(-Math.PI / 4, -Math.PI / 3, 0);
+    g.add(ring);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #035 Exoskeletal Rigging P2 (`orb_exo_rig`)
+ * Articulated twin-arm Traxus heavy industrial hydraulic rigging assembly with machined
+ * gunmetal structural arms, crossbar pivot shaft, and twin safety-orange hydraulic pistons.
+ */
+function buildOrbExoRig(): THREE.Group {
+  const g = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: '#545f70',
+    roughness: 0.34,
+    metalness: 0.54,
+    emissive: '#141a24',
+    emissiveIntensity: 0.16,
+  });
+  const jointMat = new THREE.MeshStandardMaterial({ color: '#2b323e', roughness: 0.42, metalness: 0.5 });
+  const orangeCylMat = new THREE.MeshStandardMaterial({
+    color: '#ef6d16',
+    roughness: 0.28,
+    metalness: 0.18,
+    emissive: '#6e2806',
+    emissiveIntensity: 0.2,
+  });
+  const chromeRodMat = new THREE.MeshStandardMaterial({
+    color: '#e2eaf4',
+    roughness: 0.16,
+    metalness: 0.54,
+    emissive: '#263242',
+    emissiveIntensity: 0.18,
+  });
+
+  // Heavy upper horizontal shoulder hinge crossbar connecting the two articulated legs
+  const shoulderBar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.34, 16), jointMat);
+  shoulderBar.rotation.z = Math.PI / 2;
+  shoulderBar.position.set(0, 0.31, -0.1);
+  g.add(shoulderBar);
+
+  for (const sx of [-0.14, 0.14]) {
+    const pTop = new THREE.Vector3(sx, 0.31, -0.1);
+    const pKnee = new THREE.Vector3(sx, 0.19, 0.04);
+    const pFoot = new THREE.Vector3(sx, 0.042, 0.16);
+    const pRear = new THREE.Vector3(sx, 0.055, -0.13);
+
+    // Upper & lower articulated heavy gunmetal arm beams
+    addStrut(g, pTop, pKnee, 0.046, frameMat);
+    addStrut(g, pKnee, pFoot, 0.046, frameMat);
+    addStrut(g, pTop, pRear, 0.042, frameMat);
+
+    // Cylindrical shoulder, knee & ankle pivot bearings
+    for (const jp of [pTop, pKnee, pFoot, pRear]) {
+      const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.064, 14), jointMat);
+      joint.rotation.z = Math.PI / 2;
+      joint.position.copy(jp);
+      g.add(joint);
+    }
+
+    // Bold Traxus safety-orange hydraulic actuator cylinder + gleaming chrome piston rod
+    const pCylStart = new THREE.Vector3(sx, 0.275, -0.055);
+    const pCylMid = new THREE.Vector3(sx, 0.165, 0.07);
+    const pCylEnd = new THREE.Vector3(sx, 0.075, 0.145);
+    addStrut(g, pCylStart, pCylMid, 0.036, orangeCylMat);
+    addStrut(g, pCylMid, pCylEnd, 0.018, chromeRodMat);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #036 Neural Wiring Loom P2 (`orb_wire_loom`)
+ * Bundled aerospace white-braided & glowing bio-teal striped neural cabling harness
+ * terminating in one wide cyan-socketed rectangular bus plug and one circular avionics connector.
+ */
+function buildOrbWireLoom(): THREE.Group {
+  const g = new THREE.Group();
+  const braidMat = new THREE.MeshStandardMaterial({ color: '#e6edf5', roughness: 0.44, metalness: 0.08 });
+  const tealMat = new THREE.MeshStandardMaterial({
+    color: '#15d4b6',
+    emissive: '#086355',
+    emissiveIntensity: 0.42,
+    roughness: 0.28,
+  });
+  const plugMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.44, metalness: 0.42 });
+
+  // 3 parallel curved aerospace braided cables running cleanly across the belt
+  const offsets: Array<{ x0: number; x1: number; r: number }> = [
+    { x0: -0.1, x1: -0.06, r: 0.024 },
+    { x0: 0.03, x1: 0.02, r: 0.02 },
+    { x0: 0.095, x1: 0.085, r: 0.02 },
+  ];
+  for (const o of offsets) {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(o.x0, 0.042, 0.14),
+      new THREE.Vector3(o.x0 * 0.7, 0.048, 0.02),
+      new THREE.Vector3(o.x1 + 0.04, 0.052, -0.1),
+      new THREE.Vector3(o.x1 + 0.08, 0.055, -0.22),
+    ]);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, o.r, 10, false), braidMat);
+    g.add(cable);
+
+    // Bio-teal tracer collar bands along the white braided sheathing
+    for (const t of [0.22, 0.55, 0.85]) {
+      const pt = curve.getPoint(t);
+      const band = new THREE.Mesh(new THREE.SphereGeometry(o.r + 0.004, 8, 8), tealMat);
+      band.position.copy(pt);
+      g.add(band);
+    }
+  }
+
+  // Central dark harness binder clip clamping the twin right cables together
+  const clip = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.055, 0.048), plugMat);
+  clip.position.set(0.065, 0.05, -0.04);
+  clip.rotation.y = 0.2;
+  g.add(clip);
+
+  // Cylindrical round avionics plug on the left cable lead
+  const roundPlug = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.11, 16), plugMat);
+  roundPlug.rotation.x = Math.PI / 2;
+  roundPlug.position.set(-0.105, 0.046, 0.19);
+  g.add(roundPlug);
+
+  // Heavy rectangular multi-pin bus connector with glowing bio-teal pin socket face on right twin lead
+  const rectPlug = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.068, 0.115), plugMat);
+  rectPlug.position.set(0.065, 0.044, 0.19);
+  g.add(rectPlug);
+  const pinFace = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.042, 0.016), tealMat);
+  pinFace.position.set(0.065, 0.044, 0.246);
+  g.add(pinFace);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #083 Ballistic Drive Engine P3 (`orb_drive_eng`)
+ * Horizontal orbital liquid-fuel rocket thruster featuring a wide flared titanium De Laval
+ * bell nozzle, 8 curved silver propellant manifold pipes, bold Traxus safety-orange turbopump
+ * collar, and a bolted silver rear mounting flange.
+ */
+function buildOrbDriveEng(): THREE.Group {
+  const g = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#7c8899',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#18202c',
+    emissiveIntensity: 0.18,
+  });
+  const nozzleInMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.72, metalness: 0.3 });
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: '#ef6d16',
+    roughness: 0.28,
+    metalness: 0.18,
+    emissive: '#6e2806',
+    emissiveIntensity: 0.2,
+  });
+  const pipeMat = new THREE.MeshStandardMaterial({
+    color: '#cbd5e1',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#222b38',
+    emissiveIntensity: 0.16,
+  });
+
+  const y = 0.155;
+
+  // Rear bolted circular mounting flange & turbopump head
+  const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.148, 0.032, 22), pipeMat);
+  flange.rotation.x = Math.PI / 2;
+  flange.position.set(0, y, -0.22);
+  g.add(flange);
+
+  const orangeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.14, 0.095, 22), orangeMat);
+  orangeCollar.rotation.x = Math.PI / 2;
+  orangeCollar.position.set(0, y, -0.145);
+  g.add(orangeCollar);
+
+  // Combustion chamber throat + wide flared De Laval titanium exhaust bell nozzle
+  const chamber = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.118, 0.14, 20), titaniumMat);
+  chamber.rotation.x = Math.PI / 2;
+  chamber.position.set(0, y, -0.025);
+  g.add(chamber);
+
+  const bellOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.082, 0.2, 24, 1, true), titaniumMat);
+  bellOuter.rotation.x = Math.PI / 2;
+  bellOuter.position.set(0, y, 0.145);
+  g.add(bellOuter);
+  const bellInner = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.074, 0.19, 20), nozzleInMat);
+  bellInner.rotation.x = Math.PI / 2;
+  bellInner.position.set(0, y, 0.14);
+  g.add(bellInner);
+  const bellLip = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.012, 8, 24), pipeMat);
+  bellLip.position.set(0, y, 0.245);
+  g.add(bellLip);
+
+  // 8 braided silver curved propellant manifold feed pipes snaking from orange collar to throat
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(a) * 0.125, y + Math.sin(a) * 0.125, -0.11),
+      new THREE.Vector3(Math.cos(a + 0.18) * 0.132, y + Math.sin(a + 0.18) * 0.132, -0.04),
+      new THREE.Vector3(Math.cos(a) * 0.092, y + Math.sin(a) * 0.092, 0.045),
+    ]);
+    const p = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.014, 8, false), pipeMat);
+    g.add(p);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #084 Predictive Control Unit P3 (`orb_pred_ctrl`)
+ * Chunky chamfered chalk-white aerospace guidance cube with twin recessed dark stereo
+ * optical sensor lenses glowing bio-teal, upper cyan visor, and brass coaxial ports.
+ */
+function buildOrbPredCtrl(): THREE.Group {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: '#eceee8', roughness: 0.26, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.44, metalness: 0.45 });
+  const lensGlowMat = new THREE.MeshStandardMaterial({
+    color: '#3cf5dc',
+    emissive: '#0da892',
+    emissiveIntensity: 1.5,
+    roughness: 0.12,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#e6b84c',
+    roughness: 0.22,
+    metalness: 0.54,
+  });
+
+  // Main chunky chamfered chalk-white avionics guidance block
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.35), hullMat);
+  body.position.y = 0.15;
+  g.add(body);
+  const topBevel = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.34, topW: 0.29, height: 0.032, botL: 0.34, topL: 0.29 }),
+    hullMat
+  );
+  topBevel.position.y = 0.29;
+  g.add(topBevel);
+
+  // Recessed dark stereo optical visor housing on front face + twin glowing bio-teal sensor eyes
+  const frontRecess = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.125, 0.024), darkMat);
+  frontRecess.position.set(0, 0.155, 0.172);
+  g.add(frontRecess);
+  for (const sx of [-0.068, 0.068]) {
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.028, 16), darkMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(sx, 0.155, 0.18);
+    g.add(bezel);
+    const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.032, 14), lensGlowMat);
+    eye.rotation.x = Math.PI / 2;
+    eye.position.set(sx, 0.155, 0.182);
+    g.add(eye);
+  }
+  // Upper crown telemetry optical window
+  const topEye = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.036, 0.036), lensGlowMat);
+  topEye.position.set(0, 0.275, 0.165);
+  g.add(topEye);
+
+  // Twin brass coaxial connectors on right flank + dark rubber feet
+  for (const sz of [-0.065, 0.065]) {
+    const port = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.036, 12), brassMat);
+    port.rotation.z = Math.PI / 2;
+    port.position.set(0.182, 0.095, sz);
+    g.add(port);
+  }
+  for (const sx of [-0.12, 0.12]) {
+    for (const sz of [-0.12, 0.12]) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.02, 0.055), darkMat);
+      foot.position.set(sx, 0.01, sz);
+      g.add(foot);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -6773,6 +7408,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   core_overclock: buildCoreOverclock,
   part_opt_crys: buildPartOptCrys,
   part_diamond: buildPartDiamond,
+
+  // Batch 10 — Compiler Relics, Quantum Crystals & Orbital Payloads P2–P3 (10 Models)
+  part_stab_anom: buildPartStabAnom,
+  art_compiler: buildArtCompiler,
+  art_res_loop: buildArtResLoop,
+  part_chrono: buildPartChrono,
+  part_dark_crys: buildPartDarkCrys,
+  part_sing_cell: buildPartSingCell,
+  orb_exo_rig: buildOrbExoRig,
+  orb_wire_loom: buildOrbWireLoom,
+  orb_drive_eng: buildOrbDriveEng,
+  orb_pred_ctrl: buildOrbPredCtrl,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -6897,6 +7544,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'part_opt_crys',
     'part_diamond',
   ]);
+  const batch10Set = new Set<ItemId>([
+    'part_stab_anom',
+    'art_compiler',
+    'art_res_loop',
+    'part_chrono',
+    'part_dark_crys',
+    'part_sing_cell',
+    'orb_exo_rig',
+    'orb_wire_loom',
+    'orb_drive_eng',
+    'orb_pred_ctrl',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -6925,9 +7584,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                       ? allIds.filter((id) => batch08Set.has(id))
                       : filter === 'batch09'
                         ? allIds.filter((id) => batch09Set.has(id))
-                        : filter && filter !== 'all'
-                          ? allIds.filter((id) => id.includes(filter))
-                          : allIds;
+                        : filter === 'batch10'
+                          ? allIds.filter((id) => batch10Set.has(id))
+                          : filter && filter !== 'all'
+                            ? allIds.filter((id) => id.includes(filter))
+                            : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
