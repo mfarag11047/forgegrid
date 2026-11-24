@@ -976,6 +976,135 @@ export function createWindowWallPlaqueTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Generates the Marathon AR-06 Ramp Wall (TRAXUS) Swiss stencil graphic overlay:
+ * transparent background for seamless mounting on the Chalk-White recessed wedge panel,
+ * bold black condensed "AR-06", 45° diagonal black hazard slashes, and "+ TRAXUS // RAMP".
+ */
+export function createRampWallPanelTexture(): THREE.CanvasTexture {
+  const key = 'ar06_ramp_wall_panel';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle top architectural registration hairline
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.22)';
+  ctx.fillRect(10, 12, w - 20, 3);
+
+  // Bold black Swiss condensed "AR-06"
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'left';
+  ctx.font = '900 94px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-06', 12, 116);
+
+  // Crisp 45° diagonal black hazard slashes on the right side (matching AR-06 concept)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(328, 34, 174, 86);
+  ctx.clip();
+  ctx.fillStyle = '#14181f';
+  for (let x = 296; x < 540; x += 34) {
+    ctx.beginPath();
+    ctx.moveTo(x, 122);
+    ctx.lineTo(x + 19, 122);
+    ctx.lineTo(x + 54, 30);
+    ctx.lineTo(x + 35, 30);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Sub-label "+ TRAXUS // RAMP" directly underneath AR-06
+  ctx.fillStyle = '#14181f';
+  ctx.font = '800 25px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // RAMP', 16, 162);
+
+  // Subtle TRAXUS dot-matrix stamp bottom-right
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.55)';
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 5; c++) {
+      ctx.fillRect(w - 86 + c * 14, 142 + r * 12, 8, 6);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the Marathon AR-06 armored cyan-tinted balustrade glass texture with subtle
+ * frosted perimeter bevels, diagonal specular sheen, and delicate optical crosshairs.
+ */
+export function createRampWallGlassTexture(): THREE.CanvasTexture {
+  const key = 'ar06_ramp_wall_glass';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, 'rgba(176, 226, 248, 0.34)');
+  grad.addColorStop(0.45, 'rgba(134, 198, 232, 0.20)');
+  grad.addColorStop(1, 'rgba(154, 212, 242, 0.30)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle architectural diagonal studio reflection streak
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.12, 0);
+  ctx.lineTo(w * 0.28, 0);
+  ctx.lineTo(w * 0.08, h);
+  ctx.lineTo(-w * 0.04, h);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(w * 0.58, 0);
+  ctx.lineTo(w * 0.66, 0);
+  ctx.lineTo(w * 0.48, h);
+  ctx.lineTo(w * 0.40, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Faint frosted perimeter edge highlight
+  ctx.strokeStyle = 'rgba(232, 248, 255, 0.36)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Subtle etched optical registration '+' crosshair at center
+  ctx.strokeStyle = 'rgba(232, 248, 255, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5 - 12, h * 0.5);
+  ctx.lineTo(w * 0.5 + 12, h * 0.5);
+  ctx.moveTo(w * 0.5, h * 0.5 - 12);
+  ctx.lineTo(w * 0.5, h * 0.5 + 12);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */

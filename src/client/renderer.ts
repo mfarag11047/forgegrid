@@ -69,6 +69,8 @@ import {
   createHazardChevronTexture,
   createRampDeckTexture,
   createRampSideFasciaTexture,
+  createRampWallGlassTexture,
+  createRampWallPanelTexture,
   createMarathonBannerTexture,
   createMarathonBeltTexture,
   createMarathonColumnTexture,
@@ -4826,55 +4828,293 @@ export class WorldRenderer {
       return group;
     }
 
-    // `ramp_wall`: Sloped triangular amber wall wedge + angled dark-mullioned glass balustrade (Images 1 & 2!)
-    // `mirrorX` automatically aligns the slope with BOTH the left and right edges of any adjacent Ramp!
+    // =========================================================================
+    // AR-06 RAMP WALL (TRAXUS) — Marathon (2025) Graphic Realism
+    // 26.6° matte-carbon triangular side-wall wedge with recessed Chalk-White
+    // ceramic panel ("AR-06 // + TRAXUS // RAMP"), TRAXUS Signal-Orange lower
+    // accent bar, and angled glossy Acid-Lime handrail over two vertical-sided
+    // cyan armored glass guard bays with brushed-chrome clamping brackets.
+    // `mirrorX` cleanly mirrors the slope for BOTH left and right Ramp edges
+    // while keeping Swiss stencil text readable left-to-right on every face!
+    // =========================================================================
     const sx = mirrorX ? -1 : 1;
     const zEdge = -(TILE_SIZE * 0.5 - 0.11);
-    const triShape = new THREE.Shape();
-    if (!mirrorX) {
-      triShape.moveTo(-1.0, 0);
-      triShape.lineTo(1.0, 0);
-      triShape.lineTo(1.0, FLOOR_HEIGHT);
-    } else {
-      triShape.moveTo(-1.0, 0);
-      triShape.lineTo(1.0, 0);
-      triShape.lineTo(-1.0, FLOOR_HEIGHT);
-    }
-    triShape.closePath();
-    const triGeo = new THREE.ExtrudeGeometry(triShape, { depth: 0.2, bevelEnabled: false });
-    const triMesh = new THREE.Mesh(triGeo, amberWallMat);
-    triMesh.position.set(0, 0, zEdge - 0.1);
-    triMesh.castShadow = true;
-    triMesh.receiveShadow = true;
-    group.add(triMesh);
+    const ySlope = (x: number): number => 0.5 * (1 + sx * x) * FLOOR_HEIGHT;
 
-    // Angled dark steel handrail & upper tinted glass balustrade riding cleanly along the 26.6° ramp slope
+    const arCarbonMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.carbon,
+      roughness: 0.44,
+      metalness: 0.44,
+    });
+    const arDarkRubberMat = new THREE.MeshStandardMaterial({
+      color: '#0e1116',
+      roughness: 0.85,
+      metalness: 0.1,
+    });
+    const arWhiteMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.chalkWhite,
+      roughness: 0.26,
+      metalness: 0.06,
+    });
+    const arOrangeMat = new THREE.MeshStandardMaterial({
+      color: '#ea6c12',
+      roughness: 0.32,
+      metalness: 0.14,
+    });
+    const arLimeMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      roughness: 0.22,
+      metalness: 0.08,
+    });
+    const arChromeMat = new THREE.MeshStandardMaterial({
+      color: '#d4dde8',
+      roughness: 0.22,
+      metalness: 0.84,
+    });
+    const arPanelDecalMat = new THREE.MeshStandardMaterial({
+      map: createRampWallPanelTexture(),
+      transparent: true,
+      alphaTest: 0.02,
+      roughness: 0.28,
+      metalness: 0.05,
+    });
+    const arGuardGlassMat = new THREE.MeshPhysicalMaterial({
+      map: createRampWallGlassTexture(),
+      color: '#b8e8ff',
+      transparent: true,
+      opacity: 0.84,
+      roughness: 0.06,
+      metalness: 0.12,
+      reflectivity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    // Helper: extrude a 2D polygon symmetrically centered on zEdge
+    const addExtrudedPoly = (
+      pts: Array<[number, number]>,
+      depth: number,
+      mat: THREE.Material,
+      cast = true
+    ): THREE.Mesh => {
+      const shape = new THREE.Shape();
+      // Keep positive winding order regardless of mirrorX
+      const ordered = sx > 0 ? pts : [...pts].reverse();
+      shape.moveTo(ordered[0][0], ordered[0][1]);
+      for (let i = 1; i < ordered.length; i++) {
+        shape.lineTo(ordered[i][0], ordered[i][1]);
+      }
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(0, 0, zEdge - depth * 0.5);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+
+    // 1. Heavy Matte-Carbon base plinth (y = 0..0.115m) + outer triangular core chassis
+    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.115, 0.235), arCarbonMat);
+    basePlinth.position.set(0, 0.0575, zEdge);
+    basePlinth.castShadow = true;
+    basePlinth.receiveShadow = true;
+    group.add(basePlinth);
+
+    const floorGasket = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.026, 0.244), arDarkRubberMat);
+    floorGasket.position.set(0, 0.013, zEdge);
+    group.add(floorGasket);
+
+    // Full right-triangle dark carbon inner chassis backing (depth 0.17m)
+    addExtrudedPoly(
+      [
+        [-sx * 1.0, 0],
+        [sx * 1.0, 0],
+        [sx * 1.0, FLOOR_HEIGHT],
+      ],
+      0.17,
+      arCarbonMat,
+      true
+    );
+
+    // 2. Recessed Chalk-White ceramic triangular infill panel (depth 0.196m, framed by outer 0.23m carbon frame)
+    addExtrudedPoly(
+      [
+        [-sx * 0.57, 0.115],
+        [sx * 0.885, 0.115],
+        [sx * 0.885, ySlope(sx * 0.885) - 0.085],
+      ],
+      0.196,
+      arWhiteMat,
+      false
+    );
+
+    // 3. Sleek TRAXUS Signal-Orange (#ea6c12) lower horizontal accent trim bar along the base of the white panel
+    addExtrudedPoly(
+      [
+        [-sx * 0.57, 0.115],
+        [sx * 0.885, 0.115],
+        [sx * 0.885, 0.18],
+        [-sx * 0.44, 0.18],
+      ],
+      0.204,
+      arOrangeMat,
+      false
+    );
+
+    // 4. Crisp Swiss stencil overlay ("AR-06 //// + TRAXUS // RAMP") on BOTH faces, guaranteed unclipped & readable!
+    for (const zSign of [-1, 1] as const) {
+      const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.275), arPanelDecalMat);
+      decal.position.set(sx * 0.505, 0.328, zEdge + zSign * 0.102);
+      if (zSign < 0) decal.rotation.y = Math.PI;
+      group.add(decal);
+    }
+
+    // 5. Sloped Matte-Carbon glazing shoe (lower rail) & slim upper glass cap bar along the 26.6° ramp slope
     const slopeLen = Math.hypot(TILE_SIZE, FLOOR_HEIGHT);
     const railGroup = new THREE.Group();
     railGroup.position.set(0, FLOOR_HEIGHT * 0.5, zEdge);
     railGroup.rotation.z = sx * RAMP_PITCH_RAD;
 
-    const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.08, 0.22), darkSteelMat);
-    lowerRail.position.set(0, 0.02, 0);
-    railGroup.add(lowerRail);
+    const lowerShoe = new THREE.Mesh(new THREE.BoxGeometry(slopeLen - 0.02, 0.088, 0.226), arCarbonMat);
+    lowerShoe.position.set(0, 0.0, 0);
+    lowerShoe.castShadow = true;
+    lowerShoe.receiveShadow = true;
+    railGroup.add(lowerShoe);
 
-    const glassGuard = new THREE.Mesh(new THREE.BoxGeometry(slopeLen - 0.08, 0.72, 0.05), glassMat);
-    glassGuard.position.set(0, 0.4, 0);
-    railGroup.add(glassGuard);
+    const lowerGasket = new THREE.Mesh(new THREE.BoxGeometry(slopeLen - 0.12, 0.028, 0.096), arDarkRubberMat);
+    lowerGasket.position.set(0, 0.048, 0);
+    railGroup.add(lowerGasket);
 
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.08, 0.12), darkSteelMat);
-    topRail.position.set(0, 0.78, 0);
-    railGroup.add(topRail);
-
+    // Account for railGroup's rotation when positioning the raised upper glazing bar so it terminates
+    // strictly flush between the low-end (-sx*0.89) and high-end (+sx*0.89) vertical stanchions!
+    const upperGlazingBar = new THREE.Mesh(new THREE.BoxGeometry(1.99, 0.044, 0.095), arCarbonMat);
+    upperGlazingBar.position.set(sx * 0.3275, 0.655, 0);
+    upperGlazingBar.castShadow = true;
+    railGroup.add(upperGlazingBar);
     group.add(railGroup);
 
-    // Vertical end stanchions anchoring the glass ramp railing
-    const lowPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.92, 0.16), darkSteelMat);
-    lowPost.position.set(-sx * 0.955, 0.46, zEdge);
+    // Subtle vertical standoff posts centered over each glass bay supporting the floating Acid-Lime handrail
+    for (const xPost of [-sx * 0.465, sx * 0.465]) {
+      const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.09, 10), arDarkRubberMat);
+      standoff.position.set(xPost, ySlope(xPost) + 0.77, zEdge);
+      group.add(standoff);
+    }
+
+    // 6. Vertical Matte-Carbon stanchions (Low-end, Mid-span divider, High-end)
+    const lowPost = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.64, 0.215), arCarbonMat);
+    lowPost.position.set(-sx * 0.942, 0.32, zEdge);
+    lowPost.castShadow = true;
+    lowPost.receiveShadow = true;
     group.add(lowPost);
-    const highPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, FLOOR_HEIGHT + 0.92, 0.16), darkSteelMat);
-    highPost.position.set(sx * 0.955, (FLOOR_HEIGHT + 0.92) * 0.5, zEdge);
+
+    // Rubber gasket cuff atop low-end stanchion receiving the curved Acid-Lime handrail return
+    const lowCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.06, 0.056, 14), arDarkRubberMat);
+    lowCuff.position.set(-sx * 0.942, 0.655, zEdge);
+    group.add(lowCuff);
+
+    // Mid-span vertical mullion dividing the glass guard into 2 symmetrical bays
+    const midPost = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.79, 0.165), arCarbonMat);
+    midPost.position.set(0, 0.895, zEdge);
+    midPost.castShadow = true;
+    group.add(midPost);
+
+    const midCradle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.12), arDarkRubberMat);
+    midCradle.position.set(0, 1.295, zEdge);
+    midCradle.rotation.z = sx * RAMP_PITCH_RAD;
+    group.add(midCradle);
+
+    // High-end full-height vertical corner stanchion + chamfered top cap + handrail rubber collar
+    const highPost = new THREE.Mesh(new THREE.BoxGeometry(0.115, FLOOR_HEIGHT + 0.855, 0.22), arCarbonMat);
+    highPost.position.set(sx * 0.942, (FLOOR_HEIGHT + 0.855) * 0.5, zEdge);
+    highPost.castShadow = true;
+    highPost.receiveShadow = true;
     group.add(highPost);
+
+    const highCap = new THREE.Mesh(createRoundedBoxGeometry(0.135, 0.065, 0.236, 0.014, 2), arCarbonMat);
+    highCap.position.set(sx * 0.942, FLOOR_HEIGHT + 0.86, zEdge);
+    group.add(highCap);
+
+    const highCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.062, 14), arDarkRubberMat);
+    highCollar.position.set(sx * 0.885, ySlope(sx * 0.885) + 0.82, zEdge);
+    highCollar.rotation.z = Math.PI / 2 + sx * RAMP_PITCH_RAD;
+    group.add(highCollar);
+
+    // 7. Two crisp vertical-sided parallelogram Cyan Armored Glass guard panes + Brushed-Chrome clamps
+    const glassBays: Array<[number, number]> = [
+      [-sx * 0.882, -sx * 0.048],
+      [sx * 0.048, sx * 0.882],
+    ];
+    for (const [xa, xb] of glassBays) {
+      const xMin = Math.min(xa, xb);
+      const xMax = Math.max(xa, xb);
+      const yMinBot = ySlope(xMin) + 0.048;
+      const yMaxBot = ySlope(xMax) + 0.048;
+      const yMinTop = ySlope(xMin) + 0.728;
+      const yMaxTop = ySlope(xMax) + 0.728;
+
+      const quadGeo = new THREE.BufferGeometry();
+      const positions = new Float32Array([
+        xMin, yMinBot, zEdge,
+        xMax, yMaxBot, zEdge,
+        xMax, yMaxTop, zEdge,
+        xMin, yMinTop, zEdge,
+      ]);
+      const uvs = new Float32Array([
+        0, 0,
+        1, 0,
+        1, 1,
+        0, 1,
+      ]);
+      quadGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      quadGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      quadGeo.setIndex([0, 1, 2, 0, 2, 3]);
+      quadGeo.computeVertexNormals();
+      group.add(new THREE.Mesh(quadGeo, arGuardGlassMat));
+
+      // Brushed-chrome glass clamping brackets (2 per vertical edge, 4 per glass bay)
+      for (const xEdge of [xMin, xMax]) {
+        const inward = xEdge === xMin ? 0.032 : -0.032;
+        for (const dy of [0.19, 0.56]) {
+          const cy = ySlope(xEdge) + dy;
+          const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.09, 0.086), arChromeMat);
+          clamp.position.set(xEdge + inward, cy, zEdge);
+          clamp.castShadow = true;
+          group.add(clamp);
+
+          for (const zSign of [-1, 1] as const) {
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.022, 6), arDarkRubberMat);
+            bolt.rotation.x = Math.PI / 2;
+            bolt.position.set(xEdge + inward, cy, zEdge + zSign * 0.045);
+            group.add(bolt);
+          }
+        }
+      }
+    }
+
+    // 8. Signature Glossy Acid-Lime (#b8e617) molded cylindrical top handrail with curved low-end return!
+    const cosSlope = Math.cos(RAMP_PITCH_RAD);
+    const sinSlope = Math.sin(RAMP_PITCH_RAD);
+    const cornerX = -sx * 0.942;
+    const cornerY = ySlope(cornerX) + 0.82;
+    const bendR = 0.1;
+
+    const railPath = new THREE.CurvePath<THREE.Vector3>();
+    const pStart = new THREE.Vector3(cornerX, 0.655, zEdge);
+    const pBendStart = new THREE.Vector3(cornerX, cornerY - bendR, zEdge);
+    const pBendCtrl = new THREE.Vector3(cornerX, cornerY, zEdge);
+    const pBendEnd = new THREE.Vector3(cornerX + sx * bendR * cosSlope, cornerY + bendR * sinSlope, zEdge);
+    const pEnd = new THREE.Vector3(sx * 0.895, ySlope(sx * 0.895) + 0.82, zEdge);
+
+    railPath.add(new THREE.LineCurve3(pStart, pBendStart));
+    railPath.add(new THREE.QuadraticBezierCurve3(pBendStart, pBendCtrl, pBendEnd));
+    railPath.add(new THREE.LineCurve3(pBendEnd, pEnd));
+
+    const limeRailGeo = new THREE.TubeGeometry(railPath, 40, 0.043, 14, false);
+    const limeRail = new THREE.Mesh(limeRailGeo, arLimeMat);
+    limeRail.castShadow = true;
+    limeRail.receiveShadow = true;
+    group.add(limeRail);
 
     return group;
   }
