@@ -971,6 +971,25 @@ kbd {
   max-width: 94vw;
 }
 
+@keyframes compassPingPop {
+  0% {
+    opacity: 0;
+    filter: brightness(2.4) drop-shadow(0 0 12px #38bdf8);
+  }
+  45% {
+    opacity: 1;
+    filter: brightness(1.6) drop-shadow(0 0 8px #15d4b6);
+  }
+  100% {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+.compass-ping.just-revealed .compass-ping-icon-wrap {
+  animation: compassPingPop 0.55s ease-out;
+}
+
 .modal-card.craft-wide {
   width: 1040px;
   max-width: 95vw;

@@ -228,6 +228,15 @@ export class FirstPersonViewmodel {
     this.spikeAmmoLoaded = loaded;
   }
 
+  /** Returns the live world-space position of the Telemetry Scanner emitter head (or right-hand origin if holstered). */
+  public getScannerOriginWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    if (this.scannerTool.visible) {
+      return this.scannerRig.sensorAnchor.getWorldPosition(out);
+    }
+    return this.rightArm.getWorldPosition(out);
+  }
+
   private buildArmMesh(
     target: THREE.Group,
     side: 1 | -1,

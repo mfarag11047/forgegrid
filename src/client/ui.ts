@@ -231,6 +231,8 @@ export class GameUI {
   private compassPingEntries: Array<{ ping: CompassPing; el: HTMLDivElement; distEl: HTMLSpanElement }> = [];
   private lastCompassHeadingStr = '';
   private lastCompassLockHtml = '';
+  private scanSweepRadiusM: number | null = null;
+  private scanSweepRevealed = 0;
 
   constructor(
     private transport: GameTransport,
@@ -300,22 +302,40 @@ export class GameUI {
     }
   }
 
-  /** Registers active Telemetry Scanner resource pings onto the top directional compass banner. */
-  public setScannerPings(pings: CompassPing[]): void {
+  /** Clears all active Telemetry Scanner pings from the top directional compass. */
+  public clearScannerPings(): void {
     this.compassPingsEl.innerHTML = '';
     this.compassPingEntries = [];
+    this.scanSweepRadiusM = null;
+    this.scanSweepRevealed = 0;
+  }
+
+  /** Updates the live Telemetry Scanner expanding-wave status banner (pass null when sweep completes). */
+  public setScanSweepStatus(radiusM: number | null, revealedCount: number): void {
+    this.scanSweepRadiusM = radiusM;
+    this.scanSweepRevealed = revealedCount;
+  }
+
+  /** Reveals a single resource deposit ping onto the top directional compass as the scan wave reaches it. */
+  public addScannerPing(ping: CompassPing): void {
+    const el = document.createElement('div');
+    el.className = 'compass-ping just-revealed';
+    el.innerHTML = `
+      <div class="compass-ping-icon-wrap" style="border-color:${ping.color}">
+        <img src="${getItemIcon(ping.resource)}" alt="${ping.name}" />
+      </div>
+      <span class="compass-ping-dist">0m</span>
+    `;
+    const distEl = el.querySelector<HTMLSpanElement>('.compass-ping-dist')!;
+    this.compassPingsEl.appendChild(el);
+    this.compassPingEntries.push({ ping, el, distEl });
+  }
+
+  /** Registers active Telemetry Scanner resource pings onto the top directional compass banner. */
+  public setScannerPings(pings: CompassPing[]): void {
+    this.clearScannerPings();
     for (const ping of pings) {
-      const el = document.createElement('div');
-      el.className = 'compass-ping';
-      el.innerHTML = `
-        <div class="compass-ping-icon-wrap" style="border-color:${ping.color}">
-          <img src="${getItemIcon(ping.resource)}" alt="${ping.name}" />
-        </div>
-        <span class="compass-ping-dist">0m</span>
-      `;
-      const distEl = el.querySelector<HTMLSpanElement>('.compass-ping-dist')!;
-      this.compassPingsEl.appendChild(el);
-      this.compassPingEntries.push({ ping, el, distEl });
+      this.addScannerPing(ping);
     }
   }
 
@@ -400,6 +420,9 @@ export class GameUI {
       isLocked = true;
       const p = bestAligned.ping;
       nextLockHtml = `<img src="${getItemIcon(p.resource)}" alt="${p.name}" /><span>◎ ${p.name} — ${bestAligned.dist}m (${p.purity.toUpperCase()})</span>`;
+    } else if (this.scanSweepRadiusM !== null) {
+      const rInt = Math.round(this.scanSweepRadiusM);
+      nextLockHtml = `<span>◎ TELEMETRY SWEEP — ${rInt}m • ${this.scanSweepRevealed} DEPOSIT${this.scanSweepRevealed === 1 ? '' : 'S'} DETECTED</span>`;
     } else if (this.compassPingEntries.length > 0) {
       nextLockHtml = `<span>SCAN ACTIVE • ${this.compassPingEntries.length} DEPOSITS ON COMPASS (${Math.ceil(maxRemainingSec)}s) — TURN TO ALIGN</span>`;
     }

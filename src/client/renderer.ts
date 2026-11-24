@@ -86,6 +86,24 @@ import {
 } from './marathonStyle';
 import { FirstPersonViewmodel } from './viewmodel';
 
+export interface ScanWaveTarget {
+  id: string;
+  wx: number;
+  wz: number;
+  dist: number;
+  color: string;
+  durationSec: number;
+}
+
+export interface ScanWaveLaunchOptions {
+  origin: THREE.Vector3;
+  maxRadius: number;
+  targets: ScanWaveTarget[];
+  onRevealTarget: (target: ScanWaveTarget) => void;
+  onProgress?: (radiusM: number, revealedCount: number, totalCount: number) => void;
+  onComplete?: (revealedCount: number) => void;
+}
+
 export interface GhostPreview {
   buildingType: BuildingType;
   gx: number;
@@ -464,6 +482,36 @@ export class WorldRenderer {
     maxStuckAge: number;
     baseQuat?: THREE.Quaternion;
     shudderAxis?: THREE.Vector3;
+  }> = [];
+  private activeScanWave: {
+    origin: THREE.Vector3;
+    age: number;
+    radius: number;
+    maxRadius: number;
+    segments: number;
+    group: THREE.Group;
+    groundGeo: THREE.BufferGeometry;
+    wallGeo: THREE.BufferGeometry;
+    echoGeo: THREE.BufferGeometry;
+    groundMat: THREE.MeshBasicMaterial;
+    wallMat: THREE.MeshBasicMaterial;
+    echoMat: THREE.MeshBasicMaterial;
+    pendingTargets: ScanWaveTarget[];
+    revealedCount: number;
+    totalCount: number;
+    onRevealTarget: (target: ScanWaveTarget) => void;
+    onProgress?: (radiusM: number, revealedCount: number, totalCount: number) => void;
+    onComplete?: (revealedCount: number) => void;
+  } | null = null;
+  private activeScanBeacons: Array<{
+    group: THREE.Group;
+    diamond: THREE.Mesh;
+    shockRing: THREE.Mesh;
+    beamMat: THREE.MeshBasicMaterial;
+    diamondMat: THREE.MeshBasicMaterial;
+    shockMat: THREE.MeshBasicMaterial;
+    age: number;
+    maxAge: number;
   }> = [];
 
   private ghostGroup: THREE.Group | null = null;
@@ -15615,8 +15663,317 @@ export class WorldRenderer {
     }
   }
 
+  /**
+   * Launches an expanding 3D terrain-hugging circular Telemetry Scan Pulse originating from the
+   * player's Telemetry Scanner. Reveals each resource deposit (invoking `onRevealTarget` + spawning
+   * a glowing 3D deposit ping beacon) ONLY at the exact moment the expanding wavefront reaches it!
+   */
+  public spawnTerrainScanWave(opts: ScanWaveLaunchOptions): void {
+    // Clear any prior active scan wave & stale deposit beacons
+    if (this.activeScanWave) {
+      this.scene.remove(this.activeScanWave.group);
+      this.activeScanWave.groundGeo.dispose();
+      this.activeScanWave.wallGeo.dispose();
+      this.activeScanWave.echoGeo.dispose();
+      this.activeScanWave.groundMat.dispose();
+      this.activeScanWave.wallMat.dispose();
+      this.activeScanWave.echoMat.dispose();
+      this.activeScanWave = null;
+    }
+    for (const b of this.activeScanBeacons) {
+      this.scene.remove(b.group);
+    }
+    this.activeScanBeacons = [];
+
+    const segments = 96;
+    const makeRibbonGeo = (
+      outerR: number,
+      outerG: number,
+      outerB: number,
+      innerR: number,
+      innerG: number,
+      innerB: number
+    ): THREE.BufferGeometry => {
+      const vertCount = (segments + 1) * 2;
+      const positions = new Float32Array(vertCount * 3);
+      const colors = new Float32Array(vertCount * 3);
+      const indices: number[] = [];
+      for (let i = 0; i <= segments; i++) {
+        const vi = i * 2;
+        colors[vi * 3 + 0] = innerR;
+        colors[vi * 3 + 1] = innerG;
+        colors[vi * 3 + 2] = innerB;
+        colors[(vi + 1) * 3 + 0] = outerR;
+        colors[(vi + 1) * 3 + 1] = outerG;
+        colors[(vi + 1) * 3 + 2] = outerB;
+        if (i < segments) {
+          indices.push(vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.setIndex(indices);
+      return geo;
+    };
+
+    const groundGeo = makeRibbonGeo(0.75, 1.0, 1.0, 0.0, 0.0, 0.0);
+    const wallGeo = makeRibbonGeo(0.0, 0.0, 0.0, 0.42, 0.96, 1.0);
+    const echoGeo = makeRibbonGeo(0.22, 0.98, 0.85, 0.0, 0.0, 0.0);
+
+    const groundMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const wallMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const echoMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const group = new THREE.Group();
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+    const echoMesh = new THREE.Mesh(echoGeo, echoMat);
+    groundMesh.frustumCulled = false;
+    wallMesh.frustumCulled = false;
+    echoMesh.frustumCulled = false;
+    group.add(groundMesh, wallMesh, echoMesh);
+    this.scene.add(group);
+
+    // Sort targets ascending by distance so the wavefront reveals them strictly in outward order
+    const pendingTargets = [...opts.targets].sort((a, b) => a.dist - b.dist);
+
+    this.activeScanWave = {
+      origin: opts.origin.clone(),
+      age: 0,
+      radius: 0.35,
+      maxRadius: opts.maxRadius,
+      segments,
+      group,
+      groundGeo,
+      wallGeo,
+      echoGeo,
+      groundMat,
+      wallMat,
+      echoMat,
+      pendingTargets,
+      revealedCount: 0,
+      totalCount: pendingTargets.length,
+      onRevealTarget: opts.onRevealTarget,
+      onProgress: opts.onProgress,
+      onComplete: opts.onComplete,
+    };
+  }
+
+  private spawnResourcePingBeacon(target: ScanWaveTarget): void {
+    const ty = getTerrainHeight(target.wx, target.wz);
+    const group = new THREE.Group();
+    group.position.set(target.wx, ty, target.wz);
+
+    // Tall translucent holographic light pillar marking the revealed deposit
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: target.color,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.55, 26, 12, 1, true), beamMat);
+    beam.position.y = 13;
+    group.add(beam);
+
+    // Floating rotating holographic diamond marker
+    const diamondMat = new THREE.MeshBasicMaterial({
+      color: target.color,
+      transparent: true,
+      opacity: 0.92,
+      wireframe: false,
+    });
+    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), diamondMat);
+    diamond.position.y = 4.2;
+    group.add(diamond);
+
+    // Crisp expanding ground lock-on shock ring when the scan wave first strikes the deposit
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: target.color,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.085, 8, 28), shockMat);
+    shockRing.rotation.x = Math.PI / 2;
+    shockRing.position.y = 0.28;
+    group.add(shockRing);
+
+    this.scene.add(group);
+    this.activeScanBeacons.push({
+      group,
+      diamond,
+      shockRing,
+      beamMat,
+      diamondMat,
+      shockMat,
+      age: 0,
+      maxAge: target.durationSec,
+    });
+  }
+
+  private updateScanWaveAndBeacons(dt: number): void {
+    // 1. Advance expanding circular telemetry scan wave
+    if (this.activeScanWave) {
+      const w = this.activeScanWave;
+      w.age += dt;
+      // Dramatic 20 m/s initial sweep right out of the scanner across the factory yard, smoothly accelerating to 360m
+      w.radius = 0.35 + w.age * 20 + w.age * w.age * 6.2;
+
+      const cx = w.origin.x;
+      const cz = w.origin.z;
+      const originY = w.origin.y;
+      const segs = w.segments;
+
+      // Blend from handheld scanner elevation down onto terrain height over the first 3.5m of radius
+      const terrainBlend = Math.min(1, w.radius / 3.5);
+      const trailWidth = Math.min(10.5, 1.8 + w.radius * 0.11);
+      const wallHeight = Math.min(9.5, 2.2 + w.radius * 0.055);
+      const rInner = Math.max(0.15, w.radius - trailWidth);
+      const rEcho = Math.max(0.15, w.radius - Math.min(8.5, 1.8 + w.radius * 0.08));
+      const rEchoInner = Math.max(0.1, rEcho - Math.min(4.2, 0.8 + w.radius * 0.045));
+
+      const gPos = w.groundGeo.attributes.position as THREE.BufferAttribute;
+      const wPos = w.wallGeo.attributes.position as THREE.BufferAttribute;
+      const ePos = w.echoGeo.attributes.position as THREE.BufferAttribute;
+
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+
+        const ox = cx + cosA * w.radius;
+        const oz = cz + sinA * w.radius;
+        const oTerrY = getTerrainHeight(ox, oz) + 0.18;
+        const oy = THREE.MathUtils.lerp(originY, oTerrY, terrainBlend);
+
+        const ix = cx + cosA * rInner;
+        const iz = cz + sinA * rInner;
+        const iTerrY = getTerrainHeight(ix, iz) + 0.18;
+        const iy = THREE.MathUtils.lerp(originY, iTerrY, Math.min(1, rInner / 4.2));
+
+        const vi = i * 2;
+        // Ground ribbon: inner trailing -> outer leading
+        gPos.setXYZ(vi, ix, iy, iz);
+        gPos.setXYZ(vi + 1, ox, oy, oz);
+
+        // Vertical holographic scan curtain rising along the leading circle
+        wPos.setXYZ(vi, ox, oy, oz);
+        wPos.setXYZ(vi + 1, ox, oy + wallHeight, oz);
+
+        // Secondary trailing Bio-Teal echo ring
+        const ex = cx + cosA * rEcho;
+        const ez = cz + sinA * rEcho;
+        const ey = THREE.MathUtils.lerp(originY, getTerrainHeight(ex, ez) + 0.22, Math.min(1, rEcho / 4.2));
+        const eix = cx + cosA * rEchoInner;
+        const eiz = cz + sinA * rEchoInner;
+        const eiy = THREE.MathUtils.lerp(originY, getTerrainHeight(eix, eiz) + 0.22, Math.min(1, rEchoInner / 4.2));
+        ePos.setXYZ(vi, eix, eiy, eiz);
+        ePos.setXYZ(vi + 1, ex, ey, ez);
+      }
+      gPos.needsUpdate = true;
+      wPos.needsUpdate = true;
+      ePos.needsUpdate = true;
+
+      // Smoothly fade wave opacity over the final 25% of its sweep
+      const progress = Math.min(1, w.radius / w.maxRadius);
+      const fade = progress > 0.72 ? Math.max(0, 1 - (progress - 0.72) / 0.28) : 1;
+      w.groundMat.opacity = 0.94 * fade;
+      w.wallMat.opacity = 0.74 * fade;
+      w.echoMat.opacity = 0.66 * fade * (w.radius > 2.2 ? 1 : w.radius / 2.2);
+
+      // Reveal ONLY deposits that the expanding circular pulse has actually reached!
+      while (w.pendingTargets.length > 0 && w.radius >= w.pendingTargets[0].dist) {
+        const revealed = w.pendingTargets.shift()!;
+        w.revealedCount += 1;
+        this.spawnResourcePingBeacon(revealed);
+        w.onRevealTarget(revealed);
+      }
+
+      if (w.onProgress) {
+        w.onProgress(w.radius, w.revealedCount, w.totalCount);
+      }
+
+      if (w.radius >= w.maxRadius) {
+        // Ensure any remaining border-radius targets at maxRadius are revealed cleanly
+        while (w.pendingTargets.length > 0) {
+          const revealed = w.pendingTargets.shift()!;
+          w.revealedCount += 1;
+          this.spawnResourcePingBeacon(revealed);
+          w.onRevealTarget(revealed);
+        }
+        const totalFound = w.revealedCount;
+        const doneCb = w.onComplete;
+        this.scene.remove(w.group);
+        w.groundGeo.dispose();
+        w.wallGeo.dispose();
+        w.echoGeo.dispose();
+        w.groundMat.dispose();
+        w.wallMat.dispose();
+        w.echoMat.dispose();
+        this.activeScanWave = null;
+        if (doneCb) doneCb(totalFound);
+      }
+    }
+
+    // 2. Animate revealed 3D deposit ping beacons
+    for (let i = this.activeScanBeacons.length - 1; i >= 0; i--) {
+      const b = this.activeScanBeacons[i];
+      b.age += dt;
+      const rem = b.maxAge - b.age;
+      if (rem <= 0) {
+        this.scene.remove(b.group);
+        this.activeScanBeacons.splice(i, 1);
+        continue;
+      }
+
+      const fadeOut = rem < 4 ? Math.max(0, rem / 4) : 1;
+      const popIn = Math.min(1, b.age / 0.35);
+      b.diamond.rotation.y += dt * 2.2;
+      b.diamond.position.y = 4.2 + Math.sin(b.age * 3.0) * 0.45;
+      b.diamond.scale.setScalar(0.35 + popIn * 0.65);
+      b.diamondMat.opacity = 0.92 * fadeOut;
+      b.beamMat.opacity = (0.3 + Math.sin(b.age * 4.5) * 0.06) * popIn * fadeOut;
+
+      // Initial lock-on shock ring expands outward when deposit is first hit by the scan pulse
+      if (b.age < 1.1) {
+        const u = b.age / 1.1;
+        b.shockRing.visible = true;
+        b.shockRing.scale.setScalar(0.7 + u * 6.2);
+        b.shockMat.opacity = (1 - u) * 0.92;
+      } else {
+        b.shockRing.visible = false;
+      }
+    }
+  }
+
   private updateCombatVfx(dt: number): void {
     this.updateKineticSpikes(dt);
+    this.updateScanWaveAndBeacons(dt);
     for (let i = this.combatVfx.length - 1; i >= 0; i--) {
       const v = this.combatVfx[i];
       v.age += dt;

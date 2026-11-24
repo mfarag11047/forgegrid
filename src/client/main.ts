@@ -362,12 +362,13 @@ function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
 
 function performScannerPing(state: WorldState): void {
   renderer.viewmodel.triggerAction('scan');
-  const px = controller.position.x;
-  const pz = controller.position.z;
-  const nowSec = performance.now() / 1000;
+  const origin = renderer.viewmodel.getScannerOriginWorldPos();
+  const px = origin.x;
+  const pz = origin.z;
   const SCAN_DURATION_SEC = 45;
+  const SCAN_MAX_RADIUS = 360;
 
-  // Sort all deposits by distance and pick the closest deposit of each distinct material (up to 8 on compass)
+  // Sort all deposits by distance from the scanner origin and pick closest deposit of each distinct material (up to 8)
   const sorted = Object.values(state.nodes)
     .map((n) => {
       const wx = n.gx * TILE_SIZE;
@@ -391,7 +392,7 @@ function performScannerPing(state: WorldState): void {
         compass,
       };
     })
-    .filter((n) => n.dist <= 360)
+    .filter((n) => n.dist <= SCAN_MAX_RADIUS)
     .sort((a, b) => a.dist - b.dist);
 
   const seenResources = new Set<string>();
@@ -403,28 +404,60 @@ function performScannerPing(state: WorldState): void {
     if (picked.length >= 8) break;
   }
 
-  if (picked.length === 0) {
-    ui.showToast('Scanner: No deposits within telemetry sweep');
-    return;
-  }
+  const pickedById = new Map(picked.map((p) => [p.id, p]));
+  ui.clearScannerPings();
+  ui.setScanSweepStatus(0, 0);
+  ui.showToast('TELEMETRY PULSE EMITTED — Sweeping terrain for deposits...');
 
-  const pings: CompassPing[] = picked.map((n) => ({
-    id: n.id,
-    resource: n.resource,
-    name: n.name,
-    purity: n.purity,
-    color: n.color,
-    wx: n.wx,
-    wz: n.wz,
-    expiresAtSec: nowSec + SCAN_DURATION_SEC,
-  }));
-  ui.setScannerPings(pings);
-
-  const topSummary = picked
-    .slice(0, 3)
-    .map((n) => `${n.name} (${Math.round(n.dist)}m ${n.compass})`)
-    .join(' • ');
-  ui.showToast(`COMPASS PING (${picked.length}): ${topSummary}`);
+  // Launch expanding circular 3D scan wave from the Telemetry Scanner; reveal each deposit ONLY when the wave hits it!
+  const revealedSummary: typeof picked = [];
+  renderer.spawnTerrainScanWave({
+    origin,
+    maxRadius: SCAN_MAX_RADIUS,
+    targets: picked.map((n) => ({
+      id: n.id,
+      wx: n.wx,
+      wz: n.wz,
+      dist: n.dist,
+      color: n.color,
+      durationSec: SCAN_DURATION_SEC,
+    })),
+    onRevealTarget: (t) => {
+      const info = pickedById.get(t.id);
+      if (!info) return;
+      const revealNowSec = performance.now() / 1000;
+      ui.addScannerPing({
+        id: info.id,
+        resource: info.resource,
+        name: info.name,
+        purity: info.purity,
+        color: info.color,
+        wx: info.wx,
+        wz: info.wz,
+        expiresAtSec: revealNowSec + SCAN_DURATION_SEC,
+      });
+      revealedSummary.push(info);
+      // Announce newly detected deposits as the wave washes over them
+      if (revealedSummary.length <= 3) {
+        ui.showToast(`◎ DETECTED: ${info.name} (${Math.round(info.dist)}m ${info.compass})`);
+      }
+    },
+    onProgress: (radiusM, revealedCount) => {
+      ui.setScanSweepStatus(radiusM, revealedCount);
+    },
+    onComplete: (revealedCount) => {
+      ui.setScanSweepStatus(null, revealedCount);
+      if (revealedCount === 0) {
+        ui.showToast('Scanner: No deposits detected within 360m sweep');
+      } else {
+        const topSummary = revealedSummary
+          .slice(0, 3)
+          .map((n) => `${n.name} (${Math.round(n.dist)}m ${n.compass})`)
+          .join(' • ');
+        ui.showToast(`SWEEP COMPLETE (${revealedCount} DEPOSITS): ${topSummary}`);
+      }
+    },
+  });
 }
 
 function resolvePipePlacement(

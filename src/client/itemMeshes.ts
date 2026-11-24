@@ -8474,6 +8474,7 @@ export interface FirstPersonScannerRig {
   pulseRingPrimary: THREE.Mesh;
   pulseRingSecondary: THREE.Mesh;
   emitterLight: THREE.PointLight;
+  sensorAnchor: THREE.Object3D;
 }
 
 /**
@@ -8492,6 +8493,7 @@ function buildEqScannerCore(): {
   pulseRingPrimary: THREE.Mesh;
   pulseRingSecondary: THREE.Mesh;
   emitterLight: THREE.PointLight;
+  sensorAnchor: THREE.Object3D;
 } {
   const root = new THREE.Group();
 
@@ -8697,6 +8699,10 @@ function buildEqScannerCore(): {
   emitterLight.position.set(0.02, 0.14, -0.24);
   root.add(emitterLight);
 
+  const sensorAnchor = new THREE.Object3D();
+  sensorAnchor.position.set(0.01, 0.08, -0.24);
+  root.add(sensorAnchor);
+
   return {
     root,
     screenMat,
@@ -8706,6 +8712,7 @@ function buildEqScannerCore(): {
     pulseRingPrimary,
     pulseRingSecondary,
     emitterLight,
+    sensorAnchor,
   };
 }
 
@@ -8748,6 +8755,7 @@ export function createFirstPersonScanner(): FirstPersonScannerRig {
     pulseRingPrimary: core.pulseRingPrimary,
     pulseRingSecondary: core.pulseRingSecondary,
     emitterLight: core.emitterLight,
+    sensorAnchor: core.sensorAnchor,
   };
 }
 
