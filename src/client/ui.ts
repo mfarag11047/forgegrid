@@ -118,7 +118,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     shortName: 'Carbine',
     role: 'RANGED',
     color: '#f97316',
-    desc: 'Pneumatic industrial kinetic spike rifle',
+    desc: 'Twin-barrel pneumatic kinetic spike launcher (2-bolt capacity, [R] reload)',
     iconItemId: 'eq_spike_gun',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h14l3-2h3v4h-3l-2 2h-4l-1 4H9l1-4H5l-2 3H2v-7z"/><path d="M10 8h5"/></svg>',
@@ -299,6 +299,7 @@ export class GameUI {
   private lastCraftInvSig = '';
   private lastDirectorySig = '';
   private lastSpikeAmmoCount = -1;
+  private lastSpikeMagCount = -1;
   private lastPulseAmmoCount = -1;
   private lastPatchKitCount = -1;
   private lastDropDrillCount = -1;
@@ -568,13 +569,13 @@ export class GameUI {
       } else {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-btn xb-b">B</span> Swap Weapon ↔ Build &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Cycle Bar &nbsp; <span class="xb-shoulder">D-Left</span> Weapons &nbsp; <span class="xb-shoulder">D-Right</span> Build &nbsp; <span class="xb-shoulder">D-Dn</span> Dismantle &nbsp; <span class="xb-shoulder">R3</span> Scan</div>
-          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate / Reload &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
         <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory &nbsp; <kbd>C</kbd> Directory</div>
-        <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
+        <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate / Reload &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
   }
@@ -778,12 +779,14 @@ export class GameUI {
 
     const localPlayer = this.transport.getWorldState().players[this.transport.localPlayerId];
     const spikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
+    const spikeMag = localPlayer?.spikeGunLoaded ?? 0;
     const pulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const patchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
     const dropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
     const clusterCharges = localPlayer?.inventory.ord_cluster ?? 0;
     const deployedClusters = (this.transport.getWorldState().clusterCharges ?? []).length;
     this.lastSpikeAmmoCount = spikeAmmo;
+    this.lastSpikeMagCount = spikeMag;
     this.lastPulseAmmoCount = pulseAmmo;
     this.lastPatchKitCount = patchKits;
     this.lastDropDrillCount = dropDrills;
@@ -801,9 +804,16 @@ export class GameUI {
           ? '<span class="hand-slot-badge standby">RETURN</span>'
           : '<span class="hand-slot-badge equipped">HELD</span>'
         : '';
+      const spikeMagColor = spikeMag >= 2 ? '#b8e617' : spikeMag === 1 ? '#fbbf24' : '#e62e4d';
+      const spikeRoleHtml =
+        spikeMag === 0 && spikeAmmo === 0
+          ? `${item.role} &nbsp;•&nbsp; <span style="color:#e62e4d;font-weight:800">0/2 • NO AMMO</span>`
+          : spikeMag === 0
+            ? `${item.role} &nbsp;•&nbsp; <span style="color:#e62e4d;font-weight:800">0/2 ${isGp ? '[X]' : '[R]'}</span> <span style="color:#9aa4ae">(${spikeAmmo})</span>`
+            : `${item.role} &nbsp;•&nbsp; <span style="color:${spikeMagColor};font-weight:800">${spikeMag}/2</span> <span style="color:#9aa4ae">• ${spikeAmmo} RES</span>`;
       const roleHtml =
         item.id === 'spike_gun'
-          ? `${item.role} &nbsp;•&nbsp; <span style="color:${spikeAmmo > 0 ? '#b8e617' : '#e62e4d'};font-weight:800">${spikeAmmo > 0 ? `${spikeAmmo} SPIKES` : 'NO AMMO'}</span>`
+          ? spikeRoleHtml
           : item.id === 'pulse_rifle'
             ? `${item.role} &nbsp;•&nbsp; <span style="color:${pulseAmmo > 0 ? '#38e8ff' : '#e62e4d'};font-weight:800">${pulseAmmo > 0 ? `${pulseAmmo} PULSE` : 'NO AMMO'}</span>`
             : item.id === 'patch_kit'
@@ -1096,6 +1106,7 @@ export class GameUI {
     this.statItemsEl.textContent = `On Belts: ${inTransit}`;
 
     const curSpikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
+    const curSpikeMag = localPlayer?.spikeGunLoaded ?? 0;
     const curPulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const curPatchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
     const curDropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
@@ -1103,6 +1114,7 @@ export class GameUI {
     const curDeployedClusters = (state.clusterCharges ?? []).length;
     if (
       curSpikeAmmo !== this.lastSpikeAmmoCount ||
+      curSpikeMag !== this.lastSpikeMagCount ||
       curPulseAmmo !== this.lastPulseAmmoCount ||
       curPatchKits !== this.lastPatchKitCount ||
       curDropDrills !== this.lastDropDrillCount ||

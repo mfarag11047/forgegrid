@@ -39,7 +39,7 @@ import {
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT } from '../shared/collision';
 import { LocalTransport } from '../shared/transport';
-import { Dir, dirDelta, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
+import { Dir, dirDelta, SPIKE_GUN_MAX_AMMO, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import {
   findNearestZipline,
@@ -70,6 +70,13 @@ import {
   HOTBAR_TOOLS,
   ToolSelection,
 } from './ui';
+import {
+  SPIKE_RELOAD_ONE_DURATION,
+  SPIKE_RELOAD_ONE_SEAT_T1,
+  SPIKE_RELOAD_TWO_DURATION,
+  SPIKE_RELOAD_TWO_SEAT_T1,
+  SPIKE_RELOAD_TWO_SEAT_T2,
+} from './viewmodel';
 import { VirtualGamepadCursor } from './virtualCursor';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -150,6 +157,7 @@ let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
 let batonSwingCooldown = 0;
+let spikeFireCooldown = 0;
 let pulseFireCooldown = 0;
 let patchKitCooldown = 0;
 let ziplineDeployCooldown = 0;
@@ -157,8 +165,16 @@ let dropDrillDeployCooldown = 0;
 let clusterThrowCooldown = 0;
 let clusterDetonateCooldown = 0;
 let jetpackExhaustTimer = 0;
+let spikeReloadState: {
+  elapsed: number;
+  duration: number;
+  boltsToLoad: 1 | 2;
+  seatedCount: number;
+  seatTimes: number[];
+} | null = null;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
+const SPIKE_FIRE_COOLDOWN = 0.26; // seconds between twin-barrel Spike Bolt shots
 const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic cadence
 const PATCH_KIT_COOLDOWN = 0.8; // seconds between Bio-Patch Kit applications
 const ZIPLINE_DEPLOY_COOLDOWN = 0.45; // seconds between Line-Zipper anchor deployments
@@ -195,7 +211,47 @@ function exitBuildMode(silent = false): void {
   }
 }
 
+function cancelSpikeReload(): void {
+  if (!spikeReloadState) return;
+  spikeReloadState = null;
+  renderer.viewmodel.cancelSpikeReload();
+}
+
+function startSpikeReload(): void {
+  if (ui.isAnyModalOpen() || activeTool !== 'interact' || activeHandItem !== 'spike_gun' || controller.ridingZipline) {
+    return;
+  }
+  if (spikeReloadState) return;
+  const localPlayer = transport.getWorldState().players[transport.localPlayerId];
+  const loaded = Math.max(0, Math.min(SPIKE_GUN_MAX_AMMO, localPlayer?.spikeGunLoaded ?? 0));
+  const reserve = localPlayer?.inventory.ammo_kin_spike ?? 0;
+  if (loaded >= SPIKE_GUN_MAX_AMMO) {
+    ui.showToast(`Spike Launcher already loaded (${SPIKE_GUN_MAX_AMMO}/${SPIKE_GUN_MAX_AMMO})`);
+    return;
+  }
+  if (reserve <= 0) {
+    ui.showToast('Out of Kinetic Spikes! Craft ammo in Directory [C]');
+    return;
+  }
+  const missing = SPIKE_GUN_MAX_AMMO - loaded;
+  const boltsToLoad: 1 | 2 = Math.min(missing, reserve) >= 2 ? 2 : 1;
+  const duration = boltsToLoad === 2 ? SPIKE_RELOAD_TWO_DURATION : SPIKE_RELOAD_ONE_DURATION;
+  const seatTimes =
+    boltsToLoad === 2 ? [SPIKE_RELOAD_TWO_SEAT_T1, SPIKE_RELOAD_TWO_SEAT_T2] : [SPIKE_RELOAD_ONE_SEAT_T1];
+  spikeReloadState = {
+    elapsed: 0,
+    duration,
+    boltsToLoad,
+    seatedCount: 0,
+    seatTimes,
+  };
+  renderer.viewmodel.startSpikeReload(loaded, boltsToLoad, duration);
+}
+
 function selectHandItem(item: HandItemId, announce = true): void {
+  if (item !== 'spike_gun') {
+    cancelSpikeReload();
+  }
   activeHandItem = item;
   const wasInBuildMode = activeTool !== 'interact';
   if (wasInBuildMode) {
@@ -235,6 +291,7 @@ function selectTool(tool: ToolSelection): void {
     exitBuildMode();
     return;
   }
+  cancelSpikeReload();
   activeTool = tool;
   if (tool !== 'dismantle') {
     lastBuildTool = tool;
@@ -995,25 +1052,34 @@ function performPrimaryAction(): void {
     }
 
     if (activeHandItem === 'spike_gun') {
-      // Consume 1x Kinetic Spike (`ammo_kin_spike`) from inventory before firing!
-      const ammoRes = transport.sendCommand({
-        type: 'CONSUME_AMMO',
+      if (spikeReloadState || spikeFireCooldown > 0) return;
+      const loadedBefore = state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+      const fireRes = transport.sendCommand({
+        type: 'FIRE_SPIKE_GUN',
         playerId: transport.localPlayerId,
-        itemId: 'ammo_kin_spike',
-        amount: 1,
       });
-      if (!ammoRes.ok) {
-        renderer.viewmodel.setSpikeAmmoLoaded(false);
-        ui.showToast(ammoRes.message ?? 'Out of Kinetic Spikes! Craft ammo in Directory [C]');
+      if (!fireRes.ok) {
+        renderer.viewmodel.setSpikeLoadedCount(0);
+        renderer.viewmodel.triggerSpikeDryFire();
+        spikeFireCooldown = 0.22;
+        const reloadGlyph = inputManager.mode === 'gamepad' ? '[X]' : '[R]';
+        const reserveSpikes = transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
+        ui.showToast(
+          reserveSpikes > 0
+            ? `Barrels empty (0/${SPIKE_GUN_MAX_AMMO}) — Press ${reloadGlyph} to reload Spike Bolts`
+            : 'Out of Kinetic Spikes! Craft ammo in Directory [C]'
+        );
         return;
       }
 
-      const remainingSpikes =
-        transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
-      renderer.viewmodel.setSpikeAmmoLoaded(remainingSpikes > 0);
+      spikeFireCooldown = SPIKE_FIRE_COOLDOWN;
+      const firedBarrel: 'upper' | 'lower' = loadedBefore >= 2 ? 'upper' : 'lower';
+      const remainingLoaded = transport.getWorldState().players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+      renderer.viewmodel.setSpikeLoadedCount(remainingLoaded);
+      ui.renderHandEquipment(activeHandItem, activeTool);
 
-      const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos();
-      renderer.viewmodel.triggerAction('fire');
+      const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos(firedBarrel);
+      renderer.viewmodel.triggerSpikeFire(firedBarrel);
       const ray = controller.getAimRay();
 
       const enemyHit = controller.getAimedEnemy(renderer, 58);
@@ -1540,7 +1606,11 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyV') {
     performScannerPing(transport.getWorldState());
   } else if (e.code === 'KeyR') {
-    rotateBuildDir();
+    if (activeTool === 'interact' && activeHandItem === 'spike_gun') {
+      startSpikeReload();
+    } else {
+      rotateBuildDir();
+    }
   } else if (e.code === 'KeyE') {
     performInspectAction();
   } else if (e.code === 'KeyX') {
@@ -1670,7 +1740,13 @@ function frame(now: number): void {
       if (gp.scanPressed) performScannerPing(transport.getWorldState());
       if (gp.prevToolPressed) cycleTool(-1);
       if (gp.nextToolPressed) cycleTool(1);
-      if (gp.rotatePressed) rotateBuildDir();
+      if (gp.rotatePressed) {
+        if (activeTool === 'interact' && activeHandItem === 'spike_gun') {
+          startSpikeReload();
+        } else {
+          rotateBuildDir();
+        }
+      }
       if (gp.inspectPressed) performInspectAction();
       if (gp.primaryPressed) performPrimaryAction();
       if (gp.dismantlePressed && activeTool === 'interact' && activeHandItem === 'cluster_charge') {
@@ -1701,8 +1777,42 @@ function frame(now: number): void {
   if (batonSwingCooldown > 0) {
     batonSwingCooldown = Math.max(0, batonSwingCooldown - dt);
   }
+  if (spikeFireCooldown > 0) {
+    spikeFireCooldown = Math.max(0, spikeFireCooldown - dt);
+  }
   if (pulseFireCooldown > 0) {
     pulseFireCooldown = Math.max(0, pulseFireCooldown - dt);
+  }
+  if (spikeReloadState) {
+    if (activeTool !== 'interact' || activeHandItem !== 'spike_gun' || controller.ridingZipline || ui.isAnyModalOpen()) {
+      cancelSpikeReload();
+    } else {
+      spikeReloadState.elapsed += dt;
+      const normT = Math.min(1, spikeReloadState.elapsed / spikeReloadState.duration);
+      while (
+        spikeReloadState.seatedCount < spikeReloadState.seatTimes.length &&
+        normT >= spikeReloadState.seatTimes[spikeReloadState.seatedCount]
+      ) {
+        const res = transport.sendCommand({
+          type: 'RELOAD_SPIKE_GUN',
+          playerId: transport.localPlayerId,
+          amount: 1,
+        });
+        spikeReloadState.seatedCount += 1;
+        if (res.ok) {
+          const loadedNow = transport.getWorldState().players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+          renderer.viewmodel.setSpikeLoadedCount(loadedNow);
+          ui.renderHandEquipment(activeHandItem, activeTool);
+        }
+      }
+      if (spikeReloadState.elapsed >= spikeReloadState.duration) {
+        const loadedNow = transport.getWorldState().players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+        spikeReloadState = null;
+        renderer.viewmodel.setSpikeLoadedCount(loadedNow);
+        ui.renderHandEquipment(activeHandItem, activeTool);
+        ui.showToast(`Spike Launcher Reloaded (${loadedNow}/${SPIKE_GUN_MAX_AMMO})`);
+      }
+    }
   }
   if (patchKitCooldown > 0) {
     patchKitCooldown = Math.max(0, patchKitCooldown - dt);
@@ -1977,8 +2087,21 @@ function frame(now: number): void {
       `<div>${dismantleGlyph} Dismantling ${activeDismantleName} (${pct}%)</div><div class="dismantle-bar-wrap"><div class="dismantle-bar-fill" style="width:${pct}%"></div></div>`,
       true
     );
+  } else if (spikeReloadState && activeTool === 'interact' && activeHandItem === 'spike_gun') {
+    const pct = Math.min(100, Math.round((spikeReloadState.elapsed / spikeReloadState.duration) * 100));
+    const loadedNow = state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+    const targetLoaded = Math.min(
+      SPIKE_GUN_MAX_AMMO,
+      loadedNow + (spikeReloadState.boltsToLoad - spikeReloadState.seatedCount)
+    );
+    ui.setTargetPromptHtml(
+      `<div><span style="color:#f97316;font-weight:800">RELOADING SPIKE BOLTS</span> &nbsp;•&nbsp; ${loadedNow}/${SPIKE_GUN_MAX_AMMO} → ${targetLoaded}/${SPIKE_GUN_MAX_AMMO}</div><div class="dismantle-bar-wrap"><div class="reload-bar-fill" style="width:${pct}%"></div></div>`
+    );
   } else if (aimedEnemy && aimedEnemyHit) {
     const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const reloadGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
+    const spikeLoaded = state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+    const spikeReserve = state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
     const name = aimedEnemy.kind === 'trooper' ? 'UESC SECURITY TROOPER' : 'ARACHNE SPIDER BOT';
     const stateBadge =
       aimedEnemy.alertState === 'combat'
@@ -1986,9 +2109,17 @@ function frame(now: number): void {
         : aimedEnemy.alertState === 'suspicious'
           ? '<span style="color:#facc15;font-weight:800">[ALERT]</span>'
           : '<span style="color:#dce4ef;font-weight:700">[PATROL]</span>';
+    const spikeHint =
+      spikeLoaded <= 0
+        ? spikeReserve > 0
+          ? `<span style="color:#ff6b81;font-weight:800">EMPTY (0/${SPIKE_GUN_MAX_AMMO})</span> • ${reloadGlyph} Reload`
+          : `<span style="color:#ff6b81;font-weight:800">NO SPIKE AMMO</span>`
+        : spikeLoaded < SPIKE_GUN_MAX_AMMO && spikeReserve > 0
+          ? `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO}) • ${reloadGlyph} Reload`
+          : `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO})`;
     const actionHint =
       activeHandItem === 'spike_gun'
-        ? `${primaryGlyph} Fire Spike Carbine`
+        ? spikeHint
         : activeHandItem === 'pulse_rifle'
           ? `${primaryGlyph} Fire Pulse Rifle`
           : activeHandItem === 'arc_baton'
@@ -1999,6 +2130,20 @@ function frame(now: number): void {
     ui.setTargetPromptHtml(
       `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
       aimedEnemy.alertState === 'combat'
+    );
+  } else if (
+    !ui.isAnyModalOpen() &&
+    activeTool === 'interact' &&
+    activeHandItem === 'spike_gun' &&
+    (state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0) <= 0
+  ) {
+    const reloadGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
+    const spikeReserve = state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
+    ui.setTargetPromptHtml(
+      spikeReserve > 0
+        ? `<span style="color:#ff6b81;font-weight:800">BARRELS EMPTY (0/${SPIKE_GUN_MAX_AMMO})</span> &nbsp;•&nbsp; ${reloadGlyph} Reload Spike Bolts (${spikeReserve} reserve)`
+        : `<span style="color:#ff6b81;font-weight:800">OUT OF SPIKE BOLTS (0/${SPIKE_GUN_MAX_AMMO})</span> &nbsp;•&nbsp; Craft Kinetic Spikes in Directory <kbd>C</kbd>`,
+      true
     );
   } else if (ziplinePreview) {
     const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
@@ -2516,8 +2661,8 @@ function frame(now: number): void {
   hudTimer += dt;
   if (hudTimer >= 0.1) {
     hudTimer = 0;
-    renderer.viewmodel.setSpikeAmmoLoaded(
-      (state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0) > 0
+    renderer.viewmodel.setSpikeLoadedCount(
+      state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0
     );
     renderer.viewmodel.setPulseAmmoLoaded(
       (state.players[transport.localPlayerId]?.inventory.ammo_pulse ?? 0) > 0

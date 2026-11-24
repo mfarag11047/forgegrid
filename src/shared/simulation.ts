@@ -73,6 +73,7 @@ import {
   MachineCategory,
   PlayerState,
   PowerStatus,
+  SPIKE_GUN_MAX_AMMO,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   TILE_SIZE,
@@ -426,6 +427,17 @@ export class FactorySimulation {
             }
           }
 
+          const initialSpikeReserve = startingInventory.ammo_kin_spike ?? 0;
+          const initialSpikeLoaded = Math.min(SPIKE_GUN_MAX_AMMO, initialSpikeReserve);
+          if (initialSpikeLoaded > 0) {
+            const rem = initialSpikeReserve - initialSpikeLoaded;
+            if (rem > 0) {
+              startingInventory.ammo_kin_spike = rem;
+            } else {
+              delete startingInventory.ammo_kin_spike;
+            }
+          }
+
           this.state.players[cmd.playerId] = {
             id: cmd.playerId,
             name: cmd.name,
@@ -437,6 +449,7 @@ export class FactorySimulation {
             hp: 100,
             maxHp: 100,
             regenCapHp: 100,
+            spikeGunLoaded: initialSpikeLoaded,
             lastDamagedTick: -1000,
             inventory: startingInventory,
             equipment: createDefaultPlayerEquipment(),
@@ -1702,6 +1715,46 @@ export class FactorySimulation {
         }
         this.removeItem(p.inventory, cmd.itemId, needed);
         return { ok: true };
+      }
+
+      case 'FIRE_SPIKE_GUN': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const loaded = Math.max(0, Math.min(SPIKE_GUN_MAX_AMMO, p.spikeGunLoaded ?? 0));
+        if (loaded <= 0) {
+          const reserve = p.inventory.ammo_kin_spike ?? 0;
+          return {
+            ok: false,
+            message:
+              reserve > 0
+                ? `Barrels empty (0/${SPIKE_GUN_MAX_AMMO}) — Press [R] to reload Spike Bolts`
+                : 'Out of Kinetic Spikes! Craft ammo in Directory [C]',
+          };
+        }
+        p.spikeGunLoaded = loaded - 1;
+        return { ok: true };
+      }
+
+      case 'RELOAD_SPIKE_GUN': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const loaded = Math.max(0, Math.min(SPIKE_GUN_MAX_AMMO, p.spikeGunLoaded ?? 0));
+        const missing = SPIKE_GUN_MAX_AMMO - loaded;
+        if (missing <= 0) {
+          return { ok: false, message: `Spike Launcher already loaded (${SPIKE_GUN_MAX_AMMO}/${SPIKE_GUN_MAX_AMMO})` };
+        }
+        const reserve = p.inventory.ammo_kin_spike ?? 0;
+        if (reserve <= 0) {
+          return { ok: false, message: 'Out of Kinetic Spikes! Craft ammo in Directory [C]' };
+        }
+        const requested = cmd.amount !== undefined ? Math.max(1, Math.round(cmd.amount)) : missing;
+        const toLoad = Math.min(missing, reserve, requested);
+        this.removeItem(p.inventory, 'ammo_kin_spike', toLoad);
+        p.spikeGunLoaded = loaded + toLoad;
+        return {
+          ok: true,
+          message: `Loaded ${p.spikeGunLoaded}/${SPIKE_GUN_MAX_AMMO} Spike Bolts`,
+        };
       }
 
       case 'CONSUME_JETPACK_FUEL': {

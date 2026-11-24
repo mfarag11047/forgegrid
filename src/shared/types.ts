@@ -337,6 +337,8 @@ export interface PlayerEquipment {
   hands: Array<ItemId | null>;
 }
 
+export const SPIKE_GUN_MAX_AMMO = 2;
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -349,6 +351,8 @@ export interface PlayerState {
   maxHp: number;
   /** Maximum HP natural out-of-combat regeneration can recover to (post-damage HP + 20; medkits needed beyond this) */
   regenCapHp: number;
+  /** Spike bolts currently chambered in the twin-barrel Rail-Spike Launcher (0..SPIKE_GUN_MAX_AMMO) */
+  spikeGunLoaded: number;
   lastDamagedTick: number;
   inventory: Partial<Record<ItemId, number>>;
   equipment: PlayerEquipment;
@@ -452,6 +456,8 @@ export type GameCommand =
   | { type: 'EQUIP_ITEM'; playerId: string; itemId: ItemId; handIndex?: number }
   | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number }
   | { type: 'CONSUME_AMMO'; playerId: string; itemId: ItemId; amount: number }
+  | { type: 'FIRE_SPIKE_GUN'; playerId: string }
+  | { type: 'RELOAD_SPIKE_GUN'; playerId: string; amount?: number }
   | { type: 'CONSUME_JETPACK_FUEL'; playerId: string; itemId: ItemId; amount: number }
   | { type: 'USE_PATCH_KIT'; playerId: string }
   | {

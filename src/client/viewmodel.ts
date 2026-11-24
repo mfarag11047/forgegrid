@@ -25,10 +25,18 @@ import {
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
+export const SPIKE_RELOAD_TWO_DURATION = 1.95; // Medium-length 2-bolt twin-barrel reload (seconds)
+export const SPIKE_RELOAD_ONE_DURATION = 1.28; // Single-bolt reload (seconds)
+export const SPIKE_RELOAD_TWO_SEAT_T1 = 0.46; // Normalized t when Bolt #1 seats into lower barrel
+export const SPIKE_RELOAD_TWO_SEAT_T2 = 0.805; // Normalized t when Bolt #2 seats into upper barrel
+export const SPIKE_RELOAD_ONE_SEAT_T1 = 0.7; // Normalized t when single bolt seats into empty barrel
+
 export type ViewmodelAction =
   | 'mine'
   | 'baton_swing'
   | 'fire'
+  | 'spike_dry_fire'
+  | 'spike_reload'
   | 'pulse_fire'
   | 'heal'
   | 'zipline_deploy'
@@ -118,7 +126,13 @@ export class FirstPersonViewmodel {
   private clusterPoseBlend = 0; // 0 = other tool, 1 = MIDA Cluster Charge held-in-hand stance
   private detonatorRaiseBlend = 0; // 0 = tucked, 1 = left-hand detonator raised when charges armed/detonating
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
-  private spikeAmmoLoaded = true;
+  private spikeLoadedCount = 2; // 0..2 spike bolts currently seated in twin barrels (1 = lower, 2 = lower + upper)
+  private spikeLastFiredBarrel: 'upper' | 'lower' = 'upper';
+  private spikeReloadStartCount = 0;
+  private spikeReloadToLoad = 2;
+  private readonly tmpGripPos = new THREE.Vector3();
+  private readonly tmpPalmOffset = new THREE.Vector3();
+  private readonly tmpLeftEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   private pulseAmmoLoaded = true;
   private patchKitsAvailable = true;
   private dropDrillAvailable = true;
@@ -354,15 +368,51 @@ export class FirstPersonViewmodel {
     this.setTool('interact', true);
   }
 
-  /** Returns the live world-space position of the Rail-Spike Launcher twin-barrel muzzle tip. */
-  public getSpikeMuzzleWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+  /** Returns the live world-space position of the active Rail-Spike Launcher barrel muzzle tip. */
+  public getSpikeMuzzleWorldPos(
+    barrel: 'upper' | 'lower' = this.spikeLastFiredBarrel,
+    out = new THREE.Vector3()
+  ): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
-    return this.spikeRig.muzzleAnchor.getWorldPosition(out);
+    const anchor = barrel === 'upper' ? this.spikeRig.upperMuzzleAnchor : this.spikeRig.lowerMuzzleAnchor;
+    return anchor.getWorldPosition(out);
   }
 
-  /** Syncs whether Kinetic Spike ammo is loaded in the breech (hides top nail-rod & turns rear LED crimson when empty). */
-  public setSpikeAmmoLoaded(loaded: boolean): void {
-    this.spikeAmmoLoaded = loaded;
+  /** Syncs how many Spike Bolts (0..2) are visibly chambered in the twin barrels (1 = lower, 2 = lower + upper). */
+  public setSpikeLoadedCount(count: number): void {
+    this.spikeLoadedCount = Math.max(0, Math.min(2, Math.round(count)));
+  }
+
+  /** Fires either the upper or lower twin barrel with barrel-aligned muzzle flash and punchy recoil. */
+  public triggerSpikeFire(barrel: 'upper' | 'lower'): void {
+    this.spikeLastFiredBarrel = barrel;
+    this.spikeRig.muzzleFlashGroup.position.y = barrel === 'upper' ? 0.095 : 0.03;
+    this.triggerAction('fire');
+  }
+
+  /** Plays a short dry-fire trigger click when attempting to fire with empty barrels (0/2). */
+  public triggerSpikeDryFire(): void {
+    this.triggerAction('spike_dry_fire');
+  }
+
+  /** Starts the break-action manual twin-barrel reload animation (inserting 1 or 2 spikes into the barrels). */
+  public startSpikeReload(currentLoaded: number, boltsToLoad: number, durationSec: number): void {
+    this.spikeReloadStartCount = Math.max(0, Math.min(2, currentLoaded));
+    this.spikeReloadToLoad = Math.max(1, Math.min(2, boltsToLoad));
+    this.actionType = 'spike_reload';
+    this.actionTimer = 0;
+    this.actionDuration = Math.max(0.4, durationSec);
+    this.syncVisibleHandModels();
+  }
+
+  /** Cleanly cancels an in-progress spike reload (e.g. if the player switches tools/weapons). */
+  public cancelSpikeReload(): void {
+    if (this.actionType !== 'spike_reload') return;
+    this.actionType = null;
+    this.actionTimer = 0;
+    this.spikeRig.barrelPivotGroup.rotation.z = 0;
+    this.spikeRig.insertSpikeGroup.visible = false;
+    this.syncVisibleHandModels();
   }
 
   /** Returns the live world-space position of the MIDA Pulse Rifle muzzle brake tip. */
@@ -511,7 +561,9 @@ export class FirstPersonViewmodel {
     this.clusterChargeTool.visible = isCluster;
     this.detonatorTool.visible = isCluster && (this.deployedClusterCount > 0 || this.actionType === 'cluster_detonate');
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
-    this.wristPad.visible = isBuildOrDismantle || (this.currentHandItem !== 'pulse_rifle' && !isCluster);
+    this.wristPad.visible =
+      isBuildOrDismantle ||
+      (this.currentHandItem !== 'pulse_rifle' && !isCluster && this.actionType !== 'spike_reload');
   }
 
   public setHandItem(item: HandItemId, immediate = false): void {
@@ -601,6 +653,14 @@ export class FirstPersonViewmodel {
       }
       case 'fire':
         this.actionDuration = 0.34;
+        break;
+      case 'spike_dry_fire':
+        this.actionDuration = 0.18;
+        break;
+      case 'spike_reload':
+        this.actionDuration =
+          this.spikeReloadToLoad >= 2 ? SPIKE_RELOAD_TWO_DURATION : SPIKE_RELOAD_ONE_DURATION;
+        this.syncVisibleHandModels();
         break;
       case 'pulse_fire':
         this.actionDuration = 0.14;
@@ -849,14 +909,25 @@ export class FirstPersonViewmodel {
     this.batonRig.arcLight.intensity = this.arcBatonTool.visible ? 0.5 + arcPulse * 0.35 : 0;
     this.spikeRig.muzzleFlashGroup.visible = false;
     this.muzzleLight.intensity = 0;
+    this.spikeRig.barrelPivotGroup.rotation.z = 0;
+    this.spikeRig.insertSpikeGroup.visible = false;
     this.spikeRig.slideGroup.position.x = 0;
-    this.spikeRig.spikeRodGroup.visible = this.spikeAmmoLoaded;
-    this.spikeRig.spikeRodGroup.position.y = 0.31;
-    this.spikeRig.spikeRodGroup.scale.set(1, 1, 1);
     this.spikeRig.triggerMesh.rotation.z = 0.25;
-    const readyColor = this.spikeAmmoLoaded ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.crimson;
-    this.spikeRig.chargeLedMat.color.set(readyColor);
-    this.spikeRig.chargeLedMat.emissive.set(readyColor);
+    const upperLoaded = this.spikeLoadedCount >= 2;
+    const lowerLoaded = this.spikeLoadedCount >= 1;
+    this.spikeRig.upperFrontSpike.visible = upperLoaded;
+    this.spikeRig.lowerFrontSpike.visible = lowerLoaded;
+    this.spikeRig.upperRearCap.visible = upperLoaded;
+    this.spikeRig.lowerRearCap.visible = lowerLoaded;
+    const emptyBlink = 0.9 + Math.sin(timeSec * 10) * 0.55;
+    const upperColor = upperLoaded ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.crimson;
+    const lowerColor = lowerLoaded ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.crimson;
+    this.spikeRig.upperLedMat.color.set(upperColor);
+    this.spikeRig.upperLedMat.emissive.set(upperColor);
+    this.spikeRig.upperLedMat.emissiveIntensity = upperLoaded ? 1.45 : this.spikeLoadedCount === 0 ? emptyBlink : 0.45;
+    this.spikeRig.lowerLedMat.color.set(lowerColor);
+    this.spikeRig.lowerLedMat.emissive.set(lowerColor);
+    this.spikeRig.lowerLedMat.emissiveIntensity = lowerLoaded ? 1.45 : emptyBlink;
 
     // MIDA Pulse Rifle resting state (glowing holo reticle, plasma coils & rear charge bar)
     this.pulseRig.muzzleFlashGroup.visible = false;
@@ -1094,7 +1165,7 @@ export class FirstPersonViewmodel {
           this.chiselSparkLight.intensity = flash * 2.0;
         }
       } else if (this.actionType === 'fire') {
-        // Punchy asymmetric pneumatic recoil kick + reciprocating breech slide + top nail-rod chambering!
+        // Punchy asymmetric pneumatic recoil kick + reciprocating breech slide + per-barrel muzzle flash!
         const kick =
           t < 0.2 ? Math.sin((t / 0.2) * Math.PI * 0.5) : Math.pow(Math.max(0, 1 - (t - 0.2) / 0.8), 1.8);
         rPosZ += kick * 0.095;
@@ -1113,29 +1184,16 @@ export class FirstPersonViewmodel {
           this.spikeRig.triggerMesh.rotation.z = 0.58;
         }
 
-        // Top-fed vertical steel rail-spike slams into breech on fire, then a fresh nail-rod chambers back up (if ammo left!)
-        if (t < 0.2) {
-          const drop = t / 0.2;
-          this.spikeRig.spikeRodGroup.visible = true;
-          this.spikeRig.spikeRodGroup.position.y = THREE.MathUtils.lerp(0.31, 0.22, drop);
-          this.spikeRig.spikeRodGroup.scale.y = THREE.MathUtils.lerp(1.0, 0.45, drop);
-        } else if (t < 0.42 || !this.spikeAmmoLoaded) {
-          this.spikeRig.spikeRodGroup.visible = false;
-        } else {
-          const pop = Math.min(1, (t - 0.42) / 0.46);
-          const overshoot = 1 + Math.sin(pop * Math.PI) * 0.08;
-          this.spikeRig.spikeRodGroup.visible = true;
-          this.spikeRig.spikeRodGroup.position.y = THREE.MathUtils.lerp(0.225, 0.31, pop) + (overshoot - 1) * 0.06;
-          this.spikeRig.spikeRodGroup.scale.y = THREE.MathUtils.lerp(0.55, 1.0, pop);
-        }
-
-        // Rear pneumatic charge LED flashes hot amber-orange during discharge/reload, then locks back to Acid-Lime
+        // Fired barrel's rear LED flashes hot amber-orange during discharge
         if (t < 0.52) {
-          this.spikeRig.chargeLedMat.color.set('#f97316');
-          this.spikeRig.chargeLedMat.emissive.set('#ea580c');
+          const firedLed =
+            this.spikeLastFiredBarrel === 'upper' ? this.spikeRig.upperLedMat : this.spikeRig.lowerLedMat;
+          firedLed.color.set('#f97316');
+          firedLed.emissive.set('#ea580c');
+          firedLed.emissiveIntensity = 2.1;
         }
 
-        // Directional twin-barrel star muzzle flash + warm point light pop
+        // Directional barrel-aligned star muzzle flash + warm point light pop
         if (t < 0.26) {
           const f = 1 - t / 0.26;
           this.spikeRig.muzzleFlashGroup.visible = true;
@@ -1146,6 +1204,154 @@ export class FirstPersonViewmodel {
             if (m && 'opacity' in m) m.opacity = f * 0.95;
           });
           this.muzzleLight.intensity = f * 2.4;
+        }
+      } else if (this.actionType === 'spike_dry_fire') {
+        // Tactile empty-chamber trigger click & slight forward jolt with urgent crimson LED pulse
+        const click = Math.sin(t * Math.PI);
+        this.spikeRig.triggerMesh.rotation.z = 0.25 + click * 0.34;
+        rPosZ += click * 0.014;
+        rRotX += click * 0.04;
+        rRotZ += click * 0.05;
+        this.spikeRig.upperLedMat.emissiveIntensity = 2.4;
+        this.spikeRig.lowerLedMat.emissiveIntensity = 2.4;
+      } else if (this.actionType === 'spike_reload') {
+        // Break-action twin-barrel reload: crack open barrels -> visibly slide Spike(s) into Lower & Upper barrels -> snap shut!
+        const smooth = (u: number) => {
+          const c = THREE.MathUtils.clamp(u, 0, 1);
+          return c * c * (3 - 2 * c);
+        };
+        const twoBolts = this.spikeReloadToLoad >= 2;
+        const openEnd = twoBolts ? 0.16 : 0.22;
+        const closeStart = twoBolts ? 0.84 : 0.76;
+
+        let openAmt = 1;
+        let closeFlick = 0;
+        if (t < openEnd) {
+          openAmt = smooth(t / openEnd);
+        } else if (t > closeStart) {
+          const c = (t - closeStart) / (1 - closeStart);
+          // Crisp upward snap-close curve
+          openAmt = 1 - smooth(Math.min(1, c * 1.25));
+          closeFlick = Math.sin(Math.min(1, c * 1.15) * Math.PI);
+        }
+
+        // Frame launcher in heroic 3/4 side-profile below the center reload bar so the wide-open V-break & BOTH barrels are 100% unobstructed!
+        rPosX = THREE.MathUtils.lerp(rPosX, 0.215, openAmt);
+        rPosY = THREE.MathUtils.lerp(rPosY, -0.315, openAmt) + closeFlick * 0.024;
+        rPosZ = THREE.MathUtils.lerp(rPosZ, -0.495, openAmt);
+        rRotX = THREE.MathUtils.lerp(rRotX, -0.06, openAmt) + closeFlick * 0.145;
+        rRotY = THREE.MathUtils.lerp(rRotY, 0.66, openAmt);
+        rRotZ = THREE.MathUtils.lerp(rRotZ, 0.22, openAmt);
+
+        // Hinge twin over-under barrels wide open (~64°) and retract top release latch
+        this.spikeRig.barrelPivotGroup.rotation.z = openAmt * 1.12;
+        this.spikeRig.slideGroup.position.x = openAmt * 0.028;
+
+        // Animate inserting spike bolt(s) directly down each barrel's coaxial bore!
+        const LOWER_Y = 0.03;
+        const UPPER_Y = 0.095;
+        let handEngage = 0;
+        let seatPulse = 0;
+
+        const runBoltInsert = (u: number, barrelY: number, isSecondBolt: boolean): void => {
+          const grabStart = isSecondBolt ? 0.12 : 0.04;
+          const alignEnd = isSecondBolt ? 0.48 : 0.44;
+          const seatEnd = 0.89;
+          if (u < grabStart) {
+            this.spikeRig.insertSpikeGroup.visible = false;
+            handEngage = 0;
+            return;
+          }
+          if (u < alignEnd) {
+            const a = smooth((u - grabStart) / (alignEnd - grabStart));
+            this.spikeRig.insertSpikeGroup.visible = true;
+            this.spikeRig.insertSpikeGroup.position.set(
+              THREE.MathUtils.lerp(0.215, 0.195, a),
+              THREE.MathUtils.lerp(barrelY - 0.055, barrelY, a),
+              THREE.MathUtils.lerp(0.145, 0.006, a)
+            );
+            this.spikeRig.insertSpikeGroup.rotation.set(
+              0,
+              THREE.MathUtils.lerp(-0.22, 0, a),
+              THREE.MathUtils.lerp(0.14, 0, a)
+            );
+            handEngage = smooth((u - grabStart) / 0.2);
+          } else if (u < seatEnd) {
+            const p = smooth((u - alignEnd) / (seatEnd - alignEnd));
+            this.spikeRig.insertSpikeGroup.visible = true;
+            this.spikeRig.insertSpikeGroup.position.set(
+              THREE.MathUtils.lerp(0.195, 0.002, p),
+              barrelY,
+              THREE.MathUtils.lerp(0.006, 0, p)
+            );
+            this.spikeRig.insertSpikeGroup.rotation.set(0, 0, 0);
+            handEngage = 1;
+          } else {
+            const r = (u - seatEnd) / (1 - seatEnd);
+            this.spikeRig.insertSpikeGroup.visible = false;
+            seatPulse = Math.sin(r * Math.PI);
+            // Hold last seated anchor briefly as fingers release smoothly back down
+            this.spikeRig.insertSpikeGroup.position.set(0.03, barrelY, 0.02);
+            this.spikeRig.insertSpikeGroup.rotation.set(0, 0, 0);
+            handEngage = 1 - smooth(r);
+          }
+        };
+
+        if (twoBolts) {
+          const midSplit = 0.5;
+          if (t >= openEnd && t < midSplit) {
+            runBoltInsert((t - openEnd) / (midSplit - openEnd), LOWER_Y, false);
+          } else if (t >= midSplit && t < closeStart) {
+            runBoltInsert((t - midSplit) / (closeStart - midSplit), UPPER_Y, true);
+          }
+        } else if (t >= openEnd && t < closeStart) {
+          const singleBarrelY = this.spikeReloadStartCount >= 1 ? UPPER_Y : LOWER_Y;
+          runBoltInsert((t - openEnd) / (closeStart - openEnd), singleBarrelY, false);
+        }
+
+        // Tactile weapon bump as each heavy steel spike seats flush into its barrel
+        if (seatPulse > 0.001) {
+          rPosZ -= seatPulse * 0.015;
+          rRotX -= seatPulse * 0.032;
+        }
+
+        // Amber loading pulse on empty barrel LEDs while breech is open
+        if (openAmt > 0.25) {
+          if (!lowerLoaded) {
+            this.spikeRig.lowerLedMat.color.set('#f59e0b');
+            this.spikeRig.lowerLedMat.emissive.set('#d97706');
+            this.spikeRig.lowerLedMat.emissiveIntensity = 1.3;
+          }
+          if (!upperLoaded) {
+            this.spikeRig.upperLedMat.color.set('#f59e0b');
+            this.spikeRig.upperLedMat.emissive.set('#d97706');
+            this.spikeRig.upperLedMat.emissiveIntensity = 1.3;
+          }
+        }
+
+        // Reach left gloved hand up from lower-left so the forearm stays cleanly below the open twin barrels!
+        if (handEngage > 0.001) {
+          this.rightArm.position.set(rPosX, rPosY, rPosZ);
+          this.rightArm.rotation.set(rRotX, rRotY, rRotZ);
+          this.swayGroup.updateMatrixWorld(true);
+          this.spikeRig.insertSpikeGripAnchor.getWorldPosition(this.tmpGripPos);
+          this.swayGroup.worldToLocal(this.tmpGripPos);
+
+          const tlRotX = 0.56;
+          const tlRotY = -0.26;
+          const tlRotZ = -0.18;
+          this.tmpLeftEuler.set(tlRotX, tlRotY, tlRotZ, 'XYZ');
+          this.tmpPalmOffset.set(0.01, -0.008, -0.265).applyEuler(this.tmpLeftEuler);
+          const tlPosX = this.tmpGripPos.x - this.tmpPalmOffset.x;
+          const tlPosY = this.tmpGripPos.y - this.tmpPalmOffset.y;
+          const tlPosZ = this.tmpGripPos.z - this.tmpPalmOffset.z;
+
+          lPosX = THREE.MathUtils.lerp(lPosX, tlPosX, handEngage);
+          lPosY = THREE.MathUtils.lerp(lPosY, tlPosY, handEngage);
+          lPosZ = THREE.MathUtils.lerp(lPosZ, tlPosZ, handEngage);
+          lRotX = THREE.MathUtils.lerp(lRotX, tlRotX, handEngage);
+          lRotY = THREE.MathUtils.lerp(lRotY, tlRotY, handEngage);
+          lRotZ = THREE.MathUtils.lerp(lRotZ, tlRotZ, handEngage);
         }
       } else if (this.actionType === 'pulse_fire') {
         // Snappy tight rapid-fire bullpup recoil kick + reciprocating steel bolt + MIDA crimson-cyan muzzle flash!
@@ -1352,7 +1558,7 @@ export class FirstPersonViewmodel {
       if (this.actionTimer >= this.actionDuration) {
         const finished = this.actionType;
         this.actionType = null;
-        if (finished === 'cluster_detonate') {
+        if (finished === 'cluster_detonate' || finished === 'spike_reload') {
           this.syncVisibleHandModels();
         }
       }
