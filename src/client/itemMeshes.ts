@@ -8912,6 +8912,937 @@ function buildEqPulseRifle(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 13 — Runner Mobility Rigs, Masks & Hazmat Gear (Final 8 Models → 141/141)
+// ---------------------------------------------------------------------------
+
+/**
+ * Kinetic Striders (`eq_striders`)
+ * Pair of sleek carbon-black curved running-blade exoskeletal leg braces featuring
+ * anodized violet-magenta hydraulic piston dampers and crisp off-white calf & ankle
+ * strap cuffs standing side-by-side.
+ */
+function buildEqStriders(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.25;
+  g.add(root);
+
+  const carbonMat = new THREE.MeshStandardMaterial({
+    color: '#252b34',
+    roughness: 0.44,
+    metalness: 0.36,
+  });
+  const whiteStrapMat = new THREE.MeshStandardMaterial({
+    color: '#e6ebf0',
+    roughness: 0.36,
+    metalness: 0.1,
+    emissive: '#171d24',
+    emissiveIntensity: 0.08,
+  });
+  const violetMat = new THREE.MeshStandardMaterial({
+    color: '#c42ee0',
+    roughness: 0.24,
+    metalness: 0.42,
+    emissive: '#6e128a',
+    emissiveIntensity: 0.48,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c0ccd8',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#1e2835',
+    emissiveIntensity: 0.18,
+  });
+
+  for (const sx of [-0.11, 0.11]) {
+    const leg = new THREE.Group();
+    leg.position.set(sx, 0, 0);
+    root.add(leg);
+
+    // Curved carbon-fiber running J-blade sweeping from flat toe pad up rear spine to knee cuff
+    const bladeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.016, 0.115),
+      new THREE.Vector3(0, 0.012, 0.02),
+      new THREE.Vector3(0, 0.055, -0.055),
+      new THREE.Vector3(0, 0.165, -0.088),
+      new THREE.Vector3(0, 0.285, -0.055),
+      new THREE.Vector3(0, 0.375, -0.025),
+    ]);
+    const bladeMesh = new THREE.Mesh(new THREE.TubeGeometry(bladeCurve, 32, 0.0155, 8, false), carbonMat);
+    leg.add(bladeMesh);
+
+    // Wide flat spring-blade ground sole runner pad
+    const footPad = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.014, 0.125), carbonMat);
+    footPad.position.set(0, 0.012, 0.048);
+    leg.add(footPad);
+
+    // Lower off-white contoured ankle cradle strap & buckle
+    const ankleCuff = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.013, 8, 18, Math.PI * 1.45), whiteStrapMat);
+    ankleCuff.rotation.set(Math.PI / 2 - 0.18, 0, -Math.PI * 0.22);
+    ankleCuff.position.set(0, 0.068, 0.006);
+    leg.add(ankleCuff);
+
+    const anklePad = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.036, 0.028), whiteStrapMat);
+    anklePad.position.set(0, 0.072, 0.042);
+    leg.add(anklePad);
+
+    // Upper knee/calf harness loop: dark collar band + white rear pad + buckle
+    const calfRing = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 8, 22), carbonMat);
+    calfRing.rotation.x = Math.PI / 2 + 0.14;
+    calfRing.position.set(0, 0.352, 0.012);
+    leg.add(calfRing);
+
+    const calfWhitePad = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.048, 0.022), whiteStrapMat);
+    calfWhitePad.position.set(0, 0.358, -0.042);
+    leg.add(calfWhitePad);
+
+    // Front angled metallic strut + bold anodized violet-magenta hydraulic shock piston
+    const upperJoint = new THREE.Vector3(0, 0.292, 0.015);
+    const midJoint = new THREE.Vector3(0, 0.162, -0.024);
+    const lowerJoint = new THREE.Vector3(0, 0.075, -0.032);
+    addStrut(leg, upperJoint, midJoint, 0.019, violetMat);
+    addStrut(leg, midJoint, lowerJoint, 0.01, steelMat);
+
+    // Piston end-caps & hinge pivot pins
+    for (const jp of [upperJoint, midJoint, lowerJoint]) {
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.044, 12), steelMat);
+      pin.rotation.z = Math.PI / 2;
+      pin.position.copy(jp);
+      leg.add(pin);
+    }
+
+    // Upper brace arm tying piston top into knee cuff
+    addStrut(leg, new THREE.Vector3(0, 0.355, -0.025), upperJoint, 0.012, carbonMat);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Glide-Rig (`eq_gliderig`)
+ * Marathon tactical emerald-green & ceramic-white twin-chute packed wing-rig
+ * backpack with flanking cylindrical green chute canisters, sculpted white
+ * central armor carapace, and curved matte-charcoal shoulder harness straps.
+ */
+function buildEqGliderig(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = 0.22;
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e7ecf1',
+    roughness: 0.34,
+    metalness: 0.1,
+    emissive: '#171f26',
+    emissiveIntensity: 0.08,
+  });
+  const emeraldMat = new THREE.MeshStandardMaterial({
+    color: '#18784e',
+    roughness: 0.56,
+    metalness: 0.14,
+    emissive: '#062919',
+    emissiveIntensity: 0.18,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#252b34',
+    roughness: 0.62,
+    metalness: 0.24,
+  });
+  const accentBuckleMat = new THREE.MeshStandardMaterial({
+    color: '#8f303a',
+    roughness: 0.38,
+    metalness: 0.24,
+  });
+
+  // Twin vertical emerald-green cylindrical packed chute pods left & right
+  for (const sx of [-1, 1]) {
+    const px = sx * 0.132;
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.058, 0.31, 18), emeraldMat);
+    pod.position.set(px, 0.19, 0.02);
+    root.add(pod);
+
+    // Top and bottom dark charcoal cinch caps
+    const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.058, 0.052, 16), charcoalMat);
+    topCap.position.set(px, 0.365, 0.02);
+    root.add(topCap);
+
+    const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.042, 16), charcoalMat);
+    botCap.position.set(px, 0.022, 0.02);
+    root.add(botCap);
+
+    // Horizontal retention webbing bands wrapping each green pod
+    for (const ry of [0.11, 0.265]) {
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.059, 0.0085, 8, 18), charcoalMat);
+      strap.rotation.x = Math.PI / 2;
+      strap.position.set(px, ry, 0.02);
+      root.add(strap);
+    }
+  }
+
+  // Dark inner chassis core & emerald padded center backing
+  const innerBacking = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.34, 0.095), emeraldMat);
+  innerBacking.position.set(0, 0.195, -0.01);
+  root.add(innerBacking);
+
+  const spineDark = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.35, 0.055), charcoalMat);
+  spineDark.position.set(0, 0.19, -0.055);
+  root.add(spineDark);
+
+  // Signature sculpted matte-white central armored backplate carapace
+  const plateMain = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.295, 0.052), whiteMat);
+  plateMain.position.set(0, 0.205, 0.052);
+  root.add(plateMain);
+
+  const plateUpper = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 0.046), whiteMat);
+  plateUpper.position.set(0, 0.315, 0.046);
+  root.add(plateUpper);
+
+  // Recessed central vertical vent channel on the white carapace
+  const centerVent = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.115, 0.024), charcoalMat);
+  centerVent.position.set(0, 0.22, 0.072);
+  root.add(centerVent);
+
+  // Four subtle crimson/dark-red tactical anchor tabs on the white shell corners
+  for (const sx of [-1, 1]) {
+    for (const sy of [0.095, 0.31]) {
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.022), accentBuckleMat);
+      tab.position.set(sx * 0.075, sy, 0.074);
+      root.add(tab);
+    }
+  }
+
+  // Twin curved matte-charcoal shoulder harness straps looping behind the rig
+  for (const sx of [-1, 1]) {
+    const strapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.088, 0.35, 0.01),
+      new THREE.Vector3(sx * 0.11, 0.39, -0.08),
+      new THREE.Vector3(sx * 0.125, 0.26, -0.145),
+      new THREE.Vector3(sx * 0.118, 0.09, -0.125),
+      new THREE.Vector3(sx * 0.105, 0.055, -0.02),
+    ]);
+    const strapMesh = new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 26, 0.017, 8, false), charcoalMat);
+    root.add(strapMesh);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Thruster Pack (`eq_thruster`)
+ * Sleek armored Marathon matte-black & electric-magenta dual-nozzle rocket
+ * jetpack with sculpted central shell, sweeping neon-magenta side trim plates,
+ * twin flared brushed-steel exhaust bells, and curved tactical shoulder straps.
+ */
+function buildEqThruster(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = 0.24;
+  g.add(root);
+
+  const blackArmorMat = new THREE.MeshStandardMaterial({
+    color: '#232832',
+    roughness: 0.38,
+    metalness: 0.36,
+  });
+  const harnessMat = new THREE.MeshStandardMaterial({
+    color: '#1b2028',
+    roughness: 0.68,
+    metalness: 0.18,
+  });
+  const magentaMat = new THREE.MeshStandardMaterial({
+    color: '#d938eb',
+    roughness: 0.26,
+    metalness: 0.28,
+    emissive: '#86198f',
+    emissiveIntensity: 0.55,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c4d0dd',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#222d3b',
+    emissiveIntensity: 0.2,
+  });
+  const throatMat = new THREE.MeshStandardMaterial({
+    color: '#12161d',
+    roughness: 0.8,
+    metalness: 0.15,
+  });
+
+  // Main sleek armored tapered matte-black fuel carapace
+  const coreBody = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.295, 0.125), blackArmorMat);
+  coreBody.position.set(0, 0.235, 0.015);
+  root.add(coreBody);
+
+  // Rounded contoured upper cowl dome
+  const topDome = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.115, 0.085, 16), blackArmorMat);
+  topDome.scale.set(1.18, 1, 0.62);
+  topDome.position.set(0, 0.385, 0.01);
+  root.add(topDome);
+
+  // Sculpted matte-black front center shield facet
+  const centerRidge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.26, 0.044), blackArmorMat);
+  centerRidge.position.set(0, 0.245, 0.082);
+  root.add(centerRidge);
+
+  // Bold sweeping neon-magenta contoured armor wings flanking left & right
+  for (const sx of [-1, 1]) {
+    const upperWing = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.195, 0.092), magentaMat);
+    upperWing.position.set(sx * 0.112, 0.275, 0.055);
+    upperWing.rotation.z = sx * -0.14;
+    root.add(upperWing);
+
+    const lowerSweep = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.14, 0.086), magentaMat);
+    lowerSweep.position.set(sx * 0.088, 0.132, 0.058);
+    lowerSweep.rotation.z = sx * 0.28;
+    root.add(lowerSweep);
+  }
+
+  // Lower V-trim connecting both magenta flanks
+  const lowerV = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.036, 0.075), magentaMat);
+  lowerV.position.set(0, 0.095, 0.062);
+  root.add(lowerV);
+
+  // Twin flared brushed-steel rocket exhaust nozzles angled outward at bottom
+  for (const sx of [-1, 1]) {
+    const nozzleGroup = new THREE.Group();
+    nozzleGroup.position.set(sx * 0.092, 0.072, 0.045);
+    nozzleGroup.rotation.set(0.28, 0, sx * 0.18);
+    root.add(nozzleGroup);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.036, 18), blackArmorMat);
+    collar.position.set(0, 0.032, 0);
+    nozzleGroup.add(collar);
+
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.056, 0.086, 20), steelMat);
+    bell.position.set(0, -0.026, 0);
+    nozzleGroup.add(bell);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.007, 8, 20), steelMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, -0.068, 0);
+    nozzleGroup.add(rim);
+
+    const throat = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.012, 16), throatMat);
+    throat.position.set(0, -0.066, 0);
+    nozzleGroup.add(throat);
+  }
+
+  // Curved tactical shoulder harness loops behind the thruster pack
+  for (const sx of [-1, 1]) {
+    const strapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.08, 0.365, -0.02),
+      new THREE.Vector3(sx * 0.105, 0.395, -0.105),
+      new THREE.Vector3(sx * 0.12, 0.255, -0.16),
+      new THREE.Vector3(sx * 0.11, 0.105, -0.13),
+      new THREE.Vector3(sx * 0.09, 0.088, -0.02),
+    ]);
+    const strap = new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 26, 0.016, 8, false), harnessMat);
+    root.add(strap);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Atmospheric Gas Mask (`eq_gasmask`)
+ * Tactical full-face matte-charcoal Marathon respirator with panoramic
+ * iridescent-tinted visor, circular front speech diaphragm, twin emerald-green
+ * cheek filter canisters, and rear head harness strap.
+ */
+function buildEqGasmask(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.22;
+  g.add(root);
+
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: '#2c323c',
+    roughness: 0.56,
+    metalness: 0.22,
+  });
+  const darkTrimMat = new THREE.MeshStandardMaterial({
+    color: '#1b2028',
+    roughness: 0.68,
+    metalness: 0.22,
+  });
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: '#4f7a8a',
+    roughness: 0.14,
+    metalness: 0.54,
+    emissive: '#1f4552',
+    emissiveIntensity: 0.36,
+  });
+  const emeraldMat = new THREE.MeshStandardMaterial({
+    color: '#1c965c',
+    roughness: 0.38,
+    metalness: 0.18,
+    emissive: '#073b22',
+    emissiveIntensity: 0.24,
+  });
+
+  // Main sculpted full-face matte-charcoal hood/shell
+  const headShell = new THREE.Mesh(new THREE.SphereGeometry(0.148, 22, 18), rubberMat);
+  headShell.scale.set(0.96, 1.16, 0.94);
+  headShell.position.set(0, 0.22, -0.01);
+  root.add(headShell);
+
+  // Brow hood overhang rim hugging the upper visor curve
+  const browRim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.136, 0.134, 0.026, 22, 1, false, -1.12, 2.24),
+    rubberMat
+  );
+  browRim.position.set(0, 0.314, 0.032);
+  root.add(browRim);
+
+  // Wide panoramic iridescent-tinted wrap-around visor
+  const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.124, 0.118, 24, 1, false, -1.05, 2.1), visorMat);
+  visor.position.set(0, 0.252, 0.032);
+  root.add(visor);
+
+  // Visor frame gasket collar
+  const visorGasket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.132, 0.128, 0.018, 22, 1, false, -1.08, 2.16),
+    darkTrimMat
+  );
+  visorGasket.position.set(0, 0.312, 0.03);
+  root.add(visorGasket);
+
+  // Tapered front nose/snout respirator housing + central circular voice grille
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.078, 0.115, 18), rubberMat);
+  snout.rotation.x = Math.PI / 2 + 0.14;
+  snout.position.set(0, 0.142, 0.118);
+  root.add(snout);
+
+  const grilleRing = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.011, 10, 20), darkTrimMat);
+  grilleRing.position.set(0, 0.136, 0.176);
+  root.add(grilleRing);
+
+  const grilleFace = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.014, 16), darkTrimMat);
+  grilleFace.rotation.x = Math.PI / 2;
+  grilleFace.position.set(0, 0.136, 0.172);
+  root.add(grilleFace);
+
+  // Chin exhaust valve housing beneath snout
+  const chinValve = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.046, 14), darkTrimMat);
+  chinValve.position.set(0, 0.068, 0.11);
+  root.add(chinValve);
+
+  // Twin chunky emerald-green cylindrical cheek filter canisters left & right
+  for (const sx of [-1, 1]) {
+    const canGroup = new THREE.Group();
+    canGroup.position.set(sx * 0.135, 0.128, 0.088);
+    canGroup.rotation.set(0.18, sx * 0.72, sx * -0.15);
+    root.add(canGroup);
+
+    const mountNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.048, 16), darkTrimMat);
+    mountNeck.rotation.z = Math.PI / 2;
+    mountNeck.position.set(sx * -0.028, 0, 0);
+    canGroup.add(mountNeck);
+
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.082, 22), emeraldMat);
+    drum.rotation.z = Math.PI / 2;
+    drum.position.set(sx * 0.025, 0, 0);
+    canGroup.add(drum);
+
+    const capRim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.01, 10, 22), emeraldMat);
+    capRim.rotation.y = Math.PI / 2;
+    capRim.position.set(sx * 0.066, 0, 0);
+    canGroup.add(capRim);
+
+    const intakeHole = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.014, 14), darkTrimMat);
+    intakeHole.rotation.z = Math.PI / 2;
+    intakeHole.position.set(sx * 0.066, 0, 0);
+    canGroup.add(intakeHole);
+  }
+
+  // Rear elastic head-strap band wrapping cleanly behind the mask
+  const rearStrap = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.013, 8, 22, Math.PI * 1.1), darkTrimMat);
+  rearStrap.rotation.set(Math.PI / 2, 0, Math.PI * 0.95);
+  rearStrap.position.set(0, 0.255, -0.03);
+  root.add(rearStrap);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Bio-Filter Cartridge (`eq_bio_filter`)
+ * Oversized ceramic-white & mint-emerald cylindrical respirator filter drum with
+ * louvered side intake vents, vibrant green contoured front/rear collars, and a
+ * threaded matte-charcoal intake nozzle.
+ */
+function buildEqBioFilter(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.set(0, -0.52, 0);
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#eaf0f5',
+    roughness: 0.3,
+    metalness: 0.1,
+    emissive: '#182028',
+    emissiveIntensity: 0.08,
+  });
+  const mintGreenMat = new THREE.MeshStandardMaterial({
+    color: '#19c97e',
+    roughness: 0.34,
+    metalness: 0.14,
+    emissive: '#084e30',
+    emissiveIntensity: 0.3,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#232831',
+    roughness: 0.62,
+    metalness: 0.22,
+  });
+  const meshInsetMat = new THREE.MeshStandardMaterial({
+    color: '#20483a',
+    roughness: 0.72,
+    metalness: 0.18,
+  });
+
+  // Main stepped ceramic-white cylindrical body along X axis
+  const mainDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.144, 0.23, 28), whiteMat);
+  mainDrum.rotation.z = Math.PI / 2;
+  mainDrum.position.set(0.035, 0.146, 0);
+  root.add(mainDrum);
+
+  // Rear emerald-mint base cap & center stud
+  const rearCap = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.138, 0.036, 26), whiteMat);
+  rearCap.rotation.z = Math.PI / 2;
+  rearCap.position.set(0.162, 0.146, 0);
+  root.add(rearCap);
+
+  const rearGreenDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.088, 0.028, 22), mintGreenMat);
+  rearGreenDisc.rotation.z = Math.PI / 2;
+  rearGreenDisc.position.set(0.186, 0.146, 0);
+  root.add(rearGreenDisc);
+
+  // Louvered side intake vent panels around the white drum (4 quadrants)
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const ventGroup = new THREE.Group();
+    ventGroup.position.set(-0.01, 0.146, 0);
+    ventGroup.rotation.x = a;
+    root.add(ventGroup);
+
+    const ventBg = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.012, 0.072), meshInsetMat);
+    ventBg.position.set(0, 0.141, 0);
+    ventGroup.add(ventBg);
+
+    for (let j = -2; j <= 2; j++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.076), whiteMat);
+      slat.position.set(j * 0.018, 0.142, 0);
+      ventGroup.add(slat);
+    }
+  }
+
+  // Vibrant mint-emerald contoured front flange collar + locking tabs
+  const frontCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.136, 0.144, 0.068, 26), mintGreenMat);
+  frontCollar.rotation.z = Math.PI / 2;
+  frontCollar.position.set(-0.105, 0.146, 0);
+  root.add(frontCollar);
+
+  const frontRing = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.016, 10, 26), mintGreenMat);
+  frontRing.rotation.y = Math.PI / 2;
+  frontRing.position.set(-0.136, 0.146, 0);
+  root.add(frontRing);
+
+  // Interlocking green tongue tabs gripping into the white shell
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const tab = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.022, 0.044), mintGreenMat);
+    tab.position.set(-0.062, 0.146 + Math.sin(a) * 0.139, Math.cos(a) * 0.139);
+    tab.rotation.x = -a;
+    root.add(tab);
+  }
+
+  // Chunky matte-charcoal threaded screw-on intake nozzle + perforated inner bore
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.072, 0.075, 22), charcoalMat);
+  nozzle.rotation.z = Math.PI / 2;
+  nozzle.position.set(-0.172, 0.146, 0);
+  root.add(nozzle);
+
+  for (const tx of [-0.155, -0.172, -0.189]) {
+    const thread = new THREE.Mesh(new THREE.TorusGeometry(0.071, 0.0065, 8, 22), charcoalMat);
+    thread.rotation.y = Math.PI / 2;
+    thread.position.set(tx, 0.146, 0);
+    root.add(thread);
+  }
+
+  const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.018, 18), meshInsetMat);
+  bore.rotation.z = Math.PI / 2;
+  bore.position.set(-0.205, 0.146, 0);
+  root.add(bore);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Mag-Lev Hover Rig (`eq_hover_rig`)
+ * Sleek Marathon ceramic-white & matte-charcoal compact chest/back harness rig
+ * featuring metallic shoulder buckle clips and twin angled circular electric-cyan
+ * glowing mag-lev repulsor thruster rings at the base.
+ */
+function buildEqHoverRig(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.22;
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e9eef3',
+    roughness: 0.32,
+    metalness: 0.1,
+    emissive: '#182028',
+    emissiveIntensity: 0.08,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#262d37',
+    roughness: 0.56,
+    metalness: 0.26,
+  });
+  const silverMat = new THREE.MeshStandardMaterial({
+    color: '#bcc8d6',
+    roughness: 0.22,
+    metalness: 0.5,
+    emissive: '#1e2835',
+    emissiveIntensity: 0.18,
+  });
+  const cyanGlowMat = new THREE.MeshStandardMaterial({
+    color: '#7ef9ff',
+    emissive: '#06d6f0',
+    emissiveIntensity: 2.0,
+    roughness: 0.14,
+  });
+  const cyanCoreMat = new THREE.MeshStandardMaterial({
+    color: '#104954',
+    emissive: '#0891b2',
+    emissiveIntensity: 0.65,
+    roughness: 0.25,
+  });
+
+  // Main matte-charcoal structural back chassis
+  const backCore = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.24, 0.115), charcoalMat);
+  backCore.position.set(0, 0.245, 0);
+  root.add(backCore);
+
+  // Sculpted matte-white upper armored Y-carapace panels
+  const upperArmor = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.14, 0.088), whiteMat);
+  upperArmor.position.set(0, 0.295, 0.032);
+  root.add(upperArmor);
+
+  const lowerArmor = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.11, 0.084), whiteMat);
+  lowerArmor.position.set(0, 0.185, 0.036);
+  root.add(lowerArmor);
+
+  // Signature recessed dark-charcoal center V-core plate on front of white carapace
+  const centerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.036, 0.125, 4), charcoalMat);
+  centerCore.rotation.y = Math.PI / 4;
+  centerCore.scale.set(1.15, 1, 0.45);
+  centerCore.position.set(0, 0.305, 0.078);
+  root.add(centerCore);
+
+  // Small dark lower waist bridge & metallic silver shoulder buckle latches
+  const lowerV = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.072, 0.092), charcoalMat);
+  lowerV.position.set(0, 0.165, 0.044);
+  root.add(lowerV);
+
+  for (const sx of [-1, 1]) {
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.044, 0.038), silverMat);
+    buckle.position.set(sx * 0.095, 0.375, 0.015);
+    buckle.rotation.x = 0.28;
+    root.add(buckle);
+
+    // Curved dark shoulder harness straps arching back to waist
+    const strapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.095, 0.382, 0.015),
+      new THREE.Vector3(sx * 0.112, 0.405, -0.085),
+      new THREE.Vector3(sx * 0.125, 0.265, -0.145),
+      new THREE.Vector3(sx * 0.115, 0.145, -0.11),
+      new THREE.Vector3(sx * 0.095, 0.135, -0.01),
+    ]);
+    const strap = new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 24, 0.015, 8, false), charcoalMat);
+    root.add(strap);
+  }
+
+  // Twin angled open hollow circular mag-lev grav-repulsor rings with vibrant cyan plasma glow
+  for (const sx of [-1, 1]) {
+    const pod = new THREE.Group();
+    pod.position.set(sx * 0.125, 0.068, 0.072);
+    pod.rotation.set(0.26, 0, sx * -0.18);
+    root.add(pod);
+
+    // Compact angled mount neck connecting lower white armor into the outer thruster rim
+    const mountNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.078, 14), whiteMat);
+    mountNeck.position.set(sx * -0.024, 0.048, -0.024);
+    mountNeck.rotation.set(0.32, 0, sx * 0.34);
+    pod.add(mountNeck);
+
+    // Sleek open hollow brushed-steel outer mag-lev ring shroud
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.015, 12, 28), silverMat);
+    outerRing.rotation.x = Math.PI / 2;
+    pod.add(outerRing);
+
+    // Upper & lower intense glowing electric-cyan levitation emitter halos visible from all angles
+    const upperGlow = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.0105, 10, 26), cyanGlowMat);
+    upperGlow.rotation.x = Math.PI / 2;
+    upperGlow.position.set(0, 0.008, 0);
+    pod.add(upperGlow);
+
+    const lowerGlow = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.011, 10, 26), cyanGlowMat);
+    lowerGlow.rotation.x = Math.PI / 2;
+    lowerGlow.position.set(0, -0.014, 0);
+    pod.add(lowerGlow);
+
+    // Subtle glowing translucent-feel cyan core emitter disc recessed inside the hollow ring
+    const coreField = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.01, 20), cyanCoreMat);
+    pod.add(coreField);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Hazard Suit (`eq_hazmat`)
+ * Neatly folded safety-yellow industrial hazmat protection suit bound with
+ * matte-charcoal cinch straps & shoulder valve plugs, topped with its rounded
+ * yellow hazmat helmet and glossy smoked-gold bubble visor.
+ */
+function buildEqHazmat(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.32;
+  g.add(root);
+
+  const hazmatYellowMat = new THREE.MeshStandardMaterial({
+    color: '#dfb52c',
+    roughness: 0.62,
+    metalness: 0.08,
+    emissive: '#382a04',
+    emissiveIntensity: 0.14,
+  });
+  const helmetYellowMat = new THREE.MeshStandardMaterial({
+    color: '#e5bc2e',
+    roughness: 0.36,
+    metalness: 0.14,
+    emissive: '#382a05',
+    emissiveIntensity: 0.14,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#282f38',
+    roughness: 0.58,
+    metalness: 0.24,
+  });
+  const strapMat = new THREE.MeshStandardMaterial({
+    color: '#3f4854',
+    roughness: 0.66,
+    metalness: 0.2,
+  });
+  const goldVisorMat = new THREE.MeshStandardMaterial({
+    color: '#6b5a28',
+    roughness: 0.12,
+    metalness: 0.54,
+    emissive: '#2c220a',
+    emissiveIntensity: 0.34,
+  });
+
+  // Lower & upper folded pillowy yellow hazmat suit fabric layers
+  const lowerFold = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.078, 0.33), hazmatYellowMat);
+  lowerFold.position.set(0, 0.044, 0.01);
+  root.add(lowerFold);
+
+  const upperFold = new THREE.Mesh(new THREE.BoxGeometry(0.355, 0.082, 0.305), hazmatYellowMat);
+  upperFold.position.set(0, 0.118, 0);
+  root.add(upperFold);
+
+  // Soft rounded fabric edge rolls along the front & sides so it reads as folded cloth
+  for (const sz of [-0.158, 0.168]) {
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.365, 14), hazmatYellowMat);
+    roll.rotation.z = Math.PI / 2;
+    roll.position.set(0, 0.084, sz);
+    root.add(roll);
+  }
+  for (const sx of [-0.185, 0.185]) {
+    const sideRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.31, 14), hazmatYellowMat);
+    sideRoll.rotation.x = Math.PI / 2;
+    sideRoll.position.set(sx, 0.084, 0.005);
+    root.add(sideRoll);
+  }
+
+  // Dark crease seam between the two folded layers
+  const foldSeam = new THREE.Mesh(new THREE.BoxGeometry(0.388, 0.012, 0.34), charcoalMat);
+  foldSeam.position.set(0, 0.082, 0.008);
+  root.add(foldSeam);
+
+  // Crossing matte-charcoal retention webbing straps & buckle clasps
+  const strapZ = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.168, 0.358), strapMat);
+  strapZ.position.set(-0.04, 0.084, 0.008);
+  root.add(strapZ);
+
+  const strapX = new THREE.Mesh(new THREE.BoxGeometry(0.395, 0.032, 0.034), strapMat);
+  strapX.position.set(0, 0.145, 0.02);
+  root.add(strapX);
+
+  const frontBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.036, 0.024), charcoalMat);
+  frontBuckle.position.set(-0.04, 0.095, 0.188);
+  root.add(frontBuckle);
+
+  // Twin black shoulder air-valve plugs resting on the upper suit shoulders
+  for (const [vx, vz] of [
+    [-0.125, -0.055],
+    [0.125, 0.02],
+  ]) {
+    const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.028, 14), charcoalMat);
+    valve.position.set(vx, 0.168, vz);
+    root.add(valve);
+  }
+
+  // Heavy dark-charcoal neck-seal ring collar + rounded yellow hazmat helmet perched on top
+  const neckRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.02, 10, 24), charcoalMat);
+  neckRing.rotation.x = Math.PI / 2;
+  neckRing.position.set(0.015, 0.172, -0.02);
+  root.add(neckRing);
+
+  const helmetShell = new THREE.Mesh(new THREE.SphereGeometry(0.118, 22, 18), helmetYellowMat);
+  helmetShell.scale.set(0.98, 0.96, 1.04);
+  helmetShell.position.set(0.015, 0.268, -0.022);
+  root.add(helmetShell);
+
+  // Glossy smoked-gold panoramic bubble visor facing forward-upward
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.106, 20, 16), goldVisorMat);
+  visor.scale.set(0.92, 0.84, 0.72);
+  visor.position.set(0.015, 0.262, 0.045);
+  root.add(visor);
+
+  // Dark rubber visor gasket seal wrapping the smoked-gold bubble
+  const visorSeal = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.013, 10, 22), charcoalMat);
+  visorSeal.position.set(0.015, 0.262, 0.056);
+  visorSeal.rotation.x = -0.18;
+  root.add(visorSeal);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Rad-Shield Filter (`eq_rad_filter`)
+ * Heavy cylindrical Marathon radiation scrubber cartridge featuring a ribbed
+ * amber-orange accordion bellows core, matte-black radiation-badged shoulder
+ * housings, and a gleaming chamfered brushed-brass intake mesh bezel.
+ */
+function buildEqRadFilter(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.set(0, -0.58, 0);
+  g.add(root);
+
+  const blackMat = new THREE.MeshStandardMaterial({
+    color: '#242a33',
+    roughness: 0.48,
+    metalness: 0.3,
+  });
+  const amberMat = new THREE.MeshStandardMaterial({
+    color: '#ea8c1c',
+    roughness: 0.34,
+    metalness: 0.16,
+    emissive: '#542a04',
+    emissiveIntensity: 0.28,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#d4b86a',
+    roughness: 0.22,
+    metalness: 0.52,
+    emissive: '#332810',
+    emissiveIntensity: 0.22,
+  });
+  const meshMat = new THREE.MeshStandardMaterial({
+    color: '#191e26',
+    roughness: 0.78,
+    metalness: 0.22,
+  });
+  const trefoilMat = new THREE.MeshStandardMaterial({
+    color: '#f5b82e',
+    emissive: '#a16207',
+    emissiveIntensity: 0.42,
+    roughness: 0.34,
+  });
+
+  // Central amber-orange ribbed accordion filter core along X axis
+  const amberCore = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.114, 0.155, 24), amberMat);
+  amberCore.rotation.z = Math.PI / 2;
+  amberCore.position.set(0.01, 0.128, 0);
+  root.add(amberCore);
+
+  for (let i = -3; i <= 3; i++) {
+    const fin = new THREE.Mesh(new THREE.TorusGeometry(0.117, 0.0105, 8, 26), amberMat);
+    fin.rotation.y = Math.PI / 2;
+    fin.position.set(0.01 + i * 0.021, 0.128, 0);
+    root.add(fin);
+  }
+
+  // Front and rear matte-black heavy shoulder housings
+  const frontShoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.095, 26), blackMat);
+  frontShoulder.rotation.z = Math.PI / 2;
+  frontShoulder.position.set(-0.118, 0.128, 0);
+  root.add(frontShoulder);
+
+  const rearShoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.092, 26), blackMat);
+  rearShoulder.rotation.z = Math.PI / 2;
+  rearShoulder.position.set(0.135, 0.128, 0);
+  root.add(rearShoulder);
+
+  // Rear dark stepped lock cap
+  const rearCap = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.116, 0.036, 24), blackMat);
+  rearCap.rotation.z = Math.PI / 2;
+  rearCap.position.set(0.194, 0.128, 0);
+  root.add(rearCap);
+
+  // Gleaming chamfered brushed-brass front intake bezel ring + recessed dark filter mesh face
+  const brassCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.122, 0.036, 26), brassMat);
+  brassCollar.rotation.z = Math.PI / 2;
+  brassCollar.position.set(-0.18, 0.128, 0);
+  root.add(brassCollar);
+
+  const brassRim = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.012, 10, 26), brassMat);
+  brassRim.rotation.y = Math.PI / 2;
+  brassRim.position.set(-0.196, 0.128, 0);
+  root.add(brassRim);
+
+  const intakeFace = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.096, 0.012, 22), meshMat);
+  intakeFace.rotation.z = Math.PI / 2;
+  intakeFace.position.set(-0.195, 0.128, 0);
+  root.add(intakeFace);
+
+  // Subtle cross-mesh grid ribs across the dark intake disc
+  for (let k = -2; k <= 2; k++) {
+    const barH = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.005, 0.155), blackMat);
+    barH.position.set(-0.201, 0.128 + k * 0.026, 0);
+    root.add(barH);
+    const barV = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.155, 0.005), blackMat);
+    barV.position.set(-0.201, 0.128, k * 0.026);
+    root.add(barV);
+  }
+
+  // Crisp amber radiation trefoil emblem badges on both matte-black shoulder housings
+  for (const bx of [-0.118, 0.135]) {
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.008, 10), trefoilMat);
+    hub.position.set(bx, 0.251, 0);
+    root.add(hub);
+    for (let b = 0; b < 3; b++) {
+      const ba = (b / 3) * Math.PI * 2;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.007, 0.015), trefoilMat);
+      blade.position.set(bx + Math.cos(ba) * 0.019, 0.251, Math.sin(ba) * 0.019);
+      blade.rotation.y = -ba;
+      root.add(blade);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -9076,6 +10007,16 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   eq_spike_gun: buildEqSpikeGun,
   eq_zipline: buildEqZipline,
   eq_pulse_rifle: buildEqPulseRifle,
+
+  // Batch 13 — Runner Mobility Rigs, Masks & Hazmat Gear (Final 8 Models → 141/141)
+  eq_striders: buildEqStriders,
+  eq_gliderig: buildEqGliderig,
+  eq_thruster: buildEqThruster,
+  eq_gasmask: buildEqGasmask,
+  eq_bio_filter: buildEqBioFilter,
+  eq_hover_rig: buildEqHoverRig,
+  eq_hazmat: buildEqHazmat,
+  eq_rad_filter: buildEqRadFilter,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -9234,6 +10175,16 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'eq_zipline',
     'eq_pulse_rifle',
   ]);
+  const batch13Set = new Set<ItemId>([
+    'eq_striders',
+    'eq_gliderig',
+    'eq_thruster',
+    'eq_gasmask',
+    'eq_bio_filter',
+    'eq_hover_rig',
+    'eq_hazmat',
+    'eq_rad_filter',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -9268,9 +10219,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                             ? allIds.filter((id) => batch11Set.has(id))
                             : filter === 'batch12'
                               ? allIds.filter((id) => batch12Set.has(id))
-                              : filter && filter !== 'all'
-                                ? allIds.filter((id) => id.includes(filter))
-                                : allIds;
+                              : filter === 'batch13'
+                                ? allIds.filter((id) => batch13Set.has(id))
+                                : filter && filter !== 'all'
+                                  ? allIds.filter((id) => id.includes(filter))
+                                  : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
