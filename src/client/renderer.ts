@@ -9525,12 +9525,12 @@ export class WorldRenderer {
       };
 
       // --- 1. RECTILINEAR ARMORED MATTE-CARBON & CHALK-WHITE CARGO CONTAINER SHELL ---
-      // Heavy lower ground skid rails & recessed container floor deck
-      addRounded(3.76, 0.28, 5.66, 0.08, cx, 0.14, cz, darkSteelMat);
-      // Main armored matte-carbon container hull (3.64m W x 3.42m H x 5.68m L, y = 0.24..3.66m)
-      addRounded(3.64, 3.42, 5.68, 0.14, cx, 1.95, cz, carbonMat);
+      // Heavy lower ground skid rails & recessed container floor deck (recessed slightly at ends for flush belt port docking)
+      addRounded(3.76, 0.28, 5.52, 0.08, cx, 0.14, cz, darkSteelMat);
+      // Main armored matte-carbon container hull (3.64m W x 3.42m H x 5.52m L, z = -0.76..+4.76m so belt port cavities never clip!)
+      addRounded(3.64, 3.42, 5.52, 0.14, cx, 1.95, cz, carbonMat);
       // Recessed heavy dark roof hatch deck cap
-      addRounded(3.38, 0.2, 5.18, 0.06, cx, 3.68, cz, darkSteelMat);
+      addRounded(3.38, 0.2, 5.14, 0.06, cx, 3.68, cz, darkSteelMat);
 
       // Ribbed structural shipping-container side pockets (upper & lower rows on BOTH long flanks, matching Page 27!)
       for (const sxSign of [-1, 1]) {
@@ -9571,12 +9571,21 @@ export class WorldRenderer {
       leftCargoSign.rotation.y = -Math.PI / 2;
       group.add(leftCargoSign);
 
-      // Front (-Z) & Back (+Z) crisp chalk-white vertical perimeter armor panels framing the dark recessed port bays
+      // Front (-Z) & Back (+Z) crisp chalk-white perimeter armor panels cleanly framing the lx=0 conveyor port bay
+      // (outer face at z = -0.85 / +4.85 stays behind port cavityBack at -0.865 / +4.865, and every structural member clears
+      //  the port envelope X ∈ [-0.90, +0.90], Y ∈ [0.0, 1.92] with zero clipping!)
       for (const zSign of [-1, 1]) {
-        const endZ = cz + zSign * 2.84;
-        addRounded(0.46, 3.12, 0.14, 0.05, cx - 1.28, 1.95, endZ, glossyWhiteMat);
-        addRounded(0.46, 3.12, 0.14, 0.05, cx + 1.28, 1.95, endZ, glossyWhiteMat);
-        addRounded(2.12, 0.56, 0.14, 0.05, cx, 3.24, endZ, glossyWhiteMat);
+        const endZ = cz + zSign * 2.79;
+        // Full-height right perimeter column (clear of port on +X half)
+        addRounded(0.46, 3.12, 0.12, 0.04, cx + 1.28, 1.95, endZ, glossyWhiteMat);
+        // Top header lintel spanning full width above recessed end bay
+        addRounded(2.12, 0.54, 0.12, 0.04, cx, 3.24, endZ, glossyWhiteMat);
+        // Upper-left perimeter column terminating cleanly ABOVE the conveyor port hood & badge (y = 2.14..3.51)
+        addRounded(0.46, 1.37, 0.12, 0.04, cx - 1.28, 2.825, endZ, glossyWhiteMat);
+        // Horizontal port-bay armored header lintel sitting cleanly above the port's angled badge cowl (y = 2.04..2.26)
+        addRounded(1.94, 0.22, 0.12, 0.04, 0.22, 2.15, endZ, glossyWhiteMat);
+        // Vertical structural port-bay divider pillar just right of the port wing (X = +0.98..+1.24, Y = 0.39..2.18)
+        addRounded(0.26, 1.79, 0.12, 0.04, 1.11, 1.285, endZ, glossyWhiteMat);
       }
 
       // --- 2. CHUNKY ROUNDED BUBBLY BIO-TEAL POLYMER CORNER BUMPERS (ALL 4 CORNERS!) ---
@@ -9587,16 +9596,28 @@ export class WorldRenderer {
         [1, 1],
       ] as Array<[-1 | 1, -1 | 1]>) {
         const cornerX = cx + bxSign * 1.78;
-        const cornerZ = cz + bzSign * 2.66;
-        // Upper chunky bubbly rounded polymer bumper cap
+        const cornerZ = cz + bzSign * 2.6;
+        // Upper chunky bubbly rounded polymer bumper cap (always well above conveyor port)
         addRounded(0.68, 0.92, 0.72, 0.22, cornerX, 3.22, cornerZ, glossyTealMat);
-        // Middle cushioned vertical bio-teal corner bumper column
-        addRounded(0.62, 1.56, 0.66, 0.2, cornerX, 1.95, cornerZ, glossyTealMat);
-        // Lower chunky bubbly rounded polymer foot bumper
-        addRounded(0.68, 0.92, 0.72, 0.22, cornerX, 0.64, cornerZ, glossyTealMat);
-        // Dark carbon shock-band seams separating upper/mid/lower bumper pillows
+        // Upper dark carbon shock-band seam
         addBox(0.64, 0.1, 0.68, cornerX, 2.74, cornerZ, darkSteelMat);
-        addBox(0.64, 0.1, 0.68, cornerX, 1.14, cornerZ, darkSteelMat);
+
+        if (bxSign === 1) {
+          // Non-port (+X) corners: full-depth middle column & lower foot bumper pillow
+          addRounded(0.62, 1.56, 0.66, 0.2, cornerX, 1.95, cornerZ, glossyTealMat);
+          addRounded(0.68, 0.92, 0.72, 0.22, cornerX, 0.64, cornerZ, glossyTealMat);
+          addBox(0.64, 0.1, 0.68, cornerX, 1.14, cornerZ, darkSteelMat);
+        } else {
+          // Port-side (-X) corners: split cleanly around the conveyor port cheek & glowing wing (X ∈ [-0.90, +0.90], Y ≤ 1.92)
+          // Upper-mid cushion sits cleanly ABOVE the port hood (y = 2.04..2.68)
+          addRounded(0.62, 0.64, 0.66, 0.18, cornerX, 2.36, cornerZ, glossyTealMat);
+          // Lower flank-tucked bumper cushions sit cleanly outside the port wing (X = -1.18..-0.90) & behind port cheek (Z = -0.68..-0.24 / +4.24..+4.68)
+          const sideBumpX = -1.04;
+          const sideBumpZ = cz + bzSign * 2.46;
+          addRounded(0.28, 0.8, 0.44, 0.1, sideBumpX, 1.56, sideBumpZ, glossyTealMat);
+          addBox(0.26, 0.08, 0.42, sideBumpX, 1.12, sideBumpZ, darkSteelMat);
+          addRounded(0.3, 0.9, 0.44, 0.11, sideBumpX, 0.63, sideBumpZ, glossyTealMat);
+        }
       }
 
       // --- 3. RECESSED VERTICAL LED FILL-LEVEL BAR STRIP ON BOTH LONG FLANKS ---
