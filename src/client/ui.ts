@@ -617,9 +617,19 @@ export class GameUI {
       const div = document.createElement('div');
       div.className = `hotbar-slot${slot.id === activeTool ? ' active' : ''}`;
 
+      let titleName = slot.label;
       let costText = '1 Altered Wire';
-      if (slot.id !== 'wire') {
+      let thumbUrl = '';
+      let isItemIcon = false;
+
+      if (slot.id === 'wire') {
+        titleName = 'Power Cable';
+        thumbUrl = getItemIcon('part_cond_cable');
+        isItemIcon = true;
+      } else {
         const def = BUILDINGS[slot.id];
+        titleName = def.name;
+        thumbUrl = this.getBuildingThumbnail(slot.id);
         costText = def.costs
           .map((c) => {
             const words = ITEMS[c.item].name.split(' ');
@@ -633,10 +643,11 @@ export class GameUI {
         ? (slot.id === activeTool ? 'ACTIVE' : '•')
         : `[${slot.key}]`;
 
+      div.title = `${titleName} — ${costText}`;
+      div.setAttribute('aria-label', `${titleName} ${keyLabel}`);
       div.innerHTML = `
-        <div class="slot-key">${keyLabel}</div>
-        <div class="slot-name">${slot.label}</div>
-        <div class="slot-cost">${costText}</div>
+        <img class="hotbar-slot-thumb${isItemIcon ? ' is-item' : ''}" src="${thumbUrl}" alt="${titleName}" />
+        <span class="hotbar-slot-key">${keyLabel}</span>
       `;
       div.addEventListener('click', () => this.onSelectTool(slot.id));
       this.hotbarEl.appendChild(div);
