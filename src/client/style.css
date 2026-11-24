@@ -478,6 +478,114 @@ html, body {
   transition: opacity 0.04s ease-in;
 }
 
+/* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
+#jetpack-hud {
+  position: absolute;
+  left: 16px;
+  bottom: 306px;
+  width: 224px;
+  padding: 7px 10px 6px;
+  background: rgba(14, 18, 25, 0.9);
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  border-left: 3px solid #f59e0b;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  pointer-events: none;
+}
+
+#jetpack-hud.thrusting {
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.28);
+}
+
+#jetpack-hud.recharging {
+  border-left-color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+#jetpack-hud.empty {
+  border-left-color: #e62e4d;
+  border-color: rgba(230, 46, 77, 0.62);
+}
+
+.jp-hud-top,
+.jp-hud-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: Consolas, monospace;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.jp-hud-top {
+  font-size: 9.5px;
+  margin-bottom: 4px;
+}
+
+.jp-hud-label {
+  color: #cbd5e1;
+}
+
+.jp-hud-status {
+  color: #f59e0b;
+}
+
+#jetpack-hud.thrusting .jp-hud-status {
+  color: #fef08a;
+}
+
+#jetpack-hud.recharging .jp-hud-status {
+  color: #38bdf8;
+}
+
+#jetpack-hud.empty .jp-hud-status {
+  color: #ff6b81;
+}
+
+.jp-hud-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  background: rgba(236, 239, 242, 0.14);
+  border-radius: 1px;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+
+.jp-hud-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 18px,
+    rgba(10, 14, 20, 0.55) 18px,
+    rgba(10, 14, 20, 0.55) 20px
+  );
+  pointer-events: none;
+}
+
+.jp-hud-fill {
+  height: 100%;
+  background: #f59e0b;
+  transition: width 0.05s linear, background-color 0.15s ease;
+}
+
+.jp-hud-foot {
+  font-size: 9px;
+  color: #9aa4ae;
+}
+
+.jp-hud-fuel {
+  color: #eceff2;
+}
+
+.jp-hud-hint {
+  color: #7b8794;
+}
+
 #player-hp-hud {
   position: absolute;
   left: 16px;

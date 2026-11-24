@@ -9,6 +9,7 @@ export interface GamepadFrameState {
   lookY: number; // -1..1 (look up/down)
   sprint: boolean;
   jumpPressed: boolean;
+  jumpHeld: boolean;
   primaryPressed: boolean; // RT rising edge
   primaryHeld: boolean; // RT held down (for continuous mining)
   dismantlePressed: boolean; // LT rising edge
@@ -144,6 +145,7 @@ export class InputDeviceManager {
 
     // Standard W3C Xbox layout:
     // 0:A, 1:B, 2:X, 3:Y, 4:LB, 5:RB, 6:LT, 7:RT, 8:View, 9:Menu, 10:L3, 11:R3, 12:Up, 13:Down, 14:Left, 15:Right
+    const jumpHeld = isDown(0);
     const jumpPressed = risingEdge(0);
     const cancelPressed = risingEdge(1);
     const rotatePressed = risingEdge(2);
@@ -194,6 +196,7 @@ export class InputDeviceManager {
       lookY,
       sprint,
       jumpPressed,
+      jumpHeld,
       primaryPressed,
       primaryHeld,
       dismantlePressed,
@@ -248,6 +251,7 @@ export class InputDeviceManager {
       lookY: 0,
       sprint: false,
       jumpPressed: false,
+      jumpHeld: false,
       primaryPressed: false,
       primaryHeld: false,
       dismantlePressed: false,

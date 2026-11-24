@@ -16131,6 +16131,45 @@ export class WorldRenderer {
   }
 
   /**
+   * Spawns downward glowing thruster exhaust sparks & flame puffs beneath the Runner's boots
+   * whenever the back-mounted Thruster Pack (Jetpack) is firing!
+   */
+  public spawnJetpackExhaust(feetPos: THREE.Vector3, colorHex: string, burst = false): void {
+    const count = burst ? 7 : 2;
+    const sparkGeo = new THREE.BoxGeometry(0.11, 0.16, 0.11);
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? '#fff7d6' : colorHex,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(sparkGeo, mat);
+      const spread = burst ? 0.36 : 0.22;
+      puff.position.set(
+        feetPos.x + (Math.random() - 0.5) * spread,
+        feetPos.y + 0.18 + Math.random() * 0.12,
+        feetPos.z + (Math.random() - 0.5) * spread
+      );
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * (burst ? 3.2 : 1.4),
+        -(3.4 + Math.random() * (burst ? 4.2 : 2.6)),
+        (Math.random() - 0.5) * (burst ? 3.2 : 1.4)
+      );
+      this.scene.add(puff);
+      this.combatVfx.push({
+        mesh: puff,
+        vel,
+        expandRate: 1.8,
+        age: 0,
+        maxAge: burst ? 0.3 : 0.22,
+        fadeMat: mat,
+      });
+    }
+  }
+
+  /**
    * Launches a real 3D metal Kinetic Spike (`ammo_kin_spike`) projectile from the Rail-Spike Launcher muzzle.
    * Flies visibly at high velocity with a thin air-slipstream streak, then physically impales into terrain,
    * structures, trees/rocks, or directly into a moving enemy's 3D body mesh (moving & rotating with them!).

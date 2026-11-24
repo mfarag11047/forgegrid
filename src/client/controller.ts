@@ -5,7 +5,13 @@ import {
   resolvePlayerCollisions,
   WorldLadder,
 } from '../shared/collision';
-import { Dir, StructureType, WorldState } from '../shared/types';
+import {
+  createJetpackRuntimeState,
+  JETPACK_ITEM_ID,
+  JetpackStepOutput,
+  stepJetpack,
+} from '../shared/jetpack';
+import { Dir, ItemId, StructureType, WorldState } from '../shared/types';
 import { GamepadFrameState } from './gamepad';
 import { WorldRenderer } from './renderer';
 
@@ -47,6 +53,20 @@ export class FirstPersonController {
   private onGround = true;
   private activeLadder: WorldLadder | null = null;
   private ladderCooldown = 0;
+  private prevJumpHeld = false;
+  private jetpackState = createJetpackRuntimeState();
+  private baseFov = 75;
+  public jetpackHudState: JetpackStepOutput = {
+    velocityY: 0,
+    isThrusting: false,
+    didTapBurst: false,
+    isRecharging: false,
+    consumedFuelId: null,
+    activeFuel: null,
+    fuelCount: 0,
+    status: 'unequipped',
+    charge: 0,
+  };
   public lastMoveSpeed = 0;
   private keys = new Set<string>();
   private isPointerLocked = false;
@@ -59,6 +79,7 @@ export class FirstPersonController {
 
   constructor(private canvas: HTMLCanvasElement, private camera: THREE.PerspectiveCamera) {
     this.camera.rotation.order = 'YXZ';
+    this.baseFov = this.camera.fov || 75;
 
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
@@ -131,7 +152,14 @@ export class FirstPersonController {
     return this.activeLadder !== null;
   }
 
-  public update(dt: number, modalOpen: boolean, worldState: WorldState, gp?: GamepadFrameState): void {
+  public update(
+    dt: number,
+    modalOpen: boolean,
+    worldState: WorldState,
+    gp?: GamepadFrameState,
+    playerId?: string,
+    onConsumeJetpackFuel?: (itemId: ItemId) => void
+  ): void {
     const prevX = this.position.x;
     const prevY = this.position.y;
     const prevZ = this.position.z;
@@ -141,11 +169,15 @@ export class FirstPersonController {
       this.ladderCooldown = Math.max(0, this.ladderCooldown - dt);
     }
 
+    const player = playerId ? worldState.players[playerId] : Object.values(worldState.players)[0];
+    const jetpackEquipped = player?.equipment?.back === JETPACK_ITEM_ID;
+    const playerInventory = player?.inventory ?? {};
+
     let nextX = prevX;
     let nextZ = prevZ;
     let forwardInput = 0;
     let strafeInput = 0;
-    let jumpPressed = false;
+    let jumpHeld = false;
     let sprinting = false;
     const moveDir = new THREE.Vector3();
 
@@ -182,25 +214,50 @@ export class FirstPersonController {
       moveDir.addScaledVector(forward, forwardInput);
       moveDir.addScaledVector(right, strafeInput);
 
-      jumpPressed = this.keys.has('Space') || Boolean(gp?.jumpPressed);
+      jumpHeld = this.keys.has('Space') || Boolean(gp?.jumpHeld || gp?.jumpPressed);
     }
+
+    const jumpJustPressed = jumpHeld && !this.prevJumpHeld;
+    this.prevJumpHeld = jumpHeld;
+
+    const updateFov = (thrusting: boolean) => {
+      const targetFov = thrusting ? this.baseFov + 4.5 : this.baseFov;
+      const nextFov = this.camera.fov + (targetFov - this.camera.fov) * Math.min(1, dt * 10);
+      if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+    };
 
     // Active ladder climbing mode (suspend gravity, climb smoothly up/down, mantle top deck, or jump off!)
     if (this.activeLadder) {
       const lad = this.activeLadder;
       if (!worldState.buildings[lad.buildingKey]) {
         this.activeLadder = null;
-      } else if (jumpPressed) {
+      } else if (jumpJustPressed) {
         this.activeLadder = null;
         this.ladderCooldown = 0.35;
         this.velocityY = 5.6;
         this.onGround = false;
+        this.jetpackState.mustReleaseJump = true;
         this.position.set(prevX + lad.nx * 0.36, prevY + 0.08, prevZ + lad.nz * 0.36);
         this.camera.position.copy(this.position);
         this.camera.rotation.y = this.yaw;
         this.camera.rotation.x = this.pitch;
+        updateFov(false);
         return;
       } else {
+        this.jetpackHudState = stepJetpack(this.jetpackState, {
+          dt,
+          equipped: jetpackEquipped,
+          onGround: false,
+          climbingLadder: true,
+          jumpHeld,
+          jumpJustPressed,
+          velocityY: 0,
+          inventory: playerInventory,
+        });
+        updateFov(false);
         const climbInput = forwardInput > 0.05 && this.pitch < -0.58 ? -forwardInput : forwardInput;
         const climbSpeed = sprinting ? 7.2 : 5.0;
         let nextFeetY = prevFeetY + climbInput * climbSpeed * dt;
@@ -317,9 +374,35 @@ export class FirstPersonController {
       }
     }
 
-    if (jumpPressed && this.onGround) {
+    if (jumpHeld && this.onGround && !this.jetpackState.suppressGroundJumpUntilRelease) {
       this.velocityY = 7.2;
       this.onGround = false;
+      this.jetpackState.mustReleaseJump = true;
+    }
+
+    // Step Jetpack (Thruster Pack in `back` slot): ground-only recharge + airborne tap-burst / continuous thrust!
+    const jpResult = stepJetpack(this.jetpackState, {
+      dt,
+      equipped: jetpackEquipped,
+      onGround: this.onGround,
+      climbingLadder: false,
+      jumpHeld,
+      jumpJustPressed,
+      velocityY: this.velocityY,
+      inventory: playerInventory,
+    });
+    this.jetpackHudState = jpResult;
+    if (jpResult.consumedFuelId && onConsumeJetpackFuel) {
+      onConsumeJetpackFuel(jpResult.consumedFuelId);
+    }
+    this.velocityY = jpResult.velocityY;
+
+    // Extra nimble air-control horizontal boost while thrusters are firing
+    if (jpResult.isThrusting && len > 0) {
+      const airBoostScale = Math.min(1, len) * (moveSpeed * 0.22) * dt;
+      const boostDir = moveDir.clone().divideScalar(len);
+      nextX += boostDir.x * airBoostScale;
+      nextZ += boostDir.z * airBoostScale;
     }
 
     // Gravity & physical collision resolution (passing wasOnGround for smooth downhill hill-snapping!)
@@ -344,6 +427,7 @@ export class FirstPersonController {
     this.onGround = resolved.onGround;
     this.lastMoveSpeed = dt > 0.0001 ? Math.hypot(resolved.x - prevX, resolved.z - prevZ) / dt : 0;
 
+    updateFov(jpResult.isThrusting);
     this.camera.position.copy(this.position);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;

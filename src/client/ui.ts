@@ -9,6 +9,7 @@ import {
   HAND_EQUIPMENT_SLOT_COUNT,
   isEquippableItem,
 } from '../shared/equipment';
+import { JetpackStepOutput } from '../shared/jetpack';
 import {
   BELT_TIERS,
   BUILDING_CATEGORIES,
@@ -206,6 +207,10 @@ export class GameUI {
   private playerHpHudEl = document.getElementById('player-hp-hud')!;
   private playerHpTextEl = document.getElementById('player-hp-text')!;
   private playerHpFillEl = document.getElementById('player-hp-fill')!;
+  private jetpackHudEl = document.getElementById('jetpack-hud')!;
+  private jetpackStatusEl = document.getElementById('jp-hud-status')!;
+  private jetpackFillEl = document.getElementById('jp-hud-fill')!;
+  private jetpackFuelEl = document.getElementById('jp-hud-fuel')!;
   private damageVignetteEl = document.getElementById('damage-vignette')!;
   private damageFlashTimer: number | null = null;
 
@@ -495,6 +500,47 @@ export class GameUI {
         <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory &nbsp; <kbd>C</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
+    }
+  }
+
+  /** Syncs the Marathon Thruster Pack burst fuel bar & active propellant readout (visible when equipped in BACK slot). */
+  public updateJetpackHud(jp: JetpackStepOutput): void {
+    if (jp.status === 'unequipped') {
+      this.jetpackHudEl.classList.add('hidden');
+      return;
+    }
+    this.jetpackHudEl.classList.remove('hidden');
+
+    const pct = Math.max(0, Math.min(100, Math.round(jp.charge * 100)));
+    const fuelColor = jp.activeFuel?.color ?? '#f59e0b';
+    this.jetpackFillEl.style.width = `${pct}%`;
+    this.jetpackFillEl.style.background = jp.status === 'no_fuel' ? '#e62e4d' : fuelColor;
+
+    this.jetpackHudEl.classList.toggle('thrusting', jp.status === 'thrusting');
+    this.jetpackHudEl.classList.toggle('recharging', jp.status === 'recharging');
+    this.jetpackHudEl.classList.toggle('empty', jp.status === 'no_fuel' || jp.status === 'empty_air');
+    if (jp.status === 'thrusting' || jp.status === 'ready') {
+      this.jetpackHudEl.style.borderLeftColor = fuelColor;
+    } else {
+      this.jetpackHudEl.style.borderLeftColor = '';
+    }
+
+    const statusLabel =
+      jp.status === 'thrusting'
+        ? `THRUST ▲ ${pct}%`
+        : jp.status === 'recharging'
+          ? `RECHARGE ↻ ${pct}%`
+          : jp.status === 'empty_air'
+            ? 'LAND TO RECHARGE'
+            : jp.status === 'no_fuel'
+              ? 'NO FUEL'
+              : `READY ${pct}%`;
+    this.jetpackStatusEl.textContent = statusLabel;
+
+    if (jp.activeFuel) {
+      this.jetpackFuelEl.textContent = `${jp.activeFuel.shortName} ×${jp.fuelCount}`;
+    } else {
+      this.jetpackFuelEl.textContent = 'NEED FUEL';
     }
   }
 

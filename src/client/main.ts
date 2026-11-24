@@ -139,6 +139,7 @@ let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
 let batonSwingCooldown = 0;
+let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
 
@@ -1328,7 +1329,34 @@ function frame(now: number): void {
   // 2. Update FPS camera with physical collisions against machines & trees, then dispatch player transform
   const prevYaw = controller.yaw;
   const prevPitch = controller.pitch;
-  controller.update(dt, ui.isAnyModalOpen(), transport.getWorldState(), gp);
+  controller.update(
+    dt,
+    ui.isAnyModalOpen(),
+    transport.getWorldState(),
+    gp,
+    transport.localPlayerId,
+    (fuelItemId) => {
+      transport.sendCommand({
+        type: 'CONSUME_JETPACK_FUEL',
+        playerId: transport.localPlayerId,
+        itemId: fuelItemId,
+        amount: 1,
+      });
+    }
+  );
+  const jpHud = controller.jetpackHudState;
+  ui.updateJetpackHud(jpHud);
+  if (jpHud.isThrusting) {
+    jetpackExhaustTimer -= dt;
+    if (jpHud.didTapBurst || jetpackExhaustTimer <= 0) {
+      jetpackExhaustTimer = 0.038;
+      const feetPos = controller.position.clone();
+      feetPos.y -= 1.55;
+      renderer.spawnJetpackExhaust(feetPos, jpHud.activeFuel?.color ?? '#f59e0b', jpHud.didTapBurst);
+    }
+  } else {
+    jetpackExhaustTimer = 0;
+  }
   const yawDelta = controller.yaw - prevYaw;
   const pitchDelta = controller.pitch - prevPitch;
 

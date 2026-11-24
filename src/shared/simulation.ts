@@ -374,6 +374,12 @@ export class FactorySimulation {
             if (ITEMS.ammo_kin_spike) {
               startingInventory.ammo_kin_spike = ITEMS.ammo_kin_spike.stackSize;
             }
+            if (ITEMS.pkg_fuel) {
+              startingInventory.pkg_fuel = 30;
+            }
+            if (ITEMS.fuel_biocell) {
+              startingInventory.fuel_biocell = 50;
+            }
           }
 
           this.state.players[cmd.playerId] = {
@@ -1512,6 +1518,21 @@ export class FactorySimulation {
           return {
             ok: false,
             message: `Out of ${itemLabel(cmd.itemId)}! Craft more in Directory [C]`,
+          };
+        }
+        this.removeItem(p.inventory, cmd.itemId, needed);
+        return { ok: true };
+      }
+
+      case 'CONSUME_JETPACK_FUEL': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const needed = Math.max(1, Math.round(cmd.amount));
+        const have = p.inventory[cmd.itemId] ?? 0;
+        if (have < needed) {
+          return {
+            ok: false,
+            message: `Out of jetpack fuel (${itemLabel(cmd.itemId)})!`,
           };
         }
         this.removeItem(p.inventory, cmd.itemId, needed);
