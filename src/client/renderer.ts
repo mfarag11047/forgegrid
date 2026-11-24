@@ -61,6 +61,8 @@ import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
   createBuildHoloGridTexture,
+  createFoundationSideFasciaTexture,
+  createFoundationTopTexture,
   createHazardChevronTexture,
   createMarathonBannerTexture,
   createMarathonBeltTexture,
@@ -3975,42 +3977,151 @@ export class WorldRenderer {
     });
 
     if (type === 'foundation') {
-      // Heavy 2m × 1m × 2m ribbed concrete & steel foundation deck (top dead-flush at y = FLOOR_HEIGHT)
-      const body = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, FLOOR_HEIGHT - 0.08, TILE_SIZE), ribSteelMat);
-      body.position.y = (FLOOR_HEIGHT - 0.08) * 0.5;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
+      // =========================================================================
+      // AR-01 FOUNDATION DECK (TRAXUS) — 2m × 1m × 2m Marathon Graphic Realism Slab
+      // Matches Architectural Refresh Concept Catalog:
+      //  - Matte slate poly-concrete top deck (#525b66) with 4 recessed chalk-white
+      //    ceramic corner alignment pads ("+"), brushed-steel center expansion seam,
+      //    flush matte-carbon perimeter frame, and 4 subtle acid-lime top-corner tabs
+      //  - All 4 vertical sides feature a recessed Chalk-White Swiss fascia strip
+      //    ("AR-01", "+ TRAXUS // DECK", diagonal hazard slashes) over a ribbed
+      //    matte-carbon structural skirt & bottom interlocking plinth rail
+      //  - Chunky rounded glossy Acid-Lime (#b8e617) molded polymer corner bumpers
+      //    wrapped in black rubber cinch bands at all 4 vertical corners
+      // =========================================================================
+      const arCarbonMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.carbon,
+        roughness: 0.48,
+        metalness: 0.36,
+      });
+      const arDarkRubberMat = new THREE.MeshStandardMaterial({
+        color: '#0e1116',
+        roughness: 0.84,
+        metalness: 0.1,
+      });
+      const arRibMat = new THREE.MeshStandardMaterial({
+        color: '#252c36',
+        roughness: 0.46,
+        metalness: 0.54,
+      });
+      const arLimeMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.22,
+        metalness: 0.08,
+      });
+      const arTopMat = new THREE.MeshStandardMaterial({
+        map: createFoundationTopTexture(),
+        roughness: 0.72,
+        metalness: 0.16,
+      });
+      const arFasciaMat = new THREE.MeshStandardMaterial({
+        map: createFoundationSideFasciaTexture(),
+        roughness: 0.3,
+        metalness: 0.08,
+      });
 
-      // Top chamfered concrete deck plate with dark inset perimeter border
-      const topPlate = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.12, 0.08, TILE_SIZE - 0.12), concreteMat);
-      topPlate.position.y = FLOOR_HEIGHT - 0.04;
+      // 1. Solid inner matte-carbon structural core (strictly inside 2.0m bounds so sides sit in crisp 3D relief)
+      const core = new THREE.Mesh(new THREE.BoxGeometry(1.92, FLOOR_HEIGHT - 0.08, 1.92), arCarbonMat);
+      core.position.y = (FLOOR_HEIGHT - 0.08) * 0.5;
+      core.castShadow = true;
+      core.receiveShadow = true;
+      group.add(core);
+
+      // 2. Flush walkable slate poly-concrete top deck (top dead-flush at y = FLOOR_HEIGHT = 1.00m)
+      const topPlate = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.06, 1.86), arTopMat);
+      topPlate.position.y = FLOOR_HEIGHT - 0.03;
       topPlate.receiveShadow = true;
       group.add(topPlate);
 
-      // Dark steel edge frame flush around the deck top
+      // Flush matte-carbon anodized perimeter frame rails wrapping all 4 top deck edges
       for (const s of [-0.96, 0.96]) {
-        const railX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.09, 0.08), darkSteelMat);
-        railX.position.set(0, FLOOR_HEIGHT - 0.045, s);
+        const railX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.01, 0.095, 0.078), arCarbonMat);
+        railX.position.set(0, FLOOR_HEIGHT - 0.048, s);
+        railX.receiveShadow = true;
         group.add(railX);
 
-        const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, TILE_SIZE), darkSteelMat);
-        railZ.position.set(s, FLOOR_HEIGHT - 0.045, 0);
+        const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.095, TILE_SIZE - 0.01), arCarbonMat);
+        railZ.position.set(s, FLOOR_HEIGHT - 0.048, 0);
+        railZ.receiveShadow = true;
         group.add(railZ);
       }
 
-      // Subtle vertical concrete ribs along sides so stacked multi-story foundations read crisp
-      for (const side of [-1, 1]) {
-        for (const rOff of [-0.62, 0, 0.62]) {
-          const ribZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, FLOOR_HEIGHT - 0.18, 0.04), darkSteelMat);
-          ribZ.position.set(rOff, FLOOR_HEIGHT * 0.48, side * 1.005);
-          group.add(ribZ);
-
-          const ribX = new THREE.Mesh(new THREE.BoxGeometry(0.04, FLOOR_HEIGHT - 0.18, 0.14), darkSteelMat);
-          ribX.position.set(side * 1.005, FLOOR_HEIGHT * 0.48, rOff);
-          group.add(ribX);
+      // 4 crisp Acid-Lime top-corner alignment micro-pads flush on the upper deck perimeter
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          const topTab = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.14), arLimeMat);
+          topTab.position.set(sx * 0.915, FLOOR_HEIGHT - 0.004, sz * 0.915);
+          group.add(topTab);
         }
       }
+
+      // 3. All 4 sculpted vertical side faces (upper Swiss fascia + ribbed matte-carbon lower skirt + bottom plinth)
+      for (let fi = 0; fi < 4; fi++) {
+        const face = new THREE.Group();
+        face.rotation.y = fi * (Math.PI / 2);
+
+        // Upper recessed Swiss graphic fascia housing & crisp AR-01 / + TRAXUS // DECK banner
+        const fasciaBack = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.42, 0.055), arDarkRubberMat);
+        fasciaBack.position.set(0, 0.67, 0.958);
+        face.add(fasciaBack);
+
+        const fasciaPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 0.39), arFasciaMat);
+        fasciaPlate.position.set(0, 0.67, 0.988);
+        face.add(fasciaPlate);
+
+        // Lower recessed structural rib bay with 5 vertical steel reinforcement ribs
+        for (const rx of [-0.64, -0.32, 0, 0.32, 0.64]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.35, 0.055), arRibMat);
+          rib.position.set(rx, 0.275, 0.965);
+          rib.castShadow = true;
+          rib.receiveShadow = true;
+          face.add(rib);
+        }
+
+        // Horizontal structural divider bar between upper fascia and lower ribbed skirt
+        const midRail = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.045, 0.055), arRibMat);
+        midRail.position.set(0, 0.455, 0.968);
+        face.add(midRail);
+
+        // Flush interlocking bottom steel plinth flange (clean shadow seam when stacked multi-story)
+        const baseFlange = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.085, 0.06), arDarkRubberMat);
+        baseFlange.position.set(0, 0.0425, 0.965);
+        face.add(baseFlange);
+
+        group.add(face);
+      }
+
+      // 4. Chunky glossy Acid-Lime molded polymer corner bumpers & matte-carbon corner pillars at all 4 corners
+      const botBumperGeo = createRoundedBoxGeometry(0.145, 0.165, 0.145, 0.036, 2);
+      const topBumperGeo = createRoundedBoxGeometry(0.145, 0.115, 0.145, 0.03, 2);
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          const cxCorner = sx * 0.925;
+          const czCorner = sz * 0.925;
+
+          // Matte-carbon vertical corner bumper spine
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.56, 0.135), arCarbonMat);
+          col.position.set(cxCorner, 0.52, czCorner);
+          group.add(col);
+
+          // Lower glossy Acid-Lime molded corner bumper pod + black rubber cinch collar
+          const botPod = new THREE.Mesh(botBumperGeo, arLimeMat);
+          botPod.position.set(cxCorner, 0.155, czCorner);
+          botPod.castShadow = true;
+          group.add(botPod);
+
+          const cinch = new THREE.Mesh(new THREE.BoxGeometry(0.152, 0.032, 0.152), arDarkRubberMat);
+          cinch.position.set(cxCorner, 0.245, czCorner);
+          group.add(cinch);
+
+          // Upper glossy Acid-Lime molded corner bumper cap
+          const topPod = new THREE.Mesh(topBumperGeo, arLimeMat);
+          topPod.position.set(cxCorner, 0.86, czCorner);
+          topPod.castShadow = true;
+          group.add(topPod);
+        }
+      }
+
       return group;
     }
 

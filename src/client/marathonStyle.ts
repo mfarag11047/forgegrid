@@ -319,6 +319,160 @@ export function createMarathonDeckTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-01 Foundation Deck top surface texture (Marathon 2025 Graphic Realism):
+ * Clean matte slate poly-concrete core (#525b66), flush recessed perimeter gutter,
+ * 4 subtle chalk-white ceramic corner alignment pads with "+" registration crosshairs,
+ * and a crisp low-profile brushed-steel center expansion seam.
+ */
+export function createFoundationTopTexture(): THREE.CanvasTexture {
+  const key = 'ar01_foundation_top';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte slate poly-concrete base (#525b66)
+  ctx.fillStyle = '#525b66';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle deterministic architectural concrete micro-grain (factory-new, zero grime)
+  for (let i = 0; i < 360; i++) {
+    const x = (i * 73 + 17) % size;
+    const y = (i * 131 + 29) % size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.028)' : 'rgba(10,14,20,0.038)';
+    ctx.fillRect(x, y, 12 + (i % 9), 5 + (i % 5));
+  }
+
+  // Outer recessed dark expansion gutter
+  ctx.strokeStyle = '#1d222b';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, size - 10, size - 10);
+
+  // Crisp subtle inner hairline frame
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, size - 40, size - 40);
+
+  // Low-profile brushed-steel center expansion channel (horizontal + subtle vertical hairline)
+  ctx.fillStyle = '#313944';
+  ctx.fillRect(16, size / 2 - 5, size - 32, 10);
+  ctx.fillStyle = 'rgba(205, 215, 226, 0.42)';
+  ctx.fillRect(16, size / 2 - 2, size - 32, 4);
+
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.36)';
+  ctx.fillRect(size / 2 - 2, 16, 4, size - 32);
+
+  // 4 recessed chalk-white ceramic corner alignment tiles with dark "+" registration crosshairs
+  const padSize = 54;
+  const padInset = 24;
+  const padCoords: Array<[number, number]> = [
+    [padInset, padInset],
+    [size - padInset - padSize, padInset],
+    [padInset, size - padInset - padSize],
+    [size - padInset - padSize, size - padInset - padSize],
+  ];
+  for (const [px, py] of padCoords) {
+    ctx.fillStyle = '#252c36';
+    ctx.fillRect(px - 2, py - 2, padSize + 4, padSize + 4);
+    ctx.fillStyle = '#dfe5ec';
+    ctx.fillRect(px, py, padSize, padSize);
+    // Crisp dark "+" crosshair dead-center on each ceramic corner tile
+    const cx = px + padSize / 2;
+    const cy = py + padSize / 2;
+    ctx.fillStyle = '#262d37';
+    ctx.fillRect(cx - 9, cy - 1.5, 18, 3);
+    ctx.fillRect(cx - 1.5, cy - 9, 3, 18);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * AR-01 Foundation Deck Swiss-International side fascia texture (Marathon 2025 Graphic Realism):
+ * Matte-carbon upper micro-header ("+ TRAXUS // DECK") over a recessed chalk-white ceramic strip
+ * bearing bold black stencil "AR-01" on the left and sharp 45° diagonal black hazard slashes on the right.
+ */
+export function createFoundationSideFasciaTexture(): THREE.CanvasTexture {
+  const key = 'ar01_foundation_side';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte-carbon upper micro-header bar
+  ctx.fillStyle = '#181d25';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal divider highlight
+  ctx.fillStyle = '#2d3644';
+  ctx.fillRect(0, 0, w, 4);
+
+  // Crisp upper-right micro corporate stencil "+ TRAXUS // DECK"
+  ctx.fillStyle = '#cfd8e3';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('+ TRAXUS // DECK', w - 18, 32);
+
+  // Tiny registration "+" top-left
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(16, 19, 12, 3);
+  ctx.fillRect(20.5, 14.5, 3, 12);
+
+  // Bold recessed Chalk-White ceramic Swiss graphic band
+  const bandY = 44;
+  const bandH = h - bandY - 8;
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(8, bandY, w - 16, bandH);
+
+  // Subtle inner panel bevel border
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.22)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, bandY + 2, w - 20, bandH - 4);
+
+  // Bold condensed black stencil "AR-01" on the left
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'left';
+  ctx.font = '900 84px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-01', 26, bandY + bandH - 18);
+
+  // Sharp 45° diagonal black hazard slash block on the right
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(318, bandY + 12, w - 338, bandH - 24);
+  ctx.clip();
+  ctx.fillStyle = '#14181f';
+  for (let sx = 280; sx < w + 60; sx += 30) {
+    ctx.beginPath();
+    ctx.moveTo(sx, bandY + bandH);
+    ctx.lineTo(sx + 15, bandY + bandH);
+    ctx.lineTo(sx + 55, bandY);
+    ctx.lineTo(sx + 40, bandY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */
