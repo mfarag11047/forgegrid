@@ -5443,6 +5443,627 @@ function buildPkgAcid(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 08 — PACKAGED GASES, MIDA ORDNANCE & CETINITE SCRAP (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #104 Packaged Cryo-Nitrogen (`pkg_cryo_n2`)
+ * Two-tone high-pressure cryo gas cylinder (chalk-white upper frosted shell + soft
+ * lilac-lavender lower cryogenic half) with steel micro-valve inside a black guard cage.
+ */
+function buildPkgCryoN2(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.28, metalness: 0.14 });
+  const lilacMat = new THREE.MeshStandardMaterial({
+    color: '#a385eb',
+    roughness: 0.3,
+    metalness: 0.18,
+    emissive: '#3b2478',
+    emissiveIntensity: 0.24,
+  });
+  const valveMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.54 });
+  const guardMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.44, metalness: 0.48 });
+
+  // Lower lilac-lavender half & upper frosted white half
+  const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.11, 0.165, 22), lilacMat);
+  lower.position.y = 0.083;
+  g.add(lower);
+  const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.112, 0.15, 22), whiteMat);
+  upper.position.y = 0.24;
+  g.add(upper);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.112, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), whiteMat);
+  dome.position.y = 0.315;
+  g.add(dome);
+
+  // Valve neck & black protective steel guard cage
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.072, 12), valveMat);
+  stem.position.y = 0.445;
+  g.add(stem);
+  const guardBase = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.084, 0.022, 16), guardMat);
+  guardBase.position.y = 0.405;
+  g.add(guardBase);
+  const guardTop = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.013, 8, 18), guardMat);
+  guardTop.rotation.x = Math.PI / 2;
+  guardTop.position.y = 0.49;
+  g.add(guardTop);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.088, 0.026), guardMat);
+    post.position.set(sx * 0.07, 0.448, 0);
+    g.add(post);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #106 Packaged Nitric Oxidizer (`pkg_nitric`)
+ * Ribbed dark-charcoal & vivid coral-crimson chemical pressure bottle with brushed silver
+ * screw cap and blazing magenta-pink vertical oxidizer sight-glass.
+ */
+function buildPkgNitric(): THREE.Group {
+  const g = new THREE.Group();
+  const coralMat = new THREE.MeshStandardMaterial({
+    color: '#e65555',
+    roughness: 0.3,
+    metalness: 0.16,
+    emissive: '#5e1414',
+    emissiveIntensity: 0.2,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({ color: '#2b313c', roughness: 0.48, metalness: 0.32 });
+  const silverCapMat = new THREE.MeshStandardMaterial({
+    color: '#d4dde8',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#222c38',
+    emissiveIntensity: 0.16,
+  });
+  const nitricGlowMat = new THREE.MeshStandardMaterial({
+    color: '#ff4da6',
+    emissive: '#e60073',
+    emissiveIntensity: 1.6,
+    roughness: 0.14,
+  });
+
+  // Lower dark boot + coral lower & upper collar bands
+  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.098, 0.048, 20), charcoalMat);
+  boot.position.y = 0.024;
+  g.add(boot);
+  const lowerCoral = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.118, 0.068, 20), coralMat);
+  lowerCoral.position.y = 0.08;
+  g.add(lowerCoral);
+
+  // Dark ribbed central cylinder grip body
+  const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.19, 20), charcoalMat);
+  mid.position.y = 0.208;
+  g.add(mid);
+  for (let i = 0; i < 5; i++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.01, 8, 20), charcoalMat);
+    rib.rotation.x = Math.PI / 2;
+    rib.position.y = 0.132 + i * 0.036;
+    g.add(rib);
+  }
+
+  // Upper coral collar + dark tapered shoulder + brushed silver screw cap
+  const upperCoral = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.122, 0.068, 20), coralMat);
+  upperCoral.position.y = 0.335;
+  g.add(upperCoral);
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.118, 0.06, 20), charcoalMat);
+  shoulder.position.y = 0.398;
+  g.add(shoulder);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.052, 18), silverCapMat);
+  cap.position.y = 0.452;
+  g.add(cap);
+
+  // Front & back coral bezel frames revealing blazing magenta-pink nitric sight-glass
+  for (const sz of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.24, 0.036), coralMat);
+    bezel.position.set(0, 0.21, sz * 0.116);
+    g.add(bezel);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.195, 0.042), nitricGlowMat);
+    glass.position.set(0, 0.21, sz * 0.12);
+    g.add(glass);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #108 Packaged Rocket Propellant (`pkg_rocket_fuel`)
+ * Aggressive MIDA crimson-red & matte-black high-pressure propellant cylinder ringed by
+ * twin heavy black shock-bumper bands and topped with a protective steel valve cage.
+ */
+function buildPkgRocketFuel(): THREE.Group {
+  const g = new THREE.Group();
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#d92626',
+    roughness: 0.28,
+    metalness: 0.2,
+    emissive: '#590b0b',
+    emissiveIntensity: 0.22,
+  });
+  const blackMat = new THREE.MeshStandardMaterial({ color: '#1e232c', roughness: 0.46, metalness: 0.42 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.54 });
+
+  // Matte-black lower base + two-tone crimson/black main tank shell
+  const baseBoot = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.104, 0.055, 22), blackMat);
+  baseBoot.position.y = 0.028;
+  g.add(baseBoot);
+
+  const mainTank = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.265, 22), crimsonMat);
+  mainTank.position.y = 0.188;
+  g.add(mainTank);
+
+  // Matte-black half-panel armor plate wrapping one flank (authentic MIDA split livery)
+  const blackHalf = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.118, 0.118, 0.21, 16, 1, false, Math.PI * 0.25, Math.PI * 0.95),
+    blackMat
+  );
+  blackHalf.position.y = 0.185;
+  g.add(blackHalf);
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.115, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), crimsonMat);
+  dome.position.y = 0.32;
+  g.add(dome);
+
+  // Twin thick matte-black rubber bumper clamping rings
+  for (const ry of [0.105, 0.305]) {
+    const bumper = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.017, 8, 22), blackMat);
+    bumper.rotation.x = Math.PI / 2;
+    bumper.position.y = ry;
+    g.add(bumper);
+  }
+
+  // Steel valve + black protective cage
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.072, 12), steelMat);
+  stem.position.y = 0.45;
+  g.add(stem);
+  const guardTop = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.014, 8, 18), blackMat);
+  guardTop.rotation.x = Math.PI / 2;
+  guardTop.position.y = 0.492;
+  g.add(guardTop);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.09, 0.026), blackMat);
+    post.position.set(sx * 0.068, 0.45, 0);
+    g.add(post);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #149 Packaged Ionized Fuel (`pkg_ion_fuel`)
+ * Sleek futuristic chalk-white & electric sky-cyan pill-shaped ion containment capsule
+ * with twin matte-black clamping rings and glowing cyan vertical plasma level gauge.
+ */
+function buildPkgIonFuel(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.24, metalness: 0.12 });
+  const skyBlueMat = new THREE.MeshStandardMaterial({
+    color: '#18a8f0',
+    roughness: 0.26,
+    metalness: 0.18,
+    emissive: '#074870',
+    emissiveIntensity: 0.28,
+  });
+  const darkRingMat = new THREE.MeshStandardMaterial({ color: '#1e242e', roughness: 0.46, metalness: 0.45 });
+  const plasmaGlowMat = new THREE.MeshStandardMaterial({
+    color: '#7ef9ff',
+    emissive: '#06d6f0',
+    emissiveIntensity: 1.75,
+    roughness: 0.14,
+  });
+
+  // Lower sky-blue end cap dome
+  const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.082, 22), skyBlueMat);
+  botCap.position.y = 0.041;
+  g.add(botCap);
+
+  // Chalk-white central containment sleeve
+  const midBody = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.26, 22), whiteMat);
+  midBody.position.y = 0.212;
+  g.add(midBody);
+
+  // Upper sky-blue hemispherical dome & machined magnetic port crown
+  const topDome = new THREE.Mesh(new THREE.SphereGeometry(0.105, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), skyBlueMat);
+  topDome.position.y = 0.342;
+  g.add(topDome);
+  const topPort = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.024, 16), darkRingMat);
+  topPort.position.y = 0.442;
+  g.add(topPort);
+
+  // Twin heavy dark structural clamping collar rings
+  for (const ry of [0.092, 0.332]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.016, 8, 22), darkRingMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry;
+    g.add(ring);
+  }
+
+  // Front & back glowing cyan vertical ion plasma level windows
+  for (const sz of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.175, 0.022), darkRingMat);
+    bezel.position.set(0, 0.212, sz * 0.1);
+    g.add(bezel);
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.148, 0.028), plasmaGlowMat);
+    slit.position.set(0, 0.212, sz * 0.104);
+    g.add(slit);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #050 Volatile Compound (`ord_vol_comp`)
+ * Squat matte-black chemical powder jar capped by a bold serrated hazard-yellow screw lid
+ * with a pale-yellow vertical chemical sight-glass slit on its flank.
+ */
+function buildOrdVolComp(): THREE.Group {
+  const g = new THREE.Group();
+  const jarMat = new THREE.MeshStandardMaterial({
+    color: '#252a33',
+    roughness: 0.54,
+    metalness: 0.24,
+  });
+  const yellowLidMat = new THREE.MeshStandardMaterial({
+    color: '#f5cc1b',
+    roughness: 0.3,
+    metalness: 0.12,
+    emissive: '#6e5600',
+    emissiveIntensity: 0.2,
+  });
+  const powderSlitMat = new THREE.MeshStandardMaterial({
+    color: '#f2e879',
+    emissive: '#a89614',
+    emissiveIntensity: 0.65,
+    roughness: 0.35,
+  });
+
+  // Heavy cylindrical matte-black chemical jar body + tapered shoulder
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.145, 0.25, 22), jarMat);
+  body.position.y = 0.125;
+  g.add(body);
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.148, 0.048, 22), jarMat);
+  shoulder.position.y = 0.274;
+  g.add(shoulder);
+
+  // Vivid hazard-yellow serrated wide screw-on cap
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.124, 0.072, 20), yellowLidMat);
+  lid.position.y = 0.33;
+  g.add(lid);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.068, 0.016), yellowLidMat);
+    grip.position.set(Math.cos(a) * 0.124, 0.33, Math.sin(a) * 0.124);
+    grip.rotation.y = -a;
+    g.add(grip);
+  }
+
+  // Pale-yellow vertical powder level sight-glass on front face
+  const slit = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.155, 0.022), powderSlitMat);
+  slit.position.set(0, 0.125, 0.142);
+  g.add(slit);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #051 Breach Charge (`ord_breach_chg`)
+ * Chunky MIDA crimson-red & matte-black rectangular directional demolition charge pack
+ * with a top armed LED progress strip and a folded steel wire pull-handle on the front end.
+ */
+function buildOrdBreachChg(): THREE.Group {
+  const g = new THREE.Group();
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#c92a32',
+    roughness: 0.3,
+    metalness: 0.2,
+    emissive: '#540d11',
+    emissiveIntensity: 0.22,
+  });
+  const blackMat = new THREE.MeshStandardMaterial({ color: '#222732', roughness: 0.48, metalness: 0.38 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.54 });
+  const ledRedMat = new THREE.MeshStandardMaterial({
+    color: '#ff4d5a',
+    emissive: '#ef4444',
+    emissiveIntensity: 1.5,
+  });
+  const ledWhiteMat = new THREE.MeshStandardMaterial({
+    color: '#f1f5f9',
+    emissive: '#cbd5e1',
+    emissiveIntensity: 0.85,
+  });
+
+  // Main dark demolition explosive chassis brick
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.42), blackMat);
+  core.position.y = 0.09;
+  g.add(core);
+
+  // Crimson-red armored front, rear & top rib cowlings
+  const topArmor = new THREE.Mesh(new THREE.BoxGeometry(0.256, 0.055, 0.43), crimsonMat);
+  topArmor.position.y = 0.162;
+  g.add(topArmor);
+  for (const sz of [-0.17, 0.17]) {
+    const endStrap = new THREE.Mesh(new THREE.BoxGeometry(0.262, 0.188, 0.088), crimsonMat);
+    endStrap.position.set(0, 0.096, sz);
+    g.add(endStrap);
+  }
+
+  // Recessed armed status LED bar inlaid along top ridge
+  const ledTrack = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 0.21), blackMat);
+  ledTrack.position.y = 0.192;
+  g.add(ledTrack);
+  for (let i = 0; i < 6; i++) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.016, 0.022), i < 2 ? ledRedMat : ledWhiteMat);
+    seg.position.set(0, 0.194, -0.075 + i * 0.03);
+    g.add(seg);
+  }
+
+  // Steel wire arming/pull handle loop projecting cleanly from front end
+  const handleLoop = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.01, 8, 16, Math.PI), steelMat);
+  handleLoop.rotation.set(Math.PI / 2, 0, Math.PI);
+  handleLoop.position.set(0, 0.085, 0.215);
+  g.add(handleLoop);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #052 EMP Breach Charge (`ord_emp_chg`)
+ * Thick disc-shaped electromagnetic pulse mine with chalk-white ceramic end plates,
+ * electric sky-blue inner collars, exposed copper coil waist, dark bumpers, and glowing cyan top halo.
+ */
+function buildOrdEmpChg(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.24, metalness: 0.12 });
+  const blueMat = new THREE.MeshStandardMaterial({
+    color: '#2ca4f0',
+    roughness: 0.28,
+    metalness: 0.18,
+    emissive: '#0c4370',
+    emissiveIntensity: 0.25,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.48, metalness: 0.4 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#e88348',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#75310c',
+    emissiveIntensity: 0.24,
+  });
+  const haloGlowMat = new THREE.MeshStandardMaterial({
+    color: '#80f4ff',
+    emissive: '#0ea5e9',
+    emissiveIntensity: 1.75,
+    roughness: 0.12,
+  });
+
+  // Bottom & top chalk-white ceramic armor caps
+  const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.185, 0.044, 24), whiteMat);
+  botCap.position.y = 0.022;
+  g.add(botCap);
+  const botBlue = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.192, 0.038, 24), blueMat);
+  botBlue.position.y = 0.062;
+  g.add(botBlue);
+
+  // Recessed central copper electromagnetic induction coil waist
+  const coilDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.166, 0.166, 0.115, 24), copperMat);
+  coilDrum.position.y = 0.135;
+  g.add(coilDrum);
+  for (let i = 0; i < 4; i++) {
+    const wire = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.009, 6, 24), copperMat);
+    wire.rotation.x = Math.PI / 2;
+    wire.position.y = 0.095 + i * 0.026;
+    g.add(wire);
+  }
+
+  // Upper sky-blue collar + chalk-white ceramic crown disc
+  const topBlue = new THREE.Mesh(new THREE.CylinderGeometry(0.192, 0.19, 0.038, 24), blueMat);
+  topBlue.position.y = 0.208;
+  g.add(topBlue);
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.195, 0.046, 24), whiteMat);
+  topCap.position.y = 0.248;
+  g.add(topCap);
+
+  // 4 matte-black rubber perimeter shock bumpers on top & bottom rims
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    for (const by of [0.04, 0.232]) {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.034, 0.026), darkMat);
+      bumper.position.set(Math.cos(a) * 0.192, by, Math.sin(a) * 0.192);
+      bumper.rotation.y = -a + Math.PI / 2;
+      g.add(bumper);
+    }
+  }
+
+  // Top recessed dark core button encircled by a bright glowing electric-blue EMP ring
+  const topButton = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.014, 18), darkMat);
+  topButton.position.y = 0.273;
+  g.add(topButton);
+  const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.015, 10, 24), haloGlowMat);
+  glowRing.rotation.x = Math.PI / 2;
+  glowRing.position.y = 0.276;
+  g.add(glowRing);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #069 Refined Propellant (`ord_propellant`)
+ * Horizontal tactical matte-black cylindrical propellant cartridge wrapped by a ribbed
+ * MIDA crimson-red polymer grip sleeve and tipped with a machined brass primer nozzle.
+ */
+function buildOrdPropellant(): THREE.Group {
+  const g = new THREE.Group();
+  const blackMat = new THREE.MeshStandardMaterial({
+    color: '#252b36',
+    roughness: 0.36,
+    metalness: 0.44,
+    emissive: '#0b0e14',
+    emissiveIntensity: 0.16,
+  });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#bd2b38',
+    roughness: 0.34,
+    metalness: 0.18,
+    emissive: '#540d14',
+    emissiveIntensity: 0.2,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#d9ae4c',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#664a0a',
+    emissiveIntensity: 0.2,
+  });
+
+  const y = 0.105;
+
+  // Main sleek black cartridge cylinder lying horizontally
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.098, 0.4, 22), blackMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, y, -0.02);
+  g.add(barrel);
+
+  // Ribbed MIDA crimson-red central grip sleeve
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.104, 0.104, 0.145, 22), crimsonMat);
+  sleeve.rotation.x = Math.PI / 2;
+  sleeve.position.set(0, y, 0.015);
+  g.add(sleeve);
+  for (const rz of [-0.038, 0, 0.038]) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.008, 8, 22), crimsonMat);
+    rib.position.set(0, y, 0.015 + rz);
+    g.add(rib);
+  }
+
+  // Stepped machined brass-gold primer head protruding from the front nose
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.088, 0.048, 20), blackMat);
+  neck.rotation.x = Math.PI / 2;
+  neck.position.set(0, y, 0.195);
+  g.add(neck);
+  const brassHead = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.065, 20), brassMat);
+  brassHead.rotation.x = Math.PI / 2;
+  brassHead.position.set(0, y, 0.245);
+  g.add(brassHead);
+  const primerRing = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 8, 16), blackMat);
+  primerRing.position.set(0, y, 0.278);
+  g.add(primerRing);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #070 Cluster Charge (`ord_cluster`)
+ * Heavy hexagonal MIDA crimson-red & gunmetal multi-submunition cluster grenade surrounded by
+ * 6 vertical beveled bomblet pods and topped with a tactical grenade spoon & steel pull-pin ring.
+ */
+function buildOrdCluster(): THREE.Group {
+  const g = new THREE.Group();
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#b52632',
+    roughness: 0.32,
+    metalness: 0.22,
+    emissive: '#4d0b11',
+    emissiveIntensity: 0.2,
+  });
+  const podMat = new THREE.MeshStandardMaterial({
+    color: '#434c5a',
+    roughness: 0.38,
+    metalness: 0.48,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.46, metalness: 0.44 });
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.54 });
+
+  // Central hexagonal crimson demolition core
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.31, 6), crimsonMat);
+  core.position.y = 0.16;
+  g.add(core);
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.138, 0.045, 6), crimsonMat);
+  topCap.position.y = 0.335;
+  g.add(topCap);
+
+  // 6 vertical dark gunmetal bomblet submunition pods belted by crimson retention bands
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const px = Math.cos(a) * 0.132;
+    const pz = Math.sin(a) * 0.132;
+
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.275, 0.072), podMat);
+    pod.position.set(px, 0.15, pz);
+    pod.rotation.y = -a;
+    g.add(pod);
+
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.088, 0.078), crimsonMat);
+    band.position.set(px, 0.15, pz);
+    band.rotation.y = -a;
+    g.add(band);
+  }
+
+  // Tactical top fuse assembly, hinged striker spoon & steel pull-pin ring
+  const fuse = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.068, 0.075), darkMat);
+  fuse.position.set(0, 0.385, 0);
+  g.add(fuse);
+  const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.024, 0.115), podMat);
+  spoon.position.set(0, 0.408, -0.032);
+  spoon.rotation.x = 0.22;
+  g.add(spoon);
+  const pullRing = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 8, 18), ringMat);
+  pullRing.position.set(0.065, 0.375, 0.032);
+  pullRing.rotation.set(0.35, 0.55, 0.2);
+  g.add(pullRing);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #088 Cetinite Scrap (`part_cet_scrap`)
+ * Shimmering metallic heap of curled, twisted mirror-silver aerospace cetinite lathe shavings
+ * and helical ribbon swarf piled naturally on the belt.
+ */
+function buildPartCetScrap(): THREE.Group {
+  const g = new THREE.Group();
+  const brightSilverMat = new THREE.MeshStandardMaterial({
+    color: '#e8eff7',
+    roughness: 0.18,
+    metalness: 0.52,
+    emissive: '#334155',
+    emissiveIntensity: 0.24,
+    side: THREE.DoubleSide,
+  });
+  const coolSilverMat = new THREE.MeshStandardMaterial({
+    color: '#b8c4d4',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#222c3a',
+    emissiveIntensity: 0.2,
+    side: THREE.DoubleSide,
+  });
+
+  // Compact metallic scrap base core so the pile reads solid and grounded
+  const core = new THREE.Mesh(
+    createRockGeo({ radius: 0.14, detail: 1, seed: 1701, sx: 1.45, sy: 0.45, sz: 1.25, crag: 0.25 }),
+    coolSilverMat
+  );
+  core.position.y = 0.055;
+  g.add(core);
+
+  // 26 curled mirror-silver lathe ribbon shavings piled organically across the mound
+  const rand = mulberry32(1702);
+  const curlGeo = new THREE.TorusGeometry(0.052, 0.011, 5, 12, Math.PI * 1.45);
+  for (let i = 0; i < 26; i++) {
+    const r = Math.sqrt(rand()) * 0.19;
+    const a = rand() * Math.PI * 2;
+    const hCurve = Math.max(0, 1 - (r / 0.22) ** 2);
+    const curl = new THREE.Mesh(curlGeo, i % 2 === 0 ? brightSilverMat : coolSilverMat);
+    curl.position.set(Math.cos(a) * r, 0.05 + hCurve * 0.115 + rand() * 0.025, Math.sin(a) * r);
+    curl.rotation.set(rand() * Math.PI, rand() * Math.PI * 2, rand() * Math.PI);
+    curl.scale.set(0.85 + rand() * 0.55, 0.55 + rand() * 0.45, 1.3 + rand() * 0.6);
+    g.add(curl);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -5549,6 +6170,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   pkg_cet_slurry: buildPkgCetSlurry,
   pkg_gas_cyl: buildPkgGasCyl,
   pkg_acid: buildPkgAcid,
+
+  // Batch 08 — Packaged Gases, MIDA Ordnance & Cetinite Scrap (10 Models)
+  pkg_cryo_n2: buildPkgCryoN2,
+  pkg_nitric: buildPkgNitric,
+  pkg_rocket_fuel: buildPkgRocketFuel,
+  pkg_ion_fuel: buildPkgIonFuel,
+  ord_vol_comp: buildOrdVolComp,
+  ord_breach_chg: buildOrdBreachChg,
+  ord_emp_chg: buildOrdEmpChg,
+  ord_propellant: buildOrdPropellant,
+  ord_cluster: buildOrdCluster,
+  part_cet_scrap: buildPartCetScrap,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -5649,6 +6282,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'pkg_gas_cyl',
     'pkg_acid',
   ]);
+  const batch08Set = new Set<ItemId>([
+    'pkg_cryo_n2',
+    'pkg_nitric',
+    'pkg_rocket_fuel',
+    'pkg_ion_fuel',
+    'ord_vol_comp',
+    'ord_breach_chg',
+    'ord_emp_chg',
+    'ord_propellant',
+    'ord_cluster',
+    'part_cet_scrap',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -5673,9 +6318,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                   ? allIds.filter((id) => batch06Set.has(id))
                   : filter === 'batch07'
                     ? allIds.filter((id) => batch07Set.has(id))
-                    : filter && filter !== 'all'
-                      ? allIds.filter((id) => id.includes(filter))
-                      : allIds;
+                    : filter === 'batch08'
+                      ? allIds.filter((id) => batch08Set.has(id))
+                      : filter && filter !== 'all'
+                        ? allIds.filter((id) => id.includes(filter))
+                        : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
