@@ -370,7 +370,7 @@ export type GameCommand =
       playerId: string;
       enemyId: string;
       damage: number;
-      weapon: 'chisel' | 'arc_baton' | 'spike_gun';
+      weapon: 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle';
       knockbackX?: number;
       knockbackZ?: number;
     }

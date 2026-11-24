@@ -139,9 +139,11 @@ let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
 let batonSwingCooldown = 0;
+let pulseFireCooldown = 0;
 let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
+const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic cadence
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
@@ -689,7 +691,80 @@ function performPrimaryAction(): void {
       return;
     }
 
-    const target = controller.getTargetTile(renderer, true, activeHandItem === 'spike_gun' ? 58 : 26);
+    const target = controller.getTargetTile(
+      renderer,
+      true,
+      activeHandItem === 'pulse_rifle' ? 75 : activeHandItem === 'spike_gun' ? 58 : 26
+    );
+    if (activeHandItem === 'pulse_rifle') {
+      if (pulseFireCooldown > 0) return;
+      pulseFireCooldown = PULSE_FIRE_INTERVAL;
+      const ammoRes = transport.sendCommand({
+        type: 'CONSUME_AMMO',
+        playerId: transport.localPlayerId,
+        itemId: 'ammo_pulse',
+        amount: 1,
+      });
+      if (!ammoRes.ok) {
+        renderer.viewmodel.setPulseAmmoLoaded(false);
+        ui.showToast(ammoRes.message ?? 'Out of Pulse Rounds! Craft ammo in Directory [C]');
+        return;
+      }
+
+      const remainingPulse =
+        transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_pulse ?? 0;
+      renderer.viewmodel.setPulseAmmoLoaded(remainingPulse > 0);
+
+      const muzzlePos = renderer.viewmodel.getPulseMuzzleWorldPos();
+      renderer.viewmodel.triggerAction('pulse_fire');
+      const ray = controller.getAimRay();
+
+      const enemyHit = controller.getAimedEnemy(renderer, 75);
+      const enemyUnoccluded =
+        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
+        (!target || enemyHit!.distance <= target.distance + 0.2);
+
+      if (enemyUnoccluded && enemyHit && state.enemies[enemyHit.enemyId]) {
+        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#f43f5e', 0.034);
+        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#fff1f2', 0.014);
+        renderer.spawnImpactSparks(enemyHit.hitPoint, '#f43f5e', 7);
+        const res = transport.sendCommand({
+          type: 'ATTACK_ENEMY',
+          playerId: transport.localPlayerId,
+          enemyId: enemyHit.enemyId,
+          damage: 16,
+          weapon: 'pulse_rifle',
+          knockbackX: ray.direction.x * 0.45,
+          knockbackZ: ray.direction.z * 0.45,
+        });
+        if (res.message) ui.showToast(res.message);
+        return;
+      }
+
+      const hasWorldHit = Boolean(
+        target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined
+      );
+      const endPoint = hasWorldHit
+        ? ray.origin.clone().set(target!.hitX!, target!.hitY!, target!.hitZ!)
+        : ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 75) : 75);
+
+      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#f43f5e', 0.032);
+      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#fff1f2', 0.013);
+      if (hasWorldHit) {
+        renderer.spawnImpactSparks(endPoint, '#fb7185', 5);
+      }
+
+      if (target?.floraId && state.flora[target.floraId]) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_FLORA',
+          playerId: transport.localPlayerId,
+          floraId: target.floraId,
+        });
+        if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
+      }
+      return;
+    }
+
     if (activeHandItem === 'spike_gun') {
       // Consume 1x Kinetic Spike (`ammo_kin_spike`) from inventory before firing!
       const ammoRes = transport.sendCommand({
@@ -1284,12 +1359,25 @@ function frame(now: number): void {
   if (batonSwingCooldown > 0) {
     batonSwingCooldown = Math.max(0, batonSwingCooldown - dt);
   }
+  if (pulseFireCooldown > 0) {
+    pulseFireCooldown = Math.max(0, pulseFireCooldown - dt);
+  }
   if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&
     activeHandItem === 'arc_baton' &&
     (mousePrimaryHeld || gp.primaryHeld) &&
     batonSwingCooldown <= 0
+  ) {
+    performPrimaryAction();
+  }
+  // MIDA Pulse Rifle hold-to-auto-fire rapid cadence
+  if (
+    !ui.isAnyModalOpen() &&
+    activeTool === 'interact' &&
+    activeHandItem === 'pulse_rifle' &&
+    (mousePrimaryHeld || gp.primaryHeld) &&
+    pulseFireCooldown <= 0
   ) {
     performPrimaryAction();
   }
@@ -1487,7 +1575,9 @@ function frame(now: number): void {
     const actionHint =
       activeHandItem === 'spike_gun'
         ? `${primaryGlyph} Fire Spike Carbine`
-        : activeHandItem === 'arc_baton'
+        : activeHandItem === 'pulse_rifle'
+          ? `${primaryGlyph} Fire Pulse Rifle`
+          : activeHandItem === 'arc_baton'
           ? aimedEnemyHit.distance <= 4.4
             ? `${primaryGlyph} Arc Stun Strike`
             : `Close to 4m for Arc Baton (or Scroll to Spike Carbine)`
@@ -1891,6 +1981,9 @@ function frame(now: number): void {
     hudTimer = 0;
     renderer.viewmodel.setSpikeAmmoLoaded(
       (state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0) > 0
+    );
+    renderer.viewmodel.setPulseAmmoLoaded(
+      (state.players[transport.localPlayerId]?.inventory.ammo_pulse ?? 0) > 0
     );
     ui.updateHUD(state, renderer.chunkStreamer.stats);
   }

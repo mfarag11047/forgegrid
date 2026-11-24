@@ -3,17 +3,19 @@ import { BUILDINGS } from '../shared/recipes';
 import {
   createFirstPersonArcBaton,
   createFirstPersonKineticChisel,
+  createFirstPersonPulseRifle,
   createFirstPersonScanner,
   createFirstPersonSpikeGun,
   FirstPersonArcBatonRig,
   FirstPersonChiselRig,
+  FirstPersonPulseRifleRig,
   FirstPersonScannerRig,
   FirstPersonSpikeGunRig,
 } from './itemMeshes';
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
-export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
+export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'pulse_fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
 
 export interface ViewmodelMotion {
   moveSpeed: number;
@@ -37,6 +39,7 @@ export class FirstPersonViewmodel {
   private miningTool = new THREE.Group();
   private arcBatonTool = new THREE.Group();
   private spikeGunTool = new THREE.Group();
+  private pulseRifleTool = new THREE.Group();
   private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
@@ -51,6 +54,7 @@ export class FirstPersonViewmodel {
   private batonLastSwingMs = 0;
   private spikeRig: FirstPersonSpikeGunRig;
   private muzzleLight: THREE.PointLight;
+  private pulseRig: FirstPersonPulseRifleRig;
   private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
@@ -72,8 +76,10 @@ export class FirstPersonViewmodel {
   private spikePoseBlend = 0; // 0 = standard handheld, 1 = Rail-Spike Launcher stance
   private chiselPoseBlend = 1; // 0 = other tool, 1 = Kinetic Chisel utility stance
   private batonPoseBlend = 0; // 0 = other tool, 1 = Arc Stun Baton melee stance
+  private pulsePoseBlend = 0; // 0 = other tool, 1 = MIDA Pulse Rifle two-handed stance
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
   private spikeAmmoLoaded = true;
+  private pulseAmmoLoaded = true;
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -125,6 +131,13 @@ export class FirstPersonViewmodel {
     this.spikeGunTool.position.set(0, -0.018, -0.285);
     this.spikeGunTool.visible = false;
     this.rightArm.add(this.spikeGunTool);
+
+    // --- Right Hand Tool A3b: MIDA Pulse Rifle (`eq_pulse_rifle` hero 3D bullpup model!) ---
+    this.pulseRig = createFirstPersonPulseRifle();
+    this.pulseRifleTool.add(this.pulseRig.group);
+    this.pulseRifleTool.position.set(0, -0.015, -0.275);
+    this.pulseRifleTool.visible = false;
+    this.rightArm.add(this.pulseRifleTool);
 
     // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
     this.scannerRig = createFirstPersonScanner();
@@ -267,6 +280,17 @@ export class FirstPersonViewmodel {
     this.spikeAmmoLoaded = loaded;
   }
 
+  /** Returns the live world-space position of the MIDA Pulse Rifle muzzle brake tip. */
+  public getPulseMuzzleWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    return this.pulseRig.muzzleAnchor.getWorldPosition(out);
+  }
+
+  /** Syncs whether Pulse Rounds ammo is loaded (turns rear digital charge bar crimson when empty). */
+  public setPulseAmmoLoaded(loaded: boolean): void {
+    this.pulseAmmoLoaded = loaded;
+  }
+
   /** Returns the live world-space position of the Telemetry Scanner emitter head (or right-hand origin if holstered). */
   public getScannerOriginWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
@@ -332,7 +356,9 @@ export class FirstPersonViewmodel {
     this.miningTool.visible = !isBuildOrDismantle && this.currentHandItem === 'chisel';
     this.arcBatonTool.visible = !isBuildOrDismantle && this.currentHandItem === 'arc_baton';
     this.spikeGunTool.visible = !isBuildOrDismantle && this.currentHandItem === 'spike_gun';
+    this.pulseRifleTool.visible = !isBuildOrDismantle && this.currentHandItem === 'pulse_rifle';
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
+    this.wristPad.visible = isBuildOrDismantle || this.currentHandItem !== 'pulse_rifle';
   }
 
   public setHandItem(item: HandItemId, immediate = false): void {
@@ -345,9 +371,11 @@ export class FirstPersonViewmodel {
           ? '#d946ef'
           : item === 'spike_gun'
             ? '#f97316'
-            : item === 'scanner'
-              ? '#38bdf8'
-              : MARATHON_PALETTE.acidLime;
+            : item === 'pulse_rifle'
+              ? '#f43f5e'
+              : item === 'scanner'
+                ? '#38bdf8'
+                : MARATHON_PALETTE.acidLime;
       this.padScreenMat.color.set(handTint);
       this.padScreenMat.emissive.set(handTint);
     }
@@ -413,6 +441,9 @@ export class FirstPersonViewmodel {
       case 'fire':
         this.actionDuration = 0.34;
         break;
+      case 'pulse_fire':
+        this.actionDuration = 0.14;
+        break;
       case 'scan':
         this.actionDuration = 0.78;
         break;
@@ -439,6 +470,8 @@ export class FirstPersonViewmodel {
     this.chiselPoseBlend += (targetChisel - this.chiselPoseBlend) * Math.min(1, dt * 12);
     const targetBaton = this.currentTool === 'interact' && this.currentHandItem === 'arc_baton' ? 1 : 0;
     this.batonPoseBlend += (targetBaton - this.batonPoseBlend) * Math.min(1, dt * 12);
+    const targetPulse = this.currentTool === 'interact' && this.currentHandItem === 'pulse_rifle' ? 1 : 0;
+    this.pulsePoseBlend += (targetPulse - this.pulsePoseBlend) * Math.min(1, dt * 12);
     const targetScanner = this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
@@ -500,6 +533,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.095, this.spikePoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.025, this.spikePoseBlend);
 
+    // MIDA Pulse Rifle hero bullpup stance: crisp lower-right shouldered framing showing reflex optic, cyan reticle & white chassis
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.27, this.pulsePoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.355, this.pulsePoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.34, this.pulsePoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.025, this.pulsePoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.085, this.pulsePoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, -0.02, this.pulsePoseBlend);
+
     // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
@@ -524,6 +565,14 @@ export class FirstPersonViewmodel {
     lRotX = THREE.MathUtils.lerp(lRotX, 0.14, oneHandTuck);
     lRotY = THREE.MathUtils.lerp(lRotY, -0.18, oneHandTuck);
     lRotZ = THREE.MathUtils.lerp(lRotZ, 0.12, oneHandTuck);
+
+    // Two-handed support grip for the MIDA Pulse Rifle: left hand reaches cleanly beneath the forward handguard
+    lPosX = THREE.MathUtils.lerp(lPosX, 0.06, this.pulsePoseBlend);
+    lPosY = THREE.MathUtils.lerp(lPosY, -0.355, this.pulsePoseBlend) + equipDropY * 0.7;
+    lPosZ = THREE.MathUtils.lerp(lPosZ, -0.54, this.pulsePoseBlend);
+    lRotX = THREE.MathUtils.lerp(lRotX, 0.14, this.pulsePoseBlend);
+    lRotY = THREE.MathUtils.lerp(lRotY, -0.62, this.pulsePoseBlend);
+    lRotZ = THREE.MathUtils.lerp(lRotZ, 0.28, this.pulsePoseBlend);
 
     // Reset transient VFX & mechanical weapon parts to resting state
     this.chiselRig.sparkBurstGroup.visible = false;
@@ -555,6 +604,18 @@ export class FirstPersonViewmodel {
     const readyColor = this.spikeAmmoLoaded ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.crimson;
     this.spikeRig.chargeLedMat.color.set(readyColor);
     this.spikeRig.chargeLedMat.emissive.set(readyColor);
+
+    // MIDA Pulse Rifle resting state (glowing holo reticle, plasma coils & rear charge bar)
+    this.pulseRig.muzzleFlashGroup.visible = false;
+    this.pulseRig.muzzleLight.intensity = 0;
+    this.pulseRig.boltGroup.position.x = 0;
+    this.pulseRig.triggerMesh.rotation.z = 0.2;
+    this.pulseRig.coilMat.emissiveIntensity = 1.15 + Math.sin(timeSec * 6.5) * 0.22;
+    this.pulseRig.reticleMat.emissiveIntensity = 1.65 + Math.sin(timeSec * 4.5) * 0.2;
+    const pulseReadyColor = this.pulseAmmoLoaded ? '#38e8ff' : MARATHON_PALETTE.crimson;
+    this.pulseRig.chargeBarMat.color.set(pulseReadyColor);
+    this.pulseRig.chargeBarMat.emissive.set(pulseReadyColor);
+    this.pulseRig.chargeBarMat.emissiveIntensity = this.pulseAmmoLoaded ? 1.4 : 1.1 + Math.sin(timeSec * 12) * 0.5;
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -757,6 +818,41 @@ export class FirstPersonViewmodel {
             if (m && 'opacity' in m) m.opacity = f * 0.95;
           });
           this.muzzleLight.intensity = f * 2.4;
+        }
+      } else if (this.actionType === 'pulse_fire') {
+        // Snappy tight rapid-fire bullpup recoil kick + reciprocating steel bolt + MIDA crimson-cyan muzzle flash!
+        const kick =
+          t < 0.24 ? Math.sin((t / 0.24) * Math.PI * 0.5) : Math.pow(Math.max(0, 1 - (t - 0.24) / 0.76), 1.6);
+        rPosZ += kick * 0.048;
+        rPosY += kick * 0.012;
+        rRotX += kick * 0.092;
+        rRotZ -= kick * 0.025;
+
+        // Support hand recoils in sync with the rifle forestock
+        lPosZ += kick * 0.042;
+        lPosY += kick * 0.01;
+        lRotX += kick * 0.065;
+
+        // Reciprocating steel bolt carrier kicks cleanly backward along +X
+        this.pulseRig.boltGroup.position.x = kick * 0.056;
+        if (t < 0.45) {
+          this.pulseRig.triggerMesh.rotation.z = 0.52;
+        }
+
+        // Plasma accelerator coils & rear status bar flare hotly on discharge
+        this.pulseRig.coilMat.emissiveIntensity = 1.4 + kick * 2.8;
+        this.pulseRig.chargeBarMat.emissiveIntensity = 1.8 + kick * 1.4;
+
+        if (t < 0.48) {
+          const f = 1 - t / 0.48;
+          this.pulseRig.muzzleFlashGroup.visible = true;
+          this.pulseRig.muzzleFlashGroup.scale.setScalar(0.75 + f * 1.15);
+          this.pulseRig.muzzleFlashGroup.rotation.x = timeSec * 48;
+          this.pulseRig.muzzleFlashGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = f * 0.96;
+          });
+          this.pulseRig.muzzleLight.intensity = f * 2.8;
         }
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!

@@ -482,7 +482,7 @@ html, body {
 #jetpack-hud {
   position: absolute;
   left: 16px;
-  bottom: 306px;
+  bottom: 392px;
   width: 224px;
   padding: 7px 10px 6px;
   background: rgba(14, 18, 25, 0.9);
@@ -589,7 +589,7 @@ html, body {
 #player-hp-hud {
   position: absolute;
   left: 16px;
-  bottom: 258px;
+  bottom: 344px;
   width: 224px;
   padding: 6px 10px;
   background: rgba(14, 18, 25, 0.88);

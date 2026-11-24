@@ -57,6 +57,6 @@ export function createDefaultPlayerEquipment(): PlayerEquipment {
     body: null,
     back: null,
     legs: null,
-    hands: ['eq_kin_cutter', 'eq_arc_baton', 'eq_spike_gun', 'eq_scanner', null, null],
+    hands: ['eq_kin_cutter', 'eq_arc_baton', 'eq_spike_gun', 'eq_pulse_rifle', 'eq_scanner', null],
   };
 }

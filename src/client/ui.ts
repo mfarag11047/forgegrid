@@ -63,7 +63,7 @@ import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 
-export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'scanner';
+export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'scanner';
 
 export interface HandItemDef {
   id: HandItemId;
@@ -109,6 +109,17 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     iconItemId: 'eq_spike_gun',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h14l3-2h3v4h-3l-2 2h-4l-1 4H9l1-4H5l-2 3H2v-7z"/><path d="M10 8h5"/></svg>',
+  },
+  {
+    id: 'pulse_rifle',
+    name: 'Pulse Rifle',
+    shortName: 'Pulse Rifle',
+    role: 'RANGED',
+    color: '#f43f5e',
+    desc: 'Rapid-fire MIDA bullpup energy pulse rifle',
+    iconItemId: 'eq_pulse_rifle',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h16l3-1v3l-3 1H7l-1 4H3l1-4H2v-3z"/><path d="M8 8h6M14 14l1 4"/></svg>',
   },
   {
     id: 'scanner',
@@ -228,6 +239,7 @@ export class GameUI {
   private lastCraftInvSig = '';
   private lastDirectorySig = '';
   private lastSpikeAmmoCount = -1;
+  private lastPulseAmmoCount = -1;
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -702,7 +714,9 @@ export class GameUI {
 
     const localPlayer = this.transport.getWorldState().players[this.transport.localPlayerId];
     const spikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
+    const pulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     this.lastSpikeAmmoCount = spikeAmmo;
+    this.lastPulseAmmoCount = pulseAmmo;
 
     for (const item of HAND_EQUIPMENT) {
       const isSelected = item.id === activeHandItem;
@@ -718,7 +732,9 @@ export class GameUI {
       const roleHtml =
         item.id === 'spike_gun'
           ? `${item.role} &nbsp;•&nbsp; <span style="color:${spikeAmmo > 0 ? '#b8e617' : '#e62e4d'};font-weight:800">${spikeAmmo > 0 ? `${spikeAmmo} SPIKES` : 'NO AMMO'}</span>`
-          : item.role;
+          : item.id === 'pulse_rifle'
+            ? `${item.role} &nbsp;•&nbsp; <span style="color:${pulseAmmo > 0 ? '#38e8ff' : '#e62e4d'};font-weight:800">${pulseAmmo > 0 ? `${pulseAmmo} PULSE` : 'NO AMMO'}</span>`
+            : item.role;
       card.innerHTML = `
         <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
           <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
@@ -990,7 +1006,8 @@ export class GameUI {
     this.statItemsEl.textContent = `On Belts: ${inTransit}`;
 
     const curSpikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
-    if (curSpikeAmmo !== this.lastSpikeAmmoCount) {
+    const curPulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
+    if (curSpikeAmmo !== this.lastSpikeAmmoCount || curPulseAmmo !== this.lastPulseAmmoCount) {
       this.renderHandEquipment(this.activeHandItem, this.activeTool);
     }
 

@@ -9447,127 +9447,267 @@ function buildEqZipline(): THREE.Group {
   return finalizeGroundedGroup(g);
 }
 
+export interface FirstPersonPulseRifleRig {
+  group: THREE.Group;
+  boltGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  coilMat: THREE.MeshStandardMaterial;
+  reticleMat: THREE.MeshStandardMaterial;
+  chargeBarMat: THREE.MeshStandardMaterial;
+  muzzleFlashGroup: THREE.Group;
+  muzzleAnchor: THREE.Object3D;
+  muzzleLight: THREE.PointLight;
+}
+
 /**
- * Pulse Rifle (`eq_pulse_rifle`)
- * Signature Marathon matte-white & tactical-charcoal compact bullpup/assault
- * pulse rifle with raised skeletonized carry-handle rail, reflex optic scope,
- * crimson side trim, vented muzzle brake, thumbhole guard, and curved ribbed mag.
+ * Shared Pulse Rifle (`eq_pulse_rifle`) core assembly.
+ * Signature Marathon MIDA matte-white & tactical-charcoal compact bullpup pulse rifle
+ * with raised skeletonized carry-handle rail, reflex optic with glowing ocular reticle,
+ * rear digital ammo-status bar, reciprocating brushed-steel bolt, crimson side accents,
+ * vented plasma-coil handguard, fluted barrel + muzzle brake, thumbhole guard, and curved ribbed mag.
  */
-function buildEqPulseRifle(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqPulseRifleCore(): {
+  root: THREE.Group;
+  boltGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  coilMat: THREE.MeshStandardMaterial;
+  reticleMat: THREE.MeshStandardMaterial;
+  chargeBarMat: THREE.MeshStandardMaterial;
+  muzzleFlashGroup: THREE.Group;
+  muzzleAnchor: THREE.Object3D;
+  muzzleLight: THREE.PointLight;
+} {
   const root = new THREE.Group();
-  root.rotation.y = -0.2;
-  g.add(root);
 
   const whiteMat = new THREE.MeshStandardMaterial({
-    color: '#e5eaef',
-    roughness: 0.34,
+    color: '#eceff2',
+    roughness: 0.3,
     metalness: 0.1,
     emissive: '#171e25',
     emissiveIntensity: 0.08,
   });
   const charcoalMat = new THREE.MeshStandardMaterial({
-    color: '#272e38',
-    roughness: 0.56,
-    metalness: 0.28,
+    color: '#2a323d',
+    roughness: 0.5,
+    metalness: 0.34,
+  });
+  const deepCarbonMat = new THREE.MeshStandardMaterial({
+    color: '#1f2630',
+    roughness: 0.58,
+    metalness: 0.32,
   });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#9aa8b8',
+    color: '#aebdce',
     roughness: 0.24,
-    metalness: 0.5,
+    metalness: 0.62,
     emissive: '#1a232e',
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.16,
   });
   const crimsonMat = new THREE.MeshStandardMaterial({
-    color: '#c22936',
-    roughness: 0.36,
-    metalness: 0.18,
-    emissive: '#3a080e',
-    emissiveIntensity: 0.22,
+    color: '#d42a3b',
+    roughness: 0.32,
+    metalness: 0.2,
+    emissive: '#4a0912',
+    emissiveIntensity: 0.26,
   });
   const lensMat = new THREE.MeshStandardMaterial({
     color: '#38e8ff',
     emissive: '#0ea5e9',
-    emissiveIntensity: 1.0,
-    roughness: 0.14,
+    emissiveIntensity: 1.15,
+    roughness: 0.12,
+  });
+  const reticleMat = new THREE.MeshStandardMaterial({
+    color: '#67f3ff',
+    emissive: '#22d3ee',
+    emissiveIntensity: 1.65,
+    roughness: 0.15,
+  });
+  const coilMat = new THREE.MeshStandardMaterial({
+    color: '#fb7185',
+    emissive: '#f43f5e',
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+  });
+  const chargeBarMat = new THREE.MeshStandardMaterial({
+    color: '#38e8ff',
+    emissive: '#0ea5e9',
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
   });
 
-  // Main angular matte-white receiver chassis spanning forend to rear stock
-  const receiverMain = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.088, 0.072), whiteMat);
+  // Main angular matte-white bullpup receiver chassis spanning forend to rear stock
+  const receiverMain = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.088, 0.076), whiteMat);
   receiverMain.position.set(0.01, 0.215, 0);
   root.add(receiverMain);
 
-  // Rear tapered buttstock & matte-charcoal buttpad
-  const buttStock = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.11, 0.068), whiteMat);
-  buttStock.position.set(0.225, 0.195, 0);
+  // Subtle chamfered white upper/lower side armor cheeks for crisp FPS silhouette depth
+  const sideShroud = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.064, 0.084), whiteMat);
+  sideShroud.position.set(-0.04, 0.218, 0);
+  root.add(sideShroud);
+
+  // Rear tapered bullpup buttstock, matte-charcoal buttpad, and sculpted cheek rest
+  const buttStock = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.114, 0.072), whiteMat);
+  buttStock.position.set(0.228, 0.195, 0);
   root.add(buttStock);
 
-  const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.125, 0.072), charcoalMat);
-  buttPad.position.set(0.288, 0.192, 0);
+  const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.128, 0.076), deepCarbonMat);
+  buttPad.position.set(0.292, 0.192, 0);
   root.add(buttPad);
 
-  const cheekRest = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.024, 0.064), charcoalMat);
-  cheekRest.position.set(0.215, 0.262, 0);
+  const cheekRest = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.026, 0.068), charcoalMat);
+  cheekRest.position.set(0.215, 0.264, 0);
   root.add(cheekRest);
 
-  // Dark charcoal upper receiver spine & crimson tactical side accent strip
-  const topReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.026, 0.062), charcoalMat);
-  topReceiver.position.set(0.015, 0.266, 0);
+  // Rear-facing Marathon digital ammo/charge status bar tucked cleanly into upper rear receiver (visible in FPS!)
+  const rearDisplayFrame = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.036, 0.052), deepCarbonMat);
+  rearDisplayFrame.position.set(0.165, 0.282, 0);
+  rearDisplayFrame.rotation.z = -0.35;
+  root.add(rearDisplayFrame);
+
+  const rearChargeBar = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.038), chargeBarMat);
+  rearChargeBar.position.set(0.172, 0.285, 0);
+  rearChargeBar.rotation.z = -0.35;
+  root.add(rearChargeBar);
+
+  // Dark charcoal upper receiver spine + picatinny top rail ribs
+  const topReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.028, 0.064), charcoalMat);
+  topReceiver.position.set(0.012, 0.267, 0);
   root.add(topReceiver);
 
-  for (const sz of [-0.038, 0.038]) {
-    const redTrim = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.016, 0.008), crimsonMat);
+  // Crimson MIDA tactical side accent strips + crisp steel fasteners along both flanks
+  for (const sz of [-0.043, 0.043]) {
+    const redTrim = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.017, 0.008), crimsonMat);
     redTrim.position.set(-0.04, 0.242, sz);
     root.add(redTrim);
+
+    const lowerStripe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.009, 0.006), charcoalMat);
+    lowerStripe.position.set(0.095, 0.215, sz);
+    root.add(lowerStripe);
+
+    for (let vi = 0; vi < 4; vi++) {
+      const ventSlot = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.006), deepCarbonMat);
+      ventSlot.position.set(-0.115 - vi * 0.022, 0.218, sz);
+      ventSlot.rotation.z = 0.28;
+      root.add(ventSlot);
+    }
   }
 
-  // Front handguard vent panel + protruding steel barrel & vented muzzle brake
-  const handguardDark = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.042, 0.076), charcoalMat);
-  handguardDark.position.set(-0.14, 0.194, 0);
+  // Reciprocating brushed-steel bolt carrier & side charging handle (animates backward on every shot!)
+  const boltGroup = new THREE.Group();
+  const boltBody = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.024, 0.078), steelMat);
+  boltBody.position.set(0.055, 0.242, 0);
+  boltGroup.add(boltBody);
+
+  const chargeKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.026, 8), steelMat);
+  chargeKnob.rotation.x = Math.PI / 2;
+  chargeKnob.position.set(0.045, 0.242, -0.046);
+  boltGroup.add(chargeKnob);
+  root.add(boltGroup);
+
+  // Front handguard vent shroud + glowing crimson-rose MIDA plasma accelerator coils + fluted barrel & muzzle brake
+  const handguardDark = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.048, 0.078), charcoalMat);
+  handguardDark.position.set(-0.142, 0.194, 0);
   root.add(handguardDark);
 
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.105, 14), charcoalMat);
+  // Twin glowing MIDA pulse accelerator rails peeking through the handguard vents
+  for (const sz of [-0.036, 0.036]) {
+    const pulseRail = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.011, 0.009), coilMat);
+    pulseRail.position.set(-0.145, 0.204, sz);
+    root.add(pulseRail);
+  }
+
+  // Forward underbarrel tactical grip rib
+  const underRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.016, 0.042), deepCarbonMat);
+  underRail.position.set(-0.14, 0.165, 0);
+  root.add(underRail);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.021, 0.125, 16), charcoalMat);
   barrel.rotation.z = Math.PI / 2;
-  barrel.position.set(-0.24, 0.222, 0);
+  barrel.position.set(-0.248, 0.222, 0);
   root.add(barrel);
 
-  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.038, 12), steelMat);
+  // Lower gas-block / pulse-capacitor return tube beneath primary barrel
+  const gasTube = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.095, 10), steelMat);
+  gasTube.rotation.z = Math.PI / 2;
+  gasTube.position.set(-0.236, 0.195, 0);
+  root.add(gasTube);
+
+  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.046, 12), steelMat);
   muzzleBrake.rotation.z = Math.PI / 2;
-  muzzleBrake.position.set(-0.295, 0.222, 0);
+  muzzleBrake.position.set(-0.312, 0.222, 0);
   root.add(muzzleBrake);
 
-  // Raised dark-charcoal skeletonized carry-handle arch
-  const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.026, 0.048), charcoalMat);
+  const muzzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.004, 6, 14), crimsonMat);
+  muzzleRing.rotation.y = Math.PI / 2;
+  muzzleRing.position.set(-0.324, 0.222, 0);
+  root.add(muzzleRing);
+
+  // Raised dark-charcoal skeletonized carry-handle arch with top tactical rail ticks
+  const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.026, 0.05), charcoalMat);
   handleTop.position.set(-0.015, 0.328, 0);
   root.add(handleTop);
 
-  const handleFrontPost = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.068, 0.046), charcoalMat);
-  handleFrontPost.position.set(-0.108, 0.294, 0);
+  const handleFrontPost = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.07, 0.048), charcoalMat);
+  handleFrontPost.position.set(-0.112, 0.294, 0);
   handleFrontPost.rotation.z = -0.35;
   root.add(handleFrontPost);
 
-  const handleRearPost = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.068, 0.046), charcoalMat);
-  handleRearPost.position.set(0.072, 0.294, 0);
+  const handleRearPost = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.07, 0.048), charcoalMat);
+  handleRearPost.position.set(0.078, 0.294, 0);
   handleRearPost.rotation.z = 0.28;
   root.add(handleRearPost);
 
   // Compact cylindrical tactical reflex optic mounted atop the carry handle
-  const scopeMount = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.02, 0.034), steelMat);
+  const scopeMount = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.022, 0.036), steelMat);
   scopeMount.position.set(-0.015, 0.348, 0);
   root.add(scopeMount);
 
-  const scopeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.095, 16), charcoalMat);
+  const scopeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.028, 0.105, 16), charcoalMat);
   scopeBody.rotation.z = Math.PI / 2;
-  scopeBody.position.set(-0.015, 0.376, 0);
+  scopeBody.position.set(-0.015, 0.378, 0);
   root.add(scopeBody);
 
-  const scopeLens = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.008, 14), lensMat);
-  scopeLens.rotation.z = Math.PI / 2;
-  scopeLens.position.set(-0.062, 0.376, 0);
-  root.add(scopeLens);
+  // Optic elevation turret + crimson accent collar
+  const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.018, 10), steelMat);
+  turret.position.set(-0.015, 0.412, 0);
+  root.add(turret);
 
-  // Forward white thumbhole trigger-guard frame + dark pistol grip + crimson trigger accent
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.145, 0.056), charcoalMat);
+  const scopeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.0315, 0.0315, 0.014, 16), crimsonMat);
+  scopeCollar.rotation.z = Math.PI / 2;
+  scopeCollar.position.set(-0.044, 0.378, 0);
+  root.add(scopeCollar);
+
+  // Front objective lens (-X) AND glowing rear ocular holo-reticle (+X, visible to player in FPS!)
+  const scopeLensFront = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.008, 14), lensMat);
+  scopeLensFront.rotation.z = Math.PI / 2;
+  scopeLensFront.position.set(-0.068, 0.378, 0);
+  root.add(scopeLensFront);
+
+  const scopeLensRear = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.022, 0.006, 14),
+    new THREE.MeshStandardMaterial({
+      color: '#102432',
+      emissive: '#083344',
+      emissiveIntensity: 0.75,
+      roughness: 0.15,
+    })
+  );
+  scopeLensRear.rotation.z = Math.PI / 2;
+  scopeLensRear.position.set(0.038, 0.378, 0);
+  root.add(scopeLensRear);
+
+  // Crisp glowing cyan holo crosshair dot & ring inside the rear optic ocular
+  const reticleRing = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0018, 6, 16), reticleMat);
+  reticleRing.rotation.y = Math.PI / 2;
+  reticleRing.position.set(0.042, 0.378, 0);
+  root.add(reticleRing);
+
+  const reticleDot = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 8, 8), reticleMat);
+  reticleDot.position.set(0.043, 0.378, 0);
+  root.add(reticleDot);
+
+  // Forward white thumbhole trigger-guard frame + dark pistol grip + crimson trigger
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.145, 0.056), charcoalMat);
   grip.position.set(0.038, 0.11, 0);
   grip.rotation.z = 0.24;
   root.add(grip);
@@ -9581,10 +9721,10 @@ function buildEqPulseRifle(): THREE.Group {
   guardBase.position.set(0.004, 0.048, 0);
   root.add(guardBase);
 
-  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.032, 0.016), crimsonMat);
-  trigger.position.set(-0.005, 0.155, 0);
-  trigger.rotation.z = 0.2;
-  root.add(trigger);
+  const triggerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.032, 0.016), crimsonMat);
+  triggerMesh.position.set(-0.005, 0.155, 0);
+  triggerMesh.rotation.z = 0.2;
+  root.add(triggerMesh);
 
   // Rear curved matte-charcoal ribbed bullpup magazine extending down behind grip
   const magUpper = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.095, 0.052), charcoalMat);
@@ -9597,8 +9737,7 @@ function buildEqPulseRifle(): THREE.Group {
   magLower.rotation.z = -0.24;
   root.add(magLower);
 
-  // Subtle ribbed magazine baseplate & side bands
-  const magFloor = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.018, 0.058), steelMat);
+  const magFloor = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.018, 0.058), steelMat);
   magFloor.position.set(0.116, 0.004, 0);
   magFloor.rotation.z = -0.24;
   root.add(magFloor);
@@ -9610,7 +9749,101 @@ function buildEqPulseRifle(): THREE.Group {
     root.add(rib);
   }
 
+  // Live world-space muzzle anchor right in front of the vented brake (-X)
+  const muzzleAnchor = new THREE.Object3D();
+  muzzleAnchor.position.set(-0.355, 0.222, 0);
+  root.add(muzzleAnchor);
+
+  // Directional MIDA crimson-rose & hot cyan-white pulse star muzzle flash (hidden until firing)
+  const muzzleFlashGroup = new THREE.Group();
+  muzzleFlashGroup.position.set(-0.355, 0.222, 0);
+  const flashCoreMat = new THREE.MeshBasicMaterial({
+    color: '#fff1f2',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flashOuterMat = new THREE.MeshBasicMaterial({
+    color: '#f43f5e',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flashSpikeFwd = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.14, 6), flashOuterMat);
+  flashSpikeFwd.rotation.z = Math.PI / 2;
+  flashSpikeFwd.position.set(-0.07, 0, 0);
+  muzzleFlashGroup.add(flashSpikeFwd);
+
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.095, 0.022), i % 2 === 0 ? flashCoreMat : flashOuterMat);
+    fin.rotation.y = Math.PI / 2;
+    fin.rotation.x = (i / 4) * Math.PI;
+    fin.position.set(-0.02, 0, 0);
+    muzzleFlashGroup.add(fin);
+  }
+  const flashCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), flashCoreMat);
+  muzzleFlashGroup.add(flashCore);
+  muzzleFlashGroup.visible = false;
+  root.add(muzzleFlashGroup);
+
+  const muzzleLight = new THREE.PointLight('#fb7185', 0, 3.2);
+  muzzleLight.position.set(-0.36, 0.24, 0);
+  root.add(muzzleLight);
+
+  return {
+    root,
+    boltGroup,
+    triggerMesh,
+    coilMat,
+    reticleMat,
+    chargeBarMat,
+    muzzleFlashGroup,
+    muzzleAnchor,
+    muzzleLight,
+  };
+}
+
+/**
+ * Pulse Rifle (`eq_pulse_rifle`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqPulseRifle(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqPulseRifleCore();
+  root.rotation.y = -0.2;
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the MIDA Pulse Rifle (`eq_pulse_rifle`),
+ * oriented straight forward along `-Z` with the pistol grip centered cleanly in the Runner's right hand.
+ */
+export function createFirstPersonPulseRifle(): FirstPersonPulseRifleRig {
+  const group = new THREE.Group();
+  const core = buildEqPulseRifleCore();
+
+  const mount = new THREE.Group();
+  // Rotate -90 deg around Y so the rifle's -X muzzle points straight downrange along -Z
+  mount.rotation.y = -Math.PI / 2;
+  mount.scale.setScalar(1.38);
+  // Shift pistol grip center (0.038, 0.11, 0) cleanly into the Runner's right gloved hand
+  core.root.position.set(-0.038, -0.11, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    boltGroup: core.boltGroup,
+    triggerMesh: core.triggerMesh,
+    coilMat: core.coilMat,
+    reticleMat: core.reticleMat,
+    chargeBarMat: core.chargeBarMat,
+    muzzleFlashGroup: core.muzzleFlashGroup,
+    muzzleAnchor: core.muzzleAnchor,
+    muzzleLight: core.muzzleLight,
+  };
 }
 
 // ---------------------------------------------------------------------------

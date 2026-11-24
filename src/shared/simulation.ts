@@ -355,6 +355,7 @@ export class FactorySimulation {
             bio_raw: 16,
             bio_sparkleaf: 20,
             ammo_kin_spike: 25,
+            ammo_pulse: 60,
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
@@ -373,6 +374,9 @@ export class FactorySimulation {
             }
             if (ITEMS.ammo_kin_spike) {
               startingInventory.ammo_kin_spike = ITEMS.ammo_kin_spike.stackSize;
+            }
+            if (ITEMS.ammo_pulse) {
+              startingInventory.ammo_pulse = ITEMS.ammo_pulse.stackSize;
             }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
