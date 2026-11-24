@@ -271,6 +271,8 @@ export interface EnemyEntity {
   attackCooldown: number;
   hitFlash: number;
   attackAnim: number;
+  /** Remaining electrical stun paralysis duration in seconds (immobilizes enemy & triggers shock VFX) */
+  stunTimer: number;
   patrolPhase: number;
   strafeDir: 1 | -1;
   /** True when enemy hit its territorial leash boundary and is marching back to resume patrolling its guarded zone */

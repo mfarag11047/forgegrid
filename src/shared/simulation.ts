@@ -563,8 +563,13 @@ export class FactorySimulation {
             enemy.y = getTerrainHeight(nx, nz);
           }
         }
+        let appliedStunSec = 0;
         if (cmd.weapon === 'arc_baton') {
-          enemy.attackCooldown = Math.max(enemy.attackCooldown, enemy.kind === 'spider_bot' ? 0.75 : 0.45);
+          // Brief electrical stun paralysis: short-circuits Spider Bots longer than armored UESC Troopers
+          appliedStunSec = enemy.kind === 'spider_bot' ? 2.1 : 1.65;
+          enemy.stunTimer = Math.max(enemy.stunTimer ?? 0, appliedStunSec);
+          enemy.attackAnim = 0;
+          enemy.attackCooldown = Math.max(enemy.attackCooldown, appliedStunSec + 0.35);
         }
 
         // Alert nearby squadmates within 18m so security squads react cohesively
@@ -595,6 +600,13 @@ export class FactorySimulation {
               message: `${unitName} destroyed! +4 Altered Wire, +2 Deimosite Plate`,
             };
           }
+        }
+
+        if (appliedStunSec > 0) {
+          return {
+            ok: true,
+            message: `STUNNED ${unitName} (${appliedStunSec.toFixed(1)}s) -${dmg} HP (${enemy.hp}/${enemy.maxHp})`,
+          };
         }
 
         return {
@@ -1563,6 +1575,11 @@ export class FactorySimulation {
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      if ((e.stunTimer ?? 0) > 0) {
+        e.stunTimer = Math.max(0, (e.stunTimer ?? 0) - dt);
+        // Electrically stunned enemies are briefly paralyzed: cannot move, turn, chase, or attack
+        continue;
+      }
 
       // Find nearest player
       let target: PlayerState | null = null;

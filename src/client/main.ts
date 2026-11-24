@@ -138,7 +138,9 @@ let pipeCurveFlip: 0 | 1 = 0;
 let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
+let batonSwingCooldown = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
+const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
@@ -759,7 +761,9 @@ function performPrimaryAction(): void {
     }
 
     if (activeHandItem === 'arc_baton') {
-      renderer.viewmodel.triggerAction('mine');
+      if (batonSwingCooldown > 0) return;
+      batonSwingCooldown = BATON_SWING_COOLDOWN;
+      renderer.viewmodel.triggerAction('baton_swing');
       const ray = controller.getAimRay();
       // Check direct raycast OR forgiving close-range melee cone (4.4m) so rushing Spider Bots are fun to smash!
       let hitEnemyId: string | null = null;
@@ -788,14 +792,10 @@ function performPrimaryAction(): void {
       }
 
       if (hitEnemyId && state.enemies[hitEnemyId]) {
-        const rightX = Math.cos(controller.yaw);
-        const rightZ = -Math.sin(controller.yaw);
-        const startPos = ray.origin.clone();
-        startPos.x += rightX * 0.25;
-        startPos.y -= 0.22;
-        startPos.z += rightZ * 0.25;
-        renderer.spawnWeaponTracer(startPos, hitPoint, '#38bdf8', 0.055);
-        renderer.spawnImpactSparks(hitPoint, '#38bdf8', 10);
+        const batonTipPos = renderer.viewmodel.getBatonTipWorldPos();
+        renderer.spawnElectricArc(batonTipPos, hitPoint);
+        renderer.spawnImpactSparks(hitPoint, '#e879f9', 12);
+        renderer.spawnImpactSparks(hitPoint, '#67e8f9', 8);
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
@@ -1277,6 +1277,20 @@ function frame(now: number): void {
         }
       }
     }
+  }
+
+  // Arc Stun Baton melee swing cooldown + hold-to-swing combo cadence
+  if (batonSwingCooldown > 0) {
+    batonSwingCooldown = Math.max(0, batonSwingCooldown - dt);
+  }
+  if (
+    !ui.isAnyModalOpen() &&
+    activeTool === 'interact' &&
+    activeHandItem === 'arc_baton' &&
+    (mousePrimaryHeld || gp.primaryHeld) &&
+    batonSwingCooldown <= 0
+  ) {
+    performPrimaryAction();
   }
 
   // Continuous hold-to-mine while holding LMB or Xbox RT with the Kinetic Chisel aimed at an ore node OR tree/bush

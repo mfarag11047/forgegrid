@@ -13,7 +13,7 @@ import {
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
-export type ViewmodelAction = 'mine' | 'fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
+export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
 
 export interface ViewmodelMotion {
   moveSpeed: number;
@@ -44,6 +44,11 @@ export class FirstPersonViewmodel {
   private chiselRig: FirstPersonChiselRig;
   private chiselSparkLight: THREE.PointLight;
   private batonRig: FirstPersonArcBatonRig;
+  private batonSlashArcGroup = new THREE.Group();
+  private batonSlashOuterMat: THREE.MeshBasicMaterial;
+  private batonSlashCoreMat: THREE.MeshBasicMaterial;
+  private batonSwingDir: 1 | -1 = 1;
+  private batonLastSwingMs = 0;
   private spikeRig: FirstPersonSpikeGunRig;
   private muzzleLight: THREE.PointLight;
   private scannerRig: FirstPersonScannerRig;
@@ -205,6 +210,40 @@ export class FirstPersonViewmodel {
     this.swayGroup.add(this.rightArm);
     this.swayGroup.add(this.leftArm);
 
+    // Sweeping violet-cyan plasma slash arc ribbon visible during Arc Stun Baton melee swings
+    this.batonSlashOuterMat = new THREE.MeshBasicMaterial({
+      color: '#d946ef',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const slashOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.44, 24, 1, -0.95, 1.9),
+      this.batonSlashOuterMat
+    );
+    this.batonSlashArcGroup.add(slashOuter);
+
+    this.batonSlashCoreMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const slashCore = new THREE.Mesh(
+      new THREE.RingGeometry(0.34, 0.39, 24, 1, -0.82, 1.64),
+      this.batonSlashCoreMat
+    );
+    slashCore.position.z = 0.004;
+    this.batonSlashArcGroup.add(slashCore);
+
+    this.batonSlashArcGroup.position.set(0.02, -0.08, -0.66);
+    this.batonSlashArcGroup.visible = false;
+    this.swayGroup.add(this.batonSlashArcGroup);
+
     // Dedicated dual-light viewmodel rig so held 3D items catch crisp metallic speculars & rim light
     const vmKeyLight = new THREE.PointLight('#fff8f0', 0.85, 3.6);
     vmKeyLight.position.set(-0.22, 0.38, -0.14);
@@ -233,6 +272,15 @@ export class FirstPersonViewmodel {
     this.root.updateMatrixWorld(true);
     if (this.scannerTool.visible) {
       return this.scannerRig.sensorAnchor.getWorldPosition(out);
+    }
+    return this.rightArm.getWorldPosition(out);
+  }
+
+  /** Returns the live world-space position of the Arc Stun Baton plasma prongs tip. */
+  public getBatonTipWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    if (this.arcBatonTool.visible) {
+      return this.batonRig.strikeBurstGroup.getWorldPosition(out);
     }
     return this.rightArm.getWorldPosition(out);
   }
@@ -354,6 +402,14 @@ export class FirstPersonViewmodel {
       case 'mine':
         this.actionDuration = 0.34;
         break;
+      case 'baton_swing': {
+        this.actionDuration = 0.42;
+        const now = performance.now();
+        // Chain rapid swings into alternating Forehand -> Backhand melee combo!
+        this.batonSwingDir = now - this.batonLastSwingMs < 1150 ? (this.batonSwingDir === 1 ? -1 : 1) : 1;
+        this.batonLastSwingMs = now;
+        break;
+      }
       case 'fire':
         this.actionDuration = 0.34;
         break;
@@ -477,6 +533,9 @@ export class FirstPersonViewmodel {
 
     // Live crackling violet-magenta plasma filaments on the Arc Stun Baton!
     this.batonRig.strikeBurstGroup.visible = false;
+    this.batonSlashArcGroup.visible = false;
+    this.batonSlashOuterMat.opacity = 0;
+    this.batonSlashCoreMat.opacity = 0;
     const arcPulse = Math.sin(timeSec * 22) * 0.5 + 0.5;
     const arcFlicker = Math.sin(timeSec * 47) > -0.35;
     this.batonRig.arcBoltA.visible = arcFlicker;
@@ -512,62 +571,138 @@ export class FirstPersonViewmodel {
       this.actionTimer += dt;
       const t = Math.min(1, this.actionTimer / this.actionDuration);
 
-      if (this.actionType === 'mine') {
-        if (this.arcBatonTool.visible) {
-          // Sweeping diagonal Arc Stun Baton melee slash: quick windup right-up -> snappy slash across-down -> settle!
-          const slash =
-            t < 0.22
-              ? -Math.sin((t / 0.22) * Math.PI * 0.5) * 0.42
-              : Math.sin(((t - 0.22) / 0.78) * Math.PI);
-          rPosX -= slash * 0.24;
-          rPosY -= Math.max(0, slash) * 0.08 - Math.min(0, slash) * 0.09;
-          rPosZ -= Math.max(0, slash) * 0.12;
-          rRotX -= slash * 0.52;
-          rRotY += slash * 0.55;
-          rRotZ += slash * 0.68;
+      if (this.actionType === 'baton_swing' || (this.actionType === 'mine' && this.arcBatonTool.visible)) {
+        // Dedicated 3-phase Arc Stun Baton melee swing (Wind-up -> Explosive Diagonal Whip Slash -> Damped Recovery)
+        // Alternates Forehand (High-Right -> Low-Left) and Backhand (Low-Left -> High-Right) on rapid combos!
+        const windEnd = 0.19;
+        const slashEnd = 0.48;
+        const smooth = (u: number) => u * u * (3 - 2 * u);
 
-          // Blazing violet-magenta plasma arc discharge burst at impact apex!
-          if (t > 0.24 && t < 0.72) {
-            const flash = Math.sin(((t - 0.24) / 0.48) * Math.PI);
-            this.batonRig.arcBoltA.visible = true;
-            this.batonRig.arcBoltB.visible = true;
-            this.batonRig.arcMat.emissiveIntensity = 2.8 + flash * 2.0;
-            this.batonRig.arcCoreMat.emissiveIntensity = 3.5 + flash * 2.5;
-            this.batonRig.strikeBurstGroup.visible = true;
-            this.batonRig.strikeBurstGroup.scale.setScalar(0.8 + flash * 1.45);
-            this.batonRig.strikeBurstGroup.rotation.x = timeSec * 34;
-            this.batonRig.strikeBurstGroup.traverse((obj) => {
-              const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-              if (m && 'opacity' in m) m.opacity = flash * 0.95;
-            });
-            this.batonRig.arcLight.intensity = 1.2 + flash * 3.0;
+        let swingX = 0;
+        let swingY = 0;
+        let swingZ = 0;
+        let swingPitch = 0;
+        let swingYaw = 0;
+        let swingRoll = 0;
+
+        if (this.batonSwingDir === 1) {
+          // Forehand diagonal slash: High-Right windup -> sweeping across center -> Low-Left follow-through
+          if (t < windEnd) {
+            const w = smooth(t / windEnd);
+            swingX = 0.16 * w;
+            swingY = 0.12 * w;
+            swingZ = 0.08 * w;
+            swingPitch = 0.34 * w;
+            swingYaw = -0.32 * w;
+            swingRoll = -0.44 * w;
+          } else if (t < slashEnd) {
+            const u = (t - windEnd) / (slashEnd - windEnd);
+            const s = 1 - Math.pow(1 - u, 3); // explosive whip ease-out
+            swingX = THREE.MathUtils.lerp(0.16, -0.46, s);
+            swingY = THREE.MathUtils.lerp(0.12, -0.15, s) + Math.sin(u * Math.PI) * 0.04;
+            swingZ = THREE.MathUtils.lerp(0.08, -0.18, Math.sin(u * Math.PI * 0.85));
+            swingPitch = THREE.MathUtils.lerp(0.34, -0.82, s);
+            swingYaw = THREE.MathUtils.lerp(-0.32, 1.18, s);
+            swingRoll = THREE.MathUtils.lerp(-0.44, 1.32, s);
+          } else {
+            const r = smooth((t - slashEnd) / (1 - slashEnd));
+            swingX = THREE.MathUtils.lerp(-0.46, 0, r);
+            swingY = THREE.MathUtils.lerp(-0.15, 0, r);
+            swingZ = THREE.MathUtils.lerp(-0.08, 0, r);
+            swingPitch = THREE.MathUtils.lerp(-0.82, 0, r);
+            swingYaw = THREE.MathUtils.lerp(1.18, 0, r);
+            swingRoll = THREE.MathUtils.lerp(1.32, 0, r);
           }
         } else {
-          // Snappy windup -> forward kinetic chisel thrust -> damped settle
-          const strike = t < 0.26 ? -Math.sin((t / 0.26) * Math.PI * 0.5) * 0.32 : Math.sin(((t - 0.26) / 0.74) * Math.PI);
-          rPosZ -= strike * 0.14;
-          rPosY -= Math.max(0, strike) * 0.065;
-          rRotX -= strike * 0.58;
-          rRotZ += strike * 0.18;
-
-          // High-frequency reciprocating sawtooth blade jackhammer + glowing power surge while cutting!
-          if (this.miningTool.visible && t > 0.18 && t < 0.82) {
-            this.chiselRig.bladeGroup.position.x = -0.018 + Math.sin(timeSec * 85) * 0.024;
-            this.chiselRig.powerLedMat.emissiveIntensity = 2.6;
+          // Backhand reverse diagonal slash: Low-Left windup -> sweeping up-across -> High-Right follow-through
+          if (t < windEnd) {
+            const w = smooth(t / windEnd);
+            swingX = -0.34 * w;
+            swingY = -0.14 * w;
+            swingZ = 0.05 * w;
+            swingPitch = -0.26 * w;
+            swingYaw = 0.88 * w;
+            swingRoll = 0.96 * w;
+          } else if (t < slashEnd) {
+            const u = (t - windEnd) / (slashEnd - windEnd);
+            const s = 1 - Math.pow(1 - u, 3);
+            swingX = THREE.MathUtils.lerp(-0.34, 0.22, s);
+            swingY = THREE.MathUtils.lerp(-0.14, 0.11, s);
+            swingZ = THREE.MathUtils.lerp(0.05, -0.17, Math.sin(u * Math.PI * 0.85));
+            swingPitch = THREE.MathUtils.lerp(-0.26, -0.52, s);
+            swingYaw = THREE.MathUtils.lerp(0.88, -0.62, s);
+            swingRoll = THREE.MathUtils.lerp(0.96, -0.74, s);
+          } else {
+            const r = smooth((t - slashEnd) / (1 - slashEnd));
+            swingX = THREE.MathUtils.lerp(0.22, 0, r);
+            swingY = THREE.MathUtils.lerp(0.11, 0, r);
+            swingZ = THREE.MathUtils.lerp(-0.06, 0, r);
+            swingPitch = THREE.MathUtils.lerp(-0.52, 0, r);
+            swingYaw = THREE.MathUtils.lerp(-0.62, 0, r);
+            swingRoll = THREE.MathUtils.lerp(-0.74, 0, r);
           }
+        }
 
-          // Spark burst right at strike apex
-          if (t > 0.28 && t < 0.72) {
-            const flash = Math.sin(((t - 0.28) / 0.44) * Math.PI);
-            this.chiselRig.sparkBurstGroup.visible = true;
-            this.chiselRig.sparkBurstGroup.scale.setScalar(0.7 + flash * 1.15);
-            this.chiselRig.sparkBurstGroup.rotation.x = timeSec * 28;
-            this.chiselRig.sparkBurstGroup.traverse((obj) => {
-              const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-              if (m && 'opacity' in m) m.opacity = flash * 0.92;
-            });
-            this.chiselSparkLight.intensity = flash * 2.0;
-          }
+        rPosX += swingX;
+        rPosY += swingY;
+        rPosZ += swingZ;
+        rRotX += swingPitch;
+        rRotY += swingYaw;
+        rRotZ += swingRoll;
+
+        // Blazing violet-cyan plasma discharge & sweeping slash arc ribbon through strike apex!
+        if (t > 0.16 && t < 0.62) {
+          const arcU = (t - 0.16) / 0.46;
+          const flash = Math.sin(arcU * Math.PI);
+          this.batonRig.arcBoltA.visible = true;
+          this.batonRig.arcBoltB.visible = true;
+          this.batonRig.arcMat.emissiveIntensity = 3.2 + flash * 2.4;
+          this.batonRig.arcCoreMat.emissiveIntensity = 4.0 + flash * 2.8;
+          this.batonRig.strikeBurstGroup.visible = true;
+          this.batonRig.strikeBurstGroup.scale.setScalar(0.9 + flash * 1.65);
+          this.batonRig.strikeBurstGroup.rotation.x = timeSec * 38;
+          this.batonRig.strikeBurstGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = flash * 0.96;
+          });
+          this.batonRig.arcLight.intensity = 1.6 + flash * 3.4;
+
+          // Sweeping electric plasma smear ribbon cutting across screen center
+          this.batonSlashArcGroup.visible = true;
+          this.batonSlashArcGroup.rotation.set(
+            0.22,
+            0,
+            this.batonSwingDir === 1 ? -0.52 + arcU * 1.15 : 2.58 - arcU * 1.15
+          );
+          this.batonSlashArcGroup.scale.set(1.18 + arcU * 0.28, 0.72 + flash * 0.25, 1);
+          this.batonSlashOuterMat.opacity = flash * 0.72;
+          this.batonSlashCoreMat.opacity = flash * 0.92;
+        }
+      } else if (this.actionType === 'mine') {
+        // Snappy windup -> forward kinetic chisel thrust -> damped settle
+        const strike = t < 0.26 ? -Math.sin((t / 0.26) * Math.PI * 0.5) * 0.32 : Math.sin(((t - 0.26) / 0.74) * Math.PI);
+        rPosZ -= strike * 0.14;
+        rPosY -= Math.max(0, strike) * 0.065;
+        rRotX -= strike * 0.58;
+        rRotZ += strike * 0.18;
+
+        // High-frequency reciprocating sawtooth blade jackhammer + glowing power surge while cutting!
+        if (this.miningTool.visible && t > 0.18 && t < 0.82) {
+          this.chiselRig.bladeGroup.position.x = -0.018 + Math.sin(timeSec * 85) * 0.024;
+          this.chiselRig.powerLedMat.emissiveIntensity = 2.6;
+        }
+
+        // Spark burst right at strike apex
+        if (t > 0.28 && t < 0.72) {
+          const flash = Math.sin(((t - 0.28) / 0.44) * Math.PI);
+          this.chiselRig.sparkBurstGroup.visible = true;
+          this.chiselRig.sparkBurstGroup.scale.setScalar(0.7 + flash * 1.15);
+          this.chiselRig.sparkBurstGroup.rotation.x = timeSec * 28;
+          this.chiselRig.sparkBurstGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = flash * 0.92;
+          });
+          this.chiselSparkLight.intensity = flash * 2.0;
         }
       } else if (this.actionType === 'fire') {
         // Punchy asymmetric pneumatic recoil kick + reciprocating breech slide + top nail-rod chambering!

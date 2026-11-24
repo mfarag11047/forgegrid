@@ -982,6 +982,7 @@ export function generateWorldEnemies(
       attackCooldown: 0.4 + rand() * 0.6,
       hitFlash: 0,
       attackAnim: 0,
+      stunTimer: 0,
       patrolPhase: rand() * Math.PI * 2,
       strafeDir: rand() < 0.5 ? 1 : -1,
       lastShotTick: -100,

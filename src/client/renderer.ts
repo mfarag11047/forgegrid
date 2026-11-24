@@ -452,6 +452,11 @@ export class WorldRenderer {
       hpBarGroup: THREE.Group;
       hpFill: THREE.Mesh;
       hpFillMat: THREE.MeshBasicMaterial;
+      stunBadge: THREE.Mesh;
+      stunVfxGroup: THREE.Group;
+      stunArcs: THREE.Group[];
+      stunRing: THREE.Mesh;
+      stunLight: THREE.PointLight;
       armorMats: THREE.MeshStandardMaterial[];
       renderX: number;
       renderY: number;
@@ -468,6 +473,7 @@ export class WorldRenderer {
   private combatVfx: Array<{
     mesh: THREE.Object3D;
     vel?: THREE.Vector3;
+    expandRate?: number;
     age: number;
     maxAge: number;
     fadeMat?: THREE.Material;
@@ -16054,6 +16060,77 @@ export class WorldRenderer {
   }
 
   /**
+   * Spawns a jagged crackling neon violet-cyan electrical arc discharge from the Arc Stun Baton
+   * directly into a hit enemy, plus an expanding electric stun shockwave ring at the impact point.
+   */
+  public spawnElectricArc(start: THREE.Vector3, end: THREE.Vector3): void {
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const len = delta.length();
+    if (len < 0.05) return;
+
+    const dir = delta.clone().divideScalar(len);
+    const refUp = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(dir, refUp).normalize();
+    const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+
+    const buildBolt = (colorHex: string, thickness: number, jitterAmp: number, maxAge: number) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const boltGroup = new THREE.Group();
+      const segs = 7;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = new THREE.Vector3().lerpVectors(start, end, t);
+        if (i > 0 && i < segs) {
+          const env = Math.sin(t * Math.PI);
+          p.addScaledVector(right, (Math.random() - 0.5) * jitterAmp * env);
+          p.addScaledVector(up, (Math.random() - 0.5) * jitterAmp * env);
+        }
+        pts.push(p);
+      }
+      for (let i = 0; i < segs; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const segDelta = new THREE.Vector3().subVectors(b, a);
+        const segLen = segDelta.length();
+        if (segLen < 0.005) continue;
+        const segGeo = new THREE.CylinderGeometry(thickness, thickness, segLen, 5);
+        segGeo.rotateX(Math.PI / 2);
+        const segMesh = new THREE.Mesh(segGeo, mat);
+        segMesh.position.copy(a).addScaledVector(segDelta, 0.5);
+        segMesh.lookAt(b);
+        boltGroup.add(segMesh);
+      }
+      this.scene.add(boltGroup);
+      this.combatVfx.push({ mesh: boltGroup, age: 0, maxAge, fadeMat: mat });
+    };
+
+    buildBolt('#e879f9', 0.032, 0.36, 0.24);
+    buildBolt('#67e8f9', 0.018, 0.28, 0.2);
+
+    // Expanding electric shockwave ring bursting at the enemy strike point
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#a5f3fc',
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.32, 20), ringMat);
+    shockRing.position.copy(end);
+    shockRing.lookAt(this.camera.position);
+    this.scene.add(shockRing);
+    this.combatVfx.push({ mesh: shockRing, expandRate: 5.5, age: 0, maxAge: 0.26, fadeMat: ringMat });
+  }
+
+  /**
    * Launches a real 3D metal Kinetic Spike (`ammo_kin_spike`) projectile from the Rail-Spike Launcher muzzle.
    * Flies visibly at high velocity with a thin air-slipstream streak, then physically impales into terrain,
    * structures, trees/rocks, or directly into a moving enemy's 3D body mesh (moving & rotating with them!).
@@ -16526,6 +16603,10 @@ export class WorldRenderer {
         v.mesh.rotation.x += dt * 8;
         v.mesh.rotation.y += dt * 6;
       }
+      if (v.expandRate) {
+        const s = 1 + v.age * v.expandRate;
+        v.mesh.scale.setScalar(s);
+      }
       if (v.fadeMat && 'opacity' in v.fadeMat) {
         (v.fadeMat as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - v.age / v.maxAge);
       }
@@ -16603,8 +16684,15 @@ export class WorldRenderer {
       entry.group.visible = frustum.intersectsSphere(this.floraSphere);
       if (!entry.group.visible) continue;
 
-      // 3-Stage Marathon Eye Sigil Color + Anamorphic Crimson Lens Flare Pop!
-      if (e.alertState === 'combat') {
+      const isStunned = (e.stunTimer ?? 0) > 0;
+      const shockStep = Math.floor(timeSec * 24);
+      const shockFlicker = Math.sin(timeSec * 46 + entry.phaseSeed) * 0.5 + 0.5;
+
+      // 3-Stage Marathon Eye Sigil Color + Anamorphic Crimson Lens Flare Pop (overridden by electric stun flicker!)
+      if (isStunned) {
+        entry.eyeMat.color.set(shockStep % 2 === 0 ? '#67e8f9' : '#f0abfc');
+        if (entry.flareMesh) entry.flareMesh.visible = false;
+      } else if (e.alertState === 'combat') {
         entry.eyeMat.color.set('#ff1e4d');
         if (entry.flareMesh) {
           entry.flareMesh.visible = true;
@@ -16620,60 +16708,121 @@ export class WorldRenderer {
         if (entry.flareMesh) entry.flareMesh.visible = false;
       }
 
-      // Brief bright white-crimson armor hit-flash when struck by Runner weapons
-      const flashEmissive = e.hitFlash > 0 ? 0.85 : 0;
-      for (const m of entry.armorMats) {
-        m.emissive.set(e.hitFlash > 0 ? '#ff6b81' : '#000000');
-        m.emissiveIntensity = flashEmissive;
+      // Live crackling 3D electrical stun arcs & armor discharge shimmer while paralyzed
+      entry.stunVfxGroup.visible = isStunned;
+      if (isStunned) {
+        entry.stunLight.intensity = 1.8 + shockFlicker * 2.4;
+        entry.stunRing.rotation.z = timeSec * 7.5;
+        entry.stunRing.rotation.x = Math.PI * 0.5 + Math.sin(timeSec * 18) * 0.35;
+        const ringPulse = 0.92 + shockFlicker * 0.22;
+        entry.stunRing.scale.setScalar(ringPulse);
+        entry.stunArcs.forEach((arc, idx) => {
+          const seed = shockStep * 13 + idx * 7 + Math.round(entry.phaseSeed * 10);
+          arc.visible = (seed % 5) !== 0;
+          arc.rotation.set(
+            ((seed * 0.73) % 6.28),
+            ((seed * 1.17) % 6.28),
+            ((seed * 0.53) % 6.28)
+          );
+          arc.scale.setScalar(0.88 + ((seed % 7) / 7) * 0.34);
+        });
+      } else {
+        entry.stunLight.intensity = 0;
       }
 
+      // Brief bright white-crimson armor hit-flash OR electric violet-cyan stun surge on armor plates
+      if (isStunned) {
+        const shockColor = shockStep % 2 === 0 ? '#a855f7' : '#38bdf8';
+        const shockIntensity = 0.45 + shockFlicker * 0.65;
+        for (const m of entry.armorMats) {
+          m.emissive.set(shockColor);
+          m.emissiveIntensity = shockIntensity;
+        }
+      } else {
+        const flashEmissive = e.hitFlash > 0 ? 0.85 : 0;
+        for (const m of entry.armorMats) {
+          m.emissive.set(e.hitFlash > 0 ? '#ff6b81' : '#000000');
+          m.emissiveIntensity = flashEmissive;
+        }
+      }
+
+      // Reset bodyPivot horizontal tremor cleanly before applying stride or stun convulsion
+      entry.bodyPivot.position.x = 0;
+      entry.bodyPivot.position.z = 0;
+
       if (e.kind === 'trooper') {
-        // Distance-locked bipedal stride: 2.35m per full 2-step gait cycle (~1.0 Hz patrol, ~1.7 Hz combat jog)
-        entry.stridePhase += ((frameDisp + turnTravel) / 2.35) * Math.PI * 2;
-        const speedNorm = Math.min(1, entry.smoothedSpeed / 4.2);
-        const blend = entry.moveBlend;
-        const strideAmp = (0.36 + 0.14 * speedNorm) * blend;
-        const combatStance = e.alertState === 'combat' ? 1 : 0;
+        if (isStunned) {
+          // Electrical stun convulsion: crouched rigid posture + rapid high-frequency electrocution twitch!
+          const jx = Math.sin(timeSec * 62 + entry.phaseSeed) * 0.04;
+          const jz = Math.cos(timeSec * 54 + entry.phaseSeed * 2) * 0.035;
+          entry.bodyPivot.position.set(jx, -0.09 + Math.sin(timeSec * 48) * 0.02, jz);
+          entry.bodyPivot.rotation.z = Math.sin(timeSec * 42) * 0.12;
+          if (entry.upperBody) {
+            entry.upperBody.rotation.x = 0.24 + Math.sin(timeSec * 36) * 0.08;
+            entry.upperBody.rotation.y = Math.cos(timeSec * 31) * 0.14;
+          }
+          if (entry.leftArm) {
+            entry.leftArm.rotation.x = -0.68 + Math.sin(timeSec * 44) * 0.24;
+          }
+          if (entry.weaponArm) {
+            entry.weaponArm.rotation.x = 0.32 + Math.cos(timeSec * 40) * 0.22;
+          }
+          if (entry.leftLeg) {
+            entry.leftLeg.hip.rotation.x = -0.18;
+            entry.leftLeg.knee.rotation.x = 0.36;
+          }
+          if (entry.rightLeg) {
+            entry.rightLeg.hip.rotation.x = 0.14;
+            entry.rightLeg.knee.rotation.x = 0.32;
+          }
+        } else {
+          // Distance-locked bipedal stride: 2.35m per full 2-step gait cycle (~1.0 Hz patrol, ~1.7 Hz combat jog)
+          entry.stridePhase += ((frameDisp + turnTravel) / 2.35) * Math.PI * 2;
+          const speedNorm = Math.min(1, entry.smoothedSpeed / 4.2);
+          const blend = entry.moveBlend;
+          const strideAmp = (0.36 + 0.14 * speedNorm) * blend;
+          const combatStance = e.alertState === 'combat' ? 1 : 0;
 
-        const animateHumanLeg = (leg: { hip: THREE.Group; knee: THREE.Group } | undefined, phase: number) => {
-          if (!leg) return;
-          // Hip: negative X swings thigh forward (+Z), positive X pushes backward (-Z)
-          leg.hip.rotation.x = -Math.sin(phase) * strideAmp;
-          // Knee: positive X bends shin naturally backward (-Z); peaks mid-swing, extends clean for heel-strike
-          const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
-          const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
-          leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatStance * 0.07 * (1 - blend);
-        };
-        animateHumanLeg(entry.leftLeg, entry.stridePhase);
-        animateHumanLeg(entry.rightLeg, entry.stridePhase + Math.PI);
+          const animateHumanLeg = (leg: { hip: THREE.Group; knee: THREE.Group } | undefined, phase: number) => {
+            if (!leg) return;
+            // Hip: negative X swings thigh forward (+Z), positive X pushes backward (-Z)
+            leg.hip.rotation.x = -Math.sin(phase) * strideAmp;
+            // Knee: positive X bends shin naturally backward (-Z); peaks mid-swing, extends clean for heel-strike
+            const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
+            const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
+            leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatStance * 0.07 * (1 - blend);
+          };
+          animateHumanLeg(entry.leftLeg, entry.stridePhase);
+          animateHumanLeg(entry.rightLeg, entry.stridePhase + Math.PI);
 
-        // Natural double-frequency vertical stride bob (highest at mid-stance, lowest at heel-strike) + gentle idle breath
-        const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
-        const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.012 * (1 - blend);
-        entry.bodyPivot.position.y = walkBob + idleBreath - combatStance * 0.03 * (1 - blend);
-        entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.028 * blend;
+          // Natural double-frequency vertical stride bob (highest at mid-stance, lowest at heel-strike) + gentle idle breath
+          const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
+          const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.012 * (1 - blend);
+          entry.bodyPivot.position.y = walkBob + idleBreath - combatStance * 0.03 * (1 - blend);
+          entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.028 * blend;
 
-        // Upper torso counter-twist & athletic forward lean
-        if (entry.upperBody) {
-          const twistScale = combatStance ? 0.35 : 1.0;
-          entry.upperBody.rotation.y = Math.sin(entry.stridePhase) * 0.085 * blend * twistScale;
-          entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + combatStance * 0.05;
-        }
+          // Upper torso counter-twist & athletic forward lean
+          if (entry.upperBody) {
+            const twistScale = combatStance ? 0.35 : 1.0;
+            entry.upperBody.rotation.y = Math.sin(entry.stridePhase) * 0.085 * blend * twistScale;
+            entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + combatStance * 0.05;
+          }
 
-        // Left support arm: swings opposite left leg on patrol, braces toward rifle in combat
-        if (entry.leftArm) {
-          const patrolSwing = Math.sin(entry.stridePhase) * 0.36 * blend;
-          const combatBrace = -0.34 + Math.sin(entry.stridePhase) * 0.07 * blend;
-          entry.leftArm.rotation.x = patrolSwing * (1 - combatStance) + combatBrace * combatStance;
-        }
+          // Left support arm: swings opposite left leg on patrol, braces toward rifle in combat
+          if (entry.leftArm) {
+            const patrolSwing = Math.sin(entry.stridePhase) * 0.36 * blend;
+            const combatBrace = -0.34 + Math.sin(entry.stridePhase) * 0.07 * blend;
+            entry.leftArm.rotation.x = patrolSwing * (1 - combatStance) + combatBrace * combatStance;
+          }
 
-        // Smoothly damped rifle aim + recoil
-        if (entry.weaponArm) {
-          const targetAim = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
-          entry.aimAngle += (targetAim - entry.aimAngle) * aimFollow;
-          const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
-          const walkSway = Math.cos(entry.stridePhase) * 0.04 * blend;
-          entry.weaponArm.rotation.x = entry.aimAngle + recoil + walkSway;
+          // Smoothly damped rifle aim + recoil
+          if (entry.weaponArm) {
+            const targetAim = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
+            entry.aimAngle += (targetAim - entry.aimAngle) * aimFollow;
+            const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
+            const walkSway = Math.cos(entry.stridePhase) * 0.04 * blend;
+            entry.weaponArm.rotation.x = entry.aimAngle + recoil + walkSway;
+          }
         }
 
         // Spawn streaking crimson plasma bolt whenever Trooper fires a shot!
@@ -16698,64 +16847,82 @@ export class WorldRenderer {
           );
         }
       } else {
-        // 6-Legged Arachne Spider Bot: independent staggered metachronal wave gait (each leg lifts, reaches, plants, pushes)
-        entry.stridePhase += (frameDisp + turnTravel) / 1.95;
-        const speedNorm = Math.min(1, entry.smoothedSpeed / 6.2);
-        const blend = entry.moveBlend;
-        const sweepAmp = (0.24 + 0.08 * speedNorm) * blend;
-        const liftAmp = (0.28 + 0.08 * speedNorm) * blend;
-        const SWING_FRAC = 0.36; // 36% lifted forward step, 64% grounded propulsion stance
-
-        if (entry.spiderLegs) {
-          for (const leg of entry.spiderLegs) {
-            const u = (((entry.stridePhase + leg.phaseOffset) % 1) + 1) % 1;
-            let forwardSweep: number;
-            let lift: number;
-            let kneeExtend: number;
-
-            if (u < SWING_FRAC) {
-              // Swing phase: pick foot cleanly off terrain, flex knee, reach forward, open knee for touchdown
-              const s = u / SWING_FRAC;
-              const eased = s * s * (3 - 2 * s);
-              forwardSweep = -1 + 2 * eased;
-              lift = Math.sin(s * Math.PI);
-              kneeExtend = -0.24 * Math.sin(s * Math.PI) + 0.16 * Math.sin(s * Math.PI * 0.9) * s;
-            } else {
-              // Stance phase: foot stays planted low, sweeping steadily backward to drive chassis forward
-              const st = (u - SWING_FRAC) / (1 - SWING_FRAC);
-              forwardSweep = 1 - 2 * st;
-              lift = -0.04 * Math.sin(st * Math.PI);
-              kneeExtend = 0.06 - 0.14 * Math.sin(st * Math.PI);
-            }
-
-            // Preserve each leg's splayed baseYaw while sweeping forward/back & lifting hip/articulating knee
-            leg.hip.rotation.y = leg.baseYaw - leg.side * forwardSweep * sweepAmp;
-            leg.hip.rotation.z = leg.side * lift * liftAmp;
-            leg.knee.rotation.z = leg.side * kneeExtend * blend;
+        if (isStunned) {
+          // Spider Bot short-circuit convulsion: chassis drops & shakes rapidly while mechanical legs spasm
+          const jx = Math.sin(timeSec * 66 + entry.phaseSeed) * 0.045;
+          const jz = Math.cos(timeSec * 58 + entry.phaseSeed * 1.7) * 0.04;
+          entry.bodyPivot.position.set(jx, 0.32 + Math.sin(timeSec * 52) * 0.025, jz);
+          entry.bodyPivot.rotation.z = Math.sin(timeSec * 46) * 0.16;
+          entry.bodyPivot.rotation.x = 0.14 + Math.cos(timeSec * 42) * 0.12;
+          if (entry.spiderLegs) {
+            entry.spiderLegs.forEach((leg, idx) => {
+              const spasm = Math.sin(timeSec * 54 + idx * 1.9);
+              leg.hip.rotation.y = leg.baseYaw + spasm * 0.16;
+              leg.hip.rotation.z = leg.side * (0.28 + spasm * 0.24);
+              leg.knee.rotation.z = leg.side * (-0.22 + Math.cos(timeSec * 48 + idx) * 0.18);
+            });
           }
-        }
+        } else {
+          // 6-Legged Arachne Spider Bot: independent staggered metachronal wave gait (each leg lifts, reaches, plants, pushes)
+          entry.stridePhase += (frameDisp + turnTravel) / 1.95;
+          const speedNorm = Math.min(1, entry.smoothedSpeed / 6.2);
+          const blend = entry.moveBlend;
+          const sweepAmp = (0.24 + 0.08 * speedNorm) * blend;
+          const liftAmp = (0.28 + 0.08 * speedNorm) * blend;
+          const SWING_FRAC = 0.36; // 36% lifted forward step, 64% grounded propulsion stance
 
-        const lungeBoost = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.32) * Math.PI) * 0.24 : 0;
-        const waveRad = entry.stridePhase * Math.PI * 2;
-        const idleHover = Math.sin(timeSec * 2.1 + entry.phaseSeed) * 0.01 * (1 - blend);
-        const walkSuspension = Math.sin(waveRad * 2) * 0.018 * blend;
-        entry.bodyPivot.position.y = 0.42 + walkSuspension + idleHover + lungeBoost;
-        entry.bodyPivot.rotation.z = Math.sin(waveRad) * 0.042 * blend;
-        entry.bodyPivot.rotation.x =
-          (e.attackAnim > 0 ? -0.28 : 0) + (0.04 * speedNorm + Math.cos(waveRad) * 0.025) * blend;
+          if (entry.spiderLegs) {
+            for (const leg of entry.spiderLegs) {
+              const u = (((entry.stridePhase + leg.phaseOffset) % 1) + 1) % 1;
+              let forwardSweep: number;
+              let lift: number;
+              let kneeExtend: number;
+
+              if (u < SWING_FRAC) {
+                // Swing phase: pick foot cleanly off terrain, flex knee, reach forward, open knee for touchdown
+                const s = u / SWING_FRAC;
+                const eased = s * s * (3 - 2 * s);
+                forwardSweep = -1 + 2 * eased;
+                lift = Math.sin(s * Math.PI);
+                kneeExtend = -0.24 * Math.sin(s * Math.PI) + 0.16 * Math.sin(s * Math.PI * 0.9) * s;
+              } else {
+                // Stance phase: foot stays planted low, sweeping steadily backward to drive chassis forward
+                const st = (u - SWING_FRAC) / (1 - SWING_FRAC);
+                forwardSweep = 1 - 2 * st;
+                lift = -0.04 * Math.sin(st * Math.PI);
+                kneeExtend = 0.06 - 0.14 * Math.sin(st * Math.PI);
+              }
+
+              // Preserve each leg's splayed baseYaw while sweeping forward/back & lifting hip/articulating knee
+              leg.hip.rotation.y = leg.baseYaw - leg.side * forwardSweep * sweepAmp;
+              leg.hip.rotation.z = leg.side * lift * liftAmp;
+              leg.knee.rotation.z = leg.side * kneeExtend * blend;
+            }
+          }
+
+          const lungeBoost = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.32) * Math.PI) * 0.24 : 0;
+          const waveRad = entry.stridePhase * Math.PI * 2;
+          const idleHover = Math.sin(timeSec * 2.1 + entry.phaseSeed) * 0.01 * (1 - blend);
+          const walkSuspension = Math.sin(waveRad * 2) * 0.018 * blend;
+          entry.bodyPivot.position.y = 0.42 + walkSuspension + idleHover + lungeBoost;
+          entry.bodyPivot.rotation.z = Math.sin(waveRad) * 0.042 * blend;
+          entry.bodyPivot.rotation.x =
+            (e.attackAnim > 0 ? -0.28 : 0) + (0.04 * speedNorm + Math.cos(waveRad) * 0.025) * blend;
+        }
       }
 
-      // Floating compact HP bar above damaged or alerted enemies
-      const showBar = e.hp < e.maxHp || e.alertState !== 'neutral';
-      entry.hpBarGroup.visible = showBar && dist < 48;
+      // Floating compact HP bar (+ ⚡ STUNNED indicator) above damaged, stunned, or alerted enemies
+      const showBar = isStunned || e.hp < e.maxHp || e.alertState !== 'neutral';
+      entry.hpBarGroup.visible = showBar && dist < 52;
       if (entry.hpBarGroup.visible) {
         entry.hpBarGroup.lookAt(this.camera.position);
         const pct = Math.max(0.01, e.hp / e.maxHp);
         entry.hpFill.scale.x = pct;
         entry.hpFill.position.x = -(1 - pct) * 0.52;
         entry.hpFillMat.color.set(
-          e.alertState === 'combat' ? '#ff2a55' : e.alertState === 'suspicious' ? '#facc15' : '#b8e617'
+          isStunned ? '#38bdf8' : e.alertState === 'combat' ? '#ff2a55' : e.alertState === 'suspicious' ? '#facc15' : '#b8e617'
         );
+        entry.stunBadge.visible = isStunned;
       }
     }
 
@@ -16958,9 +17125,11 @@ export class WorldRenderer {
     flareMesh.visible = false;
     upperBody.add(flareMesh);
 
-    // Floating HP Bar
-    const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(2.62);
+    // Floating HP Bar + Electrical Stun Badge & Crackling Stun Cage VFX
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(2.62);
     group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.68, 1.38);
+    bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
     return {
@@ -16978,6 +17147,11 @@ export class WorldRenderer {
       hpBarGroup,
       hpFill,
       hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -17110,8 +17284,10 @@ export class WorldRenderer {
       spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset });
     }
 
-    const { hpBarGroup, hpFill, hpFillMat } = this.createEnemyHpBar(1.22);
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(1.22);
     group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.62, 0.12);
+    bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 0.29;
     return {
@@ -17123,6 +17299,11 @@ export class WorldRenderer {
       hpBarGroup,
       hpFill,
       hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -17137,10 +17318,89 @@ export class WorldRenderer {
     };
   }
 
+  /**
+   * Builds a reusable crackling 3D electric stun cage (3 jagged lightning arcs + pulsing
+   * shock halo ring + violet-cyan point light) mounted around an enemy's body when hit by the Arc Stun Baton.
+   */
+  private createEnemyStunVfx(radius: number, centerY: number): {
+    stunVfxGroup: THREE.Group;
+    stunArcs: THREE.Group[];
+    stunRing: THREE.Mesh;
+    stunLight: THREE.PointLight;
+  } {
+    const stunVfxGroup = new THREE.Group();
+    stunVfxGroup.position.set(0, centerY, 0);
+    stunVfxGroup.visible = false;
+
+    const cyanMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const violetMat = new THREE.MeshBasicMaterial({
+      color: '#f0abfc',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const stunArcs: THREE.Group[] = [];
+    for (let a = 0; a < 3; a++) {
+      const arcGroup = new THREE.Group();
+      const mat = a % 2 === 0 ? cyanMat : violetMat;
+      const segs = 6;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const theta = u * Math.PI * 1.45 - Math.PI * 0.72;
+        const r = radius * (0.86 + ((i * 7 + a * 3) % 5) * 0.08);
+        const yOff = (u - 0.5) * radius * 1.35 + ((i % 2 === 0 ? 1 : -1) * 0.12);
+        pts.push(new THREE.Vector3(Math.cos(theta) * r, yOff, Math.sin(theta) * r));
+      }
+      for (let i = 0; i < segs; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const d = new THREE.Vector3().subVectors(p1, p0);
+        const l = d.length();
+        if (l < 0.01) continue;
+        const g = new THREE.CylinderGeometry(0.022, 0.022, l, 4);
+        g.rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(g, mat);
+        m.position.copy(p0).addScaledVector(d, 0.5);
+        m.lookAt(p1);
+        arcGroup.add(m);
+      }
+      stunVfxGroup.add(arcGroup);
+      stunArcs.push(arcGroup);
+    }
+
+    const stunRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.98, 0.026, 6, 20),
+      new THREE.MeshBasicMaterial({
+        color: '#a5f3fc',
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    stunRing.rotation.x = Math.PI / 2;
+    stunVfxGroup.add(stunRing);
+
+    const stunLight = new THREE.PointLight('#c084fc', 0, 5.2);
+    stunVfxGroup.add(stunLight);
+
+    return { stunVfxGroup, stunArcs, stunRing, stunLight };
+  }
+
   private createEnemyHpBar(heightY: number): {
     hpBarGroup: THREE.Group;
     hpFill: THREE.Mesh;
     hpFillMat: THREE.MeshBasicMaterial;
+    stunBadge: THREE.Mesh;
   } {
     const hpBarGroup = new THREE.Group();
     hpBarGroup.position.y = heightY;
@@ -17159,6 +17419,33 @@ export class WorldRenderer {
     hpFill.renderOrder = 21;
     hpBarGroup.add(hpFill);
 
-    return { hpBarGroup, hpFill, hpFillMat };
+    // Compact glowing "⚡ STUNNED" overhead status tag shown while stunned by Arc Stun Baton
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 256;
+    badgeCanvas.height = 56;
+    const bctx = badgeCanvas.getContext('2d')!;
+    bctx.fillStyle = 'rgba(12, 18, 30, 0.92)';
+    bctx.fillRect(0, 0, 256, 56);
+    bctx.strokeStyle = '#38bdf8';
+    bctx.lineWidth = 4;
+    bctx.strokeRect(2, 2, 252, 52);
+    bctx.fillStyle = '#67e8f9';
+    bctx.font = '900 30px Consolas, "Courier New", monospace';
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+    bctx.fillText('⚡ STUNNED', 128, 29);
+    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    badgeTex.colorSpace = THREE.SRGBColorSpace;
+
+    const stunBadge = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.92, 0.2),
+      new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, depthTest: false })
+    );
+    stunBadge.position.set(0, 0.2, 0.006);
+    stunBadge.renderOrder = 22;
+    stunBadge.visible = false;
+    hpBarGroup.add(stunBadge);
+
+    return { hpBarGroup, hpFill, hpFillMat, stunBadge };
   }
 }
