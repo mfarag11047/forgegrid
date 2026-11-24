@@ -778,6 +778,85 @@ export function createGlassFoundationFasciaTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-04 Factory Wall upper Swiss-International Chalk-White fascia texture (Marathon 2025):
+ * Clean recessed chalk-white ceramic panel (#eceff2) with bold black stencil "AR-04",
+ * "+ TRAXUS // WALL" corporate stamp, sharp 45° diagonal black hazard slashes,
+ * and a tiny dot-matrix data cluster (leaving upper-left clear for the 3D Acid-Lime lock-tab!).
+ */
+export function createFactoryWallFasciaTexture(): THREE.CanvasTexture {
+  const key = 'ar04_factory_wall_fascia';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 224;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Clean chalk-white matte ceramic panel (#eceff2)
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle architectural bevel border & top micro-shadow
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.16)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  // Bold condensed black Swiss stencil "AR-04" (offset right of the upper-left 3D Acid-Lime lock-tab!)
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'left';
+  ctx.font = '900 84px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-04', 92, 114);
+
+  // Corporate sub-stamp "+ TRAXUS // WALL"
+  ctx.font = '800 24px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // WALL', 94, 152);
+
+  // Sharp 45° diagonal black hazard slashes beside the sub-line (exact Page 2 match!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(322, 128, 128, 30);
+  ctx.clip();
+  ctx.fillStyle = '#14181f';
+  for (let sx = 296; sx < 470; sx += 22) {
+    ctx.beginPath();
+    ctx.moveTo(sx, 162);
+    ctx.lineTo(sx + 10, 162);
+    ctx.lineTo(sx + 32, 124);
+    ctx.lineTo(sx + 22, 124);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Tiny dot-matrix telemetry data cluster right of hazard slashes
+  ctx.fillStyle = '#64748b';
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 5; c++) {
+      if ((r * 5 + c * 3) % 4 !== 0) {
+        ctx.fillRect(458 + c * 8, 130 + r * 9, 5, 4);
+      }
+    }
+  }
+
+  // Crisp subtle lower registration hairline + micro corner "+" marks
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.22)';
+  ctx.fillRect(20, h - 22, w - 40, 2);
+
+  ctx.fillStyle = '#14181f';
+  ctx.fillRect(w - 30, 22, 12, 2.5);
+  ctx.fillRect(w - 25.25, 17.25, 2.5, 12);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */

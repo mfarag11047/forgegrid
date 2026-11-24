@@ -61,6 +61,7 @@ import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
   createBuildHoloGridTexture,
+  createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
   createGlassDeckEtchTexture,
@@ -4527,32 +4528,160 @@ export class WorldRenderer {
     }
 
     if (type === 'wall') {
-      // Bold Traxus Amber-Orange Industrial Factory Wall (2m × 2m × 0.24m) flush along tile edge z = -0.88 (Image 1!)
+      // =========================================================================
+      // AR-04 FACTORY WALL (TRAXUS) — 2m × 2m × 0.24m Marathon Graphic Realism Armor Wall
+      // Matches Architectural Refresh Concept Catalog (Page 1 & Page 2):
+      //  - Heavy matte-carbon (#14181f) top coping beam, bolted bottom plinth rail,
+      //    and ribbed black rubber vertical expansion gasket seams on both edges
+      //  - Upper recessed Chalk-White ceramic Swiss fascia ("AR-04", "+ TRAXUS // WALL",
+      //    diagonal hazard slashes, dot-matrix cluster) with sculpted Glossy Acid-Lime
+      //    (#b8e617) recessed corner lock-tab in the upper-left corner
+      //  - Lower sculpted vertical fluted Glossy Signal-Orange (#ea6c12) & matte-carbon
+      //    structural armor ribs on both sides so interiors & exteriors look iconic
+      // =========================================================================
       const zEdge = -(TILE_SIZE * 0.5 - 0.12);
+      const arCarbonMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.carbon,
+        roughness: 0.48,
+        metalness: 0.38,
+      });
+      const arDarkRubberMat = new THREE.MeshStandardMaterial({
+        color: '#0e1116',
+        roughness: 0.85,
+        metalness: 0.1,
+      });
+      const arRibCarbonMat = new THREE.MeshStandardMaterial({
+        color: '#202630',
+        roughness: 0.44,
+        metalness: 0.5,
+      });
+      const arOrangeMat = new THREE.MeshStandardMaterial({
+        color: '#ea6c12',
+        roughness: 0.24,
+        metalness: 0.14,
+      });
+      const arLimeMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.2,
+        metalness: 0.08,
+      });
+      const arWhiteMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.chalkWhite,
+        roughness: 0.28,
+        metalness: 0.06,
+      });
+      const arChromeMat = new THREE.MeshStandardMaterial({
+        color: '#cfd8e3',
+        roughness: 0.26,
+        metalness: 0.78,
+      });
+      const arWallFasciaMat = new THREE.MeshStandardMaterial({
+        map: createFactoryWallFasciaTexture(),
+        roughness: 0.28,
+        metalness: 0.06,
+      });
 
-      const mainPanel = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, WALL_HEIGHT - 0.24, 0.22), amberWallMat);
-      mainPanel.position.set(0, WALL_HEIGHT * 0.5, zEdge);
-      mainPanel.castShadow = true;
-      mainPanel.receiveShadow = true;
-      group.add(mainPanel);
+      // 1. Solid inner matte-carbon armor wall core (2.0m × 2.0m × 0.18m)
+      const wallCore = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.06, WALL_HEIGHT - 0.12, 0.17), arCarbonMat);
+      wallCore.position.set(0, WALL_HEIGHT * 0.5, zEdge);
+      wallCore.castShadow = true;
+      wallCore.receiveShadow = true;
+      group.add(wallCore);
 
-      // Dark base plinth & top coping beam so multi-story walls seam cleanly
-      const baseBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.25), darkSteelMat);
-      baseBeam.position.set(0, 0.07, zEdge);
+      // Heavy matte-carbon bottom bolted plinth rail & top coping beam (stackable multi-story seam)
+      const baseBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.15, 0.25), arCarbonMat);
+      baseBeam.position.set(0, 0.075, zEdge);
       baseBeam.castShadow = true;
+      baseBeam.receiveShadow = true;
       group.add(baseBeam);
 
-      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.12, 0.25), darkSteelMat);
-      topBeam.position.set(0, WALL_HEIGHT - 0.06, zEdge);
+      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.25), arCarbonMat);
+      topBeam.position.set(0, WALL_HEIGHT - 0.07, zEdge);
       topBeam.castShadow = true;
+      topBeam.receiveShadow = true;
       group.add(topBeam);
 
-      // Subtle architectural vertical seam pilasters matching Image 1
-      for (const rx of [-0.92, -0.34, 0.34, 0.92]) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, WALL_HEIGHT - 0.22, 0.245), amberTrimMat);
-        rib.position.set(rx, WALL_HEIGHT * 0.5, zEdge);
-        group.add(rib);
+      // Horizontal structural belt beam separating upper Chalk-White fascia & lower fluted Signal-Orange bay
+      const midBeam = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.08, 0.075, 0.235), arRibCarbonMat);
+      midBeam.position.set(0, 1.19, zEdge);
+      midBeam.castShadow = true;
+      group.add(midBeam);
+
+      // 2. Ribbed black rubber vertical expansion gasket seams down BOTH left & right outer edges
+      for (const sx of [-1, 1] as const) {
+        const edgePost = new THREE.Mesh(new THREE.BoxGeometry(0.095, WALL_HEIGHT - 0.24, 0.235), arCarbonMat);
+        edgePost.position.set(sx * 0.952, WALL_HEIGHT * 0.5, zEdge);
+        edgePost.castShadow = true;
+        group.add(edgePost);
+
+        // Molded horizontal rubber expansion gasket ribs along outer side edge
+        for (let gi = 0; gi < 9; gi++) {
+          const gy = 0.24 + gi * 0.19;
+          const gRib = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.255), arDarkRubberMat);
+          gRib.position.set(sx * 0.985, gy, zEdge);
+          group.add(gRib);
+        }
       }
+
+      // 3. Sculpted Dual-Side Hero Armor Faces (front -Z outward & rear +Z inward so wall looks iconic from both sides!)
+      const orangeRibGeo = createRoundedBoxGeometry(0.285, 0.98, 0.058, 0.018, 2);
+      const limeTabGeo = createRoundedBoxGeometry(0.155, 0.22, 0.036, 0.014, 2);
+
+      for (const faceSign of [-1, 1] as const) {
+        const faceGroup = new THREE.Group();
+        faceGroup.position.set(0, 0, zEdge);
+        if (faceSign < 0) faceGroup.rotation.y = Math.PI; // -Z exterior face points outward; +Z interior points inward
+
+        // Upper recessed Chalk-White ceramic Swiss fascia slab (y = 1.24..1.84m)
+        const whitePlate = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.61, 0.042), arWhiteMat);
+        whitePlate.position.set(0, 1.54, 0.094);
+        whitePlate.castShadow = true;
+        whitePlate.receiveShadow = true;
+        faceGroup.add(whitePlate);
+
+        const fasciaDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.585), arWallFasciaMat);
+        fasciaDecal.position.set(0, 1.54, 0.118);
+        faceGroup.add(fasciaDecal);
+
+        // Signature Glossy Acid-Lime recessed corner lock-tab in the upper-left corner of the white fascia!
+        const limeWell = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.26, 0.024), arDarkRubberMat);
+        limeWell.position.set(-0.74, 1.67, 0.114);
+        faceGroup.add(limeWell);
+
+        const limeTab = new THREE.Mesh(limeTabGeo, arLimeMat);
+        limeTab.position.set(-0.74, 1.67, 0.122);
+        limeTab.castShadow = true;
+        faceGroup.add(limeTab);
+
+        // Lower bay: 4 bold sculpted vertical fluted Signal-Orange (#ea6c12) armor ribs separated by dark carbon flutes!
+        for (const ox of [-0.63, -0.21, 0.21, 0.63]) {
+          const rib = new THREE.Mesh(orangeRibGeo, arOrangeMat);
+          rib.position.set(ox, 0.665, 0.098);
+          rib.castShadow = true;
+          rib.receiveShadow = true;
+          faceGroup.add(rib);
+        }
+
+        // Raised matte-carbon vertical dividers framing the fluted orange ribs
+        for (const dx of [-0.84, -0.42, 0, 0.42, 0.84]) {
+          const div = new THREE.Mesh(new THREE.BoxGeometry(0.068, 1.01, 0.045), arRibCarbonMat);
+          div.position.set(dx, 0.665, 0.094);
+          faceGroup.add(div);
+        }
+
+        // Subtle exposed chrome structural bolts along bottom plinth & top coping beam
+        for (const bx of [-0.76, 0, 0.76]) {
+          for (const by of [0.075, WALL_HEIGHT - 0.07]) {
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.028, 6), arChromeMat);
+            bolt.rotation.x = Math.PI / 2;
+            bolt.position.set(bx, by, 0.128);
+            faceGroup.add(bolt);
+          }
+        }
+
+        group.add(faceGroup);
+      }
+
       return group;
     }
 
