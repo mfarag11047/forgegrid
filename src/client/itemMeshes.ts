@@ -2916,6 +2916,717 @@ function buildNucAnomRod(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 04 — WIRES, CONDUITS, SEALS & ROTATING MOTORS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #012 Plasma Filament (`part_plasma_fil`)
+ * Chalk-white modular organizer tray with dark twin latch clasps holding a dense
+ * precision array of 24 glowing ice-cyan plasma micro-filament pins.
+ */
+function buildPartPlasmaFil(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.26, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.5, metalness: 0.35 });
+  const pinMetalMat = new THREE.MeshStandardMaterial({ color: '#a8b6c7', roughness: 0.26, metalness: 0.52 });
+  const plasmaTipMat = new THREE.MeshStandardMaterial({
+    color: '#7ef9ff',
+    emissive: '#22d3ee',
+    emissiveIntensity: 1.45,
+    roughness: 0.16,
+  });
+
+  // Lower recessed dark tray insert + crisp chalk-white outer housing frame
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.088, 0.48), whiteMat);
+  base.position.y = 0.044;
+  g.add(base);
+
+  const cavity = new THREE.Mesh(new THREE.BoxGeometry(0.265, 0.025, 0.4), darkMat);
+  cavity.position.y = 0.082;
+  g.add(cavity);
+
+  // Twin dark matte side latch clasps on front & back flanks
+  for (const sx of [-1, 1]) {
+    for (const sz of [-0.11, 0.11]) {
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.068, 0.072), darkMat);
+      latch.position.set(sx * 0.168, 0.046, sz);
+      g.add(latch);
+    }
+  }
+
+  // Dense 4×6 matrix of precision metallic filament pins with glowing cyan plasma tips
+  const pinGeo = new THREE.CylinderGeometry(0.014, 0.016, 0.028, 8);
+  const tipGeo = new THREE.SphereGeometry(0.015, 8, 6);
+  for (let ix = 0; ix < 4; ix++) {
+    for (let iz = 0; iz < 6; iz++) {
+      const px = -0.09 + ix * 0.06;
+      const pz = -0.15 + iz * 0.06;
+      const pin = new THREE.Mesh(pinGeo, pinMetalMat);
+      pin.position.set(px, 0.1, pz);
+      g.add(pin);
+
+      const tip = new THREE.Mesh(tipGeo, plasmaTipMat);
+      tip.position.set(px, 0.116, pz);
+      g.add(tip);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #013 Alternator Wire (`part_alt_wire`)
+ * Upright chalk-white industrial flanged spool with 4 dark perimeter bumper tabs
+ * and 3-spoke center bore, tightly wound with gleaming warm copper magnet wire.
+ */
+function buildPartAltWire(): THREE.Group {
+  const g = new THREE.Group();
+  const flangeMat = new THREE.MeshStandardMaterial({ color: '#edf2f7', roughness: 0.28, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1e242d', roughness: 0.52, metalness: 0.35 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#e8834a',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#6e2d0c',
+    emissiveIntensity: 0.22,
+  });
+  const wireGrooveMat = new THREE.MeshStandardMaterial({
+    color: '#b85c28',
+    roughness: 0.32,
+    metalness: 0.52,
+  });
+
+  // Top & bottom chalk-white circular flanges
+  for (const fy of [0.02, 0.26]) {
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.04, 24), flangeMat);
+    flange.position.y = fy;
+    g.add(flange);
+
+    // 4 matte-black rubber perimeter tabs on each flange
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.044, 0.036), darkMat);
+      tab.position.set(Math.cos(a) * 0.195, fy, Math.sin(a) * 0.195);
+      tab.rotation.y = -a;
+      g.add(tab);
+    }
+  }
+
+  // Center spindle bore & 3-spoke hub detail on top flange
+  const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.286, 16), darkMat);
+  bore.position.y = 0.14;
+  g.add(bore);
+  const centerHub = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.29, 14), flangeMat);
+  centerHub.position.y = 0.14;
+  g.add(centerHub);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.022, 0.02), flangeMat);
+    spoke.position.set(Math.cos(a) * 0.05, 0.278, Math.sin(a) * 0.05);
+    spoke.rotation.y = -a;
+    g.add(spoke);
+  }
+
+  // Tightly wound copper magnet wire drum + horizontal wind ridges
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.205, 24), copperMat);
+  drum.position.y = 0.14;
+  g.add(drum);
+  for (let i = 0; i < 7; i++) {
+    const wy = 0.058 + i * 0.027;
+    const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.169, 0.006, 6, 24), wireGrooveMat);
+    ridge.rotation.x = Math.PI / 2;
+    ridge.position.y = wy;
+    g.add(ridge);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #014 Conductive Cable (`part_cond_cable`)
+ * Layered coil of thick matte-black heavy-duty insulated power cable bound by a vivid
+ * Traxus safety-orange zip-tie strap, with twin protruding stripped copper conductor tips.
+ */
+function buildPartCondCable(): THREE.Group {
+  const g = new THREE.Group();
+  const jacketMat = new THREE.MeshStandardMaterial({
+    color: '#262c36',
+    roughness: 0.62,
+    metalness: 0.2,
+  });
+  const orangeStrapMat = new THREE.MeshStandardMaterial({
+    color: '#f97316',
+    emissive: '#9a3412',
+    emissiveIntensity: 0.28,
+    roughness: 0.32,
+  });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#ef8c4c',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#78320c',
+    emissiveIntensity: 0.24,
+  });
+
+  // 4 slightly offset stacked coils of heavy black rubber cable
+  const rings: Array<{ r: number; tube: number; y: number; ox: number; oz: number }> = [
+    { r: 0.17, tube: 0.027, y: 0.027, ox: 0, oz: 0 },
+    { r: 0.176, tube: 0.027, y: 0.074, ox: 0.008, oz: -0.006 },
+    { r: 0.162, tube: 0.027, y: 0.12, ox: -0.006, oz: 0.005 },
+    { r: 0.148, tube: 0.025, y: 0.048, ox: -0.004, oz: -0.004 },
+  ];
+  for (const rg of rings) {
+    const t = new THREE.Mesh(new THREE.TorusGeometry(rg.r, rg.tube, 10, 26), jacketMat);
+    t.rotation.x = Math.PI / 2;
+    t.position.set(rg.ox, rg.y, rg.oz);
+    g.add(t);
+  }
+
+  // Vivid Traxus safety-orange cinch tie wrapping the right side of the coil bundle
+  const tie = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.015, 8, 16), orangeStrapMat);
+  tie.position.set(0.165, 0.075, 0.02);
+  tie.rotation.y = Math.PI / 2;
+  tie.scale.set(0.9, 1.05, 1.35);
+  g.add(tie);
+
+  // Twin protruding free cable ends with stripped gleaming copper conductor tips
+  const leads: Array<{ p: [number, number, number]; ry: number }> = [
+    { p: [-0.05, 0.027, 0.205], ry: 0.35 },
+    { p: [0.065, 0.027, 0.205], ry: -0.45 },
+  ];
+  for (const ld of leads) {
+    const leadGrp = new THREE.Group();
+    leadGrp.position.set(...ld.p);
+    leadGrp.rotation.y = ld.ry;
+
+    const sheath = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.025, 0.09, 10), jacketMat);
+    sheath.rotation.x = Math.PI / 2;
+    leadGrp.add(sheath);
+
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.017, 0.052, 10), copperMat);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 0.065;
+    leadGrp.add(tip);
+
+    g.add(leadGrp);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #042 Anomalous Wire (`part_anom_wire`)
+ * Sleek matte-black tactical polymer reel lying horizontally, tightly wound with gleaming
+ * pale 24k aurelite gold wire.
+ */
+function buildPartAnomWire(): THREE.Group {
+  const g = new THREE.Group();
+  const reelMat = new THREE.MeshStandardMaterial({
+    color: '#20252f',
+    roughness: 0.34,
+    metalness: 0.44,
+    emissive: '#0a0e14',
+    emissiveIntensity: 0.16,
+  });
+  const hubMat = new THREE.MeshStandardMaterial({ color: '#11151b', roughness: 0.6 });
+  const goldWireMat = new THREE.MeshStandardMaterial({
+    color: '#f7d872',
+    roughness: 0.18,
+    metalness: 0.52,
+    emissive: '#8f6b0a',
+    emissiveIntensity: 0.28,
+  });
+  const goldGrooveMat = new THREE.MeshStandardMaterial({
+    color: '#cca33b',
+    roughness: 0.3,
+    metalness: 0.5,
+  });
+
+  const y = 0.195;
+
+  // Twin sleek matte-black circular side flanges lying horizontally
+  for (const sz of [-0.125, 0.125]) {
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.195, 0.026, 24), reelMat);
+    fl.rotation.x = Math.PI / 2;
+    fl.position.set(0, y, sz);
+    g.add(fl);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.012, 8, 24), reelMat);
+    rim.position.set(0, y, sz);
+    g.add(rim);
+
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.032, 14), hubMat);
+    bore.rotation.x = Math.PI / 2;
+    bore.position.set(0, y, sz);
+    g.add(bore);
+  }
+
+  // Gleaming pale gold aurelite wire winding drum
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.228, 24), goldWireMat);
+  drum.rotation.x = Math.PI / 2;
+  drum.position.y = y;
+  g.add(drum);
+
+  for (let i = -3; i <= 3; i++) {
+    const gr = new THREE.Mesh(new THREE.TorusGeometry(0.156, 0.005, 6, 24), goldGrooveMat);
+    gr.position.set(0, y, i * 0.03);
+    g.add(gr);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #066 Elastomer Seal (`part_elastomer`)
+ * Clustered assortment of dark satin-rubber industrial O-rings & double-lip pressure gaskets:
+ * central vertical stack flanked by two leaning side gaskets.
+ */
+function buildPartElastomer(): THREE.Group {
+  const g = new THREE.Group();
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: '#3a424f',
+    roughness: 0.44,
+    metalness: 0.18,
+  });
+  const rubberDarkMat = new THREE.MeshStandardMaterial({
+    color: '#252b34',
+    roughness: 0.56,
+    metalness: 0.14,
+  });
+
+  // Central stack of 4 heavy elastomer pressure O-rings
+  for (let i = 0; i < 4; i++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.025, 10, 22), i % 2 === 0 ? rubberMat : rubberDarkMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0.01, 0.025 + i * 0.044, -0.04);
+    g.add(ring);
+  }
+
+  // Medium double-lip gasket leaning against left front flank
+  const leftOuter = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 10, 22), rubberMat);
+  leftOuter.position.set(-0.145, 0.125, 0.09);
+  leftOuter.rotation.set(-0.22, 0.55, 0.15);
+  g.add(leftOuter);
+  const leftInner = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.014, 8, 20), rubberDarkMat);
+  leftInner.position.set(-0.145, 0.125, 0.09);
+  leftInner.rotation.set(-0.22, 0.55, 0.15);
+  g.add(leftInner);
+
+  // Smaller precision seal ring leaning on right front flank
+  const rightOuter = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 10, 20), rubberMat);
+  rightOuter.position.set(0.165, 0.095, 0.085);
+  rightOuter.rotation.set(-0.25, -0.58, -0.15);
+  g.add(rightOuter);
+  const rightInner = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.011, 8, 18), rubberDarkMat);
+  rightInner.position.set(0.165, 0.095, 0.085);
+  rightInner.rotation.set(-0.25, -0.58, -0.15);
+  g.add(rightInner);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #031 Pressurized Conduit (`part_press_cond`)
+ * Heavy machined steel flanged pressure pipe coupling with bolted end flanges,
+ * corrugated stainless accordion expansion bellows, and a miniature top dial pressure gauge.
+ */
+function buildPartPressCond(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#8f9dad',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#1b222e',
+    emissiveIntensity: 0.16,
+  });
+  const bellowsMat = new THREE.MeshStandardMaterial({
+    color: '#bac6d4',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#202a38',
+    emissiveIntensity: 0.16,
+  });
+  const boreMat = new THREE.MeshStandardMaterial({ color: '#141820', roughness: 0.8 });
+  const dialFaceMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.3 });
+  const needleMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#991b1b', emissiveIntensity: 0.4 });
+
+  const y = 0.145;
+
+  // Inner pipe cylinder & hollow bore ends
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.48, 18), steelMat);
+  pipe.rotation.x = Math.PI / 2;
+  pipe.position.y = y;
+  g.add(pipe);
+
+  // 8 corrugated stainless accordion expansion bellows rings along the middle
+  for (let i = 0; i < 8; i++) {
+    const bz = -0.115 + i * 0.033;
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.096, 0.014, 8, 20), bellowsMat);
+    rib.position.set(0, y, bz);
+    g.add(rib);
+  }
+
+  // Twin thick bolted circular mounting flanges at both ends
+  for (const sz of [-1, 1]) {
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.036, 20), steelMat);
+    fl.rotation.x = Math.PI / 2;
+    fl.position.set(0, y, sz * 0.22);
+    g.add(fl);
+
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.042, 16), boreMat);
+    bore.rotation.x = Math.PI / 2;
+    bore.position.set(0, y, sz * 0.222);
+    g.add(bore);
+
+    for (let b = 0; b < 6; b++) {
+      const a = (b / 6) * Math.PI * 2;
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.048, 6), bellowsMat);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(Math.cos(a) * 0.116, y + Math.sin(a) * 0.116, sz * 0.22);
+      g.add(bolt);
+    }
+  }
+
+  // Miniature analog dial pressure gauge perched on top collar
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.065, 8), steelMat);
+  stem.position.set(-0.02, y + 0.105, -0.145);
+  g.add(stem);
+  const dialBody = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.024, 14), steelMat);
+  dialBody.rotation.z = Math.PI / 2;
+  dialBody.position.set(-0.02, y + 0.155, -0.145);
+  g.add(dialBody);
+  const dialFace = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.027, 14), dialFaceMat);
+  dialFace.rotation.z = Math.PI / 2;
+  dialFace.position.set(-0.02, y + 0.155, -0.145);
+  g.add(dialFace);
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.026, 0.008), needleMat);
+  needle.position.set(-0.02, y + 0.162, -0.142);
+  needle.rotation.x = 0.4;
+  g.add(needle);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #018 Kinetic Rotor (`part_kin_rotor`)
+ * Upright bronze-and-steel flywheel turbine rotor with 14 angled peripheral impeller fins,
+ * 6 inner gleaming copper induction coils, and a dark central ball-bearing race.
+ */
+function buildPartKinRotor(): THREE.Group {
+  const g = new THREE.Group();
+  const bronzeMat = new THREE.MeshStandardMaterial({
+    color: '#a8906e',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#2e2418',
+    emissiveIntensity: 0.16,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#9aa7b8',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#1c2430',
+    emissiveIntensity: 0.16,
+  });
+  const darkHubMat = new THREE.MeshStandardMaterial({ color: '#242b35', roughness: 0.42, metalness: 0.5 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#e88248',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#702e0c',
+    emissiveIntensity: 0.22,
+  });
+
+  const y = 0.215;
+
+  // Outer machined bronze flywheel shroud ring & rear steel backing disc
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.024, 10, 24), bronzeMat);
+  outerRing.position.set(0, y, 0.035);
+  g.add(outerRing);
+
+  const rearRim = new THREE.Mesh(new THREE.CylinderGeometry(0.192, 0.185, 0.08, 24), steelMat);
+  rearRim.rotation.x = Math.PI / 2;
+  rearRim.position.set(0, y, -0.025);
+  g.add(rearRim);
+
+  // 14 angled radial steel impeller blades fanning around the rear rotor skirt
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.072, 0.055), steelMat);
+    fin.position.set(Math.cos(a) * 0.2, y + Math.sin(a) * 0.2, -0.055);
+    fin.rotation.set(0.35, 0, a + Math.PI / 2);
+    g.add(fin);
+  }
+
+  // Dark recessed interior stator cavity + 6 gleaming copper induction coils
+  const cavity = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.06, 20), darkHubMat);
+  cavity.rotation.x = Math.PI / 2;
+  cavity.position.set(0, y, 0.012);
+  g.add(cavity);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const coil = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.048, 0.045), copperMat);
+    coil.position.set(Math.cos(a) * 0.125, y + Math.sin(a) * 0.125, 0.035);
+    coil.rotation.z = a;
+    g.add(coil);
+  }
+
+  // Central steel ball-bearing hub & inner bore
+  const hubOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 16), steelMat);
+  hubOuter.rotation.x = Math.PI / 2;
+  hubOuter.position.set(0, y, 0.02);
+  g.add(hubOuter);
+  const hubRace = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.012, 8, 16), darkHubMat);
+  hubRace.position.set(0, y, 0.078);
+  g.add(hubRace);
+  const hubBore = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.135, 14), darkHubMat);
+  hubBore.rotation.x = Math.PI / 2;
+  hubBore.position.set(0, y, 0.02);
+  g.add(hubBore);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #033 Induction Stator (`part_stator`)
+ * Chalk-white & bio-teal Marathon cylindrical stator shell with laminated dark-steel
+ * inner bore ringed internally by 10 gleaming wound copper electromagnetic pole coils.
+ */
+function buildPartStator(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.24, metalness: 0.1 });
+  const tealMat = new THREE.MeshStandardMaterial({
+    color: '#15d4b6',
+    emissive: '#096355',
+    emissiveIntensity: 0.32,
+    roughness: 0.28,
+    metalness: 0.16,
+  });
+  const ironCoreMat = new THREE.MeshStandardMaterial({ color: '#3b4452', roughness: 0.4, metalness: 0.5 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#e88248',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#702e0c',
+    emissiveIntensity: 0.24,
+  });
+
+  const y = 0.2;
+
+  // Hollow outer chalk-white cylindrical shell built from thick ring segments
+  const outerShell = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.21, 24, 1, true), whiteMat);
+  outerShell.rotation.x = Math.PI / 2;
+  outerShell.position.y = y;
+  g.add(outerShell);
+
+  // Thick front & rear white/teal bezel rims enclosing the open hollow stator bore
+  const frontRim = new THREE.Mesh(new THREE.TorusGeometry(0.184, 0.022, 10, 24), whiteMat);
+  frontRim.position.set(0, y, 0.095);
+  g.add(frontRim);
+  const backRim = new THREE.Mesh(new THREE.TorusGeometry(0.184, 0.024, 10, 24), tealMat);
+  backRim.position.set(0, y, -0.095);
+  g.add(backRim);
+
+  // 4 bio-teal Marathon structural mounting lugs around the outer circumference
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const lug = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.068, 0.14), tealMat);
+    lug.position.set(Math.cos(a) * 0.195, y + Math.sin(a) * 0.195, -0.015);
+    lug.rotation.z = a;
+    g.add(lug);
+  }
+
+  // Laminated dark-steel inner ring + 10 copper electromagnetic pole windings around the hollow bore
+  const innerBore = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.18, 20, 1, true), ironCoreMat);
+  innerBore.rotation.x = Math.PI / 2;
+  innerBore.position.y = y;
+  g.add(innerBore);
+
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.044, 0.165), copperMat);
+    pole.position.set(Math.cos(a) * 0.14, y + Math.sin(a) * 0.14, 0);
+    pole.rotation.z = a;
+    g.add(pole);
+
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.018, 0.178), ironCoreMat);
+    tooth.position.set(Math.cos(a) * 0.115, y + Math.sin(a) * 0.115, 0);
+    tooth.rotation.z = a;
+    g.add(tooth);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #034 Servo Drive Motor (`part_servo_motor`)
+ * Ribbed dark-charcoal rectangular electric servo motor body with vivid coral-red/orange
+ * machined end-bells, bolted steel mounting flange, protruding splined drive shaft, and power lead.
+ */
+function buildPartServoMotor(): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: '#2b323e', roughness: 0.44, metalness: 0.46 });
+  const coralMat = new THREE.MeshStandardMaterial({
+    color: '#e66550',
+    roughness: 0.3,
+    metalness: 0.24,
+    emissive: '#5e1e14',
+    emissiveIntensity: 0.2,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#b5c1d0',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#1c2430',
+    emissiveIntensity: 0.16,
+  });
+  const cableMat = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.68, metalness: 0.18 });
+
+  const cy = 0.125;
+
+  // Finned dark charcoal rectangular stator housing
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.24), bodyMat);
+  core.position.set(0, cy, -0.02);
+  g.add(core);
+  for (let i = -3; i <= 3; i++) {
+    const finH = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.014, 0.22), bodyMat);
+    finH.position.set(0, cy + i * 0.028, -0.02);
+    g.add(finH);
+    const finV = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.244, 0.22), bodyMat);
+    finV.position.set(i * 0.028, cy, -0.02);
+    g.add(finV);
+  }
+
+  // Vivid coral-terracotta machined front & rear end-bells
+  const frontBell = new THREE.Mesh(new THREE.BoxGeometry(0.246, 0.246, 0.075), coralMat);
+  frontBell.position.set(0, cy, 0.125);
+  g.add(frontBell);
+  const rearBell = new THREE.Mesh(new THREE.BoxGeometry(0.246, 0.246, 0.085), coralMat);
+  rearBell.position.set(0, cy, -0.175);
+  g.add(rearBell);
+
+  // Heavy bolted brushed-steel front flange plate & circular pilot boss
+  const flange = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.032), steelMat);
+  flange.position.set(0, cy, 0.172);
+  g.add(flange);
+  const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.035, 18), bodyMat);
+  boss.rotation.x = Math.PI / 2;
+  boss.position.set(0, cy, 0.195);
+  g.add(boss);
+
+  // Protruding splined brushed-steel drive shaft
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.115, 14), steelMat);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.set(0, cy, 0.245);
+  g.add(shaft);
+
+  // Flexible matte-black power pigtail cord & plug connector curving off the rear bell
+  const cordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.08, 0.06, -0.2),
+    new THREE.Vector3(0.16, 0.045, -0.14),
+    new THREE.Vector3(0.2, 0.03, -0.02),
+    new THREE.Vector3(0.19, 0.028, 0.11),
+  ]);
+  const cord = new THREE.Mesh(new THREE.TubeGeometry(cordCurve, 12, 0.012, 8, false), cableMat);
+  g.add(cord);
+  const plug = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.02, 0.065, 10), bodyMat);
+  plug.rotation.x = Math.PI / 2;
+  plug.position.set(0.19, 0.028, 0.14);
+  g.add(plug);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #111 Ballistic Turbine Motor (`part_turb_motor`)
+ * High-thrust compact aerospace jet turbine core with bold Traxus safety-orange intake cowl,
+ * 14 silver compressor fan blades around a pointed nose cone, multi-tier titanium exhaust,
+ * and external braided fuel manifold lines.
+ */
+function buildPartTurbMotor(): THREE.Group {
+  const g = new THREE.Group();
+  const orangeCowlMat = new THREE.MeshStandardMaterial({
+    color: '#ef6c16',
+    roughness: 0.28,
+    metalness: 0.16,
+    emissive: '#6e2806',
+    emissiveIntensity: 0.2,
+  });
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#7d8a9c',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#18202c',
+    emissiveIntensity: 0.18,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#252c38', roughness: 0.42, metalness: 0.5 });
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: '#d4dde8',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#222c38',
+    emissiveIntensity: 0.16,
+  });
+
+  const y = 0.185;
+
+  // Bold Traxus safety-orange rounded intake cowl ring
+  const cowlBody = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.185, 0.14, 24, 1, true), orangeCowlMat);
+  cowlBody.rotation.x = Math.PI / 2;
+  cowlBody.position.set(0, y, 0.14);
+  g.add(cowlBody);
+  const cowlLip = new THREE.Mesh(new THREE.TorusGeometry(0.172, 0.022, 10, 24), orangeCowlMat);
+  cowlLip.position.set(0, y, 0.205);
+  g.add(cowlLip);
+
+  // Dark recessed intake backing & 14 gleaming silver angled compressor fan blades
+  const intakeBack = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.06, 20), darkMetalMat);
+  intakeBack.rotation.x = Math.PI / 2;
+  intakeBack.position.set(0, y, 0.12);
+  g.add(intakeBack);
+
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.135, 0.042), bladeMat);
+    blade.position.set(Math.cos(a) * 0.088, y + Math.sin(a) * 0.088, 0.162);
+    blade.rotation.set(0, 0.42, a + Math.PI / 2);
+    g.add(blade);
+  }
+
+  // Pointed aerodynamic silver spinner nose cone
+  const spinner = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.1, 16), bladeMat);
+  spinner.rotation.x = Math.PI / 2;
+  spinner.position.set(0, y, 0.195);
+  g.add(spinner);
+
+  // Stepped machined titanium turbine core & tapered rear exhaust nozzle
+  const midCore = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.174, 0.18, 22), titaniumMat);
+  midCore.rotation.x = Math.PI / 2;
+  midCore.position.set(0, y, -0.01);
+  g.add(midCore);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.014, 8, 22), darkMetalMat);
+  collar.position.set(0, y, -0.095);
+  g.add(collar);
+
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.158, 0.14, 20), titaniumMat);
+  nozzle.rotation.x = Math.PI / 2;
+  nozzle.position.set(0, y, -0.17);
+  g.add(nozzle);
+
+  // Twin external titanium fuel manifold tubes hugging both side flanks
+  for (const sx of [-1, 1]) {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 8), bladeMat);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(sx * 0.178, y - 0.03, 0.0);
+    g.add(tube);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -2974,6 +3685,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   nuc_iso_rod: buildNucIsoRod,
   nuc_breed_rod: buildNucBreedRod,
   nuc_anom_rod: buildNucAnomRod,
+
+  // Batch 04 — Wires, Conduits, Seals & Motors (10 Models)
+  part_plasma_fil: buildPartPlasmaFil,
+  part_alt_wire: buildPartAltWire,
+  part_cond_cable: buildPartCondCable,
+  part_anom_wire: buildPartAnomWire,
+  part_elastomer: buildPartElastomer,
+  part_press_cond: buildPartPressCond,
+  part_kin_rotor: buildPartKinRotor,
+  part_stator: buildPartStator,
+  part_servo_motor: buildPartServoMotor,
+  part_turb_motor: buildPartTurbMotor,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -3026,6 +3749,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'nuc_breed_rod',
     'nuc_anom_rod',
   ]);
+  const batch04Set = new Set<ItemId>([
+    'part_plasma_fil',
+    'part_alt_wire',
+    'part_cond_cable',
+    'part_anom_wire',
+    'part_elastomer',
+    'part_press_cond',
+    'part_kin_rotor',
+    'part_stator',
+    'part_servo_motor',
+    'part_turb_motor',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -3042,9 +3777,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
             )
           : filter === 'plates_rods'
             ? allIds.filter((id) => platesRodsSet.has(id))
-            : filter && filter !== 'all'
-              ? allIds.filter((id) => id.includes(filter))
-              : allIds;
+            : filter === 'batch04'
+              ? allIds.filter((id) => batch04Set.has(id))
+              : filter && filter !== 'all'
+                ? allIds.filter((id) => id.includes(filter))
+                : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
