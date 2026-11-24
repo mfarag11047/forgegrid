@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
 import {
+  createFirstPersonArcBaton,
   createFirstPersonKineticChisel,
   createFirstPersonScanner,
   createFirstPersonSpikeGun,
+  FirstPersonArcBatonRig,
   FirstPersonChiselRig,
   FirstPersonScannerRig,
   FirstPersonSpikeGunRig,
@@ -41,8 +43,7 @@ export class FirstPersonViewmodel {
 
   private chiselRig: FirstPersonChiselRig;
   private chiselSparkLight: THREE.PointLight;
-  private batonCoreMat: THREE.MeshStandardMaterial;
-  private batonFlash: THREE.Mesh;
+  private batonRig: FirstPersonArcBatonRig;
   private spikeRig: FirstPersonSpikeGunRig;
   private muzzleLight: THREE.PointLight;
   private scannerRig: FirstPersonScannerRig;
@@ -65,6 +66,7 @@ export class FirstPersonViewmodel {
   private buildModeBlend = 0; // 0 = interact/mine, 1 = build mode
   private spikePoseBlend = 0; // 0 = standard handheld, 1 = Rail-Spike Launcher stance
   private chiselPoseBlend = 1; // 0 = other tool, 1 = Kinetic Chisel utility stance
+  private batonPoseBlend = 0; // 0 = other tool, 1 = Arc Stun Baton melee stance
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
 
   constructor() {
@@ -82,7 +84,6 @@ export class FirstPersonViewmodel {
     const suitPrimary = new THREE.MeshStandardMaterial({ map: runnerShellTex, roughness: 0.34, metalness: 0.15 });
     const armorDark = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.42, metalness: 0.55 });
     const gloveMat = new THREE.MeshStandardMaterial({ color: '#1f2630', roughness: 0.65, metalness: 0.25 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.22, metalness: 0.85 });
     const trimAccent = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.acidLime,
       emissive: MARATHON_PALETTE.acidLime,
@@ -102,41 +103,10 @@ export class FirstPersonViewmodel {
     this.miningTool.position.set(0, 0.005, -0.275);
     this.rightArm.add(this.miningTool);
 
-    // --- Right Hand Tool A2: Marathon Arc Stun Baton (Melee) ---
-    const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.24, 10), armorDark);
-    batonGrip.position.set(0, 0.04, -0.02);
-    batonGrip.rotation.x = 0.28;
-    this.arcBatonTool.add(batonGrip);
-
-    const batonShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.28, 10), suitPrimary);
-    batonShaft.position.set(0, 0.2, -0.14);
-    batonShaft.rotation.x = -0.82;
-    this.arcBatonTool.add(batonShaft);
-
-    this.batonCoreMat = new THREE.MeshStandardMaterial({
-      color: MARATHON_PALETTE.bioTeal,
-      emissive: MARATHON_PALETTE.bioTeal,
-      emissiveIntensity: 1.35,
-      roughness: 0.15,
-    });
-    for (const px of [-0.028, 0.028]) {
-      const prong = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.16), steelMat);
-      prong.position.set(px, 0.28, -0.27);
-      prong.rotation.x = -0.22;
-      this.arcBatonTool.add(prong);
-    }
-    const arcCore = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 8), this.batonCoreMat);
-    arcCore.rotation.x = Math.PI / 2;
-    arcCore.position.set(0, 0.28, -0.28);
-    this.arcBatonTool.add(arcCore);
-
-    this.batonFlash = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.085, 0),
-      new THREE.MeshBasicMaterial({ color: MARATHON_PALETTE.bioTeal, transparent: true, opacity: 0 })
-    );
-    this.batonFlash.position.set(0, 0.28, -0.35);
-    this.arcBatonTool.add(this.batonFlash);
-    this.arcBatonTool.position.set(-0.02, 0.02, -0.24);
+    // --- Right Hand Tool A2: ARACHNE Arc Stun Baton (`eq_arc_baton` hero 3D model!) ---
+    this.batonRig = createFirstPersonArcBaton();
+    this.arcBatonTool.add(this.batonRig.group);
+    this.arcBatonTool.position.set(0, 0.0, -0.275);
     this.arcBatonTool.visible = false;
     this.rightArm.add(this.arcBatonTool);
 
@@ -309,7 +279,7 @@ export class FirstPersonViewmodel {
     if (this.currentTool === 'interact') {
       const handTint =
         item === 'arc_baton'
-          ? MARATHON_PALETTE.bioTeal
+          ? '#d946ef'
           : item === 'spike_gun'
             ? '#f97316'
             : item === 'scanner'
@@ -389,13 +359,15 @@ export class FirstPersonViewmodel {
   }
 
   public update(dt: number, timeSec: number, motion: ViewmodelMotion): void {
-    // Smoothly blend between Mine/Use posture, Build-Mode posture, Kinetic Chisel, Rail-Spike Launcher, and Telemetry Scanner
+    // Smoothly blend between Mine/Use posture, Build-Mode posture, Kinetic Chisel, Arc Baton, Rail-Spike Launcher, and Scanner
     const targetBuild = this.currentTool !== 'interact' ? 1 : 0;
     this.buildModeBlend += (targetBuild - this.buildModeBlend) * Math.min(1, dt * 10);
     const targetSpike = this.currentTool === 'interact' && this.currentHandItem === 'spike_gun' ? 1 : 0;
     this.spikePoseBlend += (targetSpike - this.spikePoseBlend) * Math.min(1, dt * 12);
     const targetChisel = this.currentTool === 'interact' && this.currentHandItem === 'chisel' ? 1 : 0;
     this.chiselPoseBlend += (targetChisel - this.chiselPoseBlend) * Math.min(1, dt * 12);
+    const targetBaton = this.currentTool === 'interact' && this.currentHandItem === 'arc_baton' ? 1 : 0;
+    this.batonPoseBlend += (targetBaton - this.batonPoseBlend) * Math.min(1, dt * 12);
     const targetScanner = this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
@@ -442,6 +414,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.14, this.chiselPoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.07, this.chiselPoseBlend);
 
+    // Arc Stun Baton tactical melee stance: held slightly raised-right so the striped collar, 5 silver rings & crackling prongs shine
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.30, this.batonPoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.30, this.batonPoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.37, this.batonPoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.02, this.batonPoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.16, this.batonPoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, 0.14, this.batonPoseBlend);
+
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.spikePoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.295, this.spikePoseBlend);
     rPosZ = THREE.MathUtils.lerp(rPosZ, -0.39, this.spikePoseBlend);
@@ -466,7 +446,7 @@ export class FirstPersonViewmodel {
     let lRotY = THREE.MathUtils.lerp(-0.22, -0.38, this.buildModeBlend);
     let lRotZ = THREE.MathUtils.lerp(0.15, 0.28, this.buildModeBlend);
 
-    const oneHandTuck = Math.max(this.spikePoseBlend, this.chiselPoseBlend, this.scannerPoseBlend);
+    const oneHandTuck = Math.max(this.spikePoseBlend, this.chiselPoseBlend, this.batonPoseBlend, this.scannerPoseBlend);
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
     lPosY = THREE.MathUtils.lerp(lPosY, -0.54, oneHandTuck) + equipDropY * 0.6;
     lPosZ = THREE.MathUtils.lerp(lPosZ, -0.44, oneHandTuck);
@@ -479,7 +459,18 @@ export class FirstPersonViewmodel {
     this.chiselSparkLight.intensity = 0;
     this.chiselRig.bladeGroup.position.x = this.miningTool.visible ? Math.sin(timeSec * 24) * 0.002 : 0;
     this.chiselRig.powerLedMat.emissiveIntensity = 1.05 + Math.sin(timeSec * 5) * 0.2;
-    (this.batonFlash.material as THREE.MeshBasicMaterial).opacity = 0;
+
+    // Live crackling violet-magenta plasma filaments on the Arc Stun Baton!
+    this.batonRig.strikeBurstGroup.visible = false;
+    const arcPulse = Math.sin(timeSec * 22) * 0.5 + 0.5;
+    const arcFlicker = Math.sin(timeSec * 47) > -0.35;
+    this.batonRig.arcBoltA.visible = arcFlicker;
+    this.batonRig.arcBoltA.rotation.x = Math.sin(timeSec * 31) * 0.35;
+    this.batonRig.arcBoltB.visible = Math.cos(timeSec * 39) > -0.15;
+    this.batonRig.arcBoltB.rotation.x = Math.cos(timeSec * 27) * 0.45;
+    this.batonRig.arcMat.emissiveIntensity = 1.85 + arcPulse * 0.65;
+    this.batonRig.arcCoreMat.emissiveIntensity = 2.4 + arcPulse * 0.85;
+    this.batonRig.arcLight.intensity = this.arcBatonTool.visible ? 0.5 + arcPulse * 0.35 : 0;
     this.spikeRig.muzzleFlashGroup.visible = false;
     this.muzzleLight.intensity = 0;
     this.spikeRig.slideGroup.position.x = 0;
@@ -506,27 +497,52 @@ export class FirstPersonViewmodel {
       const t = Math.min(1, this.actionTimer / this.actionDuration);
 
       if (this.actionType === 'mine') {
-        // Snappy windup -> forward kinetic chisel thrust / baton strike -> damped settle
-        const strike = t < 0.26 ? -Math.sin((t / 0.26) * Math.PI * 0.5) * 0.32 : Math.sin(((t - 0.26) / 0.74) * Math.PI);
-        rPosZ -= strike * 0.14;
-        rPosY -= Math.max(0, strike) * 0.065;
-        rRotX -= strike * 0.58;
-        rRotZ += strike * 0.18;
+        if (this.arcBatonTool.visible) {
+          // Sweeping diagonal Arc Stun Baton melee slash: quick windup right-up -> snappy slash across-down -> settle!
+          const slash =
+            t < 0.22
+              ? -Math.sin((t / 0.22) * Math.PI * 0.5) * 0.42
+              : Math.sin(((t - 0.22) / 0.78) * Math.PI);
+          rPosX -= slash * 0.24;
+          rPosY -= Math.max(0, slash) * 0.08 - Math.min(0, slash) * 0.09;
+          rPosZ -= Math.max(0, slash) * 0.12;
+          rRotX -= slash * 0.52;
+          rRotY += slash * 0.55;
+          rRotZ += slash * 0.68;
 
-        // High-frequency reciprocating sawtooth blade jackhammer + glowing power surge while cutting!
-        if (this.miningTool.visible && t > 0.18 && t < 0.82) {
-          this.chiselRig.bladeGroup.position.x = -0.018 + Math.sin(timeSec * 85) * 0.024;
-          this.chiselRig.powerLedMat.emissiveIntensity = 2.6;
-        }
+          // Blazing violet-magenta plasma arc discharge burst at impact apex!
+          if (t > 0.24 && t < 0.72) {
+            const flash = Math.sin(((t - 0.24) / 0.48) * Math.PI);
+            this.batonRig.arcBoltA.visible = true;
+            this.batonRig.arcBoltB.visible = true;
+            this.batonRig.arcMat.emissiveIntensity = 2.8 + flash * 2.0;
+            this.batonRig.arcCoreMat.emissiveIntensity = 3.5 + flash * 2.5;
+            this.batonRig.strikeBurstGroup.visible = true;
+            this.batonRig.strikeBurstGroup.scale.setScalar(0.8 + flash * 1.45);
+            this.batonRig.strikeBurstGroup.rotation.x = timeSec * 34;
+            this.batonRig.strikeBurstGroup.traverse((obj) => {
+              const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+              if (m && 'opacity' in m) m.opacity = flash * 0.95;
+            });
+            this.batonRig.arcLight.intensity = 1.2 + flash * 3.0;
+          }
+        } else {
+          // Snappy windup -> forward kinetic chisel thrust -> damped settle
+          const strike = t < 0.26 ? -Math.sin((t / 0.26) * Math.PI * 0.5) * 0.32 : Math.sin(((t - 0.26) / 0.74) * Math.PI);
+          rPosZ -= strike * 0.14;
+          rPosY -= Math.max(0, strike) * 0.065;
+          rRotX -= strike * 0.58;
+          rRotZ += strike * 0.18;
 
-        // Spark burst right at strike apex
-        if (t > 0.28 && t < 0.72) {
-          const flash = Math.sin(((t - 0.28) / 0.44) * Math.PI);
-          if (this.arcBatonTool.visible) {
-            (this.batonFlash.material as THREE.MeshBasicMaterial).opacity = flash * 0.95;
-            this.batonFlash.scale.setScalar(0.8 + flash * 1.3);
-            this.batonFlash.rotation.z = timeSec * 18;
-          } else {
+          // High-frequency reciprocating sawtooth blade jackhammer + glowing power surge while cutting!
+          if (this.miningTool.visible && t > 0.18 && t < 0.82) {
+            this.chiselRig.bladeGroup.position.x = -0.018 + Math.sin(timeSec * 85) * 0.024;
+            this.chiselRig.powerLedMat.emissiveIntensity = 2.6;
+          }
+
+          // Spark burst right at strike apex
+          if (t > 0.28 && t < 0.72) {
+            const flash = Math.sin(((t - 0.28) / 0.44) * Math.PI);
             this.chiselRig.sparkBurstGroup.visible = true;
             this.chiselRig.sparkBurstGroup.scale.setScalar(0.7 + flash * 1.15);
             this.chiselRig.sparkBurstGroup.rotation.x = timeSec * 28;
@@ -671,9 +687,6 @@ export class FirstPersonViewmodel {
       this.buildHoloCube.rotation.x = timeSec * 1.3;
       this.buildHoloCube.position.y = 0.08 + Math.sin(timeSec * 3.5) * 0.008;
       this.buildHoloRing.rotation.z = -timeSec * 2.0;
-    }
-    if (this.arcBatonTool.visible) {
-      this.batonCoreMat.emissiveIntensity = 1.05 + Math.sin(timeSec * 14) * 0.45;
     }
   }
 }

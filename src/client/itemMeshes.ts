@@ -8687,125 +8687,254 @@ export function createFirstPersonScanner(): FirstPersonScannerRig {
   };
 }
 
+export interface FirstPersonArcBatonRig {
+  group: THREE.Group;
+  arcMat: THREE.MeshStandardMaterial;
+  arcCoreMat: THREE.MeshStandardMaterial;
+  arcBoltA: THREE.Group;
+  arcBoltB: THREE.Group;
+  strikeBurstGroup: THREE.Group;
+  arcLight: THREE.PointLight;
+}
+
 /**
- * Arc Baton (`eq_arc_baton`)
- * Sleek matte-black Marathon tactical shock baton with textured handle shaft,
- * diagonal white-striped collar, metallic ribbed capacitor shroud, and twin
- * glowing violet-magenta plasma arc prongs with live discharge filament.
+ * Shared Arc Stun Baton (`eq_arc_baton`) core assembly.
+ * Sleek ARACHNE matte-black Marathon tactical shock baton with ribbed handle shaft,
+ * diagonal white-striped collar, metallic 5-ring capacitor shroud, glowing plasma status bar,
+ * twin violet-magenta plasma arc prongs, and live alternating discharge filaments.
  */
-function buildEqArcBaton(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqArcBatonCore(): {
+  root: THREE.Group;
+  arcMat: THREE.MeshStandardMaterial;
+  arcCoreMat: THREE.MeshStandardMaterial;
+  arcBoltA: THREE.Group;
+  arcBoltB: THREE.Group;
+  strikeBurstGroup: THREE.Group;
+  arcLight: THREE.PointLight;
+} {
   const root = new THREE.Group();
-  // Diagonal horizontal presentation across the belt deck
-  root.rotation.set(0, -0.68, 0);
-  g.add(root);
 
   const blackMat = new THREE.MeshStandardMaterial({
-    color: '#232831',
-    roughness: 0.62,
-    metalness: 0.26,
+    color: '#20252e',
+    roughness: 0.56,
+    metalness: 0.3,
   });
   const gripMat = new THREE.MeshStandardMaterial({
-    color: '#1b1f27',
+    color: '#171b22',
     roughness: 0.78,
     metalness: 0.16,
   });
   const silverMat = new THREE.MeshStandardMaterial({
-    color: '#b8c4d2',
-    roughness: 0.24,
-    metalness: 0.5,
+    color: '#c4d0de',
+    roughness: 0.2,
+    metalness: 0.66,
     emissive: '#1e2733',
     emissiveIntensity: 0.18,
   });
   const stripeMat = new THREE.MeshStandardMaterial({
-    color: '#e6ecf2',
-    roughness: 0.34,
+    color: '#eceff2',
+    roughness: 0.3,
     metalness: 0.12,
   });
   const arcMat = new THREE.MeshStandardMaterial({
     color: '#f7a8ff',
     emissive: '#d946ef',
-    emissiveIntensity: 2.0,
+    emissiveIntensity: 2.1,
     roughness: 0.14,
   });
   const arcCoreMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: '#f0abfc',
-    emissiveIntensity: 2.4,
+    emissiveIntensity: 2.6,
     roughness: 0.1,
   });
 
-  // Main baton handle shaft along X axis
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.034, 0.26, 18), gripMat);
+  // Main baton handle shaft along X axis + tactile rubber grip rings
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.033, 0.27, 18), gripMat);
   handle.rotation.z = Math.PI / 2;
-  handle.position.set(0.14, 0.052, 0);
+  handle.position.set(0.145, 0.052, 0);
   root.add(handle);
 
-  // Flared pommel cap at rear
-  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.036, 18), blackMat);
+  for (let gi = 0; gi < 4; gi++) {
+    const gRing = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0045, 8, 18), blackMat);
+    gRing.rotation.y = Math.PI / 2;
+    gRing.position.set(0.075 + gi * 0.048, 0.052, 0);
+    root.add(gRing);
+  }
+
+  // Flared pommel cap at rear with subtle metallic ring
+  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.043, 0.038, 18), blackMat);
   pommel.rotation.z = Math.PI / 2;
-  pommel.position.set(0.282, 0.052, 0);
+  pommel.position.set(0.288, 0.052, 0);
   root.add(pommel);
 
-  // Crisp banded white-and-black collar accent ring
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.04, 0.046, 18), blackMat);
+  const pommelTrim = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.004, 8, 18), silverMat);
+  pommelTrim.rotation.y = Math.PI / 2;
+  pommelTrim.position.set(0.272, 0.052, 0);
+  root.add(pommelTrim);
+
+  // Crisp banded white-and-black diagonal striped collar accent ring
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.048, 18), blackMat);
   collar.rotation.z = Math.PI / 2;
   collar.position.set(0.0, 0.052, 0);
   root.add(collar);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.008, 0.01), stripeMat);
-    stripe.position.set(0.0, 0.052 + Math.sin(a) * 0.042, Math.cos(a) * 0.042);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.009, 0.011), stripeMat);
+    stripe.position.set(0.0, 0.052 + Math.sin(a) * 0.043, Math.cos(a) * 0.043);
     stripe.rotation.set(-a, 0.38, 0);
     root.add(stripe);
   }
 
-  // Stepped forward emitter shroud with 5 gleaming silver capacitor cooling rings
-  const emitterBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.155, 20), blackMat);
+  // Stepped forward emitter shroud with 5 gleaming silver capacitor cooling rings + plasma charge strips
+  const emitterBody = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.042, 0.16, 20), blackMat);
   emitterBody.rotation.z = Math.PI / 2;
-  emitterBody.position.set(-0.095, 0.052, 0);
+  emitterBody.position.set(-0.096, 0.052, 0);
   root.add(emitterBody);
 
   for (let i = 0; i < 5; i++) {
-    const rx = -0.045 - i * 0.026;
-    const rr = 0.045 + i * 0.0022;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.0062, 8, 20), silverMat);
+    const rx = -0.044 - i * 0.027;
+    const rr = 0.046 + i * 0.0023;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.0065, 8, 22), silverMat);
     ring.rotation.y = Math.PI / 2;
     ring.position.set(rx, 0.052, 0);
     root.add(ring);
   }
 
+  // Glowing violet-magenta capacitor status rails embedded along top & bottom of emitter shroud
+  for (const sy of [-1, 1] as const) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.008, 0.014), arcMat);
+    rail.position.set(-0.098, 0.052 + sy * 0.049, 0);
+    root.add(rail);
+  }
+
   // Twin flared emitter collar + glowing violet-magenta arc prongs
-  const headCap = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.054, 0.024, 18), blackMat);
+  const headCap = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.056, 0.026, 18), blackMat);
   headCap.rotation.z = Math.PI / 2;
-  headCap.position.set(-0.182, 0.052, 0);
+  headCap.position.set(-0.184, 0.052, 0);
   root.add(headCap);
 
-  for (const sz of [-1, 1]) {
-    // Dark base electrode post
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.02), silverMat);
-    post.position.set(-0.205, 0.052, sz * 0.034);
+  for (const sz of [-1, 1] as const) {
+    // Brushed-steel electrode post
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.022), silverMat);
+    post.position.set(-0.208, 0.052, sz * 0.036);
     root.add(post);
+
+    // Outer metallic guard cheek at prong root
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.028, 0.008), blackMat);
+    guard.position.set(-0.222, 0.052, sz * 0.05);
+    root.add(guard);
+
     // Glowing violet-magenta outer plasma prong
-    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.02, 0.022), arcMat);
-    prong.position.set(-0.252, 0.052, sz * 0.036);
-    prong.rotation.y = sz * 0.14;
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.022, 0.023), arcMat);
+    prong.position.set(-0.26, 0.052, sz * 0.038);
+    prong.rotation.y = sz * 0.12;
     root.add(prong);
+
     // Bright white-violet inner core filament
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.011, 0.012), arcCoreMat);
-    core.position.set(-0.256, 0.052, sz * 0.033);
-    core.rotation.y = sz * 0.14;
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.012, 0.012), arcCoreMat);
+    core.position.set(-0.264, 0.052, sz * 0.034);
+    core.rotation.y = sz * 0.12;
     root.add(core);
   }
 
-  // Jagged violet plasma arc snapping between the twin tips
-  const pA = new THREE.Vector3(-0.285, 0.052, -0.026);
-  const pMid = new THREE.Vector3(-0.296, 0.059, 0.0);
-  const pB = new THREE.Vector3(-0.285, 0.052, 0.026);
-  addStrut(root, pA, pMid, 0.0045, arcCoreMat);
-  addStrut(root, pMid, pB, 0.0045, arcCoreMat);
+  // Live alternating jagged plasma arcs snapping between the twin tips (`arcBoltA` & `arcBoltB`)
+  const arcBoltA = new THREE.Group();
+  const a1 = new THREE.Vector3(-0.285, 0.052, -0.028);
+  const a2 = new THREE.Vector3(-0.302, 0.062, -0.008);
+  const a3 = new THREE.Vector3(-0.292, 0.046, 0.01);
+  const a4 = new THREE.Vector3(-0.285, 0.052, 0.028);
+  addStrut(arcBoltA, a1, a2, 0.005, arcCoreMat);
+  addStrut(arcBoltA, a2, a3, 0.0045, arcCoreMat);
+  addStrut(arcBoltA, a3, a4, 0.005, arcCoreMat);
+  root.add(arcBoltA);
 
+  const arcBoltB = new THREE.Group();
+  const b1 = new THREE.Vector3(-0.262, 0.052, -0.03);
+  const b2 = new THREE.Vector3(-0.278, 0.042, -0.006);
+  const b3 = new THREE.Vector3(-0.27, 0.064, 0.012);
+  const b4 = new THREE.Vector3(-0.262, 0.052, 0.03);
+  addStrut(arcBoltB, b1, b2, 0.0042, arcMat);
+  addStrut(arcBoltB, b2, b3, 0.0042, arcCoreMat);
+  addStrut(arcBoltB, b3, b4, 0.0042, arcMat);
+  root.add(arcBoltB);
+
+  // Multi-plane electric discharge burst at the twin prong tips (flares brightly on melee strike!)
+  const strikeBurstGroup = new THREE.Group();
+  strikeBurstGroup.position.set(-0.295, 0.052, 0);
+  strikeBurstGroup.visible = false;
+
+  const burstOuterMat = new THREE.MeshBasicMaterial({
+    color: '#d946ef',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const burstCoreMat = new THREE.MeshBasicMaterial({
+    color: '#fdf4ff',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  for (let fi = 0; fi < 3; fi++) {
+    const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.11), burstOuterMat);
+    fin.rotation.x = (fi * Math.PI) / 3;
+    strikeBurstGroup.add(fin);
+  }
+  const coreSpark = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), burstCoreMat);
+  strikeBurstGroup.add(coreSpark);
+  root.add(strikeBurstGroup);
+
+  const arcLight = new THREE.PointLight('#e879f9', 0.45, 2.4);
+  arcLight.position.set(-0.28, 0.08, 0);
+  root.add(arcLight);
+
+  return { root, arcMat, arcCoreMat, arcBoltA, arcBoltB, strikeBurstGroup, arcLight };
+}
+
+/**
+ * Arc Baton (`eq_arc_baton`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqArcBaton(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqArcBatonCore();
+  // Diagonal horizontal presentation across the belt deck
+  root.rotation.set(0, -0.68, 0);
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Arc Stun Baton (`eq_arc_baton`),
+ * angled upward-forward in a tactical melee grip so the Runner's gloved hand wraps the
+ * ribbed matte-black shaft beneath the striped collar, 5 silver capacitor rings, and live
+ * crackling violet-magenta plasma prongs.
+ */
+export function createFirstPersonArcBaton(): FirstPersonArcBatonRig {
+  const group = new THREE.Group();
+  const core = buildEqArcBatonCore();
+
+  const mount = new THREE.Group();
+  // Point prongs straight forward along -Z, then pitch upward ~44° in heroic melee-ready angle
+  mount.rotation.order = 'XYZ';
+  mount.rotation.set(0.76, -Math.PI / 2, 0);
+  mount.scale.setScalar(1.22);
+  // Shift handle shaft grip center (0.145, 0.052, 0) cleanly to (0, 0, 0) inside right hand
+  core.root.position.set(-0.145, -0.052, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    arcMat: core.arcMat,
+    arcCoreMat: core.arcCoreMat,
+    arcBoltA: core.arcBoltA,
+    arcBoltB: core.arcBoltB,
+    strikeBurstGroup: core.strikeBurstGroup,
+    arcLight: core.arcLight,
+  };
 }
 
 export interface FirstPersonSpikeGunRig {
