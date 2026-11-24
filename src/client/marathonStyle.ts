@@ -635,6 +635,149 @@ export function createRampSideFasciaTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-03 Glass Foundation optical glazing overlay texture (Marathon 2025 Graphic Realism):
+ * Translucent cyan-tinted armored glass with subtle frosted-white etched corner measurement brackets,
+ * ruler ticks along the 2x2 quadrant edges, and faint "+" center alignment marks.
+ */
+export function createGlassDeckEtchTexture(): THREE.CanvasTexture {
+  const key = 'ar03_glass_deck_etch';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Soft translucent cyan-tinted armored glass fill
+  ctx.fillStyle = 'rgba(145, 212, 242, 0.34)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle diagonal specular reflection sheen across the panes
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, 'rgba(230, 248, 255, 0.22)');
+  grad.addColorStop(0.42, 'rgba(154, 208, 236, 0.04)');
+  grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.16)');
+  grad.addColorStop(1, 'rgba(130, 198, 232, 0.06)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Etched frosted-white optical ticks & corner brackets inside each of the 4 quadrants (2x2 grid)
+  const qSize = size / 2;
+  ctx.strokeStyle = 'rgba(236, 246, 252, 0.72)';
+  ctx.fillStyle = 'rgba(236, 246, 252, 0.68)';
+  ctx.lineWidth = 2.5;
+  for (let qx = 0; qx < 2; qx++) {
+    for (let qy = 0; qy < 2; qy++) {
+      const x0 = qx * qSize + 18;
+      const y0 = qy * qSize + 18;
+      const x1 = (qx + 1) * qSize - 18;
+      const y1 = (qy + 1) * qSize - 18;
+      const b = 16;
+
+      // 4 crisp etched L-brackets per glass pane
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + b); ctx.lineTo(x0, y0); ctx.lineTo(x0 + b, y0);
+      ctx.moveTo(x1 - b, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + b);
+      ctx.moveTo(x0, y1 - b); ctx.lineTo(x0, y1); ctx.lineTo(x0 + b, y1);
+      ctx.moveTo(x1 - b, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - b);
+      ctx.stroke();
+
+      // Subtle optical measurement ticks along pane perimeter
+      for (let ti = 1; ti <= 3; ti++) {
+        const tx = x0 + ((x1 - x0) * ti) / 4;
+        ctx.fillRect(tx - 1, y0, 2, 6);
+        ctx.fillRect(tx - 1, y1 - 6, 2, 6);
+      }
+
+      // Faint "+" registration crosshair at pane center
+      const cx = (x0 + x1) * 0.5;
+      const cy = (y0 + y1) * 0.5;
+      ctx.fillRect(cx - 7, cy - 1, 14, 2);
+      ctx.fillRect(cx - 1, cy - 7, 2, 14);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * AR-03 Glass Foundation CYBERACME Swiss-International perimeter fascia texture:
+ * Stark matte-carbon beam bearing crisp white "AR-03 // OPTIC DECK", "+ CYBERACME" micro-header,
+ * dot-matrix cluster, bio-teal accent bar, and hot-magenta gasket tick.
+ */
+export function createGlassFoundationFasciaTexture(): THREE.CanvasTexture {
+  const key = 'ar03_glass_side';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte-carbon beam face
+  ctx.fillStyle = '#14181f';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle top bevel sheen
+  ctx.fillStyle = '#293240';
+  ctx.fillRect(0, 0, w, 5);
+
+  // Upper micro-header "+ CYBERACME" + dot-matrix cluster
+  ctx.fillStyle = '#15d4b6';
+  ctx.fillRect(18, 18, 12, 3);
+  ctx.fillRect(22.5, 13.5, 3, 12);
+
+  ctx.fillStyle = '#9aa8b8';
+  ctx.textAlign = 'left';
+  ctx.font = '800 20px Consolas, "Courier New", monospace';
+  ctx.fillText('CYBERACME', 38, 28);
+
+  // Tiny dot-matrix telemetry cluster top-right
+  ctx.fillStyle = '#64748b';
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 8; c++) {
+      if ((r * 5 + c * 7) % 3 !== 0) {
+        ctx.fillRect(w - 110 + c * 11, 13 + r * 9, 6, 4);
+      }
+    }
+  }
+
+  // Bold stark chalk-white stencil "AR-03 // OPTIC DECK"
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 46px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-03', 18, 86);
+
+  ctx.fillStyle = '#15d4b6';
+  ctx.font = '900 34px Consolas, "Courier New", monospace';
+  ctx.fillText('//', 162, 83);
+
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '800 34px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('OPTIC DECK', 214, 83);
+
+  // Bottom Bio-Teal stripe + surgical Hot-Magenta accent notch
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.fillRect(18, h - 18, w - 76, 8);
+  ctx.fillStyle = MARATHON_PALETTE.magenta;
+  ctx.fillRect(w - 50, h - 18, 32, 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */

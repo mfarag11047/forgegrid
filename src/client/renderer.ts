@@ -63,6 +63,8 @@ import {
   createBuildHoloGridTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
+  createGlassDeckEtchTexture,
+  createGlassFoundationFasciaTexture,
   createHazardChevronTexture,
   createRampDeckTexture,
   createRampSideFasciaTexture,
@@ -4307,47 +4309,220 @@ export class WorldRenderer {
     }
 
     if (type === 'glass_foundation') {
-      // Steel-framed panoramic observation deck with translucent glass & amber underside trusses (matching Image 2!)
-      const frameY = FLOOR_HEIGHT - 0.07;
-      for (const s of [-0.93, 0.93]) {
-        const beamX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.14), darkSteelMat);
-        beamX.position.set(0, frameY, s);
+      // =========================================================================
+      // AR-03 GLASS FOUNDATION (CYBERACME) — 2m × 1m × 2m Observation Skybridge Deck
+      // Matches Architectural Refresh Concept Catalog:
+      //  - Matte-carbon anodized upper perimeter fascia beams ("AR-03 // OPTIC DECK",
+      //    "+ CYBERACME", Bio-Teal & Hot-Magenta trim) framing a crisp 2×2 mullion grid
+      //  - Flush crystal-clear cyan-tinted armored glass slab with etched corner optical
+      //    measurement brackets & "+" registration marks (top dead-flush at y = 1.00m)
+      //  - Open see-through sculpted structural underside trusses in Glossy Bio-Teal
+      //    (#15d4b6) polymer and Chalk-White (#eceff2) diagonal braces, clamped with
+      //    Hot-Magenta (#eb3678) rubber gasket collars & exposed brushed-chrome bolts
+      // =========================================================================
+      const arCarbonMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.carbon,
+        roughness: 0.44,
+        metalness: 0.44,
+      });
+      const arDarkRubberMat = new THREE.MeshStandardMaterial({
+        color: '#0e1116',
+        roughness: 0.84,
+        metalness: 0.1,
+      });
+      const arTealMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        roughness: 0.2,
+        metalness: 0.12,
+      });
+      const arWhiteMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.chalkWhite,
+        roughness: 0.26,
+        metalness: 0.08,
+      });
+      const arMagentaMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.magenta,
+        roughness: 0.24,
+        metalness: 0.1,
+      });
+      const arChromeMat = new THREE.MeshStandardMaterial({
+        color: '#d4dde8',
+        roughness: 0.24,
+        metalness: 0.8,
+      });
+      const arGlassDeckMat = new THREE.MeshPhysicalMaterial({
+        map: createGlassDeckEtchTexture(),
+        color: '#b8e6ff',
+        transparent: true,
+        opacity: 0.88,
+        roughness: 0.06,
+        metalness: 0.12,
+        reflectivity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const arGlassFasciaMat = new THREE.MeshStandardMaterial({
+        map: createGlassFoundationFasciaTexture(),
+        roughness: 0.34,
+        metalness: 0.22,
+      });
+
+      // 1. Heavy matte-carbon upper structural perimeter fascia beams (y = 0.72..1.00m) + 2×2 cross mullions
+      const beamH = 0.28;
+      const beamY = FLOOR_HEIGHT - beamH * 0.5;
+      for (const s of [-0.935, 0.935]) {
+        const beamX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.01, beamH, 0.125), arCarbonMat);
+        beamX.position.set(0, beamY, s);
         beamX.castShadow = true;
+        beamX.receiveShadow = true;
         group.add(beamX);
 
-        const beamZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, TILE_SIZE), darkSteelMat);
-        beamZ.position.set(s, frameY, 0);
+        const beamZ = new THREE.Mesh(new THREE.BoxGeometry(0.125, beamH, TILE_SIZE - 0.01), arCarbonMat);
+        beamZ.position.set(s, beamY, 0);
         beamZ.castShadow = true;
+        beamZ.receiveShadow = true;
         group.add(beamZ);
       }
 
-      // Cross mullions dividing the glass floor into a crisp 2×2 structural grid
-      const mullionX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.1, 0.07), darkSteelMat);
-      mullionX.position.set(0, frameY, 0);
+      // Crisp 2×2 inner anodized cross-mullions supporting the 4 armored glass panes
+      const mullionX = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.24, 0.11, 0.075), arCarbonMat);
+      mullionX.position.set(0, FLOOR_HEIGHT - 0.065, 0);
       group.add(mullionX);
-      const mullionZ = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, TILE_SIZE - 0.16), darkSteelMat);
-      mullionZ.position.set(0, frameY, 0);
+      const mullionZ = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.11, TILE_SIZE - 0.24), arCarbonMat);
+      mullionZ.position.set(0, FLOOR_HEIGHT - 0.065, 0);
       group.add(mullionZ);
 
-      // Tempered transparent glass top slab
-      const glassTop = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.05, TILE_SIZE - 0.16), glassMat);
-      glassTop.position.set(0, FLOOR_HEIGHT - 0.03, 0);
-      glassTop.receiveShadow = true;
+      // Center chrome hub cap at the 2×2 mullion intersection (with subtle Hot-Magenta gasket collar below)
+      const centerHub = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.13, 0.16), arCarbonMat);
+      centerHub.position.set(0, FLOOR_HEIGHT - 0.08, 0);
+      group.add(centerHub);
+      const centerMagenta = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.18), arMagentaMat);
+      centerMagenta.position.set(0, FLOOR_HEIGHT - 0.155, 0);
+      group.add(centerMagenta);
+
+      // Flush tempered optical glass top slab (top surface dead-flush at y = 1.00m)
+      const glassTop = new THREE.Mesh(new THREE.PlaneGeometry(TILE_SIZE - 0.24, TILE_SIZE - 0.24), arGlassDeckMat);
+      glassTop.rotation.x = -Math.PI / 2;
+      glassTop.position.set(0, FLOOR_HEIGHT - 0.012, 0);
       group.add(glassTop);
 
-      // Bold Traxus amber-orange triangular support gussets beneath the frame (matching Image 2!)
+      // 2. All 4 sculpted sides: CYBERACME Swiss fascia strip + Glossy Bio-Teal angled corner gussets + open truss window
       const gussetShape = new THREE.Shape();
-      gussetShape.moveTo(-0.88, 0.84);
-      gussetShape.lineTo(0.88, 0.84);
-      gussetShape.lineTo(0.88, 0.18);
+      gussetShape.moveTo(0, 0);
+      gussetShape.lineTo(0.68, 0);
+      gussetShape.lineTo(0.68, 0.16);
+      gussetShape.lineTo(0.22, 0.62);
+      gussetShape.lineTo(0, 0.62);
       gussetShape.closePath();
-      const gussetGeo = new THREE.ExtrudeGeometry(gussetShape, { depth: 0.09, bevelEnabled: false });
-      for (const gz of [-0.95, 0.86]) {
-        const gMesh = new THREE.Mesh(gussetGeo, amberTrimMat);
-        gMesh.position.set(0, 0, gz);
-        gMesh.castShadow = true;
-        group.add(gMesh);
+      const sideGussetGeo = new THREE.ExtrudeGeometry(gussetShape, {
+        depth: 0.085,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.014,
+        bevelSegments: 2,
+      });
+      sideGussetGeo.translate(0, 0, -0.0425);
+
+      for (let fi = 0; fi < 4; fi++) {
+        const face = new THREE.Group();
+        face.rotation.y = fi * (Math.PI / 2);
+
+        // Crisp "AR-03 // OPTIC DECK" Swiss graphic fascia plaque mounted flush on the upper carbon beam
+        const fascia = new THREE.Mesh(new THREE.PlaneGeometry(1.74, 0.255), arGlassFasciaMat);
+        fascia.position.set(0, beamY, 0.999);
+        face.add(fascia);
+
+        // Left & Right sculpted Glossy Bio-Teal diagonal corner gusset brackets beneath the upper beam
+        const leftG = new THREE.Mesh(sideGussetGeo, arTealMat);
+        leftG.position.set(-0.92, 0.08, 0.91);
+        leftG.castShadow = true;
+        face.add(leftG);
+
+        const rightG = new THREE.Mesh(sideGussetGeo, arTealMat);
+        rightG.scale.x = -1;
+        rightG.position.set(0.92, 0.08, 0.91);
+        rightG.castShadow = true;
+        face.add(rightG);
+
+        // Chalk-White inner diagonal truss struts framing the open architectural truss window
+        for (const sSign of [-1, 1] as const) {
+          const whiteBrace = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.075, 0.09), arWhiteMat);
+          whiteBrace.position.set(sSign * 0.42, 0.42, 0.89);
+          whiteBrace.rotation.z = sSign * 0.72;
+          whiteBrace.castShadow = true;
+          face.add(whiteBrace);
+
+          // Exposed brushed-chrome mounting bolts on the bio-teal gusset cheeks
+          for (const [bx, by] of [
+            [sSign * 0.84, 0.62],
+            [sSign * 0.84, 0.2],
+            [sSign * 0.36, 0.16],
+          ]) {
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 6), arChromeMat);
+            bolt.rotation.x = Math.PI / 2;
+            bolt.position.set(bx, by, 0.96);
+            face.add(bolt);
+          }
+        }
+
+        // Sleek matte-carbon lower horizontal edge tie-beam (with Hot-Magenta center lock tab)
+        const botBeam = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.08, 0.1), arCarbonMat);
+        botBeam.position.set(0, 0.04, 0.92);
+        face.add(botBeam);
+
+        const botAccent = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.115), arMagentaMat);
+        botAccent.position.set(0, 0.045, 0.92);
+        face.add(botAccent);
+
+        group.add(face);
       }
+
+      // 3. Underside interior X-truss beams (Chalk-White + Bio-Teal sleeves) visible right through the glass top!
+      const diagLen = Math.hypot(1.56, 1.56);
+      for (const rotY of [Math.PI / 4, -Math.PI / 4]) {
+        const underWhite = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 0.085, 0.095), arWhiteMat);
+        underWhite.position.set(0, 0.56, 0);
+        underWhite.rotation.y = rotY;
+        underWhite.castShadow = true;
+        group.add(underWhite);
+
+        const underTeal = new THREE.Mesh(new THREE.BoxGeometry(diagLen * 0.56, 0.105, 0.115), arTealMat);
+        underTeal.position.set(0, 0.56, 0);
+        underTeal.rotation.y = rotY;
+        group.add(underTeal);
+      }
+
+      // 4. Corner vertical structural columns with Glossy Bio-Teal bumper pods & Hot-Magenta gasket rings
+      const tealCornerGeo = createRoundedBoxGeometry(0.145, 0.15, 0.145, 0.032, 2);
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          const cxCorner = sx * 0.925;
+          const czCorner = sz * 0.925;
+
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.68, 0.125), arCarbonMat);
+          post.position.set(cxCorner, 0.38, czCorner);
+          group.add(post);
+
+          const footCap = new THREE.Mesh(tealCornerGeo, arTealMat);
+          footCap.position.set(cxCorner, 0.115, czCorner);
+          footCap.castShadow = true;
+          group.add(footCap);
+
+          const gasket = new THREE.Mesh(new THREE.BoxGeometry(0.152, 0.032, 0.152), arMagentaMat);
+          gasket.position.set(cxCorner, 0.705, czCorner);
+          group.add(gasket);
+
+          // Tiny flush Bio-Teal top corner alignment pad matching AR-01's corner rhythm
+          const topCornerPad = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.016, 0.13), arTealMat);
+          topCornerPad.position.set(sx * 0.92, FLOOR_HEIGHT - 0.004, sz * 0.92);
+          group.add(topCornerPad);
+
+          const botRubber = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.14), arDarkRubberMat);
+          botRubber.position.set(cxCorner, 0.02, czCorner);
+          group.add(botRubber);
+        }
+      }
+
       return group;
     }
 
