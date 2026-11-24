@@ -9,6 +9,7 @@ import {
 import {
   BeltSnapTarget,
   BUILDING_FOOTPRINTS,
+  BUILDING_LIST,
   BUILDING_PORTS,
   BUILDINGS,
   canUpgradeBuildingInPlace,
@@ -64,11 +65,51 @@ import { VirtualGamepadCursor } from './virtualCursor';
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
 // Opt-in 3D item showcase mode (?itemGallery=ores or ?itemGallery=all)
-const galleryParam = new URLSearchParams(window.location.search).get('itemGallery');
+const searchParams = new URLSearchParams(window.location.search);
+const galleryParam = searchParams.get('itemGallery');
+const buildingGalleryParam = searchParams.get('buildingGallery');
 if (galleryParam !== null) {
   mountItemShowcase(canvas, galleryParam || 'all');
+} else if (buildingGalleryParam !== null) {
+  mountBuildingThumbGallery(canvas, buildingGalleryParam || 'all');
 } else {
   bootGame();
+}
+
+function mountBuildingThumbGallery(targetCanvas: HTMLCanvasElement, filter: string): void {
+  const hud = document.getElementById('hud');
+  if (hud) hud.style.display = 'none';
+  targetCanvas.style.display = 'none';
+  const renderer = new WorldRenderer(targetCanvas);
+  const all = BUILDING_LIST;
+  const list =
+    filter === '1'
+      ? all.slice(0, 21)
+      : filter === '2'
+        ? all.slice(21)
+        : filter === 'all'
+          ? all
+          : all.filter((b) => filter.split(',').includes(b.type));
+
+  const wrap = document.createElement('div');
+  wrap.style.cssText =
+    'position:fixed;inset:0;background:#0b0e13;padding:12px;overflow:auto;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-content:start;font-family:Consolas,monospace;color:#eceff2;z-index:999;';
+  if (list.length <= 12) wrap.style.gridTemplateColumns = 'repeat(4,1fr)';
+  for (const def of list) {
+    const card = document.createElement('div');
+    card.style.cssText =
+      'background:#141a22;border:1px solid rgba(236,239,242,0.22);border-radius:3px;overflow:hidden;display:flex;flex-direction:column;';
+    const img = document.createElement('img');
+    img.src = renderer.getBuildingThumbnail(def.type);
+    img.style.cssText = 'width:100%;aspect-ratio:16/10;object-fit:cover;display:block;';
+    const lbl = document.createElement('div');
+    lbl.style.cssText = 'padding:4px 6px;font-size:11px;line-height:1.25;background:#10151c;';
+    lbl.innerHTML = `<strong style="color:#b8e617">${def.type}</strong><div style="color:#9aa4ae;font-size:10px">${def.code} ${def.name}</div>`;
+    card.appendChild(img);
+    card.appendChild(lbl);
+    wrap.appendChild(card);
+  }
+  document.body.appendChild(wrap);
 }
 
 function bootGame(): void {

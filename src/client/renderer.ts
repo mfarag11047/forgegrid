@@ -14668,11 +14668,72 @@ export class WorldRenderer {
 
   /**
    * Renders a crisp offscreen 3D studio portrait of any BuildingType directly from its actual
-   * Marathon mesh and caches it as a PNG data URL for the Build Catalog cards.
+   * Marathon mesh and caches it as a PNG data URL for the Build Catalog cards & Hotbar.
    */
   public getBuildingThumbnail(type: BuildingType): string {
     const cached = this.thumbnailCache.get(type);
     if (cached) return cached;
+
+    interface ThumbPreset {
+      azimuthDeg: number; // Camera horizontal orbit angle around center: 0 = +Z (rear), 180 = -Z (hero front)
+      elev: number;       // Vertical elevation factor relative to dist
+      zoom: number;       // Distance multiplier relative to maxDim
+      lookY?: number;     // LookAt Y multiplier relative to center.y
+      maxBoxY?: number;   // Optional ceiling clamp for framing tall sky-beams (e.g. orbital_uplink)
+    }
+
+    const THUMB_PRESETS: Partial<Record<BuildingType, ThumbPreset>> = {
+      // Extractors
+      miner: { azimuthDeg: 148, elev: 0.46, zoom: 1.64 },
+      miner_mk2: { azimuthDeg: 148, elev: 0.44, zoom: 1.66 },
+      miner_mk3: { azimuthDeg: 148, elev: 0.4, zoom: 1.68 },
+      fluid_extractor: { azimuthDeg: 148, elev: 0.46, zoom: 1.56 },
+      well_pressurizer: { azimuthDeg: 32, elev: 0.36, zoom: 1.72, lookY: 0.98 },
+      // Logistics
+      belt: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      belt_mk2: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      belt_mk3: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      belt_mk4: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      belt_mk5: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      pipe: { azimuthDeg: 36, elev: 0.54, zoom: 1.48 },
+      storage: { azimuthDeg: 124, elev: 0.44, zoom: 1.48 },
+      // Production (hero front faces -Z for standard machines)
+      smelter: { azimuthDeg: 146, elev: 0.48, zoom: 1.54 },
+      foundry: { azimuthDeg: 148, elev: 0.5, zoom: 1.52 },
+      constructor: { azimuthDeg: 116, elev: 0.44, zoom: 1.54 },
+      assembler: { azimuthDeg: 148, elev: 0.46, zoom: 1.52 },
+      refinery: { azimuthDeg: 148, elev: 0.42, zoom: 1.56 },
+      packager: { azimuthDeg: 148, elev: 0.46, zoom: 1.52 },
+      manufacturer: { azimuthDeg: 148, elev: 0.46, zoom: 1.5 },
+      blender: { azimuthDeg: 150, elev: 0.48, zoom: 1.52 },
+      synchrotron: { azimuthDeg: 28, elev: 0.44, zoom: 1.52 },
+      transmuter: { azimuthDeg: 28, elev: 0.44, zoom: 1.54 },
+      quantum_loom: { azimuthDeg: 28, elev: 0.46, zoom: 1.54 },
+      // Power
+      power_pole: { azimuthDeg: 36, elev: 0.28, zoom: 1.54, lookY: 0.98 },
+      power_pole_mk2: { azimuthDeg: 36, elev: 0.28, zoom: 1.62, lookY: 0.98 },
+      power_pole_mk3: { azimuthDeg: 36, elev: 0.28, zoom: 1.62, lookY: 0.98 },
+      biomass_burner: { azimuthDeg: 32, elev: 0.48, zoom: 1.52 },
+      solar_panel: { azimuthDeg: 28, elev: 0.5, zoom: 1.54 },
+      coal_generator: { azimuthDeg: 146, elev: 0.44, zoom: 1.56 },
+      fuel_generator: { azimuthDeg: 148, elev: 0.34, zoom: 1.72, lookY: 0.98 },
+      fission_reactor: { azimuthDeg: 148, elev: 0.42, zoom: 1.56 },
+      // Charter & Special Terminals
+      orbital_uplink: { azimuthDeg: 148, elev: 0.42, zoom: 1.58, lookY: 0.96, maxBoxY: 17.5 },
+      sink: { azimuthDeg: 146, elev: 0.48, zoom: 1.54 },
+      shell_armory: { azimuthDeg: 152, elev: 0.34, zoom: 1.5 },
+      telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },
+      // Architecture
+      foundation: { azimuthDeg: 38, elev: 0.68, zoom: 1.5 },
+      ramp: { azimuthDeg: 52, elev: 0.48, zoom: 1.54 },
+      glass_foundation: { azimuthDeg: 38, elev: 0.58, zoom: 1.5 },
+      wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
+      window_wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
+      ramp_wall: { azimuthDeg: 24, elev: 0.28, zoom: 1.56 },
+    };
+
+    const preset = THUMB_PRESETS[type] ?? { azimuthDeg: 32, elev: 0.54, zoom: 1.58 };
+    const azRad = (preset.azimuthDeg * Math.PI) / 180;
 
     const width = 320;
     const height = 200;
@@ -14684,26 +14745,47 @@ export class WorldRenderer {
     const thumbScene = new THREE.Scene();
     thumbScene.background = new THREE.Color('#10151c');
 
-    // Studio 3-point Marathon lighting
-    thumbScene.add(new THREE.HemisphereLight('#e6f0f8', '#1d2730', 1.15));
-    const keyLight = new THREE.DirectionalLight('#ffffff', 1.65);
-    keyLight.position.set(4, 7, 5);
-    thumbScene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.75);
-    rimLight.position.set(-5, 3, -4);
-    thumbScene.add(rimLight);
-
     const { group } = this.createBuildingMesh(type);
-    // Slight angle so both front/back side-by-side ports and top silhouettes read cleanly
-    group.rotation.y = isBeltType(type) ? 0.35 : 0.28;
     thumbScene.add(group);
 
-    // Auto-frame the bounding box so every 1-wide through 4-wide unit fills the thumbnail cleanly
+    // Auto-frame the bounding box (with optional ceiling clamp so sky-beams don't blow out framing)
     const box = new THREE.Box3().setFromObject(group);
+    if (preset.maxBoxY !== undefined && box.max.y > preset.maxBoxY) {
+      box.max.y = preset.maxBoxY;
+    }
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z, 1.2);
+
+    // Camera-relative 3-point Marathon studio lighting so every hero angle is brightly & cleanly lit
+    thumbScene.add(new THREE.HemisphereLight('#eaf3fb', '#212c38', 1.2));
+    const lightDist = Math.max(8, maxDim * 2.2);
+    const keyAz = azRad + 0.55;
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.75);
+    keyLight.position.set(
+      center.x + Math.sin(keyAz) * lightDist,
+      center.y + lightDist * 1.15,
+      center.z + Math.cos(keyAz) * lightDist
+    );
+    thumbScene.add(keyLight);
+
+    const fillAz = azRad - 0.9;
+    const fillLight = new THREE.DirectionalLight('#c4dcf4', 0.55);
+    fillLight.position.set(
+      center.x + Math.sin(fillAz) * lightDist,
+      center.y + lightDist * 0.55,
+      center.z + Math.cos(fillAz) * lightDist
+    );
+    thumbScene.add(fillLight);
+
+    const rimAz = azRad - 2.6;
+    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.85);
+    rimLight.position.set(
+      center.x + Math.sin(rimAz) * lightDist,
+      center.y + lightDist * 0.6,
+      center.z + Math.cos(rimAz) * lightDist
+    );
+    thumbScene.add(rimLight);
 
     const padSize = Math.max(3.2, maxDim * 1.45);
     const floor = new THREE.Mesh(
@@ -14718,12 +14800,14 @@ export class WorldRenderer {
     grid.position.set(center.x, 0.0, center.z);
     thumbScene.add(grid);
 
-    const zoom = isBeltType(type) ? 1.45 : maxDim > 5 ? 1.48 : 1.65;
-    const dist = maxDim * zoom;
-
-    const thumbCam = new THREE.PerspectiveCamera(34, width / height, 0.1, 50);
-    thumbCam.position.set(center.x + dist * 0.78, center.y + dist * 0.62, center.z + dist * 0.85);
-    thumbCam.lookAt(center.x, center.y * 0.92, center.z);
+    const dist = maxDim * preset.zoom;
+    const thumbCam = new THREE.PerspectiveCamera(34, width / height, 0.1, 400);
+    thumbCam.position.set(
+      center.x + Math.sin(azRad) * dist * 1.12,
+      center.y + dist * preset.elev,
+      center.z + Math.cos(azRad) * dist * 1.12
+    );
+    thumbCam.lookAt(center.x, center.y * (preset.lookY ?? 0.94), center.z);
 
     const prevTarget = this.renderer.getRenderTarget();
     const prevToneMapping = this.renderer.toneMapping;
