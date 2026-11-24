@@ -3,11 +3,13 @@ import { BUILDINGS } from '../shared/recipes';
 import {
   createFirstPersonArcBaton,
   createFirstPersonKineticChisel,
+  createFirstPersonPatchKit,
   createFirstPersonPulseRifle,
   createFirstPersonScanner,
   createFirstPersonSpikeGun,
   FirstPersonArcBatonRig,
   FirstPersonChiselRig,
+  FirstPersonPatchKitRig,
   FirstPersonPulseRifleRig,
   FirstPersonScannerRig,
   FirstPersonSpikeGunRig,
@@ -15,7 +17,7 @@ import {
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
-export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'pulse_fire' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
+export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'pulse_fire' | 'heal' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
 
 export interface ViewmodelMotion {
   moveSpeed: number;
@@ -40,6 +42,7 @@ export class FirstPersonViewmodel {
   private arcBatonTool = new THREE.Group();
   private spikeGunTool = new THREE.Group();
   private pulseRifleTool = new THREE.Group();
+  private patchKitTool = new THREE.Group();
   private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
@@ -55,6 +58,7 @@ export class FirstPersonViewmodel {
   private spikeRig: FirstPersonSpikeGunRig;
   private muzzleLight: THREE.PointLight;
   private pulseRig: FirstPersonPulseRifleRig;
+  private patchRig: FirstPersonPatchKitRig;
   private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
@@ -77,9 +81,11 @@ export class FirstPersonViewmodel {
   private chiselPoseBlend = 1; // 0 = other tool, 1 = Kinetic Chisel utility stance
   private batonPoseBlend = 0; // 0 = other tool, 1 = Arc Stun Baton melee stance
   private pulsePoseBlend = 0; // 0 = other tool, 1 = MIDA Pulse Rifle two-handed stance
+  private patchPoseBlend = 0; // 0 = other tool, 1 = NuCaloric Bio-Patch Kit medical stance
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
   private spikeAmmoLoaded = true;
   private pulseAmmoLoaded = true;
+  private patchKitsAvailable = true;
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -138,6 +144,13 @@ export class FirstPersonViewmodel {
     this.pulseRifleTool.position.set(0, -0.015, -0.275);
     this.pulseRifleTool.visible = false;
     this.rightArm.add(this.pulseRifleTool);
+
+    // --- Right Hand Tool A3c: NuCaloric Bio-Patch Kit (`eq_patch_kit` hinged hard-shell medkit!) ---
+    this.patchRig = createFirstPersonPatchKit();
+    this.patchKitTool.add(this.patchRig.group);
+    this.patchKitTool.position.set(0.01, 0.03, -0.27);
+    this.patchKitTool.visible = false;
+    this.rightArm.add(this.patchKitTool);
 
     // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
     this.scannerRig = createFirstPersonScanner();
@@ -291,6 +304,11 @@ export class FirstPersonViewmodel {
     this.pulseAmmoLoaded = loaded;
   }
 
+  /** Syncs whether Bio-Patch Kits remain in inventory (turns lid readiness LED crimson when empty). */
+  public setPatchKitsAvailable(available: boolean): void {
+    this.patchKitsAvailable = available;
+  }
+
   /** Returns the live world-space position of the Telemetry Scanner emitter head (or right-hand origin if holstered). */
   public getScannerOriginWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
@@ -357,6 +375,7 @@ export class FirstPersonViewmodel {
     this.arcBatonTool.visible = !isBuildOrDismantle && this.currentHandItem === 'arc_baton';
     this.spikeGunTool.visible = !isBuildOrDismantle && this.currentHandItem === 'spike_gun';
     this.pulseRifleTool.visible = !isBuildOrDismantle && this.currentHandItem === 'pulse_rifle';
+    this.patchKitTool.visible = !isBuildOrDismantle && this.currentHandItem === 'patch_kit';
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
     this.wristPad.visible = isBuildOrDismantle || this.currentHandItem !== 'pulse_rifle';
   }
@@ -373,9 +392,11 @@ export class FirstPersonViewmodel {
             ? '#f97316'
             : item === 'pulse_rifle'
               ? '#f43f5e'
-              : item === 'scanner'
-                ? '#38bdf8'
-                : MARATHON_PALETTE.acidLime;
+              : item === 'patch_kit'
+                ? '#4ade80'
+                : item === 'scanner'
+                  ? '#38bdf8'
+                  : MARATHON_PALETTE.acidLime;
       this.padScreenMat.color.set(handTint);
       this.padScreenMat.emissive.set(handTint);
     }
@@ -444,6 +465,9 @@ export class FirstPersonViewmodel {
       case 'pulse_fire':
         this.actionDuration = 0.14;
         break;
+      case 'heal':
+        this.actionDuration = 0.72;
+        break;
       case 'scan':
         this.actionDuration = 0.78;
         break;
@@ -472,6 +496,8 @@ export class FirstPersonViewmodel {
     this.batonPoseBlend += (targetBaton - this.batonPoseBlend) * Math.min(1, dt * 12);
     const targetPulse = this.currentTool === 'interact' && this.currentHandItem === 'pulse_rifle' ? 1 : 0;
     this.pulsePoseBlend += (targetPulse - this.pulsePoseBlend) * Math.min(1, dt * 12);
+    const targetPatch = this.currentTool === 'interact' && this.currentHandItem === 'patch_kit' ? 1 : 0;
+    this.patchPoseBlend += (targetPatch - this.patchPoseBlend) * Math.min(1, dt * 12);
     const targetScanner = this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
@@ -541,6 +567,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.085, this.pulsePoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.02, this.pulsePoseBlend);
 
+    // NuCaloric Bio-Patch Kit handheld stance: palm-presented hard-shell medical case showing lid cross & acid-lime frame
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.285, this.patchPoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.295, this.patchPoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.36, this.patchPoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.08, this.patchPoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.24, this.patchPoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, 0.04, this.patchPoseBlend);
+
     // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
@@ -558,7 +592,13 @@ export class FirstPersonViewmodel {
     let lRotY = THREE.MathUtils.lerp(-0.22, -0.38, this.buildModeBlend);
     let lRotZ = THREE.MathUtils.lerp(0.15, 0.28, this.buildModeBlend);
 
-    const oneHandTuck = Math.max(this.spikePoseBlend, this.chiselPoseBlend, this.batonPoseBlend, this.scannerPoseBlend);
+    const oneHandTuck = Math.max(
+      this.spikePoseBlend,
+      this.chiselPoseBlend,
+      this.batonPoseBlend,
+      this.patchPoseBlend,
+      this.scannerPoseBlend
+    );
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
     lPosY = THREE.MathUtils.lerp(lPosY, -0.54, oneHandTuck) + equipDropY * 0.6;
     lPosZ = THREE.MathUtils.lerp(lPosZ, -0.44, oneHandTuck);
@@ -616,6 +656,18 @@ export class FirstPersonViewmodel {
     this.pulseRig.chargeBarMat.color.set(pulseReadyColor);
     this.pulseRig.chargeBarMat.emissive.set(pulseReadyColor);
     this.pulseRig.chargeBarMat.emissiveIntensity = this.pulseAmmoLoaded ? 1.4 : 1.1 + Math.sin(timeSec * 12) * 0.5;
+
+    // NuCaloric Bio-Patch Kit resting state (closed clamshell lid + live medical status LED)
+    this.patchRig.lidGroup.rotation.x = 0;
+    this.patchRig.healBurstGroup.visible = false;
+    this.patchRig.healLight.intensity = 0;
+    const patchColor = this.patchKitsAvailable ? '#4ade80' : MARATHON_PALETTE.crimson;
+    this.patchRig.statusLedMat.color.set(patchColor);
+    this.patchRig.statusLedMat.emissive.set(patchColor);
+    this.patchRig.statusLedMat.emissiveIntensity = this.patchKitsAvailable
+      ? 1.35 + Math.sin(timeSec * 3.6) * 0.25
+      : 1.0 + Math.sin(timeSec * 11) * 0.5;
+    this.patchRig.gelTrayMat.emissiveIntensity = 1.4;
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -853,6 +905,40 @@ export class FirstPersonViewmodel {
             if (m && 'opacity' in m) m.opacity = f * 0.96;
           });
           this.pulseRig.muzzleLight.intensity = f * 2.8;
+        }
+      } else if (this.actionType === 'heal') {
+        // Hinged Bio-Patch Kit application: lift case inward -> pop clamshell open -> glowing emerald bio-gel surge -> snap shut!
+        const lift = Math.sin(t * Math.PI);
+        rPosX -= lift * 0.14;
+        rPosY += lift * 0.085;
+        rPosZ -= lift * 0.03;
+        rRotX += lift * 0.22;
+        rRotY += lift * 0.26;
+        rRotZ += lift * 0.12;
+
+        // Hinged clamshell pops open cleanly during mid-application (t = 0.12..0.82)
+        const lidOpen =
+          t < 0.24
+            ? Math.min(1, t / 0.24)
+            : t < 0.76
+              ? 1
+              : Math.max(0, 1 - (t - 0.76) / 0.24);
+        const easedLid = lidOpen * lidOpen * (3 - 2 * lidOpen);
+        this.patchRig.lidGroup.rotation.x = -easedLid * 1.15;
+
+        // Illuminated interior bio-gel vials + rising emerald-lime healing aura & cross burst
+        if (t > 0.18 && t < 0.84) {
+          const h = Math.sin(((t - 0.18) / 0.66) * Math.PI);
+          this.patchRig.gelTrayMat.emissiveIntensity = 1.8 + h * 2.4;
+          this.patchRig.healBurstGroup.visible = true;
+          this.patchRig.healBurstGroup.position.y = 0.14 + h * 0.1;
+          this.patchRig.healBurstGroup.scale.setScalar(0.75 + h * 0.95);
+          this.patchRig.healBurstGroup.rotation.y = timeSec * 4.5;
+          this.patchRig.healBurstGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = h * 0.9;
+          });
+          this.patchRig.healLight.intensity = h * 2.8;
         }
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!

@@ -356,6 +356,7 @@ export class FactorySimulation {
             bio_sparkleaf: 20,
             ammo_kin_spike: 25,
             ammo_pulse: 60,
+            eq_patch_kit: 5,
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
@@ -378,6 +379,9 @@ export class FactorySimulation {
             if (ITEMS.ammo_pulse) {
               startingInventory.ammo_pulse = ITEMS.ammo_pulse.stackSize;
             }
+            if (ITEMS.eq_patch_kit) {
+              startingInventory.eq_patch_kit = 15;
+            }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
             }
@@ -396,6 +400,7 @@ export class FactorySimulation {
             pitch: -0.15,
             hp: 100,
             maxHp: 100,
+            regenCapHp: 100,
             lastDamagedTick: -1000,
             inventory: startingInventory,
             equipment: createDefaultPlayerEquipment(),
@@ -1542,6 +1547,28 @@ export class FactorySimulation {
         this.removeItem(p.inventory, cmd.itemId, needed);
         return { ok: true };
       }
+
+      case 'USE_PATCH_KIT': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (p.hp >= p.maxHp) {
+          return { ok: false, message: `Shell Integrity already full (${Math.round(p.hp)}/${p.maxHp})` };
+        }
+        const kits = p.inventory.eq_patch_kit ?? 0;
+        if (kits < 1) {
+          return { ok: false, message: 'Out of Bio-Patch Kits! Craft more in Directory [C]' };
+        }
+        this.removeItem(p.inventory, 'eq_patch_kit', 1);
+        const beforeHp = p.hp;
+        const healAmount = 50;
+        p.hp = Math.min(p.maxHp, p.hp + healAmount);
+        p.regenCapHp = Math.max(p.regenCapHp ?? p.hp, p.hp);
+        const gained = Math.round(p.hp - beforeHp);
+        return {
+          ok: true,
+          message: `Bio-Patch applied +${gained} HP (${Math.round(p.hp)}/${p.maxHp}) • ${p.inventory.eq_patch_kit ?? 0} kits left`,
+        };
+      }
     }
   }
 
@@ -1589,10 +1616,12 @@ export class FactorySimulation {
     const players = Object.values(this.state.players);
     if (players.length === 0) return;
 
-    // Smooth out-of-combat Runner Shell regeneration (starts 6s after last damage)
+    // Capped out-of-combat natural Runner Shell regeneration (starts 6s after last damage;
+    // recovers at most +20 HP above the post-damage floor so Bio-Patch Kits are required for full health!)
     for (const p of players) {
-      if (p.hp < p.maxHp && this.state.tick - p.lastDamagedTick >= 120) {
-        p.hp = Math.min(p.maxHp, p.hp + 8 * dt);
+      const cap = Math.min(p.maxHp, p.regenCapHp ?? p.maxHp);
+      if (p.hp < cap && this.state.tick - p.lastDamagedTick >= 120) {
+        p.hp = Math.min(cap, p.hp + 8 * dt);
       }
     }
 
@@ -1779,9 +1808,12 @@ export class FactorySimulation {
   private damagePlayer(p: PlayerState, amount: number): void {
     p.hp = Math.max(0, p.hp - amount);
     p.lastDamagedTick = this.state.tick;
+    // Natural regen can only recover +20 HP from the damaged floor — medkits required beyond that!
+    p.regenCapHp = Math.min(p.maxHp, p.hp + 20);
     if (p.hp <= 0) {
       // Safe Runner Shell reboot back at Starter Drop Zone with 100% inventory preserved!
       p.hp = p.maxHp;
+      p.regenCapHp = p.maxHp;
       p.x = 0;
       p.y = 1.7;
       p.z = 6;

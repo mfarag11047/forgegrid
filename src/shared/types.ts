@@ -304,6 +304,8 @@ export interface PlayerState {
   pitch: number;
   hp: number;
   maxHp: number;
+  /** Maximum HP natural out-of-combat regeneration can recover to (post-damage HP + 20; medkits needed beyond this) */
+  regenCapHp: number;
   lastDamagedTick: number;
   inventory: Partial<Record<ItemId, number>>;
   equipment: PlayerEquipment;
@@ -401,7 +403,8 @@ export type GameCommand =
   | { type: 'EQUIP_ITEM'; playerId: string; itemId: ItemId; handIndex?: number }
   | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number }
   | { type: 'CONSUME_AMMO'; playerId: string; itemId: ItemId; amount: number }
-  | { type: 'CONSUME_JETPACK_FUEL'; playerId: string; itemId: ItemId; amount: number };
+  | { type: 'CONSUME_JETPACK_FUEL'; playerId: string; itemId: ItemId; amount: number }
+  | { type: 'USE_PATCH_KIT'; playerId: string };
 
 export interface CommandResult {
   ok: boolean;

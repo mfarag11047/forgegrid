@@ -140,10 +140,12 @@ let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
 let batonSwingCooldown = 0;
 let pulseFireCooldown = 0;
+let patchKitCooldown = 0;
 let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
 const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic cadence
+const PATCH_KIT_COOLDOWN = 0.8; // seconds between Bio-Patch Kit applications
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
@@ -688,6 +690,29 @@ function performPrimaryAction(): void {
   if (activeTool === 'interact') {
     if (activeHandItem === 'scanner') {
       performScannerPing(state);
+      return;
+    }
+
+    if (activeHandItem === 'patch_kit') {
+      if (patchKitCooldown > 0) return;
+      const healRes = transport.sendCommand({
+        type: 'USE_PATCH_KIT',
+        playerId: transport.localPlayerId,
+      });
+      if (!healRes.ok) {
+        const remainingKits =
+          transport.getWorldState().players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0;
+        renderer.viewmodel.setPatchKitsAvailable(remainingKits > 0);
+        if (healRes.message) ui.showToast(healRes.message);
+        return;
+      }
+      patchKitCooldown = PATCH_KIT_COOLDOWN;
+      renderer.viewmodel.triggerAction('heal');
+      ui.triggerHealFlash();
+      const remainingKits =
+        transport.getWorldState().players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0;
+      renderer.viewmodel.setPatchKitsAvailable(remainingKits > 0);
+      if (healRes.message) ui.showToast(`✚ ${healRes.message}`);
       return;
     }
 
@@ -1362,6 +1387,9 @@ function frame(now: number): void {
   if (pulseFireCooldown > 0) {
     pulseFireCooldown = Math.max(0, pulseFireCooldown - dt);
   }
+  if (patchKitCooldown > 0) {
+    patchKitCooldown = Math.max(0, patchKitCooldown - dt);
+  }
   if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&
@@ -1984,6 +2012,9 @@ function frame(now: number): void {
     );
     renderer.viewmodel.setPulseAmmoLoaded(
       (state.players[transport.localPlayerId]?.inventory.ammo_pulse ?? 0) > 0
+    );
+    renderer.viewmodel.setPatchKitsAvailable(
+      (state.players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0) > 0
     );
     ui.updateHUD(state, renderer.chunkStreamer.stats);
   }

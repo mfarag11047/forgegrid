@@ -63,13 +63,13 @@ import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 
-export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'scanner';
+export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'patch_kit' | 'scanner';
 
 export interface HandItemDef {
   id: HandItemId;
   name: string;
   shortName: string;
-  role: 'UTILITY' | 'MELEE' | 'RANGED' | 'SCANNER';
+  role: 'UTILITY' | 'MELEE' | 'RANGED' | 'MEDICAL' | 'SCANNER';
   color: string;
   desc: string;
   iconItemId: ItemId;
@@ -120,6 +120,17 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     iconItemId: 'eq_pulse_rifle',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h16l3-1v3l-3 1H7l-1 4H3l1-4H2v-3z"/><path d="M8 8h6M14 14l1 4"/></svg>',
+  },
+  {
+    id: 'patch_kit',
+    name: 'Bio-Patch Kit',
+    shortName: 'Bio-Patch',
+    role: 'MEDICAL',
+    color: '#4ade80',
+    desc: 'Apply NuCaloric bio-gel medkit (+50 HP)',
+    iconItemId: 'eq_patch_kit',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="3" y="6" width="18" height="13" rx="1"/><path d="M12 9v7M8.5 12.5h7"/></svg>',
   },
   {
     id: 'scanner',
@@ -218,12 +229,15 @@ export class GameUI {
   private playerHpHudEl = document.getElementById('player-hp-hud')!;
   private playerHpTextEl = document.getElementById('player-hp-text')!;
   private playerHpFillEl = document.getElementById('player-hp-fill')!;
+  private playerHpRegenCapEl = document.getElementById('player-hp-regen-cap')!;
   private jetpackHudEl = document.getElementById('jetpack-hud')!;
   private jetpackStatusEl = document.getElementById('jp-hud-status')!;
   private jetpackFillEl = document.getElementById('jp-hud-fill')!;
   private jetpackFuelEl = document.getElementById('jp-hud-fuel')!;
   private damageVignetteEl = document.getElementById('damage-vignette')!;
+  private healVignetteEl = document.getElementById('heal-vignette')!;
   private damageFlashTimer: number | null = null;
+  private healFlashTimer: number | null = null;
 
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
@@ -240,6 +254,7 @@ export class GameUI {
   private lastDirectorySig = '';
   private lastSpikeAmmoCount = -1;
   private lastPulseAmmoCount = -1;
+  private lastPatchKitCount = -1;
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -715,8 +730,10 @@ export class GameUI {
     const localPlayer = this.transport.getWorldState().players[this.transport.localPlayerId];
     const spikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
     const pulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
+    const patchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
     this.lastSpikeAmmoCount = spikeAmmo;
     this.lastPulseAmmoCount = pulseAmmo;
+    this.lastPatchKitCount = patchKits;
 
     for (const item of HAND_EQUIPMENT) {
       const isSelected = item.id === activeHandItem;
@@ -734,7 +751,9 @@ export class GameUI {
           ? `${item.role} &nbsp;•&nbsp; <span style="color:${spikeAmmo > 0 ? '#b8e617' : '#e62e4d'};font-weight:800">${spikeAmmo > 0 ? `${spikeAmmo} SPIKES` : 'NO AMMO'}</span>`
           : item.id === 'pulse_rifle'
             ? `${item.role} &nbsp;•&nbsp; <span style="color:${pulseAmmo > 0 ? '#38e8ff' : '#e62e4d'};font-weight:800">${pulseAmmo > 0 ? `${pulseAmmo} PULSE` : 'NO AMMO'}</span>`
-            : item.role;
+            : item.id === 'patch_kit'
+              ? `${item.role} &nbsp;•&nbsp; <span style="color:${patchKits > 0 ? '#4ade80' : '#e62e4d'};font-weight:800">${patchKits > 0 ? `${patchKits} KITS` : 'EMPTY'}</span>`
+              : item.role;
       card.innerHTML = `
         <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
           <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
@@ -900,6 +919,14 @@ export class GameUI {
     this.dismantleRingEl.classList.remove('hidden');
   }
 
+  public triggerHealFlash(): void {
+    this.healVignetteEl.classList.add('flash');
+    if (this.healFlashTimer) window.clearTimeout(this.healFlashTimer);
+    this.healFlashTimer = window.setTimeout(() => {
+      this.healVignetteEl.classList.remove('flash');
+    }, 280);
+  }
+
   public updateHUD(state: WorldState, streamStats?: StreamingStats): void {
     const buildings = Object.values(state.buildings);
     const inTransit = buildings.reduce((sum, b) => sum + b.beltItems.length, 0);
@@ -937,7 +964,11 @@ export class GameUI {
       const hp = Math.ceil(localPlayer.hp ?? 100);
       const maxHp = Math.round(localPlayer.maxHp ?? 100);
       const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+      const regenCap = Math.min(maxHp, localPlayer.regenCapHp ?? maxHp);
+      const regenCapPct = Math.max(hpPct, Math.min(100, (regenCap / Math.max(1, maxHp)) * 100));
       this.playerHpTextEl.textContent = `${hp} / ${maxHp}`;
+      this.playerHpRegenCapEl.style.width = `${regenCapPct}%`;
+      this.playerHpRegenCapEl.style.opacity = regenCap > localPlayer.hp + 0.5 ? '1' : '0';
       this.playerHpFillEl.style.width = `${hpPct}%`;
       this.playerHpFillEl.className = `hp-hud-fill${hpPct <= 30 ? ' low' : hpPct <= 60 ? ' mid' : ''}`;
       this.playerHpHudEl.classList.toggle('low', hpPct <= 30);
@@ -1007,7 +1038,12 @@ export class GameUI {
 
     const curSpikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
     const curPulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
-    if (curSpikeAmmo !== this.lastSpikeAmmoCount || curPulseAmmo !== this.lastPulseAmmoCount) {
+    const curPatchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
+    if (
+      curSpikeAmmo !== this.lastSpikeAmmoCount ||
+      curPulseAmmo !== this.lastPulseAmmoCount ||
+      curPatchKits !== this.lastPatchKitCount
+    ) {
       this.renderHandEquipment(this.activeHandItem, this.activeTool);
     }
 

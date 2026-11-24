@@ -8367,102 +8367,265 @@ export function createFirstPersonKineticChisel(): FirstPersonChiselRig {
   };
 }
 
+export interface FirstPersonPatchKitRig {
+  group: THREE.Group;
+  lidGroup: THREE.Group;
+  statusLedMat: THREE.MeshStandardMaterial;
+  gelTrayMat: THREE.MeshStandardMaterial;
+  healBurstGroup: THREE.Group;
+  healLight: THREE.PointLight;
+}
+
 /**
- * Bio-Patch Kit (`eq_patch_kit`)
+ * Shared Bio-Patch Kit (`eq_patch_kit`) core assembly.
  * Hard-shell Marathon white polymer medical field case framed by an acid-lime
- * perimeter bumper band, 4 ribbed black rubber corner shock caps, front latch
- * clasps, and a bold dark-slate medical cross on the recessed top lid.
+ * perimeter bumper band, 4 ribbed matte-carbon corner shock caps, front latch
+ * clasps, bold dark-slate medical cross on a hinged clamshell lid, and an
+ * illuminated interior NuCaloric bio-gel ampoule tray revealed when opened.
  */
-function buildEqPatchKit(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqPatchKitCore(): {
+  root: THREE.Group;
+  lidGroup: THREE.Group;
+  statusLedMat: THREE.MeshStandardMaterial;
+  gelTrayMat: THREE.MeshStandardMaterial;
+  healBurstGroup: THREE.Group;
+  healLight: THREE.PointLight;
+} {
+  const root = new THREE.Group();
 
   const whiteMat = new THREE.MeshStandardMaterial({
-    color: '#e8edf2',
-    roughness: 0.34,
+    color: '#eceff2',
+    roughness: 0.3,
     metalness: 0.1,
     emissive: '#1a2026',
     emissiveIntensity: 0.08,
   });
   const limeMat = new THREE.MeshStandardMaterial({
     color: '#c7ec24',
-    roughness: 0.36,
+    roughness: 0.32,
     metalness: 0.12,
     emissive: '#587809',
-    emissiveIntensity: 0.28,
+    emissiveIntensity: 0.32,
   });
   const rubberMat = new THREE.MeshStandardMaterial({
-    color: '#20252d',
-    roughness: 0.72,
-    metalness: 0.16,
+    color: '#252c36',
+    roughness: 0.68,
+    metalness: 0.18,
   });
   const crossMat = new THREE.MeshStandardMaterial({
-    color: '#434d5a',
-    roughness: 0.42,
-    metalness: 0.25,
+    color: '#3f4957',
+    roughness: 0.38,
+    metalness: 0.28,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#b8c7d8',
+    roughness: 0.24,
+    metalness: 0.68,
+  });
+  const statusLedMat = new THREE.MeshStandardMaterial({
+    color: '#4ade80',
+    emissive: '#22c55e',
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  });
+  const gelTrayMat = new THREE.MeshStandardMaterial({
+    color: '#86efac',
+    emissive: '#22c55e',
+    emissiveIntensity: 1.65,
+    roughness: 0.14,
+    metalness: 0.08,
   });
 
-  // Main acid-lime outer perimeter bumper casing
-  const limeShell = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.145, 0.35), limeMat);
-  limeShell.position.set(0, 0.09, 0);
-  g.add(limeShell);
+  // Lower half of acid-lime outer perimeter bumper casing
+  const lowerShell = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.082, 0.35), limeMat);
+  lowerShell.position.set(0, 0.058, 0);
+  root.add(lowerShell);
 
   // Subtle dark seam groove wrapping the clamshell midpoint
   const seamBand = new THREE.Mesh(new THREE.BoxGeometry(0.466, 0.014, 0.356), rubberMat);
-  seamBand.position.set(0, 0.088, 0);
-  g.add(seamBand);
+  seamBand.position.set(0, 0.098, 0);
+  root.add(seamBand);
 
-  // Crisp white upper lid and lower base shell inset within the acid-lime frame
+  // White lower base plate
+  const botBase = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.024, 0.3), whiteMat);
+  botBase.position.set(0, 0.012, 0);
+  root.add(botBase);
+
+  // Interior NuCaloric glowing emerald-lime bio-gel patch tray & twin dermal vials (visible when lid flips open!)
+  const trayBed = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.018, 0.25), rubberMat);
+  trayBed.position.set(0, 0.092, 0);
+  root.add(trayBed);
+
+  for (const vx of [-0.085, 0.085]) {
+    const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.16, 12), gelTrayMat);
+    vial.rotation.x = Math.PI / 2;
+    vial.position.set(vx, 0.112, 0);
+    root.add(vial);
+
+    for (const cz of [-0.085, 0.085]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.029, 0.018, 12), steelMat);
+      cap.rotation.x = Math.PI / 2;
+      cap.position.set(vx, 0.112, cz);
+      root.add(cap);
+    }
+  }
+  const gelStrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.014, 0.15), gelTrayMat);
+  gelStrip.position.set(0, 0.106, 0);
+  root.add(gelStrip);
+
+  // Hinged upper clamshell lid pivoted cleanly along rear edge (z = -0.175, y = 0.102)
+  const lidGroup = new THREE.Group();
+  lidGroup.position.set(0, 0.102, -0.175);
+  root.add(lidGroup);
+
+  const upperLimeShell = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.062, 0.35), limeMat);
+  upperLimeShell.position.set(0, 0.031, 0.175);
+  lidGroup.add(upperLimeShell);
+
   const topLid = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.042, 0.29), whiteMat);
-  topLid.position.set(0, 0.166, 0);
-  g.add(topLid);
-
-  const botBase = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.026, 0.3), whiteMat);
-  botBase.position.set(0, 0.014, 0);
-  g.add(botBase);
+  topLid.position.set(0, 0.064, 0.175);
+  lidGroup.add(topLid);
 
   // Recessed central white plaque panel on the lid
   const lidBezel = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.01, 0.2), crossMat);
-  lidBezel.position.set(0, 0.188, 0);
-  g.add(lidBezel);
+  lidBezel.position.set(0, 0.086, 0.175);
+  lidGroup.add(lidBezel);
 
   const lidInset = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.012, 0.184), whiteMat);
-  lidInset.position.set(0, 0.19, 0);
-  g.add(lidInset);
+  lidInset.position.set(0, 0.088, 0.175);
+  lidGroup.add(lidInset);
 
-  // Bold dark-slate medical cross (+) centered on the top lid
-  const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.01, 0.032), crossMat);
-  crossA.position.set(0, 0.196, 0);
-  g.add(crossA);
-  const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.01, 0.096), crossMat);
-  crossB.position.set(0, 0.196, 0);
-  g.add(crossB);
+  // Bold dark-slate medical cross (+) centered on the top lid + crisp lime center pin
+  const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.011, 0.032), crossMat);
+  crossA.position.set(0, 0.094, 0.175);
+  lidGroup.add(crossA);
+  const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.011, 0.098), crossMat);
+  crossB.position.set(0, 0.094, 0.175);
+  lidGroup.add(crossB);
 
-  // Four chunky ribbed matte-black corner bumper shock caps
+  // Glowing side medical readiness LED strip on the front rim of the lid (emerald when ready, crimson when empty)
+  const statusLed = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.014, 0.014), statusLedMat);
+  statusLed.position.set(0, 0.038, 0.352);
+  lidGroup.add(statusLed);
+
+  // Upper half of the 4 corner shock caps mounted on the lid
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.172, 0.092), rubberMat);
-      cap.position.set(sx * 0.2, 0.096, sz * 0.145);
-      g.add(cap);
-      // Molded corner grip ribs
-      for (const ry of [0.055, 0.096, 0.137]) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.012, 0.098), crossMat);
-        rib.position.set(sx * 0.2, ry, sz * 0.145);
-        g.add(rib);
-      }
+      const capTop = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.082, 0.092), rubberMat);
+      capTop.position.set(sx * 0.2, 0.038, 0.175 + sz * 0.145);
+      lidGroup.add(capTop);
+      const ribTop = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.012, 0.098), crossMat);
+      ribTop.position.set(sx * 0.2, 0.044, 0.175 + sz * 0.145);
+      lidGroup.add(ribTop);
     }
   }
 
-  // Dual front tactical latch clasps + low carry handle bar
+  // Lower half of the 4 ribbed corner bumper shock caps
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const capBot = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.09, 0.092), rubberMat);
+      capBot.position.set(sx * 0.2, 0.055, sz * 0.145);
+      root.add(capBot);
+      const ribBot = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.012, 0.098), crossMat);
+      ribBot.position.set(sx * 0.2, 0.055, sz * 0.145);
+      root.add(ribBot);
+    }
+  }
+
+  // Dual front tactical latch clasps + front carry handle bar
   for (const lx of [-0.085, 0.085]) {
     const latch = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.086, 0.024), rubberMat);
     latch.position.set(lx, 0.094, 0.182);
-    g.add(latch);
+    root.add(latch);
   }
   const frontHandle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.024), rubberMat);
   frontHandle.position.set(0, 0.094, 0.192);
-  g.add(frontHandle);
+  root.add(frontHandle);
 
+  // Additive emerald-lime healing aura burst rising from the open tray when applying a Bio-Patch!
+  const healBurstGroup = new THREE.Group();
+  healBurstGroup.position.set(0, 0.16, 0);
+  const auraRingMat = new THREE.MeshBasicMaterial({
+    color: '#4ade80',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const auraRing = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.16, 20), auraRingMat);
+  auraRing.rotation.x = -Math.PI / 2;
+  healBurstGroup.add(auraRing);
+
+  const auraCrossMat = new THREE.MeshBasicMaterial({
+    color: '#bef264',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glowCrossA = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.04), auraCrossMat);
+  glowCrossA.position.y = 0.08;
+  healBurstGroup.add(glowCrossA);
+  const glowCrossB = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.14), auraCrossMat);
+  glowCrossB.position.y = 0.08;
+  healBurstGroup.add(glowCrossB);
+  healBurstGroup.visible = false;
+  root.add(healBurstGroup);
+
+  const healLight = new THREE.PointLight('#4ade80', 0, 2.8);
+  healLight.position.set(0, 0.24, 0.05);
+  root.add(healLight);
+
+  return {
+    root,
+    lidGroup,
+    statusLedMat,
+    gelTrayMat,
+    healBurstGroup,
+    healLight,
+  };
+}
+
+/**
+ * Bio-Patch Kit (`eq_patch_kit`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqPatchKit(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqPatchKitCore();
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the NuCaloric Bio-Patch Kit (`eq_patch_kit`),
+ * held tilted cleanly in the Runner's right hand so the chalk-white lid, bold medical cross,
+ * acid-lime bumper frame, latches, and front readiness LED read unmistakably, with a hinged
+ * clamshell lid that flips open to dispense glowing bio-gel on use.
+ */
+export function createFirstPersonPatchKit(): FirstPersonPatchKitRig {
+  const group = new THREE.Group();
+  const core = buildEqPatchKitCore();
+
+  const mount = new THREE.Group();
+  mount.rotation.order = 'YXZ';
+  // Present the medical cross lid toward the player at a natural handheld palm angle
+  mount.rotation.set(0.68, -0.32, 0.14);
+  mount.scale.setScalar(0.62);
+  // Center case palm underside cleanly above the right gloved hand
+  core.root.position.set(0, -0.02, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    lidGroup: core.lidGroup,
+    statusLedMat: core.statusLedMat,
+    gelTrayMat: core.gelTrayMat,
+    healBurstGroup: core.healBurstGroup,
+    healLight: core.healLight,
+  };
 }
 
 export interface FirstPersonScannerRig {

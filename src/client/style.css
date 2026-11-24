@@ -478,11 +478,26 @@ html, body {
   transition: opacity 0.04s ease-in;
 }
 
+#heal-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  background: radial-gradient(circle at center, rgba(74, 222, 128, 0) 54%, rgba(74, 222, 128, 0.42) 100%);
+  transition: opacity 0.36s ease-out;
+}
+
+#heal-vignette.flash {
+  opacity: 1;
+  transition: opacity 0.06s ease-in;
+}
+
 /* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
 #jetpack-hud {
   position: absolute;
   left: 16px;
-  bottom: 392px;
+  bottom: 378px;
   width: 224px;
   padding: 7px 10px 6px;
   background: rgba(14, 18, 25, 0.9);
@@ -589,7 +604,7 @@ html, body {
 #player-hp-hud {
   position: absolute;
   left: 16px;
-  bottom: 344px;
+  bottom: 332px;
   width: 224px;
   padding: 6px 10px;
   background: rgba(14, 18, 25, 0.88);
@@ -630,6 +645,7 @@ html, body {
 }
 
 .hp-hud-track {
+  position: relative;
   width: 100%;
   height: 7px;
   background: rgba(236, 239, 242, 0.14);
@@ -637,7 +653,17 @@ html, body {
   overflow: hidden;
 }
 
+.hp-hud-regen-cap {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  background: rgba(184, 230, 23, 0.28);
+  border-right: 1px solid rgba(184, 230, 23, 0.65);
+  transition: width 0.16s ease-out;
+}
+
 .hp-hud-fill {
+  position: relative;
   height: 100%;
   background: #b8e617;
   transition: width 0.12s ease-out, background-color 0.18s ease;
@@ -659,7 +685,7 @@ html, body {
   width: 224px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   pointer-events: auto;
   z-index: 6;
 }
@@ -699,8 +725,8 @@ html, body {
 .hand-slot {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 6px 9px;
+  gap: 8px;
+  padding: 4px 8px;
   background: rgba(16, 20, 26, 0.86);
   border: 1px solid rgba(236, 239, 242, 0.18);
   border-left: 3px solid rgba(236, 239, 242, 0.22);
@@ -735,8 +761,8 @@ html, body {
 }
 
 .hand-slot-icon {
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   border-radius: 2px;
   background: rgba(10, 14, 20, 0.88);
   border: 1px solid rgba(236, 239, 242, 0.16);
