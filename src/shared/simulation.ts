@@ -610,7 +610,11 @@ export class FactorySimulation {
           const twz = ft.gz * TILE_SIZE;
           const ftSurf = getFactorySurfaceInfo(this.state, ft.gx, ft.gz);
           const maxSlope =
-            isBeltType(cmd.buildingType) || cmd.buildingType === 'pipe' || isPowerPoleType(cmd.buildingType)
+            isBeltType(cmd.buildingType) ||
+            cmd.buildingType === 'splitter' ||
+            cmd.buildingType === 'merger' ||
+            cmd.buildingType === 'pipe' ||
+            isPowerPoleType(cmd.buildingType)
               ? MAX_BELT_TERRAIN_SLOPE
               : MAX_BUILDING_TERRAIN_SLOPE;
           if (ftSurf.topLevel < 0 && getTerrainSlope(twx, twz) > maxSlope) {
@@ -1426,7 +1430,7 @@ export class FactorySimulation {
 
     const allBuildings = Object.values(this.state.buildings);
 
-    // 3. Update Miners, Production Machines & Storage Crates
+    // 3. Update Miners, Production Machines, Storage Crates & Logistics Routers (Splitters/Mergers)
     for (const b of allBuildings) {
       if (isMinerType(b.type)) {
         this.tickMiner(b, dt);
@@ -1434,6 +1438,10 @@ export class FactorySimulation {
         this.tickProcessor(b, dt);
       } else if (b.type === 'storage') {
         this.tickStorage(b);
+      } else if (b.type === 'splitter') {
+        this.tickSplitter(b);
+      } else if (b.type === 'merger') {
+        this.tickMerger(b);
       } else if (b.type === 'fission_reactor') {
         this.tryPushOutput(b);
       }
@@ -2116,6 +2124,97 @@ export class FactorySimulation {
     }
   }
 
+  /** Routes one item out of a Conveyor Splitter in fair round-robin order across its 3 output sides. */
+  private tryRouteSplitterItem(b: BuildingEntity, item: ItemId, depth = 0): boolean {
+    if (depth > 8) return false;
+    const outPorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'belt' && wp.slot.kind === 'out');
+    if (outPorts.length === 0) return false;
+    const startIdx = ((b.routerIndex ?? 0) % outPorts.length + outPorts.length) % outPorts.length;
+    for (let k = 0; k < outPorts.length; k++) {
+      const idx = (startIdx + k) % outPorts.length;
+      const wp = outPorts[idx];
+      const target = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+      if (!target || !this.canPushIntoTile(wp.outwardDir, target, wp.outsideGx, wp.outsideGz)) continue;
+      if (this.tryAcceptItem(target, item, depth + 1)) {
+        b.routerIndex = (idx + 1) % outPorts.length;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Pushes one item out of a Conveyor Merger's single front output port. */
+  private tryPushMergerOutput(b: BuildingEntity, item: ItemId, depth = 0): boolean {
+    if (depth > 8) return false;
+    const outPort = getBuildingWorldPorts(b).find((wp) => wp.slot.media === 'belt' && wp.slot.kind === 'out');
+    if (!outPort) return false;
+    const target = getBuildingAtTile(this.state.buildings, outPort.outsideGx, outPort.outsideGz);
+    if (!target || !this.canPushIntoTile(outPort.outwardDir, target, outPort.outsideGx, outPort.outsideGz)) {
+      return false;
+    }
+    return this.tryAcceptItem(target, item, depth + 1);
+  }
+
+  private tickSplitter(b: BuildingEntity): void {
+    const queue = b.routerQueue;
+    if (!queue || queue.length === 0) return;
+    while (queue.length > 0) {
+      if (this.tryRouteSplitterItem(b, queue[0])) {
+        queue.shift();
+      } else {
+        break;
+      }
+    }
+  }
+
+  private tickMerger(b: BuildingEntity): void {
+    const queue = (b.routerQueue ??= []);
+    // 1. Flush any internally buffered items out the front output port first
+    while (queue.length > 0) {
+      if (this.tryPushMergerOutput(b, queue[0])) {
+        queue.shift();
+      } else {
+        break;
+      }
+    }
+
+    // 2. Fair round-robin pull from all 3 input belts (back, left, right) so no input lane ever starves!
+    const inPorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'belt' && wp.slot.kind === 'in');
+    if (inPorts.length === 0) return;
+
+    const maxPulls = 3;
+    for (let pull = 0; pull < maxPulls; pull++) {
+      const startIdx = ((b.routerIndex ?? 0) % inPorts.length + inPorts.length) % inPorts.length;
+      let pulled = false;
+      for (let k = 0; k < inPorts.length; k++) {
+        const idx = (startIdx + k) % inPorts.length;
+        const wp = inPorts[idx];
+        const src = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+        if (!src || !isBeltType(src.type) || src.beltItems.length === 0) continue;
+        // Belt must point directly into this merger input port
+        const intoMergerDir = ((wp.outwardDir + 2) % 4) as Dir;
+        if (src.dir !== intoMergerDir) continue;
+        src.beltItems.sort((a, c) => c.progress - a.progress);
+        const lead = src.beltItems[0];
+        if (!lead || lead.progress < 0.999) continue;
+
+        if (queue.length === 0 && this.tryPushMergerOutput(b, lead.item)) {
+          src.beltItems.shift();
+          b.routerIndex = (idx + 1) % inPorts.length;
+          pulled = true;
+          break;
+        } else if (queue.length < 3) {
+          queue.push(lead.item);
+          src.beltItems.shift();
+          b.routerIndex = (idx + 1) % inPorts.length;
+          pulled = true;
+          break;
+        }
+      }
+      if (!pulled) break;
+    }
+  }
+
   private tickBelt(b: BuildingEntity, dt: number): void {
     b.beltItems.sort((a, c) => c.progress - a.progress);
 
@@ -2180,7 +2279,8 @@ export class FactorySimulation {
     return amount - remaining;
   }
 
-  private tryAcceptItem(target: BuildingEntity, item: ItemId): boolean {
+  private tryAcceptItem(target: BuildingEntity, item: ItemId, depth = 0): boolean {
+    if (depth > 8) return false;
     if (isBeltType(target.type)) {
       const hasRoom = target.beltItems.every((bi) => bi.progress >= BELT_ITEM_SPACING - 1e-6);
       if (!hasRoom || target.beltItems.length >= 3) return false;
@@ -2199,6 +2299,30 @@ export class FactorySimulation {
         progress: startProgress,
       });
       return true;
+    }
+
+    if (target.type === 'splitter') {
+      const queue = (target.routerQueue ??= []);
+      if (queue.length === 0 && this.tryRouteSplitterItem(target, item, depth + 1)) {
+        return true;
+      }
+      if (queue.length < 3) {
+        queue.push(item);
+        return true;
+      }
+      return false;
+    }
+
+    if (target.type === 'merger') {
+      const queue = (target.routerQueue ??= []);
+      if (queue.length === 0 && this.tryPushMergerOutput(target, item, depth + 1)) {
+        return true;
+      }
+      if (queue.length < 3) {
+        queue.push(item);
+        return true;
+      }
+      return false;
     }
 
     if (target.type === 'storage') {

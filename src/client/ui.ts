@@ -10,6 +10,8 @@ import {
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
   getBeltItemsPerMin,
+  getBuildingAtTile,
+  getBuildingWorldPorts,
   getMinerBaseRatePerMin,
   getNextScripThreshold,
   getOverclockPowerMult,
@@ -1142,6 +1144,8 @@ export class GameUI {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
       this.renderPipePanel(container, b);
+    } else if (b.type === 'splitter' || b.type === 'merger') {
+      this.renderLogisticsRouterPanel(container, b, state);
     } else if (b.type === 'coal_generator') {
       this.renderThermalGeneratorPanel(container, b, state);
     } else if (b.type === 'fuel_generator') {
@@ -2045,6 +2049,66 @@ export class GameUI {
     wrap.appendChild(row);
     parent.appendChild(wrap);
     void BELT_TIERS;
+  }
+
+  private renderLogisticsRouterPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const isSplitter = b.type === 'splitter';
+    const ports = getBuildingWorldPorts(b);
+    const dirNames = ['North (-Z)', 'East (+X)', 'South (+Z)', 'West (-X)'];
+    const sideNames: Record<string, string> = {
+      front: 'FRONT',
+      back: 'BACK',
+      left: 'LEFT',
+      right: 'RIGHT',
+    };
+
+    const banner = document.createElement('div');
+    banner.className = 'power-banner powered';
+    banner.innerHTML = isSplitter
+      ? '<span>⑂ L-06 CONVEYOR SPLITTER • 1 IN → 3 OUT (ROUND-ROBIN)</span><span>0 MW PASSIVE</span>'
+      : '<span>⑃ L-07 CONVEYOR MERGER • 3 IN → 1 OUT (FAIR MERGE)</span><span>0 MW PASSIVE</span>';
+    parent.appendChild(banner);
+
+    const lbl = document.createElement('div');
+    lbl.className = 'section-label';
+    lbl.textContent = 'Live Port Connections';
+    parent.appendChild(lbl);
+
+    for (const wp of ports) {
+      const nb = getBuildingAtTile(state.buildings, wp.outsideGx, wp.outsideGz);
+      const isOut = wp.slot.kind === 'out';
+      const badgeColor = isOut ? '#22c55e' : '#f97316';
+      const badgeLabel = isOut ? 'OUT [GREEN]' : 'IN [ORANGE]';
+      const connText = nb ? `Connected → ${BUILDINGS[nb.type].name}` : 'Open (No belt connected)';
+
+      const row = document.createElement('div');
+      row.className = 'recipe-row';
+      row.innerHTML = `
+        <div class="recipe-meta">
+          <strong style="color:${badgeColor}">${sideNames[wp.slot.side] ?? wp.slot.side.toUpperCase()} • ${badgeLabel}</strong>
+          <div>${dirNames[wp.outwardDir]} — ${connText}</div>
+        </div>
+      `;
+      parent.appendChild(row);
+    }
+
+    const q = b.routerQueue ?? [];
+    const qLbl = document.createElement('div');
+    qLbl.className = 'section-label';
+    qLbl.style.marginTop = '10px';
+    qLbl.textContent = `Internal Pass-Through Buffer (${q.length} / 3)`;
+    parent.appendChild(qLbl);
+
+    const qRow = document.createElement('div');
+    qRow.className = 'recipe-icons-line';
+    if (q.length === 0) {
+      qRow.innerHTML = '<span class="recipe-meta">Flowing clear — 0 items backed up</span>';
+    } else {
+      qRow.innerHTML = q
+        .map((id) => `<span class="mini-item-chip"><img src="${getItemIcon(id)}" alt="${ITEMS[id]?.name ?? id}" />${ITEMS[id]?.name ?? id}</span>`)
+        .join('');
+    }
+    parent.appendChild(qRow);
   }
 
   private renderStorageGrid(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

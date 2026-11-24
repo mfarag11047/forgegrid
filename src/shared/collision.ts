@@ -491,6 +491,12 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       halfZ = 0.48;
       height = 1.12;
       break;
+    case 'splitter':
+    case 'merger':
+      halfX = 0.96;
+      halfZ = 0.96;
+      height = 2.02;
+      break;
     case 'coal_generator':
       halfX = 3.88;
       halfZ = 5.62;

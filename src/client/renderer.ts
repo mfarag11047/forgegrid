@@ -1245,6 +1245,8 @@ export class WorldRenderer {
       belt_mk3: 0.8,
       belt_mk4: 0.8,
       belt_mk5: 0.8,
+      splitter: 2.02,
+      merger: 2.02,
       pipe: 1.12,
       storage: 4.5,
       orbital_uplink: 16.2,
@@ -3981,9 +3983,17 @@ export class WorldRenderer {
      */
     const addPortSlot = (slot: BuildingPortSlot) => {
       const portGroup = new THREE.Group();
-      const portLz = slot.side === 'front' ? lzMin : lzMax;
-      portGroup.position.set(slot.lx * TILE_SIZE, 0, portLz * TILE_SIZE);
-      portGroup.rotation.y = slot.side === 'front' ? 0 : Math.PI;
+      const portLx = slot.side === 'left' ? lxMin : slot.side === 'right' ? lxMax : slot.lx;
+      const portLz = slot.side === 'front' ? lzMin : slot.side === 'back' ? lzMax : (slot.lz ?? 0);
+      portGroup.position.set(portLx * TILE_SIZE, 0, portLz * TILE_SIZE);
+      portGroup.rotation.y =
+        slot.side === 'front'
+          ? 0
+          : slot.side === 'right'
+            ? -Math.PI / 2
+            : slot.side === 'back'
+              ? Math.PI
+              : Math.PI / 2;
 
       const glowMat = slot.kind === 'in' ? inPortGlowMat : outPortGlowMat;
 
@@ -14671,6 +14681,377 @@ export class WorldRenderer {
       qlLed.position.set(7.0, 14.95, 0.68);
       group.add(qlLed);
       led = qlLed;
+    } else if (type === 'splitter' || type === 'merger') {
+      // =========================================================================
+      // MARATHON CONVEYOR SPLITTER (L-06) & CONVEYOR MERGER (L-07) — 2m x 2m x 2m (1x1 tile)
+      // Matches user-supplied Marathon (2025) graphic-realism concept renders:
+      //  - L-06 SPLIT: Matte-carbon core + recessed chalk-white Swiss-graphic plates,
+      //    4 chunky bubbly glossy Acid-Lime corner bumper columns w/ twin rubber cinch bands,
+      //    sculpted Acid-Lime top vent cowling w/ chalk-white shoulder cap & dual louvered grates,
+      //    1 Orange INPUT (+Z) + 3 Emerald-Green OUTPUTS (-Z, -X, +X) w/ internal steel rollers.
+      //  - L-07 MERGE: Matte-carbon core + recessed chalk-white Swiss-graphic plates,
+      //    4 chunky bubbly glossy Bio-Teal upper/lower corner bumper guards w/ mid-clamp collars,
+      //    sculpted two-tone Bio-Teal & Chalk-White top manifold w/ Hot-Magenta gasket collar & strap,
+      //    3 Orange INPUTS (+Z, -X, +X) + 1 Emerald-Green OUTPUT (-Z) w/ internal steel rollers.
+      // =========================================================================
+      hasCustomPorts = true;
+      const isSplitter = type === 'splitter';
+
+      const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.42, metalness: 0.32 });
+      const rubberBandMat = new THREE.MeshStandardMaterial({ color: '#12151b', roughness: 0.82, metalness: 0.12 });
+      const whitePlateMat = new THREE.MeshStandardMaterial({ color: '#eef2f5', roughness: 0.28, metalness: 0.06 });
+      const steelRollerMat = new THREE.MeshStandardMaterial({ color: '#b8c4d2', roughness: 0.24, metalness: 0.54 });
+      const grateDarkMat = new THREE.MeshStandardMaterial({ color: '#262e39', roughness: 0.48, metalness: 0.42 });
+      const grateSlatMat = new THREE.MeshStandardMaterial({ color: '#8f9cab', roughness: 0.3, metalness: 0.52 });
+      const glossyLimeMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.18,
+        metalness: 0.08,
+      });
+      const glossyTealMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        roughness: 0.18,
+        metalness: 0.08,
+      });
+      const glossyMagentaMat = new THREE.MeshStandardMaterial({
+        color: '#e62e6b',
+        roughness: 0.2,
+        metalness: 0.1,
+      });
+      const orangeRimMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.28, metalness: 0.12 });
+      const orangeSlitMat = new THREE.MeshStandardMaterial({
+        color: '#ffbe6b',
+        emissive: '#ff7a14',
+        emissiveIntensity: 1.75,
+        roughness: 0.16,
+      });
+      const greenRimMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const greenSlitMat = new THREE.MeshStandardMaterial({
+        color: '#6eff9f',
+        emissive: '#10e05d',
+        emissiveIntensity: 1.75,
+        roughness: 0.16,
+      });
+
+      // Custom Swiss-International chalk-white side panel texture (L-06 // SPLIT or L-07 // MERGE)
+      const makeRouterSideTex = (isSplit: boolean): THREE.CanvasTexture => {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 440;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#eef2f5';
+        ctx.fillRect(0, 0, 512, 440);
+
+        // Subtle panel bevel border
+        ctx.strokeStyle = 'rgba(20, 24, 31, 0.14)';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(6, 6, 500, 428);
+
+        // Top Swiss band: bold code + diagonal black hazard stripes
+        ctx.fillStyle = '#14181f';
+        if (isSplit) {
+          ctx.font = '900 72px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('L-06', 22, 82);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(200, 24, 290, 58);
+          ctx.clip();
+          for (let sx = 170; sx < 520; sx += 32) {
+            ctx.beginPath();
+            ctx.moveTo(sx, 86);
+            ctx.lineTo(sx + 16, 86);
+            ctx.lineTo(sx + 44, 20);
+            ctx.lineTo(sx + 28, 20);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        } else {
+          // Merger concept: diagonal hazard stripes left, bold L-07 right
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(22, 24, 270, 56);
+          ctx.clip();
+          for (let sx = -10; sx < 320; sx += 32) {
+            ctx.beginPath();
+            ctx.moveTo(sx, 84);
+            ctx.lineTo(sx + 16, 84);
+            ctx.lineTo(sx + 44, 20);
+            ctx.lineTo(sx + 28, 20);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+          ctx.font = '900 72px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('L-07', 310, 82);
+        }
+
+        // Right flank graphic column (sits cleanly beside the recessed port tunnel on the left/center!)
+        // Dot-matrix micro-text block
+        ctx.fillStyle = '#64748b';
+        for (let row = 0; row < 4; row++) {
+          for (let col = 0; col < 10; col++) {
+            if ((row * 7 + col * 13) % 5 !== 0) {
+              ctx.fillRect(356 + col * 12, 118 + row * 10, 7, 4);
+            }
+          }
+        }
+
+        // Minimalist geometric 1-to-3 diverging (SPLIT) or 3-to-1 converging (MERGE) vector pictogram
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'square';
+        ctx.beginPath();
+        if (isSplit) {
+          ctx.moveTo(352, 226);
+          ctx.lineTo(400, 226);
+          ctx.moveTo(400, 226);
+          ctx.lineTo(448, 192);
+          ctx.moveTo(400, 226);
+          ctx.lineTo(454, 226);
+          ctx.moveTo(400, 226);
+          ctx.lineTo(448, 260);
+        } else {
+          ctx.moveTo(356, 192);
+          ctx.lineTo(406, 226);
+          ctx.moveTo(352, 226);
+          ctx.lineTo(406, 226);
+          ctx.moveTo(356, 260);
+          ctx.lineTo(406, 226);
+          ctx.moveTo(406, 226);
+          ctx.lineTo(456, 226);
+        }
+        ctx.stroke();
+
+        // Sub-label + lower diagonal hazard strip
+        ctx.fillStyle = '#14181f';
+        ctx.font = '800 24px Consolas, monospace';
+        ctx.fillText('+ TRAXUS', 352, 318);
+        ctx.font = '800 22px Consolas, monospace';
+        ctx.fillText(isSplit ? '// SPLIT' : '// MERGE', 352, 348);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(348, 370, 142, 42);
+        ctx.clip();
+        for (let sx = 320; sx < 520; sx += 28) {
+          ctx.beginPath();
+          ctx.moveTo(sx, 416);
+          ctx.lineTo(sx + 13, 416);
+          ctx.lineTo(sx + 34, 366);
+          ctx.lineTo(sx + 21, 366);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+      };
+
+      const sideTex = makeRouterSideTex(isSplitter);
+      const sideDecalMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.28, metalness: 0.06 });
+
+      // 1. Matte-carbon structural main cube chassis (y = 0.04..1.62)
+      const chassis = new THREE.Mesh(createRoundedBoxGeometry(1.9, 1.54, 1.9, 0.1, 3), darkCoreMat);
+      chassis.position.set(0, 0.83, 0);
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      group.add(chassis);
+
+      // Subtle base plinth pads
+      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.08, 1.76), rubberBandMat);
+      baseFoot.position.set(0, 0.04, 0);
+      group.add(baseFoot);
+
+      // 2. Four recessed chalk-white Swiss-graphic ceramic side plates (offset slightly proud on each face)
+      const sideFaceDirs: Array<{ rotY: number; kind: BeltPortKind }> = isSplitter
+        ? [
+            { rotY: 0, kind: 'in' },        // +Z (back) = 1 Orange INPUT
+            { rotY: Math.PI, kind: 'out' }, // -Z (front) = Output 1
+            { rotY: -Math.PI / 2, kind: 'out' }, // -X (left) = Output 2
+            { rotY: Math.PI / 2, kind: 'out' },  // +X (right) = Output 3
+          ]
+        : [
+            { rotY: 0, kind: 'in' },        // +Z (back) = Input 1
+            { rotY: -Math.PI / 2, kind: 'in' },  // -X (left) = Input 2
+            { rotY: Math.PI / 2, kind: 'in' },   // +X (right) = Input 3
+            { rotY: Math.PI, kind: 'out' }, // -Z (front) = 1 Emerald-Green OUTPUT
+          ];
+
+      for (const face of sideFaceDirs) {
+        const fg = new THREE.Group();
+        fg.rotation.y = face.rotY;
+
+        // Chalk-white ceramic side faceplate with Swiss graphic decal
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.34, 0.05), whitePlateMat);
+        plate.position.set(0, 0.84, 0.94);
+        plate.receiveShadow = true;
+        fg.add(plate);
+
+        const decal = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 1.3), sideDecalMat);
+        decal.position.set(0, 0.84, 0.968);
+        fg.add(decal);
+
+        // Recessed belt tunnel port (shifted slightly left of center on the face so the right graphic column stays crisp!)
+        const px = -0.18;
+        const py = 0.72;
+        const isOut = face.kind === 'out';
+        const rimMat = isOut ? greenRimMat : orangeRimMat;
+        const slitMat = isOut ? greenSlitMat : orangeSlitMat;
+
+        // Outer matte-black rounded tunnel bezel
+        const outerBezel = new THREE.Mesh(createRoundedBoxGeometry(0.92, 0.92, 0.14, 0.12, 3), darkCoreMat);
+        outerBezel.position.set(px, py, 0.945);
+        outerBezel.castShadow = true;
+        outerBezel.userData.portKind = face.kind;
+        fg.add(outerBezel);
+
+        // Inner color-coded Orange (IN) or Emerald-Green (OUT) rounded collar
+        const colorCollar = new THREE.Mesh(createRoundedBoxGeometry(0.78, 0.78, 0.16, 0.1, 3), rimMat);
+        colorCollar.position.set(px, py, 0.955);
+        colorCollar.userData.portKind = face.kind;
+        fg.add(colorCollar);
+
+        // Deep shadowed tunnel void
+        const voidBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.2), chuteInteriorMat);
+        voidBox.position.set(px, py, 0.95);
+        fg.add(voidBox);
+
+        // Internal brushed-chrome steel conveyor rollers visible on the tunnel floor
+        for (let ri = 0; ri < 4; ri++) {
+          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.56, 10), steelRollerMat);
+          roller.rotation.z = Math.PI / 2;
+          roller.position.set(px, py - 0.25, 0.86 + ri * 0.065);
+          fg.add(roller);
+        }
+
+        // Sleek glowing status slit bars on top & bottom lip of the colored collar (matches concept!)
+        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.04), slitMat);
+        topSlit.position.set(px, py + 0.35, 1.028);
+        fg.add(topSlit);
+        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.04), slitMat);
+        botSlit.position.set(px, py - 0.35, 1.028);
+        fg.add(botSlit);
+
+        group.add(fg);
+      }
+
+      // 3. Sculpted Marathon Corner Bumper Pods & Top Vent Manifold Cowling
+      const buildVentGrate = (w: number, d: number, x: number, y: number, z: number) => {
+        const well = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), grateDarkMat);
+        well.position.set(x, y, z);
+        group.add(well);
+        const slats = Math.max(4, Math.round(d / 0.075));
+        for (let i = 0; i < slats; i++) {
+          const sz = z - d * 0.44 + (i / Math.max(1, slats - 1)) * (d * 0.88);
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.024, 0.024), grateSlatMat);
+          slat.position.set(x, y + 0.018, sz);
+          group.add(slat);
+        }
+      };
+
+      if (isSplitter) {
+        // L-06 SPLIT: 4 full-height chunky bubbly Acid-Lime corner bumper columns w/ twin rubber cinch rings
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const cxPos = sx * 0.89;
+            const czPos = sz * 0.89;
+            const col = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 1.32, 8, 14), glossyLimeMat);
+            col.position.set(cxPos, 0.86, czPos);
+            col.castShadow = true;
+            group.add(col);
+
+            // Twin stacked matte-black rubber cinch bands at top & bottom of each corner column
+            for (const by of [0.28, 0.36, 1.32, 1.4]) {
+              const band = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.026, 8, 16), rubberBandMat);
+              band.rotation.x = Math.PI / 2;
+              band.position.set(cxPos, by, czPos);
+              group.add(band);
+            }
+          }
+        }
+
+        // Sculpted bubbly Acid-Lime top cowling housing (y = 1.56..1.98)
+        const topHood = new THREE.Mesh(createRoundedBoxGeometry(1.66, 0.4, 1.66, 0.16, 4), glossyLimeMat);
+        topHood.position.set(0, 1.78, 0);
+        topHood.castShadow = true;
+        topHood.receiveShadow = true;
+        group.add(topHood);
+
+        // Smooth chalk-white shoulder cap accent on one top quadrant (exact match to L-06 concept!)
+        const whiteShoulder = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.42, 0.64, 0.14, 4), whitePlateMat);
+        whiteShoulder.position.set(0.42, 1.79, -0.44);
+        whiteShoulder.castShadow = true;
+        group.add(whiteShoulder);
+
+        // Two recessed brushed-steel louvered vent grates in the Acid-Lime top hood
+        buildVentGrate(1.22, 0.62, -0.04, 1.98, 0.36);
+        buildVentGrate(0.58, 0.56, -0.38, 1.98, -0.42);
+      } else {
+        // L-07 MERGE: 4 chunky bubbly Bio-Teal upper/lower corner bumper guards w/ dark mid-clamp seam
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const cxPos = sx * 0.9;
+            const czPos = sz * 0.9;
+            // Lower Bio-Teal corner bumper block
+            const botPod = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.72, 0.32, 0.1, 4), glossyTealMat);
+            botPod.position.set(cxPos, 0.4, czPos);
+            botPod.castShadow = true;
+            group.add(botPod);
+            // Upper Bio-Teal corner knuckle wrapping over the upper lip
+            const topPod = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.78, 0.34, 0.11, 4), glossyTealMat);
+            topPod.position.set(cxPos, 1.28, czPos);
+            topPod.castShadow = true;
+            group.add(topPod);
+            // Matte-black horizontal clamp ring gripping the waist seam between upper & lower pods
+            const midClamp = new THREE.Mesh(createRoundedBoxGeometry(0.37, 0.12, 0.37, 0.04, 2), rubberBandMat);
+            midClamp.position.set(cxPos, 0.84, czPos);
+            group.add(midClamp);
+          }
+        }
+
+        // Sleek Hot-Magenta underside gasket collar + top cinch strap (exact signature pop from L-07 concept!)
+        const magCollar = new THREE.Mesh(createRoundedBoxGeometry(1.56, 0.12, 1.56, 0.05, 3), glossyMagentaMat);
+        magCollar.position.set(0, 1.62, 0);
+        group.add(magCollar);
+
+        // Sculpted two-tone Bio-Teal (front-left) + Chalk-White (back-right) top manifold cap
+        const tealTop = new THREE.Mesh(createRoundedBoxGeometry(1.58, 0.34, 0.92, 0.14, 4), glossyTealMat);
+        tealTop.position.set(0, 1.82, 0.33);
+        tealTop.castShadow = true;
+        tealTop.receiveShadow = true;
+        group.add(tealTop);
+
+        const whiteTop = new THREE.Mesh(createRoundedBoxGeometry(1.58, 0.34, 0.82, 0.14, 4), whitePlateMat);
+        whiteTop.position.set(0, 1.82, -0.38);
+        whiteTop.castShadow = true;
+        whiteTop.receiveShadow = true;
+        group.add(whiteTop);
+
+        // Hot-Magenta accent seam strap wrapping across the Bio-Teal / Chalk-White top manifold join
+        const magStrap = new THREE.Mesh(createRoundedBoxGeometry(1.62, 0.36, 0.08, 0.03, 2), glossyMagentaMat);
+        magStrap.position.set(0, 1.82, -0.02);
+        group.add(magStrap);
+
+        // Dual flush brushed-steel louvered vent grates on the top manifold
+        buildVentGrate(1.16, 0.56, -0.08, 1.99, 0.34);
+        buildVentGrate(1.16, 0.48, -0.08, 1.99, -0.36);
+      }
+
+      // Crisp top corner status LED indicator
+      const routerLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.06, 0.06),
+        new THREE.MeshStandardMaterial({
+          color: isSplitter ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal,
+          emissive: isSplitter ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 1.2,
+        })
+      );
+      routerLed.position.set(0.52, 2.0, -0.58);
+      group.add(routerLed);
+      led = routerLed;
     }
 
     // Attach Satisfactory-style side-by-side I/O ports strictly on back (+Z = IN) and front (-Z = OUT)
@@ -14871,6 +15252,8 @@ export class WorldRenderer {
       belt_mk3: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
       belt_mk4: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
       belt_mk5: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
+      splitter: { azimuthDeg: 45, elev: 0.54, zoom: 1.74 },
+      merger: { azimuthDeg: 135, elev: 0.54, zoom: 1.74 },
       pipe: { azimuthDeg: 36, elev: 0.54, zoom: 1.48 },
       storage: { azimuthDeg: 124, elev: 0.44, zoom: 1.48 },
       // Production (hero front faces -Z for standard machines)

@@ -458,6 +458,8 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   belt_mk3: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   belt_mk4: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   belt_mk5: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  splitter: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  merger: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   pipe: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   storage: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   power_pole: { demandMW: 0, capacityMW: 0, maxConnections: 4 },
@@ -635,6 +637,36 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     shortDesc: 'Apex Cetinite mag-lev conveyor moving 780 items/min for overclocked endgame megafactories.',
     color: '#d946ef',
     costs: [{ item: 'part_clad_cet', amount: 1 }],
+  },
+  splitter: {
+    type: 'splitter',
+    code: 'L-06',
+    name: 'Conveyor Splitter L-06',
+    faction: 'TRAXUS',
+    category: 'logistics',
+    tier: 0,
+    specs: '0 MW • 1 IN → 3 OUT • Round-Robin',
+    shortDesc: 'Splits 1 incoming conveyor belt evenly across up to 3 outputs (front, left, right), skipping full or disconnected ports.',
+    color: '#b8e617',
+    costs: [
+      { item: 'part_deimos_plate', amount: 2 },
+      { item: 'part_cond_cable', amount: 2 },
+    ],
+  },
+  merger: {
+    type: 'merger',
+    code: 'L-07',
+    name: 'Conveyor Merger L-07',
+    faction: 'TRAXUS',
+    category: 'logistics',
+    tier: 0,
+    specs: '0 MW • 3 IN → 1 OUT • Fair Merge',
+    shortDesc: 'Merges up to 3 incoming conveyor belts (back, left, right) cleanly into 1 outgoing belt in fair round-robin order.',
+    color: '#15d4b6',
+    costs: [
+      { item: 'part_deimos_plate', amount: 2 },
+      { item: 'part_cond_cable', amount: 2 },
+    ],
   },
   pipe: {
     type: 'pipe',
@@ -1146,10 +1178,12 @@ export interface BuildingFootprint {
 }
 
 export interface BuildingPortSlot {
-  /** Satisfactory linear flow: all INPUTS on `back` (+Z), all OUTPUTS on `front` (-Z). */
-  side: 'front' | 'back';
+  /** Cardinal local side of the building hosting this port (`front`=-Z, `back`=+Z, `left`=-X, `right`=+X). */
+  side: LocalSide;
   /** Local tile column index along width (`0 .. width - 1`, or centered `lx` when `footprint.centered` is true). */
   lx: number;
+  /** Optional local tile row index along depth for `left`/`right` side ports (defaults to `0`). */
+  lz?: number;
   kind: BeltPortKind;
   media: PortMedia;
 }
@@ -1168,6 +1202,8 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   belt_mk3: { width: 1, depth: 1 },
   belt_mk4: { width: 1, depth: 1 },
   belt_mk5: { width: 1, depth: 1 },
+  splitter: { width: 1, depth: 1 },
+  merger: { width: 1, depth: 1 },
   pipe: { width: 1, depth: 1 },
   smelter: { width: 2, depth: 3 },
   foundry: { width: 4, depth: 4 },
@@ -1217,6 +1253,18 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   belt_mk3: [],
   belt_mk4: [],
   belt_mk5: [],
+  splitter: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'left', lx: 0, kind: 'out', media: 'belt' },
+    { side: 'right', lx: 0, kind: 'out', media: 'belt' },
+  ],
+  merger: [
+    { side: 'back', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'left', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'right', lx: 0, kind: 'in', media: 'belt' },
+    { side: 'front', lx: 0, kind: 'out', media: 'belt' },
+  ],
   pipe: [],
   smelter: [
     { side: 'back', lx: 0, kind: 'in', media: 'belt' },
@@ -1425,14 +1473,15 @@ export function getBuildingWorldPorts(b: {
   const slots = BUILDING_PORTS[b.type];
   if (!slots || slots.length === 0) return [];
   const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
-  const { lzMin, lzMax } = getFootprintLocalBounds(fp);
+  const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
   const right = dirDelta(((b.dir + 1) % 4) as Dir);
   const back = dirDelta(((b.dir + 2) % 4) as Dir);
 
   return slots.map((slot) => {
-    const lz = slot.side === 'front' ? lzMin : lzMax;
-    const hostGx = b.gx + right.dx * slot.lx + back.dx * lz;
-    const hostGz = b.gz + right.dz * slot.lx + back.dz * lz;
+    const lx = slot.side === 'left' ? lxMin : slot.side === 'right' ? lxMax : slot.lx;
+    const lz = slot.side === 'front' ? lzMin : slot.side === 'back' ? lzMax : (slot.lz ?? 0);
+    const hostGx = b.gx + right.dx * lx + back.dx * lz;
+    const hostGz = b.gz + right.dz * lx + back.dz * lz;
     const outwardDir = localSideToWorldDir(b.dir, slot.side);
     const outDelta = dirDelta(outwardDir);
     return {

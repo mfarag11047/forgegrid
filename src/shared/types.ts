@@ -52,6 +52,8 @@ export type BuildingType =
   | 'fluid_extractor'
   | 'well_pressurizer'
   | BeltBuildingType
+  | 'splitter'
+  | 'merger'
   | 'pipe'
   | 'smelter'
   | 'foundry'
@@ -225,6 +227,10 @@ export interface BuildingEntity {
   fluidBuffers: Partial<Record<ItemId, number>>;
   /** Items riding on conveyor belt */
   beltItems: BeltItem[];
+  /** Round-robin port pointer for Conveyor Splitter (outputs) & Conveyor Merger (inputs) */
+  routerIndex?: number;
+  /** Compact internal pass-through buffer for Conveyor Splitter & Merger (prevents sub-tick drops) */
+  routerQueue?: ItemId[];
   /** Slotted 6x4 storage grid (for storage crates) */
   storageSlots: Array<ItemStack | null>;
   /** Extraction timer for miners */
