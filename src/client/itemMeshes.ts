@@ -5040,6 +5040,409 @@ function buildElecNqCore(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 07 — PACKAGED LIQUID PRESSURE CANISTERS & GAS CYLINDERS (10 Models)
+// ---------------------------------------------------------------------------
+
+interface CanisterSpec {
+  bodyColor: string;
+  bodyMetal?: number;
+  bodyRough?: number;
+  ribColor: string;
+  accentColor: string;
+  accentMetal?: number;
+  capColor: string;
+  capAccent?: string;
+  capSilver?: boolean;
+  fluidColor: string;
+  fluidEmissive?: string;
+  fluidEmissiveIntensity?: number;
+  isEmpty?: boolean;
+  sideWindow?: boolean;
+  compactHandle?: boolean;
+}
+
+/**
+ * Shared authentic Marathon ribbed pressure jerry-can builder with chamfered chassis,
+ * recessed top carry handle, angled filler spout & knurled cap, horizontal grip ribs,
+ * faction/fluid livery stripe, and illuminated vertical sight-glass level window.
+ */
+function buildMarathonCanister(spec: CanisterSpec): THREE.Group {
+  const g = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: spec.bodyColor,
+    roughness: spec.bodyRough ?? 0.3,
+    metalness: spec.bodyMetal ?? 0.14,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: spec.ribColor,
+    roughness: spec.bodyRough ?? 0.34,
+    metalness: spec.bodyMetal ?? 0.12,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: spec.accentColor,
+    roughness: 0.3,
+    metalness: spec.accentMetal ?? 0.18,
+  });
+  const capMat = new THREE.MeshStandardMaterial({
+    color: spec.capColor,
+    roughness: spec.capSilver ? 0.22 : 0.48,
+    metalness: spec.capSilver ? 0.54 : 0.34,
+  });
+  const bezelMat = new THREE.MeshStandardMaterial({
+    color: '#1b2029',
+    roughness: 0.48,
+    metalness: 0.4,
+  });
+  const fluidMat = new THREE.MeshStandardMaterial({
+    color: spec.fluidColor,
+    emissive: spec.fluidEmissive ?? '#000000',
+    emissiveIntensity: spec.fluidEmissiveIntensity ?? 0,
+    roughness: spec.isEmpty ? 0.25 : 0.14,
+    metalness: spec.isEmpty ? 0.2 : 0.08,
+  });
+
+  const w = 0.22;
+  const h = 0.31;
+  const d = 0.285;
+
+  // Lower accent bumper skirt
+  const baseSkirt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.008, 0.036, d + 0.008), accentMat);
+  baseSkirt.position.y = 0.018;
+  g.add(baseSkirt);
+
+  // Main upright rectangular pressure canister torso
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+  torso.position.y = 0.034 + h * 0.5;
+  g.add(torso);
+
+  // Molded upper shoulder deck sloping slightly toward front spout
+  const shoulder = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: w, topW: w - 0.025, height: 0.042, botL: d, topL: d - 0.03 }),
+    bodyMat
+  );
+  shoulder.position.y = 0.034 + h;
+  g.add(shoulder);
+
+  // Recessed rear upper carry handle arch
+  const handlePostBack = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.042), spec.compactHandle ? bodyMat : accentMat);
+  handlePostBack.position.set(0, 0.395, -0.105);
+  g.add(handlePostBack);
+  const handlePostMid = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.038), spec.compactHandle ? bodyMat : accentMat);
+  handlePostMid.position.set(0, 0.395, 0.005);
+  g.add(handlePostMid);
+  const handleTopBar = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.028, 0.148), spec.compactHandle ? bodyMat : accentMat);
+  handleTopBar.position.set(0, 0.422, -0.05);
+  g.add(handleTopBar);
+
+  // Bold vertical livery accent band wrapping rear/side flank
+  const sideBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.016, h + 0.02, 0.068), accentMat);
+  sideBand.position.set(0, 0.034 + h * 0.5, -0.055);
+  g.add(sideBand);
+
+  // 7 crisp horizontal molded grip ribs along both side flanks
+  for (let i = 0; i < 7; i++) {
+    const ry = 0.072 + i * 0.036;
+    const ribF = new THREE.Mesh(new THREE.BoxGeometry(w + 0.018, 0.018, 0.115), ribMat);
+    ribF.position.set(0, ry, 0.045);
+    g.add(ribF);
+    const ribB = new THREE.Mesh(new THREE.BoxGeometry(w + 0.014, 0.016, 0.045), ribMat);
+    ribB.position.set(0, ry, -0.112);
+    g.add(ribB);
+  }
+
+  // Front angled filler neck collar & knurled screw-on pressure cap
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.045, 16), accentMat);
+  neck.position.set(0, 0.392, 0.092);
+  neck.rotation.x = 0.22;
+  g.add(neck);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.052, 0.038, 16), capMat);
+  cap.position.set(0, 0.418, 0.098);
+  cap.rotation.x = 0.22;
+  g.add(cap);
+  if (spec.capAccent) {
+    const capTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.034, 0.034, 0.012, 14),
+      new THREE.MeshStandardMaterial({ color: spec.capAccent, roughness: 0.3 })
+    );
+    capTop.position.set(0, 0.438, 0.102);
+    capTop.rotation.x = 0.22;
+    g.add(capTop);
+  }
+
+  // Vertical recessed sight-glass fluid gauge window on front narrow face
+  const frameF = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.205, 0.022), bezelMat);
+  frameF.position.set(0, 0.195, d * 0.5 + 0.002);
+  g.add(frameF);
+  const glassF = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.178, 0.028), fluidMat);
+  glassF.position.set(0, 0.195, d * 0.5 + 0.004);
+  g.add(glassF);
+
+  // Optional secondary glowing sight-glass panels on flanks (e.g. Coolant & Slurry canisters)
+  if (spec.sideWindow) {
+    for (const sx of [-1, 1]) {
+      const frameS = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.19, 0.074), bezelMat);
+      frameS.position.set(sx * (w * 0.5 + 0.004), 0.195, 0.045);
+      g.add(frameS);
+      const glassS = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.162, 0.048), fluidMat);
+      glassS.position.set(sx * (w * 0.5 + 0.006), 0.195, 0.045);
+      g.add(glassS);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/** #071 Empty Pressure Canister (`pkg_canister`) */
+function buildPkgCanister(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#c2ccd8',
+    bodyMetal: 0.5,
+    bodyRough: 0.26,
+    ribColor: '#eef2f6',
+    accentColor: '#9aa7b8',
+    accentMetal: 0.48,
+    capColor: '#222730',
+    fluidColor: '#252c36',
+    isEmpty: true,
+    compactHandle: true,
+  });
+}
+
+/** #072 Packaged Coolant Water (`pkg_coolant`) */
+function buildPkgCoolant(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#eff3f8',
+    ribColor: '#e6ecf2',
+    accentColor: '#36b5f5',
+    capColor: '#202630',
+    fluidColor: '#78ebff',
+    fluidEmissive: '#0ea5e9',
+    fluidEmissiveIntensity: 1.45,
+    sideWindow: true,
+    compactHandle: true,
+  });
+}
+
+/** #073 Packaged Synthetic Crude (`pkg_crude`) */
+function buildPkgCrude(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#2c313b',
+    bodyRough: 0.42,
+    bodyMetal: 0.24,
+    ribColor: '#22262f',
+    accentColor: '#45283a',
+    capColor: '#d0d9e4',
+    capSilver: true,
+    fluidColor: '#171022',
+    fluidEmissive: '#2e1647',
+    fluidEmissiveIntensity: 0.35,
+  });
+}
+
+/** #074 Packaged Petro-Sludge (`pkg_sludge`) */
+function buildPkgSludge(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#4d5462',
+    bodyRough: 0.4,
+    bodyMetal: 0.24,
+    ribColor: '#3d434f',
+    accentColor: '#6d28d9',
+    capColor: '#1f242d',
+    fluidColor: '#a855f7',
+    fluidEmissive: '#7c3aed',
+    fluidEmissiveIntensity: 1.35,
+  });
+}
+
+/** #075 Packaged Combustion Fuel (`pkg_fuel`) */
+function buildPkgFuel(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#eff3f8',
+    ribColor: '#e4eaf0',
+    accentColor: '#ea6c12',
+    capColor: '#20252e',
+    fluidColor: '#ffb338',
+    fluidEmissive: '#ea580c',
+    fluidEmissiveIntensity: 1.45,
+  });
+}
+
+/** #076 Packaged Liquid Bio-Fuel (`pkg_biofuel`) */
+function buildPkgBiofuel(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#eff3f8',
+    ribColor: '#e4eaf0',
+    accentColor: '#a3e617',
+    capColor: '#20252e',
+    capAccent: '#b8e617',
+    fluidColor: '#ccff33',
+    fluidEmissive: '#84cc16',
+    fluidEmissiveIntensity: 1.5,
+  });
+}
+
+/** #077 Packaged Hyper-Fuel (`pkg_hyperfuel`) */
+function buildPkgHyperfuel(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#2b303a',
+    bodyRough: 0.4,
+    bodyMetal: 0.26,
+    ribColor: '#20252e',
+    accentColor: '#d41e2e',
+    capColor: '#d2dbe6',
+    capSilver: true,
+    fluidColor: '#ff3b52',
+    fluidEmissive: '#dc2626',
+    fluidEmissiveIntensity: 1.6,
+  });
+}
+
+/** #087 Packaged Cetinite Slurry (`pkg_cet_slurry`) */
+function buildPkgCetSlurry(): THREE.Group {
+  return buildMarathonCanister({
+    bodyColor: '#768292',
+    bodyRough: 0.34,
+    bodyMetal: 0.34,
+    ribColor: '#616d7d',
+    accentColor: '#eef3f8',
+    capColor: '#20252e',
+    fluidColor: '#e8f0f8',
+    fluidEmissive: '#94a3b8',
+    fluidEmissiveIntensity: 0.45,
+    sideWindow: true,
+    compactHandle: true,
+  });
+}
+
+/**
+ * #092 Empty Gas Cylinder (`pkg_gas_cyl`)
+ * Tall seamless brushed-aluminum high-pressure gas tank with domed shoulder,
+ * gleaming brass micro-valve assembly, and black protective steel guard collar.
+ */
+function buildPkgGasCyl(): THREE.Group {
+  const g = new THREE.Group();
+  const aluMat = new THREE.MeshStandardMaterial({
+    color: '#d8e1ec',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#263242',
+    emissiveIntensity: 0.2,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#e8b343',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#6e4c08',
+    emissiveIntensity: 0.2,
+  });
+  const guardMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.44, metalness: 0.48 });
+
+  // Seamless cylindrical aluminum pressure vessel body
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.108, 0.31, 22), aluMat);
+  body.position.y = 0.155;
+  g.add(body);
+
+  // Domed hemispherical upper shoulder
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.108, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), aluMat);
+  dome.position.y = 0.31;
+  g.add(dome);
+
+  // Brass valve neck, stem, side outlet & handwheel
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.075, 12), brassMat);
+  stem.position.y = 0.445;
+  g.add(stem);
+  const outlet = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.05, 10), brassMat);
+  outlet.rotation.z = Math.PI / 2;
+  outlet.position.set(0.025, 0.455, 0);
+  g.add(outlet);
+
+  // Protective matte-black cylindrical valve guard cage & twin side pillars
+  const guardBase = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.082, 0.022, 16), guardMat);
+  guardBase.position.y = 0.402;
+  g.add(guardBase);
+  const guardTop = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.013, 8, 18), guardMat);
+  guardTop.rotation.x = Math.PI / 2;
+  guardTop.position.y = 0.49;
+  g.add(guardTop);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.09, 0.026), guardMat);
+    post.position.set(sx * 0.068, 0.445, 0);
+    g.add(post);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #094 Packaged Acidic Reagent (`pkg_acid`)
+ * Chunky ribbed dark-charcoal rubberized chemical containment bottle with bold hazard-yellow
+ * bottom base & sight-glass bezel framing a blazing neon-yellow acid level window.
+ */
+function buildPkgAcid(): THREE.Group {
+  const g = new THREE.Group();
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#323842',
+    roughness: 0.46,
+    metalness: 0.28,
+  });
+  const yellowMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    roughness: 0.28,
+    metalness: 0.14,
+    emissive: '#785a00',
+    emissiveIntensity: 0.24,
+  });
+  const acidGlowMat = new THREE.MeshStandardMaterial({
+    color: '#fef952',
+    emissive: '#eab308',
+    emissiveIntensity: 1.65,
+    roughness: 0.14,
+  });
+  const capMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.48, metalness: 0.36 });
+
+  // Vivid hazard-yellow tapered lower base boot
+  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.112, 0.075, 20), yellowMat);
+  boot.position.y = 0.038;
+  g.add(boot);
+
+  // Dark charcoal cylindrical chemical flask body + 6 molded horizontal rubber grip ribs
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.132, 0.25, 20), charcoalMat);
+  body.position.y = 0.2;
+  g.add(body);
+  for (let i = 0; i < 6; i++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.011, 8, 20), charcoalMat);
+    rib.rotation.x = Math.PI / 2;
+    rib.position.y = 0.105 + i * 0.036;
+    g.add(rib);
+  }
+
+  // Tapered dark shoulder collar with bright yellow hazard accent ring & top safety cap
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.132, 0.072, 20), charcoalMat);
+  shoulder.position.y = 0.36;
+  g.add(shoulder);
+  const ringY = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.011, 8, 20), yellowMat);
+  ringY.rotation.x = Math.PI / 2;
+  ringY.position.y = 0.326;
+  g.add(ringY);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.05, 16), capMat);
+  cap.position.y = 0.42;
+  g.add(cap);
+
+  // Twin bright yellow vertical sight-glass frames exposing blazing neon-yellow acidic reagent
+  for (const sz of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.24, 0.038), yellowMat);
+    bezel.position.set(0, 0.198, sz * 0.124);
+    g.add(bezel);
+    const window = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.195, 0.044), acidGlowMat);
+    window.position.set(0, 0.198, sz * 0.128);
+    g.add(window);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -5134,6 +5537,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   elec_fluctuator: buildElecFluctuator,
   elec_super_res: buildElecSuperRes,
   elec_nq_core: buildElecNqCore,
+
+  // Batch 07 — Packaged Pressure Canisters & Gas Cylinders (10 Models)
+  pkg_canister: buildPkgCanister,
+  pkg_coolant: buildPkgCoolant,
+  pkg_crude: buildPkgCrude,
+  pkg_sludge: buildPkgSludge,
+  pkg_fuel: buildPkgFuel,
+  pkg_biofuel: buildPkgBiofuel,
+  pkg_hyperfuel: buildPkgHyperfuel,
+  pkg_cet_slurry: buildPkgCetSlurry,
+  pkg_gas_cyl: buildPkgGasCyl,
+  pkg_acid: buildPkgAcid,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -5222,6 +5637,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'elec_super_res',
     'elec_nq_core',
   ]);
+  const batch07Set = new Set<ItemId>([
+    'pkg_canister',
+    'pkg_coolant',
+    'pkg_crude',
+    'pkg_sludge',
+    'pkg_fuel',
+    'pkg_biofuel',
+    'pkg_hyperfuel',
+    'pkg_cet_slurry',
+    'pkg_gas_cyl',
+    'pkg_acid',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -5244,9 +5671,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                 ? allIds.filter((id) => batch05Set.has(id))
                 : filter === 'batch06'
                   ? allIds.filter((id) => batch06Set.has(id))
-                  : filter && filter !== 'all'
-                    ? allIds.filter((id) => id.includes(filter))
-                    : allIds;
+                  : filter === 'batch07'
+                    ? allIds.filter((id) => batch07Set.has(id))
+                    : filter && filter !== 'all'
+                      ? allIds.filter((id) => id.includes(filter))
+                      : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
