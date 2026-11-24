@@ -1980,6 +1980,942 @@ function buildFuelAnomMtx(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// PLATES, SHEETS, PANELS & MESHES (9 Bespoke Structural Plate Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #010 Deimos Plate (`part_deimos_plate`)
+ * Machined blue-steel industrial structural plate with raised cross-rib boss,
+ * 4 corner bolt sockets, and a matte dark edge latch bumper.
+ */
+function buildPartDeimosPlate(): THREE.Group {
+  const g = new THREE.Group();
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: '#8296b0',
+    roughness: 0.28,
+    metalness: 0.52,
+    emissive: '#1b2432',
+    emissiveIntensity: 0.16,
+    flatShading: true,
+  });
+  const recessMat = new THREE.MeshStandardMaterial({
+    color: '#5c6e85',
+    roughness: 0.36,
+    metalness: 0.5,
+  });
+  const boltMat = new THREE.MeshStandardMaterial({ color: '#242c38', roughness: 0.48, metalness: 0.5 });
+
+  // Main beveled structural slab
+  const slab = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.44, topW: 0.41, height: 0.056, botL: 0.44, topL: 0.41 }),
+    plateMat
+  );
+  g.add(slab);
+
+  // Recessed top pan + crisp raised diagonal X/cross stamping ribs
+  const pan = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.008, 0.32), recessMat);
+  pan.position.y = 0.056;
+  g.add(pan);
+  const rib1 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.015, 0.072), plateMat);
+  rib1.position.y = 0.06;
+  g.add(rib1);
+  const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.015, 0.34), plateMat);
+  rib2.position.y = 0.06;
+  g.add(rib2);
+  const centerHub = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.017, 0.14), plateMat);
+  centerHub.position.y = 0.061;
+  centerHub.rotation.y = Math.PI / 4;
+  g.add(centerHub);
+
+  // 4 corner recessed bolt sockets
+  for (const sx of [-0.155, 0.155]) {
+    for (const sz of [-0.155, 0.155]) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.014, 8), boltMat);
+      bolt.position.set(sx, 0.056, sz);
+      g.add(bolt);
+    }
+  }
+  // Matte dark rubber alignment bumper on front edge
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.064, 0.042), boltMat);
+  bumper.position.set(0.08, 0.032, 0.215);
+  g.add(bumper);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #016 Reinforced Chassis Plate (`part_reinf_plate`)
+ * Heavy tactical cobalt-navy armored plate with 4 dark-charcoal bolted corner guards,
+ * heavy truss ribbing, and glowing cobalt-blue recessed flank trim.
+ */
+function buildPartReinfPlate(): THREE.Group {
+  const g = new THREE.Group();
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: '#516999',
+    roughness: 0.3,
+    metalness: 0.5,
+    emissive: '#162038',
+    emissiveIntensity: 0.2,
+    flatShading: true,
+  });
+  const recessMat = new THREE.MeshStandardMaterial({ color: '#334466', roughness: 0.42, metalness: 0.48 });
+  const guardMat = new THREE.MeshStandardMaterial({ color: '#212733', roughness: 0.52, metalness: 0.44 });
+  const trimGlowMat = new THREE.MeshStandardMaterial({
+    color: '#4e8dff',
+    emissive: '#2563eb',
+    emissiveIntensity: 0.95,
+    roughness: 0.25,
+  });
+
+  // Lower dark armor backing + glowing cobalt mid-seam + upper heavy plate
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.026, 0.42), guardMat);
+  lower.position.y = 0.013;
+  g.add(lower);
+  const seam = new THREE.Mesh(new THREE.BoxGeometry(0.415, 0.016, 0.415), trimGlowMat);
+  seam.position.y = 0.034;
+  g.add(seam);
+  const upper = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.43, topW: 0.395, height: 0.04, botL: 0.43, topL: 0.395 }),
+    armorMat
+  );
+  upper.position.y = 0.04;
+  g.add(upper);
+
+  // Heavy recessed pocket + thick reinforced cross & diagonal braces
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.008, 0.31), recessMat);
+  pocket.position.y = 0.08;
+  g.add(pocket);
+  for (const ang of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]) {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.016, 0.038), armorMat);
+    brace.position.y = 0.084;
+    brace.rotation.y = ang;
+    g.add(brace);
+  }
+  const coreBoss = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.11), armorMat);
+  coreBoss.position.y = 0.085;
+  g.add(coreBoss);
+
+  // 4 chunky dark bolted corner armor guards
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cg = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.088, 0.105), guardMat);
+      cg.position.set(sx * 0.175, 0.045, sz * 0.175);
+      cg.rotation.y = Math.PI / 4;
+      g.add(cg);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #015 Polymer Concrete (`part_poly_conc`)
+ * Two stacked speckled pale-grey hollow concrete cinder blocks bound tightly by
+ * cross-wrapped black steel strapping with a silver buckle and yellow QA seal.
+ */
+function buildPartPolyConc(): THREE.Group {
+  const g = new THREE.Group();
+  const concMat = new THREE.MeshStandardMaterial({
+    color: '#cfd4d9',
+    roughness: 0.92,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  const concDarkMat = new THREE.MeshStandardMaterial({
+    color: '#b5bcc4',
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const holeMat = new THREE.MeshStandardMaterial({ color: '#6b737d', roughness: 0.96 });
+  const strapMat = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.55, metalness: 0.32 });
+  const buckleMat = new THREE.MeshStandardMaterial({ color: '#d4dce6', roughness: 0.28, metalness: 0.52 });
+  const yellowTagMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    emissive: '#854d0e',
+    emissiveIntensity: 0.25,
+    roughness: 0.35,
+  });
+
+  // Two stacked rectangular cinder blocks
+  for (let i = 0; i < 2; i++) {
+    const y = 0.068 + i * 0.138;
+    const block = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.132, 0.44), i === 0 ? concDarkMat : concMat);
+    block.position.y = y;
+    g.add(block);
+  }
+  // Twin recessed hollow cinder cores on top face
+  for (const sz of [-0.105, 0.105]) {
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.016, 0.13), holeMat);
+    core.position.set(0, 0.27, sz);
+    g.add(core);
+  }
+
+  // Crossed black steel binding straps wrapping both blocks
+  const strapX = new THREE.Mesh(new THREE.BoxGeometry(0.334, 0.282, 0.048), strapMat);
+  strapX.position.y = 0.138;
+  g.add(strapX);
+  const strapZ = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.282, 0.454), strapMat);
+  strapZ.position.y = 0.138;
+  g.add(strapZ);
+
+  // Silver top clasp buckle + bright yellow tensioning seal
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.018, 0.075), buckleMat);
+  buckle.position.y = 0.284;
+  g.add(buckle);
+  const tag = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.012, 0.042), yellowTagMat);
+  tag.position.set(0.075, 0.282, 0);
+  g.add(tag);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #017 Cuprite Foil (`part_cuprite_foil`)
+ * Gleaming rolled hammered-copper foil cylinder with dark hollow core tube
+ * and a flat unrolled copper foil sheet extending cleanly across the belt deck.
+ */
+function buildPartCupriteFoil(): THREE.Group {
+  const g = new THREE.Group();
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#ee9258',
+    roughness: 0.18,
+    metalness: 0.54,
+    emissive: '#78340e',
+    emissiveIntensity: 0.24,
+  });
+  const coreMat = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.72, metalness: 0.2 });
+
+  // Main cylindrical copper foil roll
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.34, 24), copperMat);
+  roll.rotation.z = Math.PI / 2;
+  roll.position.set(0, 0.125, -0.07);
+  g.add(roll);
+
+  // Hollow dark cardboard/polymer inner spool ends
+  for (const sx of [-1, 1]) {
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.014, 16), coreMat);
+    core.rotation.z = Math.PI / 2;
+    core.position.set(sx * 0.168, 0.125, -0.07);
+    g.add(core);
+  }
+
+  // Unrolled gleaming flat copper sheet extending smoothly from bottom of roll
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.012, 0.28), copperMat);
+  sheet.position.set(0, 0.008, 0.1);
+  g.add(sheet);
+
+  // Subtle upturned curl at the leading sheet edge
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.011, 0.065), copperMat);
+  lip.position.set(0, 0.016, 0.25);
+  lip.rotation.x = -0.22;
+  g.add(lip);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #021 Syndicate Scrip (`curr_scrip`)
+ * Two slightly staggered stacked heavy 24k gold machined metal Syndicate currency slabs
+ * with dark beveled corner bumpers and stamped central recesses.
+ */
+function buildCurrScrip(): THREE.Group {
+  const g = new THREE.Group();
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#fad048',
+    roughness: 0.18,
+    metalness: 0.54,
+    emissive: '#946600',
+    emissiveIntensity: 0.3,
+    flatShading: true,
+  });
+  const goldRecessMat = new THREE.MeshStandardMaterial({
+    color: '#d4a11e',
+    roughness: 0.28,
+    metalness: 0.52,
+  });
+  const bumperMat = new THREE.MeshStandardMaterial({ color: '#21262e', roughness: 0.5, metalness: 0.38 });
+
+  const makeSlab = (): THREE.Group => {
+    const sg = new THREE.Group();
+    const body = new THREE.Mesh(
+      createTrapezoidBarGeo({ botW: 0.28, topW: 0.265, height: 0.048, botL: 0.44, topL: 0.425 }),
+      goldMat
+    );
+    sg.add(body);
+    const inlay = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.01, 0.28), goldRecessMat);
+    inlay.position.y = 0.048;
+    sg.add(inlay);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.16), goldMat);
+    bar.position.y = 0.05;
+    sg.add(bar);
+    // Dark beveled corner edge guards
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.052, 0.06), bumperMat);
+        cap.position.set(sx * 0.115, 0.026, sz * 0.195);
+        cap.rotation.y = Math.PI / 4;
+        sg.add(cap);
+      }
+    }
+    return sg;
+  };
+
+  const botSlab = makeSlab();
+  botSlab.position.set(0.025, 0, 0.02);
+  botSlab.rotation.y = 0.06;
+  g.add(botSlab);
+
+  const topSlab = makeSlab();
+  topSlab.position.set(-0.025, 0.054, -0.02);
+  topSlab.rotation.y = -0.08;
+  g.add(topSlab);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #022 Hull Plating Module P1 (`orb_hull_plate`)
+ * Thick chalk-white rounded aerospace hull armor panel striped lengthwise by
+ * twin recessed bio-teal channels and bolted perimeter latch lugs.
+ */
+function buildOrbHullPlate(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#edf2f7',
+    roughness: 0.24,
+    metalness: 0.12,
+  });
+  const tealMat = new THREE.MeshStandardMaterial({
+    color: '#15d4b6',
+    emissive: '#0a6e5e',
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.18,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#262e3a', roughness: 0.48, metalness: 0.45 });
+
+  // Heavy lower dark mounting frame + thick white aerospace armor slab
+  const baseFrame = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.46), darkMat);
+  baseFrame.position.y = 0.015;
+  g.add(baseFrame);
+
+  const hullSlab = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.38, topW: 0.35, height: 0.075, botL: 0.48, topL: 0.45 }),
+    whiteMat
+  );
+  hullSlab.position.y = 0.028;
+  g.add(hullSlab);
+
+  // Twin bold longitudinal bio-teal structural channel stripes
+  for (const sx of [-0.095, 0.095]) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.014, 0.455), tealMat);
+    stripe.position.set(sx, 0.102, 0);
+    g.add(stripe);
+  }
+
+  // 4 teal perimeter latch lugs & recessed dark tie-down sockets
+  for (const sx of [-1, 1]) {
+    for (const sz of [-0.14, 0.14]) {
+      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.024, 0.058), tealMat);
+      lug.position.set(sx * 0.162, 0.098, sz);
+      g.add(lug);
+    }
+    const port = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.032, 0.08), darkMat);
+    port.position.set(sx * 0.182, 0.058, 0);
+    g.add(port);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #065 Tech-Polymer (`part_polymer`)
+ * Vibrant cobalt-royal blue precision injection-molded industrial polymer module with
+ * interlocking perimeter tabs and raised diagonal stiffening ribs.
+ */
+function buildPartPolymer(): THREE.Group {
+  const g = new THREE.Group();
+  const polyMat = new THREE.MeshStandardMaterial({
+    color: '#3468db',
+    roughness: 0.28,
+    metalness: 0.12,
+    emissive: '#102459',
+    emissiveIntensity: 0.22,
+    flatShading: true,
+  });
+  const polyDarkMat = new THREE.MeshStandardMaterial({
+    color: '#2249a3',
+    roughness: 0.36,
+    metalness: 0.12,
+  });
+  const whiteInkMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.4 });
+
+  // Lower skirt & upper molded stepped body
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.036, 0.44), polyDarkMat);
+  base.position.y = 0.018;
+  g.add(base);
+
+  const upper = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.35, topW: 0.31, height: 0.054, botL: 0.41, topL: 0.37 }),
+    polyMat
+  );
+  upper.position.y = 0.034;
+  g.add(upper);
+
+  // Molded raised stiffening ribs & interlocking perimeter lugs
+  const centerRib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.016, 0.26), polyMat);
+  centerRib.position.y = 0.092;
+  g.add(centerRib);
+  for (const sz of [-0.145, 0.145]) {
+    const crossRib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.014, 0.034), polyDarkMat);
+    crossRib.position.set(0, 0.09, sz);
+    g.add(crossRib);
+  }
+  for (const sx of [-1, 1]) {
+    for (const sz of [-0.13, 0.13]) {
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.028, 0.055), polyMat);
+      tab.position.set(sx * 0.205, 0.02, sz);
+      g.add(tab);
+    }
+  }
+  // Crisp white micro-stencil label bar
+  const label = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.008, 0.022), whiteInkMat);
+  label.position.set(0.08, 0.098, 0.15);
+  g.add(label);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #090 Clad Cetinite Plate (`part_clad_cet`)
+ * Mirror-white aerospace cetinite armor sandwich plate with a gleaming copper-bronze
+ * inner thermal core layer unmistakably visible all around its beveled perimeter edge.
+ */
+function buildPartCladCet(): THREE.Group {
+  const g = new THREE.Group();
+  const cetMat = new THREE.MeshStandardMaterial({
+    color: '#eff5fc',
+    roughness: 0.16,
+    metalness: 0.48,
+    emissive: '#3d4c5e',
+    emissiveIntensity: 0.24,
+  });
+  const copperCoreMat = new THREE.MeshStandardMaterial({
+    color: '#e88b50',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#75330d',
+    emissiveIntensity: 0.24,
+  });
+  const screwMat = new THREE.MeshStandardMaterial({ color: '#6b7785', roughness: 0.35, metalness: 0.55 });
+
+  // Bottom cetinite skin
+  const botSkin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.016, 0.46), cetMat);
+  botSkin.position.y = 0.008;
+  g.add(botSkin);
+
+  // Gleaming copper-clad thermal sandwich core layer
+  const copperLayer = new THREE.Mesh(new THREE.BoxGeometry(0.366, 0.024, 0.466), copperCoreMat);
+  copperLayer.position.y = 0.028;
+  g.add(copperLayer);
+
+  // Sleek top mirror-white aerospace cetinite cladding sheet
+  const topSkin = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.362, topW: 0.348, height: 0.02, botL: 0.462, topL: 0.448 }),
+    cetMat
+  );
+  topSkin.position.y = 0.04;
+  g.add(topSkin);
+
+  // 4 precision micro corner rivets
+  for (const sx of [-0.145, 0.145]) {
+    for (const sz of [-0.195, 0.195]) {
+      const rivet = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 8), screwMat);
+      rivet.position.set(sx, 0.062, sz);
+      g.add(rivet);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #141 Jjaro Structural Mesh (`part_jjaro_mesh`)
+ * Dark gunmetal-violet perimeter frame enclosing a crisp geometric diagonal/triangular
+ * lattice grid of iridescent violet Jjaro alloy struts.
+ */
+function buildPartJjaroMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: '#3f365c',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#1c1436',
+    emissiveIntensity: 0.28,
+  });
+  const latticeMat = new THREE.MeshStandardMaterial({
+    color: '#886ec4',
+    roughness: 0.22,
+    metalness: 0.52,
+    emissive: '#38206e',
+    emissiveIntensity: 0.35,
+  });
+
+  const s = 0.44;
+  const h = 0.042;
+  const rim = 0.032;
+
+  // Outer perimeter frame (4 sides)
+  for (const sign of [-1, 1]) {
+    const fX = new THREE.Mesh(new THREE.BoxGeometry(s, h, rim), frameMat);
+    fX.position.set(0, h * 0.5, sign * (s * 0.5 - rim * 0.5));
+    g.add(fX);
+    const fZ = new THREE.Mesh(new THREE.BoxGeometry(rim, h, s - rim * 2), frameMat);
+    fZ.position.set(sign * (s * 0.5 - rim * 0.5), h * 0.5, 0);
+    g.add(fZ);
+  }
+
+  // Geometric orthogonal + diagonal lattice grid inside the open frame
+  const inner = s - rim * 2;
+  for (let i = -2; i <= 2; i++) {
+    const off = i * 0.072;
+    const bx = new THREE.Mesh(new THREE.BoxGeometry(inner, h * 0.72, 0.014), latticeMat);
+    bx.position.set(0, h * 0.45, off);
+    g.add(bx);
+    const bz = new THREE.Mesh(new THREE.BoxGeometry(0.014, h * 0.72, inner), latticeMat);
+    bz.position.set(off, h * 0.45, 0);
+    g.add(bz);
+  }
+  // Diagonal iso-grid cross-struts
+  for (let k = -2; k <= 2; k++) {
+    const len = inner * (1.28 - Math.abs(k) * 0.24);
+    if (len < 0.1) continue;
+    const d1 = new THREE.Mesh(new THREE.BoxGeometry(len, h * 0.65, 0.012), latticeMat);
+    d1.position.set(k * 0.055, h * 0.44, -k * 0.055);
+    d1.rotation.y = Math.PI / 4;
+    g.add(d1);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
+// RODS, STRUCTURAL BEAMS & NUCLEAR FUEL RODS (7 Bespoke Cylindrical/Linear Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #011 Deimos Rod (`part_deimos_rod`)
+ * Triangular bundled cluster of 3 machined brushed-steel cylindrical rods with chamfered tips,
+ * cinched securely around the center by a matte black steel/rubber collar clamp.
+ */
+function buildPartDeimosRod(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c4cfdc',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#202936',
+    emissiveIntensity: 0.18,
+  });
+  const grooveMat = new THREE.MeshStandardMaterial({ color: '#6b7788', roughness: 0.4, metalness: 0.52 });
+  const clampMat = new THREE.MeshStandardMaterial({ color: '#1d222b', roughness: 0.55, metalness: 0.38 });
+
+  const rodOffsets: Array<[number, number]> = [
+    [-0.062, 0.06],
+    [0.062, 0.06],
+    [0, 0.158],
+  ];
+
+  for (const [rx, ry] of rodOffsets) {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.5, 16), steelMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(rx, ry, 0);
+    g.add(shaft);
+
+    // Chamfered tapered tips on both ends
+    for (const sz of [-1, 1]) {
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.054, 0.028, 16), steelMat);
+      tip.rotation.x = sz > 0 ? Math.PI / 2 : -Math.PI / 2;
+      tip.position.set(rx, ry, sz * 0.264);
+      g.add(tip);
+    }
+    // Machined thread-relief ring grooves near one end
+    for (const gz of [-0.14, -0.175]) {
+      const gr = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.005, 6, 16), grooveMat);
+      gr.position.set(rx, ry, gz);
+      g.add(gr);
+    }
+  }
+
+  // Matte black waist clamp collar binding all 3 rods together
+  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.132, 0.095, 16), clampMat);
+  clamp.rotation.x = Math.PI / 2;
+  clamp.scale.set(1.06, 1, 0.94);
+  clamp.position.set(0, 0.105, 0);
+  g.add(clamp);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #030 Traxus I-Beam (`part_trax_beam`)
+ * Heavy machined gunmetal structural steel I-beam with wide top/bottom flanges
+ * and 3 genuine see-through weight-reduction lightening openings along the vertical web.
+ */
+function buildPartTraxBeam(): THREE.Group {
+  const g = new THREE.Group();
+  const beamMat = new THREE.MeshStandardMaterial({
+    color: '#7c899b',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#18202c',
+    emissiveIntensity: 0.18,
+  });
+  const webMat = new THREE.MeshStandardMaterial({
+    color: '#5a6678',
+    roughness: 0.34,
+    metalness: 0.54,
+  });
+
+  const len = 0.56;
+  const w = 0.23;
+  const h = 0.24;
+  const fT = 0.034;
+
+  // Bottom & top wide structural flanges
+  const botFlange = new THREE.Mesh(new THREE.BoxGeometry(w, fT, len), beamMat);
+  botFlange.position.y = fT * 0.5;
+  g.add(botFlange);
+
+  const topFlange = new THREE.Mesh(new THREE.BoxGeometry(w, fT, len), beamMat);
+  topFlange.position.y = h - fT * 0.5;
+  g.add(topFlange);
+
+  // Center vertical web built with 4 piers + top/bottom ribs creating 3 real see-through lightening bays
+  const webT = 0.036;
+  const webH = h - fT * 2;
+  for (const pz of [-0.245, -0.082, 0.082, 0.245]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(webT, webH, 0.068), webMat);
+    pier.position.set(0, h * 0.5, pz);
+    g.add(pier);
+  }
+  for (const wy of [fT + 0.018, h - fT - 0.018]) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(webT, 0.036, len), webMat);
+    rib.position.set(0, wy, 0);
+    g.add(rib);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #032 Armored Composite Beam (`part_armor_beam`)
+ * Heavy bolted dark-steel structural I-beam whose web channel is packed solid on both flanks
+ * with a thick pale chalk-white polymer concrete composite core.
+ */
+function buildPartArmorBeam(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#6b788a',
+    roughness: 0.3,
+    metalness: 0.54,
+    emissive: '#161d28',
+    emissiveIntensity: 0.18,
+  });
+  const concCoreMat = new THREE.MeshStandardMaterial({
+    color: '#d4d9df',
+    roughness: 0.92,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  const boltMat = new THREE.MeshStandardMaterial({ color: '#2b3340', roughness: 0.45, metalness: 0.55 });
+
+  const len = 0.56;
+  const w = 0.25;
+  const h = 0.26;
+  const fT = 0.038;
+
+  // Heavy top & bottom steel I-beam flanges
+  const botFlange = new THREE.Mesh(new THREE.BoxGeometry(w, fT, len), steelMat);
+  botFlange.position.y = fT * 0.5;
+  g.add(botFlange);
+  const topFlange = new THREE.Mesh(new THREE.BoxGeometry(w, fT, len), steelMat);
+  topFlange.position.y = h - fT * 0.5;
+  g.add(topFlange);
+
+  // Armored side retention lip rails
+  for (const sx of [-1, 1]) {
+    for (const wy of [fT + 0.014, h - fT - 0.014]) {
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.028, len), steelMat);
+      lip.position.set(sx * (w * 0.5 - 0.012), wy, 0);
+      g.add(lip);
+    }
+  }
+
+  // Thick solid chalk-white concrete composite core filling the I-beam cavity
+  const core = new THREE.Mesh(new THREE.BoxGeometry(w - 0.044, h - fT * 2 + 0.01, len - 0.02), concCoreMat);
+  core.position.y = h * 0.5;
+  g.add(core);
+
+  // Corner structural hex bolts along the steel lips
+  for (const sx of [-1, 1]) {
+    for (const sz of [-0.23, 0.23]) {
+      const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.016, 6), boltMat);
+      b1.rotation.z = Math.PI / 2;
+      b1.position.set(sx * (w * 0.5 + 0.002), h - fT - 0.014, sz);
+      g.add(b1);
+      const b2 = b1.clone();
+      b2.position.y = fT + 0.014;
+      g.add(b2);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #114 EM Regulator Rod (`part_em_rod`)
+ * Precision cylindrical electromagnetic regulator shaft with machined steel end-caps,
+ * twin copper inductive windings, chalk-white ceramic collars, and glowing cyan status rings.
+ */
+function buildPartEmRod(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c4cfdc',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#1f2836',
+    emissiveIntensity: 0.18,
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.24, metalness: 0.1 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#e88248',
+    roughness: 0.24,
+    metalness: 0.52,
+    emissive: '#6e2e0c',
+    emissiveIntensity: 0.22,
+  });
+  const cyanGlowMat = new THREE.MeshStandardMaterial({
+    color: '#4cf8e8',
+    emissive: '#06d6c4',
+    emissiveIntensity: 1.5,
+    roughness: 0.16,
+  });
+
+  const y = 0.105;
+
+  // Inner copper core shaft
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.44, 20), copperMat);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.y = y;
+  g.add(shaft);
+
+  // Machined brushed-steel end caps
+  for (const sz of [-1, 1]) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.095, 20), steelMat);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, y, sz * 0.235);
+    g.add(cap);
+  }
+
+  // 3 chalk-white ceramic insulator collars + 4 glowing cyan inductive rings
+  for (const cz of [-0.125, 0, 0.125]) {
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.055, 20), whiteMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, y, cz);
+    g.add(collar);
+  }
+  for (const gz of [-0.18, -0.09, 0.09, 0.18]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.101, 0.011, 8, 20), cyanGlowMat);
+    ring.position.set(0, y, gz);
+    g.add(ring);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #124 Isotope Fuel Rod (`nuc_iso_rod`)
+ * Hexagonal 6-tube brushed-steel cladding bundle framing a blazing radioactive acid-lime
+ * nuclear core chamber with dark tactical spacer clamps.
+ */
+function buildNucIsoRod(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c2cdd9',
+    roughness: 0.24,
+    metalness: 0.54,
+    emissive: '#1d2633',
+    emissiveIntensity: 0.18,
+  });
+  const clampMat = new THREE.MeshStandardMaterial({ color: '#242b35', roughness: 0.46, metalness: 0.46 });
+  const radGlowMat = new THREE.MeshStandardMaterial({
+    color: '#b8ff33',
+    emissive: '#76e600',
+    emissiveIntensity: 1.75,
+    roughness: 0.16,
+  });
+
+  const y = 0.115;
+
+  // Glowing radioactive uranium center cylinder
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.26, 16), radGlowMat);
+  core.rotation.x = Math.PI / 2;
+  core.position.y = y;
+  g.add(core);
+
+  // 6 outer brushed-steel cladding rods arranged in a hex ring (leaving center window open on sides)
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const rx = Math.cos(ang) * 0.075;
+    const ry = y + Math.sin(ang) * 0.075;
+    // End bundles protruding from both ends
+    for (const sz of [-1, 1]) {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.19, 10), steelMat);
+      tube.rotation.x = Math.PI / 2;
+      tube.position.set(rx, ry, sz * 0.2);
+      g.add(tube);
+    }
+    // Thin longitudinal cage rails bridging across the glowing center section
+    if (i % 2 === 0) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.28, 8), steelMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(rx * 1.18, y + Math.sin(ang) * 0.088, 0);
+      g.add(rail);
+    }
+  }
+
+  // Twin heavy dark spacer clamps framing the glowing nuclear window
+  for (const sz of [-1, 1]) {
+    const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.112, 0.044, 6), clampMat);
+    clamp.rotation.x = Math.PI / 2;
+    clamp.position.set(0, y, sz * 0.125);
+    g.add(clamp);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #129 Breeder Fuel Rod (`nuc_breed_rod`)
+ * Fluted dark-steel nuclear breeder cartridge with an intense glowing ice-cyan Cherenkov
+ * central chamber and a luminous cyan circular emitter nozzle on the end cap.
+ */
+function buildNucBreedRod(): THREE.Group {
+  const g = new THREE.Group();
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: '#3c4657',
+    roughness: 0.32,
+    metalness: 0.54,
+    emissive: '#101722',
+    emissiveIntensity: 0.2,
+  });
+  const trimSteelMat = new THREE.MeshStandardMaterial({
+    color: '#9aa7b8',
+    roughness: 0.26,
+    metalness: 0.52,
+  });
+  const cyanCoreMat = new THREE.MeshStandardMaterial({
+    color: '#7cf6ff',
+    emissive: '#00c8ff',
+    emissiveIntensity: 1.85,
+    roughness: 0.14,
+  });
+
+  const y = 0.11;
+
+  // Blazing ice-cyan Cherenkov core chamber
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.22, 18), cyanCoreMat);
+  core.rotation.x = Math.PI / 2;
+  core.position.y = y;
+  g.add(core);
+
+  // Heavy dark fluted end housings
+  for (const sz of [-1, 1]) {
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.165, 16), darkMetalMat);
+    sleeve.rotation.x = Math.PI / 2;
+    sleeve.position.set(0, y, sz * 0.19);
+    g.add(sleeve);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.112, 0.026, 16), trimSteelMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, y, sz * 0.11);
+    g.add(collar);
+  }
+
+  // Luminous cyan circular emitter port on front & back caps
+  for (const sz of [-1, 1]) {
+    const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.016, 16), cyanCoreMat);
+    emitter.rotation.x = Math.PI / 2;
+    emitter.position.set(0, y, sz * 0.272);
+    g.add(emitter);
+  }
+
+  // 4 sleek longitudinal containment ribs straddling the glowing center chamber
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.52), darkMetalMat);
+    rib.position.set(Math.cos(a) * 0.102, y + Math.sin(a) * 0.102, 0);
+    g.add(rib);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #151 Anomaly Fuel Rod (`nuc_anom_rod`)
+ * Long cylindrical dark obsidian-titanium finned containment rod whose parallel longitudinal
+ * cooling fins open along the full length to reveal a blazing neon violet-magenta plasma core.
+ */
+function buildNucAnomRod(): THREE.Group {
+  const g = new THREE.Group();
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: '#2c3042',
+    roughness: 0.24,
+    metalness: 0.52,
+    emissive: '#140e26',
+    emissiveIntensity: 0.26,
+  });
+  const violetCoreMat = new THREE.MeshStandardMaterial({
+    color: '#ee8cff',
+    emissive: '#b832ff',
+    emissiveIntensity: 1.95,
+    roughness: 0.12,
+  });
+
+  const y = 0.108;
+
+  // Full-length blazing neon violet-magenta plasma core
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.46, 16), violetCoreMat);
+  core.rotation.x = Math.PI / 2;
+  core.position.y = y;
+  g.add(core);
+
+  // Dark obsidian end-cap nozzles
+  for (const sz of [-1, 1]) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.055, 16), obsidianMat);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, y, sz * 0.245);
+    g.add(cap);
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.036, 16), obsidianMat);
+    tip.rotation.x = sz > 0 ? Math.PI / 2 : -Math.PI / 2;
+    tip.position.set(0, y, sz * 0.285);
+    g.add(tip);
+  }
+
+  // 8 razor-crisp longitudinal dark obsidian radiator fins ringing the blazing plasma shaft
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.044, 0.44), obsidianMat);
+    fin.position.set(Math.cos(a) * 0.086, y + Math.sin(a) * 0.086, 0);
+    fin.rotation.z = a + Math.PI / 2;
+    g.add(fin);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -2020,6 +2956,24 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   part_coke: buildPartCoke,
   fuel_volt_bat: buildFuelVoltBat,
   fuel_anom_mtx: buildFuelAnomMtx,
+
+  // All 16 Plates, Sheets, Structural Beams & Nuclear Fuel Rods (Layers 0–8)
+  part_deimos_plate: buildPartDeimosPlate,
+  part_reinf_plate: buildPartReinfPlate,
+  part_poly_conc: buildPartPolyConc,
+  part_cuprite_foil: buildPartCupriteFoil,
+  curr_scrip: buildCurrScrip,
+  orb_hull_plate: buildOrbHullPlate,
+  part_polymer: buildPartPolymer,
+  part_clad_cet: buildPartCladCet,
+  part_jjaro_mesh: buildPartJjaroMesh,
+  part_deimos_rod: buildPartDeimosRod,
+  part_trax_beam: buildPartTraxBeam,
+  part_armor_beam: buildPartArmorBeam,
+  part_em_rod: buildPartEmRod,
+  nuc_iso_rod: buildNucIsoRod,
+  nuc_breed_rod: buildNucBreedRod,
+  nuc_anom_rod: buildNucAnomRod,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -2054,6 +3008,24 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
   if (hud) hud.style.display = 'none';
 
   const allIds = listCustomItemMeshIds();
+  const platesRodsSet = new Set<ItemId>([
+    'part_deimos_plate',
+    'part_reinf_plate',
+    'part_poly_conc',
+    'part_cuprite_foil',
+    'curr_scrip',
+    'orb_hull_plate',
+    'part_polymer',
+    'part_clad_cet',
+    'part_jjaro_mesh',
+    'part_deimos_rod',
+    'part_trax_beam',
+    'part_armor_beam',
+    'part_em_rod',
+    'nuc_iso_rod',
+    'nuc_breed_rod',
+    'nuc_anom_rod',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -2068,9 +3040,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                 id === 'part_biostrip' ||
                 id === 'part_coke'
             )
-          : filter && filter !== 'all'
-            ? allIds.filter((id) => id.includes(filter))
-            : allIds;
+          : filter === 'plates_rods'
+            ? allIds.filter((id) => platesRodsSet.has(id))
+            : filter && filter !== 'all'
+              ? allIds.filter((id) => id.includes(filter))
+              : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
