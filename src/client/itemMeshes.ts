@@ -7924,6 +7924,994 @@ function buildAmmoSmart(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 12 — Handheld Runner Tools & Weapons (8 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * Drop-Drill Unit (`eq_drop_drill`)
+ * Chunky Traxus safety-orange cylindrical handheld mining auger wrapped in a
+ * matte-charcoal ribbed rubberized exocage with rear end-knob and spiral-fluted
+ * brushed-steel tapered drill cone.
+ */
+function buildEqDropDrill(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  // Lay horizontally on a subtle heroic diagonal matching the catalog icon
+  root.rotation.set(0.08, -0.58, 0.14);
+  g.add(root);
+
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: '#ee6e1e',
+    roughness: 0.36,
+    metalness: 0.14,
+    emissive: '#3d1503',
+    emissiveIntensity: 0.14,
+  });
+  const darkRubberMat = new THREE.MeshStandardMaterial({
+    color: '#262b33',
+    roughness: 0.72,
+    metalness: 0.18,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c2cedb',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#202b38',
+    emissiveIntensity: 0.2,
+  });
+  const darkSteelMat = new THREE.MeshStandardMaterial({
+    color: '#5c6876',
+    roughness: 0.3,
+    metalness: 0.48,
+    emissive: '#141a22',
+    emissiveIntensity: 0.14,
+  });
+
+  // Main cylindrical safety-orange motor body along X axis
+  const mainBody = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.28, 22), orangeMat);
+  mainBody.rotation.z = Math.PI / 2;
+  mainBody.position.set(0.04, 0, 0);
+  root.add(mainBody);
+
+  // Rear tapered orange cap + dark-charcoal ribbed drive knob
+  const rearTaper = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.112, 0.045, 22), orangeMat);
+  rearTaper.rotation.z = Math.PI / 2;
+  rearTaper.position.set(0.202, 0, 0);
+  root.add(rearTaper);
+
+  const rearKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.088, 0.048, 20), darkRubberMat);
+  rearKnob.rotation.z = Math.PI / 2;
+  rearKnob.position.set(0.244, 0, 0);
+  root.add(rearKnob);
+
+  // Matte-charcoal protective grip exocage: front & rear rings + 6 longitudinal bumper rails + mid crossbars
+  for (const cx of [-0.072, 0.12]) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.121, 0.017, 10, 24), darkRubberMat);
+    collar.rotation.y = Math.PI / 2;
+    collar.position.set(cx, 0, 0);
+    root.add(collar);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.022, 0.028), darkRubberMat);
+    rail.position.set(0.024, Math.sin(a) * 0.119, Math.cos(a) * 0.119);
+    rail.rotation.x = -a;
+    root.add(rail);
+  }
+  for (const bx of [-0.012, 0.058]) {
+    const midBand = new THREE.Mesh(new THREE.TorusGeometry(0.119, 0.009, 8, 22), darkRubberMat);
+    midBand.rotation.y = Math.PI / 2;
+    midBand.position.set(bx, 0, 0);
+    root.add(midBand);
+  }
+
+  // Forward tapered orange chuck nose cone
+  const noseCone = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.108, 0.078, 20), orangeMat);
+  noseCone.rotation.z = Math.PI / 2;
+  noseCone.position.set(-0.135, 0, 0);
+  root.add(noseCone);
+
+  const chuckCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.078, 0.022, 18), darkSteelMat);
+  chuckCollar.rotation.z = Math.PI / 2;
+  chuckCollar.position.set(-0.178, 0, 0);
+  root.add(chuckCollar);
+
+  // Spiral-fluted steel auger bit core cone
+  const augerCore = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.165, 16), darkSteelMat);
+  augerCore.rotation.z = Math.PI / 2;
+  augerCore.position.set(-0.265, 0, 0);
+  root.add(augerCore);
+
+  // Twin helical spiral steel auger flutes winding cleanly from chuck to tip
+  for (const phase of [0, Math.PI]) {
+    const pts: THREE.Vector3[] = [];
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = -0.185 - t * 0.158;
+      const r = (1 - t * 0.84) * 0.076;
+      const ang = phase + t * Math.PI * 5.2;
+      pts.push(new THREE.Vector3(x, Math.sin(ang) * r, Math.cos(ang) * r));
+    }
+    const fluteCurve = new THREE.CatmullRomCurve3(pts);
+    const fluteMesh = new THREE.Mesh(new THREE.TubeGeometry(fluteCurve, 44, 0.0135, 8, false), steelMat);
+    root.add(fluteMesh);
+  }
+
+  // Sharp steel drill tip cap
+  const tipCap = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.036, 8), steelMat);
+  tipCap.rotation.z = Math.PI / 2;
+  tipCap.position.set(-0.352, 0, 0);
+  root.add(tipCap);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Kinetic Cutter (`eq_kin_cutter`)
+ * Marathon crimson-red & gunmetal handheld reciprocating industrial cutter with
+ * curved ergonomic rear grip, lanyard pommel, faceted red motor shroud, brushed-steel
+ * guide bar, and sharp metallic sawtooth edge.
+ */
+function buildEqKinCutter(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.22;
+  g.add(root);
+
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#a3232f',
+    roughness: 0.34,
+    metalness: 0.24,
+    emissive: '#2c070b',
+    emissiveIntensity: 0.16,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#323944',
+    roughness: 0.52,
+    metalness: 0.28,
+  });
+  const darkGripMat = new THREE.MeshStandardMaterial({
+    color: '#222730',
+    roughness: 0.72,
+    metalness: 0.16,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c4d0dd',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#222d3a',
+    emissiveIntensity: 0.2,
+  });
+
+  // Main faceted crimson-red blade shroud housing (tilted slightly forward-down like icon)
+  const bodyGroup = new THREE.Group();
+  bodyGroup.position.set(0, 0.17, 0);
+  bodyGroup.rotation.z = 0.24;
+  root.add(bodyGroup);
+
+  const shroudMain = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.088, 0.056), crimsonMat);
+  shroudMain.position.set(-0.04, 0.022, 0);
+  bodyGroup.add(shroudMain);
+
+  // Tapered front nose plate of crimson shroud
+  const shroudFront = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.068, 0.052), crimsonMat);
+  shroudFront.position.set(-0.175, 0.012, 0);
+  shroudFront.rotation.z = 0.22;
+  bodyGroup.add(shroudFront);
+
+  // Dark charcoal nose guard & top rail trim
+  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.058), charcoalMat);
+  noseGuard.position.set(-0.215, -0.015, 0);
+  noseGuard.rotation.z = 0.15;
+  bodyGroup.add(noseGuard);
+
+  const topSpine = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.046), charcoalMat);
+  topSpine.position.set(-0.035, 0.07, 0);
+  bodyGroup.add(topSpine);
+
+  // Rivet/bolt accents on both sides of the crimson shroud
+  for (const sz of [-0.03, 0.03]) {
+    for (const [bx, by] of [
+      [-0.14, 0.02],
+      [-0.02, 0.042],
+      [0.055, 0.025],
+      [-0.21, -0.012],
+    ]) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.008, 10), steelMat);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(bx, by, sz);
+      bodyGroup.add(bolt);
+    }
+  }
+
+  // Brushed-steel guide bar emerging beneath the red shroud
+  const guideBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.048, 0.016), steelMat);
+  guideBar.position.set(-0.115, -0.046, 0);
+  bodyGroup.add(guideBar);
+
+  // Dark center groove slot on guide bar
+  const barSlot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.021), darkGripMat);
+  barSlot.position.set(-0.1, -0.042, 0);
+  bodyGroup.add(barSlot);
+
+  // Crisp row of metallic sawteeth along the bottom edge of the cutter bar
+  for (let i = 0; i < 12; i++) {
+    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.018, 4), steelMat);
+    tooth.rotation.z = Math.PI;
+    tooth.position.set(-0.215 + i * 0.018, -0.076, 0);
+    bodyGroup.add(tooth);
+  }
+
+  // Rear angled ergonomic dark-charcoal handle & lanyard pommel
+  const handleNeck = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.068, 0.048), charcoalMat);
+  handleNeck.position.set(0.115, 0.026, 0);
+  handleNeck.rotation.z = -0.18;
+  bodyGroup.add(handleNeck);
+
+  const gripBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.058, 0.046), darkGripMat);
+  gripBar.position.set(0.215, -0.018, 0);
+  gripBar.rotation.z = -0.58;
+  bodyGroup.add(gripBar);
+
+  // Pommel with lanyard notch
+  const pommel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.064, 0.048), charcoalMat);
+  pommel.position.set(0.275, -0.068, 0);
+  pommel.rotation.z = -0.78;
+  bodyGroup.add(pommel);
+
+  // Subtle dark lower rubber footpad so the cutter sits balanced upright on belts
+  const heelRest = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.018, 0.064), darkGripMat);
+  heelRest.position.set(0.268, -0.095, 0);
+  heelRest.rotation.z = -0.24;
+  bodyGroup.add(heelRest);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Bio-Patch Kit (`eq_patch_kit`)
+ * Hard-shell Marathon white polymer medical field case framed by an acid-lime
+ * perimeter bumper band, 4 ribbed black rubber corner shock caps, front latch
+ * clasps, and a bold dark-slate medical cross on the recessed top lid.
+ */
+function buildEqPatchKit(): THREE.Group {
+  const g = new THREE.Group();
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e8edf2',
+    roughness: 0.34,
+    metalness: 0.1,
+    emissive: '#1a2026',
+    emissiveIntensity: 0.08,
+  });
+  const limeMat = new THREE.MeshStandardMaterial({
+    color: '#c7ec24',
+    roughness: 0.36,
+    metalness: 0.12,
+    emissive: '#587809',
+    emissiveIntensity: 0.28,
+  });
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: '#20252d',
+    roughness: 0.72,
+    metalness: 0.16,
+  });
+  const crossMat = new THREE.MeshStandardMaterial({
+    color: '#434d5a',
+    roughness: 0.42,
+    metalness: 0.25,
+  });
+
+  // Main acid-lime outer perimeter bumper casing
+  const limeShell = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.145, 0.35), limeMat);
+  limeShell.position.set(0, 0.09, 0);
+  g.add(limeShell);
+
+  // Subtle dark seam groove wrapping the clamshell midpoint
+  const seamBand = new THREE.Mesh(new THREE.BoxGeometry(0.466, 0.014, 0.356), rubberMat);
+  seamBand.position.set(0, 0.088, 0);
+  g.add(seamBand);
+
+  // Crisp white upper lid and lower base shell inset within the acid-lime frame
+  const topLid = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.042, 0.29), whiteMat);
+  topLid.position.set(0, 0.166, 0);
+  g.add(topLid);
+
+  const botBase = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.026, 0.3), whiteMat);
+  botBase.position.set(0, 0.014, 0);
+  g.add(botBase);
+
+  // Recessed central white plaque panel on the lid
+  const lidBezel = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.01, 0.2), crossMat);
+  lidBezel.position.set(0, 0.188, 0);
+  g.add(lidBezel);
+
+  const lidInset = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.012, 0.184), whiteMat);
+  lidInset.position.set(0, 0.19, 0);
+  g.add(lidInset);
+
+  // Bold dark-slate medical cross (+) centered on the top lid
+  const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.01, 0.032), crossMat);
+  crossA.position.set(0, 0.196, 0);
+  g.add(crossA);
+  const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.01, 0.096), crossMat);
+  crossB.position.set(0, 0.196, 0);
+  g.add(crossB);
+
+  // Four chunky ribbed matte-black corner bumper shock caps
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.172, 0.092), rubberMat);
+      cap.position.set(sx * 0.2, 0.096, sz * 0.145);
+      g.add(cap);
+      // Molded corner grip ribs
+      for (const ry of [0.055, 0.096, 0.137]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.012, 0.098), crossMat);
+        rib.position.set(sx * 0.2, ry, sz * 0.145);
+        g.add(rib);
+      }
+    }
+  }
+
+  // Dual front tactical latch clasps + low carry handle bar
+  for (const lx of [-0.085, 0.085]) {
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.086, 0.024), rubberMat);
+    latch.position.set(lx, 0.094, 0.182);
+    g.add(latch);
+  }
+  const frontHandle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.024), rubberMat);
+  frontHandle.position.set(0, 0.094, 0.192);
+  g.add(frontHandle);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Telemetry Scanner (`eq_scanner`)
+ * Rugged white-and-black handheld Marathon biometric/resource scanner with
+ * waisted grip shell, dark recessed screen bezel, glowing cyan ECG waveform,
+ * three tactile control keys, and angled top-right stub antenna.
+ */
+function buildEqScanner(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  // Gently pitched upward so the glowing cyan telemetry screen reads clearly from above
+  root.rotation.set(0.24, -0.18, 0);
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e7ecf1',
+    roughness: 0.34,
+    metalness: 0.1,
+    emissive: '#181f26',
+    emissiveIntensity: 0.08,
+  });
+  const chassisMat = new THREE.MeshStandardMaterial({
+    color: '#222730',
+    roughness: 0.64,
+    metalness: 0.22,
+  });
+  const bezelMat = new THREE.MeshStandardMaterial({
+    color: '#2f3844',
+    roughness: 0.42,
+    metalness: 0.32,
+  });
+  const screenBgMat = new THREE.MeshStandardMaterial({
+    color: '#0a252d',
+    roughness: 0.18,
+    metalness: 0.22,
+    emissive: '#0c3a44',
+    emissiveIntensity: 0.55,
+  });
+  const waveMat = new THREE.MeshStandardMaterial({
+    color: '#5cf8ff',
+    emissive: '#22e6ff',
+    emissiveIntensity: 1.8,
+    roughness: 0.16,
+  });
+
+  // Rugged dark-charcoal lower bumper chassis (upper display half + slightly waisted lower grip half)
+  const upperChassis = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.072, 0.245), chassisMat);
+  upperChassis.position.set(0, 0.036, -0.095);
+  root.add(upperChassis);
+
+  const lowerChassis = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.068, 0.24), chassisMat);
+  lowerChassis.position.set(0, 0.034, 0.125);
+  root.add(lowerChassis);
+
+  // Side protective rubber rails
+  for (const sx of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.064, 0.43), chassisMat);
+    rail.position.set(sx * 0.132, 0.04, 0.015);
+    root.add(rail);
+  }
+
+  // Sculpted white polycarbonate faceplates (upper bezel wrap + lower ergonomic palm deck)
+  const upperFace = new THREE.Mesh(new THREE.BoxGeometry(0.252, 0.024, 0.225), whiteMat);
+  upperFace.position.set(0, 0.076, -0.095);
+  root.add(upperFace);
+
+  const lowerFace = new THREE.Mesh(new THREE.BoxGeometry(0.218, 0.024, 0.225), whiteMat);
+  lowerFace.position.set(0, 0.076, 0.122);
+  root.add(lowerFace);
+
+  // Dark recessed screen bezel + backlit dark-teal telemetry glass
+  const screenBezel = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.016, 0.168), bezelMat);
+  screenBezel.position.set(0, 0.088, -0.098);
+  root.add(screenBezel);
+
+  const screenGlass = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.012, 0.124), screenBgMat);
+  screenGlass.position.set(0, 0.094, -0.106);
+  root.add(screenGlass);
+
+  // Glowing electric-cyan ECG / telemetry waveform line across the display
+  const wavePts = [
+    new THREE.Vector3(-0.074, 0.103, -0.104),
+    new THREE.Vector3(-0.048, 0.103, -0.104),
+    new THREE.Vector3(-0.036, 0.103, -0.124),
+    new THREE.Vector3(-0.024, 0.103, -0.086),
+    new THREE.Vector3(-0.008, 0.103, -0.144),
+    new THREE.Vector3(0.009, 0.103, -0.068),
+    new THREE.Vector3(0.024, 0.103, -0.122),
+    new THREE.Vector3(0.038, 0.103, -0.092),
+    new THREE.Vector3(0.052, 0.103, -0.106),
+    new THREE.Vector3(0.074, 0.103, -0.106),
+  ];
+  for (let i = 0; i < wavePts.length - 1; i++) {
+    addStrut(root, wavePts[i], wavePts[i + 1], 0.0048, waveMat);
+  }
+
+  // Three tactile angled charcoal buttons directly under the screen
+  for (const bx of [-0.052, 0, 0.052]) {
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.016, 0.022), chassisMat);
+    btn.position.set(bx, 0.094, -0.024);
+    root.add(btn);
+  }
+
+  // Subtle top-right whip antenna stub jutting upward-back
+  const antennaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.036, 12), bezelMat);
+  antennaBase.rotation.x = Math.PI / 2;
+  antennaBase.position.set(0.085, 0.052, -0.225);
+  root.add(antennaBase);
+
+  const antennaMast = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.015, 0.145, 10), chassisMat);
+  antennaMast.rotation.x = Math.PI / 2 + 0.18;
+  antennaMast.position.set(0.085, 0.066, -0.295);
+  root.add(antennaMast);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Arc Baton (`eq_arc_baton`)
+ * Sleek matte-black Marathon tactical shock baton with textured handle shaft,
+ * diagonal white-striped collar, metallic ribbed capacitor shroud, and twin
+ * glowing violet-magenta plasma arc prongs with live discharge filament.
+ */
+function buildEqArcBaton(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  // Diagonal horizontal presentation across the belt deck
+  root.rotation.set(0, -0.68, 0);
+  g.add(root);
+
+  const blackMat = new THREE.MeshStandardMaterial({
+    color: '#232831',
+    roughness: 0.62,
+    metalness: 0.26,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: '#1b1f27',
+    roughness: 0.78,
+    metalness: 0.16,
+  });
+  const silverMat = new THREE.MeshStandardMaterial({
+    color: '#b8c4d2',
+    roughness: 0.24,
+    metalness: 0.5,
+    emissive: '#1e2733',
+    emissiveIntensity: 0.18,
+  });
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: '#e6ecf2',
+    roughness: 0.34,
+    metalness: 0.12,
+  });
+  const arcMat = new THREE.MeshStandardMaterial({
+    color: '#f7a8ff',
+    emissive: '#d946ef',
+    emissiveIntensity: 2.0,
+    roughness: 0.14,
+  });
+  const arcCoreMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#f0abfc',
+    emissiveIntensity: 2.4,
+    roughness: 0.1,
+  });
+
+  // Main baton handle shaft along X axis
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.034, 0.26, 18), gripMat);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.set(0.14, 0.052, 0);
+  root.add(handle);
+
+  // Flared pommel cap at rear
+  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.036, 18), blackMat);
+  pommel.rotation.z = Math.PI / 2;
+  pommel.position.set(0.282, 0.052, 0);
+  root.add(pommel);
+
+  // Crisp banded white-and-black collar accent ring
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.04, 0.046, 18), blackMat);
+  collar.rotation.z = Math.PI / 2;
+  collar.position.set(0.0, 0.052, 0);
+  root.add(collar);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.008, 0.01), stripeMat);
+    stripe.position.set(0.0, 0.052 + Math.sin(a) * 0.042, Math.cos(a) * 0.042);
+    stripe.rotation.set(-a, 0.38, 0);
+    root.add(stripe);
+  }
+
+  // Stepped forward emitter shroud with 5 gleaming silver capacitor cooling rings
+  const emitterBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.155, 20), blackMat);
+  emitterBody.rotation.z = Math.PI / 2;
+  emitterBody.position.set(-0.095, 0.052, 0);
+  root.add(emitterBody);
+
+  for (let i = 0; i < 5; i++) {
+    const rx = -0.045 - i * 0.026;
+    const rr = 0.045 + i * 0.0022;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.0062, 8, 20), silverMat);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.set(rx, 0.052, 0);
+    root.add(ring);
+  }
+
+  // Twin flared emitter collar + glowing violet-magenta arc prongs
+  const headCap = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.054, 0.024, 18), blackMat);
+  headCap.rotation.z = Math.PI / 2;
+  headCap.position.set(-0.182, 0.052, 0);
+  root.add(headCap);
+
+  for (const sz of [-1, 1]) {
+    // Dark base electrode post
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.02), silverMat);
+    post.position.set(-0.205, 0.052, sz * 0.034);
+    root.add(post);
+    // Glowing violet-magenta outer plasma prong
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.02, 0.022), arcMat);
+    prong.position.set(-0.252, 0.052, sz * 0.036);
+    prong.rotation.y = sz * 0.14;
+    root.add(prong);
+    // Bright white-violet inner core filament
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.011, 0.012), arcCoreMat);
+    core.position.set(-0.256, 0.052, sz * 0.033);
+    core.rotation.y = sz * 0.14;
+    root.add(core);
+  }
+
+  // Jagged violet plasma arc snapping between the twin tips
+  const pA = new THREE.Vector3(-0.285, 0.052, -0.026);
+  const pMid = new THREE.Vector3(-0.296, 0.059, 0.0);
+  const pB = new THREE.Vector3(-0.285, 0.052, 0.026);
+  addStrut(root, pA, pMid, 0.0045, arcCoreMat);
+  addStrut(root, pMid, pB, 0.0045, arcCoreMat);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Rail-Spike Launcher (`eq_spike_gun`)
+ * Heavy industrial Marathon crimson-red & gunmetal twin over-under barrel
+ * rail-spike pistol with vertical top-fed steel spike sticking out of the breech
+ * and a bold crimson skeletonized triangular pistol grip guard.
+ */
+function buildEqSpikeGun(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.26;
+  g.add(root);
+
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#9b232e',
+    roughness: 0.36,
+    metalness: 0.24,
+    emissive: '#2a070b',
+    emissiveIntensity: 0.16,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#2a303a',
+    roughness: 0.52,
+    metalness: 0.32,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c6d2de',
+    roughness: 0.19,
+    metalness: 0.54,
+    emissive: '#222e3d',
+    emissiveIntensity: 0.22,
+  });
+  const boreMat = new THREE.MeshStandardMaterial({
+    color: '#11151b',
+    roughness: 0.85,
+    metalness: 0.1,
+  });
+
+  // Heavy twin over-under gleaming steel barrels extending toward -X
+  for (const by of [0.275, 0.21]) {
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.03, 0.245, 18), steelMat);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(-0.155, by, 0);
+    root.add(barrel);
+
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.012, 14), boreMat);
+    bore.rotation.z = Math.PI / 2;
+    bore.position.set(-0.274, by, 0);
+    root.add(bore);
+  }
+  // Center connecting rib between barrels
+  const barrelWeb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.032), charcoalMat);
+  barrelWeb.position.set(-0.145, 0.242, 0);
+  root.add(barrelWeb);
+
+  // Faceted crimson-red mid receiver block
+  const receiverFront = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.082), crimsonMat);
+  receiverFront.position.set(0.005, 0.242, 0);
+  root.add(receiverFront);
+
+  // Dark charcoal rear breech slide with machined top/side vents
+  const breechRear = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.105, 0.074), charcoalMat);
+  breechRear.position.set(0.125, 0.254, 0);
+  root.add(breechRear);
+
+  const breechTrim = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.034, 0.078), crimsonMat);
+  breechTrim.position.set(0.122, 0.205, 0);
+  root.add(breechTrim);
+
+  // Top loading rail slot + exposed vertical sharpened steel rail-spike jutting upward!
+  const feedSlot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.036), boreMat);
+  feedSlot.position.set(0.115, 0.306, 0);
+  root.add(feedSlot);
+
+  const spikeShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.075, 10), steelMat);
+  spikeShaft.position.set(0.088, 0.34, 0);
+  root.add(spikeShaft);
+
+  const spikeTip = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.045, 10), steelMat);
+  spikeTip.position.set(0.088, 0.4, 0);
+  root.add(spikeTip);
+
+  // Angled dark pistol grip + bold crimson front knuckle-guard creating the signature skeletonized loop
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.175, 0.066), charcoalMat);
+  grip.position.set(0.115, 0.11, 0);
+  grip.rotation.z = 0.28;
+  root.add(grip);
+
+  const crimsonBackstrap = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.155, 0.07), crimsonMat);
+  crimsonBackstrap.position.set(0.145, 0.102, 0);
+  crimsonBackstrap.rotation.z = 0.28;
+  root.add(crimsonBackstrap);
+
+  // Forward crimson trigger/knuckle guard strut + flat lower base bar
+  const frontStrut = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.16, 0.056), crimsonMat);
+  frontStrut.position.set(0.012, 0.105, 0);
+  frontStrut.rotation.z = 0.26;
+  root.add(frontStrut);
+
+  const gripBase = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.032, 0.072), crimsonMat);
+  gripBase.position.set(0.088, 0.022, 0);
+  root.add(gripBase);
+
+  // Trigger shoe inside guard
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.042, 0.018), steelMat);
+  trigger.position.set(0.056, 0.165, 0);
+  trigger.rotation.z = 0.25;
+  root.add(trigger);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Line-Zipper (`eq_zipline`)
+ * Sleek Marathon ceramic-white & electric-teal motorized zipline pulley tool
+ * featuring a prominent glowing cyan grooved overhead pulley wheel, sculpted
+ * white housing, matte-charcoal grip, and closed teal-and-white D-loop handle guard.
+ */
+function buildEqZipline(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.22;
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e8edf2',
+    roughness: 0.32,
+    metalness: 0.1,
+    emissive: '#171f26',
+    emissiveIntensity: 0.08,
+  });
+  const tealMat = new THREE.MeshStandardMaterial({
+    color: '#1da6b8',
+    roughness: 0.28,
+    metalness: 0.28,
+    emissive: '#094552',
+    emissiveIntensity: 0.3,
+  });
+  const pulleyGlowMat = new THREE.MeshStandardMaterial({
+    color: '#38e4f5',
+    roughness: 0.2,
+    metalness: 0.35,
+    emissive: '#109bb0',
+    emissiveIntensity: 0.65,
+  });
+  const hubRingMat = new THREE.MeshStandardMaterial({
+    color: '#e8fbff',
+    emissive: '#7cf4ff',
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#262d37',
+    roughness: 0.62,
+    metalness: 0.22,
+  });
+
+  // Prominent top-front glowing cyan-teal grooved pulley wheel
+  const wheelY = 0.305;
+  const wheelX = -0.068;
+  for (const wz of [-0.036, 0.036]) {
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.022, 26), pulleyGlowMat);
+    flange.rotation.x = Math.PI / 2;
+    flange.position.set(wheelX, wheelY, wz);
+    root.add(flange);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.011, 10, 26), pulleyGlowMat);
+    rim.position.set(wheelX, wheelY, wz + (wz > 0 ? 0.008 : -0.008));
+    root.add(rim);
+  }
+  // Deep cable groove hub between the two pulley flanges
+  const grooveDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.056, 22), tealMat);
+  grooveDrum.rotation.x = Math.PI / 2;
+  grooveDrum.position.set(wheelX, wheelY, 0);
+  root.add(grooveDrum);
+
+  // Crisp glowing white axle ring + dark axle pin on both sides of wheel
+  for (const wz of [-0.05, 0.05]) {
+    const hubRing = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 10, 20), hubRingMat);
+    hubRing.position.set(wheelX, wheelY, wz);
+    root.add(hubRing);
+
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 14), charcoalMat);
+    axle.rotation.x = Math.PI / 2;
+    axle.position.set(wheelX, wheelY, wz + (wz > 0 ? 0.004 : -0.004));
+    root.add(axle);
+  }
+
+  // Sculpted white upper motor housing sweeping behind & around the pulley
+  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.145, 0.084), whiteMat);
+  upperBody.position.set(0.068, 0.285, 0);
+  upperBody.rotation.z = -0.22;
+  root.add(upperBody);
+
+  const rearCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.066, 0.082, 18), whiteMat);
+  rearCrown.rotation.x = Math.PI / 2;
+  rearCrown.position.set(0.095, 0.34, 0);
+  root.add(rearCrown);
+
+  // Teal accent cowl under the rear housing
+  const tealAccent = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.058, 0.088), tealMat);
+  tealAccent.position.set(0.072, 0.215, 0);
+  tealAccent.rotation.z = 0.2;
+  root.add(tealAccent);
+
+  // White front cheek bridge descending from beneath the pulley into the lower guard
+  const frontCheek = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.125, 0.078), whiteMat);
+  frontCheek.position.set(-0.078, 0.175, 0);
+  root.add(frontCheek);
+
+  const lowerHook = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.008, 8, 14), charcoalMat);
+  lowerHook.position.set(-0.072, 0.105, 0);
+  root.add(lowerHook);
+
+  // Matte-charcoal ergonomic angled pistol grip + trigger button
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.17, 0.068), charcoalMat);
+  grip.position.set(0.098, 0.115, 0);
+  grip.rotation.z = 0.32;
+  root.add(grip);
+
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.036, 0.024), tealMat);
+  trigger.position.set(0.036, 0.172, 0);
+  trigger.rotation.z = 0.2;
+  root.add(trigger);
+
+  // Signature white-and-teal closed lower D-loop knuckle guard frame
+  const frontGuard = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.145, 0.066), whiteMat);
+  frontGuard.position.set(-0.022, 0.088, 0);
+  frontGuard.rotation.z = 0.32;
+  root.add(frontGuard);
+
+  const bottomGuard = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.038, 0.072), whiteMat);
+  bottomGuard.position.set(0.058, 0.022, 0);
+  root.add(bottomGuard);
+
+  const tealGuardTrim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.076), tealMat);
+  tealGuardTrim.position.set(0.058, 0.036, 0);
+  root.add(tealGuardTrim);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * Pulse Rifle (`eq_pulse_rifle`)
+ * Signature Marathon matte-white & tactical-charcoal compact bullpup/assault
+ * pulse rifle with raised skeletonized carry-handle rail, reflex optic scope,
+ * crimson side trim, vented muzzle brake, thumbhole guard, and curved ribbed mag.
+ */
+function buildEqPulseRifle(): THREE.Group {
+  const g = new THREE.Group();
+  const root = new THREE.Group();
+  root.rotation.y = -0.2;
+  g.add(root);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: '#e5eaef',
+    roughness: 0.34,
+    metalness: 0.1,
+    emissive: '#171e25',
+    emissiveIntensity: 0.08,
+  });
+  const charcoalMat = new THREE.MeshStandardMaterial({
+    color: '#272e38',
+    roughness: 0.56,
+    metalness: 0.28,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#9aa8b8',
+    roughness: 0.24,
+    metalness: 0.5,
+    emissive: '#1a232e',
+    emissiveIntensity: 0.18,
+  });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#c22936',
+    roughness: 0.36,
+    metalness: 0.18,
+    emissive: '#3a080e',
+    emissiveIntensity: 0.22,
+  });
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: '#38e8ff',
+    emissive: '#0ea5e9',
+    emissiveIntensity: 1.0,
+    roughness: 0.14,
+  });
+
+  // Main angular matte-white receiver chassis spanning forend to rear stock
+  const receiverMain = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.088, 0.072), whiteMat);
+  receiverMain.position.set(0.01, 0.215, 0);
+  root.add(receiverMain);
+
+  // Rear tapered buttstock & matte-charcoal buttpad
+  const buttStock = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.11, 0.068), whiteMat);
+  buttStock.position.set(0.225, 0.195, 0);
+  root.add(buttStock);
+
+  const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.125, 0.072), charcoalMat);
+  buttPad.position.set(0.288, 0.192, 0);
+  root.add(buttPad);
+
+  const cheekRest = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.024, 0.064), charcoalMat);
+  cheekRest.position.set(0.215, 0.262, 0);
+  root.add(cheekRest);
+
+  // Dark charcoal upper receiver spine & crimson tactical side accent strip
+  const topReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.026, 0.062), charcoalMat);
+  topReceiver.position.set(0.015, 0.266, 0);
+  root.add(topReceiver);
+
+  for (const sz of [-0.038, 0.038]) {
+    const redTrim = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.016, 0.008), crimsonMat);
+    redTrim.position.set(-0.04, 0.242, sz);
+    root.add(redTrim);
+  }
+
+  // Front handguard vent panel + protruding steel barrel & vented muzzle brake
+  const handguardDark = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.042, 0.076), charcoalMat);
+  handguardDark.position.set(-0.14, 0.194, 0);
+  root.add(handguardDark);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.105, 14), charcoalMat);
+  barrel.rotation.z = Math.PI / 2;
+  barrel.position.set(-0.24, 0.222, 0);
+  root.add(barrel);
+
+  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.038, 12), steelMat);
+  muzzleBrake.rotation.z = Math.PI / 2;
+  muzzleBrake.position.set(-0.295, 0.222, 0);
+  root.add(muzzleBrake);
+
+  // Raised dark-charcoal skeletonized carry-handle arch
+  const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.026, 0.048), charcoalMat);
+  handleTop.position.set(-0.015, 0.328, 0);
+  root.add(handleTop);
+
+  const handleFrontPost = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.068, 0.046), charcoalMat);
+  handleFrontPost.position.set(-0.108, 0.294, 0);
+  handleFrontPost.rotation.z = -0.35;
+  root.add(handleFrontPost);
+
+  const handleRearPost = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.068, 0.046), charcoalMat);
+  handleRearPost.position.set(0.072, 0.294, 0);
+  handleRearPost.rotation.z = 0.28;
+  root.add(handleRearPost);
+
+  // Compact cylindrical tactical reflex optic mounted atop the carry handle
+  const scopeMount = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.02, 0.034), steelMat);
+  scopeMount.position.set(-0.015, 0.348, 0);
+  root.add(scopeMount);
+
+  const scopeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.095, 16), charcoalMat);
+  scopeBody.rotation.z = Math.PI / 2;
+  scopeBody.position.set(-0.015, 0.376, 0);
+  root.add(scopeBody);
+
+  const scopeLens = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.008, 14), lensMat);
+  scopeLens.rotation.z = Math.PI / 2;
+  scopeLens.position.set(-0.062, 0.376, 0);
+  root.add(scopeLens);
+
+  // Forward white thumbhole trigger-guard frame + dark pistol grip + crimson trigger accent
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.145, 0.056), charcoalMat);
+  grip.position.set(0.038, 0.11, 0);
+  grip.rotation.z = 0.24;
+  root.add(grip);
+
+  const frontTriggerStrut = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.058), whiteMat);
+  frontTriggerStrut.position.set(-0.052, 0.112, 0);
+  frontTriggerStrut.rotation.z = 0.38;
+  root.add(frontTriggerStrut);
+
+  const guardBase = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.026, 0.06), whiteMat);
+  guardBase.position.set(0.004, 0.048, 0);
+  root.add(guardBase);
+
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.032, 0.016), crimsonMat);
+  trigger.position.set(-0.005, 0.155, 0);
+  trigger.rotation.z = 0.2;
+  root.add(trigger);
+
+  // Rear curved matte-charcoal ribbed bullpup magazine extending down behind grip
+  const magUpper = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.095, 0.052), charcoalMat);
+  magUpper.position.set(0.145, 0.125, 0);
+  magUpper.rotation.z = -0.1;
+  root.add(magUpper);
+
+  const magLower = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.098, 0.05), charcoalMat);
+  magLower.position.set(0.128, 0.045, 0);
+  magLower.rotation.z = -0.24;
+  root.add(magLower);
+
+  // Subtle ribbed magazine baseplate & side bands
+  const magFloor = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.018, 0.058), steelMat);
+  magFloor.position.set(0.116, 0.004, 0);
+  magFloor.rotation.z = -0.24;
+  root.add(magFloor);
+
+  for (let i = 0; i < 4; i++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.008, 0.056), steelMat);
+    rib.position.set(0.141 - i * 0.006, 0.115 - i * 0.026, 0);
+    rib.rotation.z = -0.18;
+    root.add(rib);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -8078,6 +9066,16 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   ammo_kin_spike: buildAmmoKinSpike,
   ammo_pulse: buildAmmoPulse,
   ammo_smart: buildAmmoSmart,
+
+  // Batch 12 — Handheld Runner Tools & Weapons (8 Models)
+  eq_drop_drill: buildEqDropDrill,
+  eq_kin_cutter: buildEqKinCutter,
+  eq_patch_kit: buildEqPatchKit,
+  eq_scanner: buildEqScanner,
+  eq_arc_baton: buildEqArcBaton,
+  eq_spike_gun: buildEqSpikeGun,
+  eq_zipline: buildEqZipline,
+  eq_pulse_rifle: buildEqPulseRifle,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -8226,6 +9224,16 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'ammo_pulse',
     'ammo_smart',
   ]);
+  const batch12Set = new Set<ItemId>([
+    'eq_drop_drill',
+    'eq_kin_cutter',
+    'eq_patch_kit',
+    'eq_scanner',
+    'eq_arc_baton',
+    'eq_spike_gun',
+    'eq_zipline',
+    'eq_pulse_rifle',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -8258,9 +9266,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                           ? allIds.filter((id) => batch10Set.has(id))
                           : filter === 'batch11'
                             ? allIds.filter((id) => batch11Set.has(id))
-                            : filter && filter !== 'all'
-                              ? allIds.filter((id) => id.includes(filter))
-                              : allIds;
+                            : filter === 'batch12'
+                              ? allIds.filter((id) => batch12Set.has(id))
+                              : filter && filter !== 'all'
+                                ? allIds.filter((id) => id.includes(filter))
+                                : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -8273,7 +9283,7 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0c1017');
 
-  const cols = Math.min(5, Math.max(1, ids.length));
+  const cols = ids.length === 8 ? 4 : Math.min(5, Math.max(1, ids.length));
   const rows = Math.ceil(ids.length / cols);
   const spacingX = 1.15;
   const spacingZ = 1.25;
