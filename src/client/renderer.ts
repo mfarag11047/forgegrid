@@ -4282,7 +4282,6 @@ export class WorldRenderer {
     const cx = ((lxMin + lxMax) / 2) * TILE_SIZE;
     const fullW = fp.width * TILE_SIZE - 0.14;
     let hasCustomBeltPorts = false;
-    let hasCustomPipePorts = false;
     const hazardMat = new THREE.MeshStandardMaterial({
       map: createHazardChevronTexture('#f59e0b', MARATHON_PALETTE.carbon),
       roughness: 0.65,
@@ -4319,43 +4318,123 @@ export class WorldRenderer {
       const glowMat = slot.kind === 'in' ? inPortGlowMat : outPortGlowMat;
 
       if (slot.media === 'pipe') {
-        // Circular brushed-steel pressurized fluid/gas pipe socket aligned to pipe height (y = 0.60, flush at z = -1.02)
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.78, 0.34), carbonMat);
-        housing.position.set(0, 0.56, -0.82);
+        // Standardized Satisfactory-style Marathon pressurized circular pipe socket aligned to exact pipe axis:
+        // Centerline y = 0.72m (exact match to P-04 pipeY), hollow circular bore r = 0.335m cleanly swallowing
+        // the 0.30m-radius copper-orange pipe, flared 8-bolt brushed-steel collar reaching z = -1.045m,
+        // glowing Orange (IN) / Emerald-Green (OUT) gasket ring + Bio-Teal fluid collar, and angled top stencil.
+        const pipeCenterY = 0.72;
+        const fluidBandMat = new THREE.MeshStandardMaterial({
+          color: '#38bdf8',
+          emissive: '#0284c7',
+          emissiveIntensity: 0.65,
+          roughness: 0.24,
+          metalness: 0.2,
+        });
+
+        // 1. Grounded industrial stabilizer feet + hazard chevron sill beneath the pressurized manifold block
+        for (const fx of [-0.46, 0.46]) {
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.52), hazardMat);
+          foot.position.set(fx, 0.05, -0.74);
+          foot.castShadow = true;
+          foot.receiveShadow = true;
+          portGroup.add(foot);
+
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.4), darkShroudMat);
+          leg.position.set(fx, 0.22, -0.74);
+          leg.castShadow = true;
+          portGroup.add(leg);
+        }
+
+        // 2. Solid matte-carbon pressurized manifold housing anchoring cleanly into recessed machine walls (z = -0.85..-0.18)
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.04, 0.67), darkShroudMat);
+        housing.position.set(0, 0.76, -0.515);
         housing.castShadow = true;
         housing.receiveShadow = true;
+        housing.userData.portKind = slot.kind;
         portGroup.add(housing);
 
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.28, 14), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(0, 0.6, -0.92);
-        flange.castShadow = true;
-        portGroup.add(flange);
+        // Recessed pitch-black circular interior backplate at z = -0.855 (proud of flush machine walls)
+        const boreBack = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.04, 24), deepVoidMat);
+        boreBack.rotation.x = Math.PI / 2;
+        boreBack.position.set(0, pipeCenterY, -0.855);
+        portGroup.add(boreBack);
 
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.22, 12), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(0, 0.6, -0.96);
-        portGroup.add(bore);
+        // 3. True hollow extruded circular steel pipe socket sleeve (inner r = 0.335m, outer r = 0.46m, z = -1.035..-0.85)
+        const socketOuterShape = new THREE.Shape();
+        socketOuterShape.absarc(0, 0, 0.46, 0, Math.PI * 2, false);
+        const socketHole = new THREE.Path();
+        socketHole.absarc(0, 0, 0.335, 0, Math.PI * 2, true);
+        socketOuterShape.holes.push(socketHole);
+        const socketGeo = new THREE.ExtrudeGeometry(socketOuterShape, {
+          depth: 0.175,
+          curveSegments: 24,
+          bevelEnabled: true,
+          bevelThickness: 0.02,
+          bevelSize: 0.018,
+          bevelSegments: 2,
+        });
+        const socketSleeve = new THREE.Mesh(socketGeo, brushedFrameMat);
+        socketSleeve.position.set(0, pipeCenterY, -1.03);
+        socketSleeve.castShadow = true;
+        socketSleeve.receiveShadow = true;
+        socketSleeve.userData.portKind = slot.kind;
+        portGroup.add(socketSleeve);
 
-        // Uniform color-coded glowing collar ring (Orange = Pipe IN, Emerald Green = Pipe OUT)
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.055, 8, 16), glowMat);
-        collar.position.set(0, 0.6, -1.015);
+        // Heavy outer bolted flange ring (r = 0.54m) with 8 radial brushed-chrome hex bolts
+        const flangeShape = new THREE.Shape();
+        flangeShape.absarc(0, 0, 0.54, 0, Math.PI * 2, false);
+        const flangeHole = new THREE.Path();
+        flangeHole.absarc(0, 0, 0.35, 0, Math.PI * 2, true);
+        flangeShape.holes.push(flangeHole);
+        const flangeGeo = new THREE.ExtrudeGeometry(flangeShape, {
+          depth: 0.075,
+          curveSegments: 24,
+          bevelEnabled: false,
+        });
+        const flangePlate = new THREE.Mesh(flangeGeo, carbonMat);
+        flangePlate.position.set(0, pipeCenterY, -0.945);
+        flangePlate.castShadow = true;
+        portGroup.add(flangePlate);
+
+        for (let bi = 0; bi < 8; bi++) {
+          const a = (bi / 8) * Math.PI * 2 + Math.PI / 8;
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.095, 6), steelRimMat);
+          bolt.rotation.x = Math.PI / 2;
+          bolt.position.set(Math.cos(a) * 0.495, pipeCenterY + Math.sin(a) * 0.495, -0.94);
+          portGroup.add(bolt);
+        }
+
+        // Crisp Bio-Teal fluid-media identification collar around outer barrel
+        const fluidBand = new THREE.Mesh(new THREE.TorusGeometry(0.465, 0.026, 8, 24), fluidBandMat);
+        fluidBand.position.set(0, pipeCenterY, -0.97);
+        portGroup.add(fluidBand);
+
+        // Signature color-coded glowing pressure gasket ring right at the docking lip (Orange = IN, Emerald Green = OUT)
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.375, 0.04, 10, 24), glowMat);
+        collar.position.set(0, pipeCenterY, -1.048);
         collar.userData.portKind = slot.kind;
         portGroup.add(collar);
 
-        // Top stencil direction plate
+        // 4. Angled top louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
+        const topCowl = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.16, 0.32), darkShroudMat);
+        topCowl.position.set(0, 1.33, -0.72);
+        topCowl.rotation.x = 0.22;
+        topCowl.castShadow = true;
+        portGroup.add(topCowl);
+
+        const badgeTex = createBeltPortBadgeTexture(slot.kind);
         const badgePlate = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.76, 0.26),
+          new THREE.PlaneGeometry(0.88, 0.27),
           new THREE.MeshStandardMaterial({
-            map: createBeltPortBadgeTexture(slot.kind),
+            map: badgeTex,
             emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
-            emissiveMap: createBeltPortBadgeTexture(slot.kind),
-            emissiveIntensity: 0.45,
-            roughness: 0.4,
+            emissiveMap: badgeTex,
+            emissiveIntensity: 0.52,
+            roughness: 0.36,
           })
         );
-        badgePlate.rotation.x = -Math.PI / 2;
-        badgePlate.position.set(0, 0.96, -0.82);
+        badgePlate.rotation.x = -Math.PI / 2 + 0.22;
+        badgePlate.position.set(0, 1.42, -0.735);
         badgePlate.userData.portKind = slot.kind;
         portGroup.add(badgePlate);
 
@@ -9317,7 +9396,6 @@ export class WorldRenderer {
       // pipes, animated vertical reciprocating intake plunge cylinder, and front
       // flanged metallic PIPE OUTPUT nozzle with glowing cyan pressure ring.
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.3, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -9560,55 +9638,16 @@ export class WorldRenderer {
       group.add(plungePistonGroup);
       animPart = plungePistonGroup;
 
-      // 5. Front round flanged metallic fluid PIPE OUTPUT nozzle with glowing cyan pressure ring (flush at z = -3.005, y = 0.60)
+      // 5. Internal drop conduit feeding into the standardized front PIPE OUTPUT socket (y = 0.72m, mounted via BUILDING_PORTS)
       const dropPipeCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, 2.55, -2.02),
-        new THREE.Vector3(0, 1.52, -2.32),
-        new THREE.Vector3(0, 0.72, -2.42),
-        new THREE.Vector3(0, 0.6, -2.74),
+        new THREE.Vector3(0, 1.52, -2.28),
+        new THREE.Vector3(0, 0.78, -2.36),
+        new THREE.Vector3(0, 0.72, -2.52),
       ]);
       const dropPipe = new THREE.Mesh(new THREE.TubeGeometry(dropPipeCurve, 16, 0.24, 14, false), gunmetalMat);
       dropPipe.castShadow = true;
       group.add(dropPipe);
-
-      const pipeBox = addBox(1.06, 0.92, 0.52, 0, 0.62, -2.68, carbonMat);
-      pipeBox.userData.portKind = 'out';
-      for (const fx of [-0.48, 0.48]) {
-        addBox(0.2, 0.14, 0.42, fx, 0.07, -2.76, hazardMat);
-      }
-
-      const outFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-      outFlange.rotation.x = Math.PI / 2;
-      outFlange.position.set(0, 0.6, -2.88);
-      outFlange.castShadow = true;
-      outFlange.userData.portKind = 'out';
-      group.add(outFlange);
-
-      const outBore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-      outBore.rotation.x = Math.PI / 2;
-      outBore.position.set(0, 0.6, -2.93);
-      group.add(outBore);
-
-      const outCyanCollar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), cyanGlowMat);
-      outCyanCollar.position.set(0, 0.6, -3.005);
-      outCyanCollar.userData.portKind = 'out';
-      group.add(outCyanCollar);
-
-      const feOutBadgeTex = createBeltPortBadgeTexture('out');
-      const feOutBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.84, 0.26),
-        new THREE.MeshStandardMaterial({
-          map: feOutBadgeTex,
-          emissive: BELT_PORT_COLORS.outEmissive,
-          emissiveMap: feOutBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      feOutBadge.rotation.x = -Math.PI / 2;
-      feOutBadge.position.set(0, 1.09, -2.68);
-      feOutBadge.userData.portKind = 'out';
-      group.add(feOutBadge);
 
       // Status LED strip integrated into upper front header
       const feLed = new THREE.Mesh(
@@ -9639,7 +9678,6 @@ export class WorldRenderer {
       // & graphic turbine fascia, insulated lattice power pylon (pin at 14.05m),
       // and side-by-side rear INPUT ports: orange belt (lx=1) + water pipe (lx=2).
       // =========================================================================
-      hasCustomPipePorts = true;
       const cz = 5.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -9786,40 +9824,8 @@ export class WorldRenderer {
 
       // 2a. Standardized Orange Conveyor Belt INPUT Mouthpiece (lx = 1) mounted automatically from BUILDING_PORTS
 
-      // 2b. Circular Flanged Water Pipe INPUT Nozzle (lx = 2 -> x = 4.0, z = +11.005)
+      // 2b. Standardized Circular Water Pipe INPUT Socket (lx = 2 -> x = 4.0) mounted automatically from BUILDING_PORTS
       const pipeInX = 4.0;
-      const pipeFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.26, 20), gunmetalMat);
-      pipeFlange.rotation.x = Math.PI / 2;
-      pipeFlange.position.set(pipeInX, 0.72, 10.92);
-      pipeFlange.castShadow = true;
-      group.add(pipeFlange);
-      const pipeRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.075, 12, 24), cyanGlowMat);
-      pipeRing.position.set(pipeInX, 0.72, 11.02);
-      group.add(pipeRing);
-      const pipeBore = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 18), rubberHoseMat);
-      pipeBore.rotation.x = Math.PI / 2;
-      pipeBore.position.set(pipeInX, 0.72, 10.98);
-      group.add(pipeBore);
-      for (let bi = 0; bi < 8; bi++) {
-        const a = (bi / 8) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.08, 6), chromeMat);
-        bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(pipeInX + Math.cos(a) * 0.51, 0.72 + Math.sin(a) * 0.51, 11.04);
-        group.add(bolt);
-      }
-      const pipeInTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#38bdf8',
-        subcode: 'WATER PIPE',
-        width: 512,
-        height: 128,
-      });
-      const pipeInTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.26, 0.28),
-        new THREE.MeshStandardMaterial({ map: pipeInTagTex, roughness: 0.4 })
-      );
-      pipeInTag.position.set(pipeInX, 1.62, 11.03);
-      group.add(pipeInTag);
 
       // --- 3. HUGE BUBBLY PILL-SHAPED CRIMSON-AND-BLACK HORIZONTAL BOILER DRUM ---
       // Spans horizontally across the front-mid deck (z = 2.45, y = 4.35, radius 1.78m, total length ~5.9m)
@@ -10588,7 +10594,6 @@ export class WorldRenderer {
       // chemical vat with spinning vortex rotor, 1 orange belt IN + 1 pipe IN on back
       // (lx=1, 2; z=+9.005) and 1 emerald belt OUT + 1 pipe OUT on front (lx=1, 2; z=-1.005).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -10911,51 +10916,7 @@ export class WorldRenderer {
       pCapPb.position.set(0.55, 14.05, 5.65);
       group.add(pCapPb);
 
-      // 6. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildRefPipePort = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 9.005;
-        const cxPort = lx * TILE_SIZE;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - sign * 0.3, carbonMat);
-        pBox.userData.portKind = kind;
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ - sign * 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = kind;
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ - sign * 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), isOut ? cyanGlowMat : orangeGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = kind;
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.18, edgeZ - sign * 0.28);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildRefPipePort('back', 2);
-      buildRefPipePort('front', 2);
+      // 6. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front base fascia
       const pbLed = new THREE.Mesh(
@@ -10982,7 +10943,6 @@ export class WorldRenderer {
       //    riding the fill track + Orange Belt IN (back) & Emerald Belt OUT (front).
       // Crowned by a horizontal hot-magenta & matte-black mini-buffer pill tank (~6m tall).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.25, metalness: 0.08 });
@@ -11178,51 +11138,7 @@ export class WorldRenderer {
       pCapCs.position.set(0.35, 6.08, 3.45);
       group.add(pCapCs);
 
-      // 5. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildCsPipePort = (side: 'front' | 'back') => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 5.005;
-        const cxPort = 4.0; // lx = 2
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - sign * 0.3, carbonMat);
-        pBox.userData.portKind = kind;
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ - sign * 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = kind;
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ - sign * 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), isOut ? cyanGlowMat : orangeGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = kind;
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.18, edgeZ - sign * 0.28);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildCsPipePort('back');
-      buildCsPipePort('front');
+      // 5. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front canning press brow
       const csLed = new THREE.Mesh(
@@ -11248,7 +11164,6 @@ export class WorldRenderer {
       // rooftop power pin (13.08m), and 1 circular flanged fuel PIPE INPUT at rear
       // base (lx=1 -> x=2.0, z=+7.005).
       // =========================================================================
-      hasCustomPipePorts = true;
       const cz = 3.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -11385,33 +11300,11 @@ export class WorldRenderer {
         group.add(legPivot);
       }
 
-      // --- 2. REAR BASE CIRCULAR FLANGED FUEL PIPE INPUT PORT (lx=1 -> x=2.0, z=+7.005) ---
+      // --- 2. REAR FUEL FEED PIPELINE (standardized circular Pipe INPUT socket mounted automatically via BUILDING_PORTS) ---
       const fuelPipeX = 2.0;
-      const pipePlinth = addRounded(1.24, 0.96, 0.85, 0.12, fuelPipeX, 0.52, 6.56, darkSteelMat);
-      void pipePlinth;
-      const flangeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.28, 20), gunmetalMat);
-      flangeCollar.rotation.x = Math.PI / 2;
-      flangeCollar.position.set(fuelPipeX, 0.72, 6.92);
-      flangeCollar.castShadow = true;
-      group.add(flangeCollar);
-      const flangeGlow = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.075, 12, 24), amberGlowMat);
-      flangeGlow.position.set(fuelPipeX, 0.72, 7.02);
-      group.add(flangeGlow);
-      const flangeVoid = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.22, 18), rubberHoseMat);
-      flangeVoid.rotation.x = Math.PI / 2;
-      flangeVoid.position.set(fuelPipeX, 0.72, 6.98);
-      group.add(flangeVoid);
-      for (let bi = 0; bi < 8; bi++) {
-        const a = (bi / 8) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.08, 6), chromeMat);
-        bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(fuelPipeX + Math.cos(a) * 0.51, 0.72 + Math.sin(a) * 0.51, 7.05);
-        group.add(bolt);
-      }
-      // Curved heavy industrial intake pipeline routing cleanly from rear flange into central fuel plenum
       addTube(
         [
-          new THREE.Vector3(fuelPipeX, 0.72, 6.72),
+          new THREE.Vector3(fuelPipeX, 0.72, 6.45),
           new THREE.Vector3(fuelPipeX + 0.15, 0.82, 5.45),
           new THREE.Vector3(cx - 0.32, 1.38, cz + 1.55),
           new THREE.Vector3(cx, 1.65, cz + 0.85),
@@ -11420,19 +11313,6 @@ export class WorldRenderer {
         gunmetalMat,
         20
       );
-      const fuelPipeTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fbbf24',
-        subcode: 'FUEL PIPE IN',
-        width: 512,
-        height: 128,
-      });
-      const fuelPipeTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.16, 0.26),
-        new THREE.MeshStandardMaterial({ map: fuelPipeTagTex, roughness: 0.4 })
-      );
-      fuelPipeTag.position.set(fuelPipeX, 1.15, 7.0);
-      group.add(fuelPipeTag);
 
       // --- 3. SLEEK CENTRAL VERTICAL JET-TURBINE CORE (y = 2.2..10.3m) ---
       const coreCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.38, 7.95, 24), carbonMat);
@@ -12057,7 +11937,6 @@ export class WorldRenderer {
       // conduits. 2 orange belt IN + 2 pipe IN across back (lx=1..4; z=+9.005) and
       // 1 emerald belt OUT + 1 pipe OUT on front (lx=2, 3; z=-1.005).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -12304,52 +12183,7 @@ export class WorldRenderer {
       pCapPm.position.set(1.15, 11.06, 5.45);
       group.add(pCapPm);
 
-      // 4. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildPmPipePort = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 9.005;
-        const cxPort = lx * TILE_SIZE;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - sign * 0.3, carbonMat);
-        pBox.userData.portKind = kind;
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ - sign * 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = kind;
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ - sign * 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), isOut ? cyanGlowMat : orangeGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = kind;
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.18, edgeZ - sign * 0.28);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildPmPipePort('back', 3);
-      buildPmPipePort('back', 4);
-      buildPmPipePort('front', 3);
+      // 4. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front crown manifold
       const pmLed = new THREE.Mesh(
@@ -12372,7 +12206,6 @@ export class WorldRenderer {
       // frosty cyan cryo-condenser tubes, bold acid-lime rooftop service ring,
       // glowing violet pressure gauges, and heavy circular flanged gas PIPE OUTPUT.
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#28303b', roughness: 0.32, metalness: 0.8 });
       const glossyVioletMat = new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.18, metalness: 0.1 });
@@ -12580,45 +12413,7 @@ export class WorldRenderer {
       pCapWp.position.set(-1.08, 11.08, 1.08);
       group.add(pCapWp);
 
-      // 5. Heavy circular flanged metallic gas PIPE OUTPUT manifold on front base (flush at z = -3.005, y = 0.60)
-      const gasBox = new THREE.Mesh(new THREE.BoxGeometry(1.32, 1.24, 0.78), carbonMat);
-      gasBox.position.set(0, 0.68, -2.56);
-      gasBox.castShadow = true;
-      gasBox.userData.portKind = 'out';
-      group.add(gasBox);
-
-      const gasFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.48, 0.34, 20), steelRimMat);
-      gasFlange.rotation.x = Math.PI / 2;
-      gasFlange.position.set(0, 0.6, -2.86);
-      gasFlange.castShadow = true;
-      gasFlange.userData.portKind = 'out';
-      group.add(gasFlange);
-
-      const gasBore = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.26, 14), chuteInteriorMat);
-      gasBore.rotation.x = Math.PI / 2;
-      gasBore.position.set(0, 0.6, -2.93);
-      group.add(gasBore);
-
-      const gasGlowCollar = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.065, 10, 20), violetGlowMat);
-      gasGlowCollar.position.set(0, 0.6, -3.005);
-      gasGlowCollar.userData.portKind = 'out';
-      group.add(gasGlowCollar);
-
-      const wpOutBadgeTex = createBeltPortBadgeTexture('out');
-      const wpOutBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.88, 0.28),
-        new THREE.MeshStandardMaterial({
-          map: wpOutBadgeTex,
-          emissive: BELT_PORT_COLORS.outEmissive,
-          emissiveMap: wpOutBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      wpOutBadge.rotation.x = -Math.PI / 2;
-      wpOutBadge.position.set(0, 1.31, -2.58);
-      wpOutBadge.userData.portKind = 'out';
-      group.add(wpOutBadge);
+      // 5. Standardized front circular gas PIPE OUTPUT socket is mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front octagon shoulder
       const wpLed = new THREE.Mesh(
@@ -12644,7 +12439,6 @@ export class WorldRenderer {
       // 2 orange belt IN + 1 pipe IN on back (lx=2, 3, 4; z=+11.005) and 1 emerald belt
       // OUT centered on front (lx=3; z=-1.005).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.82 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -12879,46 +12673,7 @@ export class WorldRenderer {
       pCapSc.position.set(1.75, 12.08, 6.25);
       group.add(pCapSc);
 
-      // 5. Dedicated Pipe Port (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildScPipeIn = (lx: number) => {
-        const edgeZ = 11.005;
-        const cxPort = lx * TILE_SIZE;
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - 0.3, carbonMat);
-        pBox.userData.portKind = 'in';
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ - 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = 'in';
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ - 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), orangeGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = 'in';
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture('in');
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.18, edgeZ - 0.28);
-        badge.userData.portKind = 'in';
-        group.add(badge);
-      };
-
-      buildScPipeIn(4);
+      // 5. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front arch crown
       const scLed = new THREE.Mesh(
@@ -12945,7 +12700,6 @@ export class WorldRenderer {
       // power mast (15.65m), rear fuel-rod belt IN (lx=2) + large water pipe IN (lx=4),
       // and front nuclear-waste emerald belt OUT (lx=3).
       // =========================================================================
-      hasCustomPipePorts = true;
       const cz = 6.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -13407,45 +13161,13 @@ export class WorldRenderer {
       const fuelInX = 4.0;
       addRounded(1.9, 1.95, 1.1, 0.14, fuelInX, 1.05, 12.18, darkSteelMat);
 
-      // 6b. Rear Large Water Pipe INPUT Nozzle (lx = 4 -> x = 8.0, z = +13.005)
+      // 6b. Rear Water Pipe Backing Bunker & Intake Conduit (standardized circular Pipe INPUT socket mounted via BUILDING_PORTS)
       const waterInX = 8.0;
-      addRounded(2.05, 2.05, 1.35, 0.14, waterInX, 1.08, 12.35, darkSteelMat);
-      const wFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 0.3, 24), gunmetalMat);
-      wFlange.rotation.x = Math.PI / 2;
-      wFlange.position.set(waterInX, 0.72, 12.9);
-      wFlange.castShadow = true;
-      group.add(wFlange);
-      const wRing = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.085, 12, 28), cyanGlowMat);
-      wRing.position.set(waterInX, 0.72, 13.02);
-      group.add(wRing);
-      const wVoid = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.24, 20), rubberHoseMat);
-      wVoid.rotation.x = Math.PI / 2;
-      wVoid.position.set(waterInX, 0.72, 12.98);
-      group.add(wVoid);
-      for (let bi = 0; bi < 10; bi++) {
-        const a = (bi / 10) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.08, 6), chromeMat);
-        bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(waterInX + Math.cos(a) * 0.6, 0.72 + Math.sin(a) * 0.6, 13.06);
-        group.add(bolt);
-      }
-      const waterInTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#38bdf8',
-        subcode: 'WATER PIPE IN',
-        width: 512,
-        height: 128,
-      });
-      const waterInTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.48, 0.3),
-        new THREE.MeshStandardMaterial({ map: waterInTagTex, roughness: 0.4 })
-      );
-      waterInTag.position.set(waterInX, 1.76, 13.04);
-      group.add(waterInTag);
+      addRounded(1.9, 1.95, 1.1, 0.14, waterInX, 1.05, 12.18, darkSteelMat);
       // Heavy industrial water intake conduit plunging into circular cooling drum
       addTube(
         [
-          new THREE.Vector3(waterInX, 0.85, 12.25),
+          new THREE.Vector3(waterInX, 0.85, 12.15),
           new THREE.Vector3(waterInX - 0.35, 1.45, 11.45),
           new THREE.Vector3(waterInX - 0.75, 2.25, 10.65),
         ],
@@ -13482,7 +13204,6 @@ export class WorldRenderer {
       // chevrons on the base deck. 2 orange belt IN on back (lx=1, 2; z=+9.005),
       // 1 emerald belt OUT (lx=1) + 1 circular pipe OUT (lx=2) on front (z=-1.005).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const obsidianMat = new THREE.MeshStandardMaterial({ color: '#11141a', roughness: 0.44, metalness: 0.42 });
@@ -13715,46 +13436,7 @@ export class WorldRenderer {
       pCapAt.position.set(0.55, 11.06, 4.65);
       group.add(pCapAt);
 
-      // 5. Dedicated Mixed Ports:
-      // Dedicated Pipe Port (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildAtPipeOut = (lx: number) => {
-        const edgeZ = -1.005;
-        const cxPort = lx * TILE_SIZE;
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ + 0.3, carbonMat);
-        pBox.userData.portKind = 'out';
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ + 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = 'out';
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ + 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), cyanGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = 'out';
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture('out');
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: BELT_PORT_COLORS.outEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        badge.position.set(cxPort, 1.18, edgeZ + 0.28);
-        badge.userData.portKind = 'out';
-        group.add(badge);
-      };
-
-      buildAtPipeOut(2);
+      // 5. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the front obsidian base deck brow
       const atLed = new THREE.Mesh(
@@ -13780,7 +13462,6 @@ export class WorldRenderer {
       // lower modules. 3 orange belt IN + 1 gas pipe IN across back (lx=2..5; z=+11.005)
       // and 1 emerald belt OUT + 1 gas pipe OUT on front (lx=3, 4; z=-1.005).
       // =========================================================================
-      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.3, metalness: 0.82 });
       const obsidianMirrorMat = new THREE.MeshStandardMaterial({ color: '#0d1422', roughness: 0.08, metalness: 0.88 });
@@ -14027,52 +13708,7 @@ export class WorldRenderer {
       pCapQl.position.set(2.65, 15.06, 6.15);
       group.add(pCapQl);
 
-      // 6. Dedicated Mixed Ports:
-      // Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
-      const buildQlPipePort = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 11.005;
-        const cxPort = lx * TILE_SIZE;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        const pBox = addBox(1.16, 1.06, 0.56, cxPort, 0.62, edgeZ - sign * 0.3, carbonMat);
-        pBox.userData.portKind = kind;
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 18), steelRimMat);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(cxPort, 0.6, edgeZ - sign * 0.12);
-        flange.castShadow = true;
-        flange.userData.portKind = kind;
-        group.add(flange);
-        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 14), chuteInteriorMat);
-        bore.rotation.x = Math.PI / 2;
-        bore.position.set(cxPort, 0.6, edgeZ - sign * 0.08);
-        group.add(bore);
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 10, 20), isOut ? cyanGlowMat : orangeGlowMat);
-        collar.position.set(cxPort, 0.6, edgeZ);
-        collar.userData.portKind = kind;
-        group.add(collar);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.84, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.18, edgeZ - sign * 0.28);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildQlPipePort('back', 5);
-      buildQlPipePort('front', 4);
+      // 6. Standardized Belt & Pipe Ports are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front cathedral arch
       const qlLed = new THREE.Mesh(
@@ -14493,9 +14129,7 @@ export class WorldRenderer {
     const ports = BUILDING_PORTS[type];
     if (ports) {
       for (const slot of ports) {
-        if (slot.media === 'belt' && !hasCustomBeltPorts) {
-          addPortSlot(slot);
-        } else if (slot.media === 'pipe' && !hasCustomPipePorts) {
+        if (slot.media === 'pipe' || !hasCustomBeltPorts) {
           addPortSlot(slot);
         }
       }

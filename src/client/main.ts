@@ -1657,7 +1657,9 @@ function frame(now: number): void {
             startGz: placeGz,
             beltType: activeTool,
           };
-        } else if (isRampSnap && activeTool === 'pipe') {
+        } else if (activeTool === 'pipe') {
+          // Always preview Fluid Pipes via live connected 3D spline so hovering any machine pipe socket
+          // or existing pipe immediately snaps & docks dead-center into the circular port!
           pipeRunPreview = {
             segments: [{ gx: placeGx, gz: placeGz, dir: placeDir, entryDir: ((placeDir + 2) % 4) as Dir }],
             valid,
