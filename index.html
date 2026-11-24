@@ -107,23 +107,131 @@
       </div>
     </div>
 
-    <!-- Hand Craft / Inventory / Production Chain Modal -->
+    <!-- Inventory & Runner Body Equipment Modal ([Tab] / [I]) -->
     <div id="craft-modal" class="modal hidden">
-      <div class="modal-card wide craft-wide">
+      <div class="inv-char-shell">
+        <!-- Left Panel: Inventory (Equipment Shortcuts + All Items Grid + Sort) -->
+        <div class="modal-card inv-panel">
+          <div class="modal-header">
+            <div class="panel-title-wrap">
+              <h2>// INVENTORY</h2>
+              <span id="inv-slot-count" class="badge">0 / 0</span>
+            </div>
+            <button id="btn-switch-directory" class="btn secondary btn-compact" title="Open Item & Recipe Directory [C]">
+              Directory [C]
+            </button>
+          </div>
+
+          <div class="inv-section-label">Equipment Shortcuts:</div>
+          <div id="equip-shortcuts-grid" class="inv-grid cols-6 equip-shortcuts-row"></div>
+
+          <div class="inv-section-label">All Items:</div>
+          <div id="inventory-list" class="inv-grid cols-6 inv-main-grid"></div>
+
+          <div class="inv-footer-bar">
+            <button id="btn-sort-inventory" class="btn secondary btn-sort">⇅ Sort</button>
+            <span class="inv-footer-hint">Click any gear icon to equip / swap</span>
+          </div>
+        </div>
+
+        <!-- Right Panel: Character Body Equipment Slots (HEAD / BODY / HANDS / BACK / LEGS) -->
+        <div class="modal-card char-panel">
+          <div class="modal-header">
+            <h2>// CHARACTER</h2>
+            <button id="craft-close" class="icon-btn">&times;</button>
+          </div>
+
+          <div class="character-stage">
+            <!-- Tactical Tau Ceti Runner Humanoid Silhouette -->
+            <svg class="character-silhouette" viewBox="0 0 240 420" aria-hidden="true">
+              <defs>
+                <linearGradient id="runnerSilGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#8b95a3" stop-opacity="0.72" />
+                  <stop offset="55%" stop-color="#6b7584" stop-opacity="0.62" />
+                  <stop offset="100%" stop-color="#4e5866" stop-opacity="0.52" />
+                </linearGradient>
+              </defs>
+              <!-- Helmet & Antenna -->
+              <path
+                fill="url(#runnerSilGrad)"
+                d="M126 16 L130 6 L133 7 L130 18
+                   C142 21 151 31 151 45 C151 56 146 65 138 70 L138 77
+                   L162 84 C174 88 182 99 185 113 L194 166 L201 207
+                   C202 214 198 221 193 224 L188 229 L183 221 L184 210
+                   L173 168 L167 132 L163 176 L167 216
+                   L176 286 L185 362 L195 375 C199 380 198 388 190 390
+                   L168 391 C160 391 156 385 156 378 L153 356 L140 286
+                   L129 238 L121 238 L112 288 L100 358 L98 378
+                   C97 385 93 391 85 391 L62 390 C54 388 53 380 57 375
+                   L68 362 L75 286 L83 216 L87 176 L83 132
+                   L77 168 L66 210 L67 221 L62 229 L57 224
+                   C52 221 48 214 49 207 L56 166 L65 113
+                   C68 99 76 88 88 84 L112 77 L112 70
+                   C104 65 99 56 99 45 C99 30 110 18 125 16 Z"
+              />
+              <!-- Subtle Tech Visor & Chest Harness Lines -->
+              <path
+                fill="none"
+                stroke="#14181f"
+                stroke-width="2"
+                stroke-opacity="0.45"
+                d="M107 43 Q125 48 143 43 M96 95 L154 95 M106 95 L112 168 M144 95 L138 168 M92 178 L158 178"
+              />
+            </svg>
+
+            <!-- HEAD Slot (Top-Left) -->
+            <div class="equip-zone equip-zone-head">
+              <div class="equip-zone-label">HEAD</div>
+              <div id="equip-slot-head" class="equip-single-slot"></div>
+            </div>
+
+            <!-- BODY Slot (Top-Right) -->
+            <div class="equip-zone equip-zone-body">
+              <div class="equip-zone-label">BODY</div>
+              <div id="equip-slot-body" class="equip-single-slot"></div>
+            </div>
+
+            <!-- HANDS Multi-Slot Cluster (Middle-Left, 3x2) -->
+            <div class="equip-zone equip-zone-hands">
+              <div class="equip-zone-label">HANDS</div>
+              <div id="equip-slot-hands" class="equip-hands-grid"></div>
+            </div>
+
+            <!-- BACK Slot (Middle-Right) -->
+            <div class="equip-zone equip-zone-back">
+              <div class="equip-zone-label">BACK</div>
+              <div id="equip-slot-back" class="equip-single-slot"></div>
+            </div>
+
+            <!-- LEGS Slot (Bottom-Left) -->
+            <div class="equip-zone equip-zone-legs">
+              <div class="equip-zone-label">LEGS</div>
+              <div id="equip-slot-legs" class="equip-single-slot"></div>
+            </div>
+          </div>
+
+          <div id="char-stats-bar" class="char-stats-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dedicated Item & Visual Recipe Directory Modal ([C]) -->
+    <div id="directory-modal" class="modal hidden">
+      <div class="modal-card wide directory-wide">
         <div class="modal-header">
-          <h2>Inventory &amp; Item Crafting Directory</h2>
-          <button id="craft-close" class="icon-btn">&times;</button>
-        </div>
-        <div class="craft-layout">
-          <div class="craft-col">
-            <h3>Your Inventory</h3>
-            <div id="inventory-list" class="item-grid"></div>
+          <div class="build-header-left">
+            <h2>// ITEM &amp; RECIPE DIRECTORY</h2>
+            <span id="directory-count-badge" class="badge">0 RECIPES</span>
           </div>
-          <div class="craft-col wide-col">
-            <h3>Craftable Items (Visual Recipe Directory)</h3>
-            <div id="recipe-list"></div>
+          <div class="build-header-right">
+            <input id="directory-search" type="text" placeholder="Search items, recipes, machines..." autocomplete="off" />
+            <button id="btn-switch-inventory" class="btn secondary btn-compact" title="Open Inventory &amp; Character [Tab]">
+              Inventory [Tab]
+            </button>
+            <button id="directory-close" class="icon-btn">&times;</button>
           </div>
         </div>
+        <div id="recipe-list"></div>
       </div>
     </div>
 

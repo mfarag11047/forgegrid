@@ -1,6 +1,15 @@
 import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { computeRatePerMin, FACTION_COLORS, ItemForm, MACHINE_PORT_LIMITS } from '../data/schema';
 import {
+  BODY_EQUIPMENT_SLOTS,
+  createDefaultPlayerEquipment,
+  EQUIPMENT_SLOT_HINTS,
+  EQUIPMENT_SLOT_LABELS,
+  getEquipmentSlotForItem,
+  HAND_EQUIPMENT_SLOT_COUNT,
+  isEquippableItem,
+} from '../shared/equipment';
+import {
   BELT_TIERS,
   BUILDING_CATEGORIES,
   BUILDING_LIST,
@@ -181,6 +190,18 @@ export class GameUI {
 
   private craftModal = document.getElementById('craft-modal')!;
   private inventoryListEl = document.getElementById('inventory-list')!;
+  private invSlotCountEl = document.getElementById('inv-slot-count')!;
+  private equipShortcutsGridEl = document.getElementById('equip-shortcuts-grid')!;
+  private equipHeadEl = document.getElementById('equip-slot-head')!;
+  private equipBodyEl = document.getElementById('equip-slot-body')!;
+  private equipHandsEl = document.getElementById('equip-slot-hands')!;
+  private equipBackEl = document.getElementById('equip-slot-back')!;
+  private equipLegsEl = document.getElementById('equip-slot-legs')!;
+  private charStatsBarEl = document.getElementById('char-stats-bar')!;
+
+  private directoryModal = document.getElementById('directory-modal')!;
+  private directorySearchEl = document.getElementById('directory-search') as HTMLInputElement;
+  private directoryCountBadgeEl = document.getElementById('directory-count-badge')!;
   private recipeListEl = document.getElementById('recipe-list')!;
   private playerHpHudEl = document.getElementById('player-hp-hud')!;
   private playerHpTextEl = document.getElementById('player-hp-text')!;
@@ -191,12 +212,16 @@ export class GameUI {
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
   private craftOpen = false;
+  private directoryOpen = false;
   private buildOpen = false;
   private buildCategory: 'all' | BuildingCategory = 'all';
   private buildSearchQuery = '';
+  private directorySearchQuery = '';
+  private inventorySortMode: 'default' | 'category' = 'default';
   private lastBuildInvSig = '';
   private lastInspectorSig = '';
   private lastCraftInvSig = '';
+  private lastDirectorySig = '';
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -218,11 +243,33 @@ export class GameUI {
     document.getElementById('build-close')!.addEventListener('click', () => this.closeModals());
     document.getElementById('inspector-close')!.addEventListener('click', () => this.closeModals());
     document.getElementById('craft-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('directory-close')!.addEventListener('click', () => this.closeModals());
+
+    document.getElementById('btn-switch-directory')!.addEventListener('click', () => {
+      this.toggleDirectoryModal(this.transport.getWorldState());
+    });
+    document.getElementById('btn-switch-inventory')!.addEventListener('click', () => {
+      this.toggleCraftModal(this.transport.getWorldState());
+    });
+    document.getElementById('btn-sort-inventory')!.addEventListener('click', () => {
+      this.inventorySortMode = this.inventorySortMode === 'default' ? 'category' : 'default';
+      this.lastCraftInvSig = '';
+      this.renderCraftModal(this.transport.getWorldState());
+      this.showToast(
+        this.inventorySortMode === 'category' ? 'Inventory sorted by equipment & tier' : 'Inventory reset to default order'
+      );
+    });
 
     this.buildSearchEl.addEventListener('input', () => {
       this.buildSearchQuery = this.buildSearchEl.value.trim().toLowerCase();
       this.modalFocusIdx = 0;
       this.renderBuildCatalog(this.transport.getWorldState());
+    });
+
+    this.directorySearchEl.addEventListener('input', () => {
+      this.directorySearchQuery = this.directorySearchEl.value.trim().toLowerCase();
+      this.lastDirectorySig = '';
+      this.renderDirectoryModal(this.transport.getWorldState());
     });
 
     this.initCompassTicks();
@@ -380,11 +427,12 @@ export class GameUI {
     if (this.buildOpen) return this.buildModal;
     if (this.inspectedTile) return this.inspectorModal;
     if (this.craftOpen) return this.craftModal;
+    if (this.directoryOpen) return this.directoryModal;
     return null;
   }
 
   public isSearchFocused(): boolean {
-    return document.activeElement === this.buildSearchEl;
+    return document.activeElement === this.buildSearchEl || document.activeElement === this.directorySearchEl;
   }
 
   public setInputMode(mode: InputMode): void {
@@ -415,30 +463,33 @@ export class GameUI {
       } else {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-btn xb-b">B</span> Swap Weapon ↔ Build &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Cycle Bar &nbsp; <span class="xb-shoulder">D-Left</span> Weapons &nbsp; <span class="xb-shoulder">D-Right</span> Build &nbsp; <span class="xb-shoulder">D-Dn</span> Dismantle &nbsp; <span class="xb-shoulder">R3</span> Scan</div>
-          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Directory</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>C</kbd>/<kbd>Tab</kbd> Directory</div>
+        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory &nbsp; <kbd>C</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
   }
 
   public isAnyModalOpen(): boolean {
-    return this.inspectedTile !== null || this.craftOpen || this.buildOpen;
+    return this.inspectedTile !== null || this.craftOpen || this.directoryOpen || this.buildOpen;
   }
 
   public closeModals(): void {
     this.inspectedTile = null;
     this.craftOpen = false;
+    this.directoryOpen = false;
     this.buildOpen = false;
     this.modalFocusIdx = 0;
     this.buildSearchEl.blur();
+    this.directorySearchEl.blur();
     this.buildModal.classList.add('hidden');
     this.inspectorModal.classList.add('hidden');
     this.craftModal.classList.add('hidden');
+    this.directoryModal.classList.add('hidden');
     this.renderControlsHelp();
     this.onModalChange(false);
   }
@@ -449,9 +500,11 @@ export class GameUI {
     } else {
       this.inspectedTile = null;
       this.craftOpen = false;
+      this.directoryOpen = false;
       this.modalFocusIdx = 0;
       this.inspectorModal.classList.add('hidden');
       this.craftModal.classList.add('hidden');
+      this.directoryModal.classList.add('hidden');
       this.buildOpen = true;
       this.buildModal.classList.remove('hidden');
       this.renderControlsHelp();
@@ -475,9 +528,11 @@ export class GameUI {
     } else {
       this.inspectedTile = null;
       this.buildOpen = false;
+      this.directoryOpen = false;
       this.modalFocusIdx = 0;
       this.inspectorModal.classList.add('hidden');
       this.buildModal.classList.add('hidden');
+      this.directoryModal.classList.add('hidden');
       this.craftOpen = true;
       this.lastCraftInvSig = '';
       this.craftModal.classList.remove('hidden');
@@ -487,13 +542,35 @@ export class GameUI {
     }
   }
 
+  public toggleDirectoryModal(state: WorldState): void {
+    if (this.directoryOpen) {
+      this.closeModals();
+    } else {
+      this.inspectedTile = null;
+      this.buildOpen = false;
+      this.craftOpen = false;
+      this.modalFocusIdx = 0;
+      this.inspectorModal.classList.add('hidden');
+      this.buildModal.classList.add('hidden');
+      this.craftModal.classList.add('hidden');
+      this.directoryOpen = true;
+      this.lastDirectorySig = '';
+      this.directoryModal.classList.remove('hidden');
+      this.renderControlsHelp();
+      this.onModalChange(true);
+      this.renderDirectoryModal(state);
+    }
+  }
+
   public openInspector(gx: number, gz: number, state: WorldState): void {
     const b = state.buildings[tileKey(gx, gz)];
     if (!b) return;
     this.craftOpen = false;
+    this.directoryOpen = false;
     this.buildOpen = false;
     this.modalFocusIdx = 0;
     this.craftModal.classList.add('hidden');
+    this.directoryModal.classList.add('hidden');
     this.buildModal.classList.add('hidden');
     this.inspectedTile = { gx, gz };
     this.lastInspectorSig = '';
@@ -521,9 +598,15 @@ export class GameUI {
     if (this.buildOpen) {
       return Array.from(this.buildGridEl.querySelectorAll<HTMLButtonElement>('button.btn-equip'));
     }
-    const root = this.inspectedTile ? this.inspectorBody : this.craftOpen ? this.recipeListEl : null;
+    const root = this.inspectedTile
+      ? this.inspectorBody
+      : this.directoryOpen
+        ? this.recipeListEl
+        : this.craftOpen
+          ? this.craftModal
+          : null;
     if (!root) return [];
-    return Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn:not(:disabled)'));
+    return Array.from(root.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   }
 
   private applyModalFocus(_scrollIntoView = false): void {
@@ -796,7 +879,8 @@ export class GameUI {
       }
     }
     if (radActive) {
-      const hasSuit = (localPlayer?.inventory.eq_hazmat ?? 0) > 0;
+      const hasSuit =
+        localPlayer?.equipment?.body === 'eq_hazmat' || (localPlayer?.inventory.eq_hazmat ?? 0) > 0;
       this.statRadEl.textContent = hasSuit ? '☢ RAD (SUIT SHIELDED)' : '☢ RAD ZONE (CRAFT HAZARD SUIT)';
       this.statRadEl.classList.remove('hidden');
     } else {
@@ -831,6 +915,8 @@ export class GameUI {
       this.renderInspector(state);
     } else if (this.craftOpen) {
       this.renderCraftModal(state);
+    } else if (this.directoryOpen) {
+      this.renderDirectoryModal(state);
     } else if (this.buildOpen) {
       const invSig = JSON.stringify(state.players[this.transport.localPlayerId]?.inventory ?? {});
       if (invSig !== this.lastBuildInvSig) {
@@ -2230,36 +2316,218 @@ export class GameUI {
     const player = state.players[this.transport.localPlayerId];
     if (!player) return;
 
-    const sig = JSON.stringify(player.inventory);
+    const eq = player.equipment ?? createDefaultPlayerEquipment();
+    const sig = JSON.stringify({
+      inv: player.inventory,
+      eq,
+      hp: player.hp,
+      sort: this.inventorySortMode,
+      activeHand: this.activeHandItem,
+    });
     if (sig === this.lastCraftInvSig && this.inventoryListEl.children.length > 0) {
       return;
     }
     this.lastCraftInvSig = sig;
 
-    // Expanded Playtesting Visual Player Inventory Icon Grid (1 full stack slot for every crafting component + spare slots)
-    this.inventoryListEl.innerHTML = '';
-    this.inventoryListEl.className = 'inv-grid cols-4';
-    const invStacks = this.bagToStacks(player.inventory, PLAYER_INVENTORY_SLOTS, 'item');
-    const filledCount = invStacks.filter((s) => s !== null).length;
-    const invHeading = this.inventoryListEl.previousElementSibling;
-    if (invHeading && invHeading.tagName === 'H3') {
-      invHeading.textContent = `Your Inventory (${filledCount} / ${PLAYER_INVENTORY_SLOTS} Slots)`;
-    }
-    invStacks.forEach((stack, i) => {
-      this.inventoryListEl.appendChild(
-        this.createIconSlot({
+    const equipItemFromBag = (itemId: ItemId): void => {
+      const res = this.transport.sendCommand({
+        type: 'EQUIP_ITEM',
+        playerId: this.transport.localPlayerId,
+        itemId,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastCraftInvSig = '';
+      this.renderCraftModal(this.transport.getWorldState());
+    };
+
+    // 1. Equipment Shortcuts row (6 slots showing equippable gear currently in inventory)
+    this.equipShortcutsGridEl.innerHTML = '';
+    const equippableEntries = Object.entries(player.inventory)
+      .filter(([id, count]) => (count ?? 0) > 0 && isEquippableItem(id))
+      .sort(([a], [b]) => (ITEMS[a]?.tier ?? 0) - (ITEMS[b]?.tier ?? 0));
+
+    for (let i = 0; i < 6; i++) {
+      const entry = equippableEntries[i];
+      if (entry) {
+        const [itemId, count] = entry;
+        const targetSlot = getEquipmentSlotForItem(itemId);
+        const slotEl = this.createIconSlot({
           index: i,
-          stack,
-          maxStack: stack ? ITEMS[stack.item]?.stackSize ?? STORAGE_STACK_SIZE : STORAGE_STACK_SIZE,
-        })
-      );
+          stack: { item: itemId, count: count ?? 1 },
+          maxStack: ITEMS[itemId]?.stackSize ?? 1,
+          hint: targetSlot
+            ? `Click to equip into ${EQUIPMENT_SLOT_LABELS[targetSlot]}`
+            : 'Click to equip',
+          onClick: () => equipItemFromBag(itemId),
+        });
+        this.equipShortcutsGridEl.appendChild(slotEl);
+      } else {
+        this.equipShortcutsGridEl.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: null,
+            hint: 'Equipment shortcut slot',
+          })
+        );
+      }
+    }
+
+    // 2. Main Inventory Grid (6 columns wide, scrollable)
+    this.inventoryListEl.innerHTML = '';
+    this.inventoryListEl.className = 'inv-grid cols-6 inv-main-grid';
+    let invStacks = this.bagToStacks(player.inventory, PLAYER_INVENTORY_SLOTS, 'item');
+    if (this.inventorySortMode === 'category') {
+      const filled = invStacks.filter((s): s is ItemStack => s !== null);
+      filled.sort((a, b) => {
+        const eqDiff = Number(isEquippableItem(b.item)) - Number(isEquippableItem(a.item));
+        if (eqDiff !== 0) return eqDiff;
+        const tierDiff = (ITEMS[a.item]?.tier ?? 0) - (ITEMS[b.item]?.tier ?? 0);
+        if (tierDiff !== 0) return tierDiff;
+        return (ITEMS[a.item]?.name ?? a.item).localeCompare(ITEMS[b.item]?.name ?? b.item);
+      });
+      invStacks = [...filled, ...Array(Math.max(0, PLAYER_INVENTORY_SLOTS - filled.length)).fill(null)];
+    }
+
+    const filledCount = invStacks.filter((s) => s !== null).length;
+    this.invSlotCountEl.textContent = `${filledCount} / ${PLAYER_INVENTORY_SLOTS}`;
+
+    invStacks.forEach((stack, i) => {
+      const eqSlot = stack ? getEquipmentSlotForItem(stack.item) : null;
+      const slotEl = this.createIconSlot({
+        index: i,
+        stack,
+        maxStack: stack ? ITEMS[stack.item]?.stackSize ?? STORAGE_STACK_SIZE : STORAGE_STACK_SIZE,
+        hint: eqSlot ? `Click to equip into ${EQUIPMENT_SLOT_LABELS[eqSlot]}` : undefined,
+        onClick: stack && eqSlot ? () => equipItemFromBag(stack.item) : undefined,
+      });
+      if (eqSlot) {
+        slotEl.classList.add('equippable-item');
+      }
+      this.inventoryListEl.appendChild(slotEl);
     });
 
-    // Multi-Layer Project Tau Ceti Crafting Recipes with crisp mini item icons, faction tags & deterministic rates
+    // 3. Character Body Equipment Slots (HEAD / BODY / BACK / LEGS)
+    const bodySlotContainers: Record<(typeof BODY_EQUIPMENT_SLOTS)[number], HTMLElement> = {
+      head: this.equipHeadEl,
+      body: this.equipBodyEl,
+      back: this.equipBackEl,
+      legs: this.equipLegsEl,
+    };
+
+    for (const slotId of BODY_EQUIPMENT_SLOTS) {
+      const container = bodySlotContainers[slotId];
+      container.innerHTML = '';
+      const equippedId = eq[slotId];
+      if (equippedId) {
+        const el = this.createIconSlot({
+          index: 0,
+          stack: { item: equippedId, count: 1 },
+          maxStack: 1,
+          hint: `${EQUIPMENT_SLOT_LABELS[slotId]} • Click to unequip`,
+          onClick: () => {
+            const res = this.transport.sendCommand({
+              type: 'UNEQUIP_ITEM',
+              playerId: this.transport.localPlayerId,
+              slot: slotId,
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastCraftInvSig = '';
+            this.renderCraftModal(this.transport.getWorldState());
+          },
+        });
+        container.appendChild(el);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'inv-slot empty';
+        empty.title = `${EQUIPMENT_SLOT_LABELS[slotId]}: ${EQUIPMENT_SLOT_HINTS[slotId]}`;
+        empty.innerHTML = `<span class="equip-slot-placeholder">${slotId}</span>`;
+        container.appendChild(empty);
+      }
+    }
+
+    // 4. HANDS Multi-Slot Cluster (3x2 = 6 slots)
+    this.equipHandsEl.innerHTML = '';
+    const activeHandIconId = HAND_EQUIPMENT_BY_ID[this.activeHandItem]?.iconItemId;
+    for (let i = 0; i < HAND_EQUIPMENT_SLOT_COUNT; i++) {
+      const handItemId = eq.hands[i] ?? null;
+      if (handItemId) {
+        const el = this.createIconSlot({
+          index: i,
+          stack: { item: handItemId, count: 1 },
+          maxStack: 1,
+          hint: `HANDS [${i + 1}] • Click to unequip`,
+          onClick: () => {
+            const res = this.transport.sendCommand({
+              type: 'UNEQUIP_ITEM',
+              playerId: this.transport.localPlayerId,
+              slot: 'hands',
+              handIndex: i,
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastCraftInvSig = '';
+            this.renderCraftModal(this.transport.getWorldState());
+          },
+        });
+        if (handItemId === activeHandIconId) {
+          el.classList.add('hand-active');
+        }
+        this.equipHandsEl.appendChild(el);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'inv-slot empty';
+        empty.title = `HANDS [${i + 1}]: ${EQUIPMENT_SLOT_HINTS.hands}`;
+        this.equipHandsEl.appendChild(empty);
+      }
+    }
+
+    // 5. Compact Runner Shell Loadout Telemetry Strip
+    const radShield = eq.body === 'eq_hazmat';
+    const backRig = eq.back ? ITEMS[eq.back]?.name ?? eq.back : 'NONE';
+    const legRig = eq.legs ? ITEMS[eq.legs]?.name ?? eq.legs : 'STD';
+    this.charStatsBarEl.innerHTML = `
+      <span class="char-stat-pill">HP <strong>${Math.ceil(player.hp)}/${player.maxHp}</strong></span>
+      <span class="char-stat-pill${radShield ? '' : ' inactive'}">RAD SHIELD <strong>${radShield ? 'ACTIVE' : 'OFF'}</strong></span>
+      <span class="char-stat-pill${eq.back ? '' : ' inactive'}">RIG <strong>${backRig}</strong></span>
+      <span class="char-stat-pill${eq.legs ? '' : ' inactive'}">LEGS <strong>${legRig}</strong></span>
+    `;
+
+    this.applyModalFocus();
+  }
+
+  private renderDirectoryModal(state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    if (!player) return;
+
+    const sig = `${this.directorySearchQuery}|${JSON.stringify(player.inventory)}`;
+    if (sig === this.lastDirectorySig && this.recipeListEl.children.length > 0) {
+      return;
+    }
+    this.lastDirectorySig = sig;
+
+    const q = this.directorySearchQuery;
+    const matchesQuery = (r: RecipeDef): boolean => {
+      if (!q) return true;
+      const outName = ITEMS[r.output.item]?.name?.toLowerCase() ?? '';
+      return (
+        r.name.toLowerCase().includes(q) ||
+        outName.includes(q) ||
+        r.machine.toLowerCase().includes(q) ||
+        r.inputs.some((i) => (ITEMS[i.item]?.name?.toLowerCase() ?? '').includes(q))
+      );
+    };
+
+    const filteredRecipes = RECIPES.filter(matchesQuery);
+    this.directoryCountBadgeEl.textContent = `${filteredRecipes.length} RECIPES`;
+
     this.recipeListEl.innerHTML = '';
-    const activeLayers = Array.from(new Set(RECIPES.map((r) => r.layer))).sort((a, b) => a - b);
+    const activeLayers = Array.from(new Set(filteredRecipes.map((r) => r.layer))).sort((a, b) => a - b);
+    if (activeLayers.length === 0) {
+      this.recipeListEl.innerHTML = '<div class="recipe-meta" style="padding:16px">No matching items or recipes found.</div>';
+      return;
+    }
+
     for (const layer of activeLayers) {
-      const layerRecipes = RECIPES.filter((r) => r.layer === layer);
+      const layerRecipes = filteredRecipes.filter((r) => r.layer === layer);
       if (layerRecipes.length === 0) continue;
 
       const h = document.createElement('div');
@@ -2289,8 +2557,8 @@ export class GameUI {
             recipeId: r.id,
           });
           if (res.message) this.showToast(res.message);
-          this.lastCraftInvSig = '';
-          this.renderCraftModal(this.transport.getWorldState());
+          this.lastDirectorySig = '';
+          this.renderDirectoryModal(this.transport.getWorldState());
         });
         row.appendChild(btn);
         this.recipeListEl.appendChild(row);

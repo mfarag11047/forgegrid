@@ -7,6 +7,12 @@ import {
   MAX_PIPE_RUN_LENGTH,
 } from './beltRouter';
 import {
+  createDefaultPlayerEquipment,
+  EQUIPMENT_SLOT_LABELS,
+  getEquipmentSlotForItem,
+  HAND_EQUIPMENT_SLOT_COUNT,
+} from './equipment';
+import {
   getFactorySurfaceInfo,
   getStructureSlot,
   isStructureType,
@@ -351,11 +357,17 @@ export class FactorySimulation {
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
+          // plus 1 of each body/rig equipment piece so body slots & shortcuts are ready to test immediately
           if (DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
             for (const id of PLAYTEST_CRAFTING_COMPONENT_IDS) {
               const def = ITEMS[id];
               if (def) {
                 startingInventory[id] = def.stackSize;
+              }
+            }
+            for (const eqId of ['eq_gasmask', 'eq_hazmat', 'eq_thruster', 'eq_gliderig', 'eq_striders', 'eq_pulse_rifle'] as const) {
+              if (ITEMS[eqId]) {
+                startingInventory[eqId] = 1;
               }
             }
           }
@@ -372,6 +384,7 @@ export class FactorySimulation {
             maxHp: 100,
             lastDamagedTick: -1000,
             inventory: startingInventory,
+            equipment: createDefaultPlayerEquipment(),
           };
         }
         return { ok: true };
@@ -1414,6 +1427,64 @@ export class FactorySimulation {
             ? 'Sandbox Unlock-All enabled (all tech unlocked for testing)'
             : 'Progression Milestone gating enabled',
         };
+      }
+
+      case 'EQUIP_ITEM': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!p.equipment) p.equipment = createDefaultPlayerEquipment();
+        const targetSlot = getEquipmentSlotForItem(cmd.itemId);
+        if (!targetSlot) {
+          return { ok: false, message: `${itemLabel(cmd.itemId)} cannot be equipped` };
+        }
+        if ((p.inventory[cmd.itemId] ?? 0) < 1) {
+          return { ok: false, message: `No ${itemLabel(cmd.itemId)} in inventory` };
+        }
+
+        if (targetSlot === 'hands') {
+          while (p.equipment.hands.length < HAND_EQUIPMENT_SLOT_COUNT) {
+            p.equipment.hands.push(null);
+          }
+          const idx =
+            cmd.handIndex !== undefined && cmd.handIndex >= 0 && cmd.handIndex < HAND_EQUIPMENT_SLOT_COUNT
+              ? cmd.handIndex
+              : p.equipment.hands.findIndex((s) => s === null);
+          if (idx < 0) {
+            return { ok: false, message: 'All HANDS slots full — unequip a hand item first' };
+          }
+          const prev = p.equipment.hands[idx];
+          this.removeItem(p.inventory, cmd.itemId, 1);
+          p.equipment.hands[idx] = cmd.itemId;
+          if (prev) this.addItem(p.inventory, prev, 1);
+          return { ok: true, message: `Equipped ${itemLabel(cmd.itemId)} → HANDS` };
+        }
+
+        const prev = p.equipment[targetSlot];
+        this.removeItem(p.inventory, cmd.itemId, 1);
+        p.equipment[targetSlot] = cmd.itemId;
+        if (prev) this.addItem(p.inventory, prev, 1);
+        return { ok: true, message: `Equipped ${itemLabel(cmd.itemId)} → ${EQUIPMENT_SLOT_LABELS[targetSlot]}` };
+      }
+
+      case 'UNEQUIP_ITEM': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!p.equipment) p.equipment = createDefaultPlayerEquipment();
+
+        if (cmd.slot === 'hands') {
+          const idx = cmd.handIndex ?? 0;
+          const prev = p.equipment.hands[idx] ?? null;
+          if (!prev) return { ok: false };
+          p.equipment.hands[idx] = null;
+          this.addItem(p.inventory, prev, 1);
+          return { ok: true, message: `Unequipped ${itemLabel(prev)} → Inventory` };
+        }
+
+        const prev = p.equipment[cmd.slot];
+        if (!prev) return { ok: false };
+        p.equipment[cmd.slot] = null;
+        this.addItem(p.inventory, prev, 1);
+        return { ok: true, message: `Unequipped ${itemLabel(prev)} → Inventory` };
       }
     }
   }

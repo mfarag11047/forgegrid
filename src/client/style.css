@@ -977,22 +977,328 @@ kbd {
   overflow: hidden;
 }
 
-.modal-card.craft-wide .craft-layout {
-  min-height: 0;
+/* Two-Panel Inventory + Character Body Equipment Layout */
+.inv-char-shell {
+  display: grid;
+  grid-template-columns: 500px 440px;
+  gap: 14px;
+  width: min(954px, 95vw);
+  height: min(740px, 88vh);
+  max-height: 88vh;
+}
+
+.inv-char-shell .modal-card {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 16px 18px;
+}
+
+.panel-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.panel-title-wrap .badge {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #15d4b6;
+  background: rgba(21, 212, 182, 0.14);
+  border: 1px solid rgba(21, 212, 182, 0.35);
+  padding: 2px 7px;
+  border-radius: 2px;
+}
+
+.btn-compact {
+  padding: 5px 10px !important;
+  font-size: 11px !important;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-family: Consolas, monospace;
+}
+
+.inv-section-label {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #b7c2ce;
+  margin-top: 2px;
+  margin-bottom: -4px;
+}
+
+.equip-shortcuts-row {
+  gap: 6px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(236, 239, 242, 0.14);
+}
+
+.equip-shortcuts-row .inv-slot {
+  min-height: 58px;
+}
+
+.equip-shortcuts-row .inv-slot.filled {
+  border-color: rgba(234, 108, 18, 0.65);
+  background: #232832;
+}
+
+.inv-main-grid {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  padding-right: 6px;
+}
+
+.inv-main-grid .inv-slot {
+  min-height: 58px;
+}
+
+.inv-slot.equippable-item {
+  border-color: rgba(234, 108, 18, 0.55);
+}
+
+.inv-slot.equippable-item::after {
+  content: 'EQ';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #14181f;
+  background: #ea6c12;
+  padding: 1px 4px;
+  border-radius: 1px;
+  line-height: 1.1;
+}
+
+.inv-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(236, 239, 242, 0.16);
+  flex-shrink: 0;
+}
+
+.btn-sort {
+  min-width: 110px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.inv-footer-hint {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #8b96a4;
+}
+
+/* Character Silhouette & Body Equipment Slots Stage */
+.character-stage {
+  position: relative;
+  flex: 1;
+  min-height: 440px;
+  background:
+    radial-gradient(circle at 54% 48%, rgba(21, 212, 182, 0.08), rgba(15, 19, 25, 0.45) 62%),
+    linear-gradient(rgba(236, 239, 242, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(236, 239, 242, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px, 24px 24px;
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-radius: 2px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.character-silhouette {
+  height: 90%;
+  width: auto;
+  max-width: 72%;
+  transform: translateX(6%);
+  pointer-events: none;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+}
+
+.equip-zone {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 2;
+}
+
+.equip-zone-label {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #dce3ec;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+.equip-zone-head {
+  top: 12%;
+  left: 9%;
+}
+
+.equip-zone-body {
+  top: 12%;
+  right: 9%;
+  align-items: flex-end;
+}
+
+.equip-zone-hands {
+  top: 40%;
+  left: 9%;
+}
+
+.equip-zone-back {
+  top: 42%;
+  right: 9%;
+  align-items: flex-end;
+}
+
+.equip-zone-legs {
+  bottom: 12%;
+  left: 9%;
+}
+
+.equip-single-slot {
+  width: 68px;
+  height: 68px;
+}
+
+.equip-hands-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 6px;
+}
+
+.equip-single-slot .inv-slot,
+.equip-hands-grid .inv-slot {
+  width: 100%;
+  height: 100%;
+  min-height: 64px;
+}
+
+.equip-single-slot .inv-slot.empty,
+.equip-hands-grid .inv-slot.empty {
+  background: rgba(42, 49, 59, 0.72);
+  border: 1px solid rgba(236, 239, 242, 0.2);
+}
+
+.equip-single-slot .inv-slot.filled,
+.equip-hands-grid .inv-slot.filled {
+  background: rgba(236, 239, 242, 0.94);
+  border: 2px solid #ea6c12;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.equip-single-slot button.inv-slot.filled:hover,
+.equip-hands-grid button.inv-slot.filled:hover {
+  background: #ffffff;
+  border-color: #b8e617;
+  box-shadow: 0 0 12px rgba(184, 230, 23, 0.45);
+}
+
+.equip-hands-grid .inv-slot.hand-active {
+  border-color: #b8e617;
+  box-shadow: 0 0 12px rgba(184, 230, 23, 0.55);
+}
+
+.equip-slot-placeholder {
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: rgba(215, 224, 235, 0.36);
+  text-transform: uppercase;
+  text-align: center;
+  padding: 4px;
+  pointer-events: none;
+}
+
+.char-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: #10141b;
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-left: 3px solid #15d4b6;
+  border-radius: 2px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.char-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.char-stat-pill strong {
+  color: #b8e617;
+}
+
+.char-stat-pill.inactive strong {
+  color: #64748b;
+}
+
+/* Dedicated Item & Recipe Directory Modal ([C]) */
+.modal-card.directory-wide {
+  width: 960px;
+  max-width: 95vw;
+  height: min(780px, 88vh);
+  max-height: 88vh;
   overflow: hidden;
 }
 
-.modal-card.craft-wide .craft-col {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.modal-card.directory-wide #directory-search {
+  width: 240px;
+  background: #0f1319;
+  border: 1px solid rgba(236, 239, 242, 0.25);
+  color: #eceff2;
+  padding: 6px 10px;
+  border-radius: 2px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
 }
 
-.modal-card.craft-wide #inventory-list,
-.modal-card.craft-wide #recipe-list {
+.modal-card.directory-wide #directory-search:focus {
+  outline: none;
+  border-color: #b8e617;
+}
+
+.modal-card.directory-wide #recipe-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 6px;
+}
+
+@media (max-width: 980px) {
+  .inv-char-shell {
+    grid-template-columns: 1fr;
+    height: 92vh;
+    overflow-y: auto;
+  }
 }
 
 .crate-player-bag-scroll {

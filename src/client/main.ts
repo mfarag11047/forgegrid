@@ -1044,9 +1044,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.code === 'Tab' || e.code === 'KeyC') {
+  if (e.code === 'Tab' || e.code === 'KeyI') {
     e.preventDefault();
     ui.toggleCraftModal(transport.getWorldState());
+    return;
+  }
+
+  if (e.code === 'KeyC') {
+    e.preventDefault();
+    ui.toggleDirectoryModal(transport.getWorldState());
     return;
   }
 

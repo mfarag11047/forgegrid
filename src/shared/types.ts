@@ -281,6 +281,17 @@ export interface EnemyEntity {
   lastShotTargetZ?: number;
 }
 
+export type BodyEquipmentSlot = 'head' | 'body' | 'back' | 'legs';
+export type EquipmentSlotType = BodyEquipmentSlot | 'hands';
+
+export interface PlayerEquipment {
+  head: ItemId | null;
+  body: ItemId | null;
+  back: ItemId | null;
+  legs: ItemId | null;
+  hands: Array<ItemId | null>;
+}
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -293,6 +304,7 @@ export interface PlayerState {
   maxHp: number;
   lastDamagedTick: number;
   inventory: Partial<Record<ItemId, number>>;
+  equipment: PlayerEquipment;
 }
 
 export interface ProgressionState {
@@ -383,7 +395,9 @@ export type GameCommand =
   | { type: 'SET_OVERCLOCK'; playerId: string; gx: number; gz: number; delta: 1 | -1 }
   | { type: 'COMPLETE_RESEARCH'; playerId: string; researchId: string }
   | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
-  | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean };
+  | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean }
+  | { type: 'EQUIP_ITEM'; playerId: string; itemId: ItemId; handIndex?: number }
+  | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number };
 
 export interface CommandResult {
   ok: boolean;
