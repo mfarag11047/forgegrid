@@ -2007,8 +2007,13 @@ function frame(now: number): void {
       ? ` &nbsp;•&nbsp; ${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span>`
       : '';
     if (ziplinePreview.valid) {
+      const deltaY = ziplinePreview.endY - ziplinePreview.startY;
+      const elevTag =
+        Math.abs(deltaY) >= 1.2
+          ? ` • <span style="color:${deltaY > 0 ? '#a3e635' : '#38bdf8'}">${deltaY > 0 ? '+' : ''}${deltaY.toFixed(1)}m ${deltaY > 0 ? '↑' : '↓'}</span>`
+          : '';
       ui.setTargetPromptHtml(
-        `${primaryGlyph} <span style="color:#22d3ee;font-weight:800">Deploy Zipline</span> (${ziplinePreview.distance.toFixed(1)}m / ${ZIPLINE_MAX_LENGTH}m)${rideTag}`
+        `${primaryGlyph} <span style="color:#22d3ee;font-weight:800">Deploy Zipline</span> (${ziplinePreview.distance.toFixed(1)}m / ${ZIPLINE_MAX_LENGTH}m${elevTag})${rideTag}`
       );
     } else {
       ui.setTargetPromptHtml(

@@ -7,7 +7,7 @@ import { ZiplineEntity } from './types';
 
 export const ZIPLINE_ITEM_ID = 'eq_zipline';
 export const ZIPLINE_MIN_LENGTH = 3.0; // meters minimum anchor-to-anchor span
-export const ZIPLINE_MAX_LENGTH = 25.0; // meters maximum anchor-to-anchor span
+export const ZIPLINE_MAX_LENGTH = 75.0; // meters maximum anchor-to-anchor 3D span (level, uphill, or downhill)
 export const ZIPLINE_POST_HEIGHT = 2.35; // meters above anchor base where the overhead cable attaches
 export const ZIPLINE_RIDE_SPEED = 14.5; // m/s cruise speed along cable
 export const ZIPLINE_BOOST_SPEED = 18.5; // m/s sprint-boost speed along cable
@@ -84,7 +84,7 @@ export function sampleZiplineCablePoint(
 ): Vec3Like {
   const clamped = Math.max(0, Math.min(1, t));
   const { a, b, length } = getZiplineCableEndpoints(zl);
-  const maxSag = Math.min(0.28, length * 0.011);
+  const maxSag = Math.min(0.48, length * 0.0085);
   const sag = maxSag * 4 * clamped * (1 - clamped);
   return {
     x: a.x + (b.x - a.x) * clamped,

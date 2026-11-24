@@ -151,7 +151,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     shortName: 'Zipline',
     role: 'UTILITY',
     color: '#22d3ee',
-    desc: 'Project & deploy persistent 25m ziplines, then press [E] to ride',
+    desc: 'Project & deploy persistent 75m ziplines (above or below you), then press [E] to ride',
     iconItemId: 'eq_zipline',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M3 7l18 4"/><circle cx="12" cy="9" r="3"/><path d="M12 12v7M9 19h6"/></svg>',

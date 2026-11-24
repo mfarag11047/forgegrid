@@ -137,6 +137,7 @@ interface LoadedChunk {
   detailGroup: THREE.Group;
   doors: AnimatedPoiDoor[];
   harvestableMeshes: THREE.InstancedMesh[];
+  ziplineSurfaces: THREE.Object3D[];
   propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
   appliedDestroyed: Set<string>;
   canopyPoints: CanopyPoint[];
@@ -661,6 +662,24 @@ export class WorldChunkStreamer {
     return out;
   }
 
+  /**
+   * Returns nearby solid streamed terrain + macro world surfaces (outpost roofs/catwalks, viaducts,
+   * rock arches, mesas, boulders, Titan Mega-Trees) within `maxRange` so the Line-Zipper can lock cleanly
+   * onto elevated or lower surfaces without snagging on grass/ferns or tree leaves.
+   */
+  public getNearbyZiplineSurfaces(px: number, pz: number, maxRange = 80): THREE.Object3D[] {
+    const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
+    const cutoff = maxRange + CHUNK_SIZE * 1.1;
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.root.visible) continue;
+      if (Math.hypot(chunk.centerX - px, chunk.centerZ - pz) > cutoff) continue;
+      for (const obj of chunk.ziplineSurfaces) {
+        out.push(obj);
+      }
+    }
+    return out;
+  }
+
   private updateTerrainChunks(px: number, pz: number, pcx: number, pcz: number, frustum: THREE.Frustum): void {
     const farQueue: Array<{ cx: number; cz: number; dist: number; inView: boolean }> = [];
 
@@ -878,6 +897,7 @@ export class WorldChunkStreamer {
     root.add(detailGroup);
     const disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh> = [];
     const harvestableMeshes: THREE.InstancedMesh[] = [];
+    const ziplineSurfaces: THREE.Object3D[] = [];
     const propInstances = new Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
     const appliedDestroyed = new Set<string>();
     const canopyPoints: CanopyPoint[] = [];
@@ -1205,6 +1225,7 @@ export class WorldChunkStreamer {
       rockInst.frustumCulled = false;
       rockInst.userData.chunkPropMeta = rockMeta;
       macroGroup.add(rockInst);
+      ziplineSurfaces.push(rockInst);
       if (anyMineableBoulder) harvestableMeshes.push(rockInst);
       disposables.push(rockInst);
 
@@ -1315,6 +1336,7 @@ export class WorldChunkStreamer {
       const { macro, detail, door } = this.buildMarathonOutpost(op);
       macroGroup.add(macro);
       detailGroup.add(detail);
+      ziplineSurfaces.push(macro);
       doors.push(door);
     }
 
@@ -1323,6 +1345,7 @@ export class WorldChunkStreamer {
       const { macro, detail } = this.buildWorldStructure(st);
       macroGroup.add(macro);
       detailGroup.add(detail);
+      ziplineSurfaces.push(macro);
     }
 
     // --- Unique Natural Environmental Geometry (Stone Arches, Basalt Columns, Crystal Spires, Sandstone Mesas) ---
@@ -1330,6 +1353,7 @@ export class WorldChunkStreamer {
       const { macro, detail } = this.buildNaturalLandmark(lm);
       macroGroup.add(macro);
       detailGroup.add(detail);
+      ziplineSurfaces.push(macro);
     }
 
     const minX = cx * CHUNK_SIZE - 12;
@@ -1351,6 +1375,7 @@ export class WorldChunkStreamer {
       detailGroup,
       doors,
       harvestableMeshes,
+      ziplineSurfaces,
       propInstances,
       appliedDestroyed,
       canopyPoints,

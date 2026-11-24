@@ -2067,7 +2067,9 @@ export class WorldRenderer {
     group.add(endPost);
 
     // High-tension metallic braided overhead cable with conductive cyan guide sheen
-    const cableGeo = this.createZiplineCableGeo(zl, 0.038, 22);
+    const spanLen = Math.hypot(dx, zl.endY - zl.startY, dz);
+    const cableSegs = Math.max(22, Math.min(52, Math.round(spanLen * 0.7)));
+    const cableGeo = this.createZiplineCableGeo(zl, 0.038, cableSegs);
     const cableMat = new THREE.MeshStandardMaterial({
       color: '#324152',
       emissive: '#128599',
@@ -2080,7 +2082,7 @@ export class WorldRenderer {
     group.add(cableMesh);
 
     // Generous invisible raycast collider sleeve along the cable so aiming at the wire to ride/dismantle is effortless
-    const hitSleeveGeo = this.createZiplineCableGeo(zl, 0.24, 14);
+    const hitSleeveGeo = this.createZiplineCableGeo(zl, 0.24, Math.max(14, Math.min(32, Math.round(spanLen * 0.42))));
     const hitSleeveMat = new THREE.MeshBasicMaterial({
       color: '#22d3ee',
       transparent: true,
@@ -2091,9 +2093,8 @@ export class WorldRenderer {
     hitSleeve.userData.isRaycastProxy = true;
     group.add(hitSleeve);
 
-    // Subtle glowing guide collars spaced along the cable for crisp visual readability against bright sky
-    const spanLen = Math.hypot(dx, zl.endY - zl.startY, dz);
-    const nodeCount = Math.max(2, Math.min(7, Math.floor(spanLen / 3.5)));
+    // Subtle glowing guide collars spaced along the cable for crisp visual readability against misty sky/forest
+    const nodeCount = Math.max(2, Math.min(15, Math.floor(spanLen / 5.0)));
     const beadMat = new THREE.MeshStandardMaterial({
       color: '#67e8f9',
       emissive: '#22d3ee',
@@ -2160,10 +2161,10 @@ export class WorldRenderer {
     );
     this.ziplinePreviewGroup.add(this.ziplinePreviewEndBeacon);
 
-    // 5 animated directional energy pulses streaming start -> end along the projected cable
+    // 8 animated directional energy pulses streaming start -> end along up to 75m projected cables
     this.ziplinePreviewPulses = [];
-    for (let i = 0; i < 5; i++) {
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), this.ziplinePreviewPulseMat);
+    for (let i = 0; i < 8; i++) {
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), this.ziplinePreviewPulseMat);
       this.ziplinePreviewGroup.add(orb);
       this.ziplinePreviewPulses.push(orb);
     }
@@ -2276,7 +2277,8 @@ export class WorldRenderer {
 
     this.ziplinePreviewEndRing.position.set(preview.endX, preview.endY + 0.06, preview.endZ);
     this.ziplinePreviewEndRing.rotation.z = timeSec * (preview.valid ? 1.8 : 4.2);
-    const ringScale = 0.94 + Math.sin(timeSec * 6) * 0.08;
+    const distBoost = 1 + Math.min(1.05, preview.distance / 55);
+    const ringScale = (0.94 + Math.sin(timeSec * 6) * 0.08) * distBoost;
     this.ziplinePreviewEndRing.scale.set(ringScale, ringScale, 1);
 
     this.ziplinePreviewEndBeacon.position.set(
@@ -2285,6 +2287,7 @@ export class WorldRenderer {
       preview.endZ
     );
     this.ziplinePreviewEndBeacon.rotation.y = timeSec * 2.6;
+    this.ziplinePreviewEndBeacon.scale.setScalar(distBoost);
 
     // Rebuild holographic catenary cable whenever either endpoint shifts appreciably (> 3cm)
     const sig = `${Math.round(preview.startX * 30)},${Math.round(preview.startY * 30)},${Math.round(preview.startZ * 30)}->${Math.round(preview.endX * 30)},${Math.round(preview.endY * 30)},${Math.round(preview.endZ * 30)}`;
@@ -2294,7 +2297,8 @@ export class WorldRenderer {
         this.ziplinePreviewCable.geometry.dispose();
         this.ziplinePreviewGroup.remove(this.ziplinePreviewCable);
       }
-      const geo = this.createZiplineCableGeo(preview, 0.044, 18);
+      const previewSegs = Math.max(18, Math.min(44, Math.round(preview.distance * 0.6)));
+      const geo = this.createZiplineCableGeo(preview, 0.048, previewSegs);
       this.ziplinePreviewCable = new THREE.Mesh(geo, this.ziplinePreviewWireMat);
       this.ziplinePreviewGroup.add(this.ziplinePreviewCable);
     }
@@ -3066,21 +3070,23 @@ export class WorldRenderer {
   }
 
   /**
-   * Projects the Line-Zipper endpoint hologram up to `maxSpan` (25m) from `startFoot` along the player's aim ray.
-   * Snaps directly onto any terrain, foundation/ramp/wall, factory building, node slab, or boulder within 25m;
-   * when aiming across terrain farther than 25m, smoothly clamps the endpoint onto the terrain at the exact 25m rim!
+   * Projects the Line-Zipper endpoint hologram up to `maxSpan` (75m) from `startFoot` along the player's 3D aim ray.
+   * Supports valid anchor selection at elevations both ABOVE and BELOW the player:
+   * - Snaps directly onto terrain, cliffs, hills, foundations/ramps/walls, factory rooftops, Marathon outposts,
+   *   viaducts, landmarks, node slabs, and boulders within `maxSpan`.
+   * - When aiming across terrain farther than `maxSpan` (uphill OR downhill), uses exact 3D-distance binary search
+   *   to clamp cleanly onto the terrain rim within `maxSpan`.
    */
   public raycastZiplineEndpoint(
     raycaster: THREE.Raycaster,
     startFoot: THREE.Vector3,
     maxSpan = ZIPLINE_MAX_LENGTH
   ): { point: THREE.Vector3; distance: number; hitSurface: boolean } {
+    const origin = raycaster.ray.origin;
+    const dir = raycaster.ray.direction;
+
     const targets: THREE.Object3D[] = [
-      ...this.chunkStreamer.getNearbyTerrainMeshes(
-        raycaster.ray.origin.x,
-        raycaster.ray.origin.z,
-        maxSpan + 24
-      ),
+      ...this.chunkStreamer.getNearbyZiplineSurfaces(origin.x, origin.z, maxSpan + 42),
     ];
     for (const sGroup of this.structureMeshes.values()) targets.push(sGroup);
     for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
@@ -3096,6 +3102,7 @@ export class WorldRenderer {
       break;
     }
 
+    // 1. Direct solid 3D surface hit within 75m (any elevation above OR below the player!)
     if (closestHit) {
       const spanDist = closestHit.point.distanceTo(startFoot);
       if (spanDist <= maxSpan) {
@@ -3105,50 +3112,100 @@ export class WorldRenderer {
           hitSurface: true,
         };
       }
-      // Hit lies beyond 25m: project cleanly along the player-to-hit horizontal direction onto ground at 25m rim
+    }
+
+    // 2. Analytical terrain raymarch up to maxSpan (catches rising hillsides/cliffs ABOVE or plunging valleys BELOW player)
+    const stepSize = 1.0;
+    const maxRayT = maxSpan + 4.0;
+    let prevT = 1.5;
+    let prevClearance = origin.y + dir.y * prevT - getTerrainHeight(origin.x + dir.x * prevT, origin.z + dir.z * prevT);
+    for (let t = prevT + stepSize; t <= maxRayT; t += stepSize) {
+      const rx = origin.x + dir.x * t;
+      const ry = origin.y + dir.y * t;
+      const rz = origin.z + dir.z * t;
+      const clearance = ry - getTerrainHeight(rx, rz);
+      if (prevClearance >= 0 && clearance <= 0) {
+        // Refine exact terrain crossing via binary search
+        let lo = prevT;
+        let hi = t;
+        for (let iter = 0; iter < 6; iter++) {
+          const mid = (lo + hi) * 0.5;
+          const mx = origin.x + dir.x * mid;
+          const my = origin.y + dir.y * mid;
+          const mz = origin.z + dir.z * mid;
+          if (my - getTerrainHeight(mx, mz) > 0) lo = mid;
+          else hi = mid;
+        }
+        const hitX = origin.x + dir.x * hi;
+        const hitZ = origin.z + dir.z * hi;
+        const hitPt = new THREE.Vector3(hitX, getTerrainHeight(hitX, hitZ), hitZ);
+        const d = hitPt.distanceTo(startFoot);
+        if (d <= maxSpan) {
+          return { point: hitPt, distance: d, hitSurface: true };
+        }
+        break;
+      }
+      prevT = t;
+      prevClearance = clearance;
+    }
+
+    // Helper: exact 3D-distance binary search onto terrain along horizontal direction (ux, uz),
+    // ensuring steep uphill/downhill slopes NEVER exceed maxSpan!
+    const clampOntoTerrainRim = (ux: number, uz: number): { point: THREE.Vector3; distance: number } | null => {
+      const targetDist = maxSpan - 0.15;
+      let lo = 0.5;
+      let hi = targetDist;
+      const probe = new THREE.Vector3();
+      // Check if even lo is valid; if terrain at hi is already <= targetDist, use hi directly
+      probe.set(startFoot.x + ux * hi, getTerrainHeight(startFoot.x + ux * hi, startFoot.z + uz * hi), startFoot.z + uz * hi);
+      let hiDist = probe.distanceTo(startFoot);
+      if (hiDist <= maxSpan) {
+        return { point: probe.clone(), distance: hiDist };
+      }
+      for (let iter = 0; iter < 12; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const mx = startFoot.x + ux * mid;
+        const mz = startFoot.z + uz * mid;
+        probe.set(mx, getTerrainHeight(mx, mz), mz);
+        if (probe.distanceTo(startFoot) > targetDist) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      const fx = startFoot.x + ux * lo;
+      const fz = startFoot.z + uz * lo;
+      const pt = new THREE.Vector3(fx, getTerrainHeight(fx, fz), fz);
+      const d = pt.distanceTo(startFoot);
+      return d <= maxSpan ? { point: pt, distance: d } : null;
+    };
+
+    // 3. Distant surface hit beyond 75m (uphill ridge, downhill valley, distant cliff): clamp cleanly to 75m terrain rim
+    if (closestHit) {
       const dx = closestHit.point.x - startFoot.x;
       const dz = closestHit.point.z - startFoot.z;
       const hLen = Math.hypot(dx, dz);
       if (hLen > 0.01) {
-        const clampedX = startFoot.x + (dx / hLen) * (maxSpan - 0.15);
-        const clampedZ = startFoot.z + (dz / hLen) * (maxSpan - 0.15);
-        const groundY = getTerrainHeight(clampedX, clampedZ);
-        const clampedPt = new THREE.Vector3(clampedX, groundY, clampedZ);
-        let d = clampedPt.distanceTo(startFoot);
-        if (d > maxSpan) {
-          // Slope elevation pushed 3D distance slightly over 25m -> tighten horizontal radius cleanly
-          const shrink = (maxSpan - 0.2) / d;
-          const sx = startFoot.x + (clampedX - startFoot.x) * shrink;
-          const sz = startFoot.z + (clampedZ - startFoot.z) * shrink;
-          clampedPt.set(sx, getTerrainHeight(sx, sz), sz);
-          d = clampedPt.distanceTo(startFoot);
+        const clamped = clampOntoTerrainRim(dx / hLen, dz / hLen);
+        if (clamped) {
+          return { point: clamped.point, distance: clamped.distance, hitSurface: true };
         }
-        return { point: clampedPt, distance: d, hitSurface: true };
       }
     }
 
-    // Looking into open sky or horizontally past terrain edge: if looking level/slightly down, clamp onto ground at 25m
-    const dir = raycaster.ray.direction;
-    if (dir.y <= 0.12) {
+    // 4. Aiming gently up/level/down past horizon terrain without hitting a mesh: clamp cleanly onto 75m terrain rim
+    if (dir.y <= 0.35) {
       const hLen = Math.hypot(dir.x, dir.z);
       if (hLen > 0.01) {
-        const clampedX = startFoot.x + (dir.x / hLen) * (maxSpan - 0.15);
-        const clampedZ = startFoot.z + (dir.z / hLen) * (maxSpan - 0.15);
-        const clampedPt = new THREE.Vector3(clampedX, getTerrainHeight(clampedX, clampedZ), clampedZ);
-        let d = clampedPt.distanceTo(startFoot);
-        if (d > maxSpan) {
-          const shrink = (maxSpan - 0.2) / d;
-          const sx = startFoot.x + (clampedX - startFoot.x) * shrink;
-          const sz = startFoot.z + (clampedZ - startFoot.z) * shrink;
-          clampedPt.set(sx, getTerrainHeight(sx, sz), sz);
-          d = clampedPt.distanceTo(startFoot);
+        const clamped = clampOntoTerrainRim(dir.x / hLen, dir.z / hLen);
+        if (clamped) {
+          return { point: clamped.point, distance: clamped.distance, hitSurface: true };
         }
-        return { point: clampedPt, distance: d, hitSurface: true };
       }
     }
 
-    // Aiming high up into open sky with no solid surface within 25m: show invalid crimson marker at 25m
-    const skyPt = raycaster.ray.origin.clone().addScaledVector(dir, maxSpan);
+    // 5. Aiming high into open sky with no solid surface within 75m: show invalid crimson marker at 75m
+    const skyPt = origin.clone().addScaledVector(dir, maxSpan);
     return {
       point: skyPt,
       distance: skyPt.distanceTo(startFoot),
