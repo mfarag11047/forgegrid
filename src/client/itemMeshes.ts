@@ -7278,6 +7278,652 @@ function buildOrbPredCtrl(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 11 — PHASE 4–5 ENDGAME ORBITAL PAYLOADS & MUNITIONS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #115 Director AI Array P4 (`orb_dir_ai`)
+ * Tall upright chalk-white & matte-black CyberAcme AI mainframe monolith tower featuring
+ * twin luminous cyan optical eye cores and vertical gold bus channels along its sides.
+ */
+function buildOrbDirAi(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff2ec', roughness: 0.24, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.44, metalness: 0.45 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#e8bc48',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#6e5008',
+    emissiveIntensity: 0.2,
+  });
+  const cyanEyeMat = new THREE.MeshStandardMaterial({
+    color: '#5cf9f0',
+    emissive: '#06d6c4',
+    emissiveIntensity: 1.75,
+    roughness: 0.12,
+  });
+
+  // Tall beveled chalk-white monolith body + dark armored recessed spine
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.22), whiteMat);
+  body.position.y = 0.225;
+  g.add(body);
+  const foot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.025, 0.2), darkMat);
+  foot.position.y = 0.0125;
+  g.add(foot);
+
+  // Twin luminous glowing cyan optical eye cores on adjacent upper front faces
+  const addEye = (pos: [number, number, number], rotY: number) => {
+    const eg = new THREE.Group();
+    eg.position.set(...pos);
+    eg.rotation.y = rotY;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.13, 0.032), darkMat);
+    eg.add(housing);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.012, 8, 18), cyanEyeMat);
+    ring.position.z = 0.018;
+    eg.add(ring);
+    const pupil = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.018, 14), darkMat);
+    pupil.rotation.x = Math.PI / 2;
+    pupil.position.z = 0.016;
+    eg.add(pupil);
+    g.add(eg);
+  };
+  addEye([0, 0.34, 0.108], 0);
+  addEye([0.108, 0.34, 0], Math.PI / 2);
+  addEye([0, 0.34, -0.108], Math.PI);
+  addEye([-0.108, 0.34, 0], -Math.PI / 2);
+
+  // Vertical recessed dark slots & gleaming gold vertical bus channels along lower flanks
+  for (const sx of [-1, 1]) {
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.22, 0.068), darkMat);
+    slot.position.set(sx * 0.105, 0.145, 0);
+    g.add(slot);
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.2, 0.022), goldMat);
+    bus.position.set(sx * 0.112, 0.145, 0.016);
+    g.add(bus);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #116 Containment Field Gen P4 (`orb_mag_gen`)
+ * Multi-ring dark titanium & hammered-copper tokamak containment cage cradling twin
+ * blazing neon violet-magenta plasma rings suspended inside.
+ */
+function buildOrbMagGen(): THREE.Group {
+  const g = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#323846',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#10141c',
+    emissiveIntensity: 0.2,
+  });
+  const silverRimMat = new THREE.MeshStandardMaterial({
+    color: '#9aa7b8',
+    roughness: 0.24,
+    metalness: 0.54,
+  });
+  const copperCoilMat = new THREE.MeshStandardMaterial({
+    color: '#e68c58',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#6e320e',
+    emissiveIntensity: 0.22,
+  });
+  const plasmaMat = new THREE.MeshStandardMaterial({
+    color: '#f294ff',
+    emissive: '#c026d3',
+    emissiveIntensity: 1.9,
+    roughness: 0.12,
+  });
+
+  const cy = 0.205;
+
+  // 3 intersecting dark-titanium structural toroidal magnetic field arches
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI;
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 10, 26), titaniumMat);
+    arch.position.y = cy;
+    arch.rotation.y = a;
+    g.add(arch);
+
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.194, 0.008, 6, 26), silverRimMat);
+    trim.position.y = cy;
+    trim.rotation.y = a;
+    g.add(trim);
+  }
+
+  // Twin horizontal hammered-copper equatorial induction coils
+  for (const dy of [-0.038, 0.038]) {
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.208, 0.011, 8, 28), copperCoilMat);
+    coil.rotation.x = Math.PI / 2;
+    coil.position.y = cy + dy;
+    g.add(coil);
+  }
+
+  // Blazing suspended neon violet-magenta tokamak plasma rings inside the cage
+  for (const dy of [-0.032, 0.032]) {
+    const plasma = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 10, 24), plasmaMat);
+    plasma.rotation.x = Math.PI / 2;
+    plasma.position.y = cy + dy;
+    g.add(plasma);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #117 Orbital Thruster Assy P4 (`orb_thruster`)
+ * Heavy quad-nozzle vertical orbital rocket thruster cluster with 4 flared titanium
+ * exhaust bells, 4 crimson-red turbopump housings, curved silver feed pipes, and a dark spine.
+ */
+function buildOrbThruster(): THREE.Group {
+  const g = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#8895a6',
+    roughness: 0.26,
+    metalness: 0.54,
+    emissive: '#18202c',
+    emissiveIntensity: 0.18,
+  });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#bf2630',
+    roughness: 0.3,
+    metalness: 0.24,
+    emissive: '#540c11',
+    emissiveIntensity: 0.22,
+  });
+  const spineMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.44, metalness: 0.48 });
+  const pipeMat = new THREE.MeshStandardMaterial({ color: '#d4dde8', roughness: 0.2, metalness: 0.54 });
+
+  // 4 corner vertical flared thruster bell nozzles + crimson upper turbopump housings
+  for (const sx of [-0.105, 0.105]) {
+    for (const sz of [-0.105, 0.105]) {
+      const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.088, 0.155, 18), titaniumMat);
+      bell.position.set(sx, 0.078, sz);
+      g.add(bell);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.064, 0.055, 16), spineMat);
+      collar.position.set(sx, 0.175, sz);
+      g.add(collar);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.11, 0.155), crimsonMat);
+      housing.position.set(sx, 0.255, sz);
+      g.add(housing);
+      const topPort = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.025, 14), spineMat);
+      topPort.position.set(sx, 0.315, sz);
+      g.add(topPort);
+    }
+  }
+
+  // Heavy central matte-black structural spine beam bridging all 4 thruster assemblies
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.15, 0.36), spineMat);
+  spine.position.set(0, 0.275, 0);
+  g.add(spine);
+  const spineAccent = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.018, 0.32), crimsonMat);
+  spineAccent.position.set(0, 0.354, 0);
+  g.add(spineAccent);
+
+  // Curved silver propellant manifold bridge tubes linking left & right pump heads
+  for (const sz of [-0.105, 0.105]) {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.105, 0.315, sz),
+      new THREE.Vector3(-0.06, 0.365, sz),
+      new THREE.Vector3(0.06, 0.365, sz),
+      new THREE.Vector3(0.105, 0.315, sz),
+    ]);
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.015, 8, false), pipeMat);
+    g.add(pipe);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #118 Degenerate Neutron Core P4/5 (`orb_neutron`)
+ * Gleaming ultra-dense gunmetal-violet neutronium sphere suspended inside 3 nested
+ * orthogonal machined titanium gyroscope gimbal rings.
+ */
+function buildOrbNeutron(): THREE.Group {
+  const g = new THREE.Group();
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: '#b8c4d4',
+    roughness: 0.2,
+    metalness: 0.56,
+    emissive: '#222b38',
+    emissiveIntensity: 0.2,
+  });
+  const neutronMat = new THREE.MeshStandardMaterial({
+    color: '#6b5c85',
+    roughness: 0.12,
+    metalness: 0.54,
+    emissive: '#3b2466',
+    emissiveIntensity: 0.55,
+  });
+  const haloMat = new THREE.MeshStandardMaterial({
+    color: '#d8b4fe',
+    emissive: '#9333ea',
+    emissiveIntensity: 0.95,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.1,
+  });
+
+  const cy = 0.205;
+
+  // Dense mirrored gunmetal-violet neutronium core sphere + subtle purple gravitational glow shell
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 20), neutronMat);
+  core.position.y = cy;
+  g.add(core);
+  const aura = new THREE.Mesh(new THREE.SphereGeometry(0.126, 20, 16), haloMat);
+  aura.position.y = cy;
+  g.add(aura);
+
+  // 3 nested orthogonal machined titanium gyroscope gimbal rings
+  const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.017, 10, 30), ringMat);
+  ringOuter.position.y = cy;
+  ringOuter.rotation.set(0.25, 0.4, 0);
+  g.add(ringOuter);
+
+  const ringMid = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.015, 10, 28), ringMat);
+  ringMid.position.y = cy;
+  ringMid.rotation.set(Math.PI / 2 - 0.2, 0.25, 0.35);
+  g.add(ringMid);
+
+  const ringInner = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.013, 8, 24), ringMat);
+  ringInner.position.y = cy;
+  ringInner.rotation.set(-0.45, Math.PI / 2, 0.2);
+  g.add(ringInner);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #153 Biomata Sculptor P5 (`orb_bio_sculp`)
+ * Upright Sekiguchi chalk-white & glass cylindrical bio-fabrication chamber housing a
+ * luminous emerald-teal genetic hourglass lattice flanked by twin articulated white laser arms.
+ */
+function buildOrbBioSculp(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.22, metalness: 0.12 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#222833', roughness: 0.44, metalness: 0.42 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#c4f8ee',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.3,
+  });
+  const bioHoloMat = new THREE.MeshStandardMaterial({
+    color: '#4cf8b8',
+    emissive: '#10d988',
+    emissiveIntensity: 1.7,
+    roughness: 0.16,
+  });
+
+  // Chunky white Sekiguchi circular base & crown dome caps
+  const baseCap = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.118, 0.095, 22), whiteMat);
+  baseCap.position.y = 0.048;
+  g.add(baseCap);
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.132, 0.098, 22), whiteMat);
+  topCap.position.y = 0.415;
+  g.add(topCap);
+  const topRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 8, 18), darkMat);
+  topRing.rotation.x = Math.PI / 2;
+  topRing.position.y = 0.464;
+  g.add(topRing);
+
+  // Clear cylindrical bio-containment chamber
+  const chamber = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.28, 22), glassMat);
+  chamber.position.y = 0.232;
+  g.add(chamber);
+
+  // Luminous emerald-teal holographic bio-lattice hourglass suspended inside
+  const emitterDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.078, 0.016, 18), bioHoloMat);
+  emitterDisc.position.y = 0.104;
+  g.add(emitterDisc);
+  for (let i = 0; i < 6; i++) {
+    const t = i / 5;
+    const py = 0.13 + t * 0.2;
+    const r = 0.032 + Math.abs(t - 0.5) * 0.085;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.008, 6, 16), bioHoloMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = py;
+    g.add(ring);
+  }
+  const helixCore = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.21, 8, 1, true), bioHoloMat);
+  helixCore.position.y = 0.23;
+  g.add(helixCore);
+
+  // Twin articulated chalk-white external precision micro-sculpting emitter arms
+  for (const sx of [-1, 1]) {
+    const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.065, 10), darkMat);
+    mount.rotation.z = Math.PI / 2;
+    mount.position.set(sx * 0.135, 0.235, 0);
+    g.add(mount);
+    const armPod = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.044, 0.048), whiteMat);
+    armPod.position.set(sx * 0.18, 0.235, 0.02);
+    armPod.rotation.y = sx * -0.35;
+    g.add(armPod);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #154 Compiler Expansion Server P5 (`orb_comp_srv`)
+ * Tall 3-tier stacked modular dark-obsidian & chalk-white Phase-5 server tower separated by
+ * blazing violet-purple horizontal optical interconnect fins and gold bottom bus blade pins.
+ */
+function buildOrbCompSrv(): THREE.Group {
+  const g = new THREE.Group();
+  const darkHullMat = new THREE.MeshStandardMaterial({
+    color: '#232734',
+    roughness: 0.34,
+    metalness: 0.46,
+  });
+  const whiteHullMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.22, metalness: 0.12 });
+  const violetGlowMat = new THREE.MeshStandardMaterial({
+    color: '#d894ff',
+    emissive: '#9333ea',
+    emissiveIntensity: 1.6,
+    roughness: 0.16,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({ color: '#f5ca48', roughness: 0.2, metalness: 0.54 });
+
+  // 3 stacked modular server blade tiers (alternating obsidian front & chalk-white flank wrap)
+  const tiers = [
+    { y: 0.085, h: 0.135 },
+    { y: 0.235, h: 0.115 },
+    { y: 0.38, h: 0.125 },
+  ];
+  for (const t of tiers) {
+    const darkBlock = new THREE.Mesh(new THREE.BoxGeometry(0.21, t.h, 0.22), darkHullMat);
+    darkBlock.position.y = t.y;
+    g.add(darkBlock);
+
+    // Signature split Marathon chalk-white chassis cowl wrapping the right & rear flanks
+    const whiteWrap = new THREE.Mesh(new THREE.BoxGeometry(0.125, t.h + 0.004, 0.224), whiteHullMat);
+    whiteWrap.position.set(0.048, t.y, 0);
+    g.add(whiteWrap);
+  }
+
+  // Blazing violet-purple horizontal optical radiator fin gaps between the 3 server tiers
+  for (const gy of [0.165, 0.305]) {
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.028, 0.215), violetGlowMat);
+    core.position.y = gy;
+    g.add(core);
+    for (const dy of [-0.01, 0.01]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.218, 0.006, 0.226), darkHullMat);
+      fin.position.y = gy + dy;
+      g.add(fin);
+    }
+  }
+
+  // Bottom gleaming gold blade connector pins
+  const busBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.16), goldMat);
+  busBar.position.set(0.04, 0.011, 0);
+  g.add(busBar);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #155 Ballistic Slipspace Drive P5 (`orb_slip_drv`)
+ * Heavy upright concentric dark-chrome & gunmetal slipspace ring-turbine opening into a
+ * blazing concentric violet-magenta-white slipspace warp aperture.
+ */
+function buildOrbSlipDrv(): THREE.Group {
+  const g = new THREE.Group();
+  const darkChromeMat = new THREE.MeshStandardMaterial({
+    color: '#465063',
+    roughness: 0.18,
+    metalness: 0.56,
+    emissive: '#141824',
+    emissiveIntensity: 0.24,
+  });
+  const polishedRimMat = new THREE.MeshStandardMaterial({
+    color: '#aeb9c7',
+    roughness: 0.14,
+    metalness: 0.56,
+    emissive: '#222b3a',
+    emissiveIntensity: 0.22,
+  });
+  const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#131620', roughness: 0.5 });
+  const warpOuterMat = new THREE.MeshStandardMaterial({
+    color: '#e878ff',
+    emissive: '#b824e6',
+    emissiveIntensity: 1.9,
+    roughness: 0.12,
+  });
+  const warpInnerMat = new THREE.MeshStandardMaterial({
+    color: '#ffe8ff',
+    emissive: '#f052ff',
+    emissiveIntensity: 2.3,
+    roughness: 0.08,
+  });
+
+  const y = 0.2;
+
+  // Heavy stepped concentric outer slipspace turbine housing
+  const outerBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.195, 0.17, 28), darkChromeMat);
+  outerBarrel.rotation.x = Math.PI / 2;
+  outerBarrel.position.y = y;
+  g.add(outerBarrel);
+
+  // Gleaming polished stepped perimeter shroud rings
+  for (const rz of [-0.075, -0.025, 0.025, 0.075]) {
+    const r = Math.abs(rz) > 0.05 ? 0.182 : 0.198;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.016, 10, 28), Math.abs(rz) > 0.05 ? polishedRimMat : darkChromeMat);
+    ring.position.set(0, y, rz);
+    g.add(ring);
+  }
+
+  // Deep concentric front & rear slipspace warp apertures blazing with magenta-white plasma rings
+  for (const sz of [-1, 1]) {
+    const recess = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.138, 0.02, 24), darkCoreMat);
+    recess.rotation.x = Math.PI / 2;
+    recess.position.set(0, y, sz * 0.084);
+    g.add(recess);
+
+    const stepRing = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.015, 10, 26), polishedRimMat);
+    stepRing.position.set(0, y, sz * 0.094);
+    g.add(stepRing);
+
+    const warpOuter = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.016, 10, 24), warpOuterMat);
+    warpOuter.position.set(0, y, sz * 0.098);
+    g.add(warpOuter);
+
+    const warpInner = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.012, 10, 22), warpInnerMat);
+    warpInner.position.set(0, y, sz * 0.104);
+    g.add(warpInner);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #039 Kinetic Spike (`ammo_kin_spike`)
+ * Trio of 3 parallel gleaming brushed-steel heavy pneumatic rail-spikes with razor-sharp
+ * tapered conical points and knurled MIDA crimson-red propellant primer caps.
+ */
+function buildAmmoKinSpike(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#d4dde8',
+    roughness: 0.18,
+    metalness: 0.54,
+    emissive: '#222c38',
+    emissiveIntensity: 0.18,
+  });
+  const crimsonCapMat = new THREE.MeshStandardMaterial({
+    color: '#bf303c',
+    roughness: 0.32,
+    metalness: 0.24,
+    emissive: '#540e14',
+    emissiveIntensity: 0.2,
+  });
+  const darkRingMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.48, metalness: 0.44 });
+
+  const offsets = [
+    { x: -0.105, z: -0.05 },
+    { x: 0, z: 0 },
+    { x: 0.105, z: 0.05 },
+  ];
+  for (const o of offsets) {
+    const spike = new THREE.Group();
+    spike.position.set(o.x, 0.036, o.z);
+
+    // Main gleaming cylindrical steel kinetic dart shaft
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.28, 14), steelMat);
+    shaft.rotation.x = Math.PI / 2;
+    spike.add(shaft);
+
+    // Razor-sharp tapered penetrator nose cone
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.125, 14), steelMat);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 0.2;
+    spike.add(tip);
+
+    // MIDA crimson-red rear propellant primer cap & dark collar band
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.029, 0.02, 14), darkRingMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.z = -0.145;
+    spike.add(collar);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.062, 14), crimsonCapMat);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.z = -0.182;
+    spike.add(cap);
+
+    g.add(spike);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #120 Pulse Rounds (`ammo_pulse`)
+ * Upright matte-black & muted-crimson tactical rifle box magazine with a clear witness
+ * window revealing stacked gleaming brass cartridges plus 2 top rounds seated in the feed lips.
+ */
+function buildAmmoPulse(): THREE.Group {
+  const g = new THREE.Group();
+  const magBodyMat = new THREE.MeshStandardMaterial({ color: '#242a34', roughness: 0.46, metalness: 0.36 });
+  const crimsonTrimMat = new THREE.MeshStandardMaterial({
+    color: '#b84c58',
+    roughness: 0.36,
+    metalness: 0.18,
+    emissive: '#4d141c',
+    emissiveIntensity: 0.18,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#f2c852',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#755408',
+    emissiveIntensity: 0.22,
+  });
+  const copperTipMat = new THREE.MeshStandardMaterial({
+    color: '#e58348',
+    roughness: 0.22,
+    metalness: 0.54,
+  });
+
+  // Main upright polymer magazine body + muted-crimson baseplate & upper feed-lip collar
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.24), magBodyMat);
+  body.position.y = 0.175;
+  g.add(body);
+  const floorplate = new THREE.Mesh(new THREE.BoxGeometry(0.156, 0.036, 0.26), crimsonTrimMat);
+  floorplate.position.y = 0.018;
+  g.add(floorplate);
+  const feedCollar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.052, 0.25), crimsonTrimMat);
+  feedCollar.position.y = 0.34;
+  g.add(feedCollar);
+
+  // Side ammo witness window strips showing 6 stacked gleaming brass cartridges
+  for (let i = 0; i < 6; i++) {
+    const ry = 0.08 + i * 0.038;
+    const round = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.022, 0.125), brassMat);
+    round.position.set(0, ry, 0);
+    g.add(round);
+  }
+
+  // Twin gleaming brass-and-copper cartridges seated visibly in the top magazine feed lips
+  for (const sx of [-0.024, 0.024]) {
+    const casing = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 10), brassMat);
+    casing.rotation.x = Math.PI / 2;
+    casing.position.set(sx, 0.375, -0.02);
+    g.add(casing);
+    const bullet = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.068, 10), copperTipMat);
+    bullet.rotation.x = Math.PI / 2;
+    bullet.position.set(sx, 0.375, 0.082);
+    g.add(bullet);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #121 Smart-Guidance Rounds (`ammo_smart`)
+ * Chalk-white & crimson-red 4-round tactical stripper clip carrier holding 4 upright heavy
+ * gunmetal smart-guidance rounds tipped with glowing crimson optical seeker nose cones.
+ */
+function buildAmmoSmart(): THREE.Group {
+  const g = new THREE.Group();
+  const clipWhiteMat = new THREE.MeshStandardMaterial({ color: '#ecebe2', roughness: 0.28, metalness: 0.1 });
+  const clipRedMat = new THREE.MeshStandardMaterial({
+    color: '#b82834',
+    roughness: 0.32,
+    metalness: 0.2,
+    emissive: '#4d0c12',
+    emissiveIntensity: 0.2,
+  });
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: '#3c4554',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#121822',
+    emissiveIntensity: 0.16,
+  });
+  const seekerTipMat = new THREE.MeshStandardMaterial({
+    color: '#ff4d5a',
+    emissive: '#e60024',
+    emissiveIntensity: 1.55,
+    roughness: 0.14,
+  });
+
+  // Lower chalk-white & crimson-red 4-slot tactical stripper clip carrier
+  const clipBase = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.032, 0.38), clipRedMat);
+  clipBase.position.y = 0.016;
+  g.add(clipBase);
+  const clipBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.145, 0.37), clipWhiteMat);
+  clipBody.position.y = 0.105;
+  g.add(clipBody);
+  const clipTopRail = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.034, 0.38), clipRedMat);
+  clipTopRail.position.y = 0.19;
+  g.add(clipTopRail);
+
+  // 4 upright heavy gunmetal smart-guidance rounds with glowing crimson optical seeker noses
+  for (let i = 0; i < 4; i++) {
+    const rz = -0.126 + i * 0.084;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.26, 14), shellMat);
+    body.position.set(0, 0.165, rz);
+    g.add(body);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, 0.068, 14), shellMat);
+    neck.position.set(0, 0.328, rz);
+    g.add(neck);
+
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.056, 14), seekerTipMat);
+    tip.position.set(0, 0.39, rz);
+    g.add(tip);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -7420,6 +8066,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   orb_wire_loom: buildOrbWireLoom,
   orb_drive_eng: buildOrbDriveEng,
   orb_pred_ctrl: buildOrbPredCtrl,
+
+  // Batch 11 — Phase 4–5 Endgame Orbital Payloads & Munitions (10 Models)
+  orb_dir_ai: buildOrbDirAi,
+  orb_mag_gen: buildOrbMagGen,
+  orb_thruster: buildOrbThruster,
+  orb_neutron: buildOrbNeutron,
+  orb_bio_sculp: buildOrbBioSculp,
+  orb_comp_srv: buildOrbCompSrv,
+  orb_slip_drv: buildOrbSlipDrv,
+  ammo_kin_spike: buildAmmoKinSpike,
+  ammo_pulse: buildAmmoPulse,
+  ammo_smart: buildAmmoSmart,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -7556,6 +8214,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'orb_drive_eng',
     'orb_pred_ctrl',
   ]);
+  const batch11Set = new Set<ItemId>([
+    'orb_dir_ai',
+    'orb_mag_gen',
+    'orb_thruster',
+    'orb_neutron',
+    'orb_bio_sculp',
+    'orb_comp_srv',
+    'orb_slip_drv',
+    'ammo_kin_spike',
+    'ammo_pulse',
+    'ammo_smart',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -7586,9 +8256,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                         ? allIds.filter((id) => batch09Set.has(id))
                         : filter === 'batch10'
                           ? allIds.filter((id) => batch10Set.has(id))
-                          : filter && filter !== 'all'
-                            ? allIds.filter((id) => id.includes(filter))
-                            : allIds;
+                          : filter === 'batch11'
+                            ? allIds.filter((id) => batch11Set.has(id))
+                            : filter && filter !== 'all'
+                              ? allIds.filter((id) => id.includes(filter))
+                              : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
