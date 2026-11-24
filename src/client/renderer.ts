@@ -4281,18 +4281,26 @@ export class WorldRenderer {
     const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
     const cx = ((lxMin + lxMax) / 2) * TILE_SIZE;
     const fullW = fp.width * TILE_SIZE - 0.14;
-    let hasCustomPorts = false;
+    let hasCustomBeltPorts = false;
+    let hasCustomPipePorts = false;
     const hazardMat = new THREE.MeshStandardMaterial({
       map: createHazardChevronTexture('#f59e0b', MARATHON_PALETTE.carbon),
       roughness: 0.65,
       metalness: 0.25,
     });
-    const steelRimMat = new THREE.MeshStandardMaterial({ color: '#cfd8e3', roughness: 0.28, metalness: 0.78 });
+    const steelRimMat = new THREE.MeshStandardMaterial({ color: '#d7e1ec', roughness: 0.26, metalness: 0.52 });
+    const brushedFrameMat = new THREE.MeshStandardMaterial({ color: '#aebdce', roughness: 0.34, metalness: 0.46 });
+    const darkShroudMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.46, metalness: 0.54 });
+    const deepVoidMat = new THREE.MeshStandardMaterial({ color: '#05070a', roughness: 0.98, metalness: 0.04 });
 
     /**
-     * Satisfactory-style industrial I/O docking port placed strictly on `back` (+Z, inputs)
-     * or `front` (-Z, outputs), aligned dead-center to tile column `slot.lx` (`x = slot.lx * TILE_SIZE`)
-     * and outer depth row (`lzMin` for front, `lzMax` for back) so parallel belts & pipes dock flush.
+     * Standardized Satisfactory-style Marathon industrial I/O mouthpiece placed authoritatively from `BUILDING_PORTS`:
+     * - Belt mouthpiece inner cavity is `1.34m` wide (`x ∈ [-0.67, +0.67]`) × `1.02m` tall (`y ∈ [0.50, 1.52]`),
+     *   cleanly wrapping around all 5 conveyor belt tiers (`1.26m` outer rail width, `y = 0.50..0.88m`) with
+     *   generous headroom for items, flared chamfered-octagon steel collar reaching `z = -1.04m`, internal chrome
+     *   transfer rollers, glowing Orange (IN) / Emerald-Green (OUT) side indicator wings & dock chevron, and
+     *   an angled top louver hood with directional stencil badge. Total outer width `1.80m` leaves `20cm` clear
+     *   breathing room between adjacent side-by-side ports on `2.0m` tile spacing.
      */
     const addPortSlot = (slot: BuildingPortSlot) => {
       const portGroup = new THREE.Group();
@@ -4355,89 +4363,178 @@ export class WorldRenderer {
         return;
       }
 
-      // Grounded industrial stabilizer feet with hazard chevron plates beneath the chute (Satisfactory silhouette!)
-      for (const fx of [-0.56, 0.56]) {
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.46), hazardMat);
-        foot.position.set(fx, 0.06, -0.86);
+      // 1. Grounded industrial stabilizer feet + hazard chevron sill plates supporting the heavy mouthpiece
+      for (const fx of [-0.71, 0.71]) {
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.54), hazardMat);
+        foot.position.set(fx, 0.055, -0.78);
         foot.castShadow = true;
         foot.receiveShadow = true;
         portGroup.add(foot);
 
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.34), carbonMat);
-        strut.position.set(fx, 0.32, -0.84);
-        strut.castShadow = true;
-        portGroup.add(strut);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.44), darkShroudMat);
+        leg.position.set(fx, 0.27, -0.78);
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        portGroup.add(leg);
       }
 
-      // Deep matte-black recessed square conveyor chute tunnel
-      const throat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.44, 0.28), chuteInteriorMat);
-      throat.position.set(0, 0.74, -0.81);
-      portGroup.add(throat);
+      // Lower front hazard cross-threshold strip directly beneath the conveyor dock lip
+      const baseStrip = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.09, 0.14), hazardMat);
+      baseStrip.position.set(0, 0.045, -0.96);
+      baseStrip.receiveShadow = true;
+      portGroup.add(baseStrip);
 
-      // Flush metallic lower belt-sill plate reaching exact tile edge (z = -1.025, belt height y = 0.62)
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 0.38), carbonMat);
-      sill.position.set(0, 0.55, -0.845);
-      sill.castShadow = true;
-      sill.receiveShadow = true;
-      portGroup.add(sill);
+      // 2. Solid rear matte-carbon armor shroud anchoring cleanly back into recessed machine walls (z = -0.86..-0.18)
+      const backHousing = new THREE.Mesh(new THREE.BoxGeometry(1.64, 1.24, 0.68), darkShroudMat);
+      backHousing.position.set(0, 1.01, -0.52);
+      backHousing.castShadow = true;
+      backHousing.receiveShadow = true;
+      portGroup.add(backHousing);
 
-      const sillRim = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.055, 0.08), steelRimMat);
-      sillRim.position.set(0, 0.52, -1.005);
-      portGroup.add(sillRim);
+      // Pitch-black recessed interior shadow backplate at z = -0.865 (sits cleanly proud of flush walls like ST-08)
+      const cavityBack = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.04, 0.04), deepVoidMat);
+      cavityBack.position.set(0, 1.01, -0.865);
+      portGroup.add(cavityBack);
 
-      // Brushed-steel beveled port surround + carbon armored cheeks wrapping the conveyor rails flush
-      for (const sx of [-0.54, 0.54]) {
-        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.38), carbonMat);
-        cheek.position.set(sx, 0.78, -0.845);
+      // 3. Open hollow 3D mouthpiece tunnel shroud (z = -1.025..-0.86, inner clear span 1.34m W x 1.02m H!)
+      // Bottom structural sill deck (top flush at y = 0.50m right under belt chassis pan!)
+      const sillBed = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.12, 0.38), darkShroudMat);
+      sillBed.position.set(0, 0.44, -0.855);
+      sillBed.castShadow = true;
+      sillBed.receiveShadow = true;
+      portGroup.add(sillBed);
+
+      // Protruding metallic belt-dock apron tongue + recessed chrome transfer rollers inside the mouth
+      const dockApron = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.065, 0.18), brushedFrameMat);
+      dockApron.position.set(0, 0.465, -0.975);
+      dockApron.castShadow = true;
+      dockApron.receiveShadow = true;
+      portGroup.add(dockApron);
+
+      for (const rz of [-0.895, -0.955, -1.015]) {
+        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.16, 10), steelRimMat);
+        roller.rotation.z = Math.PI / 2;
+        roller.position.set(0, 0.495, rz);
+        portGroup.add(roller);
+      }
+
+      // Heavy left & right armored side cheeks wrapping around the 1.26m conveyor rails with 4cm clearance per side
+      for (const sSign of [-1, 1] as const) {
+        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.12, 0.32), carbonMat);
+        cheek.position.set(sSign * 0.755, 1.01, -0.875);
         cheek.castShadow = true;
         cheek.receiveShadow = true;
         portGroup.add(cheek);
 
-        // Brushed chrome inner frame bar
-        const steelBar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.54, 0.09), steelRimMat);
-        steelBar.position.set(sx * 0.92, 0.78, -1.0);
-        portGroup.add(steelBar);
-
-        // Signature Satisfactory-style uniform glowing side indicator bracket (Orange = IN, Emerald Green = OUT)
-        const sideBracket = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.34, 0.095), glowMat);
-        sideBracket.position.set(sx + (sx < 0 ? -0.055 : 0.055), 0.78, -0.995);
-        sideBracket.userData.portKind = slot.kind;
-        portGroup.add(sideBracket);
+        // Dark inner tunnel side liner
+        const innerLiner = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.02, 0.2), deepVoidMat);
+        innerLiner.position.set(sSign * 0.665, 1.01, -0.955);
+        portGroup.add(innerLiner);
       }
 
-      // Top heavy lintel hood + chrome lip + uniform glowing top/bottom accents
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.16, 0.38), carbonMat);
-      lintel.position.set(0, 1.04, -0.845);
-      lintel.castShadow = true;
-      portGroup.add(lintel);
+      // Heavy top lintel hood (bottom ceiling at y = 1.52m — generous 1.02m tall mouth!)
+      const topHood = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.15, 0.34), carbonMat);
+      topHood.position.set(0, 1.595, -0.875);
+      topHood.castShadow = true;
+      topHood.receiveShadow = true;
+      portGroup.add(topHood);
 
-      const topSteel = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.06, 0.09), steelRimMat);
-      topSteel.position.set(0, 1.0, -1.005);
-      portGroup.add(topSteel);
+      const ceilingLiner = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.02, 0.2), deepVoidMat);
+      ceilingLiner.position.set(0, 1.515, -0.955);
+      portGroup.add(ceilingLiner);
 
-      const topGlow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.065, 0.075), glowMat);
-      topGlow.position.set(0, 1.075, -1.01);
-      topGlow.userData.portKind = slot.kind;
-      portGroup.add(topGlow);
+      // 4. Signature Satisfactory-style Flared Chamfered-Octagon Brushed-Steel Front Bezel Ring (z = -1.025)
+      // Left & Right vertical steel collar rails
+      for (const sSign of [-1, 1] as const) {
+        const vRim = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.88, 0.11), brushedFrameMat);
+        vRim.position.set(sSign * 0.765, 1.01, -1.0);
+        vRim.castShadow = true;
+        portGroup.add(vRim);
 
-      const bottomGlow = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.07), glowMat);
-      bottomGlow.position.set(0, 0.495, -1.01);
+        // Flared brushed-chrome front lip face
+        const vLip = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.82, 0.04), steelRimMat);
+        vLip.position.set(sSign * 0.755, 1.01, -1.045);
+        portGroup.add(vLip);
+
+        // 45° chamfered upper & lower corner gussets (iconic rounded-octagon Satisfactory mouthpiece!)
+        const topCorner = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.115, 0.115), brushedFrameMat);
+        topCorner.position.set(sSign * 0.695, 1.515, -1.0);
+        topCorner.rotation.z = sSign * (-Math.PI / 4);
+        topCorner.castShadow = true;
+        portGroup.add(topCorner);
+
+        const botCorner = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.105, 0.115), brushedFrameMat);
+        botCorner.position.set(sSign * 0.695, 0.505, -1.0);
+        botCorner.rotation.z = sSign * (Math.PI / 4);
+        botCorner.castShadow = true;
+        portGroup.add(botCorner);
+
+        // Industrial lower corner bolt studs
+        for (const by of [0.64, 0.74]) {
+          const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 6), steelRimMat);
+          stud.rotation.z = Math.PI / 2;
+          stud.position.set(sSign * 0.84, by, -0.99);
+          portGroup.add(stud);
+        }
+
+        // 5. Glowing Side Indicator Wings/Tabs (Orange = IN, Emerald Green = OUT — matching Satisfactory!)
+        const wingCowl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.14), darkShroudMat);
+        wingCowl.position.set(sSign * 0.85, 1.01, -0.975);
+        wingCowl.castShadow = true;
+        portGroup.add(wingCowl);
+
+        const sideGlow = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.44, 0.085), glowMat);
+        sideGlow.position.set(sSign * 0.865, 1.01, -1.025);
+        sideGlow.userData.portKind = slot.kind;
+        portGroup.add(sideGlow);
+      }
+
+      // Top & Bottom horizontal brushed-steel collar bars
+      const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.115, 0.115), brushedFrameMat);
+      topRim.position.set(0, 1.595, -1.0);
+      topRim.castShadow = true;
+      portGroup.add(topRim);
+
+      const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.075, 0.04), steelRimMat);
+      topLip.position.set(0, 1.595, -1.045);
+      portGroup.add(topLip);
+
+      const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.095, 0.12), brushedFrameMat);
+      botRim.position.set(0, 0.445, -1.0);
+      botRim.castShadow = true;
+      portGroup.add(botRim);
+
+      // Crisp glowing bottom dock-alignment chevron strip + upper status accent bar
+      const bottomGlow = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.055, 0.06), glowMat);
+      bottomGlow.position.set(0, 0.44, -1.055);
       bottomGlow.userData.portKind = slot.kind;
       portGroup.add(bottomGlow);
 
-      // Angled louver cowling cap + crisp directional stencil plate (▼ IN ▼ Orange / ▲ OUT ▲ Green)
+      const topGlow = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.055, 0.06), glowMat);
+      topGlow.position.set(0, 1.665, -1.03);
+      topGlow.userData.portKind = slot.kind;
+      portGroup.add(topGlow);
+
+      // 6. Angled top intake louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
+      const topCowl = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.2, 0.34), darkShroudMat);
+      topCowl.position.set(0, 1.74, -0.78);
+      topCowl.rotation.x = 0.22;
+      topCowl.castShadow = true;
+      portGroup.add(topCowl);
+
+      const badgeTex = createBeltPortBadgeTexture(slot.kind);
       const badgePlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.96, 0.3),
+        new THREE.PlaneGeometry(0.98, 0.3),
         new THREE.MeshStandardMaterial({
-          map: createBeltPortBadgeTexture(slot.kind),
+          map: badgeTex,
           emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
-          emissiveMap: createBeltPortBadgeTexture(slot.kind),
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
+          emissiveMap: badgeTex,
+          emissiveIntensity: 0.52,
+          roughness: 0.36,
         })
       );
-      badgePlate.rotation.x = -Math.PI / 2;
-      badgePlate.position.set(0, 1.124, -0.845);
+      badgePlate.rotation.x = -Math.PI / 2 + 0.22;
+      badgePlate.position.set(0, 1.845, -0.795);
       badgePlate.userData.portKind = slot.kind;
       portGroup.add(badgePlate);
 
@@ -4971,7 +5068,6 @@ export class WorldRenderer {
       // chalk-white pill tank, rotary bore & pistons, white waist cradle, glowing
       // emerald-green square OUTPUT chute, and right-side maintenance ladder.
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b323c', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.08 });
@@ -5225,67 +5321,12 @@ export class WorldRenderer {
       }
       addBox(1.64, 0.18, 0.28, 0, 2.04, cradleZ, glossyWhiteMat);
 
-      // Bubbly glowing emerald-green square OUTPUT chute projecting seamlessly to belt docking edge (z = -3.005)
-      const chuteShroud = new THREE.Mesh(createRoundedBoxGeometry(1.42, 1.18, 1.14, 0.2, 4), glossyLimeMat);
-      chuteShroud.position.set(0, 1.02, -2.26);
+      // Bubbly acid-lime collector duct feeding seamlessly into the standardized front belt mouthpiece
+      const chuteShroud = new THREE.Mesh(createRoundedBoxGeometry(1.52, 1.24, 0.62, 0.18, 4), glossyLimeMat);
+      chuteShroud.position.set(0, 1.02, -1.96);
       chuteShroud.castShadow = true;
       chuteShroud.receiveShadow = true;
       group.add(chuteShroud);
-
-      // Extended docking throat & belt sill flush at z = -3.005, belt height y = 0.55..1.16
-      addBox(1.16, 0.14, 0.78, 0, 0.55, -2.64, carbonMat);
-      addBox(1.06, 0.06, 0.08, 0, 0.52, -3.005, steelRimMat);
-      for (const fx of [-0.52, 0.52]) {
-        addBox(0.2, 0.12, 0.42, fx, 0.06, -2.84, hazardMat);
-        addBox(0.16, 0.46, 0.26, fx, 0.31, -2.84, carbonMat);
-      }
-
-      const chuteTunnel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.72, 1.12), chuteInteriorMat);
-      chuteTunnel.position.set(0, 0.98, -2.44);
-      group.add(chuteTunnel);
-
-      // Glowing emerald-green inner perimeter frame + protruding docking bezel (tagged portKind='out' for holo)
-      const chuteFrameGroup = new THREE.Group();
-      chuteFrameGroup.position.set(0, 0.98, -2.86);
-      const outerEmeraldRim = new THREE.Mesh(createRoundedBoxGeometry(1.22, 0.98, 0.28, 0.14, 3), emeraldBodyMat);
-      outerEmeraldRim.castShadow = true;
-      outerEmeraldRim.userData.portKind = 'out';
-      chuteFrameGroup.add(outerEmeraldRim);
-
-      const recessBox = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.66, 0.32), chuteInteriorMat);
-      recessBox.position.z = -0.02;
-      chuteFrameGroup.add(recessBox);
-
-      const glowBars: Array<[number, number, number, number, number, number]> = [
-        [0.98, 0.085, 0.14, 0, 0.37, -0.11],
-        [0.98, 0.085, 0.14, 0, -0.37, -0.11],
-        [0.085, 0.82, 0.14, -0.47, 0, -0.11],
-        [0.085, 0.82, 0.14, 0.47, 0, -0.11],
-      ];
-      for (const [gw, gh, gd, gx, gy, gz] of glowBars) {
-        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), emeraldGlowMat);
-        gb.position.set(gx, gy, gz);
-        gb.userData.portKind = 'out';
-        chuteFrameGroup.add(gb);
-      }
-      group.add(chuteFrameGroup);
-
-      // Top directional OUT stencil badge plate
-      const outBadgeTex = createBeltPortBadgeTexture('out');
-      const outBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.96, 0.3),
-        new THREE.MeshStandardMaterial({
-          map: outBadgeTex,
-          emissive: BELT_PORT_COLORS.outEmissive,
-          emissiveMap: outBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      outBadge.rotation.x = -Math.PI / 2;
-      outBadge.position.set(0, 1.62, -2.26);
-      outBadge.userData.portKind = 'out';
-      group.add(outBadge);
 
       // 5. Compact dark steel maintenance ladder up the right gantry flank
       const ladX = colX + colThick / 2 + 0.14;
@@ -5327,7 +5368,6 @@ export class WorldRenderer {
       // twin-piston rotary bore, bio-teal/emerald OUTPUT chute, and right-side
       // elevated mini-catwalk with acid-lime safety railings & steel ladder.
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#28303b', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#161b22', roughness: 0.78, metalness: 0.12 });
@@ -5645,71 +5685,21 @@ export class WorldRenderer {
       group.add(drillGroup);
       animPart = drillGroup;
 
-      // 6. Chunky sculpted bio-teal & glowing emerald-green square conveyor OUTPUT chute (flush to z = -3.005)
+      // 6. Chunky sculpted bio-teal discharge collector feeding into the standardized front belt mouthpiece
       addBox(1.48, 1.24, 1.56, 0, 1.16, -0.82, gunmetalMat);
-      const chuteOuter = new THREE.Mesh(createRoundedBoxGeometry(1.56, 1.36, 1.38, 0.24, 4), glossyTealMat);
-      chuteOuter.position.set(0, 1.12, -2.14);
+      const chuteOuter = new THREE.Mesh(createRoundedBoxGeometry(1.56, 1.36, 0.78, 0.2, 4), glossyTealMat);
+      chuteOuter.position.set(0, 1.12, -1.86);
       chuteOuter.castShadow = true;
       chuteOuter.receiveShadow = true;
-      chuteOuter.userData.portKind = 'out';
       group.add(chuteOuter);
 
       // Bolted bio-teal side ear flanges matching Page 4
       for (const sx of [-0.82, 0.82]) {
-        const ear = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.72, 0.64, 0.07, 3), glossyTealMat);
-        ear.position.set(sx, 1.12, -2.28);
+        const ear = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.72, 0.56, 0.07, 3), glossyTealMat);
+        ear.position.set(sx, 1.12, -1.94);
         ear.castShadow = true;
         group.add(ear);
       }
-
-      // Extended docking throat & grounded steel conveyor sill reaching exact tile border (z = -3.005)
-      addBox(1.22, 0.14, 0.86, 0, 0.55, -2.62, carbonMat);
-      addBox(1.08, 0.06, 0.08, 0, 0.52, -3.005, steelRimMat);
-      for (const fx of [-0.54, 0.54]) {
-        addBox(0.22, 0.12, 0.44, fx, 0.06, -2.84, hazardMat);
-        addBox(0.18, 0.46, 0.28, fx, 0.31, -2.84, carbonMat);
-      }
-
-      const chuteInnerVoid = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.74, 1.16), chuteInteriorMat);
-      chuteInnerVoid.position.set(0, 1.04, -2.48);
-      group.add(chuteInnerVoid);
-
-      const mk2GlowFrame = new THREE.Group();
-      mk2GlowFrame.position.set(0, 1.04, -2.88);
-      const mk2Rim = new THREE.Mesh(createRoundedBoxGeometry(1.26, 1.02, 0.26, 0.15, 3), glossyTealMat);
-      mk2Rim.userData.portKind = 'out';
-      mk2GlowFrame.add(mk2Rim);
-      const mk2Hole = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.68, 0.3), chuteInteriorMat);
-      mk2Hole.position.z = -0.02;
-      mk2GlowFrame.add(mk2Hole);
-      for (const [gw, gh, gd, gx, gy, gz] of [
-        [1.0, 0.09, 0.14, 0, 0.38, -0.1],
-        [1.0, 0.09, 0.14, 0, -0.38, -0.1],
-        [0.09, 0.84, 0.14, -0.48, 0, -0.1],
-        [0.09, 0.84, 0.14, 0.48, 0, -0.1],
-      ] as Array<[number, number, number, number, number, number]>) {
-        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), emeraldGlowMat);
-        gb.position.set(gx, gy, gz);
-        gb.userData.portKind = 'out';
-        mk2GlowFrame.add(gb);
-      }
-      group.add(mk2GlowFrame);
-
-      const mk2OutBadgeTex = createBeltPortBadgeTexture('out');
-      const mk2OutBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.98, 0.3),
-        new THREE.MeshStandardMaterial({
-          map: mk2OutBadgeTex,
-          emissive: BELT_PORT_COLORS.outEmissive,
-          emissiveMap: mk2OutBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      mk2OutBadge.rotation.x = -Math.PI / 2;
-      mk2OutBadge.position.set(0, 1.82, -2.14);
-      mk2OutBadge.userData.portKind = 'out';
-      group.add(mk2OutBadge);
 
       // 7. Elevated right-side mini-catwalk platform with bright acid-lime safety railings & steel ladder
       const cwX0 = 1.34;
@@ -5784,7 +5774,6 @@ export class WorldRenderer {
       // overhead bio-teal telemetry fins, vertical bio-teal status strips, and a
       // centered emerald-green glowing square conveyor OUTPUT chute on the front base.
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.82 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -6117,53 +6106,7 @@ export class WorldRenderer {
         }
       }
 
-      // 5. Centered glowing emerald-green square conveyor OUTPUT chute on front base (flush to z = -3.005)
-      addBox(1.36, 0.16, 0.68, 0, 0.55, -2.72, carbonMat);
-      addBox(1.12, 0.06, 0.08, 0, 0.52, -3.005, steelRimMat);
-      for (const fx of [-0.54, 0.54]) {
-        addBox(0.22, 0.12, 0.42, fx, 0.06, -2.84, hazardMat);
-        addBox(0.18, 0.44, 0.28, fx, 0.31, -2.84, carbonMat);
-      }
-
-      const m3ChuteFrame = new THREE.Group();
-      m3ChuteFrame.position.set(0, 1.02, -2.76);
-      const m3OuterRim = new THREE.Mesh(createRoundedBoxGeometry(1.32, 1.08, 0.48, 0.16, 3), emeraldBodyMat);
-      m3OuterRim.castShadow = true;
-      m3OuterRim.userData.portKind = 'out';
-      m3ChuteFrame.add(m3OuterRim);
-
-      const m3Tunnel = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.72, 0.58), chuteInteriorMat);
-      m3Tunnel.position.z = -0.02;
-      m3ChuteFrame.add(m3Tunnel);
-
-      for (const [gw, gh, gd, gx, gy, gz] of [
-        [1.04, 0.09, 0.15, 0, 0.4, -0.21],
-        [1.04, 0.09, 0.15, 0, -0.4, -0.21],
-        [0.09, 0.88, 0.15, -0.49, 0, -0.21],
-        [0.09, 0.88, 0.15, 0.49, 0, -0.21],
-      ] as Array<[number, number, number, number, number, number]>) {
-        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), emeraldGlowMat);
-        gb.position.set(gx, gy, gz);
-        gb.userData.portKind = 'out';
-        m3ChuteFrame.add(gb);
-      }
-      group.add(m3ChuteFrame);
-
-      const m3OutBadgeTex = createBeltPortBadgeTexture('out');
-      const m3OutBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.98, 0.3),
-        new THREE.MeshStandardMaterial({
-          map: m3OutBadgeTex,
-          emissive: BELT_PORT_COLORS.outEmissive,
-          emissiveMap: m3OutBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      m3OutBadge.rotation.x = -Math.PI / 2;
-      m3OutBadge.position.set(0, 1.62, -2.74);
-      m3OutBadge.userData.portKind = 'out';
-      group.add(m3OutBadge);
+      // 5. Standardized front belt OUTPUT mouthpiece is mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front monolith crown
       const m3Led = new THREE.Mesh(
@@ -6187,7 +6130,6 @@ export class WorldRenderer {
       // matte-black exhaust stack with acid-lime collar, orange recessed back INPUT
       // chute (lx=0, z=+5.005), and emerald-green front OUTPUT chute (lx=0, z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -6363,64 +6305,7 @@ export class WorldRenderer {
 
       // 5. Dedicated Linear Conveyor Ports on lx = 0 (x = 0.0):
       //    Front Emerald-Green OUTPUT chute (z = -1.005) & Back Orange INPUT chute (z = +5.005)
-      const buildKilnChute = (side: 'front' | 'back') => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 5.005;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, 0, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, 0, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-
-        const cFrame = new THREE.Group();
-        cFrame.position.set(0, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(0, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildKilnChute('front');
-      buildKilnChute('back');
+      // Standardized front/back belt mouthpieces are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated on the front upper matte-carbon header brow
       const s9Led = new THREE.Mesh(
@@ -6444,7 +6329,6 @@ export class WorldRenderer {
       // thick matte-black articulated power cables looping down both sides,
       // 1 orange back INPUT chute (lx=0, z=+5.005) & 1 emerald front OUTPUT chute (lx=0, z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -6682,64 +6566,7 @@ export class WorldRenderer {
 
       // 5. Dedicated Linear Conveyor Ports on lx = 0 (x = 0.0):
       //    Front Emerald-Green OUTPUT chute (z = -1.005) & Back Orange INPUT chute (z = +5.005)
-      const buildFabChute = (side: 'front' | 'back') => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 5.005;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, 0, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, 0, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-
-        const cFrame = new THREE.Group();
-        cFrame.position.set(0, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(0, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildFabChute('front');
-      buildFabChute('back');
+      // Standardized front/back belt mouthpieces are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated on the front upper chalk-white header brow
       const c35Led = new THREE.Mesh(
@@ -6764,7 +6591,6 @@ export class WorldRenderer {
       // safety catwalk & railings, 2 side-by-side orange back INPUT chutes (lx=1, 2; z=+7.005)
       // and 1 emerald-green front OUTPUT chute (lx=1; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -7092,66 +6918,7 @@ export class WorldRenderer {
       // 6. Dedicated Linear Conveyor Ports:
       //    2 side-by-side Orange INPUT chutes on back (lx=1, 2 -> x=2.0, 4.0; z=+7.005)
       //    1 Emerald-Green OUTPUT chute on front (lx=1 -> x=2.0; z=-1.005)
-      const buildA77Chute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 7.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildA77Chute('back', 1);
-      buildA77Chute('back', 2);
-      buildA77Chute('front', 1);
+      // Standardized front/back belt mouthpieces are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the front cobalt-blue control bridge brow
       const a77Led = new THREE.Mesh(
@@ -7176,7 +6943,6 @@ export class WorldRenderer {
       // with hoist lugs & shock cables, 1 orange back INPUT chute (lx=0, z=+5.005),
       // and 1 emerald-green front OUTPUT chute (lx=0, z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
       const cz = 2.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.36, metalness: 0.74 });
@@ -7383,55 +7149,7 @@ export class WorldRenderer {
         );
       }
 
-      // --- 5. FLUSH BELT I/O CHUTES (lx = 0 -> x = 0.0): Back Orange IN + Front Emerald OUT ---
-      const portX = 0.0;
-
-      // 5a. Back Face (+Z = +5.005): Orange Square Conveyor INPUT Chute
-      addRounded(1.42, 1.3, 0.34, 0.12, portX, 0.72, 4.86, orangeBodyMat);
-      addBox(1.06, 0.96, 0.38, portX, 0.72, 4.88, darkSteelMat);
-      const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), orangeGlowMat);
-      inGlowRim.position.set(portX, 0.72, 5.005);
-      group.add(inGlowRim);
-      const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
-      inVoid.position.set(portX, 0.72, 5.015);
-      group.add(inVoid);
-      const inTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fb923c',
-        subcode: 'INPUT',
-        width: 256,
-        height: 96,
-      });
-      const inTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.96, 0.26),
-        new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 })
-      );
-      inTag.position.set(portX, 1.56, 4.95);
-      group.add(inTag);
-
-      // 5b. Front Face (-Z = -1.005): Emerald-Green Square Conveyor OUTPUT Chute
-      addRounded(1.42, 1.3, 0.34, 0.12, portX, 0.72, -0.86, emeraldBodyMat);
-      addBox(1.06, 0.96, 0.38, portX, 0.72, -0.88, darkSteelMat);
-      const outGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), emeraldGlowMat);
-      outGlowRim.position.set(portX, 0.72, -1.005);
-      group.add(outGlowRim);
-      const outVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
-      outVoid.position.set(portX, 0.72, -1.015);
-      group.add(outVoid);
-      const outTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#34d399',
-        subcode: 'OUTPUT',
-        width: 256,
-        height: 96,
-      });
-      const outTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.96, 0.26),
-        new THREE.MeshStandardMaterial({ map: outTagTex, roughness: 0.4 })
-      );
-      outTag.position.set(portX, 1.56, -0.95);
-      outTag.rotation.y = Math.PI;
-      group.add(outTag);
+      // --- 5. STANDARDIZED FRONT/BACK BELT MOUTHPIECES (mounted automatically from BUILDING_PORTS) ---
     } else if (isPowerPoleType(type)) {
       // =========================================================================
       // 3.6 POWER POLES Mk.1 / Mk.2 / Mk.3 (P-01: 5m, P-02: 6.5m, P-03: 8.5m)
@@ -8147,7 +7865,6 @@ export class WorldRenderer {
       // band on top, insulated copper/bio-teal power terminal mast on the corner (~4.5m),
       // glowing green internal combustion vents, and 1 orange back INPUT chute (lx=0, z=+3.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -8330,50 +8047,7 @@ export class WorldRenderer {
       tealTip.castShadow = true;
       group.add(tealTip);
 
-      // 6. Dedicated Back Orange Square Conveyor INPUT Chute (lx = 0 -> x = 0.0, z = +3.005)
-      addBox(1.24, 0.14, 0.58, 0, 0.55, 2.72, carbonMat);
-      addBox(1.06, 0.06, 0.08, 0, 0.52, 3.005, steelRimMat);
-      for (const fx of [-0.52, 0.52]) {
-        addBox(0.2, 0.12, 0.4, fx, 0.06, 2.82, hazardMat);
-        addBox(0.16, 0.44, 0.24, fx, 0.31, 2.82, carbonMat);
-      }
-      const inFrame = new THREE.Group();
-      inFrame.position.set(0, 1.0, 2.76);
-      const inRim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), orangeBodyMat);
-      inRim.castShadow = true;
-      inRim.userData.portKind = 'in';
-      inFrame.add(inRim);
-      const inHole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-      inFrame.add(inHole);
-      for (const [gw, gh, gd, gx, gy] of [
-        [1.0, 0.085, 0.14, 0, 0.38],
-        [1.0, 0.085, 0.14, 0, -0.38],
-        [0.085, 0.84, 0.14, -0.47, 0],
-        [0.085, 0.84, 0.14, 0.47, 0],
-      ] as Array<[number, number, number, number, number]>) {
-        const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), orangeGlowMat);
-        gb.position.set(gx, gy, 0.19);
-        gb.userData.portKind = 'in';
-        inFrame.add(gb);
-      }
-      group.add(inFrame);
-
-      const inBadgeTex = createBeltPortBadgeTexture('in');
-      const inBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.92, 0.28),
-        new THREE.MeshStandardMaterial({
-          map: inBadgeTex,
-          emissive: BELT_PORT_COLORS.inEmissive,
-          emissiveMap: inBadgeTex,
-          emissiveIntensity: 0.48,
-          roughness: 0.38,
-        })
-      );
-      inBadge.rotation.x = -Math.PI / 2;
-      inBadge.rotation.z = Math.PI;
-      inBadge.position.set(0, 1.56, 2.76);
-      inBadge.userData.portKind = 'in';
-      group.add(inBadge);
+      // 6. Standardized Back Belt INPUT Mouthpiece is mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front header brow
       const g01Led = new THREE.Mesh(
@@ -8402,7 +8076,6 @@ export class WorldRenderer {
       // - 2 side-by-side orange square conveyor INPUT chutes on the rear deck
       //   (lx=2 -> x=4.0, lx=3 -> x=6.0; z=+11.005) + twin upper orange loading hoppers.
       // =========================================================================
-      hasCustomPorts = true;
       const cz = 5.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -8794,31 +8467,8 @@ export class WorldRenderer {
       skyBeam.position.set(capCenterX, 46.0, capCenterZ);
       group.add(skyBeam);
 
-      // --- 6. TWIN SIDE-BY-SIDE ORANGE CONVEYOR INPUT CHUTES ON REAR DECK (lx=2 -> x=4.0, lx=3 -> x=6.0) ---
-      const inTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fb923c',
-        subcode: 'CARGO INPUT',
-        width: 512,
-        height: 128,
-      });
-      const inTagMat = new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 });
-
+      // --- 6. UPPER REAR-DECK ORANGE CARGO HOPPERS (standardized ground belt mouthpieces mounted via BUILDING_PORTS) ---
       for (const inX of [4.0, 6.0]) {
-        // Flush ground-level orange conveyor INPUT chute at z = +11.005, y = 0.72
-        addRounded(1.44, 1.32, 0.34, 0.12, inX, 0.72, 10.86, orangeBodyMat);
-        addBox(1.08, 0.98, 0.38, inX, 0.72, 10.88, darkSteelMat);
-        const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
-        inGlowRim.position.set(inX, 0.72, 11.005);
-        group.add(inGlowRim);
-        const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
-        inVoid.position.set(inX, 0.72, 11.015);
-        group.add(inVoid);
-
-        const inTag = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.3), inTagMat);
-        inTag.position.set(inX, 1.62, 10.97);
-        group.add(inTag);
-
         // Iconic upper rear-deck orange cargo hopper rising cleanly above each intake (matching Page 28!)
         addRounded(1.62, 1.15, 1.75, 0.12, inX, deckH + 0.56, 9.75, orangeBodyMat);
         addBox(1.26, 0.32, 1.38, inX, deckH + 1.08, 9.75, rubberHoseMat);
@@ -8862,7 +8512,6 @@ export class WorldRenderer {
       // printer kiosk terminal built into the front flank, rooftop power mast (6.52m),
       // and 1 flush rear orange belt INPUT chute (lx=1 -> x=2.0, z=+5.005).
       // =========================================================================
-      hasCustomPorts = true;
       const cz = 2.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -9117,29 +8766,7 @@ export class WorldRenderer {
       pmOrb.position.set(pmX, 6.52, pmZ);
       group.add(pmOrb);
 
-      // --- 6. FLUSH REAR ORANGE CONVEYOR INPUT CHUTE (lx=1 -> x=2.0, z=+5.005, y=0.72) ---
-      const inX = 2.0;
-      addRounded(1.44, 1.32, 0.34, 0.12, inX, 0.72, 4.86, orangeBodyMat);
-      addBox(1.08, 0.98, 0.38, inX, 0.72, 4.88, darkSteelMat);
-      const inGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
-      inGlowRim.position.set(inX, 0.72, 5.005);
-      group.add(inGlowRim);
-      const inVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
-      inVoid.position.set(inX, 0.72, 5.015);
-      group.add(inVoid);
-      const inTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fb923c',
-        subcode: 'SURPLUS INPUT',
-        width: 512,
-        height: 128,
-      });
-      const inTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.36, 0.28),
-        new THREE.MeshStandardMaterial({ map: inTagTex, roughness: 0.4 })
-      );
-      inTag.position.set(inX, 1.62, 4.96);
-      group.add(inTag);
+      // --- 6. STANDARDIZED REAR BELT INPUT MOUTHPIECE (mounted automatically from BUILDING_PORTS) ---
 
       // High-visibility status LED bar on front bunker brow
       const bmLed = new THREE.Mesh(
@@ -9404,7 +9031,6 @@ export class WorldRenderer {
       // 2 side-by-side orange INPUT chutes on back (lx=1, 2; z=+7.005) and 1 emerald-green
       // OUTPUT chute on front (lx=1; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -9667,67 +9293,7 @@ export class WorldRenderer {
 
       // 5. Dedicated Linear Conveyor Ports:
       //    2 side-by-side Orange INPUT chutes on back (lx=1, 2 -> x=2.0, 4.0; z=+7.005)
-      //    1 Emerald-Green OUTPUT chute on front (lx=1 -> x=2.0; z=-1.005)
-      const buildCrucibleChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 7.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      buildCrucibleChute('back', 1);
-      buildCrucibleChute('back', 2);
-      buildCrucibleChute('front', 1);
+      // Standardized front/back belt mouthpieces are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front chalk-white manifold
       const acLed = new THREE.Mesh(
@@ -9751,7 +9317,7 @@ export class WorldRenderer {
       // pipes, animated vertical reciprocating intake plunge cylinder, and front
       // flanged metallic PIPE OUTPUT nozzle with glowing cyan pressure ring.
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.3, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -10073,7 +9639,7 @@ export class WorldRenderer {
       // & graphic turbine fascia, insulated lattice power pylon (pin at 14.05m),
       // and side-by-side rear INPUT ports: orange belt (lx=1) + water pipe (lx=2).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
       const cz = 5.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -10218,29 +9784,7 @@ export class WorldRenderer {
       // --- 2. REAR I/O PORT MANIFOLD (z = +11.005): Belt IN (lx=1, x=2.0) + Water Pipe IN (lx=2, x=4.0) ---
       addRounded(5.4, 2.1, 0.56, 0.12, cx, 1.18, 10.74, darkSteelMat);
 
-      // 2a. Orange Square Conveyor Belt INPUT Chute (lx = 1 -> x = 2.0, z = +11.005)
-      const beltInX = 2.0;
-      addRounded(1.42, 1.3, 0.32, 0.12, beltInX, 0.72, 10.88, orangeBodyMat);
-      addBox(1.06, 0.96, 0.38, beltInX, 0.72, 10.9, darkSteelMat);
-      const beltGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.06, 0.08), orangeGlowMat);
-      beltGlowRim.position.set(beltInX, 0.72, 11.005);
-      group.add(beltGlowRim);
-      const beltDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.1), rubberHoseMat);
-      beltDarkVoid.position.set(beltInX, 0.72, 11.015);
-      group.add(beltDarkVoid);
-      const beltInTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fb923c',
-        subcode: 'BELT INPUT',
-        width: 512,
-        height: 128,
-      });
-      const beltInTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.26, 0.28),
-        new THREE.MeshStandardMaterial({ map: beltInTagTex, roughness: 0.4 })
-      );
-      beltInTag.position.set(beltInX, 1.62, 11.03);
-      group.add(beltInTag);
+      // 2a. Standardized Orange Conveyor Belt INPUT Mouthpiece (lx = 1) mounted automatically from BUILDING_PORTS
 
       // 2b. Circular Flanged Water Pipe INPUT Nozzle (lx = 2 -> x = 4.0, z = +11.005)
       const pipeInX = 4.0;
@@ -11044,7 +10588,7 @@ export class WorldRenderer {
       // chemical vat with spinning vortex rotor, 1 orange belt IN + 1 pipe IN on back
       // (lx=1, 2; z=+9.005) and 1 emerald belt OUT + 1 pipe OUT on front (lx=1, 2; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -11367,61 +10911,7 @@ export class WorldRenderer {
       pCapPb.position.set(0.55, 14.05, 5.65);
       group.add(pCapPb);
 
-      // 6. Dedicated Mixed Belt + Pipe Ports (lx=1 solid belt, lx=2 circular fluid pipe, on BOTH front & back!)
-      const buildRefBeltChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 9.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // 6. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildRefPipePort = (side: 'front' | 'back', lx: number) => {
         const isOut = side === 'front';
         const sign = isOut ? -1 : 1;
@@ -11464,9 +10954,7 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildRefBeltChute('back', 1);
       buildRefPipePort('back', 2);
-      buildRefBeltChute('front', 1);
       buildRefPipePort('front', 2);
 
       // Status LED bar integrated into the upper front base fascia
@@ -11494,7 +10982,7 @@ export class WorldRenderer {
       //    riding the fill track + Orange Belt IN (back) & Emerald Belt OUT (front).
       // Crowned by a horizontal hot-magenta & matte-black mini-buffer pill tank (~6m tall).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.25, metalness: 0.08 });
@@ -11690,62 +11178,7 @@ export class WorldRenderer {
       pCapCs.position.set(0.35, 6.08, 3.45);
       group.add(pCapCs);
 
-      // 5. Dedicated Split-Half Mixed Ports:
-      //    lx = 0 (x = 0.0): Belt IN (back, z=+5.005) & Belt OUT (front, z=-1.005)
-      //    lx = 2 (x = 4.0): Pipe IN (back, z=+5.005) & Pipe OUT (front, z=-1.005)
-      const buildCsBeltChute = (side: 'front' | 'back') => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 5.005;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, 0, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, 0, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(0, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(0, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // 5. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildCsPipePort = (side: 'front' | 'back') => {
         const isOut = side === 'front';
         const sign = isOut ? -1 : 1;
@@ -11788,9 +11221,7 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildCsBeltChute('back');
       buildCsPipePort('back');
-      buildCsBeltChute('front');
       buildCsPipePort('front');
 
       // Status LED bar integrated into the upper front canning press brow
@@ -11817,7 +11248,7 @@ export class WorldRenderer {
       // rooftop power pin (13.08m), and 1 circular flanged fuel PIPE INPUT at rear
       // base (lx=1 -> x=2.0, z=+7.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
       const cz = 3.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -12269,7 +11700,6 @@ export class WorldRenderer {
       // exterior stairs, 4 side-by-side orange back INPUT chutes (lx=1..4; z=+11.005) and
       // 1 emerald-green front OUTPUT chute (lx=2; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -12602,69 +12032,7 @@ export class WorldRenderer {
       group.add(pCapQa);
 
       // 7. Dedicated Linear Conveyor Ports:
-      //    4 side-by-side Orange INPUT chutes across back face (lx=1, 2, 3, 4 -> x=2, 4, 6, 8; z=+11.005)
-      //    1 Emerald-Green OUTPUT chute on front face (lx=2 -> x=4.0; z=-1.005)
-      const buildQaChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 11.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
-      for (const inLx of [1, 2, 3, 4]) {
-        buildQaChute('back', inLx);
-      }
-      buildQaChute('front', 2);
+      // Standardized front/back belt mouthpieces are mounted automatically from BUILDING_PORTS
 
       // Status LED bar integrated into the upper front billboard parapet
       const qaLed = new THREE.Mesh(
@@ -12689,7 +12057,7 @@ export class WorldRenderer {
       // conduits. 2 orange belt IN + 2 pipe IN across back (lx=1..4; z=+9.005) and
       // 1 emerald belt OUT + 1 pipe OUT on front (lx=2, 3; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -12936,61 +12304,7 @@ export class WorldRenderer {
       pCapPm.position.set(1.15, 11.06, 5.45);
       group.add(pCapPm);
 
-      // 4. Dedicated Mixed Belt + Pipe Ports (Back: lx=1,2 belt IN + lx=3,4 pipe IN; Front: lx=2 belt OUT + lx=3 pipe OUT)
-      const buildPmBeltChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 9.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // 4. Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildPmPipePort = (side: 'front' | 'back', lx: number) => {
         const isOut = side === 'front';
         const sign = isOut ? -1 : 1;
@@ -13033,11 +12347,8 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildPmBeltChute('back', 1);
-      buildPmBeltChute('back', 2);
       buildPmPipePort('back', 3);
       buildPmPipePort('back', 4);
-      buildPmBeltChute('front', 2);
       buildPmPipePort('front', 3);
 
       // Status LED bar integrated into the upper front crown manifold
@@ -13061,7 +12372,7 @@ export class WorldRenderer {
       // frosty cyan cryo-condenser tubes, bold acid-lime rooftop service ring,
       // glowing violet pressure gauges, and heavy circular flanged gas PIPE OUTPUT.
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#28303b', roughness: 0.32, metalness: 0.8 });
       const glossyVioletMat = new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.18, metalness: 0.1 });
@@ -13333,7 +12644,7 @@ export class WorldRenderer {
       // 2 orange belt IN + 1 pipe IN on back (lx=2, 3, 4; z=+11.005) and 1 emerald belt
       // OUT centered on front (lx=3; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.82 });
       const rubberHoseMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.82, metalness: 0.1 });
@@ -13568,63 +12879,7 @@ export class WorldRenderer {
       pCapSc.position.set(1.75, 12.08, 6.25);
       group.add(pCapSc);
 
-      // 5. Dedicated Mixed Ports:
-      //    Back (z=+11.005): 2 orange belt IN (lx=2, 3 -> x=4, 6) + 1 circular pipe IN (lx=4 -> x=8)
-      //    Front (z=-1.005): 1 emerald belt OUT centered (lx=3 -> x=6)
-      const buildScBeltChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 11.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // 5. Dedicated Pipe Port (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildScPipeIn = (lx: number) => {
         const edgeZ = 11.005;
         const cxPort = lx * TILE_SIZE;
@@ -13663,10 +12918,7 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildScBeltChute('back', 2);
-      buildScBeltChute('back', 3);
       buildScPipeIn(4);
-      buildScBeltChute('front', 3);
 
       // Status LED bar integrated into the upper front arch crown
       const scLed = new THREE.Mesh(
@@ -13693,7 +12945,7 @@ export class WorldRenderer {
       // power mast (15.65m), rear fuel-rod belt IN (lx=2) + large water pipe IN (lx=4),
       // and front nuclear-waste emerald belt OUT (lx=3).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
       const cz = 6.0;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.34, metalness: 0.78 });
@@ -14151,30 +13403,9 @@ export class WorldRenderer {
       }
 
       // --- 6. AUTHORITATIVE FLUSH I/O PORTS ---
-      // 6a. Rear Orange Fuel-Rod Belt INPUT Chute (lx = 2 -> x = 4.0, z = +13.005)
+      // 6a. Rear Fuel-Rod Port Backing Bunker (standardized belt INPUT mouthpiece mounted via BUILDING_PORTS)
       const fuelInX = 4.0;
-      addRounded(1.85, 1.95, 1.35, 0.14, fuelInX, 1.05, 12.35, darkSteelMat);
-      addRounded(1.44, 1.32, 0.32, 0.12, fuelInX, 0.72, 12.88, orangeBodyMat);
-      addBox(1.08, 0.98, 0.36, fuelInX, 0.72, 12.9, darkSteelMat);
-      const fuelGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), orangeGlowMat);
-      fuelGlowRim.position.set(fuelInX, 0.72, 13.005);
-      group.add(fuelGlowRim);
-      const fuelDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
-      fuelDarkVoid.position.set(fuelInX, 0.72, 13.015);
-      group.add(fuelDarkVoid);
-      const fuelInTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#fb923c',
-        subcode: 'FUEL-ROD IN',
-        width: 512,
-        height: 128,
-      });
-      const fuelInTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.42, 0.3),
-        new THREE.MeshStandardMaterial({ map: fuelInTagTex, roughness: 0.4 })
-      );
-      fuelInTag.position.set(fuelInX, 1.72, 13.04);
-      group.add(fuelInTag);
+      addRounded(1.9, 1.95, 1.1, 0.14, fuelInX, 1.05, 12.18, darkSteelMat);
 
       // 6b. Rear Large Water Pipe INPUT Nozzle (lx = 4 -> x = 8.0, z = +13.005)
       const waterInX = 8.0;
@@ -14223,31 +13454,9 @@ export class WorldRenderer {
         14
       );
 
-      // 6c. Front Emerald-Green Nuclear-Waste Belt OUTPUT Chute (lx = 3 -> x = 6.0, z = -1.005)
+      // 6c. Front Nuclear-Waste Port Backing Bunker (standardized belt OUTPUT mouthpiece mounted via BUILDING_PORTS)
       const wasteOutX = 6.0;
-      addRounded(1.92, 1.95, 1.1, 0.14, wasteOutX, 1.04, -0.46, darkSteelMat);
-      addRounded(1.44, 1.32, 0.32, 0.12, wasteOutX, 0.72, -0.88, emeraldBodyMat);
-      addBox(1.08, 0.98, 0.36, wasteOutX, 0.72, -0.9, darkSteelMat);
-      const wasteGlowRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.08, 0.08), emeraldGlowMat);
-      wasteGlowRim.position.set(wasteOutX, 0.72, -1.005);
-      group.add(wasteGlowRim);
-      const wasteDarkVoid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.84, 0.1), rubberHoseMat);
-      wasteDarkVoid.position.set(wasteOutX, 0.72, -1.015);
-      group.add(wasteDarkVoid);
-      const wasteOutTagTex = createMarathonBannerTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: '#34d399',
-        subcode: 'WASTE OUTPUT',
-        width: 512,
-        height: 128,
-      });
-      const wasteOutTag = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.46, 0.3),
-        new THREE.MeshStandardMaterial({ map: wasteOutTagTex, roughness: 0.4 })
-      );
-      wasteOutTag.position.set(wasteOutX, 1.72, -1.02);
-      wasteOutTag.rotation.y = Math.PI;
-      group.add(wasteOutTag);
+      addRounded(1.92, 1.95, 0.92, 0.14, wasteOutX, 1.04, -0.32, darkSteelMat);
 
       // High-visibility status LED bar on the front upper reactor hall cornice
       const frLed = new THREE.Mesh(
@@ -14273,7 +13482,7 @@ export class WorldRenderer {
       // chevrons on the base deck. 2 orange belt IN on back (lx=1, 2; z=+9.005),
       // 1 emerald belt OUT (lx=1) + 1 circular pipe OUT (lx=2) on front (z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.32, metalness: 0.8 });
       const obsidianMat = new THREE.MeshStandardMaterial({ color: '#11141a', roughness: 0.44, metalness: 0.42 });
@@ -14507,62 +13716,7 @@ export class WorldRenderer {
       group.add(pCapAt);
 
       // 5. Dedicated Mixed Ports:
-      //    Back (z=+9.005): 2 orange belt IN (lx=1, 2 -> x=2.0, 4.0)
-      //    Front (z=-1.005): 1 emerald belt OUT (lx=1 -> x=2.0) + 1 circular pipe OUT (lx=2 -> x=4.0)
-      const buildAtBeltChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 9.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // Dedicated Pipe Port (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildAtPipeOut = (lx: number) => {
         const edgeZ = -1.005;
         const cxPort = lx * TILE_SIZE;
@@ -14600,9 +13754,6 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildAtBeltChute('back', 1);
-      buildAtBeltChute('back', 2);
-      buildAtBeltChute('front', 1);
       buildAtPipeOut(2);
 
       // Status LED bar integrated into the front obsidian base deck brow
@@ -14629,7 +13780,7 @@ export class WorldRenderer {
       // lower modules. 3 orange belt IN + 1 gas pipe IN across back (lx=2..5; z=+11.005)
       // and 1 emerald belt OUT + 1 gas pipe OUT on front (lx=3, 4; z=-1.005).
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomPipePorts = true;
 
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#272e38', roughness: 0.3, metalness: 0.82 });
       const obsidianMirrorMat = new THREE.MeshStandardMaterial({ color: '#0d1422', roughness: 0.08, metalness: 0.88 });
@@ -14877,62 +14028,7 @@ export class WorldRenderer {
       group.add(pCapQl);
 
       // 6. Dedicated Mixed Ports:
-      //    Back (z=+11.005): 3 orange belt IN (lx=2, 3, 4 -> x=4, 6, 8) + 1 gas pipe IN (lx=5 -> x=10)
-      //    Front (z=-1.005): 1 emerald belt OUT (lx=3 -> x=6) + 1 gas pipe OUT (lx=4 -> x=8)
-      const buildQlBeltChute = (side: 'front' | 'back', lx: number) => {
-        const isOut = side === 'front';
-        const sign = isOut ? -1 : 1;
-        const edgeZ = isOut ? -1.005 : 11.005;
-        const cxPort = lx * TILE_SIZE;
-        const bodyMat = isOut ? emeraldBodyMat : orangeBodyMat;
-        const glowMat = isOut ? emeraldGlowMat : orangeGlowMat;
-        const kind: BeltPortKind = isOut ? 'out' : 'in';
-
-        addBox(1.24, 0.14, 0.58, cxPort, 0.55, edgeZ - sign * 0.28, carbonMat);
-        addBox(1.06, 0.06, 0.08, cxPort, 0.52, edgeZ, steelRimMat);
-        for (const fx of [-0.52, 0.52]) {
-          addBox(0.2, 0.12, 0.4, cxPort + fx, 0.06, edgeZ - sign * 0.18, hazardMat);
-          addBox(0.16, 0.44, 0.24, cxPort + fx, 0.31, edgeZ - sign * 0.18, carbonMat);
-        }
-        const cFrame = new THREE.Group();
-        cFrame.position.set(cxPort, 1.0, edgeZ - sign * 0.24);
-        const rim = new THREE.Mesh(createRoundedBoxGeometry(1.28, 1.04, 0.44, 0.15, 3), bodyMat);
-        rim.castShadow = true;
-        rim.userData.portKind = kind;
-        cFrame.add(rim);
-        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.68, 0.54), chuteInteriorMat);
-        cFrame.add(hole);
-        for (const [gw, gh, gd, gx, gy] of [
-          [1.0, 0.085, 0.14, 0, 0.38],
-          [1.0, 0.085, 0.14, 0, -0.38],
-          [0.085, 0.84, 0.14, -0.47, 0],
-          [0.085, 0.84, 0.14, 0.47, 0],
-        ] as Array<[number, number, number, number, number]>) {
-          const gb = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glowMat);
-          gb.position.set(gx, gy, sign * 0.19);
-          gb.userData.portKind = kind;
-          cFrame.add(gb);
-        }
-        group.add(cFrame);
-
-        const badgeTex = createBeltPortBadgeTexture(kind);
-        const badge = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.92, 0.28),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: isOut ? BELT_PORT_COLORS.outEmissive : BELT_PORT_COLORS.inEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.48,
-            roughness: 0.38,
-          })
-        );
-        badge.rotation.x = -Math.PI / 2;
-        if (!isOut) badge.rotation.z = Math.PI;
-        badge.position.set(cxPort, 1.56, edgeZ - sign * 0.24);
-        badge.userData.portKind = kind;
-        group.add(badge);
-      };
-
+      // Dedicated Pipe Ports (standardized belt mouthpieces mounted automatically from BUILDING_PORTS)
       const buildQlPipePort = (side: 'front' | 'back', lx: number) => {
         const isOut = side === 'front';
         const sign = isOut ? -1 : 1;
@@ -14975,11 +14071,7 @@ export class WorldRenderer {
         group.add(badge);
       };
 
-      buildQlBeltChute('back', 2);
-      buildQlBeltChute('back', 3);
-      buildQlBeltChute('back', 4);
       buildQlPipePort('back', 5);
-      buildQlBeltChute('front', 3);
       buildQlPipePort('front', 4);
 
       // Status LED bar integrated into the upper front cathedral arch
@@ -15007,7 +14099,7 @@ export class WorldRenderer {
       //    sculpted two-tone Bio-Teal & Chalk-White top manifold w/ Hot-Magenta gasket collar & strap,
       //    3 Orange INPUTS (+Z, -X, +X) + 1 Emerald-Green OUTPUT (-Z) w/ internal steel rollers.
       // =========================================================================
-      hasCustomPorts = true;
+      hasCustomBeltPorts = true;
       const isSplitter = type === 'splitter';
 
       const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.42, metalness: 0.32 });
@@ -15207,45 +14299,75 @@ export class WorldRenderer {
         decal.position.set(0, 0.84, 0.968);
         fg.add(decal);
 
-        // Recessed belt tunnel port (shifted slightly left of center on the face so the right graphic column stays crisp!)
-        const px = -0.18;
-        const py = 0.72;
+        // Centered full-belt-width conveyor mouthpiece (inner clear span 1.30m W x 0.92m H, y = 0.50..1.42m)
+        // cleanly swallows the 1.26m conveyor belt & rails while fitting snugly between the corner bumper columns!
         const isOut = face.kind === 'out';
         const rimMat = isOut ? greenRimMat : orangeRimMat;
         const slitMat = isOut ? greenSlitMat : orangeSlitMat;
 
-        // Outer matte-black rounded tunnel bezel
-        const outerBezel = new THREE.Mesh(createRoundedBoxGeometry(0.92, 0.92, 0.14, 0.12, 3), darkCoreMat);
-        outerBezel.position.set(px, py, 0.945);
-        outerBezel.castShadow = true;
-        outerBezel.userData.portKind = face.kind;
-        fg.add(outerBezel);
+        // Outer matte-black & brushed-steel chamfered collar frame (1.50m outer W x 1.06m outer H, flush at z = +1.04)
+        const outerTop = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.1, 0.16), darkCoreMat);
+        outerTop.position.set(0, 1.44, 0.99);
+        outerTop.castShadow = true;
+        outerTop.userData.portKind = face.kind;
+        fg.add(outerTop);
 
-        // Inner color-coded Orange (IN) or Emerald-Green (OUT) rounded collar
-        const colorCollar = new THREE.Mesh(createRoundedBoxGeometry(0.78, 0.78, 0.16, 0.1, 3), rimMat);
-        colorCollar.position.set(px, py, 0.955);
-        colorCollar.userData.portKind = face.kind;
-        fg.add(colorCollar);
+        const outerBot = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.1, 0.18), darkCoreMat);
+        outerBot.position.set(0, 0.45, 0.995);
+        outerBot.castShadow = true;
+        outerBot.userData.portKind = face.kind;
+        fg.add(outerBot);
 
-        // Deep shadowed tunnel void
-        const voidBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.2), chuteInteriorMat);
-        voidBox.position.set(px, py, 0.95);
-        fg.add(voidBox);
+        for (const sSign of [-1, 1] as const) {
+          const outerSide = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.04, 0.16), darkCoreMat);
+          outerSide.position.set(sSign * 0.725, 0.945, 0.99);
+          outerSide.castShadow = true;
+          outerSide.userData.portKind = face.kind;
+          fg.add(outerSide);
 
-        // Internal brushed-chrome steel conveyor rollers visible on the tunnel floor
-        for (let ri = 0; ri < 4; ri++) {
-          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.56, 10), steelRollerMat);
+          // Colored Orange (IN) / Emerald-Green (OUT) inner collar cheek & glowing vertical wing bar
+          const sideRim = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.12), rimMat);
+          sideRim.position.set(sSign * 0.695, 0.95, 1.02);
+          sideRim.userData.portKind = face.kind;
+          fg.add(sideRim);
+
+          const sideSlit = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), slitMat);
+          sideSlit.position.set(sSign * 0.74, 0.95, 1.065);
+          sideSlit.userData.portKind = face.kind;
+          fg.add(sideSlit);
+        }
+
+        const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.065, 0.12), rimMat);
+        topRim.position.set(0, 1.41, 1.02);
+        topRim.userData.portKind = face.kind;
+        fg.add(topRim);
+
+        const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.065, 0.14), rimMat);
+        botRim.position.set(0, 0.48, 1.025);
+        botRim.userData.portKind = face.kind;
+        fg.add(botRim);
+
+        // Deep shadowed open tunnel interior sitting cleanly proud of the chalk-white decal (z = 0.968)
+        const voidBack = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.04), deepVoidMat);
+        voidBack.position.set(0, 0.95, 0.98);
+        fg.add(voidBack);
+
+        // Internal brushed-chrome steel conveyor transfer rollers visible on the tunnel floor (y = 0.50m)
+        for (let ri = 0; ri < 3; ri++) {
+          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.18, 10), steelRollerMat);
           roller.rotation.z = Math.PI / 2;
-          roller.position.set(px, py - 0.25, 0.86 + ri * 0.065);
+          roller.position.set(0, 0.5, 1.005 + ri * 0.036);
           fg.add(roller);
         }
 
-        // Sleek glowing status slit bars on top & bottom lip of the colored collar (matches concept!)
-        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.04), slitMat);
-        topSlit.position.set(px, py + 0.35, 1.028);
+        // Crisp glowing status slit bars on top & bottom lip of the colored mouthpiece collar
+        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.032, 0.04), slitMat);
+        topSlit.position.set(0, 1.445, 1.07);
+        topSlit.userData.portKind = face.kind;
         fg.add(topSlit);
-        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.04), slitMat);
-        botSlit.position.set(px, py - 0.35, 1.028);
+        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.032, 0.04), slitMat);
+        botSlit.position.set(0, 0.45, 1.08);
+        botSlit.userData.portKind = face.kind;
         fg.add(botSlit);
 
         group.add(fg);
@@ -15367,11 +14489,15 @@ export class WorldRenderer {
       led = routerLed;
     }
 
-    // Attach Satisfactory-style side-by-side I/O ports strictly on back (+Z = IN) and front (-Z = OUT)
+    // Attach standardized Satisfactory-style I/O ports authoritatively from BUILDING_PORTS
     const ports = BUILDING_PORTS[type];
-    if (ports && !hasCustomPorts) {
+    if (ports) {
       for (const slot of ports) {
-        addPortSlot(slot);
+        if (slot.media === 'belt' && !hasCustomBeltPorts) {
+          addPortSlot(slot);
+        } else if (slot.media === 'pipe' && !hasCustomPipePorts) {
+          addPortSlot(slot);
+        }
       }
     }
 
