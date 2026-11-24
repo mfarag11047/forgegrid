@@ -11027,3 +11027,678 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
   };
   requestAnimationFrame(renderFrame);
 }
+
+// ---------------------------------------------------------------------------
+// WORLD RESOURCE NODE CENTRAL OUTCROP BUILDERS (Hero Scale Protruding Core)
+// ---------------------------------------------------------------------------
+
+export interface ResourceNodeOutcropResult {
+  group: THREE.Group;
+  /** Primary gleaming mineral material used for nuggets peeking through the radial slab cracks */
+  seamMat: THREE.MeshStandardMaterial;
+  /** Secondary accent mineral material for crack variety (e.g. verdigris on copper, rust on iron) */
+  accentMat: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Builds the unique, hero-scale central mineral outcrop that erupts straight out of the
+ * fractured stone slab pit of a raw solid resource node, faithfully matching the unique
+ * 3D visual identity of each raw ore in `itemMeshes.ts`.
+ */
+export function createResourceNodeCenterOutcrop(
+  itemId: ItemId,
+  seed: number,
+  fallbackColor = '#9aa6b5'
+): ResourceNodeOutcropResult {
+  const g = new THREE.Group();
+  const rand = mulberry32((seed ^ 0x5bf03635) >>> 0);
+  const sBase = Math.abs(seed % 900) + 100;
+
+  let seamMat: THREE.MeshStandardMaterial;
+  let accentMat: THREE.MeshStandardMaterial;
+
+  if (itemId === 'ore_ferrite') {
+    // Iron-slate & rust-oxide upright core pierced by bold steel-blue metallic magnetite prisms
+    const hostMat = new THREE.MeshStandardMaterial({
+      color: '#48515e',
+      roughness: 0.85,
+      metalness: 0.22,
+      flatShading: true,
+    });
+    const rustMat = new THREE.MeshStandardMaterial({
+      color: '#7d4a2d',
+      roughness: 0.88,
+      metalness: 0.16,
+      flatShading: true,
+    });
+    const magnetiteMat = new THREE.MeshStandardMaterial({
+      color: '#9db4d1',
+      roughness: 0.24,
+      metalness: 0.72,
+      emissive: '#1e2c40',
+      emissiveIntensity: 0.24,
+      flatShading: true,
+    });
+    seamMat = magnetiteMat;
+    accentMat = rustMat;
+
+    // Rugged central upright iron-slate column + flanking oxidized shoulders
+    const core = new THREE.Mesh(
+      createRockGeo({ radius: 0.34, detail: 1, seed: sBase + 1, sx: 1.12, sy: 1.55, sz: 1.05, crag: 0.34 }),
+      hostMat
+    );
+    core.position.set(0, 0.32, 0);
+    g.add(core);
+
+    const shoulders: Array<{ p: [number, number, number]; r: number; s: [number, number, number]; rust?: boolean }> = [
+      { p: [-0.26, 0.18, 0.16], r: 0.24, s: [1.15, 0.95, 0.96], rust: true },
+      { p: [0.24, 0.24, -0.18], r: 0.25, s: [1.05, 1.15, 0.95] },
+      { p: [0.16, 0.14, 0.25], r: 0.2, s: [1.1, 0.78, 1.0], rust: true },
+      { p: [-0.18, 0.16, -0.22], r: 0.21, s: [1.0, 0.88, 1.05] },
+    ];
+    shoulders.forEach((sh, idx) => {
+      const m = new THREE.Mesh(
+        createRockGeo({ radius: sh.r, detail: 1, seed: sBase + 10 + idx, sx: sh.s[0], sy: sh.s[1], sz: sh.s[2], crag: 0.32 }),
+        sh.rust ? rustMat : hostMat
+      );
+      m.position.set(...sh.p);
+      g.add(m);
+    });
+
+    // 7 bold sharp steel-blue magnetite crystal blades bursting up & outward
+    const blades: Array<{ rb: number; h: number; p: [number, number, number]; r: [number, number, number] }> = [
+      { rb: 0.145, h: 0.82, p: [0.04, 0.28, -0.02], r: [-0.14, 0.35, -0.18] },
+      { rb: 0.125, h: 0.68, p: [-0.14, 0.24, -0.04], r: [0.18, -0.45, 0.32] },
+      { rb: 0.118, h: 0.6, p: [0.02, 0.2, 0.14], r: [0.44, 0.25, -0.14] },
+      { rb: 0.105, h: 0.52, p: [0.22, 0.16, 0.08], r: [0.28, -0.25, -0.52] },
+      { rb: 0.098, h: 0.48, p: [-0.24, 0.14, 0.06], r: [0.36, 0.65, 0.54] },
+      { rb: 0.095, h: 0.54, p: [0.08, 0.2, -0.2], r: [-0.42, 0.15, -0.22] },
+      { rb: 0.085, h: 0.44, p: [-0.12, 0.18, -0.18], r: [-0.38, -0.6, 0.38] },
+    ];
+    for (const b of blades) {
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: b.rb, radiusTop: b.rb * 0.8, height: b.h, sides: 4, tipRatio: 0.24 }),
+        magnetiteMat
+      );
+      m.position.set(...b.p);
+      m.rotation.set(...b.r);
+      g.add(m);
+    }
+  } else if (itemId === 'ore_cuprite') {
+    // Oxidized rust-shale outcrop shot through with gleaming metallic copper veins & turquoise verdigris pockets
+    const shaleMat = new THREE.MeshStandardMaterial({
+      color: '#6e3424',
+      roughness: 0.86,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const darkOxideMat = new THREE.MeshStandardMaterial({
+      color: '#4a2118',
+      roughness: 0.9,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    const copperMat = new THREE.MeshStandardMaterial({
+      color: '#f58d4e',
+      roughness: 0.22,
+      metalness: 0.72,
+      emissive: '#75310d',
+      emissiveIntensity: 0.28,
+      flatShading: true,
+    });
+    const verdigrisMat = new THREE.MeshStandardMaterial({
+      color: '#20d6b8',
+      roughness: 0.45,
+      metalness: 0.12,
+      emissive: '#0a5e50',
+      emissiveIntensity: 0.24,
+      flatShading: true,
+    });
+    seamMat = copperMat;
+    accentMat = verdigrisMat;
+
+    const core = new THREE.Mesh(
+      createRockGeo({ radius: 0.36, detail: 1, seed: sBase + 21, sx: 1.12, sy: 1.52, sz: 1.04, crag: 0.36 }),
+      shaleMat
+    );
+    core.position.set(0, 0.32, 0);
+    g.add(core);
+
+    const ridgeA = new THREE.Mesh(
+      createRockGeo({ radius: 0.26, detail: 1, seed: sBase + 22, sx: 1.08, sy: 1.35, sz: 0.96, crag: 0.32 }),
+      darkOxideMat
+    );
+    ridgeA.position.set(0.22, 0.26, -0.14);
+    g.add(ridgeA);
+
+    const ridgeB = new THREE.Mesh(
+      createRockGeo({ radius: 0.24, detail: 1, seed: sBase + 23, sx: 1.15, sy: 0.98, sz: 1.0, crag: 0.3 }),
+      shaleMat
+    );
+    ridgeB.position.set(-0.24, 0.18, 0.15);
+    g.add(ridgeB);
+
+    // Bold protruding hammered-copper mineral veins & spires
+    const veins: Array<{ p: [number, number, number]; s: [number, number, number]; r: [number, number, number]; seed: number }> = [
+      { p: [0.06, 0.68, 0.04], s: [0.34, 0.24, 0.2], r: [0.18, 0.6, -0.32], seed: sBase + 31 },
+      { p: [-0.14, 0.54, 0.16], s: [0.3, 0.2, 0.18], r: [-0.22, -0.4, 0.38], seed: sBase + 32 },
+      { p: [-0.28, 0.36, -0.04], s: [0.26, 0.18, 0.18], r: [0.3, 0.2, 0.25], seed: sBase + 33 },
+      { p: [0.3, 0.42, -0.06], s: [0.28, 0.2, 0.19], r: [-0.35, 0.8, 0.15], seed: sBase + 34 },
+      { p: [0.0, 0.78, -0.1], s: [0.26, 0.26, 0.18], r: [0.1, -0.5, -0.2], seed: sBase + 35 },
+      { p: [0.16, 0.34, 0.28], s: [0.24, 0.17, 0.17], r: [0.35, 0.2, -0.3], seed: sBase + 36 },
+      { p: [-0.08, 0.48, -0.24], s: [0.24, 0.2, 0.16], r: [-0.3, -0.7, 0.24], seed: sBase + 37 },
+    ];
+    for (const v of veins) {
+      const m = new THREE.Mesh(
+        createRockGeo({ radius: 0.65, detail: 0, seed: v.seed, crag: 0.26, flattenBottom: false }),
+        copperMat
+      );
+      m.position.set(...v.p);
+      m.scale.set(...v.s);
+      m.rotation.set(...v.r);
+      g.add(m);
+    }
+
+    // Vibrant turquoise-verdigris malachite oxidation pockets tucked around the copper ribs
+    const flecks: Array<[number, number, number, number]> = [
+      [-0.04, 0.72, 0.08, 0.11],
+      [0.24, 0.54, 0.16, 0.1],
+      [-0.28, 0.42, 0.16, 0.095],
+      [0.06, 0.36, 0.34, 0.095],
+      [-0.14, 0.6, -0.18, 0.09],
+      [0.34, 0.28, 0.08, 0.088],
+      [-0.32, 0.24, -0.14, 0.09],
+      [0.14, 0.66, -0.18, 0.085],
+    ];
+    flecks.forEach(([x, y, z, r], idx) => {
+      const f = new THREE.Mesh(
+        createRockGeo({ radius: r, detail: 0, seed: sBase + 50 + idx, crag: 0.28, flattenBottom: false }),
+        verdigrisMat
+      );
+      f.position.set(x, y, z);
+      g.add(f);
+    });
+  } else if (itemId === 'ore_regolith') {
+    // Chalky pale limestone / lunar aggregate tiered monolith stack & crushed angular rubble
+    const mats = [
+      new THREE.MeshStandardMaterial({ color: '#d4cfc2', roughness: 0.92, metalness: 0.03, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: '#bbb4a6', roughness: 0.94, metalness: 0.03, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: '#a39c8e', roughness: 0.95, metalness: 0.02, flatShading: true }),
+    ];
+    seamMat = mats[0];
+    accentMat = mats[1];
+
+    const stones: Array<{ p: [number, number, number]; r: number; s: [number, number, number]; rot: [number, number, number]; mat: number }> = [
+      { p: [0.02, 0.42, -0.04], r: 0.32, s: [1.1, 1.48, 0.98], rot: [0.12, 0.35, -0.1], mat: 0 },
+      { p: [-0.22, 0.28, 0.14], r: 0.26, s: [1.08, 1.12, 0.95], rot: [-0.16, 1.1, 0.18], mat: 1 },
+      { p: [0.24, 0.26, 0.12], r: 0.25, s: [1.12, 1.05, 0.96], rot: [0.22, -0.5, 0.12], mat: 2 },
+      { p: [-0.04, 0.68, -0.02], r: 0.22, s: [1.02, 1.18, 0.9], rot: [-0.2, 0.7, 0.2], mat: 0 },
+      { p: [0.16, 0.52, -0.18], r: 0.21, s: [1.06, 1.15, 0.92], rot: [0.18, -0.9, -0.18], mat: 1 },
+      { p: [-0.34, 0.16, -0.08], r: 0.2, s: [1.15, 0.78, 0.94], rot: [0.1, 0.8, -0.2], mat: 0 },
+      { p: [0.34, 0.15, -0.1], r: 0.19, s: [1.05, 0.75, 1.1], rot: [-0.2, -0.9, 0.15], mat: 1 },
+      { p: [-0.14, 0.14, 0.34], r: 0.18, s: [1.2, 0.72, 0.9], rot: [0.25, 0.3, 0.1], mat: 0 },
+      { p: [0.12, 0.14, 0.34], r: 0.17, s: [1.05, 0.7, 1.05], rot: [-0.1, 1.4, -0.2], mat: 2 },
+      { p: [-0.12, 0.22, -0.3], r: 0.2, s: [1.15, 0.88, 0.92], rot: [-0.2, 0.5, -0.1], mat: 1 },
+    ];
+    stones.forEach((st, idx) => {
+      const m = new THREE.Mesh(
+        createRockGeo({ radius: st.r, detail: 0, seed: sBase + 60 + idx, sx: st.s[0], sy: st.s[1], sz: st.s[2], crag: 0.24 }),
+        mats[st.mat]
+      );
+      m.position.set(...st.p);
+      m.rotation.set(...st.rot);
+      g.add(m);
+    });
+  } else if (itemId === 'ore_carbonite') {
+    // Glossy jet-black anthracite coal / obsidian stepped cleavage monolith catching sharp highlights
+    const anthraciteMat = new THREE.MeshStandardMaterial({
+      color: '#252d38',
+      roughness: 0.18,
+      metalness: 0.4,
+      emissive: '#0c1016',
+      emissiveIntensity: 0.25,
+      flatShading: true,
+    });
+    const gleamingFacetMat = new THREE.MeshStandardMaterial({
+      color: '#3f4c5e',
+      roughness: 0.14,
+      metalness: 0.5,
+      emissive: '#131924',
+      emissiveIntensity: 0.24,
+      flatShading: true,
+    });
+    const deepCoalMat = new THREE.MeshStandardMaterial({
+      color: '#141820',
+      roughness: 0.38,
+      metalness: 0.22,
+      flatShading: true,
+    });
+    seamMat = gleamingFacetMat;
+    accentMat = deepCoalMat;
+
+    const core = new THREE.Mesh(
+      createRockGeo({ radius: 0.34, detail: 1, seed: sBase + 80, sx: 1.15, sy: 1.38, sz: 1.05, crag: 0.3 }),
+      deepCoalMat
+    );
+    core.position.set(0, 0.28, 0);
+    g.add(core);
+
+    const facets: Array<{ p: [number, number, number]; s: [number, number, number]; r: [number, number, number]; sheen: number }> = [
+      { p: [0.02, 0.64, -0.04], s: [0.34, 0.62, 0.3], r: [-0.14, 0.38, -0.16], sheen: 1 },
+      { p: [-0.18, 0.48, 0.1], s: [0.32, 0.48, 0.28], r: [0.26, 0.52, -0.22], sheen: 1 },
+      { p: [0.22, 0.5, -0.12], s: [0.3, 0.52, 0.28], r: [-0.22, -0.35, 0.32], sheen: 0 },
+      { p: [0.1, 0.3, 0.26], s: [0.32, 0.34, 0.26], r: [0.42, 0.15, -0.18], sheen: 0 },
+      { p: [-0.28, 0.26, -0.16], s: [0.28, 0.32, 0.28], r: [-0.32, 0.65, 0.25], sheen: 0 },
+      { p: [0.3, 0.24, 0.14], s: [0.26, 0.28, 0.24], r: [0.2, -0.5, -0.32], sheen: 1 },
+      { p: [-0.08, 0.72, -0.14], s: [0.26, 0.44, 0.24], r: [0.14, 0.9, 0.18], sheen: 1 },
+    ];
+    for (const f of facets) {
+      const blk = new THREE.Mesh(
+        new THREE.BoxGeometry(f.s[0], f.s[1], f.s[2]),
+        f.sheen === 1 ? gleamingFacetMat : anthraciteMat
+      );
+      blk.position.set(...f.p);
+      blk.rotation.set(...f.r);
+      g.add(blk);
+    }
+  } else if (itemId === 'ore_aurelite') {
+    // Dark charcoal-basalt pillar richly encrusted with chunky gleaming 24k gold nuggets & veins
+    const basaltMat = new THREE.MeshStandardMaterial({
+      color: '#2c313b',
+      roughness: 0.88,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#ffd54a',
+      roughness: 0.18,
+      metalness: 0.76,
+      emissive: '#9c6800',
+      emissiveIntensity: 0.36,
+      flatShading: true,
+    });
+    seamMat = goldMat;
+    accentMat = basaltMat;
+
+    const host = new THREE.Mesh(
+      createRockGeo({ radius: 0.36, detail: 1, seed: sBase + 101, sx: 1.12, sy: 1.5, sz: 1.04, crag: 0.34 }),
+      basaltMat
+    );
+    host.position.set(0, 0.32, 0);
+    g.add(host);
+
+    const ridge = new THREE.Mesh(
+      createRockGeo({ radius: 0.26, detail: 1, seed: sBase + 102, sx: 1.08, sy: 1.28, sz: 0.95, crag: 0.3 }),
+      basaltMat
+    );
+    ridge.position.set(0.2, 0.28, -0.14);
+    g.add(ridge);
+
+    const flank = new THREE.Mesh(
+      createRockGeo({ radius: 0.23, detail: 1, seed: sBase + 103, sx: 1.14, sy: 0.92, sz: 0.98, crag: 0.3 }),
+      basaltMat
+    );
+    flank.position.set(-0.24, 0.18, 0.16);
+    g.add(flank);
+
+    // 12 chunky 24k gold nuggets & crystalline gold veins bursting from the dark basalt
+    const nuggets: Array<{ p: [number, number, number]; r: number; s: [number, number, number]; rot: [number, number, number] }> = [
+      { p: [0.06, 0.78, -0.02], r: 0.16, s: [1.25, 1.05, 1.0], rot: [0.2, 0.5, -0.2] },
+      { p: [-0.16, 0.62, 0.12], r: 0.145, s: [1.25, 0.88, 1.0], rot: [-0.3, 0.8, 0.3] },
+      { p: [0.28, 0.54, 0.1], r: 0.135, s: [1.2, 0.92, 0.95], rot: [0.4, -0.4, 0.2] },
+      { p: [-0.04, 0.48, 0.32], r: 0.13, s: [1.25, 0.82, 0.9], rot: [0.2, 0.2, -0.4] },
+      { p: [-0.34, 0.34, -0.06], r: 0.125, s: [1.15, 0.9, 1.1], rot: [-0.2, 1.1, 0.1] },
+      { p: [0.2, 0.42, -0.3], r: 0.125, s: [1.3, 0.8, 0.95], rot: [0.3, -0.9, -0.2] },
+      { p: [-0.14, 0.56, -0.22], r: 0.12, s: [1.15, 0.88, 1.05], rot: [-0.1, 0.4, 0.4] },
+      { p: [0.36, 0.3, -0.12], r: 0.115, s: [1.05, 0.9, 0.95], rot: [0.1, -0.3, -0.3] },
+      { p: [-0.26, 0.26, 0.26], r: 0.11, s: [1.2, 0.8, 0.9], rot: [0.4, 0.6, 0.2] },
+      { p: [0.18, 0.28, 0.3], r: 0.11, s: [1.15, 0.84, 0.95], rot: [-0.2, -0.5, 0.3] },
+      { p: [-0.02, 0.72, -0.2], r: 0.115, s: [1.2, 0.9, 0.9], rot: [0.25, 0.7, -0.15] },
+      { p: [-0.28, 0.46, -0.14], r: 0.105, s: [1.1, 0.85, 1.0], rot: [-0.3, -0.2, 0.25] },
+    ];
+    nuggets.forEach((n, idx) => {
+      const m = new THREE.Mesh(
+        createRockGeo({ radius: n.r, detail: 0, seed: sBase + 120 + idx, sx: n.s[0], sy: n.s[1], sz: n.s[2], crag: 0.26, flattenBottom: false }),
+        goldMat
+      );
+      m.position.set(...n.p);
+      m.rotation.set(...n.rot);
+      g.add(m);
+    });
+  } else if (itemId === 'ore_quartz') {
+    // Granite collar erupting into a cathedral crown of tall hexagonal translucent rose-pink quartz spires
+    const graniteMat = new THREE.MeshStandardMaterial({
+      color: '#6b7178',
+      roughness: 0.9,
+      metalness: 0.06,
+      flatShading: true,
+    });
+    const pinkCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#f5a6d6',
+      roughness: 0.12,
+      metalness: 0.1,
+      emissive: '#d6479e',
+      emissiveIntensity: 0.38,
+      transparent: true,
+      opacity: 0.88,
+      flatShading: true,
+    });
+    const deepCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#db74b4',
+      roughness: 0.16,
+      metalness: 0.12,
+      emissive: '#b83286',
+      emissiveIntensity: 0.32,
+      transparent: true,
+      opacity: 0.92,
+      flatShading: true,
+    });
+    seamMat = pinkCrystalMat;
+    accentMat = deepCrystalMat;
+
+    const baseRock = new THREE.Mesh(
+      createRockGeo({ radius: 0.38, detail: 1, seed: sBase + 150, sx: 1.24, sy: 0.62, sz: 1.1, crag: 0.3 }),
+      graniteMat
+    );
+    baseRock.position.set(0, 0.12, 0);
+    g.add(baseRock);
+
+    const spires: Array<{ rb: number; h: number; p: [number, number, number]; r: [number, number, number]; deep?: boolean }> = [
+      { rb: 0.155, h: 1.18, p: [0.02, 0.1, -0.02], r: [0.06, 0.2, -0.08] },
+      { rb: 0.13, h: 0.96, p: [-0.14, 0.09, 0.02], r: [0.12, 0.5, 0.36], deep: true },
+      { rb: 0.125, h: 0.84, p: [0.18, 0.09, 0.04], r: [0.14, -0.4, -0.42] },
+      { rb: 0.115, h: 0.78, p: [-0.1, 0.08, -0.16], r: [-0.32, 0.8, 0.22] },
+      { rb: 0.11, h: 0.72, p: [0.16, 0.08, -0.14], r: [-0.36, -0.7, -0.26], deep: true },
+      { rb: 0.105, h: 0.6, p: [-0.2, 0.06, 0.18], r: [0.46, 0.3, 0.42], deep: true },
+      { rb: 0.1, h: 0.58, p: [0.14, 0.06, 0.2], r: [0.48, -0.2, -0.32] },
+      { rb: 0.09, h: 0.52, p: [-0.02, 0.06, 0.24], r: [0.56, 0.1, 0.04] },
+      { rb: 0.09, h: 0.5, p: [0.24, 0.05, -0.02], r: [0.06, -0.9, -0.58], deep: true },
+    ];
+    for (const sp of spires) {
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: sp.rb, radiusTop: sp.rb * 0.86, height: sp.h, sides: 6, tipRatio: 0.26 }),
+        sp.deep ? deepCrystalMat : pinkCrystalMat
+      );
+      m.position.set(...sp.p);
+      m.rotation.set(...sp.r);
+      g.add(m);
+    }
+  } else if (itemId === 'ore_brimstone') {
+    // Charred volcanic rock erupting with vivid canary-yellow waxy orthorhombic sulfur crystal clusters
+    const volcanicMat = new THREE.MeshStandardMaterial({
+      color: '#2b2f36',
+      roughness: 0.9,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const sulfurBrightMat = new THREE.MeshStandardMaterial({
+      color: '#f5e633',
+      roughness: 0.24,
+      metalness: 0.05,
+      emissive: '#c4a800',
+      emissiveIntensity: 0.3,
+      flatShading: true,
+    });
+    const sulfurDeepMat = new THREE.MeshStandardMaterial({
+      color: '#d9be14',
+      roughness: 0.28,
+      metalness: 0.05,
+      emissive: '#998200',
+      emissiveIntensity: 0.22,
+      flatShading: true,
+    });
+    seamMat = sulfurBrightMat;
+    accentMat = sulfurDeepMat;
+
+    const baseRock = new THREE.Mesh(
+      createRockGeo({ radius: 0.38, detail: 1, seed: sBase + 170, sx: 1.2, sy: 0.72, sz: 1.05, crag: 0.28 }),
+      volcanicMat
+    );
+    baseRock.position.set(0, 0.16, 0);
+    g.add(baseRock);
+
+    const chunks: Array<{ p: [number, number, number]; rb: number; h: number; r: [number, number, number]; deep?: boolean }> = [
+      { p: [0.02, 0.14, -0.02], rb: 0.22, h: 0.92, r: [0.1, 0.3, -0.12] },
+      { p: [-0.2, 0.12, 0.06], rb: 0.18, h: 0.74, r: [0.22, 0.9, 0.34], deep: true },
+      { p: [0.24, 0.12, 0.08], rb: 0.175, h: 0.68, r: [0.28, -0.6, -0.38] },
+      { p: [-0.04, 0.12, 0.22], rb: 0.165, h: 0.62, r: [0.42, 0.2, 0.12] },
+      { p: [-0.28, 0.1, -0.12], rb: 0.155, h: 0.56, r: [-0.24, 1.2, 0.45], deep: true },
+      { p: [0.16, 0.12, -0.2], rb: 0.16, h: 0.64, r: [-0.32, -0.4, -0.22], deep: true },
+      { p: [0.32, 0.08, -0.08], rb: 0.135, h: 0.48, r: [-0.15, -1.1, -0.52] },
+      { p: [-0.16, 0.08, 0.28], rb: 0.135, h: 0.46, r: [0.55, 0.5, 0.32], deep: true },
+      { p: [0.1, 0.08, 0.3], rb: 0.13, h: 0.44, r: [0.52, -0.3, -0.26] },
+    ];
+    for (const c of chunks) {
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: c.rb, radiusTop: c.rb * 0.9, height: c.h, sides: 5, tipRatio: 0.32 }),
+        c.deep ? sulfurDeepMat : sulfurBrightMat
+      );
+      m.position.set(...c.p);
+      m.rotation.set(...c.r);
+      g.add(m);
+    }
+  } else if (itemId === 'ore_cetinite') {
+    // Craggy rust-terracotta laterite bauxite outcrop densely peppered with gleaming silver-aluminum nodules
+    const lateriteMat = new THREE.MeshStandardMaterial({
+      color: '#c95124',
+      roughness: 0.86,
+      metalness: 0.05,
+      flatShading: true,
+    });
+    const deepClayMat = new THREE.MeshStandardMaterial({
+      color: '#9c3a17',
+      roughness: 0.92,
+      metalness: 0.04,
+      flatShading: true,
+    });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: '#eef5fc',
+      roughness: 0.18,
+      metalness: 0.72,
+      emissive: '#4d5d70',
+      emissiveIntensity: 0.3,
+      flatShading: true,
+    });
+    seamMat = silverMat;
+    accentMat = lateriteMat;
+
+    const core = new THREE.Mesh(
+      createRockGeo({ radius: 0.36, detail: 1, seed: sBase + 201, sx: 1.15, sy: 1.48, sz: 1.05, crag: 0.36 }),
+      lateriteMat
+    );
+    core.position.set(0, 0.32, 0);
+    g.add(core);
+
+    const shoulder = new THREE.Mesh(
+      createRockGeo({ radius: 0.27, detail: 1, seed: sBase + 202, sx: 1.12, sy: 1.15, sz: 0.96, crag: 0.34 }),
+      deepClayMat
+    );
+    shoulder.position.set(-0.22, 0.24, 0.16);
+    g.add(shoulder);
+
+    const rearRidge = new THREE.Mesh(
+      createRockGeo({ radius: 0.25, detail: 1, seed: sBase + 203, sx: 1.05, sy: 1.24, sz: 0.96, crag: 0.32 }),
+      lateriteMat
+    );
+    rearRidge.position.set(0.22, 0.28, -0.14);
+    g.add(rearRidge);
+
+    const flecks: Array<[number, number, number, number]> = [
+      [0.06, 0.78, -0.04, 0.1],
+      [-0.16, 0.64, 0.12, 0.095],
+      [0.24, 0.62, -0.1, 0.095],
+      [-0.02, 0.56, 0.28, 0.09],
+      [0.34, 0.44, 0.14, 0.09],
+      [-0.32, 0.42, 0.08, 0.09],
+      [0.16, 0.4, 0.34, 0.088],
+      [-0.24, 0.34, 0.3, 0.085],
+      [0.06, 0.64, -0.28, 0.09],
+      [-0.2, 0.52, -0.24, 0.085],
+      [0.38, 0.3, -0.08, 0.08],
+      [-0.38, 0.26, -0.12, 0.085],
+      [0.24, 0.3, -0.3, 0.08],
+      [-0.06, 0.28, 0.38, 0.08],
+      [0.18, 0.72, 0.12, 0.085],
+      [-0.08, 0.74, -0.14, 0.08],
+    ];
+    flecks.forEach(([x, y, z, r], idx) => {
+      const f = new THREE.Mesh(
+        createRockGeo({ radius: r, detail: 0, seed: sBase + 230 + idx, sx: 1.25, sy: 0.8, sz: 1.0, crag: 0.24, flattenBottom: false }),
+        silverMat
+      );
+      f.position.set(x, y, z);
+      f.rotation.set(idx * 0.7, idx * 1.1, idx * 0.4);
+      g.add(f);
+    });
+  } else if (itemId === 'ore_isotope') {
+    // Pitch-black fractured uraninite monolith plates split open by glowing radioactive acid-lime veins
+    const pitchblendeMat = new THREE.MeshStandardMaterial({
+      color: '#20262e',
+      roughness: 0.8,
+      metalness: 0.25,
+      flatShading: true,
+    });
+    const radVeinMat = new THREE.MeshStandardMaterial({
+      color: '#88ff14',
+      emissive: '#5ae600',
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+      metalness: 0.06,
+      flatShading: true,
+    });
+    seamMat = radVeinMat;
+    accentMat = pitchblendeMat;
+
+    const radCore = new THREE.Mesh(
+      createCrystalSpireGeo({ radiusBottom: 0.28, radiusTop: 0.22, height: 0.96, sides: 6, tipRatio: 0.3 }),
+      radVeinMat
+    );
+    radCore.position.set(0, 0.05, 0);
+    g.add(radCore);
+
+    const plates: Array<{ p: [number, number, number]; r: number; s: [number, number, number]; rot: [number, number, number] }> = [
+      { p: [0.22, 0.44, -0.16], r: 0.26, s: [1.08, 1.38, 0.92], rot: [0.18, 0.3, -0.22] },
+      { p: [-0.22, 0.42, -0.12], r: 0.25, s: [1.06, 1.34, 0.96], rot: [-0.18, 0.8, 0.22] },
+      { p: [0.04, 0.34, 0.26], r: 0.24, s: [1.15, 1.18, 0.88], rot: [0.28, -0.4, 0.1] },
+      { p: [-0.28, 0.24, 0.18], r: 0.22, s: [1.02, 0.96, 0.92], rot: [-0.1, 1.2, -0.2] },
+      { p: [0.3, 0.24, 0.14], r: 0.22, s: [1.05, 0.94, 0.92], rot: [0.2, -0.9, 0.25] },
+      { p: [-0.04, 0.64, -0.06], r: 0.19, s: [1.05, 0.92, 0.9], rot: [-0.15, 0.4, 0.15] },
+    ];
+    plates.forEach((pl, idx) => {
+      const m = new THREE.Mesh(
+        createRockGeo({ radius: pl.r, detail: 1, seed: sBase + 260 + idx, sx: pl.s[0], sy: pl.s[1], sz: pl.s[2], crag: 0.3 }),
+        pitchblendeMat
+      );
+      m.position.set(...pl.p);
+      m.rotation.set(...pl.rot);
+      g.add(m);
+    });
+
+    // Protruding radioactive crystal ribs erupting from the surface clefts
+    const ribs: Array<{ p: [number, number, number]; rb: number; h: number; r: [number, number, number] }> = [
+      { p: [0.02, 0.56, 0.12], rb: 0.065, h: 0.44, r: [0.38, 0.45, -0.24] },
+      { p: [-0.14, 0.48, 0.1], rb: 0.06, h: 0.38, r: [-0.26, -0.7, 0.48] },
+      { p: [0.18, 0.46, 0.08], rb: 0.06, h: 0.4, r: [0.3, 0.8, -0.42] },
+      { p: [-0.04, 0.5, -0.16], rb: 0.055, h: 0.38, r: [-0.45, 0.2, 0.14] },
+    ];
+    for (const rb of ribs) {
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: rb.rb, radiusTop: rb.rb * 0.78, height: rb.h, sides: 5, tipRatio: 0.3 }),
+        radVeinMat
+      );
+      m.position.set(...rb.p);
+      m.rotation.set(...rb.r);
+      g.add(m);
+    }
+  } else if (itemId === 'ore_anomaly') {
+    // Tall dark indigo-obsidian monolith cleaved apart by blazing electric-violet spatial rift crystals
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: '#252a3d',
+      roughness: 0.2,
+      metalness: 0.48,
+      emissive: '#120e24',
+      emissiveIntensity: 0.28,
+      flatShading: true,
+    });
+    const riftMat = new THREE.MeshStandardMaterial({
+      color: '#e5a3ff',
+      emissive: '#a855f7',
+      emissiveIntensity: 1.85,
+      roughness: 0.14,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    seamMat = riftMat;
+    accentMat = obsidianMat;
+
+    const riftCore = new THREE.Mesh(
+      createCrystalSpireGeo({ radiusBottom: 0.26, radiusTop: 0.2, height: 1.24, sides: 6, tipRatio: 0.34 }),
+      riftMat
+    );
+    riftCore.position.set(0.02, 0.02, 0);
+    riftCore.rotation.set(0.06, 0.35, -0.16);
+    g.add(riftCore);
+
+    const shards: Array<{ rb: number; h: number; sides: number; p: [number, number, number]; r: [number, number, number] }> = [
+      { rb: 0.2, h: 0.62, sides: 6, p: [0.1, 0.54, -0.02], r: [0.08, 0.35, -0.2] },
+      { rb: 0.24, h: 0.84, sides: 5, p: [-0.14, 0.02, 0.14], r: [0.16, -0.35, 0.2] },
+      { rb: 0.22, h: 0.78, sides: 5, p: [0.2, 0.02, 0.12], r: [0.1, 0.55, -0.32] },
+      { rb: 0.23, h: 0.94, sides: 5, p: [-0.1, 0.02, -0.16], r: [-0.12, 0.9, 0.16] },
+      { rb: 0.21, h: 0.8, sides: 5, p: [0.18, 0.02, -0.14], r: [-0.16, -0.5, -0.28] },
+    ];
+    for (const sh of shards) {
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: sh.rb, radiusTop: sh.rb * 0.8, height: sh.h, sides: sh.sides, tipRatio: 0.35 }),
+        obsidianMat
+      );
+      m.position.set(...sh.p);
+      m.rotation.set(...sh.r);
+      g.add(m);
+    }
+  } else {
+    // Clean geological fallback for any future raw solid ore
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: '#4b525e',
+      roughness: 0.88,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const oreMat = new THREE.MeshStandardMaterial({
+      color: fallbackColor,
+      roughness: 0.32,
+      metalness: 0.56,
+      emissive: fallbackColor,
+      emissiveIntensity: 0.18,
+      flatShading: true,
+    });
+    seamMat = oreMat;
+    accentMat = rockMat;
+
+    const core = new THREE.Mesh(
+      createRockGeo({ radius: 0.34, detail: 1, seed: sBase + 300, sx: 1.15, sy: 1.4, sz: 1.05, crag: 0.32 }),
+      rockMat
+    );
+    core.position.set(0, 0.28, 0);
+    g.add(core);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + rand() * 0.4;
+      const m = new THREE.Mesh(
+        createCrystalSpireGeo({ radiusBottom: 0.11, radiusTop: 0.08, height: 0.55 + rand() * 0.3, sides: 5, tipRatio: 0.28 }),
+        oreMat
+      );
+      m.position.set(Math.cos(ang) * 0.14, 0.18, Math.sin(ang) * 0.14);
+      m.rotation.set((rand() - 0.5) * 0.6, ang, (rand() - 0.5) * 0.6);
+      g.add(m);
+    }
+  }
+
+  g.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
+  return { group: g, seamMat, accentMat };
+}

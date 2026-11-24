@@ -1760,3 +1760,213 @@ export function createMarathonColumnTexture(opts: MarathonColumnOptions): THREE.
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Compacted gravelly earth, rocky scree, and sandy loam apron texture
+ * used around radially fractured solid resource nodes.
+ */
+export function createResourceNodeDirtTexture(): THREE.CanvasTexture {
+  const key = 'resource_node_dirt_apron';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Neutral-warm compacted gravel soil base (multiplied by vertex colors)
+  ctx.fillStyle = '#9c927d';
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 8821;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Layered soil, dust, and clay mottling
+  const earthTones = ['#877c68', '#b0a58e', '#746a58', '#a39982', '#68604f', '#bfb59e'];
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 12 + rand() * 44;
+    ctx.globalAlpha = 0.16 + rand() * 0.22;
+    ctx.fillStyle = earthTones[Math.floor(rand() * earthTones.length)];
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Coarse crushed gravel & pale scree pebbles
+  for (let i = 0; i < 1600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 2 + rand() * 5.5;
+    const h = 1.5 + rand() * 4.5;
+    ctx.globalAlpha = 0.24 + rand() * 0.28;
+    ctx.fillStyle = i % 4 === 0 ? '#d2c9b4' : i % 4 === 1 ? '#575043' : i % 4 === 2 ? '#8f8570' : '#433e35';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rand() * Math.PI);
+    ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export interface ResourceSlabTextureOptions {
+  key: string;
+  stoneBase: string;
+  stoneLight: string;
+  stoneDark: string;
+  mineralStain: string;
+  mineralAccent: string;
+  stainStrength?: number;
+}
+
+/**
+ * Weathered fractured bedrock slab texture with mottled resource-specific mineral
+ * crust / oxidation staining, granular stone pitting, and hairline rock fissures.
+ */
+export function createResourceSlabTexture(opts: ResourceSlabTextureOptions): THREE.CanvasTexture {
+  const cacheKey = `resource_slab_${opts.key}`;
+  const cached = textureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base weathered rock color
+  ctx.fillStyle = opts.stoneBase;
+  ctx.fillRect(0, 0, size, size);
+
+  // Deterministic hash from key so each mineral type has unique geological grain
+  let seed = 1337;
+  for (let i = 0; i < opts.key.length; i++) {
+    seed = (seed * 31 + opts.key.charCodeAt(i)) % 2147483647;
+  }
+  if (seed <= 1) seed = 4099;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Broad weathered rock strata using soft feathered radial gradients (avoids hard oval spots)
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 24 + rand() * 68;
+    const col = i % 2 === 0 ? opts.stoneLight : opts.stoneDark;
+    const alpha = 0.14 + rand() * 0.2;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
+        const grad = ctx.createRadialGradient(x + ox, y + oy, r * 0.12, x + ox, y + oy, r);
+        grad.addColorStop(0, col);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Organic mineral-stained crust patches & weathered oxidation streaks (soft feathered multi-lobe blotches)
+  const stainStrength = opts.stainStrength ?? 0.58;
+  const stainCount = Math.round(90 + stainStrength * 85);
+  for (let i = 0; i < stainCount; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 16 + rand() * 48;
+    const col = i % 4 === 0 ? opts.mineralAccent : opts.mineralStain;
+    const alpha = (0.16 + rand() * 0.26) * stainStrength;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
+        const grad = ctx.createRadialGradient(x + ox, y + oy, r * 0.08, x + ox, y + oy, r);
+        grad.addColorStop(0, col);
+        grad.addColorStop(0.58, col);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Fine mineral grain, gritty rock speckles, and weathered mineral dust
+  for (let i = 0; i < 3600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 1.4 + rand() * 4.2;
+    const roll = rand();
+    if (roll < 0.34) {
+      ctx.fillStyle = opts.stoneDark;
+      ctx.globalAlpha = 0.28;
+    } else if (roll < 0.62) {
+      ctx.fillStyle = opts.stoneLight;
+      ctx.globalAlpha = 0.24;
+    } else if (roll < 0.88) {
+      ctx.fillStyle = opts.mineralStain;
+      ctx.globalAlpha = 0.36 * stainStrength;
+    } else {
+      ctx.fillStyle = opts.mineralAccent;
+      ctx.globalAlpha = 0.42 * stainStrength;
+    }
+    ctx.fillRect(x, y, s, s * (0.65 + rand() * 0.8));
+  }
+
+  // Crisp dark hairline rock fractures across slab top
+  ctx.lineCap = 'round';
+  for (let c = 0; c < 18; c++) {
+    let cx = rand() * size;
+    let cy = rand() * size;
+    let ang = rand() * Math.PI * 2;
+    ctx.strokeStyle = opts.stoneDark;
+    ctx.globalAlpha = 0.32 + rand() * 0.24;
+    ctx.lineWidth = 1.1 + rand() * 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const segs = 4 + Math.floor(rand() * 5);
+    for (let s = 0; s < segs; s++) {
+      ang += (rand() - 0.5) * 0.9;
+      cx += Math.cos(ang) * (14 + rand() * 24);
+      cy += Math.sin(ang) * (14 + rand() * 24);
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
+
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}

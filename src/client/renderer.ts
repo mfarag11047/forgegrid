@@ -56,7 +56,11 @@ import {
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
-import { createCustomItemMesh, createKineticSpikeProjectile } from './itemMeshes';
+import {
+  createCustomItemMesh,
+  createKineticSpikeProjectile,
+  createResourceNodeCenterOutcrop,
+} from './itemMeshes';
 import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
@@ -71,6 +75,8 @@ import {
   createRampSideFasciaTexture,
   createRampWallGlassTexture,
   createRampWallPanelTexture,
+  createResourceNodeDirtTexture,
+  createResourceSlabTexture,
   createMarathonBannerTexture,
   createMarathonBeltTexture,
   createMarathonColumnTexture,
@@ -1034,7 +1040,7 @@ export class WorldRenderer {
         this.nodeMeshes.set(key, mesh);
       }
       if (mesh) {
-        this.floraSphere.set(mesh.position, 2.4);
+        this.floraSphere.set(mesh.position, 3.6);
         mesh.visible = dist <= 165 && viewFrustum.intersectsSphere(this.floraSphere);
 
         // Animate liquid seepage swell / surface ripples or gas vent mist rings inside ground fissures
@@ -3501,13 +3507,338 @@ export class WorldRenderer {
     return geo;
   }
 
+  /**
+   * Builds a solid, chiseled, flat-faceted radial pie-wedge stone slab with beveled top lip
+   * and steep ambient-occluded vertical fracture walls (watertight, outward-facing normals).
+   */
+  private createFracturedSlabWedgeGeometry(opts: {
+    aStart: number;
+    aEnd: number;
+    rIn: number;
+    rOut: number;
+    topHInner: number;
+    topHOuter: number;
+    seed: number;
+  }): THREE.BufferGeometry {
+    const { aStart, aEnd, rIn, rOut, topHInner, topHOuter, seed } = opts;
+    let s = (seed ^ 0x9e3779b9) >>> 0;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    // Build clockwise perimeter (viewed from +Y):
+    // left radial edge (rIn -> rOut) -> outer rim (aStart -> aEnd) -> right radial edge (rOut -> rIn) -> inner rim (aEnd -> aStart)
+    const perim: Array<{ x: number; z: number; r: number }> = [];
+
+    const pushPolar = (r: number, ang: number, tangentJitter = 0) => {
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const x = ca * r - sa * tangentJitter;
+      const z = sa * r + ca * tangentJitter;
+      perim.push({ x, z, r });
+    };
+
+    const radSegs = 3;
+    for (let i = 0; i < radSegs; i++) {
+      const t = i / radSegs;
+      const r = rIn + (rOut - rIn) * t;
+      const jit = i === 0 ? 0 : (rand() - 0.5) * 0.055;
+      pushPolar(r, aStart, jit);
+    }
+
+    const outerSegs = 5;
+    for (let i = 0; i <= outerSegs; i++) {
+      const t = i / outerSegs;
+      const ang = aStart + (aEnd - aStart) * t;
+      // Organic broken stone rim (slightly shorter at corners, jagged along the arc)
+      const edgeTaper = Math.sin(t * Math.PI);
+      const rVar = rOut + (rand() - 0.45) * 0.14 + edgeTaper * 0.07;
+      pushPolar(rVar, ang, 0);
+    }
+
+    for (let i = 1; i < radSegs; i++) {
+      const t = 1 - i / radSegs;
+      const r = rIn + (rOut - rIn) * t;
+      const jit = (rand() - 0.5) * 0.055;
+      pushPolar(r, aEnd, jit);
+    }
+
+    const innerSegs = 2;
+    for (let i = 0; i < innerSegs; i++) {
+      const t = 1 - i / innerSegs;
+      const ang = aStart + (aEnd - aStart) * t;
+      const rVar = rIn + (rand() - 0.5) * 0.04;
+      pushPolar(rVar, ang, 0);
+    }
+
+    const n = perim.length;
+    let cx = 0;
+    let cz = 0;
+    for (const p of perim) {
+      cx += p.x;
+      cz += p.z;
+    }
+    cx /= n;
+    cz /= n;
+
+    const uOff = rand() * 0.7;
+    const vOff = rand() * 0.7;
+    const uvScale = 0.34;
+
+    const slabY = (r: number, jitter: number) => {
+      const t = Math.max(0, Math.min(1, (r - rIn) / Math.max(0.1, rOut - rIn)));
+      return topHInner + (topHOuter - topHInner) * t + jitter;
+    };
+
+    const centerR = Math.hypot(cx, cz);
+    const centerPt = new THREE.Vector3(cx, slabY(centerR, 0.018), cz);
+
+    const topRing: THREE.Vector3[] = [];
+    const bevelRing: THREE.Vector3[] = [];
+    const botRing: THREE.Vector3[] = [];
+
+    for (let i = 0; i < n; i++) {
+      const p = perim[i];
+      const dx = p.x - cx;
+      const dz = p.z - cz;
+      const topRipple = (rand() - 0.5) * 0.022;
+      const yTop = slabY(p.r, topRipple);
+
+      // Inset top deck slightly for a crisp sunlit chiseled bevel shoulder
+      topRing.push(new THREE.Vector3(cx + dx * 0.92, yTop, cz + dz * 0.92));
+      bevelRing.push(new THREE.Vector3(p.x, yTop - 0.045, p.z));
+      botRing.push(new THREE.Vector3(cx + dx * 1.03, -0.06, cz + dz * 1.03));
+    }
+
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+
+    const pushVert = (v: THREE.Vector3, u: number, vv: number, shade: number) => {
+      positions.push(v.x, v.y, v.z);
+      uvs.push(u, vv);
+      colors.push(shade, shade, shade);
+    };
+
+    const pushTri = (
+      a: THREE.Vector3,
+      ua: number,
+      va: number,
+      sa: number,
+      b: THREE.Vector3,
+      ub: number,
+      vb: number,
+      sb: number,
+      c: THREE.Vector3,
+      uc: number,
+      vc: number,
+      sc: number
+    ) => {
+      pushVert(a, ua, va, sa);
+      pushVert(b, ub, vb, sb);
+      pushVert(c, uc, vc, sc);
+    };
+
+    const cu = centerPt.x * uvScale + uOff;
+    const cv = centerPt.z * uvScale + vOff;
+
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const ti = topRing[i];
+      const tn = topRing[next];
+      const bi = bevelRing[i];
+      const bn = bevelRing[next];
+      const li = botRing[i];
+      const ln = botRing[next];
+
+      // 1. Flat-faceted weathered top slab face (outward +Y winding: center, next, i)
+      const faceTint = 0.95 + ((i * 37 + seed) % 11) * 0.01;
+      pushTri(
+        centerPt, cu, cv, 1.02,
+        tn, tn.x * uvScale + uOff, tn.z * uvScale + vOff, faceTint,
+        ti, ti.x * uvScale + uOff, ti.z * uvScale + vOff, faceTint
+      );
+
+      // 2. Chiseled stone bevel rim (outward winding: ti, tn, bn & ti, bn, bi)
+      pushTri(
+        ti, ti.x * uvScale + uOff, ti.z * uvScale + vOff, 0.92,
+        tn, tn.x * uvScale + uOff, tn.z * uvScale + vOff, 0.92,
+        bn, bn.x * uvScale + uOff, bn.z * uvScale + vOff, 0.72
+      );
+      pushTri(
+        ti, ti.x * uvScale + uOff, ti.z * uvScale + vOff, 0.92,
+        bn, bn.x * uvScale + uOff, bn.z * uvScale + vOff, 0.72,
+        bi, bi.x * uvScale + uOff, bi.z * uvScale + vOff, 0.72
+      );
+
+      // 3. Steep dark fractured vertical cliff wall plunging into the dirt apron
+      const segU0 = (i / n) * 2.2 + uOff;
+      const segU1 = ((i + 1) / n) * 2.2 + uOff;
+      pushTri(
+        bi, segU0, 0.78, 0.62,
+        bn, segU1, 0.78, 0.62,
+        ln, segU1, 0.12, 0.34
+      );
+      pushTri(
+        bi, segU0, 0.78, 0.62,
+        ln, segU1, 0.12, 0.34,
+        li, segU0, 0.12, 0.34
+      );
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /** Public preview helper used by `?nodeGallery` showcase mode. */
+  public buildPreviewNodeMesh(
+    resource: ItemId,
+    purity: ResourceNode['purity'] = 'pure',
+    seedIndex = 0
+  ): THREE.Group {
+    return this.createNodeMesh({
+      id: `preview_${resource}_${seedIndex}`,
+      gx: seedIndex * 7 + 3,
+      gz: seedIndex * 11 - 5,
+      resource,
+      purity,
+    });
+  }
+
+  /** Renders an interactive sunlit overhead gallery of solid raw resource nodes on mossy terrain (`?nodeGallery`). */
+  public mountNodeGallery(filter: string): void {
+    const allSolidOres: ItemId[] = [
+      'ore_ferrite',
+      'ore_cuprite',
+      'ore_regolith',
+      'ore_carbonite',
+      'ore_aurelite',
+      'ore_quartz',
+      'ore_brimstone',
+      'ore_cetinite',
+      'ore_isotope',
+      'ore_anomaly',
+    ];
+    const list =
+      filter === 'all' || !filter
+        ? allSolidOres
+        : filter
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+    const hud = document.getElementById('hud');
+    if (hud) hud.style.display = 'none';
+
+    const previewScene = new THREE.Scene();
+    previewScene.background = new THREE.Color('#7ca8c9');
+    previewScene.add(new THREE.HemisphereLight(0xeef6ff, 0x4c5938, 1.15));
+    const sun = new THREE.DirectionalLight(0xfff5e0, 2.35);
+    sun.position.set(16, 26, 14);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -26;
+    sun.shadow.camera.right = 26;
+    sun.shadow.camera.top = 26;
+    sun.shadow.camera.bottom = -26;
+    sun.shadow.bias = -0.0005;
+    previewScene.add(sun);
+
+    const grassTex = createNaturalTerrainTexture();
+    grassTex.repeat.set(14, 14);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ map: grassTex, color: '#c4d4ad', roughness: 0.94, metalness: 0.02 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    previewScene.add(ground);
+
+    const cols = list.length <= 2 ? list.length : Math.min(5, list.length);
+    const rows = Math.ceil(list.length / cols);
+    const spacingX = 6.4;
+    const spacingZ = 6.6;
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText =
+      'position:fixed;inset:0;pointer-events:none;font-family:Consolas,monospace;color:#eceff2;z-index:20;';
+    document.body.appendChild(overlay);
+
+    const labels: Array<{ pos: THREE.Vector3; el: HTMLDivElement }> = [];
+    list.forEach((res, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      const x = (c - (cols - 1) * 0.5) * spacingX;
+      const z = (r - (rows - 1) * 0.5) * spacingZ;
+      const nodeMesh = this.buildPreviewNodeMesh(res, 'pure', idx + 1);
+      nodeMesh.position.set(x, 0, z);
+      previewScene.add(nodeMesh);
+
+      const def = ITEMS[res];
+      const el = document.createElement('div');
+      el.style.cssText =
+        'position:absolute;transform:translate(-50%,-50%);background:rgba(11,15,22,0.88);border:1px solid rgba(236,239,242,0.28);padding:3px 8px;border-radius:3px;font-size:11px;font-weight:700;letter-spacing:0.04em;white-space:nowrap;';
+      el.textContent = `${def?.name ?? res} (${res})`;
+      overlay.appendChild(el);
+      labels.push({ pos: new THREE.Vector3(x, 0.12, z + 2.85), el });
+    });
+
+    const cam = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 200);
+    const spanX = cols * spacingX;
+    const spanZ = rows * spacingZ;
+    const dist = Math.max(spanX * 0.84, spanZ * 1.22, 7.6);
+    cam.position.set(0, dist * 0.74, dist * 0.82);
+    cam.lookAt(0, 0.22, 0.25);
+
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.render(previewScene, cam);
+
+    const proj = new THREE.Vector3();
+    const updateLabels = () => {
+      for (const l of labels) {
+        proj.copy(l.pos).project(cam);
+        l.el.style.left = `${(proj.x * 0.5 + 0.5) * window.innerWidth}px`;
+        l.el.style.top = `${(-proj.y * 0.5 + 0.5) * window.innerHeight}px`;
+      }
+    };
+    updateLabels();
+    window.addEventListener('resize', () => {
+      cam.aspect = window.innerWidth / window.innerHeight;
+      cam.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.render(previewScene, cam);
+      updateLabels();
+    });
+  }
+
   private createNodeMesh(node: ResourceNode): THREE.Group {
     const group = new THREE.Group();
 
-    // True-to-mineral visual profiles for Tau Ceti deposits (with clean fallback for future layers)
+    // True-to-mineral visual profiles for Tau Ceti deposits (slab stone palette + ore stain + Marathon badge)
     const profiles: Record<
       string,
-      { rockBase: string; oreColor: string; metalness: number; roughness: number; emissive: string; badge: string; label: string; darkSign?: boolean }
+      {
+        rockBase: string;
+        oreColor: string;
+        metalness: number;
+        roughness: number;
+        emissive: string;
+        badge: string;
+        label: string;
+        darkSign?: boolean;
+        slabStone?: string;
+        slabLight?: string;
+        slabDark?: string;
+        slabStain?: string;
+        slabAccent?: string;
+        stainStrength?: number;
+      }
     > = {
       ore_ferrite: {
         rockBase: '#4c535e',
@@ -3517,6 +3848,12 @@ export class WorldRenderer {
         emissive: '#2a3442',
         badge: '#b8c4d4',
         label: 'FE',
+        slabStone: '#9b9182',
+        slabLight: '#bfb5a4',
+        slabDark: '#565047',
+        slabStain: '#c8602c',
+        slabAccent: '#963f1a',
+        stainStrength: 0.85,
       },
       ore_cuprite: {
         rockBase: '#5c4234',
@@ -3526,6 +3863,12 @@ export class WorldRenderer {
         emissive: '#4d2208',
         badge: '#f08c4b',
         label: 'CU',
+        slabStone: '#8c7462',
+        slabLight: '#ad9480',
+        slabDark: '#4d392d',
+        slabStain: '#d96b2e',
+        slabAccent: '#25bfa5',
+        stainStrength: 0.82,
       },
       ore_regolith: {
         rockBase: '#69665e',
@@ -3535,6 +3878,12 @@ export class WorldRenderer {
         emissive: '#3d3b34',
         badge: '#d6d2c4',
         label: 'RG',
+        slabStone: '#bdb6a8',
+        slabLight: '#dcd6c8',
+        slabDark: '#7a7468',
+        slabStain: '#d4cebf',
+        slabAccent: '#9c9586',
+        stainStrength: 0.62,
       },
       ore_carbonite: {
         rockBase: '#2a2c30',
@@ -3545,6 +3894,12 @@ export class WorldRenderer {
         badge: '#525866',
         label: 'CB',
         darkSign: true,
+        slabStone: '#535861',
+        slabLight: '#707782',
+        slabDark: '#23272e',
+        slabStain: '#20252d',
+        slabAccent: '#3e4857',
+        stainStrength: 0.78,
       },
       fld_coolant: {
         rockBase: '#1b3b4b',
@@ -3563,6 +3918,12 @@ export class WorldRenderer {
         emissive: '#b45309',
         badge: '#fde047',
         label: 'AU',
+        slabStone: '#645f55',
+        slabLight: '#857f72',
+        slabDark: '#33302b',
+        slabStain: '#d9a524',
+        slabAccent: '#f5ce47',
+        stainStrength: 0.75,
       },
       ore_quartz: {
         rockBase: '#3c2542',
@@ -3572,6 +3933,12 @@ export class WorldRenderer {
         emissive: '#a21caf',
         badge: '#f5d0fe',
         label: 'QZ',
+        slabStone: '#8c8894',
+        slabLight: '#b3aebd',
+        slabDark: '#4f4a57',
+        slabStain: '#d67cb4',
+        slabAccent: '#f0a6d4',
+        stainStrength: 0.7,
       },
       ore_brimstone: {
         rockBase: '#4a4318',
@@ -3581,6 +3948,12 @@ export class WorldRenderer {
         emissive: '#a16207',
         badge: '#fef08a',
         label: 'BR',
+        slabStone: '#6c685c',
+        slabLight: '#8c8879',
+        slabDark: '#36342e',
+        slabStain: '#dec826',
+        slabAccent: '#b89f12',
+        stainStrength: 0.8,
       },
       fld_crude: {
         rockBase: '#1a1521',
@@ -3600,6 +3973,12 @@ export class WorldRenderer {
         emissive: '#9a3412',
         badge: '#fdba74',
         label: 'CT',
+        slabStone: '#996c57',
+        slabLight: '#ba8b75',
+        slabDark: '#593627',
+        slabStain: '#cc5225',
+        slabAccent: '#d9e3ed',
+        stainStrength: 0.82,
       },
       gas_cryo_n2: {
         rockBase: '#2d1c3d',
@@ -3618,6 +3997,12 @@ export class WorldRenderer {
         emissive: '#65a30d',
         badge: '#d9f99d',
         label: 'ISO',
+        slabStone: '#4b5049',
+        slabLight: '#686e65',
+        slabDark: '#242923',
+        slabStain: '#6ac926',
+        slabAccent: '#99ff24',
+        stainStrength: 0.68,
       },
       ore_anomaly: {
         rockBase: '#1b1430',
@@ -3628,6 +4013,12 @@ export class WorldRenderer {
         badge: '#ddd6fe',
         label: 'AN',
         darkSign: true,
+        slabStone: '#454359',
+        slabLight: '#63607d',
+        slabDark: '#201e2e',
+        slabStain: '#7f4ae0',
+        slabAccent: '#c48aff',
+        stainStrength: 0.72,
       },
     };
     const itemDef = ITEMS[node.resource];
@@ -3648,55 +4039,206 @@ export class WorldRenderer {
       return this.createFluidFissureNodeMesh(node, prof, resourceForm === 'GAS');
     }
 
-    // Natural stony mineral seam embedded into the ground
-    const baseRock = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.92, 1.06, 0.14, 9),
-      new THREE.MeshStandardMaterial({ color: prof.rockBase, roughness: 0.9, metalness: 0.12 })
-    );
-    baseRock.position.y = 0.06;
-    baseRock.receiveShadow = true;
-    group.add(baseRock);
+    // Deterministic per-node PRNG so every deposit has unique organic slab fracture geometry
+    const baseSeed = Math.abs((node.gx * 73856093) ^ (node.gz * 19349663) ^ (node.resource.length * 83492791)) >>> 0;
+    let rngState = baseSeed || 1337;
+    const rand = () => {
+      rngState = (rngState * 1664525 + 1013904223) >>> 0;
+      return rngState / 4294967296;
+    };
 
-    // Subtle color-matched mineral border ring
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.92, 0.028, 6, 9),
-      new THREE.MeshStandardMaterial({ color: prof.badge, roughness: 0.5, metalness: 0.4 })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.13;
-    group.add(ring);
+    const nodeRoot = new THREE.Group();
+    const rootYaw = rand() * Math.PI * 2;
+    nodeRoot.rotation.y = rootYaw;
+    group.add(nodeRoot);
 
-    // Distinct raw ore chunks matching the true ore color & sheen
-    const oreMat = new THREE.MeshStandardMaterial({
-      color: prof.oreColor,
-      roughness: prof.roughness,
-      metalness: prof.metalness,
-      emissive: prof.emissive,
-      emissiveIntensity: 0.22,
+    const smoothstep = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    // 1. Compacted Rocky Dirt & Scree Apron Blending Seamlessly into Surrounding Grass
+    const apronGeo = new THREE.PlaneGeometry(5.9, 5.9, 28, 28);
+    apronGeo.rotateX(-Math.PI / 2);
+    const aPos = apronGeo.attributes.position;
+    const aColors = new Float32Array(aPos.count * 3);
+    const phaseA = rand() * Math.PI * 2;
+    const phaseB = rand() * Math.PI * 2;
+
+    const colPit = new THREE.Color('#3b3732').lerp(new THREE.Color(prof.oreColor), 0.14);
+    const colDirt = new THREE.Color('#c2b69d');
+    const colOuterEarth = new THREE.Color('#6f8054');
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < aPos.count; i++) {
+      const vx = aPos.getX(i);
+      const vz = aPos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      const ang = Math.atan2(vz, vx);
+      const organicEdge =
+        2.58 +
+        0.24 * Math.sin(ang * 3 + phaseA) +
+        0.15 * Math.cos(ang * 5 - phaseB) +
+        0.09 * Math.sin(ang * 7 + phaseA * 1.6);
+
+      // Gentle compacted earth pad tapering smoothly into surrounding grass with zero steep ridge
+      let vy: number;
+      if (r < 0.62) {
+        vy = 0.018 + 0.032 * smoothstep(0.25, 0.62, r);
+      } else if (r < organicEdge - 0.82) {
+        vy = 0.05 + 0.012 * Math.sin(ang * 4 + r * 3.1);
+      } else {
+        const edgeT = smoothstep(organicEdge - 0.82, organicEdge + 0.28, r);
+        vy = 0.05 * (1 - edgeT) - 0.025 * edgeT;
+      }
+      aPos.setY(i, vy);
+
+      if (r < 0.78) {
+        tmpCol.copy(colPit).lerp(colDirt, smoothstep(0.32, 0.78, r));
+      } else {
+        tmpCol.copy(colDirt).lerp(colOuterEarth, smoothstep(1.65, organicEdge + 0.05, r));
+      }
+      aColors[i * 3] = tmpCol.r;
+      aColors[i * 3 + 1] = tmpCol.g;
+      aColors[i * 3 + 2] = tmpCol.b;
+    }
+    apronGeo.setAttribute('color', new THREE.BufferAttribute(aColors, 3));
+    apronGeo.computeVertexNormals();
+
+    const dirtApron = new THREE.Mesh(
+      apronGeo,
+      new THREE.MeshStandardMaterial({
+        map: createResourceNodeDirtTexture(),
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.03,
+      })
+    );
+    dirtApron.receiveShadow = true;
+    nodeRoot.add(dirtApron);
+
+    // 2. Iconic Radially-Fractured Stone Pie-Wedge Slabs Separated by Crisp Dark Fissures
+    const slabTex = createResourceSlabTexture({
+      key: node.resource,
+      stoneBase: prof.slabStone ?? '#928b7e',
+      stoneLight: prof.slabLight ?? '#b5aea0',
+      stoneDark: prof.slabDark ?? '#4d4841',
+      mineralStain: prof.slabStain ?? prof.oreColor,
+      mineralAccent: prof.slabAccent ?? prof.badge,
+      stainStrength: prof.stainStrength ?? 0.65,
+    });
+    const slabMat = new THREE.MeshStandardMaterial({
+      map: slabTex,
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.08,
+      flatShading: true,
     });
 
-    const clusterOffsets = [
-      [0, 0.4, 0, 0.46],
-      [-0.38, 0.26, 0.25, 0.3],
-      [0.37, 0.28, -0.22, 0.33],
-      [0.2, 0.22, 0.38, 0.24],
-      [-0.25, 0.22, -0.34, 0.25],
-    ];
-    for (const [x, y, z, r] of clusterOffsets) {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), oreMat);
-      rock.position.set(x, y, z);
-      rock.rotation.set(x * 2.1, y * 3.2, z * 2.4);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      group.add(rock);
+    const slabCount = 7 + (baseSeed % 2); // 7 or 8 bold fractured pie-wedge slabs
+    const weights: number[] = [];
+    let weightSum = 0;
+    for (let i = 0; i < slabCount; i++) {
+      const w = 0.72 + rand() * 0.56;
+      weights.push(w);
+      weightSum += w;
     }
 
-    // Small Marathon survey stake with element stencil plate (FE / CU / C)
+    const crackAngles: number[] = [];
+    let cursorAng = 0;
+    for (let i = 0; i < slabCount; i++) {
+      const span = (weights[i] / weightSum) * Math.PI * 2;
+      // Distinct deep radial crack gap between neighboring slabs (wider on 1-2 major fault splits)
+      const isMajorFault = i === 1 || i === Math.floor(slabCount / 2) + 1;
+      const crackGap = isMajorFault ? 0.145 + rand() * 0.055 : 0.088 + rand() * 0.045;
+      const halfGap = Math.min(crackGap * 0.5, span * 0.26);
+
+      const aStart = cursorAng + halfGap;
+      const aEnd = cursorAng + span - halfGap;
+      crackAngles.push(cursorAng);
+
+      const rIn = 0.36 + rand() * 0.11;
+      const rOut = 1.92 + rand() * 0.36;
+      const topHInner = 0.195 + rand() * 0.055;
+      const topHOuter = 0.135 + rand() * 0.045;
+
+      const slabGeo = this.createFracturedSlabWedgeGeometry({
+        aStart,
+        aEnd,
+        rIn,
+        rOut,
+        topHInner,
+        topHOuter,
+        seed: baseSeed + i * 97 + 13,
+      });
+      const slabMesh = new THREE.Mesh(slabGeo, slabMat);
+      // Tiny per-slab upheaval pitch/roll so each wedge feels cracked loose from bedrock
+      const midAng = (aStart + aEnd) * 0.5;
+      const tilt = (rand() - 0.35) * 0.032;
+      slabMesh.rotation.set(Math.sin(midAng) * tilt, 0, -Math.cos(midAng) * tilt);
+      slabMesh.castShadow = true;
+      slabMesh.receiveShadow = true;
+      nodeRoot.add(slabMesh);
+
+      cursorAng += span;
+    }
+
+    // 3. Unique Hero Central Ore Outcrop Erupting Directly Out of the Middle Fracture Pit
+    const outcropResult = createResourceNodeCenterOutcrop(node.resource, baseSeed, prof.oreColor);
+    const purityScale = node.purity === 'pure' ? 1.14 : node.purity === 'impure' ? 0.88 : 1.0;
+    outcropResult.group.scale.setScalar(purityScale);
+    outcropResult.group.position.set(0, 0.03, 0);
+    nodeRoot.add(outcropResult.group);
+
+    // 4. Gleaming Mineral Seam Nuggets Peeking Out Between the Inner Radial Slab Cracks
+    const nuggetGeo = new THREE.DodecahedronGeometry(1, 0);
+    const crackDepthCount = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
+    crackAngles.forEach((cAng, idx) => {
+      for (let step = 0; step < crackDepthCount; step++) {
+        const dist = 0.48 + step * 0.24 + (rand() - 0.5) * 0.06;
+        const jitterAng = cAng + (rand() - 0.5) * 0.05;
+        const nRad = (0.095 - step * 0.016) * (0.85 + rand() * 0.35);
+        const useAccent = (idx + step) % 4 === 2;
+        const nug = new THREE.Mesh(nuggetGeo, useAccent ? outcropResult.accentMat : outcropResult.seamMat);
+        nug.scale.set(nRad * (1.1 + rand() * 0.35), nRad * (0.68 + rand() * 0.32), nRad * (0.95 + rand() * 0.35));
+        nug.position.set(Math.cos(jitterAng) * dist, 0.075 + (crackDepthCount - step) * 0.016, Math.sin(jitterAng) * dist);
+        nug.rotation.set(rand() * 2.5, jitterAng + rand(), rand() * 2.5);
+        nug.castShadow = true;
+        nug.receiveShadow = true;
+        nodeRoot.add(nug);
+      }
+    });
+
+    // 5. Scattered Loose Perimeter Boulders Resting Along the Outer Dirt Skirt
+    const boulderMat = new THREE.MeshStandardMaterial({
+      color: prof.slabDark ?? '#4b4740',
+      roughness: 0.92,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const boulderCount = 5 + (baseSeed % 3);
+    for (let i = 0; i < boulderCount; i++) {
+      const bAng = (i / boulderCount) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+      const bDist = 2.18 + rand() * 0.52;
+      const bRad = 0.14 + rand() * 0.16;
+      const boulder = new THREE.Mesh(nuggetGeo, boulderMat);
+      boulder.scale.set(bRad * (1.05 + rand() * 0.4), bRad * (0.52 + rand() * 0.36), bRad * (0.9 + rand() * 0.4));
+      boulder.position.set(Math.cos(bAng) * bDist, bRad * 0.24, Math.sin(bAng) * bDist);
+      boulder.rotation.set(rand() * 1.4, rand() * 3.1, rand() * 1.4);
+      boulder.castShadow = true;
+      boulder.receiveShadow = true;
+      nodeRoot.add(boulder);
+    }
+
+    // 6. Clean Marathon Survey Stake Positioned at Outer Rim (Clear of Slabs & Miner Gantry Legs)
+    const stakeX = 2.15;
+    const stakeZ = 1.42;
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.022, 0.022, 0.85, 6),
-      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.6 })
+      new THREE.CylinderGeometry(0.024, 0.026, 0.92, 6),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.62, roughness: 0.42 })
     );
-    pole.position.set(0.76, 0.42, 0.72);
+    pole.position.set(stakeX, 0.44, stakeZ);
+    pole.castShadow = true;
     group.add(pole);
 
     const signTex = createMarathonPanelTexture({
@@ -3707,11 +4249,12 @@ export class WorldRenderer {
       subcode: node.purity.toUpperCase(),
     });
     const signPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.24, 0.04),
+      new THREE.BoxGeometry(0.36, 0.26, 0.04),
       new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.45 })
     );
-    signPlate.position.set(0.76, 0.82, 0.72);
+    signPlate.position.set(stakeX, 0.88, stakeZ);
     signPlate.rotation.y = -0.35;
+    signPlate.castShadow = true;
     group.add(signPlate);
 
     return group;

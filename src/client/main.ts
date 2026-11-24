@@ -67,10 +67,14 @@ const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const searchParams = new URLSearchParams(window.location.search);
 const galleryParam = searchParams.get('itemGallery');
 const buildingGalleryParam = searchParams.get('buildingGallery');
+const nodeGalleryParam = searchParams.get('nodeGallery');
 if (galleryParam !== null) {
   mountItemShowcase(canvas, galleryParam || 'all');
 } else if (buildingGalleryParam !== null) {
   mountBuildingThumbGallery(canvas, buildingGalleryParam || 'all');
+} else if (nodeGalleryParam !== null) {
+  const previewRenderer = new WorldRenderer(canvas);
+  previewRenderer.mountNodeGallery(nodeGalleryParam || 'all');
 } else {
   bootGame();
 }
