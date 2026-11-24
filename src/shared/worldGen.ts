@@ -1,4 +1,4 @@
-import { EnemyEntity, EnemyKind, FloraEntity, ResourceNode, TILE_SIZE } from './types';
+import { ChunkPropKind, EnemyEntity, EnemyKind, FloraEntity, ResourceNode, TILE_SIZE } from './types';
 
 export const CHUNK_SIZE = 32; // 32m x 32m spatial streaming chunks
 export const WORLD_PLAYABLE_RADIUS = 324; // Doubled playable boundary (~648m diameter) inside outer mountain ring
@@ -1497,4 +1497,28 @@ export function generateChunkContent(
     structures,
     landmarks,
   };
+}
+
+/**
+ * Returns true if a streamed boulder is a mineable ground rock rather than a massive outer-rim landscape slab.
+ * All ground boulders inside the playable 254m basin are mineable; only huge outer-boundary mountain boulders (>= 3.5m) stay permanent.
+ */
+export function isChunkBoulderMineable(b: { x: number; z: number; sx: number; sz: number }): boolean {
+  if (Math.hypot(b.x, b.z) <= 254) return true;
+  return Math.max(b.sx, b.sz) < 3.5;
+}
+
+/** Deterministic max hit points for each destructible streamed chunk prop kind. */
+export function getChunkPropMaxHp(kind: ChunkPropKind, scaleHint = 1): number {
+  switch (kind) {
+    case 'tree':
+      return scaleHint >= 14 ? 4 : 3;
+    case 'boulder':
+      return scaleHint >= 2.2 ? 4 : 3;
+    case 'bamboo':
+    case 'coral':
+      return 2;
+    case 'fern':
+      return 1;
+  }
 }

@@ -57,7 +57,7 @@ import {
 } from '../shared/types';
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
-import { WorldChunkStreamer } from './chunkStreamer';
+import { ChunkPropHitMeta, WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
 import {
   createCustomItemMesh,
@@ -1140,9 +1140,9 @@ export class WorldRenderer {
     this.sunLight.target.position.set(snapX, snapY, snapZ);
     this.sunLight.position.set(snapX + 42, snapY + 42, snapZ - 28);
 
-    // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors
+    // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors + hide destroyed trees/rocks
     const oreList = Object.values(state.nodes);
-    this.chunkStreamer.update(this.camera, oreList, syncDt);
+    this.chunkStreamer.update(this.camera, oreList, syncDt, state.chunkPropHp);
     const viewFrustum = this.chunkStreamer.getFrustum(this.camera);
 
     // 1. Sync resource nodes (solid mineral deposits & ground liquid/gas fissures + frustum culled)
@@ -2671,6 +2671,7 @@ export class WorldRenderer {
     gz: number;
     distance: number;
     floraId?: string;
+    chunkProp?: ChunkPropHitMeta;
     ziplineId?: string;
     structureKey?: string;
     structureHit?: StructureHitInfo;
@@ -2687,6 +2688,13 @@ export class WorldRenderer {
       if (includeEntities === true) {
         for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
         for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
+        for (const instMesh of this.chunkStreamer.getNearbyHarvestableMeshes(
+          raycaster.ray.origin.x,
+          raycaster.ray.origin.z,
+          Math.min(maxReach, 20)
+        )) {
+          targets.push(instMesh);
+        }
       }
     }
 
@@ -2694,6 +2702,23 @@ export class WorldRenderer {
       const entityHits = raycaster.intersectObjects(targets, true);
       for (const hit of entityHits) {
         if (hit.distance > maxReach) break;
+        // Fast path: GPU-instanced destructible chunk tree, bamboo, coral, fern, or ground boulder
+        if (hit.instanceId !== undefined && hit.object.userData?.chunkPropMeta) {
+          const metas = hit.object.userData.chunkPropMeta as Array<ChunkPropHitMeta | null>;
+          const meta = metas[hit.instanceId];
+          if (meta && hit.distance <= 15) {
+            return {
+              gx: Math.round(hit.point.x / TILE_SIZE),
+              gz: Math.round(hit.point.z / TILE_SIZE),
+              distance: hit.distance,
+              chunkProp: meta,
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
+          }
+          continue;
+        }
         let cur: THREE.Object3D | null = hit.object;
         while (cur) {
           if (cur.userData?.ziplineId) {

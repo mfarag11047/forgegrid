@@ -7,11 +7,12 @@ import {
   getRampSurfaceYAtPoint,
   WALL_HEIGHT,
 } from './structures';
-import { BuildingEntity, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
+import { BuildingEntity, chunkPropKey, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
 import {
   CHUNK_SIZE,
   generateChunkContent,
   getTerrainHeight,
+  isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
   WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
@@ -42,6 +43,8 @@ export interface CylinderCollider {
   radius: number;
   minY: number;
   maxY: number;
+  /** Optional deterministic chunk prop key; skipped automatically once destroyed (`chunkPropHp[key] === 0`) */
+  propKey?: string;
 }
 
 export interface WorldStairVolume {
@@ -355,43 +358,47 @@ function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCo
 
   const oreNodes = Object.values(state.nodes);
   const content = generateChunkContent(cx, cz, oreNodes);
-  const colliders: CylinderCollider[] = content.boulders.map((b) => ({
+  const colliders: CylinderCollider[] = content.boulders.map((b, i) => ({
     x: b.x,
     z: b.z,
     radius: Math.max(b.sx, b.sz) * 0.72,
     minY: b.y - b.sy,
     maxY: b.y + b.sy * 0.72,
+    propKey: isChunkBoulderMineable(b) ? chunkPropKey(cx, cz, 'boulder', i) : undefined,
   }));
 
-  for (const t of content.canopyTrees) {
+  content.canopyTrees.forEach((t, i) => {
     colliders.push({
       x: t.x,
       z: t.z,
       radius: t.style === 'crimson' ? 0.56 : 0.42,
       minY: t.y - 0.5,
       maxY: t.y + t.height * 0.78,
+      propKey: chunkPropKey(cx, cz, 'tree', i),
     });
-  }
+  });
 
-  for (const bm of content.bambooClusters) {
+  content.bambooClusters.forEach((bm, i) => {
     colliders.push({
       x: bm.x,
       z: bm.z,
       radius: 0.45 * bm.scaleX,
       minY: bm.y - 0.5,
       maxY: bm.y + 8.5 * bm.scaleY,
+      propKey: chunkPropKey(cx, cz, 'bamboo', i),
     });
-  }
+  });
 
-  for (const cr of content.coralClusters) {
+  content.coralClusters.forEach((cr, i) => {
     colliders.push({
       x: cr.x,
       z: cr.z,
       radius: 0.78 * cr.scale,
       minY: cr.y - 0.5,
       maxY: cr.y + 2.4 * cr.scale,
+      propKey: chunkPropKey(cx, cz, 'coral', i),
     });
-  }
+  });
 
   // Cap cache size cleanly so memory stays tiny during huge exploration
   if (chunkBoulderCache.size > 48) {
@@ -881,7 +888,9 @@ export function resolvePlayerCollisions(
         continue;
       }
       const boulders = getChunkBoulders(pcx + dx, pcz + dz, state);
+      const propHp = state.chunkPropHp;
       for (const b of boulders) {
+        if (b.propKey && propHp && propHp[b.propKey] === 0) continue;
         if (Math.abs(b.x - px) <= b.radius + 2 && Math.abs(b.z - pz) <= b.radius + 2) {
           cylinders.push(b);
         }

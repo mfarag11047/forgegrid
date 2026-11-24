@@ -200,6 +200,12 @@ export interface ResourceNode {
 
 export type FloraKind = 'tree' | 'bush' | 'stone' | 'catalyst' | 'salvage' | 'artifact' | 'res_loop';
 
+export type ChunkPropKind = 'tree' | 'bamboo' | 'coral' | 'fern' | 'boulder';
+
+export function chunkPropKey(cx: number, cz: number, kind: ChunkPropKind, index: number): string {
+  return `${cx},${cz}:${kind}:${index}`;
+}
+
 export interface FloraEntity {
   id: string;
   kind: FloraKind;
@@ -357,6 +363,8 @@ export interface WorldState {
   nextEntityId: number;
   nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)
   flora: Record<string, FloraEntity>; // harvestable trees, bushes & regolith boulders keyed by id
+  /** Sparse remaining HP map for destructible streamed chunk trees, vegetation & ground rocks (0 = destroyed) */
+  chunkPropHp: Record<string, number>;
   enemies: Record<string, EnemyEntity>; // AI combatants guarding frontier nodes & outposts
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
@@ -382,6 +390,7 @@ export type GameCommand =
   | { type: 'PLAYER_MOVE'; playerId: string; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: 'HAND_MINE'; playerId: string; gx: number; gz: number }
   | { type: 'HARVEST_FLORA'; playerId: string; floraId: string }
+  | { type: 'HARVEST_CHUNK_PROP'; playerId: string; propKey: string; kind: ChunkPropKind; maxHp: number }
   | {
       type: 'ATTACK_ENEMY';
       playerId: string;

@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shared/poiLayout';
-import { TILE_SIZE } from '../shared/types';
+import { ChunkPropKind, chunkPropKey, TILE_SIZE } from '../shared/types';
 import {
   CHUNK_SIZE,
   createSeededRandom,
   generateChunkContent,
   getBiomeAt,
+  getChunkPropMaxHp,
   getTerrainHeight,
+  isChunkBoulderMineable,
   NaturalLandmarkDef,
   OutpostDef,
   WorldStructureDef,
@@ -95,6 +97,16 @@ interface AnimatedPoiDoor {
   openAmount: number;
 }
 
+export interface ChunkPropHitMeta {
+  propKey: string;
+  kind: ChunkPropKind;
+  maxHp: number;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -106,6 +118,9 @@ interface LoadedChunk {
   macroGroup: THREE.Group;
   detailGroup: THREE.Group;
   doors: AnimatedPoiDoor[];
+  harvestableMeshes: THREE.InstancedMesh[];
+  propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
+  appliedDestroyed: Set<string>;
   disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh>;
 }
 
@@ -126,6 +141,7 @@ export class WorldChunkStreamer {
   private projScreenMatrix = new THREE.Matrix4();
   private scratchBox = new THREE.Box3();
   private dummy = new THREE.Object3D();
+  private zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
   // Shared geometry & material pools (allocated once, reused across every streamed chunk)
   private bladeGeo: THREE.BufferGeometry;
@@ -434,7 +450,12 @@ export class WorldChunkStreamer {
     return this.frustum;
   }
 
-  public update(camera: THREE.PerspectiveCamera, oreNodes: Array<{ gx: number; gz: number }>, dt = 0.016): void {
+  public update(
+    camera: THREE.PerspectiveCamera,
+    oreNodes: Array<{ gx: number; gz: number }>,
+    dt = 0.016,
+    chunkPropHp?: Record<string, number>
+  ): void {
     const frustum = this.getFrustum(camera);
     const px = camera.position.x;
     const pz = camera.position.z;
@@ -474,8 +495,13 @@ export class WorldChunkStreamer {
       toLoad.sort((a, b) => (a.inView !== b.inView ? (a.inView ? -1 : 1) : a.dist - b.dist));
       const budget = Math.min(MAX_CHUNKS_PER_FRAME, toLoad.length);
       for (let i = 0; i < budget; i++) {
-        this.loadChunk(toLoad[i].cx, toLoad[i].cz, oreNodes);
+        this.loadChunk(toLoad[i].cx, toLoad[i].cz, oreNodes, chunkPropHp);
       }
+    }
+
+    // 1b. Hide any newly destroyed trees, vegetation, or ground rocks inside loaded chunks in O(1)
+    if (chunkPropHp) {
+      this.syncDestroyedProps(chunkPropHp);
     }
 
     // 2. Frustum cull, apply 2-tier distance LOD, and unload distant chunks
@@ -532,7 +558,50 @@ export class WorldChunkStreamer {
     this.stats.detailChunks = detailChunks;
   }
 
-  private loadChunk(cx: number, cz: number, oreNodes: Array<{ gx: number; gz: number }>): void {
+  /** Returns destructible InstancedMeshes from chunks near `(px, pz)` for fast 60 FPS harvest raycasting. */
+  public getNearbyHarvestableMeshes(px: number, pz: number, maxRange = 64): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = [];
+    const cutoff = maxRange + CHUNK_SIZE * 0.9;
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.root.visible) continue;
+      if (Math.hypot(chunk.centerX - px, chunk.centerZ - pz) > cutoff) continue;
+      for (const m of chunk.harvestableMeshes) {
+        if (m.parent?.visible !== false) out.push(m);
+      }
+    }
+    return out;
+  }
+
+  private syncDestroyedProps(chunkPropHp: Record<string, number>): void {
+    const dirtyMeshes = new Set<THREE.InstancedMesh>();
+    for (const [propKey, hp] of Object.entries(chunkPropHp)) {
+      if (hp > 0) continue;
+      const colonIdx = propKey.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const chunkKey = propKey.slice(0, colonIdx);
+      const chunk = this.chunks.get(chunkKey);
+      if (!chunk || chunk.appliedDestroyed.has(propKey)) continue;
+      chunk.appliedDestroyed.add(propKey);
+      const bindings = chunk.propInstances.get(propKey);
+      if (!bindings) continue;
+      for (const b of bindings) {
+        b.mesh.setMatrixAt(b.index, this.zeroMatrix);
+        const metas = b.mesh.userData.chunkPropMeta as Array<ChunkPropHitMeta | null> | undefined;
+        if (metas) metas[b.index] = null;
+        dirtyMeshes.add(b.mesh);
+      }
+    }
+    for (const mesh of dirtyMeshes) {
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private loadChunk(
+    cx: number,
+    cz: number,
+    oreNodes: Array<{ gx: number; gz: number }>,
+    chunkPropHp?: Record<string, number>
+  ): void {
     const key = `${cx},${cz}`;
     const content = generateChunkContent(cx, cz, oreNodes);
 
@@ -542,6 +611,26 @@ export class WorldChunkStreamer {
     root.add(macroGroup);
     root.add(detailGroup);
     const disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh> = [];
+    const harvestableMeshes: THREE.InstancedMesh[] = [];
+    const propInstances = new Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
+    const appliedDestroyed = new Set<string>();
+
+    const registerPropBinding = (pKey: string, mesh: THREE.InstancedMesh, index: number) => {
+      let arr = propInstances.get(pKey);
+      if (!arr) {
+        arr = [];
+        propInstances.set(pKey, arr);
+      }
+      arr.push({ mesh, index });
+    };
+
+    const isDestroyed = (pKey: string): boolean => {
+      if (chunkPropHp && chunkPropHp[pKey] === 0) {
+        appliedDestroyed.add(pKey);
+        return true;
+      }
+      return false;
+    };
 
     // --- Detail LOD: Batched Instanced Grass Blades (1 draw call for the whole chunk!) ---
     if (content.grass.length > 0) {
@@ -560,150 +649,284 @@ export class WorldChunkStreamer {
       disposables.push(grassInst);
     }
 
-    // --- Detail LOD: Batched Instanced Multi-Frond Ferns (1 draw call with biome tinting!) ---
+    // --- Detail LOD: Batched Instanced Multi-Frond Ferns (1 draw call with biome tinting — ALL harvestable!) ---
     if (content.ferns.length > 0) {
       const fernInst = new THREE.InstancedMesh(this.fernGeo, this.fernMat, content.ferns.length);
+      const fernMeta: Array<ChunkPropHitMeta | null> = new Array(content.ferns.length);
       for (let i = 0; i < content.ferns.length; i++) {
         const f = content.ferns[i];
-        this.dummy.position.set(f.x, f.y, f.z);
-        this.dummy.rotation.set(0, f.rotY, 0);
-        this.dummy.scale.set(f.scale, f.scale * 0.9, f.scale);
-        this.dummy.updateMatrix();
-        fernInst.setMatrixAt(i, this.dummy.matrix);
+        const pKey = chunkPropKey(cx, cz, 'fern', i);
+        if (isDestroyed(pKey)) {
+          fernInst.setMatrixAt(i, this.zeroMatrix);
+          fernMeta[i] = null;
+        } else {
+          this.dummy.position.set(f.x, f.y, f.z);
+          this.dummy.rotation.set(0, f.rotY, 0);
+          this.dummy.scale.set(f.scale, f.scale * 0.9, f.scale);
+          this.dummy.updateMatrix();
+          fernInst.setMatrixAt(i, this.dummy.matrix);
+          fernMeta[i] = {
+            propKey: pKey,
+            kind: 'fern',
+            maxHp: getChunkPropMaxHp('fern', f.scale),
+            label: 'Woodland Fern',
+            x: f.x,
+            y: f.y,
+            z: f.z,
+          };
+          registerPropBinding(pKey, fernInst, i);
+        }
         fernInst.setColorAt(i, FERN_TINT_PALETTE[f.tint % FERN_TINT_PALETTE.length]);
       }
       fernInst.instanceMatrix.needsUpdate = true;
       if (fernInst.instanceColor) fernInst.instanceColor.needsUpdate = true;
+      fernInst.computeBoundingSphere();
       fernInst.frustumCulled = false;
+      fernInst.userData.chunkPropMeta = fernMeta;
       detailGroup.add(fernInst);
+      harvestableMeshes.push(fernInst);
       disposables.push(fernInst);
     }
 
-    // --- Macro LOD: GPU-Instanced Dense Forest Canopy & Understory Trees (by species!) ---
+    // --- Macro LOD: GPU-Instanced Dense Forest Canopy & Understory Trees (by species — ALL destructible!) ---
     if (content.canopyTrees.length > 0) {
-      const umbrellaList = content.canopyTrees.filter((t) => t.style === 'umbrella');
-      const pineList = content.canopyTrees.filter((t) => t.style === 'pine');
-      const crimsonList = content.canopyTrees.filter((t) => t.style === 'crimson');
+      const indexedTrees = content.canopyTrees.map((t, origIdx) => ({ t, origIdx }));
+      const umbrellaList = indexedTrees.filter((e) => e.t.style === 'umbrella');
+      const pineList = indexedTrees.filter((e) => e.t.style === 'pine');
+      const crimsonList = indexedTrees.filter((e) => e.t.style === 'crimson');
 
       const spawnTreeBatch = (
-        list: typeof content.canopyTrees,
+        list: typeof indexedTrees,
         trunkGeo: THREE.BufferGeometry,
         crownGeo: THREE.BufferGeometry,
         barkMat: THREE.MeshStandardMaterial,
-        crownHeightFrac: number
+        crownHeightFrac: number,
+        speciesLabel: string
       ) => {
         if (list.length === 0) return;
         const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, list.length);
         const crowns = new THREE.InstancedMesh(crownGeo, this.foliageTintMat, list.length);
+        const trunkMeta: Array<ChunkPropHitMeta | null> = new Array(list.length);
+        const crownMeta: Array<ChunkPropHitMeta | null> = new Array(list.length);
         for (let i = 0; i < list.length; i++) {
-          const t = list[i];
-          const trunkW = Math.max(0.8, t.height / 11.5);
-          this.dummy.position.set(t.x, t.y - 0.15, t.z);
-          this.dummy.rotation.set(0, t.rotY, 0);
-          this.dummy.scale.set(trunkW, t.height, trunkW);
-          this.dummy.updateMatrix();
-          trunks.setMatrixAt(i, this.dummy.matrix);
+          const { t, origIdx } = list[i];
+          const pKey = chunkPropKey(cx, cz, 'tree', origIdx);
+          if (isDestroyed(pKey)) {
+            trunks.setMatrixAt(i, this.zeroMatrix);
+            crowns.setMatrixAt(i, this.zeroMatrix);
+            trunkMeta[i] = null;
+            crownMeta[i] = null;
+          } else {
+            const trunkW = Math.max(0.8, t.height / 11.5);
+            this.dummy.position.set(t.x, t.y - 0.15, t.z);
+            this.dummy.rotation.set(0, t.rotY, 0);
+            this.dummy.scale.set(trunkW, t.height, trunkW);
+            this.dummy.updateMatrix();
+            trunks.setMatrixAt(i, this.dummy.matrix);
 
-          this.dummy.position.set(t.x, t.y + t.height * crownHeightFrac, t.z);
-          this.dummy.rotation.set(0, t.rotY * 1.37, 0);
-          this.dummy.scale.set(t.crownScale, t.crownScale, t.crownScale);
-          this.dummy.updateMatrix();
-          crowns.setMatrixAt(i, this.dummy.matrix);
+            this.dummy.position.set(t.x, t.y + t.height * crownHeightFrac, t.z);
+            this.dummy.rotation.set(0, t.rotY * 1.37, 0);
+            this.dummy.scale.set(t.crownScale, t.crownScale, t.crownScale);
+            this.dummy.updateMatrix();
+            crowns.setMatrixAt(i, this.dummy.matrix);
+
+            const meta: ChunkPropHitMeta = {
+              propKey: pKey,
+              kind: 'tree',
+              maxHp: getChunkPropMaxHp('tree', t.height),
+              label: speciesLabel,
+              x: t.x,
+              y: t.y,
+              z: t.z,
+            };
+            trunkMeta[i] = meta;
+            crownMeta[i] = meta;
+            registerPropBinding(pKey, trunks, i);
+            registerPropBinding(pKey, crowns, i);
+          }
           crowns.setColorAt(i, CANOPY_TINT_PALETTE[t.tint % CANOPY_TINT_PALETTE.length]);
         }
         trunks.instanceMatrix.needsUpdate = true;
+        trunks.computeBoundingSphere();
         trunks.castShadow = true;
         trunks.receiveShadow = true;
         trunks.frustumCulled = false;
+        trunks.userData.chunkPropMeta = trunkMeta;
         macroGroup.add(trunks);
+        harvestableMeshes.push(trunks);
         disposables.push(trunks);
 
         crowns.instanceMatrix.needsUpdate = true;
         if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+        crowns.computeBoundingSphere();
         crowns.castShadow = true;
         crowns.receiveShadow = true;
         crowns.frustumCulled = false;
+        crowns.userData.chunkPropMeta = crownMeta;
         macroGroup.add(crowns);
+        harvestableMeshes.push(crowns);
         disposables.push(crowns);
       };
 
-      spawnTreeBatch(umbrellaList, this.umbrellaTrunkGeo, this.umbrellaCrownGeo, this.barkDarkMat, 0.84);
-      spawnTreeBatch(pineList, this.pineTrunkGeo, this.pineCrownGeo, this.barkDarkMat, 0.68);
-      spawnTreeBatch(crimsonList, this.crimsonTrunkGeo, this.crimsonCrownGeo, this.barkPaleMat, 0.88);
+      spawnTreeBatch(umbrellaList, this.umbrellaTrunkGeo, this.umbrellaCrownGeo, this.barkDarkMat, 0.84, 'Canopy Tree');
+      spawnTreeBatch(pineList, this.pineTrunkGeo, this.pineCrownGeo, this.barkDarkMat, 0.68, 'Alpine Pine');
+      spawnTreeBatch(crimsonList, this.crimsonTrunkGeo, this.crimsonCrownGeo, this.barkPaleMat, 0.88, 'Crimson Tree');
     }
 
-    // --- Macro/Detail LOD: Dense Vertical Crimson Bamboo Stalk Thickets (1 draw call!) ---
+    // --- Macro/Detail LOD: Dense Vertical Crimson Bamboo Stalk Thickets (ALL destructible!) ---
     if (content.bambooClusters.length > 0) {
       const bmInst = new THREE.InstancedMesh(this.bambooGeo, this.bambooTintMat, content.bambooClusters.length);
+      const bmMeta: Array<ChunkPropHitMeta | null> = new Array(content.bambooClusters.length);
       for (let i = 0; i < content.bambooClusters.length; i++) {
         const b = content.bambooClusters[i];
-        this.dummy.position.set(b.x, b.y - 0.1, b.z);
-        this.dummy.rotation.set(0, b.rotY, 0);
-        this.dummy.scale.set(b.scaleX, b.scaleY, b.scaleX);
-        this.dummy.updateMatrix();
-        bmInst.setMatrixAt(i, this.dummy.matrix);
+        const pKey = chunkPropKey(cx, cz, 'bamboo', i);
+        if (isDestroyed(pKey)) {
+          bmInst.setMatrixAt(i, this.zeroMatrix);
+          bmMeta[i] = null;
+        } else {
+          this.dummy.position.set(b.x, b.y - 0.1, b.z);
+          this.dummy.rotation.set(0, b.rotY, 0);
+          this.dummy.scale.set(b.scaleX, b.scaleY, b.scaleX);
+          this.dummy.updateMatrix();
+          bmInst.setMatrixAt(i, this.dummy.matrix);
+          bmMeta[i] = {
+            propKey: pKey,
+            kind: 'bamboo',
+            maxHp: getChunkPropMaxHp('bamboo', b.scaleY),
+            label: 'Bamboo Thicket',
+            x: b.x,
+            y: b.y,
+            z: b.z,
+          };
+          registerPropBinding(pKey, bmInst, i);
+        }
         bmInst.setColorAt(i, BAMBOO_TINT_PALETTE[b.tint % BAMBOO_TINT_PALETTE.length]);
       }
       bmInst.instanceMatrix.needsUpdate = true;
       if (bmInst.instanceColor) bmInst.instanceColor.needsUpdate = true;
+      bmInst.computeBoundingSphere();
       bmInst.castShadow = true;
       bmInst.frustumCulled = false;
+      bmInst.userData.chunkPropMeta = bmMeta;
       macroGroup.add(bmInst);
+      harvestableMeshes.push(bmInst);
       disposables.push(bmInst);
     }
 
-    // --- Macro/Detail LOD: Alien Branching Violet/Indigo Coral Clusters (NE Spire Coast, 1 draw call!) ---
+    // --- Macro/Detail LOD: Alien Branching Violet/Indigo Coral Clusters (ALL destructible!) ---
     if (content.coralClusters.length > 0) {
       const crInst = new THREE.InstancedMesh(this.coralGeo, this.coralTintMat, content.coralClusters.length);
+      const crMeta: Array<ChunkPropHitMeta | null> = new Array(content.coralClusters.length);
       for (let i = 0; i < content.coralClusters.length; i++) {
         const c = content.coralClusters[i];
-        this.dummy.position.set(c.x, c.y - 0.08, c.z);
-        this.dummy.rotation.set(c.leanX, c.rotY, c.leanZ);
-        this.dummy.scale.setScalar(c.scale);
-        this.dummy.updateMatrix();
-        crInst.setMatrixAt(i, this.dummy.matrix);
+        const pKey = chunkPropKey(cx, cz, 'coral', i);
+        if (isDestroyed(pKey)) {
+          crInst.setMatrixAt(i, this.zeroMatrix);
+          crMeta[i] = null;
+        } else {
+          this.dummy.position.set(c.x, c.y - 0.08, c.z);
+          this.dummy.rotation.set(c.leanX, c.rotY, c.leanZ);
+          this.dummy.scale.setScalar(c.scale);
+          this.dummy.updateMatrix();
+          crInst.setMatrixAt(i, this.dummy.matrix);
+          crMeta[i] = {
+            propKey: pKey,
+            kind: 'coral',
+            maxHp: getChunkPropMaxHp('coral', c.scale),
+            label: 'Alien Coral Cluster',
+            x: c.x,
+            y: c.y,
+            z: c.z,
+          };
+          registerPropBinding(pKey, crInst, i);
+        }
         crInst.setColorAt(i, CORAL_TINT_PALETTE[c.tint % CORAL_TINT_PALETTE.length]);
       }
       crInst.instanceMatrix.needsUpdate = true;
       if (crInst.instanceColor) crInst.instanceColor.needsUpdate = true;
+      crInst.computeBoundingSphere();
       crInst.castShadow = true;
       crInst.frustumCulled = false;
+      crInst.userData.chunkPropMeta = crMeta;
       macroGroup.add(crInst);
+      harvestableMeshes.push(crInst);
       disposables.push(crInst);
     }
 
-    // --- Macro/Detail: Batched Boulders & Moss Caps ---
+    // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
     if (content.boulders.length > 0) {
       const rockInst = new THREE.InstancedMesh(this.boulderGeo, this.rockMat, content.boulders.length);
-      const mossyList = content.boulders.filter((b) => b.mossy);
+      const rockMeta: Array<ChunkPropHitMeta | null> = new Array(content.boulders.length);
+      const mossyEntries: Array<{ b: (typeof content.boulders)[number]; origIdx: number }> = [];
+      let anyMineableBoulder = false;
+
       for (let i = 0; i < content.boulders.length; i++) {
         const b = content.boulders[i];
-        this.dummy.position.set(b.x, b.y, b.z);
-        this.dummy.rotation.set(0.15, b.rotY, 0.12);
-        this.dummy.scale.set(b.sx, b.sy, b.sz);
-        this.dummy.updateMatrix();
-        rockInst.setMatrixAt(i, this.dummy.matrix);
+        const mineable = isChunkBoulderMineable(b);
+        const pKey = chunkPropKey(cx, cz, 'boulder', i);
+        if (mineable && isDestroyed(pKey)) {
+          rockInst.setMatrixAt(i, this.zeroMatrix);
+          rockMeta[i] = null;
+        } else {
+          this.dummy.position.set(b.x, b.y, b.z);
+          this.dummy.rotation.set(0.15, b.rotY, 0.12);
+          this.dummy.scale.set(b.sx, b.sy, b.sz);
+          this.dummy.updateMatrix();
+          rockInst.setMatrixAt(i, this.dummy.matrix);
+          if (mineable) {
+            anyMineableBoulder = true;
+            rockMeta[i] = {
+              propKey: pKey,
+              kind: 'boulder',
+              maxHp: getChunkPropMaxHp('boulder', Math.max(b.sx, b.sz)),
+              label: 'Rock Outcrop',
+              x: b.x,
+              y: b.y,
+              z: b.z,
+            };
+            registerPropBinding(pKey, rockInst, i);
+          } else {
+            rockMeta[i] = null;
+          }
+          if (b.mossy) {
+            mossyEntries.push({ b, origIdx: i });
+          }
+        }
       }
       rockInst.instanceMatrix.needsUpdate = true;
+      rockInst.computeBoundingSphere();
       rockInst.castShadow = true;
       rockInst.receiveShadow = true;
       rockInst.frustumCulled = false;
+      rockInst.userData.chunkPropMeta = rockMeta;
       macroGroup.add(rockInst);
+      if (anyMineableBoulder) harvestableMeshes.push(rockInst);
       disposables.push(rockInst);
 
-      if (mossyList.length > 0) {
-        const mossInst = new THREE.InstancedMesh(this.mossCapGeo, this.mossCapMat, mossyList.length);
-        for (let i = 0; i < mossyList.length; i++) {
-          const b = mossyList[i];
+      if (mossyEntries.length > 0) {
+        const mossInst = new THREE.InstancedMesh(this.mossCapGeo, this.mossCapMat, mossyEntries.length);
+        const mossMeta: Array<ChunkPropHitMeta | null> = new Array(mossyEntries.length);
+        for (let i = 0; i < mossyEntries.length; i++) {
+          const { b, origIdx } = mossyEntries[i];
+          const pKey = chunkPropKey(cx, cz, 'boulder', origIdx);
           this.dummy.position.set(b.x, b.y + b.sy * 0.55, b.z);
           this.dummy.rotation.set(0, b.rotY, 0);
           this.dummy.scale.set(b.sx * 0.9, b.sy * 0.45, b.sz * 0.9);
           this.dummy.updateMatrix();
           mossInst.setMatrixAt(i, this.dummy.matrix);
+          if (isChunkBoulderMineable(b)) {
+            mossMeta[i] = rockMeta[origIdx];
+            registerPropBinding(pKey, mossInst, i);
+          } else {
+            mossMeta[i] = null;
+          }
         }
         mossInst.instanceMatrix.needsUpdate = true;
+        mossInst.computeBoundingSphere();
         mossInst.frustumCulled = false;
+        mossInst.userData.chunkPropMeta = mossMeta;
         detailGroup.add(mossInst);
+        harvestableMeshes.push(mossInst);
         disposables.push(mossInst);
       }
     }
@@ -822,6 +1045,9 @@ export class WorldChunkStreamer {
       macroGroup,
       detailGroup,
       doors,
+      harvestableMeshes,
+      propInstances,
+      appliedDestroyed,
       disposables,
     });
   }

@@ -127,6 +127,9 @@ export class FactorySimulation {
     if (!Array.isArray(this.state.ziplines)) {
       this.state.ziplines = [];
     }
+    if (!this.state.chunkPropHp) {
+      this.state.chunkPropHp = {};
+    }
   }
 
   private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
@@ -172,6 +175,7 @@ export class FactorySimulation {
       nextEntityId: 1,
       nodes: {},
       flora: {},
+      chunkPropHp: {},
       enemies: {},
       buildings: {},
       structures: {},
@@ -559,6 +563,84 @@ export class FactorySimulation {
           return {
             ok: true,
             message: `+3 Raw Sparkleaf (${flora.hp}/${flora.maxHp} left)`,
+          };
+        }
+      }
+
+      case 'HARVEST_CHUNK_PROP': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!this.state.chunkPropHp) this.state.chunkPropHp = {};
+        const maxHp = Math.max(1, Math.min(8, Math.round(cmd.maxHp)));
+        const curHp = this.state.chunkPropHp[cmd.propKey] ?? maxHp;
+        if (curHp <= 0) return { ok: false, message: 'Already cleared' };
+
+        const nextHp = Math.max(0, curHp - 1);
+        this.state.chunkPropHp[cmd.propKey] = nextHp;
+
+        if (cmd.kind === 'boulder') {
+          if (nextHp <= 0) {
+            this.addItem(p.inventory, 'ore_regolith', 5);
+            return {
+              ok: true,
+              message: `Rock outcrop mined! +5 Regolith Aggregate (Total: ${p.inventory.ore_regolith ?? 0})`,
+            };
+          }
+          this.addItem(p.inventory, 'ore_regolith', 2);
+          return {
+            ok: true,
+            message: `+2 Regolith Aggregate (${nextHp}/${maxHp} left)`,
+          };
+        } else if (cmd.kind === 'tree') {
+          if (nextHp <= 0) {
+            this.addItem(p.inventory, 'bio_raw', 4);
+            this.addItem(p.inventory, 'bio_sparkleaf', 2);
+            return {
+              ok: true,
+              message: `Tree felled! +4 Tau-Ceti Biomass, +2 Raw Sparkleaf (Biomass: ${p.inventory.bio_raw ?? 0})`,
+            };
+          }
+          this.addItem(p.inventory, 'bio_raw', 2);
+          this.addItem(p.inventory, 'bio_sparkleaf', 1);
+          return {
+            ok: true,
+            message: `+2 Tau-Ceti Biomass, +1 Raw Sparkleaf (${nextHp}/${maxHp} left)`,
+          };
+        } else if (cmd.kind === 'bamboo') {
+          if (nextHp <= 0) {
+            this.addItem(p.inventory, 'bio_raw', 3);
+            this.addItem(p.inventory, 'bio_sparkleaf', 2);
+            return {
+              ok: true,
+              message: `Bamboo thicket cleared! +3 Tau-Ceti Biomass, +2 Raw Sparkleaf`,
+            };
+          }
+          this.addItem(p.inventory, 'bio_raw', 1);
+          this.addItem(p.inventory, 'bio_sparkleaf', 1);
+          return {
+            ok: true,
+            message: `+1 Tau-Ceti Biomass, +1 Raw Sparkleaf (${nextHp}/${maxHp} left)`,
+          };
+        } else if (cmd.kind === 'coral') {
+          if (nextHp <= 0) {
+            this.addItem(p.inventory, 'bio_sparkleaf', 3);
+            this.addItem(p.inventory, 'bio_raw', 2);
+            return {
+              ok: true,
+              message: `Alien coral harvested! +3 Raw Sparkleaf, +2 Tau-Ceti Biomass`,
+            };
+          }
+          this.addItem(p.inventory, 'bio_sparkleaf', 2);
+          return {
+            ok: true,
+            message: `+2 Raw Sparkleaf (${nextHp}/${maxHp} left)`,
+          };
+        } else {
+          // Woodland fern (1-hit crisp harvest)
+          this.addItem(p.inventory, 'bio_sparkleaf', 3);
+          return {
+            ok: true,
+            message: `Fern harvested! +3 Raw Sparkleaf (Total: ${p.inventory.bio_sparkleaf ?? 0})`,
           };
         }
       }

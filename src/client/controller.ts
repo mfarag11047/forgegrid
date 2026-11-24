@@ -20,6 +20,7 @@ import {
   ZIPLINE_PLAYER_HANG_OFFSET,
   ZIPLINE_RIDE_SPEED,
 } from '../shared/zipline';
+import { ChunkPropHitMeta } from './chunkStreamer';
 import { GamepadFrameState } from './gamepad';
 import { WorldRenderer } from './renderer';
 
@@ -41,6 +42,7 @@ export interface TargetTile {
   gz: number;
   distance: number;
   floraId?: string;
+  chunkProp?: ChunkPropHitMeta;
   ziplineId?: string;
   structureKey?: string;
   structureHit?: StructureHitInfo;

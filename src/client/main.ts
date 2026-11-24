@@ -48,6 +48,7 @@ import {
   ZIPLINE_MAX_LENGTH,
   ZIPLINE_POST_HEIGHT,
 } from '../shared/zipline';
+import { ChunkPropHitMeta } from './chunkStreamer';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
 import { mountItemShowcase } from './itemMeshes';
@@ -366,6 +367,30 @@ function performFloraStrike(floraId: string): void {
     type: 'HARVEST_FLORA',
     playerId: transport.localPlayerId,
     floraId,
+  });
+  if (res.message) ui.showToast(res.message);
+}
+
+function performChunkPropStrike(prop: ChunkPropHitMeta, hitX?: number, hitY?: number, hitZ?: number): void {
+  renderer.viewmodel.triggerAction('mine');
+  const sparkColor =
+    prop.kind === 'boulder'
+      ? '#cbd5e1'
+      : prop.kind === 'coral'
+        ? '#c084fc'
+        : prop.kind === 'fern'
+          ? '#4ade80'
+          : '#b8e617';
+  const impactPt = controller.position
+    .clone()
+    .set(hitX ?? prop.x, hitY ?? prop.y + 0.8, hitZ ?? prop.z);
+  renderer.spawnImpactSparks(impactPt, sparkColor, 7);
+  const res = transport.sendCommand({
+    type: 'HARVEST_CHUNK_PROP',
+    playerId: transport.localPlayerId,
+    propKey: prop.propKey,
+    kind: prop.kind,
+    maxHp: prop.maxHp,
   });
   if (res.message) ui.showToast(res.message);
 }
@@ -919,6 +944,15 @@ function performPrimaryAction(): void {
           floraId: target.floraId,
         });
         if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
+      } else if (target?.chunkProp) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_CHUNK_PROP',
+          playerId: transport.localPlayerId,
+          propKey: target.chunkProp.propKey,
+          kind: target.chunkProp.kind,
+          maxHp: target.chunkProp.maxHp,
+        });
+        if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
       }
       return;
     }
@@ -990,6 +1024,15 @@ function performPrimaryAction(): void {
           floraId: target.floraId,
         });
         if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
+      } else if (target?.chunkProp) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_CHUNK_PROP',
+          playerId: transport.localPlayerId,
+          propKey: target.chunkProp.propKey,
+          kind: target.chunkProp.kind,
+          maxHp: target.chunkProp.maxHp,
+        });
+        if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
       }
       return;
     }
@@ -1050,6 +1093,15 @@ function performPrimaryAction(): void {
           floraId: target.floraId,
         });
         if (res.message) ui.showToast(`Arc Strike: ${res.message}`);
+      } else if (target?.chunkProp && target.distance <= 6) {
+        const res = transport.sendCommand({
+          type: 'HARVEST_CHUNK_PROP',
+          playerId: transport.localPlayerId,
+          propKey: target.chunkProp.propKey,
+          kind: target.chunkProp.kind,
+          maxHp: target.chunkProp.maxHp,
+        });
+        if (res.message) ui.showToast(`Arc Strike: ${res.message}`);
       }
       return;
     }
@@ -1079,6 +1131,9 @@ function performPrimaryAction(): void {
     if (target.floraId && state.flora[target.floraId]) {
       performFloraStrike(target.floraId);
       mineRepeatTimer = MINE_REPEAT_INTERVAL;
+    } else if (target.chunkProp) {
+      performChunkPropStrike(target.chunkProp, target.hitX, target.hitY, target.hitZ);
+      mineRepeatTimer = MINE_REPEAT_INTERVAL;
     } else if (state.buildings[key]) {
       renderer.viewmodel.triggerAction('inspect');
       ui.openInspector(target.gx, target.gz, state);
@@ -1102,7 +1157,7 @@ function performPrimaryAction(): void {
       performZiplineDismantleAction(target.ziplineId);
       return;
     }
-    const bKey = !target.floraId && !target.structureKey ? tileKey(target.gx, target.gz) : null;
+    const bKey = !target.floraId && !target.chunkProp && !target.structureKey ? tileKey(target.gx, target.gz) : null;
     if (bKey && state.buildings[bKey]) {
       performDismantleAction(target.gx, target.gz);
     } else if (target.structureKey && state.structures[target.structureKey]) {
@@ -1616,13 +1671,27 @@ function frame(now: number): void {
     const mineTarget = controller.getTargetTile(renderer, true);
     const mineState = transport.getWorldState();
     const hitFlora = mineTarget?.floraId ? mineState.flora[mineTarget.floraId] : undefined;
-    const hitNode = mineTarget && !hitFlora ? mineState.nodes[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
-    const hitBuilding = mineTarget && !hitFlora ? mineState.buildings[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
+    const hitChunkProp =
+      !hitFlora &&
+      mineTarget?.chunkProp &&
+      (mineState.chunkPropHp?.[mineTarget.chunkProp.propKey] ?? mineTarget.chunkProp.maxHp) > 0
+        ? mineTarget.chunkProp
+        : undefined;
+    const hitNode =
+      mineTarget && !hitFlora && !hitChunkProp ? mineState.nodes[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
+    const hitBuilding =
+      mineTarget && !hitFlora && !hitChunkProp ? mineState.buildings[tileKey(mineTarget.gx, mineTarget.gz)] : undefined;
 
     if (hitFlora) {
       mineRepeatTimer -= dt;
       if (mineRepeatTimer <= 0) {
         performFloraStrike(hitFlora.id);
+        mineRepeatTimer = MINE_REPEAT_INTERVAL;
+      }
+    } else if (hitChunkProp) {
+      mineRepeatTimer -= dt;
+      if (mineRepeatTimer <= 0) {
+        performChunkPropStrike(hitChunkProp, mineTarget?.hitX, mineTarget?.hitY, mineTarget?.hitZ);
         mineRepeatTimer = MINE_REPEAT_INTERVAL;
       }
     } else if (mineTarget && hitNode && !hitBuilding) {
@@ -1721,7 +1790,9 @@ function frame(now: number): void {
     const dZiplineId =
       dTarget?.ziplineId && (state.ziplines ?? []).some((z) => z.id === dTarget.ziplineId) ? dTarget.ziplineId : null;
     const dBuildingKey =
-      dTarget && !dZiplineId && !dTarget.floraId && !dTarget.structureKey ? tileKey(dTarget.gx, dTarget.gz) : null;
+      dTarget && !dZiplineId && !dTarget.floraId && !dTarget.chunkProp && !dTarget.structureKey
+        ? tileKey(dTarget.gx, dTarget.gz)
+        : null;
     const dBuilding = dBuildingKey ? state.buildings[dBuildingKey] : undefined;
     const dStructureKey =
       !dZiplineId && dTarget?.structureKey && state.structures[dTarget.structureKey] ? dTarget.structureKey : null;
@@ -2183,6 +2254,27 @@ function frame(now: number): void {
           ? `${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span>${lenStr} &nbsp;•&nbsp; `
           : `Zipline${lenStr} &nbsp;•&nbsp; `;
       ui.setTargetPromptHtml(`${rideStr}${dismantleGlyph} Dismantle`);
+    } else if (target.chunkProp) {
+      const cp = target.chunkProp;
+      const curHp = state.chunkPropHp?.[cp.propKey] ?? cp.maxHp;
+      const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
+      if (cp.kind === 'boulder') {
+        ui.setTargetPromptHtml(`${holdGlyph} Mine ${cp.label} (${curHp}/${cp.maxHp}) — Yields Regolith Aggregate`);
+      } else if (cp.kind === 'tree') {
+        ui.setTargetPromptHtml(
+          `${holdGlyph} Harvest ${cp.label} (${curHp}/${cp.maxHp}) — Yields Tau-Ceti Biomass &amp; Sparkleaf`
+        );
+      } else if (cp.kind === 'bamboo') {
+        ui.setTargetPromptHtml(
+          `${holdGlyph} Clear ${cp.label} (${curHp}/${cp.maxHp}) — Yields Tau-Ceti Biomass &amp; Sparkleaf`
+        );
+      } else if (cp.kind === 'coral') {
+        ui.setTargetPromptHtml(
+          `${holdGlyph} Harvest ${cp.label} (${curHp}/${cp.maxHp}) — Yields Raw Sparkleaf &amp; Biomass`
+        );
+      } else {
+        ui.setTargetPromptHtml(`${holdGlyph} Harvest ${cp.label} (${curHp}/${cp.maxHp}) — Yields Raw Sparkleaf`);
+      }
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
