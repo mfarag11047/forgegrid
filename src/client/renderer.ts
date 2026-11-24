@@ -55,7 +55,7 @@ import {
   WorldState,
   ZiplineEntity,
 } from '../shared/types';
-import { getBiomeAt, getTerrainHeight } from '../shared/worldGen';
+import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
 import { ChunkPropHitMeta, WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
@@ -401,7 +401,17 @@ export class WorldRenderer {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly viewmodel: FirstPersonViewmodel;
   public readonly chunkStreamer: WorldChunkStreamer;
+  private sceneBgColor: THREE.Color;
+  private sceneFog: THREE.FogExp2;
+  private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private playerFillLight: THREE.PointLight;
+  private currentCanopy = 0;
+  private readonly atmoColorScratch = new THREE.Color();
+  private readonly atmoSkyScratch = new THREE.Color();
+  private readonly atmoGroundScratch = new THREE.Color();
+  private readonly atmoSunScratch = new THREE.Color();
 
   private nodeMeshes = new Map<string, THREE.Group>();
   private floraMeshes = new Map<
@@ -589,12 +599,20 @@ export class WorldRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(MARATHON_PALETTE.skyHorizon);
-    this.scene.fog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0092);
+    this.sceneBgColor = new THREE.Color(MARATHON_PALETTE.fogColor);
+    this.scene.background = this.sceneBgColor;
+    this.sceneFog = new THREE.FogExp2(MARATHON_PALETTE.fogColor, 0.0155);
+    this.scene.fog = this.sceneFog;
 
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 650);
     this.viewmodel = new FirstPersonViewmodel();
     this.camera.add(this.viewmodel.root);
+
+    // Subtle short-range suit bounce light (falls off cleanly past ~14m) so dark carbon machinery,
+    // rocks, and crevices stay crisp up close while forest corridors & distant shadows remain moody!
+    this.playerFillLight = new THREE.PointLight('#dceef2', 1.35, 14, 1.15);
+    this.playerFillLight.position.set(0, 0.12, -0.45);
+    this.camera.add(this.playerFillLight);
     this.scene.add(this.camera);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -603,13 +621,13 @@ export class WorldRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.0;
 
-    // Procedural Tau Ceti IV PBR Environment Map (IBL) so metallic & dark matte-carbon surfaces
-    // reflect sky/horizon/ground bounce light instead of crushing to pitch black in shadow!
+    // Moody high-contrast Tau Ceti IV PBR Environment Map (IBL): feeds crisp metallic & dark-carbon
+    // specular/Fresnel edge reflections without flooding forest shadows with milky diffuse wash!
     const envMap = this.createOutdoorEnvironmentMap();
     this.scene.environment = envMap;
-    this.scene.environmentIntensity = 0.88;
+    this.scene.environmentIntensity = 0.68;
 
     this.beltSurfaceTexByTier = {
       belt: createMarathonBeltTexture(MARATHON_PALETTE.acidLime, 1),
@@ -619,16 +637,14 @@ export class WorldRenderer {
       belt_mk5: createMarathonBeltTexture(MARATHON_PALETTE.magenta, 5),
     };
 
-    // Golden-mist Tau Ceti forest sunlight + lifted mossy ground bounce so shaded dark parts stay readable
-    const hemi = new THREE.HemisphereLight('#eef7f0', '#637a65', 1.28);
+    // Moody Tau Ceti overcast mist sky over rich pine-moss shadow floor (deep shadows without black crush)
+    const hemi = new THREE.HemisphereLight('#b4cec8', '#334538', 0.86);
     this.scene.add(hemi);
+    this.hemiLight = hemi;
 
-    // Gentle ambient shadow floor preventing deep dark crevices from crushing to pure black
-    const ambientFloor = new THREE.AmbientLight('#c2d2dc', 0.24);
-    this.scene.add(ambientFloor);
-
-    const sun = new THREE.DirectionalLight('#fff2d6', 1.52);
-    sun.position.set(42, 42, -28);
+    // Warm low-angle Tau Ceti sun slicing long dramatic shadows across factory decks & forest canopies
+    const sun = new THREE.DirectionalLight('#ffe4ba', 1.68);
+    sun.position.set(48, 33, -30);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 2;
@@ -643,14 +659,11 @@ export class WorldRenderer {
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    // Opposite-angle cool skylight fill + soft side bounce so every face of dark machinery has crisp form separation
-    const rim = new THREE.DirectionalLight('#a2dce0', 0.62);
+    // Opposite-angle Marathon cool teal rim light for crisp silhouette & form separation on dark carbon metal
+    const rim = new THREE.DirectionalLight('#7ecbd0', 0.36);
     rim.position.set(-28, 18, 24);
     this.scene.add(rim);
-
-    const sideBounce = new THREE.DirectionalLight('#dbe4ec', 0.34);
-    sideBounce.position.set(22, 14, 34);
-    this.scene.add(sideBounce);
+    this.rimLight = rim;
 
     // Spatial active-view chunk streamer (seamless chunk-streamed terrain + grass, ferns, rocks, marsh lagoons & frontier outposts)
     this.chunkStreamer = new WorldChunkStreamer(this.scene);
@@ -691,22 +704,23 @@ export class WorldRenderer {
     pmrem.compileEquirectangularShader();
 
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color('#c8dcd6');
+    envScene.background = new THREE.Color('#5f7671');
 
-    // Upper sky dome + lower mossy-earth bounce hemisphere
+    // Moody overcast Tau Ceti sky dome + deep pine-earth lower hemisphere so metallic & dark carbon
+    // surfaces catch crisp grazing speculars while shadows keep rich forest contrast
     const skyGeo = new THREE.SphereGeometry(20, 24, 16);
     const skyPos = skyGeo.attributes.position;
     const skyCols = new Float32Array(skyPos.count * 3);
-    const cZenith = new THREE.Color('#a4c8d8');
-    const cHorizon = new THREE.Color('#e6f2e8');
-    const cGround = new THREE.Color('#6b7f68');
+    const cZenith = new THREE.Color('#536e7c');
+    const cHorizon = new THREE.Color('#95ada6');
+    const cGround = new THREE.Color('#304237');
     const tmp = new THREE.Color();
     for (let i = 0; i < skyPos.count; i++) {
       const ny = skyPos.getY(i) / 20;
       if (ny >= 0) {
-        tmp.copy(cHorizon).lerp(cZenith, Math.pow(ny, 0.7));
+        tmp.copy(cHorizon).lerp(cZenith, Math.pow(ny, 0.72));
       } else {
-        tmp.copy(cHorizon).lerp(cGround, Math.pow(-ny, 0.55));
+        tmp.copy(cHorizon).lerp(cGround, Math.pow(-ny, 0.52));
       }
       skyCols[i * 3] = tmp.r;
       skyCols[i * 3 + 1] = tmp.g;
@@ -719,29 +733,29 @@ export class WorldRenderer {
     );
     envScene.add(skyDome);
 
-    // Soft bright sun disc aligned with main sun azimuth (42, 42, -28) for clean metallic speculars
+    // Focused golden sun disc aligned with low-angle sun (48, 33, -30) for crisp specular glints on metal/carbon
     const sunCard = new THREE.Mesh(
-      new THREE.CircleGeometry(4.2, 20),
-      new THREE.MeshBasicMaterial({ color: '#fffaf0', side: THREE.DoubleSide })
+      new THREE.CircleGeometry(3.5, 20),
+      new THREE.MeshBasicMaterial({ color: '#fff3d8', side: THREE.DoubleSide })
     );
-    sunCard.position.set(10.5, 10.5, -7.0);
+    sunCard.position.set(12.0, 8.2, -7.5);
     sunCard.lookAt(0, 0, 0);
     envScene.add(sunCard);
 
-    // Two broad soft sky-fill bounce cards on opposite azimuths so shaded dark carbon catches grazing rim highlights
+    // Compact cool grazing rim cards so dark carbon bevels & machine ribs separate cleanly without washing out matte shadows
     const fillCardA = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 9),
-      new THREE.MeshBasicMaterial({ color: '#d4ecec', side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(10.5, 6.2),
+      new THREE.MeshBasicMaterial({ color: '#a8cfd4', side: THREE.DoubleSide })
     );
-    fillCardA.position.set(-10, 6.5, 9);
+    fillCardA.position.set(-10.5, 6.0, 9.5);
     fillCardA.lookAt(0, 0, 0);
     envScene.add(fillCardA);
 
     const fillCardB = new THREE.Mesh(
-      new THREE.PlaneGeometry(13, 8),
-      new THREE.MeshBasicMaterial({ color: '#e2ece4', side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(9.5, 5.6),
+      new THREE.MeshBasicMaterial({ color: '#b2c6be', side: THREE.DoubleSide })
     );
-    fillCardB.position.set(8, 5, 11);
+    fillCardB.position.set(8.5, 4.8, 11.0);
     fillCardB.lookAt(0, 0, 0);
     envScene.add(fillCardB);
 
@@ -893,13 +907,13 @@ export class WorldRenderer {
     pinkMoon.position.set(-48, 120, -320);
     skyGroup.add(pinkMoon);
 
-    // Warm golden morning sun glow peeking behind the eastern frontier horizon
+    // Warm golden haze sun peeking softly behind the eastern mist horizon
     const sunGlow = new THREE.Mesh(
       new THREE.SphereGeometry(28, 20, 16),
       new THREE.MeshBasicMaterial({
-        color: '#fff6d6',
+        color: '#ffe6b5',
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.34,
         fog: false,
       })
     );
@@ -1052,6 +1066,103 @@ export class WorldRenderer {
     this.scene.add(g);
   }
 
+  // Pre-allocated atmospheric biome & canopy palette constants (zero per-frame allocations)
+  private static readonly ATMO_FOG_MEADOW = new THREE.Color('#667b75');
+  private static readonly ATMO_FOG_MARSH = new THREE.Color('#425d5b');
+  private static readonly ATMO_FOG_CRYO = new THREE.Color('#4f434e');
+  private static readonly ATMO_FOG_BASALT = new THREE.Color('#505f6c');
+  private static readonly ATMO_FOG_AMBER = new THREE.Color('#6b584b');
+  private static readonly ATMO_FOG_CANOPY = new THREE.Color('#344842');
+  private static readonly ATMO_SKY_OPEN = new THREE.Color('#b4cec8');
+  private static readonly ATMO_SKY_CANOPY = new THREE.Color('#6a8c80');
+  private static readonly ATMO_GROUND_OPEN = new THREE.Color('#334538');
+  private static readonly ATMO_GROUND_CANOPY = new THREE.Color('#223228');
+  private static readonly ATMO_SUN_OPEN = new THREE.Color('#ffe4ba');
+  private static readonly ATMO_SUN_CANOPY = new THREE.Color('#d4e1c2');
+
+  /**
+   * Smoothly adapts atmospheric mist density, horizon tint, filtered canopy sunlight,
+   * and close-range suit fill based on local biome weights and live overhead tree canopy.
+   * Stepping into dense forest/jungle deepens shadows & brings fog closer; clearing trees
+   * naturally opens the canopy and restores warm sunlight.
+   */
+  private updateAtmosphere(state: WorldState, dt: number): void {
+    const px = this.camera.position.x;
+    const pz = this.camera.position.z;
+
+    // 1. Live overhead canopy density from streamed trees/bamboo/mega-trees + nearby starter flora trees
+    let targetCanopy = this.chunkStreamer.getLocalCanopyDensity(px, pz, state.chunkPropHp);
+    if (targetCanopy < 1) {
+      let floraCover = 0;
+      for (const f of Object.values(state.flora)) {
+        if (f.kind !== 'tree') continue;
+        const d = Math.hypot(f.x - px, f.z - pz);
+        if (d < 11) {
+          const u = 1 - d / 11;
+          floraCover += u * u * 0.42;
+        }
+      }
+      targetCanopy = Math.min(1, targetCanopy + floraCover);
+    }
+
+    const blendRate = Math.min(1, Math.max(0.02, dt * 2.2));
+    this.currentCanopy += (targetCanopy - this.currentCanopy) * blendRate;
+    const c = this.currentCanopy;
+
+    // 2. Smoothly blend biome fog color & base distance haze
+    const w = getBiomeWeights(px, pz);
+    this.atmoColorScratch.setRGB(
+      WorldRenderer.ATMO_FOG_MEADOW.r * w.starter_meadow +
+        WorldRenderer.ATMO_FOG_MARSH.r * w.marsh_lagoon +
+        WorldRenderer.ATMO_FOG_CRYO.r * w.cryo_timber +
+        WorldRenderer.ATMO_FOG_BASALT.r * w.basalt_ridge +
+        WorldRenderer.ATMO_FOG_AMBER.r * w.amber_canyon,
+      WorldRenderer.ATMO_FOG_MEADOW.g * w.starter_meadow +
+        WorldRenderer.ATMO_FOG_MARSH.g * w.marsh_lagoon +
+        WorldRenderer.ATMO_FOG_CRYO.g * w.cryo_timber +
+        WorldRenderer.ATMO_FOG_BASALT.g * w.basalt_ridge +
+        WorldRenderer.ATMO_FOG_AMBER.g * w.amber_canyon,
+      WorldRenderer.ATMO_FOG_MEADOW.b * w.starter_meadow +
+        WorldRenderer.ATMO_FOG_MARSH.b * w.marsh_lagoon +
+        WorldRenderer.ATMO_FOG_CRYO.b * w.cryo_timber +
+        WorldRenderer.ATMO_FOG_BASALT.b * w.basalt_ridge +
+        WorldRenderer.ATMO_FOG_AMBER.b * w.amber_canyon
+    );
+
+    const biomeFogDensity =
+      0.0155 * w.starter_meadow +
+      0.0195 * w.marsh_lagoon +
+      0.019 * w.cryo_timber +
+      0.0165 * w.basalt_ridge +
+      0.016 * w.amber_canyon;
+
+    // Deepen fog tint & pull mist closer under dense forest / jungle canopy
+    this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62);
+    const targetFogDensity = biomeFogDensity + c * 0.0095;
+
+    this.sceneFog.color.lerp(this.atmoColorScratch, blendRate);
+    this.sceneBgColor.copy(this.sceneFog.color);
+    this.sceneFog.density += (targetFogDensity - this.sceneFog.density) * blendRate;
+
+    // 3. Modulate filtered sunlight, shadow hemisphere, IBL, exposure & close-range suit fill
+    this.atmoSunScratch.copy(WorldRenderer.ATMO_SUN_OPEN).lerp(WorldRenderer.ATMO_SUN_CANOPY, c);
+    this.sunLight.color.copy(this.atmoSunScratch);
+    this.sunLight.intensity = 1.68 - c * 0.58;
+
+    this.atmoSkyScratch.copy(WorldRenderer.ATMO_SKY_OPEN).lerp(WorldRenderer.ATMO_SKY_CANOPY, c);
+    this.atmoGroundScratch.copy(WorldRenderer.ATMO_GROUND_OPEN).lerp(WorldRenderer.ATMO_GROUND_CANOPY, c);
+    this.hemiLight.color.copy(this.atmoSkyScratch);
+    this.hemiLight.groundColor.copy(this.atmoGroundScratch);
+    this.hemiLight.intensity = 0.86 - c * 0.24;
+
+    this.rimLight.intensity = 0.36 - c * 0.08;
+    this.scene.environmentIntensity = 0.68 - c * 0.14;
+    this.renderer.toneMappingExposure = 1.0 - c * 0.09;
+
+    // Gently boost close-range suit readability fill in deep canopy so dark machinery/rocks up close never disappear
+    this.playerFillLight.intensity = 1.35 + c * 0.4;
+  }
+
   public sync(
     state: WorldState,
     localPlayerId: string,
@@ -1077,12 +1188,15 @@ export class WorldRenderer {
     const snapZ = Math.round(this.camera.position.z / 2) * 2;
     const snapY = Math.round(this.camera.position.y / 2) * 2;
     this.sunLight.target.position.set(snapX, snapY, snapZ);
-    this.sunLight.position.set(snapX + 42, snapY + 42, snapZ - 28);
+    this.sunLight.position.set(snapX + 48, snapY + 33, snapZ - 30);
 
     // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors + hide destroyed trees/rocks
     const oreList = Object.values(state.nodes);
     this.chunkStreamer.update(this.camera, oreList, syncDt, state.chunkPropHp);
     const viewFrustum = this.chunkStreamer.getFrustum(this.camera);
+
+    // 0b. Dynamic Forest Canopy & Biome Atmospheric Lighting / Fog
+    this.updateAtmosphere(state, syncDt);
 
     // 1. Sync resource nodes (solid mineral deposits & ground liquid/gas fissures + frustum culled)
     for (const [key, node] of Object.entries(state.nodes)) {

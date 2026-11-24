@@ -117,6 +117,14 @@ export interface ChunkPropHitMeta {
   z: number;
 }
 
+interface CanopyPoint {
+  x: number;
+  z: number;
+  radius: number;
+  weight: number;
+  propKey?: string;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -131,6 +139,7 @@ interface LoadedChunk {
   harvestableMeshes: THREE.InstancedMesh[];
   propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
   appliedDestroyed: Set<string>;
+  canopyPoints: CanopyPoint[];
   disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh>;
 }
 
@@ -594,6 +603,32 @@ export class WorldChunkStreamer {
     this.stats.detailChunks = detailChunks;
   }
 
+  /**
+   * Computes a smooth 0..1 overhead forest/jungle canopy density factor around `(wx, wz)`.
+   * Automatically ignores trees/bamboo that the player has chopped down or blasted away!
+   */
+  public getLocalCanopyDensity(wx: number, wz: number, chunkPropHp?: Record<string, number>): number {
+    const pcx = Math.floor(wx / CHUNK_SIZE);
+    const pcz = Math.floor(wz / CHUNK_SIZE);
+    let cover = 0;
+
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = this.chunks.get(`${pcx + dx},${pcz + dz}`);
+        if (!chunk || chunk.canopyPoints.length === 0) continue;
+        for (const pt of chunk.canopyPoints) {
+          if (pt.propKey && chunkPropHp?.[pt.propKey] === 0) continue;
+          const dist = Math.hypot(pt.x - wx, pt.z - wz);
+          if (dist >= pt.radius) continue;
+          const u = 1 - dist / pt.radius;
+          cover += u * u * pt.weight;
+        }
+      }
+    }
+
+    return Math.min(1, cover / 1.05);
+  }
+
   /** Immediately preloads all terrain chunks within 104m around `(wx, wz)` (called on startup for zero frame-0 delay). */
   public preloadTerrainAround(wx: number, wz: number): void {
     const pcx = Math.floor(wx / CHUNK_SIZE);
@@ -845,6 +880,45 @@ export class WorldChunkStreamer {
     const harvestableMeshes: THREE.InstancedMesh[] = [];
     const propInstances = new Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
     const appliedDestroyed = new Set<string>();
+    const canopyPoints: CanopyPoint[] = [];
+
+    for (let i = 0; i < content.canopyTrees.length; i++) {
+      const t = content.canopyTrees[i];
+      canopyPoints.push({
+        x: t.x,
+        z: t.z,
+        radius: 8.5 + t.crownScale * 4.8,
+        weight: 0.48,
+        propKey: chunkPropKey(cx, cz, 'tree', i),
+      });
+    }
+    for (let i = 0; i < content.bambooClusters.length; i++) {
+      const b = content.bambooClusters[i];
+      canopyPoints.push({
+        x: b.x,
+        z: b.z,
+        radius: 7.5 + b.scaleX * 3.6,
+        weight: 0.4,
+        propKey: chunkPropKey(cx, cz, 'bamboo', i),
+      });
+    }
+    for (const lm of content.landmarks) {
+      if (lm.kind === 'titan_tree') {
+        canopyPoints.push({
+          x: lm.x,
+          z: lm.z,
+          radius: 19 * (lm.scale || 1),
+          weight: 0.85,
+        });
+      } else if (lm.kind === 'crimson_cairn_grove') {
+        canopyPoints.push({
+          x: lm.x,
+          z: lm.z,
+          radius: 15 * (lm.scale || 1),
+          weight: 0.65,
+        });
+      }
+    }
 
     const registerPropBinding = (pKey: string, mesh: THREE.InstancedMesh, index: number) => {
       let arr = propInstances.get(pKey);
@@ -1279,6 +1353,7 @@ export class WorldChunkStreamer {
       harvestableMeshes,
       propInstances,
       appliedDestroyed,
+      canopyPoints,
       disposables,
     });
   }
