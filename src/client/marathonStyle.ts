@@ -6,8 +6,8 @@ import * as THREE from 'three';
  * to keep visual cohesion across the world, buildings, props, and runner viewmodel.
  */
 export const MARATHON_PALETTE = {
-  carbon: '#14181f',
-  slateDark: '#232933',
+  carbon: '#262e39',
+  slateDark: '#343e4c',
   concrete: '#6e7780',
   concreteLight: '#9aa4ae',
   chalkWhite: '#eceff2',
@@ -1122,13 +1122,13 @@ export function createMarathonBeltTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Tier-specific base belt material
-  ctx.fillStyle = tier === 5 ? '#101218' : tier === 4 ? '#131a26' : tier === 3 ? '#1e2229' : '#161a21';
+  // Tier-specific base belt material (lifted charcoal-rubber albedo so tread ribs stay crisp in shadow)
+  ctx.fillStyle = tier === 5 ? '#1f232e' : tier === 4 ? '#212b3d' : tier === 3 ? '#2c323d' : '#252c36';
   ctx.fillRect(0, 0, size, size);
 
   if (tier <= 2) {
-    // Matte-black ribbed rubber chevron tread
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    // Matte-carbon ribbed rubber chevron tread
+    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
     ctx.lineWidth = 6;
     for (let y = 16; y < size + 32; y += 32) {
       ctx.beginPath();

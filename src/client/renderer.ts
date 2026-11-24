@@ -551,7 +551,13 @@ export class WorldRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.12;
+
+    // Procedural Tau Ceti IV PBR Environment Map (IBL) so metallic & dark matte-carbon surfaces
+    // reflect sky/horizon/ground bounce light instead of crushing to pitch black in shadow!
+    const envMap = this.createOutdoorEnvironmentMap();
+    this.scene.environment = envMap;
+    this.scene.environmentIntensity = 0.88;
 
     this.beltSurfaceTexByTier = {
       belt: createMarathonBeltTexture(MARATHON_PALETTE.acidLime, 1),
@@ -561,11 +567,15 @@ export class WorldRenderer {
       belt_mk5: createMarathonBeltTexture(MARATHON_PALETTE.magenta, 5),
     };
 
-    // Golden-mist Tau Ceti forest sunlight + cool marsh skylight bounce
-    const hemi = new THREE.HemisphereLight('#dcead6', '#283629', 0.92);
+    // Golden-mist Tau Ceti forest sunlight + lifted mossy ground bounce so shaded dark parts stay readable
+    const hemi = new THREE.HemisphereLight('#eef7f0', '#637a65', 1.28);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffefd1', 1.6);
+    // Gentle ambient shadow floor preventing deep dark crevices from crushing to pure black
+    const ambientFloor = new THREE.AmbientLight('#c2d2dc', 0.24);
+    this.scene.add(ambientFloor);
+
+    const sun = new THREE.DirectionalLight('#fff2d6', 1.52);
     sun.position.set(42, 42, -28);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -581,10 +591,14 @@ export class WorldRenderer {
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    // Subtle cool sky/marsh fill from opposite angle
-    const rim = new THREE.DirectionalLight('#6dd5c7', 0.35);
-    rim.position.set(-28, 16, 22);
+    // Opposite-angle cool skylight fill + soft side bounce so every face of dark machinery has crisp form separation
+    const rim = new THREE.DirectionalLight('#a2dce0', 0.62);
+    rim.position.set(-28, 18, 24);
     this.scene.add(rim);
+
+    const sideBounce = new THREE.DirectionalLight('#dbe4ec', 0.34);
+    sideBounce.position.set(22, 14, 34);
+    this.scene.add(sideBounce);
 
     // Sculpted 3D Tau Ceti IV heightfield terrain (flat starter valley & outpost plateaus, rolling hills, outer mountain ring)
     this.groundPlane = this.createSculptedTerrainMesh();
@@ -616,6 +630,76 @@ export class WorldRenderer {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+  }
+
+  /**
+   * Generates a lightweight procedural outdoor Tau Ceti IV PBR environment map via PMREMGenerator.
+   * Supplies realistic sky/horizon/mossy-ground IBL reflections so metallic and dark matte-carbon
+   * textures retain crisp bevel, rib, and surface detail instead of reflecting pure black.
+   */
+  private createOutdoorEnvironmentMap(): THREE.Texture {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color('#c8dcd6');
+
+    // Upper sky dome + lower mossy-earth bounce hemisphere
+    const skyGeo = new THREE.SphereGeometry(20, 24, 16);
+    const skyPos = skyGeo.attributes.position;
+    const skyCols = new Float32Array(skyPos.count * 3);
+    const cZenith = new THREE.Color('#a4c8d8');
+    const cHorizon = new THREE.Color('#e6f2e8');
+    const cGround = new THREE.Color('#6b7f68');
+    const tmp = new THREE.Color();
+    for (let i = 0; i < skyPos.count; i++) {
+      const ny = skyPos.getY(i) / 20;
+      if (ny >= 0) {
+        tmp.copy(cHorizon).lerp(cZenith, Math.pow(ny, 0.7));
+      } else {
+        tmp.copy(cHorizon).lerp(cGround, Math.pow(-ny, 0.55));
+      }
+      skyCols[i * 3] = tmp.r;
+      skyCols[i * 3 + 1] = tmp.g;
+      skyCols[i * 3 + 2] = tmp.b;
+    }
+    skyGeo.setAttribute('color', new THREE.BufferAttribute(skyCols, 3));
+    const skyDome = new THREE.Mesh(
+      skyGeo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })
+    );
+    envScene.add(skyDome);
+
+    // Soft bright sun disc aligned with main sun azimuth (42, 42, -28) for clean metallic speculars
+    const sunCard = new THREE.Mesh(
+      new THREE.CircleGeometry(4.2, 20),
+      new THREE.MeshBasicMaterial({ color: '#fffaf0', side: THREE.DoubleSide })
+    );
+    sunCard.position.set(10.5, 10.5, -7.0);
+    sunCard.lookAt(0, 0, 0);
+    envScene.add(sunCard);
+
+    // Two broad soft sky-fill bounce cards on opposite azimuths so shaded dark carbon catches grazing rim highlights
+    const fillCardA = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 9),
+      new THREE.MeshBasicMaterial({ color: '#d4ecec', side: THREE.DoubleSide })
+    );
+    fillCardA.position.set(-10, 6.5, 9);
+    fillCardA.lookAt(0, 0, 0);
+    envScene.add(fillCardA);
+
+    const fillCardB = new THREE.Mesh(
+      new THREE.PlaneGeometry(13, 8),
+      new THREE.MeshBasicMaterial({ color: '#e2ece4', side: THREE.DoubleSide })
+    );
+    fillCardB.position.set(8, 5, 11);
+    fillCardB.lookAt(0, 0, 0);
+    envScene.add(fillCardB);
+
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    skyGeo.dispose();
+    pmrem.dispose();
+    return envRT.texture;
   }
 
   private createSculptedTerrainMesh(): THREE.Mesh {
@@ -15891,8 +15975,10 @@ export class WorldRenderer {
     const center = box.getCenter(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z, 1.2);
 
-    // Camera-relative 3-point Marathon studio lighting so every hero angle is brightly & cleanly lit
-    thumbScene.add(new THREE.HemisphereLight('#eaf3fb', '#212c38', 1.2));
+    // Camera-relative 3-point Marathon studio lighting + shared IBL so dark carbon & metallic parts shine clearly
+    thumbScene.environment = this.scene.environment;
+    thumbScene.environmentIntensity = 0.85;
+    thumbScene.add(new THREE.HemisphereLight('#eef5fc', '#4a5a6c', 1.35));
     const lightDist = Math.max(8, maxDim * 2.2);
     const keyAz = azRad + 0.55;
     const keyLight = new THREE.DirectionalLight('#ffffff', 1.75);

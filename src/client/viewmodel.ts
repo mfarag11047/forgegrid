@@ -89,7 +89,7 @@ export class FirstPersonViewmodel {
     });
     const suitPrimary = new THREE.MeshStandardMaterial({ map: runnerShellTex, roughness: 0.34, metalness: 0.15 });
     const armorDark = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.42, metalness: 0.55 });
-    const gloveMat = new THREE.MeshStandardMaterial({ color: '#1f2630', roughness: 0.65, metalness: 0.25 });
+    const gloveMat = new THREE.MeshStandardMaterial({ color: '#2e3746', roughness: 0.62, metalness: 0.25 });
     const trimAccent = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.acidLime,
       emissive: MARATHON_PALETTE.acidLime,
@@ -245,12 +245,12 @@ export class FirstPersonViewmodel {
     this.swayGroup.add(this.batonSlashArcGroup);
 
     // Dedicated dual-light viewmodel rig so held 3D items catch crisp metallic speculars & rim light
-    const vmKeyLight = new THREE.PointLight('#fff8f0', 0.85, 3.6);
+    const vmKeyLight = new THREE.PointLight('#fff8f0', 0.96, 3.8);
     vmKeyLight.position.set(-0.22, 0.38, -0.14);
     this.root.add(vmKeyLight);
 
-    const vmRimLight = new THREE.PointLight('#cce8ff', 0.45, 2.8);
-    vmRimLight.position.set(0.45, 0.15, -0.55);
+    const vmRimLight = new THREE.PointLight('#d4ecff', 0.68, 3.2);
+    vmRimLight.position.set(0.45, 0.18, -0.52);
     this.root.add(vmRimLight);
 
     this.setTool('interact', true);
