@@ -141,6 +141,192 @@ const FLAT_BELT_PROFILE: BeltElevationProfile = {
   isFlat: true,
 };
 
+interface PipeElevationProfile {
+  /** Border elevation offsets relative to tile baseY for N(0), E(1), S(2), W(3). */
+  ry: [number, number, number, number];
+  /** Outward vertical slope (dy/ds moving outward from tile center toward each border) for N(0), E(1), S(2), W(3). */
+  slopeOut: [number, number, number, number];
+  /** Local ground elevation offset relative to tile baseY under the tile's support bracket. */
+  supportGroundRelY: number;
+  /** Stable signature for mesh rebuild checks. */
+  sig: string;
+  /** True when all active borders are completely flat and level. */
+  isFlat: boolean;
+}
+
+const FLAT_PIPE_PROFILE: PipeElevationProfile = {
+  ry: [0, 0, 0, 0],
+  slopeOut: [0, 0, 0, 0],
+  supportGroundRelY: 0,
+  sig: 'flat',
+  isFlat: true,
+};
+
+/**
+ * Exact C1-continuous 3D cubic-Hermite curve for a Fluid Pipe segment:
+ * - `'linear'`: straight horizontal path (full tile or junction arm) with vertical Hermite bending
+ * - `'elbow'`: quarter-circle 90° horizontal arc with vertical Hermite bending
+ * Supports tiny linear tangent extensions beyond `t ∈ [0, 1]` so adjacent `TubeGeometry` segments
+ * overlap collinearly across tile boundaries with zero gap or crease.
+ */
+class PipeSplineCurve extends THREE.Curve<THREE.Vector3> {
+  private readonly kind: 'linear' | 'elbow';
+  private readonly x0: number;
+  private readonly z0: number;
+  private readonly x1: number;
+  private readonly z1: number;
+  private readonly y0: number;
+  private readonly y1: number;
+  private readonly m0: number;
+  private readonly m1: number;
+  private readonly tMin: number;
+  private readonly tMax: number;
+
+  constructor(opts: {
+    kind: 'linear' | 'elbow';
+    x0: number;
+    z0: number;
+    x1: number;
+    z1: number;
+    y0: number;
+    y1: number;
+    m0: number;
+    m1: number;
+    tMin?: number;
+    tMax?: number;
+  }) {
+    super();
+    this.kind = opts.kind;
+    this.x0 = opts.x0;
+    this.z0 = opts.z0;
+    this.x1 = opts.x1;
+    this.z1 = opts.z1;
+    this.y0 = opts.y0;
+    this.y1 = opts.y1;
+    this.m0 = opts.m0;
+    this.m1 = opts.m1;
+    this.tMin = opts.tMin ?? 0;
+    this.tMax = opts.tMax ?? 1;
+  }
+
+  public evalPosAtT(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    let x: number;
+    let z: number;
+    if (this.kind === 'linear') {
+      x = this.x0 + (this.x1 - this.x0) * t;
+      z = this.z0 + (this.z1 - this.z0) * t;
+    } else {
+      const halfPi = Math.PI * 0.5;
+      if (t < 0) {
+        x = this.x0 - this.x0 * halfPi * t;
+        z = this.z0 - this.z0 * halfPi * t;
+      } else if (t > 1) {
+        x = this.x1 + this.x1 * halfPi * (t - 1);
+        z = this.z1 + this.z1 * halfPi * (t - 1);
+      } else {
+        const a = t * halfPi;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const cx = this.x0 + this.x1;
+        const cz = this.z0 + this.z1;
+        x = cx - this.x1 * ca - this.x0 * sa;
+        z = cz - this.z1 * ca - this.z0 * sa;
+      }
+    }
+
+    let y: number;
+    if (t < 0) {
+      y = this.y0 + this.m0 * t;
+    } else if (t > 1) {
+      y = this.y1 + this.m1 * (t - 1);
+    } else {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      y =
+        (2 * t3 - 3 * t2 + 1) * this.y0 +
+        (t3 - 2 * t2 + t) * this.m0 +
+        (-2 * t3 + 3 * t2) * this.y1 +
+        (t3 - t2) * this.m1;
+    }
+    return target.set(x, y, z);
+  }
+
+  public evalTangentAtT(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    let dxdt: number;
+    let dzdt: number;
+    if (this.kind === 'linear') {
+      dxdt = this.x1 - this.x0;
+      dzdt = this.z1 - this.z0;
+    } else {
+      const halfPi = Math.PI * 0.5;
+      if (t < 0) {
+        dxdt = -this.x0 * halfPi;
+        dzdt = -this.z0 * halfPi;
+      } else if (t > 1) {
+        dxdt = this.x1 * halfPi;
+        dzdt = this.z1 * halfPi;
+      } else {
+        const a = t * halfPi;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        dxdt = (this.x1 * sa - this.x0 * ca) * halfPi;
+        dzdt = (this.z1 * sa - this.z0 * ca) * halfPi;
+      }
+    }
+
+    let dydt: number;
+    if (t < 0) {
+      dydt = this.m0;
+    } else if (t > 1) {
+      dydt = this.m1;
+    } else {
+      const t2 = t * t;
+      dydt =
+        (6 * t2 - 6 * t) * this.y0 +
+        (3 * t2 - 4 * t + 1) * this.m0 +
+        (-6 * t2 + 6 * t) * this.y1 +
+        (3 * t2 - 2 * t) * this.m1;
+    }
+    return target.set(dxdt, dydt, dzdt).normalize();
+  }
+
+  public subCurve(tMin: number, tMax: number): PipeSplineCurve {
+    return new PipeSplineCurve({
+      kind: this.kind,
+      x0: this.x0,
+      z0: this.z0,
+      x1: this.x1,
+      z1: this.z1,
+      y0: this.y0,
+      y1: this.y1,
+      m0: this.m0,
+      m1: this.m1,
+      tMin,
+      tMax,
+    });
+  }
+
+  override getPoint(u: number, optionalTarget = new THREE.Vector3()): THREE.Vector3 {
+    const t = this.tMin + u * (this.tMax - this.tMin);
+    return this.evalPosAtT(t, optionalTarget);
+  }
+
+  override getTangent(u: number, optionalTarget = new THREE.Vector3()): THREE.Vector3 {
+    const t = this.tMin + u * (this.tMax - this.tMin);
+    return this.evalTangentAtT(t, optionalTarget);
+  }
+}
+
+/** Orients a local +Z-aligned pipe attachment (coupling, ring, decal) along a 3D pipe tangent while keeping +Y upright. */
+function orientObjectAlongPipeTangent(obj: THREE.Object3D, tangent: THREE.Vector3): void {
+  const zAxis = tangent.clone().normalize();
+  const worldUp = Math.abs(zAxis.y) > 0.96 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  const xAxis = new THREE.Vector3().crossVectors(worldUp, zAxis).normalize();
+  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+  const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+  obj.quaternion.setFromRotationMatrix(basis);
+}
+
 function getBeltCurveKind(dir: Dir, entryDir?: Dir): BeltCurveKind {
   if (entryDir === undefined) return 'straight';
   const rel = (entryDir - dir + 4) % 4;
@@ -888,11 +1074,12 @@ export class WorldRenderer {
       let desiredPipeSig: string | undefined;
       let desiredPipeMask = 0;
       let desiredPipeGauge = false;
-      const desiredPipeRampDir = b.type === 'pipe' ? surf.rampDir : undefined;
+      let desiredPipeProfile: PipeElevationProfile = FLAT_PIPE_PROFILE;
       if (b.type === 'pipe') {
         desiredPipeMask = this.computePipeMask(state, b.gx, b.gz);
         desiredPipeGauge = this.shouldShowPipeGauge(desiredPipeMask, b.gx, b.gz, state);
-        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}|r${desiredPipeRampDir ?? -1}`;
+        desiredPipeProfile = this.computePipeElevationProfile(state, b.gx, b.gz, desiredPipeMask, b.dir, surf);
+        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}|${desiredPipeProfile.sig}`;
       }
       if (
         entry &&
@@ -912,7 +1099,7 @@ export class WorldRenderer {
             b.dir,
             desiredPipeGauge,
             undefined,
-            desiredPipeRampDir
+            desiredPipeProfile
           );
           entry = {
             group: builtPipe.group,
@@ -2427,6 +2614,167 @@ export class WorldRenderer {
   }
 
   /**
+   * Computes a symmetric shared border elevation (`edgeY`) and outward vertical slope (`slope = dy/ds`)
+   * at the world boundary `(edgeX, edgeZ)` between two adjacent tiles along `outDir`.
+   * Because both adjacent tiles sample the identical `(edgeX, edgeZ)` with opposite `outDir`,
+   * they receive identical `edgeY` (C0 continuity) and exact opposite `slope` (C1 tangent continuity)
+   * across hills, ramps, foundations, and machine pipe ports!
+   */
+  private samplePipeBorder(
+    state: WorldState,
+    edgeX: number,
+    edgeZ: number,
+    outDir: Dir
+  ): { edgeY: number; slope: number } {
+    const { dx: fx, dz: fz } = dirDelta(outDir);
+    const oppDir = ((outDir + 2) % 4) as Dir;
+    const bGx = Math.round((edgeX - fx) / TILE_SIZE);
+    const bGz = Math.round((edgeZ - fz) / TILE_SIZE);
+    const aGx = Math.round((edgeX + fx) / TILE_SIZE);
+    const aGz = Math.round((edgeZ + fz) / TILE_SIZE);
+
+    const bSurf = getFactorySurfaceInfo(state, bGx, bGz);
+    const aSurf = getFactorySurfaceInfo(state, aGx, aGz);
+
+    const structHeightAt = (surf: ReturnType<typeof getFactorySurfaceInfo>): number | null => {
+      if (surf.topLevel < 0) return null;
+      if (surf.rampDir !== undefined && surf.topFloor) {
+        return getRampSurfaceYAtPoint(surf.topFloor, edgeX, edgeZ);
+      }
+      return surf.centerY;
+    };
+
+    const bBld = getBuildingAtTile(state.buildings, bGx, bGz);
+    const aBld = getBuildingAtTile(state.buildings, aGx, aGz);
+    const bMachineY =
+      bBld && bBld.type !== 'pipe' && getBuildingPipePortAtTile(bBld, bGx, bGz, outDir) !== null
+        ? getFactorySurfaceInfo(state, bBld.gx, bBld.gz).centerY
+        : null;
+    const aMachineY =
+      aBld && aBld.type !== 'pipe' && getBuildingPipePortAtTile(aBld, aGx, aGz, oppDir) !== null
+        ? getFactorySurfaceInfo(state, aBld.gx, aBld.gz).centerY
+        : null;
+
+    const hB = structHeightAt(bSurf);
+    const hA = structHeightAt(aSurf);
+
+    let edgeY: number;
+    if (bMachineY !== null && aMachineY !== null) edgeY = (bMachineY + aMachineY) * 0.5;
+    else if (bMachineY !== null) edgeY = bMachineY;
+    else if (aMachineY !== null) edgeY = aMachineY;
+    else if (hB !== null && hA !== null) edgeY = Math.max(hB, hA);
+    else if (hB !== null) edgeY = hB;
+    else if (hA !== null) edgeY = hA;
+    else edgeY = getTerrainHeight(edgeX, edgeZ);
+
+    let slope = 0;
+    const bFlatStruct = bSurf.topLevel >= 0 && bSurf.rampDir === undefined;
+    const aFlatStruct = aSurf.topLevel >= 0 && aSurf.rampDir === undefined;
+    const bAlignedRamp =
+      bSurf.rampDir !== undefined && (bSurf.rampDir === outDir || ((bSurf.rampDir + 2) % 4) === outDir);
+    const aAlignedRamp =
+      aSurf.rampDir !== undefined && (aSurf.rampDir === outDir || ((aSurf.rampDir + 2) % 4) === outDir);
+    const rampSlopeMag = FLOOR_HEIGHT / TILE_SIZE;
+
+    if (bMachineY !== null || aMachineY !== null || bFlatStruct || aFlatStruct) {
+      // Dock dead-horizontal into machine pipe flanges and flat foundations, curving smoothly away onto hills!
+      slope = 0;
+    } else if (bAlignedRamp && aAlignedRamp) {
+      const sB = bSurf.rampDir === outDir ? rampSlopeMag : -rampSlopeMag;
+      const sA = aSurf.rampDir === outDir ? rampSlopeMag : -rampSlopeMag;
+      slope = (sB + sA) * 0.5;
+    } else if (bAlignedRamp || aAlignedRamp) {
+      const rDir = bAlignedRamp ? bSurf.rampDir! : aSurf.rampDir!;
+      slope = rDir === outDir ? rampSlopeMag : -rampSlopeMag;
+    } else {
+      const yPrev = getTerrainHeight(edgeX - fx * 1.0, edgeZ - fz * 1.0);
+      const yNext = getTerrainHeight(edgeX + fx * 1.0, edgeZ + fz * 1.0);
+      const rawSlope = (yNext - yPrev) / 2.0;
+      slope = Math.abs(rawSlope) < 0.015 ? 0 : Math.max(-1.35, Math.min(1.35, rawSlope));
+    }
+
+    return { edgeY, slope };
+  }
+
+  /**
+   * Computes the full C1-continuous 4-border Hermite elevation profile for any Fluid Pipe tile
+   * (straight, 90° curved elbow, end-cap, T-junction, or 4-way cross).
+   */
+  private computePipeElevationProfile(
+    state: WorldState,
+    gx: number,
+    gz: number,
+    mask: number,
+    fallbackDir: Dir,
+    surf: ReturnType<typeof getFactorySurfaceInfo>
+  ): PipeElevationProfile {
+    const wx = gx * TILE_SIZE;
+    const wz = gz * TILE_SIZE;
+    const half = TILE_SIZE * 0.5;
+    const baseY = surf.centerY;
+
+    // Effective active borders for elevation sampling (isolated pipes follow fallbackDir axis)
+    let activeMask = mask;
+    if (activeMask === 0) {
+      activeMask = fallbackDir === 0 || fallbackDir === 2 ? 5 : 10;
+    }
+
+    const ry: [number, number, number, number] = [0, 0, 0, 0];
+    const slopeOut: [number, number, number, number] = [0, 0, 0, 0];
+    let isFlat = true;
+
+    for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) {
+      if ((activeMask & (1 << d)) === 0) continue;
+      const { dx, dz } = dirDelta(d);
+      const sample = this.samplePipeBorder(state, wx + dx * half, wz + dz * half, d);
+      const dRy = sample.edgeY - baseY;
+      ry[d] = dRy;
+      slopeOut[d] = sample.slope;
+      if (Math.abs(dRy) >= 0.012 || Math.abs(sample.slope) >= 0.015) {
+        isFlat = false;
+      }
+    }
+
+    // For 90° elbows, sample exact local ground offset underneath the elbow midpoint support bracket
+    let supportGroundRelY = 0;
+    if (mask === 3 || mask === 6 || mask === 12 || mask === 9) {
+      const pair: [Dir, Dir] =
+        mask === 3 ? [0, 1] : mask === 6 ? [1, 2] : mask === 12 ? [2, 3] : [3, 0];
+      const u0 = dirDelta(pair[0]);
+      const u1 = dirDelta(pair[1]);
+      const midX = (u0.dx + u1.dx) * (1 - Math.SQRT1_2);
+      const midZ = (u0.dz + u1.dz) * (1 - Math.SQRT1_2);
+      if (surf.topLevel >= 0) {
+        supportGroundRelY =
+          surf.rampDir !== undefined && surf.topFloor
+            ? getRampSurfaceYAtPoint(surf.topFloor, wx + midX, wz + midZ) - baseY
+            : 0;
+      } else {
+        supportGroundRelY = getTerrainHeight(wx + midX, wz + midZ) - baseY;
+      }
+      if (Math.abs(supportGroundRelY) >= 0.012) isFlat = false;
+    }
+
+    if (isFlat) return FLAT_PIPE_PROFILE;
+
+    const parts: string[] = [];
+    for (let d = 0; d < 4; d++) {
+      if ((activeMask & (1 << d)) === 0) continue;
+      parts.push(`${d}:${Math.round(ry[d] * 100)},${Math.round(slopeOut[d] * 100)}`);
+    }
+    if (Math.abs(supportGroundRelY) >= 0.012) {
+      parts.push(`g:${Math.round(supportGroundRelY * 100)}`);
+    }
+    return {
+      ry,
+      slopeOut,
+      supportGroundRelY,
+      sig: parts.join(';'),
+      isFlat: false,
+    };
+  }
+
+  /**
    * Computes a 4-bit cardinal connection mask (N=1, E=2, S=4, W=8) for a Fluid Pipe tile,
    * connecting to neighboring pipes, preview pipe tiles, and machine circular pipe ports.
    */
@@ -2498,19 +2846,20 @@ export class WorldRenderer {
   }
 
   /**
-   * Builds a Marathon Graphic Realism modular Fluid Pipe (P-04) tile (world-oriented by 4-bit `mask`):
+   * Builds a Marathon Graphic Realism modular Fluid Pipe (P-04) tile (world-oriented by 4-bit `mask`)
+   * using C1-continuous 3D cubic-Hermite `TubeGeometry` splines (`PipeElevationProfile`) so pipelines
+   * flow together as one unbroken continuous unit across hills, slopes, ramps, turns, and machine ports:
    * - Thick glossy industrial copper-orange / matte-carbon clad tubes aligned to `y = 0.72m` (flush with machine ports),
    * - Chunky bubbly rounded chalk-white pressure-collar couplings with acid-lime flow indicator bands & bolted flanges,
-   * - Transparent glowing fluid-color sight-glass window ring with pulsing flow indicator rings,
-   * - Smooth swept quarter-circle 90° elbows, armored T-junction / 4-way manifolds, ramp incline snapping,
-   *   and sturdy matte-carbon A-frame support brackets.
+   * - Transparent glowing fluid-color sight-glass window tube with tangent-aligned pulsing flow indicator rings,
+   * - Smooth 3D swept 90° elbows, armored T-junction / 4-way manifolds, and height-adaptive A-frame support brackets.
    */
   private createConnectedPipeMesh(
     mask: number,
     fallbackDir: Dir,
     showGauge: boolean,
     previewFluidColor?: string,
-    rampDir?: Dir
+    profile: PipeElevationProfile = FLAT_PIPE_PROFILE
   ): { group: THREE.Group; led?: THREE.Mesh; flowRings: THREE.Mesh[] } {
     const group = new THREE.Group();
     const pipeY = 0.72;
@@ -2558,52 +2907,66 @@ export class WorldRenderer {
     let led: THREE.Mesh | undefined;
     const flowRings: THREE.Mesh[] = [];
 
-    // Sturdy matte-carbon twin-pillar A-frame pipe support bracket (matching Page 26!)
-    const addSupportBracket = (sx = 0, sz = 0, rotY = 0, baseYOffset = 0, parent: THREE.Object3D = group) => {
+    // Height-adaptive matte-carbon twin-pillar A-frame pipe support bracket seated cleanly on any terrain or slope
+    const addSupportBracket = (
+      sx = 0,
+      sz = 0,
+      rotY = 0,
+      pipeCenterY = pipeY,
+      groundRelY = 0
+    ) => {
+      const saddleY = pipeCenterY - pipeR + 0.04;
+      const spanH = saddleY - groundRelY;
+      if (spanH < 0.08) return;
+
       const brk = new THREE.Group();
-      brk.position.set(sx, baseYOffset, sz);
+      brk.position.set(sx, 0, sz);
       brk.rotation.y = rotY;
 
-      // Wide bolted matte-carbon base footpad
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.09, 0.34), darkSteelMat);
-      foot.position.y = 0.045;
+      // Wide bolted matte-carbon base footpad (slightly recessed into slopes so corners never float)
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.14, 0.34), darkSteelMat);
+      foot.position.y = groundRelY + 0.015;
       foot.castShadow = true;
       foot.receiveShadow = true;
       brk.add(foot);
 
-      // Twin angled matte-carbon A-frame support pillars cradling the pipe underside
-      for (const lx of [-0.26, 0.26]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.24), carbonCladMat);
-        leg.position.set(lx, 0.28, 0);
-        leg.rotation.z = lx < 0 ? -0.22 : 0.22;
+      // Twin angled matte-carbon A-frame support pillars spanning cleanly from footpad to cradle saddle
+      const legBottomY = groundRelY + 0.05;
+      const legTopY = saddleY - 0.02;
+      const legH = Math.max(0.12, legTopY - legBottomY);
+      const legMidY = legBottomY + legH * 0.5;
+      const legTilt = Math.min(0.22, 0.09 / Math.max(0.32, legH));
+
+      for (const lx of [-0.25, 0.25]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, legH + 0.04, 0.24), carbonCladMat);
+        leg.position.set(lx, legMidY, 0);
+        leg.rotation.z = lx < 0 ? -legTilt : legTilt;
         leg.castShadow = true;
         brk.add(leg);
       }
+
       // Cross tie bar + brushed-steel pipe cradle saddle
       const tie = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.18), darkSteelMat);
-      tie.position.y = 0.22;
+      tie.position.y = legBottomY + legH * 0.44;
       brk.add(tie);
 
       const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.26), chromeMat);
-      saddle.position.y = 0.46;
+      saddle.position.y = saddleY;
       saddle.castShadow = true;
       brk.add(saddle);
 
-      parent.add(brk);
+      group.add(brk);
     };
 
-    // Chunky bubbly rounded chalk-white pressure-collar coupling + acid-lime flow band + bolted flange (Page 26!)
-    const addPressureCoupling = (
-      fx: number,
-      fy: number,
-      fz: number,
-      axis: 'x' | 'z',
-      limeDir: -1 | 1 = 1,
-      parent: THREE.Object3D = group
+    // Chunky bubbly rounded chalk-white pressure-collar coupling oriented flush along any 3D pipe tangent
+    const addPressureCouplingAt = (
+      pos: THREE.Vector3,
+      tangent: THREE.Vector3,
+      limeDir: -1 | 1 = 1
     ) => {
       const cGrp = new THREE.Group();
-      cGrp.position.set(fx, fy, fz);
-      if (axis === 'x') cGrp.rotation.y = Math.PI / 2;
+      cGrp.position.copy(pos);
+      orientObjectAlongPipeTangent(cGrp, tangent);
 
       // Inflated bubbly chalk-white collar body (cylinder + dual rounded torus bevel shoulders)
       const whiteCore = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.105, pipeR + 0.105, 0.16, 18), glossyWhiteMat);
@@ -2636,140 +2999,61 @@ export class WorldRenderer {
         cGrp.add(bolt);
       }
 
-      parent.add(cGrp);
+      group.add(cGrp);
     };
 
-    // Transparent glowing fluid-flow sight window + pulsing acid-lime & steel flow indicator rings
-    const addSightGauge = (axis: 'x' | 'z', yCenter = pipeY, parent: THREE.Object3D = group) => {
-      const win = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.014, pipeR + 0.014, 0.72, 18), glassMat);
-      if (axis === 'z') win.rotation.x = Math.PI / 2;
-      else win.rotation.z = Math.PI / 2;
-      win.position.set(0, yCenter, 0);
-      win.userData.isFluidWindow = true;
-      parent.add(win);
-      led = win;
-
-      // Chunky bubbly chalk-white pressure-collar couplings framing both sides of the sight glass
-      if (axis === 'z') {
-        addPressureCoupling(0, yCenter, -0.48, 'z', 1, parent);
-        addPressureCoupling(0, yCenter, 0.48, 'z', -1, parent);
-      } else {
-        addPressureCoupling(-0.48, yCenter, 0, 'x', 1, parent);
-        addPressureCoupling(0.48, yCenter, 0, 'x', -1, parent);
-      }
-
-      // 3 pulsing flow-indicator rings encircling the glass window (center acid-lime + twin brushed steel!)
-      const ringOffsets = [-0.21, 0, 0.21];
-      ringOffsets.forEach((offset, idx) => {
-        const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(pipeR + 0.044, idx === 1 ? 0.036 : 0.028, 8, 18),
-          idx === 1 ? acidLimeMat : chromeMat
-        );
-        if (axis === 'x') ring.rotation.y = Math.PI / 2;
-        ring.position.set(axis === 'x' ? offset : 0, yCenter, axis === 'z' ? offset : 0);
-        parent.add(ring);
-        flowRings.push(ring);
-      });
+    const addTubeSegment = (
+      curve: PipeSplineCurve,
+      tMin: number,
+      tMax: number,
+      radius: number,
+      tubularSegments: number,
+      radialSegments: number,
+      mat: THREE.Material,
+      castShadow = true
+    ): THREE.Mesh => {
+      const sub = curve.subCurve(tMin, tMax);
+      const geo = new THREE.TubeGeometry(sub, tubularSegments, radius, radialSegments, false);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
     };
 
-    // Automatic 26.6° Ramp Incline Snapping for Fluid Pipes
-    if (rampDir !== undefined) {
-      const isNS = rampDir === 0 || rampDir === 2;
-      const straightOrSingleAlongRamp =
-        mask === 0 ||
-        (isNS && (mask === 5 || mask === 1 || mask === 4)) ||
-        (!isNS && (mask === 10 || mask === 2 || mask === 8));
-      if (straightOrSingleAlongRamp) {
-        const rampPivot = new THREE.Group();
-        rampPivot.rotation.y = -rampDir * (Math.PI / 2);
-
-        const tilted = new THREE.Group();
-        tilted.position.set(0, pipeY, 0);
-        tilted.rotation.x = RAMP_PITCH_RAD;
-        tilted.scale.set(1, 1, RAMP_HYPOT_SCALE);
-
-        if (showGauge) {
-          for (const endZ of [-0.74, 0.74]) {
-            const stub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.56, 16), pipeMat);
-            stub.rotation.x = Math.PI / 2;
-            stub.position.set(0, 0, endZ);
-            stub.castShadow = true;
-            stub.receiveShadow = true;
-            tilted.add(stub);
-          }
-          addSightGauge('z', 0, tilted);
-        } else {
-          const tube = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.06, 16), pipeMat);
-          tube.rotation.x = Math.PI / 2;
-          tube.castShadow = true;
-          tube.receiveShadow = true;
-          tilted.add(tube);
-          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.04, pipeR + 0.04, 0.92, 16), carbonCladMat);
-          sleeve.rotation.x = Math.PI / 2;
-          tilted.add(sleeve);
-          addPressureCoupling(0, 0, -0.78, 'z', 1, tilted);
-          addPressureCoupling(0, 0, 0.78, 'z', -1, tilted);
-        }
-        rampPivot.add(tilted);
-
-        // Grounded A-frame pipe brackets seated directly onto the inclined ramp tread
-        addSupportBracket(0, -0.68, 0, 0.34, rampPivot);
-        addSupportBracket(0, 0.68, 0, -0.34, rampPivot);
-
-        group.add(rampPivot);
-        return { group, led, flowRings };
-      }
-    }
-
-    // Case 1: Smooth 90-degree swept quarter-circle elbow (N|E=3, E|S=6, S|W=12, W|N=9)
+    // Case 1: Smooth 90-degree 3D swept quarter-circle elbow (N|E=3, E|S=6, S|W=12, W|N=9)
+    // Seamlessly climbs hills, slopes, ramps, and foundation steps while maintaining C1 tangent continuity!
     if (mask === 3 || mask === 6 || mask === 12 || mask === 9) {
-      const elbowGeo = new THREE.TorusGeometry(1.0, pipeR, 14, 22, Math.PI / 2);
-      elbowGeo.rotateX(Math.PI / 2);
-      const elbow = new THREE.Mesh(elbowGeo, pipeMat);
-      elbow.castShadow = true;
-      elbow.receiveShadow = true;
+      const pair: [Dir, Dir] =
+        mask === 3 ? [0, 1] : mask === 6 ? [1, 2] : mask === 12 ? [2, 3] : [3, 0];
+      const [d0, d1] = pair;
+      const u0 = dirDelta(d0);
+      const u1 = dirDelta(d1);
+      const arcLen = Math.PI * 0.5;
 
-      let midX = 0;
-      let midZ = 0;
-      let brkRot = 0;
-      if (mask === 9) {
-        // W (-1,0) <-> N (0,-1): center at (-1, -1)
-        elbow.position.set(-1, pipeY, -1);
-        midX = -1 + 0.707;
-        midZ = -1 + 0.707;
-        brkRot = Math.PI / 4;
-        addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
-        addPressureCoupling(0, pipeY, -0.88, 'z', 1);
-      } else if (mask === 3) {
-        // N (0,-1) <-> E (+1,0): center at (+1, -1)
-        elbow.position.set(1, pipeY, -1);
-        elbow.rotation.y = -Math.PI / 2;
-        midX = 1 - 0.707;
-        midZ = -1 + 0.707;
-        brkRot = -Math.PI / 4;
-        addPressureCoupling(0, pipeY, -0.88, 'z', 1);
-        addPressureCoupling(0.88, pipeY, 0, 'x', -1);
-      } else if (mask === 6) {
-        // E (+1,0) <-> S (0,+1): center at (+1, +1)
-        elbow.position.set(1, pipeY, 1);
-        elbow.rotation.y = Math.PI;
-        midX = 1 - 0.707;
-        midZ = 1 - 0.707;
-        brkRot = Math.PI / 4;
-        addPressureCoupling(0.88, pipeY, 0, 'x', -1);
-        addPressureCoupling(0, pipeY, 0.88, 'z', -1);
-      } else {
-        // S (0,+1) <-> W (-1,0): center at (-1, +1)
-        elbow.position.set(-1, pipeY, 1);
-        elbow.rotation.y = Math.PI / 2;
-        midX = -1 + 0.707;
-        midZ = 1 - 0.707;
-        brkRot = -Math.PI / 4;
-        addPressureCoupling(0, pipeY, 0.88, 'z', -1);
-        addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
-      }
-      group.add(elbow);
-      addSupportBracket(midX, midZ, brkRot);
+      const elbowCurve = new PipeSplineCurve({
+        kind: 'elbow',
+        x0: u0.dx,
+        z0: u0.dz,
+        x1: u1.dx,
+        z1: u1.dz,
+        y0: pipeY + profile.ry[d0],
+        y1: pipeY + profile.ry[d1],
+        m0: -profile.slopeOut[d0] * arcLen,
+        m1: profile.slopeOut[d1] * arcLen,
+      });
+
+      // Continuous 3D curved pipe tube extended slightly past both tile borders for watertight seams
+      addTubeSegment(elbowCurve, -0.02, 1.02, pipeR, 22, 16, pipeMat);
+
+      // Tangent-aligned chalk-white pressure couplings near each elbow border
+      addPressureCouplingAt(elbowCurve.evalPosAtT(0.08), elbowCurve.evalTangentAtT(0.08), 1);
+      addPressureCouplingAt(elbowCurve.evalPosAtT(0.92), elbowCurve.evalTangentAtT(0.92), -1);
+
+      // Height-adaptive support bracket seated under the exact elbow midpoint
+      const midPos = elbowCurve.evalPosAtT(0.5);
+      const midTan = elbowCurve.evalTangentAtT(0.5);
+      addSupportBracket(midPos.x, midPos.z, Math.atan2(midTan.x, midTan.z), midPos.y, profile.supportGroundRelY);
       return { group, led, flowRings };
     }
 
@@ -2777,142 +3061,157 @@ export class WorldRenderer {
     const isStraightZ = mask === 5 || (mask === 0 && (fallbackDir === 0 || fallbackDir === 2));
     const isStraightX = mask === 10 || (mask === 0 && (fallbackDir === 1 || fallbackDir === 3));
     if (isStraightZ || isStraightX) {
-      const axis: 'x' | 'z' = isStraightZ ? 'z' : 'x';
+      const d0: Dir = isStraightZ ? 0 : 3; // N (-Z) or W (-X)
+      const d1: Dir = isStraightZ ? 2 : 1; // S (+Z) or E (+X)
+      const u0 = dirDelta(d0);
+      const u1 = dirDelta(d1);
+
+      const straightCurve = new PipeSplineCurve({
+        kind: 'linear',
+        x0: u0.dx,
+        z0: u0.dz,
+        x1: u1.dx,
+        z1: u1.dz,
+        y0: pipeY + profile.ry[d0],
+        y1: pipeY + profile.ry[d1],
+        m0: -profile.slopeOut[d0] * TILE_SIZE,
+        m1: profile.slopeOut[d1] * TILE_SIZE,
+      });
+
+      const tubeSegs = profile.isFlat ? 6 : 18;
       if (showGauge) {
-        // Two glossy copper-orange pipe barrels meeting the central glowing sight-glass window & chalk-white couplings
-        for (const sign of [-1, 1]) {
-          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.56, 16), pipeMat);
-          if (axis === 'z') {
-            sleeve.rotation.x = Math.PI / 2;
-            sleeve.position.set(0, pipeY, sign * 0.74);
-          } else {
-            sleeve.rotation.z = Math.PI / 2;
-            sleeve.position.set(sign * 0.74, pipeY, 0);
-          }
-          sleeve.castShadow = true;
-          sleeve.receiveShadow = true;
-          group.add(sleeve);
-        }
-        addSightGauge(axis);
+        // Two continuous copper-orange barrels meeting a smoothly curved central glowing sight-glass tube
+        addTubeSegment(straightCurve, -0.018, 0.34, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 16, pipeMat);
+        addTubeSegment(straightCurve, 0.66, 1.018, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 16, pipeMat);
+
+        const win = addTubeSegment(straightCurve, 0.31, 0.69, pipeR + 0.014, 10, 18, glassMat, false);
+        win.userData.isFluidWindow = true;
+        led = win;
+
+        // Bubbly chalk-white pressure-collar couplings framing both ends of the sight glass
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.26), straightCurve.evalTangentAtT(0.26), 1);
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.74), straightCurve.evalTangentAtT(0.74), -1);
+
+        // 3 tangent-aligned pulsing flow-indicator rings encircling the glass window
+        const ringTs = [0.395, 0.5, 0.605];
+        ringTs.forEach((rt, idx) => {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(pipeR + 0.044, idx === 1 ? 0.036 : 0.028, 8, 18),
+            idx === 1 ? acidLimeMat : chromeMat
+          );
+          ring.position.copy(straightCurve.evalPosAtT(rt));
+          orientObjectAlongPipeTangent(ring, straightCurve.evalTangentAtT(rt));
+          group.add(ring);
+          flowRings.push(ring);
+        });
       } else {
-        // Glossy copper-orange straight pipe wrapped in matte-carbon "P-04" armor cladding + chalk-white end couplings
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, TILE_SIZE + 0.04, 16), pipeMat);
-        if (axis === 'z') body.rotation.x = Math.PI / 2;
-        else body.rotation.z = Math.PI / 2;
-        body.position.set(0, pipeY, 0);
-        body.castShadow = true;
-        body.receiveShadow = true;
-        group.add(body);
+        // Unbroken continuous copper-orange tube wrapped in curved matte-carbon "P-04" armor cladding
+        addTubeSegment(straightCurve, -0.018, 1.018, pipeR, tubeSegs, 16, pipeMat);
+        addTubeSegment(straightCurve, 0.265, 0.735, pipeR + 0.045, Math.max(6, Math.round(tubeSegs * 0.6)), 16, carbonCladMat);
 
-        // Matte-carbon central armor sleeve with crisp "P-04 / NUCALORIC // PIPE" stencil plate
-        const armorSleeve = new THREE.Mesh(
-          new THREE.CylinderGeometry(pipeR + 0.045, pipeR + 0.045, 0.94, 16),
-          carbonCladMat
-        );
-        if (axis === 'z') armorSleeve.rotation.x = Math.PI / 2;
-        else armorSleeve.rotation.z = Math.PI / 2;
-        armorSleeve.position.set(0, pipeY, 0);
-        armorSleeve.castShadow = true;
-        group.add(armorSleeve);
-
-        // Side stencil decals mounted flush on the matte-carbon cladding sleeve
+        // Upright side stencil decals mounted flush on the matte-carbon cladding sleeve at tile center
+        const midFrame = new THREE.Group();
+        midFrame.position.copy(straightCurve.evalPosAtT(0.5));
+        orientObjectAlongPipeTangent(midFrame, straightCurve.evalTangentAtT(0.5));
         for (const sSign of [-1, 1]) {
           const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.24), pipeCladStencilMat);
-          if (axis === 'z') {
-            decal.position.set(sSign * (pipeR + 0.052), pipeY + 0.02, 0);
-            decal.rotation.y = sSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-          } else {
-            decal.position.set(0, pipeY + 0.02, sSign * (pipeR + 0.052));
-            decal.rotation.y = sSign > 0 ? 0 : Math.PI;
-          }
-          group.add(decal);
+          decal.position.set(sSign * (pipeR + 0.052), 0.02, 0);
+          decal.rotation.y = sSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+          midFrame.add(decal);
         }
+        group.add(midFrame);
 
-        // Bubbly chalk-white pressure-collar couplings framing the matte-carbon armor sleeve
-        if (axis === 'z') {
-          addPressureCoupling(0, pipeY, -0.58, 'z', 1);
-          addPressureCoupling(0, pipeY, 0.58, 'z', -1);
-        } else {
-          addPressureCoupling(-0.58, pipeY, 0, 'x', 1);
-          addPressureCoupling(0.58, pipeY, 0, 'x', -1);
-        }
+        // Bubbly chalk-white pressure-collar couplings framing the armor sleeve
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.21), straightCurve.evalTangentAtT(0.21), 1);
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.79), straightCurve.evalTangentAtT(0.79), -1);
       }
 
       if (mask === 0) {
         // Bolted end-caps on isolated single pipe
-        if (axis === 'z') {
-          addPressureCoupling(0, pipeY, -0.88, 'z', 1);
-          addPressureCoupling(0, pipeY, 0.88, 'z', -1);
-        } else {
-          addPressureCoupling(-0.88, pipeY, 0, 'x', 1);
-          addPressureCoupling(0.88, pipeY, 0, 'x', -1);
-        }
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.06), straightCurve.evalTangentAtT(0.06), 1);
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.94), straightCurve.evalTangentAtT(0.94), -1);
       }
 
-      addSupportBracket(0, 0, axis === 'x' ? Math.PI / 2 : 0);
+      const midPos = straightCurve.evalPosAtT(0.5);
+      addSupportBracket(0, 0, isStraightX ? Math.PI / 2 : 0, midPos.y, 0);
       return { group, led, flowRings };
     }
 
     // Case 3: Single-connection capped end (1,2,4,8) OR T-Junction (3-way) OR 4-Way Cross Manifold (Page 26!)
+    const arms: Array<{ dir: Dir; bit: number; dx: number; dz: number; axis: 'x' | 'z' }> = [
+      { dir: 0, bit: 1, dx: 0, dz: -1, axis: 'z' }, // N
+      { dir: 1, bit: 2, dx: 1, dz: 0, axis: 'x' },  // E
+      { dir: 2, bit: 4, dx: 0, dz: 1, axis: 'z' },  // S
+      { dir: 3, bit: 8, dx: -1, dz: 0, axis: 'x' }, // W
+    ];
+
+    let rySum = 0;
+    let connCount = 0;
+    for (const arm of arms) {
+      if (mask & arm.bit) {
+        rySum += profile.ry[arm.dir];
+        connCount++;
+      }
+    }
+    const avgRy = connCount > 0 ? rySum / connCount : 0;
+    const hubY = Math.max(0.54, pipeY + avgRy);
+
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.14, pipeR + 0.14, pipeR * 2.1, 18), carbonCladMat);
-    hub.position.set(0, pipeY, 0);
+    hub.position.set(0, hubY, 0);
     hub.castShadow = true;
     hub.receiveShadow = true;
     group.add(hub);
 
     // Top circular glowing fluid-color pressure sight dome/window on the manifold hub
     const lensBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.14, 18), glossyWhiteMat);
-    lensBezel.position.set(0, pipeY + pipeR + 0.08, 0);
+    lensBezel.position.set(0, hubY + pipeR + 0.08, 0);
     lensBezel.castShadow = true;
     group.add(lensBezel);
 
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 16), glassMat);
-    lens.position.set(0, pipeY + pipeR + 0.14, 0);
+    lens.position.set(0, hubY + pipeR + 0.14, 0);
     lens.userData.isFluidWindow = true;
     group.add(lens);
     led = lens;
 
     const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.036, 8, 18), acidLimeMat);
     lensRim.rotation.x = Math.PI / 2;
-    lensRim.position.set(0, pipeY + pipeR + 0.18, 0);
+    lensRim.position.set(0, hubY + pipeR + 0.18, 0);
     group.add(lensRim);
     flowRings.push(lensRim);
 
-    const arms: Array<{ bit: number; dx: number; dz: number; axis: 'x' | 'z' }> = [
-      { bit: 1, dx: 0, dz: -1, axis: 'z' }, // N
-      { bit: 2, dx: 1, dz: 0, axis: 'x' },  // E
-      { bit: 4, dx: 0, dz: 1, axis: 'z' },  // S
-      { bit: 8, dx: -1, dz: 0, axis: 'x' }, // W
-    ];
-
     for (const arm of arms) {
       if (mask & arm.bit) {
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 1.04, 16), pipeMat);
-        if (arm.axis === 'z') cyl.rotation.x = Math.PI / 2;
-        else cyl.rotation.z = Math.PI / 2;
-        cyl.position.set(arm.dx * 0.52, pipeY, arm.dz * 0.52);
-        cyl.castShadow = true;
-        cyl.receiveShadow = true;
-        group.add(cyl);
-        const limeSign: -1 | 1 = arm.dx + arm.dz > 0 ? -1 : 1;
-        addPressureCoupling(arm.dx * 0.62, pipeY, arm.dz * 0.62, arm.axis, limeSign);
+        const armCurve = new PipeSplineCurve({
+          kind: 'linear',
+          x0: 0,
+          z0: 0,
+          x1: arm.dx,
+          z1: arm.dz,
+          y0: hubY,
+          y1: pipeY + profile.ry[arm.dir],
+          m0: 0,
+          m1: profile.slopeOut[arm.dir],
+        });
+        addTubeSegment(armCurve, 0.15, 1.03, pipeR, profile.isFlat ? 5 : 12, 16, pipeMat);
+        addPressureCouplingAt(armCurve.evalPosAtT(0.62), armCurve.evalTangentAtT(0.62), -1);
       } else {
         // Bolted copper/carbon circular blind cover plate sealing the unused port on the T-junction manifold
         const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.04, pipeR + 0.06, 0.1, 14), darkSteelMat);
         if (arm.axis === 'z') cap.rotation.x = Math.PI / 2;
         else cap.rotation.z = Math.PI / 2;
-        cap.position.set(arm.dx * 0.42, pipeY, arm.dz * 0.42);
+        cap.position.set(arm.dx * 0.42, hubY, arm.dz * 0.42);
         group.add(cap);
       }
     }
 
-    addSupportBracket(0, 0, 0);
+    addSupportBracket(0, 0, 0, hubY, 0);
     return { group, led, flowRings };
   }
 
   /**
    * Renders the live multi-segment Satisfactory-style curved holographic pipeline drag preview,
-   * automatically previewing smooth 90° elbows, periodic flow gauges, and T-junctions before building!
+   * automatically previewing smooth 3D terrain-following tubes, 90° elbows, periodic flow gauges, and T-junctions!
    */
   private syncPipeRunPreview(state: WorldState, preview: PipeRunPreview | null): void {
     if (!preview || preview.segments.length === 0) {
@@ -2923,11 +3222,16 @@ export class WorldRenderer {
       return;
     }
 
-    const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${preview.segments
-      .map((s) => {
-        const surf = getFactorySurfaceInfo(state, s.gx, s.gz);
-        return `${s.gx},${s.gz},${s.dir},${surf.topLevel},${surf.rampDir ?? -1}`;
-      })
+    const previewSet = new Set(preview.segments.map((s) => tileKey(s.gx, s.gz)));
+    const segInfos = preview.segments.map((seg) => {
+      const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
+      const mask = this.computePipeMask(state, seg.gx, seg.gz, previewSet);
+      const profile = this.computePipeElevationProfile(state, seg.gx, seg.gz, mask, seg.dir, surf);
+      return { seg, surf, mask, profile };
+    });
+
+    const sig = `${preview.valid ? 1 : 0}|${preview.startGx},${preview.startGz}|${segInfos
+      .map(({ seg, surf, mask, profile }) => `${seg.gx},${seg.gz},${seg.dir},${mask},${surf.topLevel},${profile.sig}`)
       .join(';')}`;
 
     if (sig !== this.lastPipeRunPreviewSig || !this.pipeRunPreviewGroup) {
@@ -2955,12 +3259,9 @@ export class WorldRenderer {
         roughness: 0.2,
       });
 
-      const previewSet = new Set(preview.segments.map((s) => tileKey(s.gx, s.gz)));
-      for (const seg of preview.segments) {
-        const surf = getFactorySurfaceInfo(state, seg.gx, seg.gz);
-        const mask = this.computePipeMask(state, seg.gx, seg.gz, previewSet);
+      for (const { seg, surf, mask, profile } of segInfos) {
         const showGauge = this.shouldShowPipeGauge(mask, seg.gx, seg.gz, state, previewSet);
-        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge, undefined, surf.rampDir);
+        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge, undefined, profile);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
         const gy = surf.centerY;
