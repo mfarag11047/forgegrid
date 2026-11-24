@@ -30,13 +30,12 @@ import {
 } from '../shared/recipes';
 import {
   getFactorySurfaceInfo,
-  getGroundStructureLevel,
   getStructureSlot,
-  isFloorStructure,
   isStructureType,
   MAX_STRUCTURE_LEVEL,
   structureKey,
 } from '../shared/structures';
+import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { LocalTransport } from '../shared/transport';
 import { Dir, dirDelta, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
@@ -551,9 +550,10 @@ function resolveBeltAnchor(state: WorldState, target: TargetTile): BeltAnchor {
 
 function resolveStructurePlacement(
   state: WorldState,
-  target: TargetTile,
+  target: TargetTile | null,
   structureType: StructureType,
-  dir: Dir
+  dir: Dir,
+  maxReach = 28
 ): {
   gx: number;
   gz: number;
@@ -561,74 +561,30 @@ function resolveStructurePlacement(
   dir: Dir;
   valid: boolean;
   reason?: string;
-} {
-  let gx = target.gx;
-  let gz = target.gz;
-  let level = getGroundStructureLevel(gx, gz);
-  let finalDir: Dir = dir;
-  const hit = target.structureHit;
+  snapMode: ResolvedStructureSnap['snapMode'];
+} | null {
+  const aim = controller.getAimRay();
+  const ray = {
+    ox: aim.origin.x,
+    oy: aim.origin.y,
+    oz: aim.origin.z,
+    dx: aim.direction.x,
+    dy: aim.direction.y,
+    dz: aim.direction.z,
+  };
+  const groundHint = target
+    ? {
+        gx: target.gx,
+        gz: target.gz,
+        distance: target.distance,
+        isStructureHit: Boolean(target.structureHit),
+      }
+    : null;
 
-  if (isFloorStructure(structureType)) {
-    if (hit) {
-      if (isFloorStructure(hit.type)) {
-        if (hit.normalY > 0.55) {
-          if (hit.type === 'ramp') {
-            // Extend smoothly off the high edge of an existing Ramp (chain ramps upward or cap with a flush foundation!)
-            const rd = dirDelta(hit.dir);
-            gx = hit.gx + rd.dx;
-            gz = hit.gz + rd.dz;
-            level = structureType === 'ramp' ? hit.level + 1 : hit.level;
-          } else {
-            // Stack cleanly on top of a Foundation / Glass Foundation
-            gx = hit.gx;
-            gz = hit.gz;
-            level = hit.level + 1;
-          }
-        } else {
-          // Side face snap: seamlessly tile adjacent Foundations or chain Ramps!
-          const ox = Math.abs(hit.normalX) >= Math.abs(hit.normalZ) ? Math.sign(hit.normalX) : 0;
-          const oz = Math.abs(hit.normalZ) > Math.abs(hit.normalX) ? Math.sign(hit.normalZ) : 0;
-          gx = hit.gx + ox;
-          gz = hit.gz + oz;
-          if (hit.type === 'ramp') {
-            const rd = dirDelta(hit.dir);
-            if (ox === rd.dx && oz === rd.dz) {
-              level = structureType === 'ramp' ? hit.level + 1 : hit.level;
-            } else if (ox === -rd.dx && oz === -rd.dz) {
-              level = Math.max(0, hit.level - 1);
-            } else {
-              level = hit.level;
-            }
-          } else if (structureType === 'ramp') {
-            const bd = dirDelta(dir);
-            // Climbing away from a Foundation starts flush on top of it (`hit.level + 1`); climbing into it meets top (`hit.level`)
-            level = bd.dx === ox && bd.dz === oz ? hit.level + 1 : hit.level;
-          } else {
-            level = hit.level;
-          }
-        }
-      } else {
-        gx = hit.gx;
-        gz = hit.gz;
-        level = hit.level;
-      }
-    }
-  } else {
-    // Wall, Glass Window Wall, or Ramp Wall
-    if (hit) {
-      if (isFloorStructure(hit.type)) {
-        gx = hit.gx;
-        gz = hit.gz;
-        level = hit.type === 'ramp' ? hit.level : hit.level + 1;
-      } else {
-        // Stack walls & windows cleanly vertically!
-        gx = hit.gx;
-        gz = hit.gz;
-        level = hit.level + (hit.type === 'ramp_wall' ? 1 : 2);
-        finalDir = hit.dir;
-      }
-    }
-  }
+  const snapped = resolveStructureSnap(state, ray, groundHint, structureType, dir, maxReach);
+  if (!snapped) return null;
+
+  const { gx, gz, level, dir: finalDir, snapMode } = snapped;
 
   let valid = true;
   let reason: string | undefined;
@@ -656,7 +612,7 @@ function resolveStructurePlacement(
     }
   }
 
-  return { gx, gz, level, dir: finalDir, valid, reason };
+  return { gx, gz, level, dir: finalDir, valid, reason, snapMode };
 }
 
 function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { valid: boolean; reason?: string } {
@@ -855,6 +811,29 @@ function performPrimaryAction(): void {
 
   const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
   const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach);
+
+  // Architectural structures can snap magnetically to elevated blocks even when aiming against open sky (target === null)!
+  if (isStructureType(activeTool)) {
+    const placed = resolveStructurePlacement(state, target, activeTool, buildDir, buildReach);
+    if (!placed) return;
+    if (!placed.valid) {
+      if (placed.reason) ui.showToast(placed.reason);
+      return;
+    }
+    const res = transport.sendCommand({
+      type: 'PLACE_STRUCTURE',
+      playerId: transport.localPlayerId,
+      structureType: activeTool,
+      gx: placed.gx,
+      gz: placed.gz,
+      level: placed.level,
+      dir: placed.dir,
+    });
+    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.message) ui.showToast(res.message);
+    return;
+  }
+
   if (!target) return;
   const key = tileKey(target.gx, target.gz);
 
@@ -988,23 +967,6 @@ function performPrimaryAction(): void {
       lastBeltPreviewTileKey = null;
       beltManualRotateTileKey = null;
     }
-    if (res.message) ui.showToast(res.message);
-  } else if (isStructureType(activeTool)) {
-    const placed = resolveStructurePlacement(state, target, activeTool, buildDir);
-    if (!placed.valid) {
-      if (placed.reason) ui.showToast(placed.reason);
-      return;
-    }
-    const res = transport.sendCommand({
-      type: 'PLACE_STRUCTURE',
-      playerId: transport.localPlayerId,
-      structureType: activeTool,
-      gx: placed.gx,
-      gz: placed.gz,
-      level: placed.level,
-      dir: placed.dir,
-    });
-    if (res.ok) renderer.viewmodel.triggerAction('place');
     if (res.message) ui.showToast(res.message);
   } else {
     const res = transport.sendCommand({
@@ -1420,6 +1382,33 @@ function frame(now: number): void {
       `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
       aimedEnemy.alertState === 'combat'
     );
+  } else if (!ui.isAnyModalOpen() && isStructureType(activeTool)) {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const rotateGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
+    const def = BUILDINGS[activeTool];
+    const placed = resolveStructurePlacement(state, target, activeTool, buildDir, buildReach);
+    if (placed) {
+      structureGhost = {
+        structureType: activeTool,
+        gx: placed.gx,
+        gz: placed.gz,
+        level: placed.level,
+        dir: placed.dir,
+        valid: placed.valid,
+      };
+      const costSummary = def.costs.map((c) => `${c.amount}× ${ITEMS[c.item]?.name ?? c.item}`).join(' + ');
+      const snapTag =
+        placed.snapMode !== 'ground'
+          ? ` <span style="color:#15d4b6;font-weight:800">[SNAP]</span>`
+          : '';
+      ui.setTargetPromptHtml(
+        placed.valid
+          ? `${primaryGlyph} Place ${def.name}${snapTag} (${placed.gx}, ${placed.gz} • Lvl ${placed.level}) [${costSummary}] &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+          : `<span style="color:#ff6b81;font-weight:700">${placed.reason ?? 'Cannot place structure here'}</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
+      );
+    } else {
+      ui.setTargetPromptHtml(null);
+    }
   } else if (target) {
     const key = tileKey(target.gx, target.gz);
     const existing = state.buildings[key];
@@ -1542,23 +1531,6 @@ function frame(now: number): void {
           `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid pipeline shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Bend &nbsp;•&nbsp; ${cancelGlyph} Cancel`
         );
       }
-    } else if (isStructureType(activeTool)) {
-      const def = BUILDINGS[activeTool];
-      const placed = resolveStructurePlacement(state, target, activeTool, buildDir);
-      structureGhost = {
-        structureType: activeTool,
-        gx: placed.gx,
-        gz: placed.gz,
-        level: placed.level,
-        dir: placed.dir,
-        valid: placed.valid,
-      };
-      const costSummary = def.costs.map((c) => `${c.amount}× ${ITEMS[c.item]?.name ?? c.item}`).join(' + ');
-      ui.setTargetPromptHtml(
-        placed.valid
-          ? `${primaryGlyph} Place ${def.name} (${placed.gx}, ${placed.gz} • Lvl ${placed.level}) [${costSummary}] &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-          : `<span style="color:#ff6b81;font-weight:700">${placed.reason ?? 'Cannot place structure here'}</span> &nbsp;•&nbsp; ${rotateGlyph} Rotate`
-      );
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
       const directExisting = getBuildingAtTile(state.buildings, target.gx, target.gz);
