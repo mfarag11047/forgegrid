@@ -6741,14 +6741,17 @@ export class WorldRenderer {
         addStrutBetween(new THREE.Vector3(0.92, ry, 0.48), new THREE.Vector3(5.08, ry, 0.48), 0.055, 0.055, glossyLimeMat, true);
         addStrutBetween(new THREE.Vector3(0.92, ry, 3.56), new THREE.Vector3(5.08, ry, 3.56), 0.055, 0.055, glossyLimeMat, true);
         addStrutBetween(new THREE.Vector3(0.92, ry, 0.48), new THREE.Vector3(0.92, ry, 3.56), 0.055, 0.055, glossyLimeMat, true);
-        addStrutBetween(new THREE.Vector3(5.08, ry, 0.48), new THREE.Vector3(5.08, ry, 3.56), 0.055, 0.055, glossyLimeMat, true);
+        // Right rail split cleanly at z = 1.56..2.48 for the upper ladder entry gate
+        addStrutBetween(new THREE.Vector3(5.08, ry, 0.48), new THREE.Vector3(5.08, ry, 1.56), 0.055, 0.055, glossyLimeMat, true);
+        addStrutBetween(new THREE.Vector3(5.08, ry, 2.48), new THREE.Vector3(5.08, ry, 3.56), 0.055, 0.055, glossyLimeMat, true);
       }
       for (const [px, pz] of [
         [0.92, 0.48],
         [3.0, 0.48],
         [5.08, 0.48],
         [0.92, 2.02],
-        [5.08, 2.02],
+        [5.08, 1.56],
+        [5.08, 2.48],
         [0.92, 3.56],
         [5.08, 3.56],
       ] as Array<[number, number]>) {
@@ -8214,12 +8217,39 @@ export class WorldRenderer {
       rightSignRear.rotation.y = Math.PI / 2;
       group.add(rightSignRear);
 
-      // Exterior brushed-steel access staircase ascending the right flank (x = 10.75, z = 4.6..6.4)
-      for (let st = 0; st < 8; st++) {
-        addBox(0.9, 0.08, 0.3, 10.72, 0.34 + st * 0.32, 6.45 - st * 0.28, grateMat);
+      // Exterior brushed-steel access staircase mounted cleanly OUTSIDE the right flank wall (x = 10.68..11.68)
+      // Ascends smoothly from z = 6.95 (y = 0) up to a flush grate top landing (z = 3.65..4.65, y = deckH) connecting directly into the open railing gate!
+      const stX = 11.18;
+      const stSteps = 9;
+      for (let st = 0; st < stSteps; st++) {
+        const frac = (st + 0.5) / stSteps;
+        addBox(0.96, 0.09, 0.3, stX, frac * deckH, 6.95 - frac * 2.35, grateMat);
       }
-      addBox(0.08, 0.18, 3.1, 11.12, 1.55, 5.45, darkSteelMat, 0.84, 0, 0);
-      addBox(0.06, 0.06, 3.1, 11.12, 2.32, 5.45, glossyLimeMat, 0.84, 0, 0);
+      // Twin diagonal structural stringers (inner at x=10.70, outer at x=11.66) + outer Acid-Lime handrail
+      const stAng = Math.atan2(deckH, 2.35);
+      const stLen = Math.hypot(deckH, 2.35);
+      addBox(0.08, 0.2, stLen, 10.7, deckH * 0.48, 5.78, darkSteelMat, stAng, 0, 0);
+      addBox(0.08, 0.2, stLen, 11.66, deckH * 0.48, 5.78, darkSteelMat, stAng, 0, 0);
+      addBox(0.065, 0.065, stLen, 11.66, deckH * 0.48 + 0.94, 5.78, glossyLimeMat, stAng, 0, 0);
+      addBox(0.055, 0.055, stLen, 11.66, deckH * 0.48 + 0.48, 5.78, glossyLimeMat, stAng, 0, 0);
+      // Stanchions along outer stair rail
+      for (const [pz, py] of [
+        [6.92, 0.05],
+        [5.78, deckH * 0.5],
+        [4.64, deckH],
+      ]) {
+        addBox(0.07, 0.98, 0.07, 11.66, py + 0.49, pz, glossyLimeMat);
+      }
+      // Flush steel grate top landing bridge seamlessly connecting top stair step (z=4.60) onto launch deck (x=10.35..11.68, z=3.65..4.68)
+      addBox(1.36, 0.16, 1.08, 11.0, deckH - 0.04, 4.16, grateMat);
+      // Support leg anchoring outer landing corner to ground
+      addBox(0.14, deckH, 0.14, 11.6, deckH * 0.5, 3.7, darkSteelMat);
+      // Guard rail wrapping front & outer edge of top landing
+      for (const ry of [deckH + 0.48, deckH + 0.94]) {
+        addBox(0.065, 0.065, 1.04, 11.66, ry, 4.16, glossyLimeMat);
+        addBox(1.34, 0.065, 0.065, 11.0, ry, 3.65, glossyLimeMat);
+      }
+      addBox(0.075, 0.98, 0.075, 11.66, deckH + 0.49, 3.65, glossyLimeMat);
 
       // --- 2. BOLD RED-AND-LIME DIAGONAL FLOOR CHEVRONS + ACID-LIME CATWALK RAILS + TELEMETRY DOMES ---
       // Recessed diagonal Crimson + Acid-Lime hazard launch deck floor (matching Page 28!)
@@ -8253,12 +8283,12 @@ export class WorldRenderer {
       // Acid-Lime safety catwalk handrails wrapping the launch deck perimeter (y = 2.7..3.65m)
       const railY1 = deckH + 0.48;
       const railY2 = deckH + 0.94;
-      // Front (-Z = -0.18), Left (-X = -0.35), Right (+X = 10.35, broken at stair landing), Rear flanks
+      // Front (-Z = -0.18), Left (-X = -0.35), Right (+X = 10.35, open stair landing gate z = 3.65..4.75), Rear flanks
       for (const ry of [railY1, railY2]) {
         addBox(9.2, 0.065, 0.065, cx, ry, -0.18, glossyLimeMat);
         addBox(0.065, 0.065, 9.2, -0.35, ry, deckZ, glossyLimeMat);
-        addBox(0.065, 0.065, 3.6, 10.35, ry, 2.0, glossyLimeMat);
-        addBox(0.065, 0.065, 3.4, 10.35, ry, 8.6, glossyLimeMat);
+        addBox(0.065, 0.065, 3.83, 10.35, ry, 1.735, glossyLimeMat);
+        addBox(0.065, 0.065, 6.0, 10.35, ry, 7.75, glossyLimeMat);
         addBox(2.8, 0.065, 0.065, 1.2, ry, 10.75, glossyLimeMat);
         addBox(2.8, 0.065, 0.065, 8.8, ry, 10.75, glossyLimeMat);
       }
@@ -8268,7 +8298,7 @@ export class WorldRenderer {
       for (const pz of [1.2, 3.4, 5.6, 7.8, 9.8]) {
         addBox(0.075, 0.98, 0.075, -0.35, deckH + 0.49, pz, glossyLimeMat);
       }
-      for (const pz of [0.8, 2.2, 3.6, 7.2, 8.8, 10.1]) {
+      for (const pz of [0.8, 2.2, 3.65, 4.75, 6.6, 8.6, 10.5]) {
         addBox(0.075, 0.98, 0.075, 10.35, deckH + 0.49, pz, glossyLimeMat);
       }
 
@@ -9297,7 +9327,7 @@ export class WorldRenderer {
       for (const ry of [cwY + railH, cwY + railH * 0.52]) {
         addStrutBetween(new THREE.Vector3(-0.38, ry, 1.08), new THREE.Vector3(6.38, ry, 1.08), 0.06, 0.06, glossyLimeMat, true);
         addStrutBetween(new THREE.Vector3(-0.38, ry, 1.08), new THREE.Vector3(-0.38, ry, 2.15), 0.06, 0.06, glossyLimeMat, true);
-        addStrutBetween(new THREE.Vector3(6.38, ry, 1.08), new THREE.Vector3(6.38, ry, 2.15), 0.06, 0.06, glossyLimeMat, true);
+        // Right end left open as the ladder entry gate (ladder mounts cleanly at x = 6.46, z = 1.62)
       }
       for (const px of [-0.38, 1.3, 3.0, 4.7, 6.38]) {
         addBox(0.065, railH, 0.065, px, cwY + railH / 2 + 0.04, 1.08, glossyLimeMat);
@@ -10174,35 +10204,42 @@ export class WorldRenderer {
       // --- 6. ACID-LIME ROOFTOP SERVICE CATWALK (y = 8.92m) & INSULATED POWER PYLON (y = 14.05m) ---
       // Catwalk deck cantilevered around top of turbine hall
       addBox(4.85, 0.16, 4.95, coreX + 0.35, 8.84, coreZ, grateMat);
-      // Acid-lime perimeter safety railings (top rail + mid rail + posts)
+      // Acid-lime perimeter safety railings (top rail + mid rail + posts, with open ladder entry gate at x = 3.98..4.84 on front edge)
       const catMinX = coreX - 2.02;
       const catMaxX = coreX + 2.72;
       const catMinZ = coreZ - 2.42;
       const catMaxZ = coreZ + 2.42;
+      const gateLeftX = 3.96;
+      const gateRightX = 4.86;
       for (const railY of [9.38, 9.88]) {
-        addBox(catMaxX - catMinX, 0.065, 0.065, (catMinX + catMaxX) / 2, railY, catMinZ, glossyLimeMat);
+        addBox(gateLeftX - catMinX, 0.065, 0.065, (catMinX + gateLeftX) / 2, railY, catMinZ, glossyLimeMat);
+        addBox(catMaxX - gateRightX, 0.065, 0.065, (gateRightX + catMaxX) / 2, railY, catMinZ, glossyLimeMat);
         addBox(catMaxX - catMinX, 0.065, 0.065, (catMinX + catMaxX) / 2, railY, catMaxZ, glossyLimeMat);
         addBox(0.065, 0.065, catMaxZ - catMinZ, catMinX, railY, (catMinZ + catMaxZ) / 2, glossyLimeMat);
         addBox(0.065, 0.065, catMaxZ - catMinZ, catMaxX, railY, (catMinZ + catMaxZ) / 2, glossyLimeMat);
       }
+      for (const px of [catMinX, (catMinX + gateLeftX) / 2, gateLeftX, gateRightX, catMaxX]) {
+        addBox(0.075, 1.06, 0.075, px, 9.38, catMinZ, glossyLimeMat);
+      }
       for (const px of [catMinX, (catMinX + catMaxX) / 2, catMaxX]) {
-        for (const pz of [catMinZ, catMaxZ]) {
-          addBox(0.075, 1.06, 0.075, px, 9.38, pz, glossyLimeMat);
-        }
+        addBox(0.075, 1.06, 0.075, px, 9.38, catMaxZ, glossyLimeMat);
       }
       for (const pz of [catMinZ + 1.6, catMaxZ - 1.6]) {
         addBox(0.075, 1.06, 0.075, catMinX, 9.38, pz, glossyLimeMat);
         addBox(0.075, 1.06, 0.075, catMaxX, 9.38, pz, glossyLimeMat);
       }
 
-      // Exterior maintenance ladder running from deck up to the acid-lime catwalk along the right-front edge
+      // Exterior maintenance ladder mounted cleanly on the front catwalk edge (catMinZ - 0.08 = 4.25) from lower deck (y = 2.38) up to catwalk (y = 8.92)
       const ladX = coreX + 2.06;
-      const ladZ = coreZ - 2.05;
-      for (const railOff of [-0.22, 0.22]) {
-        addBox(0.06, 6.6, 0.06, ladX + railOff, 5.6, ladZ, gunmetalMat);
+      const ladZ = catMinZ - 0.08;
+      for (const railOff of [-0.24, 0.24]) {
+        addBox(0.06, 7.3, 0.06, ladX + railOff, 2.38 + 7.3 * 0.5, ladZ, gunmetalMat);
+        addBox(0.065, 0.65, 0.065, ladX + railOff, 9.32, ladZ, glossyLimeMat);
       }
-      for (let r = 0; r < 14; r++) {
-        addBox(0.46, 0.045, 0.05, ladX, 2.65 + r * 0.45, ladZ, chromeMat);
+      for (let r = 0; r < 20; r++) {
+        const ry = 2.6 + r * 0.32;
+        if (ry > 8.85) break;
+        addBox(0.5, 0.045, 0.05, ladX, ry, ladZ, r === 0 ? glossyLimeMat : chromeMat);
       }
 
       // Insulated Lattice Power Pylon rising cleanly to y = 14.05m at local (cx + 1.35, cz + 2.95) = (4.35, 7.95)
@@ -10948,13 +10985,14 @@ export class WorldRenderer {
           );
         }
       }
-      // Brushed-steel perimeter safety handrails
+      // Brushed-steel perimeter safety handrails (right rail split at z = 3.68..4.62 for clean ladder gate)
       const railH = 1.02;
       for (const ry of [cwY + railH, cwY + railH * 0.52]) {
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, cwMinZ), 0.055, 0.055, steelRimMat, true);
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMaxZ), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.055, 0.055, steelRimMat, true);
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMinZ), new THREE.Vector3(cwMinX, ry, cwMaxZ), 0.055, 0.055, steelRimMat, true);
-        addStrutBetween(new THREE.Vector3(cwMaxX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.055, 0.055, steelRimMat, true);
+        addStrutBetween(new THREE.Vector3(cwMaxX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, 3.68), 0.055, 0.055, steelRimMat, true);
+        addStrutBetween(new THREE.Vector3(cwMaxX, ry, 4.62), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.055, 0.055, steelRimMat, true);
       }
       for (let i = 0; i <= 4; i++) {
         const px = cwMinX + ((cwMaxX - cwMinX) * i) / 4;
@@ -10962,6 +11000,8 @@ export class WorldRenderer {
         addBox(0.06, railH, 0.06, px, cwY + railH / 2 + 0.04, cwMaxZ, steelRimMat);
         const pz = cwMinZ + ((cwMaxZ - cwMinZ) * i) / 4;
         addBox(0.06, railH, 0.06, cwMinX, cwY + railH / 2 + 0.04, pz, steelRimMat);
+      }
+      for (const pz of [cwMinZ, 2.32, 3.68, 4.62, 6.0, cwMaxZ]) {
         addBox(0.06, railH, 0.06, cwMaxX, cwY + railH / 2 + 0.04, pz, steelRimMat);
       }
 
@@ -12125,7 +12165,9 @@ export class WorldRenderer {
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, cwMinZ), 0.06, 0.06, glossyLimeMat, true);
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMaxZ), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.06, 0.06, glossyLimeMat, true);
         addStrutBetween(new THREE.Vector3(cwMinX, ry, cwMinZ), new THREE.Vector3(cwMinX, ry, cwMaxZ), 0.06, 0.06, glossyLimeMat, true);
-        addStrutBetween(new THREE.Vector3(cwMaxX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.06, 0.06, glossyLimeMat, true);
+        // Right mid-catwalk rail split cleanly at z = 1.15..2.15 for the ground-to-mid ladder entry gate
+        addStrutBetween(new THREE.Vector3(cwMaxX, ry, cwMinZ), new THREE.Vector3(cwMaxX, ry, 1.15), 0.06, 0.06, glossyLimeMat, true);
+        addStrutBetween(new THREE.Vector3(cwMaxX, ry, 2.15), new THREE.Vector3(cwMaxX, ry, cwMaxZ), 0.06, 0.06, glossyLimeMat, true);
       }
       for (let i = 0; i <= 5; i++) {
         const px = cwMinX + ((cwMaxX - cwMinX) * i) / 5;
@@ -12133,16 +12175,51 @@ export class WorldRenderer {
         addBox(0.065, railH, 0.065, px, cwY + railH / 2 + 0.04, cwMaxZ, glossyLimeMat);
         const pz = cwMinZ + ((cwMaxZ - cwMinZ) * i) / 5;
         addBox(0.065, railH, 0.065, cwMinX, cwY + railH / 2 + 0.04, pz, glossyLimeMat);
+      }
+      for (const pz of [cwMinZ, 1.15, 2.15, 4.2, 6.4, 8.5, cwMaxZ]) {
         addBox(0.065, railH, 0.065, cwMaxX, cwY + railH / 2 + 0.04, pz, glossyLimeMat);
       }
 
-      // Exterior angled acid-lime service staircase ascending from mid catwalk up to upper roof deck (right flank)
-      addStrutBetween(new THREE.Vector3(10.32, cwY + 0.1, 3.2), new THREE.Vector3(10.32, 8.52, 6.2), 0.12, 0.24, glossyLimeMat);
-      addStrutBetween(new THREE.Vector3(9.62, cwY + 0.1, 3.2), new THREE.Vector3(9.62, 8.52, 6.2), 0.12, 0.24, glossyLimeMat);
+      // Exterior angled acid-lime service staircase ascending cleanly inside the right catwalk corridor (x = 9.71..10.65, clear of x = 9.575 penthouse wall)
+      // from mid-catwalk (z = 3.0, y = 5.73) up to a flush upper grate landing bridge (z = 6.20..7.45, y = 8.62) stepping straight onto the gridded roof!
+      const stCenterX = 10.18;
+      const stOuterX = 10.65;
+      const stInnerX = 9.71;
+      const stStartY = cwY + 0.11;
+      const stTopY = 8.62;
+      addStrutBetween(new THREE.Vector3(stOuterX, stStartY, 3.0), new THREE.Vector3(stOuterX, stTopY, 6.2), 0.1, 0.22, glossyLimeMat);
+      addStrutBetween(new THREE.Vector3(stInnerX, stStartY, 3.0), new THREE.Vector3(stInnerX, stTopY, 6.2), 0.1, 0.22, glossyLimeMat);
+      // Angled outer handrail + stanchions along the upper staircase
+      for (const hOff of [0.48, 0.94]) {
+        addStrutBetween(
+          new THREE.Vector3(stOuterX, stStartY + hOff, 3.0),
+          new THREE.Vector3(stOuterX, stTopY + hOff, 6.2),
+          0.055,
+          0.055,
+          glossyLimeMat,
+          true
+        );
+      }
+      for (const frac of [0.0, 0.5, 1.0]) {
+        addBox(0.065, 0.96, 0.065, stOuterX, stStartY + frac * (stTopY - stStartY) + 0.48, 3.0 + frac * 3.2, glossyLimeMat);
+      }
       for (let s = 0; s < 10; s++) {
         const frac = (s + 0.5) / 10;
-        addBox(0.76, 0.07, 0.28, 9.97, cwY + 0.15 + frac * 2.8, 3.2 + frac * 3.0, gunmetalMat);
+        addBox(0.92, 0.08, 0.3, stCenterX, stStartY + frac * (stTopY - stStartY), 3.0 + frac * 3.2, gunmetalMat);
       }
+      // Flush upper roof landing bridge connecting top stair step (z = 6.2) cleanly onto the x <= 9.575 penthouse roof deck!
+      addBox(1.36, 0.16, 1.28, 10.04, stTopY, 6.84, gunmetalMat);
+      // Angled knee-braces supporting upper stair landing from penthouse wall
+      for (const bz of [6.3, 7.36]) {
+        addStrutBetween(new THREE.Vector3(9.55, 7.25, bz), new THREE.Vector3(10.6, stTopY - 0.06, bz), 0.12, 0.12, carbonMat);
+      }
+      // Guard rails wrapping outer (+X = 10.65) and rear (+Z = 7.45) edges of top stair landing
+      for (const hOff of [0.48, 0.94]) {
+        addStrutBetween(new THREE.Vector3(stOuterX, stTopY + hOff, 6.2), new THREE.Vector3(stOuterX, stTopY + hOff, 7.45), 0.055, 0.055, glossyLimeMat, true);
+        addStrutBetween(new THREE.Vector3(9.55, stTopY + hOff, 7.45), new THREE.Vector3(stOuterX, stTopY + hOff, 7.45), 0.055, 0.055, glossyLimeMat, true);
+      }
+      addBox(0.065, 0.96, 0.065, stOuterX, stTopY + 0.48, 7.45, glossyLimeMat);
+      addBox(0.065, 0.96, 0.065, 9.55, stTopY + 0.48, 7.45, glossyLimeMat);
 
       // 5. Upper Brutalist Matte-Black & Chalk-White Penthouse Hall ("QA-55 / CYBERACME // QUAD") + Gridded Roof (y = 5.7..8.6m)
       addBox(9.15, 2.86, 8.55, 5.0, 7.15, 5.15, carbonMat);
@@ -13691,15 +13768,19 @@ export class WorldRenderer {
       }
 
       // --- 5. WRAP-AROUND MULTI-LEVEL CATWALKS & EXTERIOR STEEL STAIRCASE (y = 4.45m & y = 7.35m) ---
-      // Front-to-side wrap-around mid-level catwalk gallery (y = 4.45m, 100% inside 14m footprint)
-      addBox(12.6, 0.16, 1.05, cx, 4.42, -0.42, grateMat);
-      // Catwalk safety handrails along front gallery
+      // Front mid-level catwalk gallery (y = 4.42m), extended left to x = -1.86 so the exterior stairs connect flush!
+      addBox(14.16, 0.16, 1.05, 5.22, 4.42, -0.42, grateMat);
+      // Catwalk safety handrails along front gallery (wrapping left stair landing front & outer corner)
       for (const railY of [4.98, 5.46]) {
-        addBox(12.6, 0.065, 0.065, cx, railY, -0.92, chromeMat);
+        addBox(14.16, 0.065, 0.065, 5.22, railY, -0.92, chromeMat);
+        addBox(0.065, 0.065, 1.02, -1.84, railY, -0.42, chromeMat);
       }
-      for (let pi = 0; pi <= 8; pi++) {
-        addBox(0.07, 1.06, 0.07, -0.2 + pi * 1.55, 4.96, -0.92, darkSteelMat);
+      for (const px of [-1.84, -0.82, 0.6, 2.2, 3.8, 5.4, 7.0, 8.6, 10.2, 12.26]) {
+        addBox(0.07, 1.06, 0.07, px, 4.96, -0.92, darkSteelMat);
       }
+      // Structural support columns anchoring the extended front-left stair landing down to ground
+      addBox(0.16, 4.42, 0.16, -1.78, 2.21, -0.86, darkSteelMat);
+      addBox(0.16, 4.42, 0.16, -0.88, 2.21, -0.86, darkSteelMat);
 
       // Circular wrap-around catwalk handrail around the rear cooling-tower plinth collar (y = 4.65..5.65m)
       for (const ringY of [5.12, 5.58]) {
@@ -13713,33 +13794,38 @@ export class WorldRenderer {
         addBox(0.07, 1.05, 0.07, towerX + Math.sin(a) * 4.92, 5.1, towerZ + Math.cos(a) * 4.92, darkSteelMat);
       }
 
-      // Upper service bridge catwalk framing the Cherenkov louver bay on front (y = 7.32m)
+      // Upper service bridge catwalk framing the Cherenkov louver bay on front (y = 7.28m)
+      // Front rail stops at x = 9.60 leaving a clean open ladder entry gate at x = 9.60..10.60!
       addBox(9.6, 0.16, 0.88, cx, 7.28, -0.34, grateMat);
       for (const railY of [7.82, 8.28]) {
-        addBox(9.6, 0.06, 0.06, cx, railY, -0.76, glossyLimeMat);
+        addBox(8.4, 0.06, 0.06, 5.4, railY, -0.76, glossyLimeMat);
       }
-      for (let pi = 0; pi <= 6; pi++) {
-        addBox(0.07, 1.0, 0.07, 1.3 + pi * 1.56, 7.8, -0.76, glossyLimeMat);
+      for (const px of [1.22, 2.9, 4.58, 6.26, 7.94, 9.6]) {
+        addBox(0.07, 1.0, 0.07, px, 7.8, -0.76, glossyLimeMat);
       }
 
-      // Exterior diagonal steel staircase descending along the front-left flank from the 4.45m gallery to ground
-      const stairX = -0.58;
-      for (let step = 0; step < 12; step++) {
-        const sy = 0.35 + step * 0.35;
-        const sz = 2.6 + step * 0.42;
-        addBox(0.92, 0.08, 0.36, stairX, sy, sz, grateMat);
+      // Exterior diagonal steel staircase mounted cleanly OUTSIDE the left crimson coolant tanks (stairX = -1.34, x = -1.83..-0.85, completely clear of tanks at x = -0.67!)
+      // Ascends forward from ground (z = 5.35, y = 0) straight up into the extended front 4.42m gallery landing (z = 0.08, y = 4.42)!
+      const stairX = -1.34;
+      const stairSteps = 14;
+      const stRun = 5.25;
+      const stRise = 4.42;
+      for (let step = 0; step < stairSteps; step++) {
+        const frac = (step + 0.5) / stairSteps;
+        const sy = frac * stRise;
+        const sz = 5.35 - frac * stRun;
+        addBox(0.96, 0.08, 0.36, stairX, sy, sz, grateMat);
       }
-      addBox(0.08, 0.18, 5.65, stairX - 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
-      addBox(0.08, 0.18, 5.65, stairX + 0.48, 2.38, 4.9, darkSteelMat, -0.68, 0, 0);
-      addBox(0.06, 0.06, 5.65, stairX - 0.48, 3.25, 4.9, chromeMat, -0.68, 0, 0);
-      // Top stair landing pad at z = 7.55 connecting the exterior diagonal staircase cleanly onto the y = 4.42 containment deck
-      addBox(1.06, 0.16, 1.25, stairX, 4.42, 7.55, grateMat);
-      for (const railY of [4.98, 5.46]) {
-        addBox(0.065, 0.065, 1.25, stairX - 0.5, railY, 7.55, chromeMat);
-        addBox(1.06, 0.065, 0.065, stairX, railY, 8.14, chromeMat);
+      const frStAng = Math.atan2(stRise, stRun);
+      const frStLen = Math.hypot(stRise, stRun);
+      const stMidZ = 5.35 - stRun * 0.5;
+      addBox(0.08, 0.2, frStLen, stairX - 0.5, stRise * 0.48, stMidZ, darkSteelMat, frStAng, 0, 0);
+      addBox(0.08, 0.2, frStLen, stairX + 0.5, stRise * 0.48, stMidZ, darkSteelMat, frStAng, 0, 0);
+      addBox(0.065, 0.065, frStLen, stairX - 0.5, stRise * 0.48 + 0.96, stMidZ, chromeMat, frStAng, 0, 0);
+      addBox(0.055, 0.055, frStLen, stairX - 0.5, stRise * 0.48 + 0.48, stMidZ, chromeMat, frStAng, 0, 0);
+      for (const frac of [0.0, 0.33, 0.66, 1.0]) {
+        addBox(0.07, 1.02, 0.07, stairX - 0.5, frac * stRise + 0.5, 5.35 - frac * stRun, darkSteelMat);
       }
-      addBox(0.07, 1.06, 0.07, stairX - 0.5, 4.96, 8.14, darkSteelMat);
-      addBox(0.07, 1.06, 0.07, stairX + 0.5, 4.96, 8.14, darkSteelMat);
 
       // --- 6. AUTHORITATIVE FLUSH I/O PORTS ---
       // 6a. Rear Orange Fuel-Rod Belt INPUT Chute (lx = 2 -> x = 4.0, z = +13.005)

@@ -287,13 +287,13 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
     ],
     ladders: [
       {
-        lx: 6.72,
+        lx: 6.46,
         lz: 1.62,
         nx: 1,
         nz: 0,
         bottomY: 0,
         topY: 5.57,
-        topStepIn: 0.75,
+        topStepIn: 0.72,
         renderMesh: true,
         accent: 'lime',
       },
@@ -364,16 +364,18 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
       boxFromBounds(9.58, 10.82, -0.68, 10.68, 5.51, 5.73),
       // Upper penthouse hall + gridded walkable roof deck (y=8.69m)
       boxFromBounds(0.42, 9.58, 0.88, 9.42, 5.73, 8.69),
+      // Flush upper stair landing bridge connecting top stair step (z=6.20) cleanly onto the roof deck
+      boxFromBounds(9.42, 10.72, 6.2, 7.48, 8.52, 8.69),
       // Rooftop magenta coolant drum
       boxFromBounds(2.4, 7.6, 4.45, 6.25, 8.69, 10.24),
     ],
     stairs: [
       {
         axis: 'z',
-        centerPerp: 9.97,
-        halfWidth: 0.54,
-        startCoord: 3.0,
-        endCoord: 6.35,
+        centerPerp: 10.18,
+        halfWidth: 0.52,
+        startCoord: 2.95,
+        endCoord: 6.25,
         bottomY: 5.73,
         topY: 8.69,
       },
@@ -551,7 +553,7 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
       },
       {
         lx: 4.41,
-        lz: 4.7,
+        lz: 4.25,
         nx: 0,
         nz: -1,
         bottomY: 2.38,
@@ -586,16 +588,14 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
 
   fission_reactor: {
     // FR-2500 Fission Reactor (7x7):
-    // - Existing exterior diagonal steel staircase along left flank (x=-0.58, z=2.6..7.22, y=0 -> 4.50m)
-    // - Connecting left walkway + front mid-level catwalk gallery (y=4.50m)
-    // - New ladder from 4.50m gallery up to 7.36m Cherenkov service bridge AND 11.40m reactor hall roof!
+    // - Exterior diagonal steel staircase mounted cleanly outside the left tanks (x=-1.34, z=5.35 -> 0.08, y=0 -> 4.50m)
+    // - Extended front mid-level catwalk gallery (x=-1.86..12.35, y=4.50m) receiving the stairs flush!
+    // - Inter-level ladders from 4.50m gallery up to 7.36m Cherenkov service bridge AND 11.40m reactor hall roof!
     colliders: [
-      // Containment foundation (includes walkable 1.7m left corridor x=-0.05..1.65 at y=4.42 linking stair top to front gallery!)
+      // Containment foundation
       boxFromBounds(-0.05, 12.3, 0.1, 12.6, 0, 4.42),
-      // Front mid-level catwalk gallery (y=4.50m)
-      boxFromBounds(-1.05, 12.35, -0.95, 0.25, 4.34, 4.5),
-      // Top stair landing pad at z=7.35..8.45 connecting stair exit cleanly onto the y=4.42 foundation deck
-      boxFromBounds(-1.08, 0.1, 7.35, 8.45, 4.34, 4.5),
+      // Extended front mid-level catwalk gallery (y=4.50m) receiving the left exterior stairs flush at x=-1.86..-0.82
+      boxFromBounds(-1.86, 12.35, -0.95, 0.15, 4.34, 4.5),
       // Upper Cherenkov service bridge catwalk (y=7.36m)
       boxFromBounds(1.2, 10.8, -0.78, 0.22, 7.2, 7.36),
       // Reactor hall fortress (walkable roof at y=11.40m!)
@@ -606,10 +606,10 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
     stairs: [
       {
         axis: 'z',
-        centerPerp: -0.58,
-        halfWidth: 0.56,
-        startCoord: 2.3,
-        endCoord: 7.45,
+        centerPerp: -1.34,
+        halfWidth: 0.54,
+        startCoord: 5.45,
+        endCoord: 0.05,
         bottomY: 0,
         topY: 4.5,
       },
@@ -645,22 +645,24 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
   // =========================================================================
   orbital_uplink: {
     // DCON-01 Orbital DCON Uplink (6x6):
-    // - Existing exterior brushed-steel staircase on right flank (x=10.72, z=6.45 -> 4.49, y=0 -> 2.74m)
-    // - Huge walkable chevron launch deck (y=2.74m) wrapping all around the orbital cargo capsule!
+    // - Exterior brushed-steel staircase mounted cleanly outside right flank (x=11.18, z=6.95 -> 4.60, y=0 -> 2.70m)
+    // - Flush top landing bridge (x=10.35..11.68, z=3.65..4.68) entering the open launch deck railing gate!
+    // - Huge walkable chevron launch deck (y=2.70m) wrapping all around the orbital cargo capsule!
     colliders: [
-      boxFromBounds(-0.55, 10.55, -0.45, 10.85, 0, 2.74),
-      // Central orbital capsule + 3 launch-guide pylons (walk around them on the 2.74m launch deck!)
-      boxFromBounds(2.15, 7.85, 1.75, 7.35, 2.74, 16.2),
+      boxFromBounds(-0.62, 10.65, -0.45, 10.85, 0, 2.7),
+      boxFromBounds(10.35, 11.68, 3.62, 4.7, 2.52, 2.7),
+      // Central orbital capsule + 3 launch-guide pylons (walk around them on the 2.70m launch deck!)
+      boxFromBounds(2.15, 7.85, 1.75, 7.35, 2.7, 16.2),
     ],
     stairs: [
       {
         axis: 'z',
-        centerPerp: 10.72,
-        halfWidth: 0.56,
-        startCoord: 6.65,
-        endCoord: 4.35,
+        centerPerp: 11.18,
+        halfWidth: 0.52,
+        startCoord: 7.05,
+        endCoord: 4.55,
         bottomY: 0,
-        topY: 2.74,
+        topY: 2.7,
       },
     ],
   },
