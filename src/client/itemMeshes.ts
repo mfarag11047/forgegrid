@@ -3627,6 +3627,686 @@ function buildPartTurbMotor(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 05 — STRUCTURAL FRAMES, HOUSINGS, COOLING & POWDERS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * Helper: places a clean square-section structural strut connecting two 3D points.
+ */
+function addStrut(
+  parent: THREE.Object3D,
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  thickness: number,
+  mat: THREE.Material
+): void {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(thickness, len, thickness), mat);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  parent.add(mesh);
+}
+
+/**
+ * #019 Structural Frame (`part_struct_frame`)
+ * Open hollow cobalt-blue tubular truss cube with 8 bolted matte-black corner brackets
+ * and diagonal X-bracing across all faces.
+ */
+function buildPartStructFrame(): THREE.Group {
+  const g = new THREE.Group();
+  const blueStrutMat = new THREE.MeshStandardMaterial({
+    color: '#3468d4',
+    roughness: 0.3,
+    metalness: 0.38,
+    emissive: '#0e2254',
+    emissiveIntensity: 0.2,
+  });
+  const cornerMat = new THREE.MeshStandardMaterial({ color: '#1d222c', roughness: 0.46, metalness: 0.48 });
+
+  const h = 0.165;
+  const cy = h + 0.025;
+  const corners = (sx: number, sy: number, sz: number) => new THREE.Vector3(sx * h, cy + sy * h, sz * h);
+
+  // 8 dark bolted corner gusset nodes
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const node = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.062, 0.062), cornerMat);
+        node.position.copy(corners(sx, sy, sz));
+        g.add(node);
+      }
+    }
+  }
+
+  // 12 outer cobalt cube edge beams
+  for (const a of [-1, 1]) {
+    for (const b of [-1, 1]) {
+      addStrut(g, corners(-1, a, b), corners(1, a, b), 0.034, blueStrutMat);
+      addStrut(g, corners(a, -1, b), corners(a, 1, b), 0.034, blueStrutMat);
+      addStrut(g, corners(a, b, -1), corners(a, b, 1), 0.034, blueStrutMat);
+    }
+  }
+
+  // Diagonal X-bracing struts across all 4 vertical faces + bottom face
+  for (const sign of [-1, 1]) {
+    // Front & back X
+    addStrut(g, corners(-1, -1, sign), corners(1, 1, sign), 0.024, blueStrutMat);
+    addStrut(g, corners(1, -1, sign), corners(-1, 1, sign), 0.024, blueStrutMat);
+    // Left & right X
+    addStrut(g, corners(sign, -1, -1), corners(sign, 1, 1), 0.024, blueStrutMat);
+    addStrut(g, corners(sign, -1, 1), corners(sign, 1, -1), 0.024, blueStrutMat);
+  }
+  // Bottom X
+  addStrut(g, corners(-1, -1, -1), corners(1, -1, 1), 0.022, blueStrutMat);
+  addStrut(g, corners(1, -1, -1), corners(-1, -1, 1), 0.022, blueStrutMat);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #081 Heavy Exoskeletal Frame (`part_heavy_frame`)
+ * Chunky dark slate-steel reinforced industrial truss cube with 8 bolted brushed-silver
+ * corner armor caps and hub-joined X-braces across every face.
+ */
+function buildPartHeavyFrame(): THREE.Group {
+  const g = new THREE.Group();
+  const slateMat = new THREE.MeshStandardMaterial({
+    color: '#4c596b',
+    roughness: 0.34,
+    metalness: 0.52,
+    emissive: '#121822',
+    emissiveIntensity: 0.18,
+  });
+  const capMat = new THREE.MeshStandardMaterial({
+    color: '#9aa7b8',
+    roughness: 0.28,
+    metalness: 0.54,
+    emissive: '#1b222e',
+    emissiveIntensity: 0.16,
+  });
+
+  const h = 0.175;
+  const cy = h + 0.03;
+  const c = (sx: number, sy: number, sz: number) => new THREE.Vector3(sx * h, cy + sy * h, sz * h);
+
+  // 8 heavy chamfered brushed-silver corner armor caps
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.088, 0.088), capMat);
+        cap.position.copy(c(sx, sy, sz));
+        g.add(cap);
+      }
+    }
+  }
+
+  // Thick 12-edge dark steel beams
+  for (const a of [-1, 1]) {
+    for (const b of [-1, 1]) {
+      addStrut(g, c(-1, a, b), c(1, a, b), 0.044, slateMat);
+      addStrut(g, c(a, -1, b), c(a, 1, b), 0.044, slateMat);
+      addStrut(g, c(a, b, -1), c(a, b, 1), 0.044, slateMat);
+    }
+  }
+
+  // Heavy X-bracing + central junction boss hub on all 6 faces
+  for (const sign of [-1, 1]) {
+    addStrut(g, c(-1, -1, sign), c(1, 1, sign), 0.026, slateMat);
+    addStrut(g, c(1, -1, sign), c(-1, 1, sign), 0.026, slateMat);
+    addStrut(g, c(sign, -1, -1), c(sign, 1, 1), 0.026, slateMat);
+    addStrut(g, c(sign, -1, 1), c(sign, 1, -1), 0.026, slateMat);
+    addStrut(g, c(-1, sign, -1), c(1, sign, 1), 0.026, slateMat);
+    addStrut(g, c(1, sign, -1), c(-1, sign, 1), 0.026, slateMat);
+
+    // Circular bolted center gusset hubs on each face
+    const hubZ = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.036, 10), capMat);
+    hubZ.rotation.x = Math.PI / 2;
+    hubZ.position.set(0, cy, sign * h);
+    g.add(hubZ);
+    const hubX = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.036, 10), capMat);
+    hubX.rotation.z = Math.PI / 2;
+    hubX.position.set(sign * h, cy, 0);
+    g.add(hubX);
+    const hubY = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.036, 10), capMat);
+    hubY.position.set(0, cy + sign * h, 0);
+    g.add(hubY);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #110 Fused Cetinite Frame (`part_fused_frame`)
+ * Sleek mirror-bright CNC-milled aerospace silver-white cetinite outer cube frame
+ * housing thick recessed matte-carbon internal X-braces across all 6 faces.
+ */
+function buildPartFusedFrame(): THREE.Group {
+  const g = new THREE.Group();
+  const cetMat = new THREE.MeshStandardMaterial({
+    color: '#e6edf6',
+    roughness: 0.18,
+    metalness: 0.48,
+    emissive: '#364454',
+    emissiveIntensity: 0.22,
+  });
+  const carbonBraceMat = new THREE.MeshStandardMaterial({
+    color: '#232833',
+    roughness: 0.56,
+    metalness: 0.34,
+  });
+
+  const h = 0.165;
+  const cy = h + 0.028;
+  const c = (sx: number, sy: number, sz: number) => new THREE.Vector3(sx * h, cy + sy * h, sz * h);
+
+  // Thick seamless CNC-milled silver-white outer structural cube beams
+  for (const a of [-1, 1]) {
+    for (const b of [-1, 1]) {
+      addStrut(g, c(-1, a, b), c(1, a, b), 0.056, cetMat);
+      addStrut(g, c(a, -1, b), c(a, 1, b), 0.056, cetMat);
+      addStrut(g, c(a, b, -1), c(a, b, 1), 0.056, cetMat);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const corner = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.068), cetMat);
+        corner.position.copy(c(sx, sy, sz));
+        g.add(corner);
+      }
+    }
+  }
+
+  // Recessed thick matte-carbon internal X-bracing across all 6 faces
+  const ih = h * 0.86;
+  const ic = (sx: number, sy: number, sz: number) => new THREE.Vector3(sx * ih, cy + sy * ih, sz * ih);
+  for (const sign of [-1, 1]) {
+    addStrut(g, ic(-1, -1, sign), ic(1, 1, sign), 0.036, carbonBraceMat);
+    addStrut(g, ic(1, -1, sign), ic(-1, 1, sign), 0.036, carbonBraceMat);
+    addStrut(g, ic(sign, -1, -1), ic(sign, 1, 1), 0.036, carbonBraceMat);
+    addStrut(g, ic(sign, -1, 1), ic(sign, 1, -1), 0.036, carbonBraceMat);
+    addStrut(g, ic(-1, sign, -1), ic(1, sign, 1), 0.036, carbonBraceMat);
+    addStrut(g, ic(1, sign, -1), ic(-1, sign, 1), 0.036, carbonBraceMat);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #091 Cetinite Housing (`part_cet_house`)
+ * Hollow CNC-machined brushed-aluminum rectangular enclosure chassis with open top window,
+ * hollow pass-through interior, screw holes, and angled side cooling louver vents.
+ */
+function buildPartCetHouse(): THREE.Group {
+  const g = new THREE.Group();
+  const aluMat = new THREE.MeshStandardMaterial({
+    color: '#d4dde8',
+    roughness: 0.22,
+    metalness: 0.52,
+    emissive: '#263242',
+    emissiveIntensity: 0.2,
+  });
+  const innerMat = new THREE.MeshStandardMaterial({
+    color: '#8e9cad',
+    roughness: 0.34,
+    metalness: 0.5,
+  });
+  const ventMat = new THREE.MeshStandardMaterial({ color: '#242b35', roughness: 0.7 });
+
+  const w = 0.27;
+  const h = 0.145;
+  const l = 0.46;
+  const wall = 0.026;
+
+  // Floor slab
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, wall, l), innerMat);
+  floor.position.y = wall * 0.5;
+  g.add(floor);
+
+  // Left & right machined sidewalls
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(wall, h, l), aluMat);
+    side.position.set(sx * (w * 0.5 - wall * 0.5), h * 0.5, 0);
+    g.add(side);
+
+    // 6 angled side cooling louver vents
+    for (let i = 0; i < 6; i++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.068, 0.014), ventMat);
+      vent.position.set(sx * (w * 0.5 + 0.001), h * 0.45, -0.07 + i * 0.032);
+      vent.rotation.x = 0.32;
+      g.add(vent);
+    }
+  }
+
+  // Rear end-wall + open framed front bezel + open top perimeter rim
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(w - wall * 2, h, wall), innerMat);
+  backWall.position.set(0, h * 0.5, -l * 0.5 + wall * 0.5);
+  g.add(backWall);
+
+  const frontTopBar = new THREE.Mesh(new THREE.BoxGeometry(w, wall, 0.065), aluMat);
+  frontTopBar.position.set(0, h - wall * 0.5, l * 0.5 - 0.0325);
+  g.add(frontTopBar);
+  const backTopBar = new THREE.Mesh(new THREE.BoxGeometry(w, wall, 0.065), aluMat);
+  backTopBar.position.set(0, h - wall * 0.5, -l * 0.5 + 0.0325);
+  g.add(backTopBar);
+
+  // 4 corner precision screw holes along the top bezel
+  for (const sx of [-0.11, 0.11]) {
+    for (const sz of [-0.205, 0.205]) {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 8), ventMat);
+      hole.position.set(sx, h + 0.001, sz);
+      g.add(hole);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #096 Thermal Sink (`part_heat_sink`)
+ * Heavy machined aluminum mounting baseplate topped with a dense array of 15 thin parallel
+ * brushed-aluminum cooling fins pierced by twin gleaming U-shaped copper heatpipes.
+ */
+function buildPartHeatSink(): THREE.Group {
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: '#c4cfdc',
+    roughness: 0.26,
+    metalness: 0.52,
+    emissive: '#1e2836',
+    emissiveIntensity: 0.16,
+  });
+  const finMat = new THREE.MeshStandardMaterial({
+    color: '#aeb9c7',
+    roughness: 0.3,
+    metalness: 0.54,
+    emissive: '#19212e',
+    emissiveIntensity: 0.14,
+  });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: '#ee8a4c',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#75310c',
+    emissiveIntensity: 0.22,
+  });
+  const screwMat = new THREE.MeshStandardMaterial({ color: '#333b48', roughness: 0.45, metalness: 0.5 });
+
+  // Thick machined aluminum mounting flange baseplate
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.036, 0.39), baseMat);
+  base.position.y = 0.018;
+  g.add(base);
+
+  for (const sx of [-0.16, 0.16]) {
+    for (const sz of [-0.16, 0.16]) {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.04, 8), screwMat);
+      hole.position.set(sx, 0.02, sz);
+      g.add(hole);
+    }
+  }
+
+  // Dense parallel radiator fin stack (15 thin aluminum fins)
+  for (let i = 0; i < 15; i++) {
+    const fx = -0.14 + i * 0.02;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.21, 0.28), finMat);
+    fin.position.set(fx, 0.14, 0);
+    g.add(fin);
+  }
+
+  // Twin gleaming copper heatpipes curving out the front face into the baseplate
+  for (const px of [-0.065, 0.065]) {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(px, 0.035, 0.155),
+      new THREE.Vector3(px, 0.075, 0.18),
+      new THREE.Vector3(px, 0.125, 0.15),
+      new THREE.Vector3(px, 0.125, -0.16),
+    ]);
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.018, 10, false), copperMat);
+    g.add(pipe);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #109 Cryo-Cooling Module (`part_cryo_cool`)
+ * Arachne dark-charcoal and vibrant violet-purple ribbed cryo heat-exchanger block
+ * with 4 gleaming brushed-silver curved cryogen loop tubes arching across the front face.
+ */
+function buildPartCryoCool(): THREE.Group {
+  const g = new THREE.Group();
+  const purpleFinMat = new THREE.MeshStandardMaterial({
+    color: '#a348db',
+    roughness: 0.28,
+    metalness: 0.3,
+    emissive: '#47156b',
+    emissiveIntensity: 0.28,
+  });
+  const darkHousingMat = new THREE.MeshStandardMaterial({
+    color: '#252a36',
+    roughness: 0.42,
+    metalness: 0.46,
+  });
+  const cryoPipeMat = new THREE.MeshStandardMaterial({
+    color: '#dce5f0',
+    roughness: 0.2,
+    metalness: 0.52,
+    emissive: '#283547',
+    emissiveIntensity: 0.18,
+  });
+
+  // Dark structural front & rear end-cap manifolds
+  const frontCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.075), darkHousingMat);
+  frontCap.position.set(0, 0.14, 0.11);
+  g.add(frontCap);
+  const rearCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.075), darkHousingMat);
+  rearCap.position.set(0, 0.14, -0.16);
+  g.add(rearCap);
+
+  // Core radiator block + 8 vivid violet-purple parallel cryo radiator fins
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.25, 0.2), darkHousingMat);
+  core.position.set(0, 0.14, -0.025);
+  g.add(core);
+  for (let i = 0; i < 8; i++) {
+    const fz = -0.115 + i * 0.026;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.328, 0.286, 0.015), purpleFinMat);
+    fin.position.set(0, 0.145, fz);
+    g.add(fin);
+  }
+
+  // 4 gleaming silver vertical U-loop cryogen coolant pipes arching cleanly across the front face
+  for (let i = 0; i < 4; i++) {
+    const px = -0.105 + i * 0.07;
+    const loop = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(px, 0.055, 0.135),
+      new THREE.Vector3(px, 0.065, 0.215),
+      new THREE.Vector3(px, 0.225, 0.215),
+      new THREE.Vector3(px, 0.235, 0.135),
+    ]);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(loop, 14, 0.02, 10, false), cryoPipeMat);
+    g.add(tube);
+  }
+
+  // Side pressure gauge port fittings
+  for (const sx of [-1, 1]) {
+    const port = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.03, 12), cryoPipeMat);
+    port.rotation.z = Math.PI / 2;
+    port.position.set(sx * 0.165, 0.12, 0.11);
+    g.add(port);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #113 Containment Pressure Cube (`part_press_cube`)
+ * Heavy bolted dark-gunmetal armored pressure cube with circular recessed viewport rings
+ * on all 5 visible faces glowing intensely with contained neon violet-magenta plasma.
+ */
+function buildPartPressCube(): THREE.Group {
+  const g = new THREE.Group();
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: '#282e3b',
+    roughness: 0.36,
+    metalness: 0.52,
+    emissive: '#0e1118',
+    emissiveIntensity: 0.18,
+  });
+  const bezelMat = new THREE.MeshStandardMaterial({
+    color: '#465063',
+    roughness: 0.3,
+    metalness: 0.54,
+  });
+  const plasmaMat = new THREE.MeshStandardMaterial({
+    color: '#ea85ff',
+    emissive: '#b832f5',
+    emissiveIntensity: 1.75,
+    roughness: 0.12,
+  });
+
+  const s = 0.34;
+  const cy = s * 0.5;
+
+  // Heavy beveled armor block
+  const body = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), armorMat);
+  body.position.y = cy;
+  g.add(body);
+
+  // Corner bumper ribs
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.068), bezelMat);
+        bolt.position.set(sx * (s * 0.5 - 0.025), cy + sy * (s * 0.5 - 0.025), sz * (s * 0.5 - 0.025));
+        g.add(bolt);
+      }
+    }
+  }
+
+  // Circular armored porthole bezels + glowing violet-magenta plasma dome lenses on 5 visible faces
+  const addPorthole = (pos: [number, number, number], rot: [number, number, number]) => {
+    const pg = new THREE.Group();
+    pg.position.set(...pos);
+    pg.rotation.set(...rot);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.018, 10, 20), bezelMat);
+    pg.add(ring);
+
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.098, 14, 10), plasmaMat);
+    lens.scale.set(1, 1, 0.32);
+    pg.add(lens);
+
+    g.add(pg);
+  };
+
+  const fOff = s * 0.5 + 0.004;
+  addPorthole([0, cy, fOff], [0, 0, 0]);
+  addPorthole([0, cy, -fOff], [0, Math.PI, 0]);
+  addPorthole([fOff, cy, 0], [0, Math.PI / 2, 0]);
+  addPorthole([-fOff, cy, 0], [0, -Math.PI / 2, 0]);
+  addPorthole([0, s + 0.004, 0], [-Math.PI / 2, 0, 0]);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #046 Refined Silica (`part_silica`)
+ * Low-profile rectangular chalk-white Marathon lab containment tray filled with a heaped
+ * mound of pure snow-white crystalline silica powder under a clear sealed specimen lid.
+ */
+function buildPartSilica(): THREE.Group {
+  const g = new THREE.Group();
+  const trayMat = new THREE.MeshStandardMaterial({ color: '#e6ecf2', roughness: 0.3, metalness: 0.1 });
+  const powderMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    roughness: 0.94,
+    metalness: 0.02,
+    emissive: '#334155',
+    emissiveIntensity: 0.14,
+    flatShading: true,
+  });
+  const lidMat = new THREE.MeshStandardMaterial({
+    color: '#dcebf7',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.28,
+  });
+  const inkMat = new THREE.MeshStandardMaterial({ color: '#262d38', roughness: 0.5 });
+
+  // Rectangular white tray base & raised lip walls
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.024, 0.45), trayMat);
+  floor.position.y = 0.012;
+  g.add(floor);
+  for (const sx of [-1, 1]) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.068, 0.45), trayMat);
+    wall.position.set(sx * 0.163, 0.036, 0);
+    g.add(wall);
+  }
+  for (const sz of [-1, 1]) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.068, 0.024), trayMat);
+    wall.position.set(0, 0.036, sz * 0.213);
+    g.add(wall);
+  }
+  // Micro barcode ticks along front rim
+  for (const bx of [-0.08, -0.05, -0.02, 0.04, 0.07]) {
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.008), inkMat);
+    tick.position.set(bx, 0.036, 0.228);
+    g.add(tick);
+  }
+
+  // Heaped snow-white silica powder mound inside tray
+  const mound = new THREE.Mesh(
+    createRockGeo({ radius: 0.16, detail: 1, seed: 1401, sx: 0.92, sy: 0.38, sz: 1.18, crag: 0.14 }),
+    powderMat
+  );
+  mound.position.set(0, 0.046, 0);
+  g.add(mound);
+
+  // Clear transparent top cover lid
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.012, 0.44), lidMat);
+  lid.position.y = 0.076;
+  g.add(lid);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #063 Epoxy Resin (`part_epoxy`)
+ * Round chalk-white graduated lab dish heaped full with a shimmering cluster of glossy
+ * cobalt-royal blue translucent polymer resin pellets/beads.
+ */
+function buildPartEpoxy(): THREE.Group {
+  const g = new THREE.Group();
+  const dishMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.28, metalness: 0.08 });
+  const tickMat = new THREE.MeshStandardMaterial({ color: '#333c4a', roughness: 0.5 });
+  const beadMat1 = new THREE.MeshStandardMaterial({
+    color: '#2563eb',
+    roughness: 0.12,
+    metalness: 0.18,
+    emissive: '#102d7a',
+    emissiveIntensity: 0.35,
+  });
+  const beadMat2 = new THREE.MeshStandardMaterial({
+    color: '#4c88ff',
+    roughness: 0.1,
+    metalness: 0.16,
+    emissive: '#173ca3',
+    emissiveIntensity: 0.32,
+  });
+
+  // Circular chalk-white graduated laboratory bowl
+  const bowlFloor = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.195, 0.03, 24), dishMat);
+  bowlFloor.position.y = 0.015;
+  g.add(bowlFloor);
+  const bowlWall = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.2, 0.095, 24, 1, true), dishMat);
+  bowlWall.position.y = 0.05;
+  g.add(bowlWall);
+  const bowlRim = new THREE.Mesh(new THREE.TorusGeometry(0.206, 0.012, 8, 24), dishMat);
+  bowlRim.rotation.x = Math.PI / 2;
+  bowlRim.position.y = 0.098;
+  g.add(bowlRim);
+
+  // Subtle dark graduation marks around the white dish side
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.008, i % 3 === 0 ? 0.028 : 0.016, 0.008), tickMat);
+    tick.position.set(Math.cos(a) * 0.208, 0.032, Math.sin(a) * 0.208);
+    tick.rotation.y = -a;
+    g.add(tick);
+  }
+
+  // Shimmering mound of glossy cobalt-blue resin pellets heaped in the bowl
+  const coreMound = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 10), beadMat1);
+  coreMound.scale.set(1, 0.44, 1);
+  coreMound.position.y = 0.072;
+  g.add(coreMound);
+
+  const rand = mulberry32(1501);
+  const beadGeo = new THREE.SphereGeometry(0.026, 8, 6);
+  for (let i = 0; i < 36; i++) {
+    const r = Math.sqrt(rand()) * 0.165;
+    const a = rand() * Math.PI * 2;
+    const hCurve = Math.max(0, 1 - (r / 0.185) ** 2);
+    const bead = new THREE.Mesh(beadGeo, i % 2 === 0 ? beadMat2 : beadMat1);
+    bead.position.set(Math.cos(a) * r, 0.088 + hCurve * 0.068, Math.sin(a) * r);
+    bead.scale.set(1, 0.9, 1);
+    g.add(bead);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #112 Micro-Cuprite Powder (`part_cup_powder`)
+ * Matte-black anodized laboratory sample dish with clear glass rim holding a peaked
+ * shimmering mound of fine metallic copper-bronze micro-powder.
+ */
+function buildPartCupPowder(): THREE.Group {
+  const g = new THREE.Group();
+  const dishMat = new THREE.MeshStandardMaterial({
+    color: '#20252f',
+    roughness: 0.42,
+    metalness: 0.45,
+  });
+  const glassRimMat = new THREE.MeshStandardMaterial({
+    color: '#dcebf7',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const powderMat = new THREE.MeshStandardMaterial({
+    color: '#e07a3c',
+    roughness: 0.44,
+    metalness: 0.48,
+    emissive: '#6e2d0a',
+    emissiveIntensity: 0.24,
+    flatShading: true,
+  });
+  const sparkleMat = new THREE.MeshStandardMaterial({
+    color: '#ffa86b',
+    roughness: 0.22,
+    metalness: 0.52,
+    emissive: '#8f3f0e',
+    emissiveIntensity: 0.28,
+  });
+
+  // Circular matte-black anodized base tray + clear glass perimeter collar
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.21, 0.056, 24), dishMat);
+  base.position.y = 0.028;
+  g.add(base);
+  const rimGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.212, 0.212, 0.052, 24, 1, true), glassRimMat);
+  rimGlass.position.y = 0.08;
+  g.add(rimGlass);
+  const topRing = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.008, 8, 24), glassRimMat);
+  topRing.rotation.x = Math.PI / 2;
+  topRing.position.y = 0.106;
+  g.add(topRing);
+
+  // Softly peaked conical mound of fine shimmering copper micro-powder
+  const mound = new THREE.Mesh(new THREE.ConeGeometry(0.192, 0.09, 20), powderMat);
+  mound.position.y = 0.095;
+  g.add(mound);
+
+  // Fine metallic copper glint grains across the surface of the powder cone
+  const rand = mulberry32(1601);
+  const grainGeo = new THREE.OctahedronGeometry(0.012, 0);
+  for (let i = 0; i < 24; i++) {
+    const r = Math.sqrt(rand()) * 0.15;
+    const a = rand() * Math.PI * 2;
+    const gy = 0.062 + (1 - r / 0.19) * 0.072;
+    const grain = new THREE.Mesh(grainGeo, sparkleMat);
+    grain.position.set(Math.cos(a) * r, gy, Math.sin(a) * r);
+    grain.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+    g.add(grain);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -3697,6 +4377,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   part_stator: buildPartStator,
   part_servo_motor: buildPartServoMotor,
   part_turb_motor: buildPartTurbMotor,
+
+  // Batch 05 — Structural Frames, Housings, Cooling & Industrial Powders (10 Models)
+  part_struct_frame: buildPartStructFrame,
+  part_heavy_frame: buildPartHeavyFrame,
+  part_fused_frame: buildPartFusedFrame,
+  part_cet_house: buildPartCetHouse,
+  part_heat_sink: buildPartHeatSink,
+  part_cryo_cool: buildPartCryoCool,
+  part_press_cube: buildPartPressCube,
+  part_silica: buildPartSilica,
+  part_epoxy: buildPartEpoxy,
+  part_cup_powder: buildPartCupPowder,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -3761,6 +4453,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'part_servo_motor',
     'part_turb_motor',
   ]);
+  const batch05Set = new Set<ItemId>([
+    'part_struct_frame',
+    'part_heavy_frame',
+    'part_fused_frame',
+    'part_cet_house',
+    'part_heat_sink',
+    'part_cryo_cool',
+    'part_press_cube',
+    'part_silica',
+    'part_epoxy',
+    'part_cup_powder',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -3779,9 +4483,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
             ? allIds.filter((id) => platesRodsSet.has(id))
             : filter === 'batch04'
               ? allIds.filter((id) => batch04Set.has(id))
-              : filter && filter !== 'all'
-                ? allIds.filter((id) => id.includes(filter))
-                : allIds;
+              : filter === 'batch05'
+                ? allIds.filter((id) => batch05Set.has(id))
+                : filter && filter !== 'all'
+                  ? allIds.filter((id) => id.includes(filter))
+                  : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
