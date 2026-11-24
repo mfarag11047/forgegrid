@@ -354,6 +354,7 @@ export class FactorySimulation {
             part_reinf_plate: 8,
             bio_raw: 16,
             bio_sparkleaf: 20,
+            ammo_kin_spike: 25,
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
@@ -369,6 +370,9 @@ export class FactorySimulation {
               if (ITEMS[eqId]) {
                 startingInventory[eqId] = 1;
               }
+            }
+            if (ITEMS.ammo_kin_spike) {
+              startingInventory.ammo_kin_spike = ITEMS.ammo_kin_spike.stackSize;
             }
           }
 
@@ -1485,6 +1489,21 @@ export class FactorySimulation {
         p.equipment[cmd.slot] = null;
         this.addItem(p.inventory, prev, 1);
         return { ok: true, message: `Unequipped ${itemLabel(prev)} → Inventory` };
+      }
+
+      case 'CONSUME_AMMO': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const needed = Math.max(1, Math.round(cmd.amount));
+        const have = p.inventory[cmd.itemId] ?? 0;
+        if (have < needed) {
+          return {
+            ok: false,
+            message: `Out of ${itemLabel(cmd.itemId)}! Craft more in Directory [C]`,
+          };
+        }
+        this.removeItem(p.inventory, cmd.itemId, needed);
+        return { ok: true };
       }
     }
   }

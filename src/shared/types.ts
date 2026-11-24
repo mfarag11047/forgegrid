@@ -397,7 +397,8 @@ export type GameCommand =
   | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
   | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean }
   | { type: 'EQUIP_ITEM'; playerId: string; itemId: ItemId; handIndex?: number }
-  | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number };
+  | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number }
+  | { type: 'CONSUME_AMMO'; playerId: string; itemId: ItemId; amount: number };
 
 export interface CommandResult {
   ok: boolean;

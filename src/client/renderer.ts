@@ -56,7 +56,7 @@ import {
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
-import { createCustomItemMesh } from './itemMeshes';
+import { createCustomItemMesh, createKineticSpikeProjectile } from './itemMeshes';
 import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
@@ -447,6 +447,23 @@ export class WorldRenderer {
     age: number;
     maxAge: number;
     fadeMat?: THREE.Material;
+  }> = [];
+  private activeSpikes: Array<{
+    mesh: THREE.Group;
+    state: 'flying' | 'stuck';
+    start: THREE.Vector3;
+    end: THREE.Vector3;
+    dir: THREE.Vector3;
+    flightAge: number;
+    flightDuration: number;
+    arcHeight: number;
+    hasImpactSurface: boolean;
+    stickEnemyId?: string;
+    enemyLocalHitOffset?: THREE.Vector3;
+    stuckAge: number;
+    maxStuckAge: number;
+    baseQuat?: THREE.Quaternion;
+    shudderAxis?: THREE.Vector3;
   }> = [];
 
   private ghostGroup: THREE.Group | null = null;
@@ -15390,7 +15407,12 @@ export class WorldRenderer {
     raycaster.far = prevFar;
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object;
+      let hitImpaledSpike = false;
       while (cur) {
+        if (cur.userData?.isImpaledSpike) {
+          hitImpaledSpike = true;
+          break;
+        }
         if (cur.userData?.enemyId) {
           return {
             enemyId: cur.userData.enemyId as string,
@@ -15400,6 +15422,7 @@ export class WorldRenderer {
         }
         cur = cur.parent;
       }
+      if (hitImpaledSpike) continue;
     }
     return null;
   }
@@ -15439,7 +15462,161 @@ export class WorldRenderer {
     }
   }
 
+  /**
+   * Launches a real 3D metal Kinetic Spike (`ammo_kin_spike`) projectile from the Rail-Spike Launcher muzzle.
+   * Flies visibly at high velocity with a thin air-slipstream streak, then physically impales into terrain,
+   * structures, trees/rocks, or directly into a moving enemy's 3D body mesh (moving & rotating with them!).
+   */
+  public spawnKineticSpikeProjectile(opts: {
+    start: THREE.Vector3;
+    end: THREE.Vector3;
+    hasImpactSurface: boolean;
+    stickEnemyId?: string;
+  }): void {
+    const start = opts.start.clone();
+    const end = opts.end.clone();
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const dist = delta.length();
+    if (dist < 0.05) return;
+    const dir = delta.clone().divideScalar(dist);
+
+    // Thin brief metallic-amber supersonic air slipstream so the shot reads crisply at long range
+    this.spawnWeaponTracer(start, end, '#f8d08a', 0.015);
+
+    const mesh = createKineticSpikeProjectile();
+    mesh.position.copy(start);
+    mesh.lookAt(end);
+    this.scene.add(mesh);
+
+    let enemyLocalHitOffset: THREE.Vector3 | undefined;
+    if (opts.stickEnemyId) {
+      const entry = this.enemyMeshes.get(opts.stickEnemyId);
+      if (entry) {
+        enemyLocalHitOffset = end.clone().sub(entry.group.position);
+      }
+    }
+
+    const flightDuration = THREE.MathUtils.clamp(dist / 68, 0.035, 0.58);
+    const arcHeight = Math.min(0.45, dist * dist * 0.00055);
+    const shudderAxis = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).normalize();
+    if (shudderAxis.lengthSq() < 0.1) shudderAxis.set(1, 0, 0);
+
+    this.activeSpikes.push({
+      mesh,
+      state: 'flying',
+      start,
+      end,
+      dir,
+      flightAge: 0,
+      flightDuration,
+      arcHeight,
+      hasImpactSurface: opts.hasImpactSurface,
+      stickEnemyId: opts.stickEnemyId,
+      enemyLocalHitOffset,
+      stuckAge: 0,
+      maxStuckAge: 16,
+      shudderAxis,
+    });
+
+    // Cap total stuck spikes cleanly so rapid firing never bloats the scene
+    const stuckList = this.activeSpikes.filter((s) => s.state === 'stuck');
+    if (stuckList.length > 48) {
+      const oldest = stuckList[0];
+      oldest.stuckAge = Math.max(oldest.stuckAge, oldest.maxStuckAge - 1.1);
+    }
+  }
+
+  private updateKineticSpikes(dt: number): void {
+    const tmpNext = new THREE.Vector3();
+    const tmpTarget = new THREE.Vector3();
+    const tmpShudderQuat = new THREE.Quaternion();
+
+    for (let i = this.activeSpikes.length - 1; i >= 0; i--) {
+      const s = this.activeSpikes[i];
+
+      if (s.state === 'flying') {
+        s.flightAge += dt;
+        const u = Math.min(1, s.flightAge / s.flightDuration);
+
+        // Track live enemy movement during flight so the spike impales right into the moving body
+        const enemyEntry = s.stickEnemyId ? this.enemyMeshes.get(s.stickEnemyId) : undefined;
+        if (enemyEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(enemyEntry.group.position).add(s.enemyLocalHitOffset);
+        } else {
+          tmpTarget.copy(s.end);
+        }
+
+        const pos = s.mesh.position.lerpVectors(s.start, tmpTarget, u);
+        pos.y += Math.sin(u * Math.PI) * s.arcHeight;
+
+        const uNext = Math.min(1.02, u + 0.05);
+        tmpNext.lerpVectors(s.start, tmpTarget, uNext);
+        tmpNext.y += Math.sin(Math.min(1, uNext) * Math.PI) * s.arcHeight;
+        s.mesh.lookAt(tmpNext);
+
+        if (u >= 1) {
+          if (!s.hasImpactSurface) {
+            this.scene.remove(s.mesh);
+            this.activeSpikes.splice(i, 1);
+            continue;
+          }
+
+          // Recompute exact impact direction and drive the razor steel tip ~40% into the surface/body
+          s.dir.copy(tmpTarget).sub(s.start).normalize();
+          const embedPos = tmpTarget.clone().addScaledVector(s.dir, -0.14);
+          s.mesh.position.copy(embedPos);
+          s.mesh.lookAt(tmpTarget.clone().add(s.dir));
+
+          // Metallic impact spark burst right on impalement
+          this.spawnImpactSparks(tmpTarget, s.stickEnemyId ? '#facc15' : '#fb923c', s.stickEnemyId ? 8 : 5);
+
+          // If it hit a living enemy, reparent into their animated bodyPivot so the spike sticks & moves with them!
+          if (enemyEntry) {
+            enemyEntry.group.updateMatrixWorld(true);
+            enemyEntry.bodyPivot.attach(s.mesh);
+          }
+
+          s.baseQuat = s.mesh.quaternion.clone();
+          s.state = 'stuck';
+          s.stuckAge = 0;
+        }
+      } else {
+        // Stuck in terrain, building, structure, tree, or enemy torso
+        s.stuckAge += dt;
+
+        // If impaled in an enemy that has since been destroyed/despawned, clean up record
+        if (s.stickEnemyId && !this.enemyMeshes.has(s.stickEnemyId)) {
+          if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
+          this.activeSpikes.splice(i, 1);
+          continue;
+        }
+
+        // Brief damped metallic elastic shudder right after slamming into concrete/armor
+        if (s.stuckAge < 0.28 && s.baseQuat && s.shudderAxis) {
+          const wobble = Math.sin(s.stuckAge * 58) * Math.exp(-s.stuckAge * 14) * 0.07;
+          tmpShudderQuat.setFromAxisAngle(s.shudderAxis, wobble);
+          s.mesh.quaternion.copy(s.baseQuat).multiply(tmpShudderQuat);
+        } else if (s.baseQuat) {
+          s.mesh.quaternion.copy(s.baseQuat);
+        }
+
+        // Smooth shrink-out during the final 1.2s of its lifetime
+        const remaining = s.maxStuckAge - s.stuckAge;
+        if (remaining < 1.2) {
+          const sc = Math.max(0.01, remaining / 1.2);
+          s.mesh.scale.setScalar(sc);
+        }
+
+        if (s.stuckAge >= s.maxStuckAge) {
+          if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
+          this.activeSpikes.splice(i, 1);
+        }
+      }
+    }
+  }
+
   private updateCombatVfx(dt: number): void {
+    this.updateKineticSpikes(dt);
     for (let i = this.combatVfx.length - 1; i >= 0; i--) {
       const v = this.combatVfx[i];
       v.age += dt;

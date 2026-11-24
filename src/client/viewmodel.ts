@@ -68,6 +68,7 @@ export class FirstPersonViewmodel {
   private chiselPoseBlend = 1; // 0 = other tool, 1 = Kinetic Chisel utility stance
   private batonPoseBlend = 0; // 0 = other tool, 1 = Arc Stun Baton melee stance
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
+  private spikeAmmoLoaded = true;
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -220,6 +221,11 @@ export class FirstPersonViewmodel {
   public getSpikeMuzzleWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
     return this.spikeRig.muzzleAnchor.getWorldPosition(out);
+  }
+
+  /** Syncs whether Kinetic Spike ammo is loaded in the breech (hides top nail-rod & turns rear LED crimson when empty). */
+  public setSpikeAmmoLoaded(loaded: boolean): void {
+    this.spikeAmmoLoaded = loaded;
   }
 
   private buildArmMesh(
@@ -474,12 +480,13 @@ export class FirstPersonViewmodel {
     this.spikeRig.muzzleFlashGroup.visible = false;
     this.muzzleLight.intensity = 0;
     this.spikeRig.slideGroup.position.x = 0;
-    this.spikeRig.spikeRodGroup.visible = true;
+    this.spikeRig.spikeRodGroup.visible = this.spikeAmmoLoaded;
     this.spikeRig.spikeRodGroup.position.y = 0.31;
     this.spikeRig.spikeRodGroup.scale.set(1, 1, 1);
     this.spikeRig.triggerMesh.rotation.z = 0.25;
-    this.spikeRig.chargeLedMat.color.set(MARATHON_PALETTE.acidLime);
-    this.spikeRig.chargeLedMat.emissive.set(MARATHON_PALETTE.acidLime);
+    const readyColor = this.spikeAmmoLoaded ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.crimson;
+    this.spikeRig.chargeLedMat.color.set(readyColor);
+    this.spikeRig.chargeLedMat.emissive.set(readyColor);
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -573,12 +580,13 @@ export class FirstPersonViewmodel {
           this.spikeRig.triggerMesh.rotation.z = 0.58;
         }
 
-        // Top-fed vertical steel rail-spike slams into breech on fire, then a fresh nail-rod chambers back up!
+        // Top-fed vertical steel rail-spike slams into breech on fire, then a fresh nail-rod chambers back up (if ammo left!)
         if (t < 0.2) {
           const drop = t / 0.2;
+          this.spikeRig.spikeRodGroup.visible = true;
           this.spikeRig.spikeRodGroup.position.y = THREE.MathUtils.lerp(0.31, 0.22, drop);
           this.spikeRig.spikeRodGroup.scale.y = THREE.MathUtils.lerp(1.0, 0.45, drop);
-        } else if (t < 0.42) {
+        } else if (t < 0.42 || !this.spikeAmmoLoaded) {
           this.spikeRig.spikeRodGroup.visible = false;
         } else {
           const pop = Math.min(1, (t - 0.42) / 0.46);

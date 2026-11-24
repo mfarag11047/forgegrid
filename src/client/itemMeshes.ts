@@ -7803,6 +7803,70 @@ function buildAmmoKinSpike(): THREE.Group {
 }
 
 /**
+ * Single live 3D Kinetic Spike (`ammo_kin_spike`) projectile mesh fired from the Rail-Spike Launcher.
+ * Oriented with its razor-sharp brushed-steel penetrator nose pointing straight along `+Z`
+ * so `mesh.lookAt(target)` aligns it naturally along flight trajectories and surface impalements.
+ */
+export function createKineticSpikeProjectile(): THREE.Group {
+  const spike = new THREE.Group();
+  spike.userData.isImpaledSpike = true;
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#dce4ee',
+    roughness: 0.16,
+    metalness: 0.72,
+    emissive: '#1e293b',
+    emissiveIntensity: 0.24,
+  });
+  const crimsonCapMat = new THREE.MeshStandardMaterial({
+    color: '#d42e3c',
+    roughness: 0.3,
+    metalness: 0.24,
+    emissive: '#6e1018',
+    emissiveIntensity: 0.32,
+  });
+  const darkRingMat = new THREE.MeshStandardMaterial({
+    color: '#1c222c',
+    roughness: 0.45,
+    metalness: 0.48,
+  });
+
+  // Heavy cylindrical brushed-steel rail-spike shaft (total length ~0.60m, tip at z = +0.34, tail cap at z = -0.26)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.022, 0.36, 12), steelMat);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.z = 0.02;
+  spike.add(shaft);
+
+  // Tapered penetrator nose cone pointing along +Z
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.021, 0.15, 12), steelMat);
+  tip.rotation.x = Math.PI / 2;
+  tip.position.z = 0.275;
+  spike.add(tip);
+
+  // Dark carbon compression collar + MIDA crimson-red propellant primer cap (high visibility when impaled!)
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.026, 12), darkRingMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.z = -0.172;
+  spike.add(collar);
+
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.028, 0.075, 12), crimsonCapMat);
+  cap.rotation.x = Math.PI / 2;
+  cap.position.z = -0.222;
+  spike.add(cap);
+
+  // Subtle glowing primer ring on rear face so impaled spikes stay readable even in shadows
+  const tailBead = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.016, 0.016, 0.01, 10),
+    new THREE.MeshBasicMaterial({ color: '#fb923c' })
+  );
+  tailBead.rotation.x = Math.PI / 2;
+  tailBead.position.z = -0.262;
+  spike.add(tailBead);
+
+  return spike;
+}
+
+/**
  * #120 Pulse Rounds (`ammo_pulse`)
  * Upright matte-black & muted-crimson tactical rifle box magazine with a clear witness
  * window revealing stacked gleaming brass cartridges plus 2 top rounds seated in the feed lips.

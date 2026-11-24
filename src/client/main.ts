@@ -649,16 +649,42 @@ function performPrimaryAction(): void {
       return;
     }
 
-    const target = controller.getTargetTile(renderer, true);
+    const target = controller.getTargetTile(renderer, true, activeHandItem === 'spike_gun' ? 58 : 26);
     if (activeHandItem === 'spike_gun') {
+      // Consume 1x Kinetic Spike (`ammo_kin_spike`) from inventory before firing!
+      const ammoRes = transport.sendCommand({
+        type: 'CONSUME_AMMO',
+        playerId: transport.localPlayerId,
+        itemId: 'ammo_kin_spike',
+        amount: 1,
+      });
+      if (!ammoRes.ok) {
+        renderer.viewmodel.setSpikeAmmoLoaded(false);
+        ui.showToast(ammoRes.message ?? 'Out of Kinetic Spikes! Craft ammo in Directory [C]');
+        return;
+      }
+
+      const remainingSpikes =
+        transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
+      renderer.viewmodel.setSpikeAmmoLoaded(remainingSpikes > 0);
+
       const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos();
       renderer.viewmodel.triggerAction('fire');
       const ray = controller.getAimRay();
 
       const enemyHit = controller.getAimedEnemy(renderer, 58);
-      if (enemyHit && state.enemies[enemyHit.enemyId]) {
-        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#fb923c', 0.042);
-        renderer.spawnImpactSparks(enemyHit.hitPoint, '#facc15', 8);
+      const enemyUnoccluded =
+        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
+        (!target || enemyHit!.distance <= target.distance + 0.2);
+
+      if (enemyUnoccluded && enemyHit && state.enemies[enemyHit.enemyId]) {
+        // Launch real 3D metal Kinetic Spike that flies & physically sticks into the moving enemy!
+        renderer.spawnKineticSpikeProjectile({
+          start: muzzlePos,
+          end: enemyHit.hitPoint,
+          hasImpactSurface: true,
+          stickEnemyId: enemyHit.enemyId,
+        });
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
@@ -672,11 +698,17 @@ function performPrimaryAction(): void {
         return;
       }
 
-      const endPoint = ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 58) : 55);
-      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#fb923c', 0.036);
-      if (target) {
-        renderer.spawnImpactSparks(endPoint, '#fb923c', 5);
-      }
+      const hasWorldHit = Boolean(target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined);
+      const endPoint = hasWorldHit
+        ? ray.origin.clone().set(target!.hitX!, target!.hitY!, target!.hitZ!)
+        : ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 58) : 60);
+
+      // Launch real 3D metal Kinetic Spike that flies & physically sticks into ground/walls/trees/rocks!
+      renderer.spawnKineticSpikeProjectile({
+        start: muzzlePos,
+        end: endPoint,
+        hasImpactSurface: Boolean(target),
+      });
 
       if (target?.floraId && state.flora[target.floraId]) {
         const res = transport.sendCommand({
@@ -1778,6 +1810,9 @@ function frame(now: number): void {
   hudTimer += dt;
   if (hudTimer >= 0.1) {
     hudTimer = 0;
+    renderer.viewmodel.setSpikeAmmoLoaded(
+      (state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0) > 0
+    );
     ui.updateHUD(state, renderer.chunkStreamer.stats);
   }
 }

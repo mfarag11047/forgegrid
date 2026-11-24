@@ -222,6 +222,7 @@ export class GameUI {
   private lastInspectorSig = '';
   private lastCraftInvSig = '';
   private lastDirectorySig = '';
+  private lastSpikeAmmoCount = -1;
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -630,6 +631,10 @@ export class GameUI {
         : `<span>HANDHELD LOADOUT</span><span class="hand-hud-hint">${isGp ? 'LB/RB • [B] BUILD' : 'SCROLL/Z • [B] BUILD'}</span>`;
     this.handHudEl.appendChild(hdr);
 
+    const localPlayer = this.transport.getWorldState().players[this.transport.localPlayerId];
+    const spikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
+    this.lastSpikeAmmoCount = spikeAmmo;
+
     for (const item of HAND_EQUIPMENT) {
       const isSelected = item.id === activeHandItem;
       const card = document.createElement('div');
@@ -641,13 +646,17 @@ export class GameUI {
           ? '<span class="hand-slot-badge standby">RETURN</span>'
           : '<span class="hand-slot-badge equipped">HELD</span>'
         : '';
+      const roleHtml =
+        item.id === 'spike_gun'
+          ? `${item.role} &nbsp;•&nbsp; <span style="color:${spikeAmmo > 0 ? '#b8e617' : '#e62e4d'};font-weight:800">${spikeAmmo > 0 ? `${spikeAmmo} SPIKES` : 'NO AMMO'}</span>`
+          : item.role;
       card.innerHTML = `
         <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
           <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
         </div>
         <div class="hand-slot-info">
           <div class="hand-slot-name">${item.name}</div>
-          <div class="hand-slot-role">${item.role}</div>
+          <div class="hand-slot-role">${roleHtml}</div>
         </div>
         ${badgeHtml}
       `;
@@ -910,6 +919,11 @@ export class GameUI {
     this.statTickEl.textContent = `Tick: ${state.tick}`;
     this.statBuildingsEl.textContent = `Buildings: ${buildings.length}`;
     this.statItemsEl.textContent = `On Belts: ${inTransit}`;
+
+    const curSpikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
+    if (curSpikeAmmo !== this.lastSpikeAmmoCount) {
+      this.renderHandEquipment(this.activeHandItem, this.activeTool);
+    }
 
     if (this.inspectedTile) {
       this.renderInspector(state);
