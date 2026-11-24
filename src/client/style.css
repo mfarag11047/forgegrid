@@ -299,9 +299,10 @@ html, body {
 }
 
 .compass-ping-icon-wrap img {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
 }
 
 .compass-ping-dist {
@@ -641,6 +642,15 @@ html, body {
   width: 22px;
   height: 22px;
   display: block;
+}
+
+.hand-slot-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
 }
 
 .hand-slot-info {
@@ -1329,6 +1339,9 @@ kbd {
 }
 
 .cost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-family: Consolas, monospace;
   font-size: 10px;
   font-weight: 700;
@@ -1336,6 +1349,15 @@ kbd {
   border-radius: 2px;
   background: rgba(236, 239, 242, 0.08);
   border: 1px solid rgba(236, 239, 242, 0.22);
+}
+
+.cost-chip-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
 }
 
 .cost-chip.ok {
@@ -1595,11 +1617,11 @@ button.inv-slot.filled:hover:not(:disabled) {
 }
 
 .inv-slot-img {
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   object-fit: contain;
   pointer-events: none;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
 }
 
 .inv-slot-img.ghost {
@@ -1917,9 +1939,10 @@ button.inv-slot.filled:hover:not(:disabled) {
 }
 
 .tp-item-icon {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   object-fit: contain;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
 }
 
 .tp-form-tag {
@@ -2130,14 +2153,47 @@ button.inv-slot.filled:hover:not(:disabled) {
 }
 
 .tier-uc-cost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   font-size: 9.5px;
   color: #8d99a8;
   line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+}
+
+.tier-uc-cost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(15, 19, 25, 0.8);
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.tier-uc-cost-chip img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+.inline-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inline-item-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
 }
 
 .tier-uc-actions {
@@ -2167,8 +2223,8 @@ button.inv-slot.filled:hover:not(:disabled) {
 }
 
 .recipe-node img {
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   object-fit: contain;
   pointer-events: none;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
@@ -2193,8 +2249,8 @@ button.inv-slot.filled:hover:not(:disabled) {
 }
 
 .recipe-node.out img {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
 }
 
 .recipe-node-qty {

@@ -6,15 +6,27 @@ import { ItemId } from '../shared/types';
 const iconCache = new Map<string, string>();
 
 /**
- * Generates crisp 128x128 illustrated item icons (cached as PNG data URLs)
- * so every inventory slot across Player Inventory, Crates, Thermal Kilns, Auto-Fabricators,
- * Dual-Feed Integrators, Extractors, and Biomass Burners displays a clear visual picture of the item.
+ * Returns the crisp photorealistic Marathon 2025 PBR icon URL for all 155 Project Tau Ceti items
+ * (served from `public/icons/<item_id>.png`), falling back to procedural Canvas 2D rendering only
+ * if an unknown/custom ItemId is requested.
  */
 export function getItemIcon(item: ItemId): string {
   const cached = iconCache.get(item);
   if (cached) return cached;
 
-  const tcDef = TAU_CETI_ITEMS_BY_ID[item];
+  const tcDef: ItemDefinition | undefined = TAU_CETI_ITEMS_BY_ID[item];
+  if (tcDef) {
+    const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+    const url = `${base}icons/${item}.png`;
+    iconCache.set(item, url);
+    return url;
+  }
+
+  return getFallbackProceduralItemIcon(item);
+}
+
+function getFallbackProceduralItemIcon(item: ItemId): string {
+  const tcDef: ItemDefinition | undefined = TAU_CETI_ITEMS_BY_ID[item];
   const def = ITEMS[item];
 
   // Hand-crafted bespoke illustrations for Layer 0–2;

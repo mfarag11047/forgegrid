@@ -60,6 +60,7 @@ export interface HandItemDef {
   role: 'UTILITY' | 'MELEE' | 'RANGED' | 'SCANNER';
   color: string;
   desc: string;
+  iconItemId: ItemId;
   iconSvg: string;
 }
 
@@ -71,6 +72,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     role: 'UTILITY',
     color: '#b8e617',
     desc: 'Mine ore veins, boulders & harvest flora',
+    iconItemId: 'eq_kin_cutter',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 20l6-6M9 11l4 4M11 9l7-6 3 3-6 7-4-4z"/><path d="M14 6l4 4"/></svg>',
   },
@@ -81,6 +83,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     role: 'MELEE',
     color: '#15d4b6',
     desc: 'Electrified close-quarters stun baton',
+    iconItemId: 'eq_arc_baton',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 19l8-8"/><path d="M12 8l3-5 1 4 4-1-5 5"/><path d="M15 11l3 3"/></svg>',
   },
@@ -91,6 +94,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     role: 'RANGED',
     color: '#f97316',
     desc: 'Pneumatic industrial kinetic spike rifle',
+    iconItemId: 'eq_spike_gun',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 11h14l3-2h3v4h-3l-2 2h-4l-1 4H9l1-4H5l-2 3H2v-7z"/><path d="M10 8h5"/></svg>',
   },
@@ -101,6 +105,7 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     role: 'SCANNER',
     color: '#38bdf8',
     desc: 'Ping nearest ore, liquid & gas fissures',
+    iconItemId: 'eq_scanner',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="3"/><path d="M7.5 7.5a6.5 6.5 0 0 0 0 9M16.5 7.5a6.5 6.5 0 0 1 0 9"/><path d="M4.5 4.5a10.5 10.5 0 0 0 0 15M19.5 4.5a10.5 10.5 0 0 1 0 15"/></svg>',
   },
@@ -552,7 +557,9 @@ export class GameUI {
           : '<span class="hand-slot-badge equipped">HELD</span>'
         : '';
       card.innerHTML = `
-        <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">${item.iconSvg}</div>
+        <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
+          <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
+        </div>
         <div class="hand-slot-info">
           <div class="hand-slot-name">${item.name}</div>
           <div class="hand-slot-role">${item.role}</div>
@@ -887,7 +894,7 @@ export class GameUI {
         .map((c) => {
           const have = player?.inventory[c.item] ?? 0;
           const ok = have >= c.amount;
-          return `<span class="cost-chip ${ok ? 'ok' : 'short'}">${ITEMS[c.item].name} ${have}/${c.amount}</span>`;
+          return `<span class="cost-chip ${ok ? 'ok' : 'short'}"><img class="cost-chip-icon" src="${getItemIcon(c.item)}" alt="${ITEMS[c.item].name}" />${ITEMS[c.item].name} ${have}/${c.amount}</span>`;
         })
         .join('');
 
@@ -1962,6 +1969,12 @@ export class GameUI {
           ? `${POWER_SPECS[targetType].maxConnections} Ports • ${getPowerPoleRangeTiles(targetType) * TILE_SIZE}m`
           : `${targetType === 'miner_mk3' ? '4×' : targetType === 'miner_mk2' ? '2×' : '1×'} • ${POWER_SPECS[targetType].demandMW} MW`;
       const costText = tDef.costs.map((c) => `${c.amount}× ${ITEMS[c.item]?.name ?? c.item}`).join(', ');
+      const costChipsHtml = tDef.costs
+        .map(
+          (c) =>
+            `<span class="tier-uc-cost-chip" title="${ITEMS[c.item]?.name ?? c.item}"><img src="${getItemIcon(c.item)}" alt="${ITEMS[c.item]?.name ?? c.item}" />${c.amount}</span>`
+        )
+        .join('');
 
       const card = document.createElement('div');
       card.className = `tier-upgrade-card${isCurrent ? ' active' : ''}`;
@@ -1969,7 +1982,7 @@ export class GameUI {
       card.innerHTML = `
         <div class="tier-uc-title">${tDef.name.replace('Conveyor Belt ', 'Belt ')}</div>
         <div class="tier-uc-spec" style="color:${tDef.color}">${specShort}</div>
-        <div class="tier-uc-cost" title="${costText}">${costText}</div>
+        <div class="tier-uc-cost" title="${costText}">${costChipsHtml}</div>
       `;
 
       const actions = document.createElement('div');
@@ -2318,7 +2331,10 @@ export class GameUI {
     scripBar.style.marginTop = '10px';
     scripBar.innerHTML = `
       <div>
-        <div class="section-label" style="margin-bottom:2px">SYNDICATE SCRIP READY: ${availableScrip}</div>
+        <div class="section-label inline-icon-label" style="margin-bottom:2px">
+          <img class="inline-item-icon" src="${getItemIcon('curr_scrip')}" alt="Syndicate Scrip" />
+          SYNDICATE SCRIP READY: ${availableScrip}
+        </div>
         <div class="recipe-meta">Lifetime Minted: ${prog.scripEarned} • Belt surplus items into rear chute or click below</div>
       </div>
     `;
@@ -2927,7 +2943,8 @@ export class GameUI {
     bar.style.marginBottom = '10px';
     bar.innerHTML = `
       <div>
-        <div class="section-label" style="margin-bottom:2px;color:#4ade80">
+        <div class="section-label inline-icon-label" style="margin-bottom:2px;color:#4ade80">
+          <img class="inline-item-icon" src="${getItemIcon('core_overclock')}" alt="Overclock Core" />
           SEKIGUCHI OVERCLOCK // ${speedPct}% SPEED (${b.overclockCores}/3 CORES)
         </div>
         <div class="recipe-meta">Overclock Cores in Inventory: ${haveCores}</div>
