@@ -473,6 +473,168 @@ export function createFoundationSideFasciaTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-02 Ramp Block sloped walkable surface texture (Marathon 2025 Graphic Realism):
+ * Central matte slate poly-concrete deck (#525b66) with horizontal dark steel traction expansion ribs
+ * and subtle uphill alignment chevrons, flanked on both edges by bright perforated brushed-aluminum
+ * anti-slip traction grates matching the AR-02 concept render.
+ */
+export function createRampDeckTexture(): THREE.CanvasTexture {
+  const key = 'ar02_ramp_deck';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte slate poly-concrete center deck (#525b66)
+  ctx.fillStyle = '#525b66';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle architectural concrete micro-grain
+  for (let i = 0; i < 300; i++) {
+    const x = (i * 89 + 13) % size;
+    const y = (i * 137 + 31) % size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.028)' : 'rgba(10,14,20,0.036)';
+    ctx.fillRect(x, y, 14, 5);
+  }
+
+  // Horizontal dark steel expansion traction grooves dividing the ramp into 4 crisp ribbed treads
+  for (const ry of [128, 256, 384]) {
+    ctx.fillStyle = '#242b35';
+    ctx.fillRect(0, ry - 5, size, 10);
+    ctx.fillStyle = 'rgba(210, 220, 232, 0.28)';
+    ctx.fillRect(0, ry - 6, size, 2);
+  }
+
+  // Subtle center vertical hairline + crisp uphill chevron markers pointing toward top (-Z)
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.32)';
+  ctx.fillRect(size / 2 - 2, 0, 4, size);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.24)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'square';
+  for (const cy of [74, 202, 330, 458]) {
+    ctx.beginPath();
+    ctx.moveTo(size / 2 - 22, cy + 10);
+    ctx.lineTo(size / 2, cy - 8);
+    ctx.lineTo(size / 2 + 22, cy + 10);
+    ctx.stroke();
+  }
+
+  // Flanking bright brushed-aluminum perforated anti-slip traction grates along BOTH left & right ramp edges
+  const grateW = 78;
+  for (const gx of [12, size - 12 - grateW]) {
+    // Dark recessed steel gutter border
+    ctx.fillStyle = '#1b212a';
+    ctx.fillRect(gx - 6, 0, grateW + 12, size);
+
+    // Brushed bright aluminum grate plate
+    ctx.fillStyle = '#b4c0cc';
+    ctx.fillRect(gx, 0, grateW, size);
+
+    // Subtle metallic sheen bands
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(gx + 4, 0, 10, size);
+
+    // Crisp dark perforated anti-slip traction slots
+    ctx.fillStyle = '#252d38';
+    for (let row = 0; row < 32; row++) {
+      const py = 6 + row * 16;
+      const offset = row % 2 === 0 ? 0 : 12;
+      for (let col = 0; col < 3; col++) {
+        const px = gx + 8 + col * 24 + (col === 2 && offset > 0 ? -12 : offset * 0.5);
+        if (px + 12 <= gx + grateW - 6) {
+          ctx.fillRect(px, py, 12, 6);
+        }
+      }
+    }
+  }
+
+  // Top & bottom brushed-steel interlocking edge transition plates
+  ctx.fillStyle = '#2a323e';
+  ctx.fillRect(0, 0, size, 12);
+  ctx.fillRect(0, size - 12, size, 12);
+  ctx.fillStyle = 'rgba(215, 224, 234, 0.35)';
+  ctx.fillRect(0, 12, size, 3);
+  ctx.fillRect(0, size - 15, size, 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * AR-02 Ramp Block angled Swiss-International side fascia texture (Marathon 2025 Graphic Realism):
+ * Crisp chalk-white ceramic banner strip ("AR-02" + 45° diagonal black hazard slashes) over a
+ * matte-carbon lower micro-caption bar ("+ TRAXUS // RAMP").
+ */
+export function createRampSideFasciaTexture(): THREE.CanvasTexture {
+  const key = 'ar02_ramp_side';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 144;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte-carbon base
+  ctx.fillStyle = '#181d25';
+  ctx.fillRect(0, 0, w, h);
+
+  // Chalk-white Swiss graphic upper strip
+  const bandY = 8;
+  const bandH = 92;
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(8, bandY, w - 16, bandH);
+
+  // Bold black condensed "AR-02"
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'left';
+  ctx.font = '900 74px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-02', 22, bandY + bandH - 16);
+
+  // Sharp 45° diagonal black hazard slashes on right
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(288, bandY + 10, w - 308, bandH - 20);
+  ctx.clip();
+  ctx.fillStyle = '#14181f';
+  for (let sx = 250; sx < w + 60; sx += 28) {
+    ctx.beginPath();
+    ctx.moveTo(sx, bandY + bandH);
+    ctx.lineTo(sx + 14, bandY + bandH);
+    ctx.lineTo(sx + 50, bandY);
+    ctx.lineTo(sx + 36, bandY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Lower matte-carbon micro-caption "+ TRAXUS // RAMP" + tiny acid-lime registration mark
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(16, 118, 12, 3);
+  ctx.fillRect(20.5, 113.5, 3, 12);
+
+  ctx.fillStyle = '#cfd8e3';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // RAMP', 38, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */

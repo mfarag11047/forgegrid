@@ -64,6 +64,8 @@ import {
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
   createHazardChevronTexture,
+  createRampDeckTexture,
+  createRampSideFasciaTexture,
   createMarathonBannerTexture,
   createMarathonBeltTexture,
   createMarathonColumnTexture,
@@ -4126,57 +4128,181 @@ export class WorldRenderer {
     }
 
     if (type === 'ramp') {
-      // Exact 26.57° Satisfactory industrial ramp rising from y=0 at +Z (back) to y=1.0 at -Z (front)
-      // Solid extruded triangular base wedge (no hollow undersides!)
+      // =========================================================================
+      // AR-02 RAMP BLOCK (TRAXUS) — 2m × 1m × 2m (26.57° Incline) Marathon Graphic Realism
+      // Matches Architectural Refresh Concept Catalog:
+      //  - Solid matte-carbon right-triangle wedge rising from y=0 at +Z to y=1.0 at -Z
+      //  - Sloped walkable top deck: matte slate poly-concrete center tread with horizontal
+      //    expansion ribs + bright perforated brushed-aluminum side traction grates +
+      //    sleek glossy Acid-Lime (#b8e617) molded polymer side curb rails
+      //  - Triangular side faces with recessed structural truss ribs, sloped Chalk-White
+      //    Swiss graphic fascia ("AR-02" + hazard slashes + "+ TRAXUS // RAMP"), and
+      //    glossy Acid-Lime corner bumper caps matching AR-01 foundations seamlessly
+      // =========================================================================
+      const arCarbonMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.carbon,
+        roughness: 0.48,
+        metalness: 0.36,
+      });
+      const arDarkRubberMat = new THREE.MeshStandardMaterial({
+        color: '#0e1116',
+        roughness: 0.84,
+        metalness: 0.1,
+      });
+      const arRibMat = new THREE.MeshStandardMaterial({
+        color: '#252c36',
+        roughness: 0.46,
+        metalness: 0.54,
+      });
+      const arLimeMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.22,
+        metalness: 0.08,
+      });
+      const arRampDeckMat = new THREE.MeshStandardMaterial({
+        map: createRampDeckTexture(),
+        roughness: 0.58,
+        metalness: 0.28,
+      });
+      const arRampSideMat = new THREE.MeshStandardMaterial({
+        map: createRampSideFasciaTexture(),
+        roughness: 0.3,
+        metalness: 0.08,
+      });
+
+      // 1. Solid inner matte-carbon triangular chassis wedge (strictly recessed slightly for 3D side relief)
       const wedgeShape = new THREE.Shape();
-      wedgeShape.moveTo(-1.0, 0);
-      wedgeShape.lineTo(1.0, 0);
-      wedgeShape.lineTo(1.0, FLOOR_HEIGHT - 0.06);
+      wedgeShape.moveTo(-0.98, 0);
+      wedgeShape.lineTo(0.98, 0);
+      wedgeShape.lineTo(0.98, FLOOR_HEIGHT - 0.06);
       wedgeShape.closePath();
       const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, {
-        depth: TILE_SIZE - 0.04,
+        depth: TILE_SIZE - 0.08,
         bevelEnabled: false,
       });
-      // Extrude runs along +Z; rotate so triangle's X maps to -Z (uphill forward) and depth maps to X width
       wedgeGeo.rotateY(Math.PI / 2);
-      wedgeGeo.translate(-(TILE_SIZE - 0.04) * 0.5, 0, 0);
-      const wedge = new THREE.Mesh(wedgeGeo, ribSteelMat);
+      wedgeGeo.translate(-(TILE_SIZE - 0.08) * 0.5, 0, 0);
+      const wedge = new THREE.Mesh(wedgeGeo, arCarbonMat);
       wedge.castShadow = true;
       wedge.receiveShadow = true;
       group.add(wedge);
 
-      // Sloped ribbed industrial deck plate + bright perforated metallic side traction grates (matching Image 1!)
+      // 2. Sloped walkable ramp deck + bright perforated aluminum side grates + glossy Acid-Lime curb rails
       const slopeLen = Math.hypot(TILE_SIZE, FLOOR_HEIGHT);
       const slopeGroup = new THREE.Group();
       slopeGroup.position.set(0, FLOOR_HEIGHT * 0.5, 0);
       slopeGroup.rotation.x = RAMP_PITCH_RAD;
 
-      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.36, 0.08, slopeLen), concreteMat);
-      mainDeck.position.set(0, -0.04, 0);
+      // Primary textured sloped ramp deck (slate poly-concrete center + perforated aluminum grates!)
+      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.14, 0.075, slopeLen), arRampDeckMat);
+      mainDeck.position.set(0, -0.0375, 0);
       mainDeck.castShadow = true;
       mainDeck.receiveShadow = true;
       slopeGroup.add(mainDeck);
 
-      // Bright metallic traction treads along both ramp edges
-      for (const sx of [-0.88, 0.88]) {
-        const sideGrate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.085, slopeLen), treadMat);
-        sideGrate.position.set(sx, -0.038, 0);
-        sideGrate.receiveShadow = true;
-        slopeGroup.add(sideGrate);
+      // Flush dark matte-carbon outer structural slope beams & sleek glossy Acid-Lime side curb rails
+      for (const sxSign of [-1, 1] as const) {
+        const outerBeam = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.11, slopeLen), arCarbonMat);
+        outerBeam.position.set(sxSign * 0.96, -0.048, 0);
+        outerBeam.castShadow = true;
+        slopeGroup.add(outerBeam);
 
-        // Raised dark edge trim bar
-        const edgeBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, slopeLen), darkSteelMat);
-        edgeBar.position.set(sx > 0 ? 0.985 : -0.985, -0.03, 0);
-        slopeGroup.add(edgeBar);
+        // Signature glossy Acid-Lime molded polymer curb rail running flush along the ramp edge
+        const limeCurb = new THREE.Mesh(
+          createRoundedBoxGeometry(0.068, 0.048, slopeLen - 0.06, 0.014, 2),
+          arLimeMat
+        );
+        limeCurb.position.set(sxSign * 0.945, 0.012, 0);
+        limeCurb.castShadow = true;
+        slopeGroup.add(limeCurb);
       }
 
-      // Cross-seam expansion bars matching Satisfactory's ribbed ramp panels
-      for (const rz of [-0.72, 0, 0.72]) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.025, 0.055), darkSteelMat);
-        bar.position.set(0, 0.004, rz);
+      // Low-profile horizontal dark-steel tactile expansion ribs across the slope
+      for (const rz of [-0.56, 0, 0.56]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.016, 0.042), arDarkRubberMat);
+        bar.position.set(0, 0.002, rz);
         slopeGroup.add(bar);
       }
       group.add(slopeGroup);
+
+      // 3. Sculpted triangular side faces (-X left and +X right): truss ribs, sloped AR-02 Swiss fascia, plinth & corner pods
+      for (const sideSign of [-1, 1] as const) {
+        const sideX = sideSign * 0.968;
+
+        // Bottom interlocking dark plinth rail along the base of the wedge
+        const baseRail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.085, 1.94), arDarkRubberMat);
+        baseRail.position.set(sideX, 0.0425, 0);
+        group.add(baseRail);
+
+        // Vertical structural steel truss ribs stepping up cleanly under the 26.6° ramp hypotenuse
+        const ribSpecs: Array<{ z: number; h: number }> = [
+          { z: -0.72, h: 0.72 },
+          { z: -0.36, h: 0.55 },
+          { z: 0.0, h: 0.38 },
+          { z: 0.36, h: 0.22 },
+        ];
+        for (const r of ribSpecs) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.05, r.h, 0.105), arRibMat);
+          rib.position.set(sideX, 0.08 + r.h * 0.5, r.z);
+          rib.castShadow = true;
+          group.add(rib);
+        }
+
+        // Angled Chalk-White Swiss graphic fascia plate ("AR-02" + hazard slashes + "+ TRAXUS // RAMP")
+        // Mounted cleanly inside the upper-mid triangle parallel to the 26.6° incline (clear of outerBeam!)
+        const fasciaPivot = new THREE.Group();
+        fasciaPivot.position.set(sideSign * 0.985, 0.44, -0.38);
+        fasciaPivot.rotation.y = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+        fasciaPivot.rotation.z = sideSign > 0 ? RAMP_PITCH_RAD : -RAMP_PITCH_RAD;
+
+        const fasciaBack = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.25, 0.03), arDarkRubberMat);
+        fasciaBack.position.z = -0.01;
+        fasciaPivot.add(fasciaBack);
+
+        const fasciaDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.225), arRampSideMat);
+        fasciaDecal.position.z = 0.008;
+        fasciaPivot.add(fasciaDecal);
+        group.add(fasciaPivot);
+      }
+
+      // 4. Rear vertical face (z = -0.968, 1m tall back of wedge) with vertical ribs matching AR-01
+      const rearBase = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.085, 0.055), arDarkRubberMat);
+      rearBase.position.set(0, 0.0425, -0.968);
+      group.add(rearBase);
+      for (const rx of [-0.64, -0.32, 0, 0.32, 0.64]) {
+        const rearRib = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.78, 0.055), arRibMat);
+        rearRib.position.set(rx, 0.48, -0.968);
+        group.add(rearRib);
+      }
+
+      // 5. Glossy Acid-Lime molded corner bumper caps at high-heel (-Z) & low-toe (+Z) corners (matches AR-01!)
+      const heelBotGeo = createRoundedBoxGeometry(0.14, 0.16, 0.14, 0.035, 2);
+      const heelTopGeo = createRoundedBoxGeometry(0.14, 0.11, 0.14, 0.03, 2);
+      const toeGeo = createRoundedBoxGeometry(0.13, 0.095, 0.13, 0.025, 2);
+      for (const sx of [-1, 1] as const) {
+        const cxCorner = sx * 0.925;
+        // High-end (-Z) lower & upper Acid-Lime corner pods
+        const hBot = new THREE.Mesh(heelBotGeo, arLimeMat);
+        hBot.position.set(cxCorner, 0.15, -0.925);
+        hBot.castShadow = true;
+        group.add(hBot);
+
+        const hCinch = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.03, 0.148), arDarkRubberMat);
+        hCinch.position.set(cxCorner, 0.24, -0.925);
+        group.add(hCinch);
+
+        const hTop = new THREE.Mesh(heelTopGeo, arLimeMat);
+        hTop.position.set(cxCorner, 0.855, -0.925);
+        hTop.castShadow = true;
+        group.add(hTop);
+
+        // Low-end (+Z) toe corner bumper tab
+        const toePod = new THREE.Mesh(toeGeo, arLimeMat);
+        toePod.position.set(cxCorner, 0.055, 0.925);
+        toePod.castShadow = true;
+        group.add(toePod);
+      }
+
       return group;
     }
 
