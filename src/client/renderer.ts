@@ -78,6 +78,8 @@ import {
   createPlanetTexture,
   createRoundedBoxGeometry,
   createSolarCellTexture,
+  createWindowWallGlassTexture,
+  createWindowWallPlaqueTexture,
   MARATHON_PALETTE,
 } from './marathonStyle';
 import { FirstPersonViewmodel } from './viewmodel';
@@ -4686,36 +4688,141 @@ export class WorldRenderer {
     }
 
     if (type === 'window_wall') {
-      // Dark-mullioned Panoramic Glass Curtain Wall (2m × 2m × 0.20m) flush along z = -0.88 (Image 2!)
+      // =========================================================================
+      // AR-05 GLASS WINDOW WALL (CYBERACME) — 2m × 2m × 0.20m Marathon Curtain Wall
+      // Matches Architectural Refresh Concept Catalog (Page 1 & Page 2):
+      //  - Sleek matte-carbon (#14181f) structural outer curtain-wall frame with
+      //    chunky beveled corner stanchions, heavy lower kick-plate sill, upper lintel
+      //    with recessed glowing cyan micro-LED seam, and crisp central vertical mullion
+      //  - Crystal-clear cyan-tinted armored glass panes with etched frosted-white "+"
+      //    registration crosshairs & mid-height safety-vision micro-stripe
+      //  - Sculpted Glossy Bio-Teal (#15d4b6) molded polymer clamping brackets at all
+      //    4 corners + crisp Chalk-White ceramic header plaque ("AR-05 / + CYBERACME // VIEW")
+      // =========================================================================
       const zEdge = -(TILE_SIZE * 0.5 - 0.1);
+      const arCarbonMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.carbon,
+        roughness: 0.44,
+        metalness: 0.44,
+      });
+      const arDarkRubberMat = new THREE.MeshStandardMaterial({
+        color: '#0e1116',
+        roughness: 0.84,
+        metalness: 0.1,
+      });
+      const arTealMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        roughness: 0.2,
+        metalness: 0.12,
+      });
+      const arChromeMat = new THREE.MeshStandardMaterial({
+        color: '#d4dde8',
+        roughness: 0.24,
+        metalness: 0.8,
+      });
+      const arCyanLedMat = new THREE.MeshStandardMaterial({
+        color: '#67e8f9',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.55,
+        roughness: 0.18,
+      });
+      const arWinGlassMat = new THREE.MeshPhysicalMaterial({
+        map: createWindowWallGlassTexture(),
+        color: '#b8e8ff',
+        transparent: true,
+        opacity: 0.86,
+        roughness: 0.06,
+        metalness: 0.12,
+        reflectivity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const arPlaqueMat = new THREE.MeshStandardMaterial({
+        map: createWindowWallPlaqueTexture(),
+        roughness: 0.26,
+        metalness: 0.08,
+      });
 
-      const bottomSill = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.14, 0.2), darkSteelMat);
-      bottomSill.position.set(0, 0.07, zEdge);
+      // 1. Heavy matte-carbon lower kick-plate sill (y = 0..0.17m) & upper structural lintel (y = 1.84..2.00m)
+      const bottomSill = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.17, 0.22), arCarbonMat);
+      bottomSill.position.set(0, 0.085, zEdge);
       bottomSill.castShadow = true;
+      bottomSill.receiveShadow = true;
       group.add(bottomSill);
 
-      const topHeader = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.12, 0.2), darkSteelMat);
-      topHeader.position.set(0, WALL_HEIGHT - 0.06, zEdge);
+      const topHeader = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 0.16, 0.22), arCarbonMat);
+      topHeader.position.set(0, WALL_HEIGHT - 0.08, zEdge);
       topHeader.castShadow = true;
+      topHeader.receiveShadow = true;
       group.add(topHeader);
 
-      // Structural dark end posts + slender vertical mullions
-      for (const px of [-0.95, 0.95]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, WALL_HEIGHT, 0.2), darkSteelMat);
-        post.position.set(px, WALL_HEIGHT * 0.5, zEdge);
-        post.castShadow = true;
-        group.add(post);
-      }
-      for (const mx of [-0.32, 0.32]) {
-        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.055, WALL_HEIGHT - 0.16, 0.14), darkSteelMat);
-        mullion.position.set(mx, WALL_HEIGHT * 0.5, zEdge);
-        group.add(mullion);
+      // Thin glowing cyan micro-LED status seam recessed along BOTH faces of the upper lintel
+      for (const zSign of [-1, 1] as const) {
+        const ledSeam = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.024, 0.02), arCyanLedMat);
+        ledSeam.position.set(0, WALL_HEIGHT - 0.155, zEdge + zSign * 0.108);
+        group.add(ledSeam);
       }
 
-      // Full-height transparent panoramic glass sheet
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE - 0.14, WALL_HEIGHT - 0.22, 0.05), glassMat);
+      // 2. Chunky matte-carbon outer corner stanchions + sleek central vertical anodized mullion
+      for (const sx of [-1, 1] as const) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.145, WALL_HEIGHT - 0.28, 0.215), arCarbonMat);
+        post.position.set(sx * 0.928, WALL_HEIGHT * 0.5, zEdge);
+        post.castShadow = true;
+        group.add(post);
+
+        // Subtle inner black rubber glazing gasket strip running vertically along each stanchion
+        const gasket = new THREE.Mesh(new THREE.BoxGeometry(0.032, WALL_HEIGHT - 0.32, 0.11), arDarkRubberMat);
+        gasket.position.set(sx * 0.842, WALL_HEIGHT * 0.5, zEdge);
+        group.add(gasket);
+      }
+
+      // Clean single center vertical mullion dividing the panoramic window into 2 tall symmetrical glass bays
+      const centerMullion = new THREE.Mesh(new THREE.BoxGeometry(0.068, WALL_HEIGHT - 0.3, 0.135), arCarbonMat);
+      centerMullion.position.set(0, WALL_HEIGHT * 0.5, zEdge);
+      centerMullion.castShadow = true;
+      group.add(centerMullion);
+
+      // 3. Sculpted Glossy Bio-Teal (#15d4b6) molded polymer clamping brackets at all 4 corners!
+      const clampGeo = createRoundedBoxGeometry(0.145, 0.24, 0.245, 0.028, 2);
+      for (const sx of [-1, 1] as const) {
+        for (const cy of [0.29, WALL_HEIGHT - 0.29]) {
+          const clamp = new THREE.Mesh(clampGeo, arTealMat);
+          clamp.position.set(sx * 0.865, cy, zEdge);
+          clamp.castShadow = true;
+          group.add(clamp);
+
+          // Tiny dark rubber cinch collar + exposed chrome clamp bolts on both faces
+          const cinch = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.035, 0.255), arDarkRubberMat);
+          cinch.position.set(sx * 0.865, cy, zEdge);
+          group.add(cinch);
+
+          for (const zSign of [-1, 1] as const) {
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.028, 6), arChromeMat);
+            bolt.rotation.x = Math.PI / 2;
+            bolt.position.set(sx * 0.865, cy + 0.065, zEdge + zSign * 0.125);
+            group.add(bolt);
+          }
+        }
+      }
+
+      // 4. Full-height crystal-clear cyan-tinted armored glass pane with etched "+" crosshairs
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(TILE_SIZE - 0.3, WALL_HEIGHT - 0.33), arWinGlassMat);
       pane.position.set(0, WALL_HEIGHT * 0.5, zEdge);
       group.add(pane);
+
+      // 5. Crisp Chalk-White ceramic header plaque ("AR-05 / + CYBERACME // VIEW") mounted in upper-left bay (both faces!)
+      const plaqueFrame = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.195, 0.068), arCarbonMat);
+      plaqueFrame.position.set(-0.43, WALL_HEIGHT - 0.33, zEdge);
+      plaqueFrame.castShadow = true;
+      group.add(plaqueFrame);
+
+      for (const zSign of [-1, 1] as const) {
+        const plaqueDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.175), arPlaqueMat);
+        plaqueDecal.position.set(-0.43, WALL_HEIGHT - 0.33, zEdge + zSign * 0.037);
+        if (zSign < 0) plaqueDecal.rotation.y = Math.PI;
+        group.add(plaqueDecal);
+      }
+
       return group;
     }
 

@@ -857,6 +857,125 @@ export function createFactoryWallFasciaTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-05 Glass Window Wall armored glazing texture (Marathon 2025 CYBERACME):
+ * Crystal-clear cyan-tinted architectural glass (#9ad0ec) with subtle frosted-white
+ * Swiss "+" registration crosshairs in each pane quadrant, a thin mid-height frosted
+ * safety-vision micro-stripe, and soft diagonal specular reflection sheen.
+ */
+export function createWindowWallGlassTexture(): THREE.CanvasTexture {
+  const key = 'ar05_window_wall_glass';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Clean translucent cyan-tinted armored glazing fill
+  ctx.fillStyle = 'rgba(148, 214, 244, 0.34)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle diagonal architectural reflection band
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, 'rgba(235, 250, 255, 0.24)');
+  grad.addColorStop(0.35, 'rgba(154, 208, 236, 0.05)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.16)');
+  grad.addColorStop(1, 'rgba(130, 198, 232, 0.06)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Thin frosted-white horizontal safety-vision micro-stripe across mid-height
+  ctx.fillStyle = 'rgba(236, 246, 252, 0.34)';
+  ctx.fillRect(10, size * 0.5 - 2, size - 20, 4);
+
+  // Subtle frosted-white Swiss "+" registration crosshairs in the 2 tall window bays (upper & lower)
+  ctx.fillStyle = 'rgba(236, 248, 255, 0.72)';
+  for (const cx of [size * 0.25, size * 0.75]) {
+    for (const cy of [size * 0.28, size * 0.74]) {
+      ctx.fillRect(cx - 10, cy - 1.25, 20, 2.5);
+      ctx.fillRect(cx - 1.25, cy - 10, 2.5, 20);
+    }
+  }
+
+  // Tiny corner optical registration L-ticks along outer pane margins
+  ctx.strokeStyle = 'rgba(236, 248, 255, 0.6)';
+  ctx.lineWidth = 2;
+  for (const [bx, by, sx, sy] of [
+    [16, 16, 1, 1],
+    [size - 16, 16, -1, 1],
+    [16, size - 16, 1, -1],
+    [size - 16, size - 16, -1, -1],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(bx, by + sy * 14);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(bx + sx * 14, by);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * AR-05 Glass Window Wall chalk-white ceramic header plaque texture (CYBERACME):
+ * Bold black stencil "AR-05", micro-caption "+ CYBERACME // VIEW", and crisp bio-teal accent bar.
+ */
+export function createWindowWallPlaqueTexture(): THREE.CanvasTexture {
+  const key = 'ar05_window_wall_plaque';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 384;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Chalk-white ceramic plaque (#eceff2)
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.24)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  // Left vertical Bio-Teal corporate strip
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.fillRect(10, 10, 14, h - 20);
+
+  // Bold black condensed "AR-05"
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'left';
+  ctx.font = '900 58px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-05', 38, 70);
+
+  // Sub-label "+ CYBERACME // VIEW"
+  ctx.font = '800 20px Consolas, "Courier New", monospace';
+  ctx.fillText('+ CYBERACME // VIEW', 38, 104);
+
+  // Tiny dot-matrix cluster top-right
+  ctx.fillStyle = '#64748b';
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 4; c++) {
+      ctx.fillRect(w - 64 + c * 11, 22 + r * 10, 6, 5);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Conveyor belt surface texture with tier-specific Marathon tread, steel slats, or mag-lev flux strips
  * plus bold directional chevrons pointing toward -Z (top of texture).
  */
