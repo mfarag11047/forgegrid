@@ -162,6 +162,8 @@ const FLAT_PIPE_PROFILE: PipeElevationProfile = {
   isFlat: true,
 };
 
+type PipeStraightStyle = 'plain' | 'gauge' | 'junction';
+
 /**
  * Exact C1-continuous 3D cubic-Hermite curve for a Fluid Pipe segment:
  * - `'linear'`: straight horizontal path (full tile or junction arm) with vertical Hermite bending
@@ -1073,13 +1075,13 @@ export class WorldRenderer {
         : FLAT_BELT_PROFILE;
       let desiredPipeSig: string | undefined;
       let desiredPipeMask = 0;
-      let desiredPipeGauge = false;
+      let desiredPipeStyle: PipeStraightStyle = 'plain';
       let desiredPipeProfile: PipeElevationProfile = FLAT_PIPE_PROFILE;
       if (b.type === 'pipe') {
         desiredPipeMask = this.computePipeMask(state, b.gx, b.gz);
-        desiredPipeGauge = this.shouldShowPipeGauge(desiredPipeMask, b.gx, b.gz, state);
+        desiredPipeStyle = this.getPipeStraightStyle(desiredPipeMask, b.gx, b.gz, state);
         desiredPipeProfile = this.computePipeElevationProfile(state, b.gx, b.gz, desiredPipeMask, b.dir, surf);
-        desiredPipeSig = `${desiredPipeMask}|${desiredPipeGauge ? 1 : 0}|${b.dir}|${desiredPipeProfile.sig}`;
+        desiredPipeSig = `${desiredPipeMask}|${desiredPipeStyle}|${b.dir}|${desiredPipeProfile.sig}`;
       }
       if (
         entry &&
@@ -1097,7 +1099,7 @@ export class WorldRenderer {
           const builtPipe = this.createConnectedPipeMesh(
             desiredPipeMask,
             b.dir,
-            desiredPipeGauge,
+            desiredPipeStyle,
             undefined,
             desiredPipeProfile
           );
@@ -2815,23 +2817,25 @@ export class WorldRenderer {
   }
 
   /**
-   * Determines whether a pipe tile should display the Satisfactory-style sight-glass liquid flow gauge:
-   * - Every 2nd tile along straight runs (`(gx + gz) % 2 === 0`),
-   * - Always on single-tile straight bridges (no straight pipe neighbors) & dead-end/isolated pipes
-   *   so even a 1-tile machine-to-machine pipe visibly shows the fluid color inside!
+   * Determines the visual cadence along straight Fluid Pipe runs so long pipelines look sleek and
+   * uncluttered instead of spamming collars & legs on every 2m tile:
+   * - Every 8 tiles (16m) along the travel axis:
+   *   - `phase === 0`: `'gauge'` (glowing liquid sight-glass window + bolted couplings + A-frame support)
+   *   - `phase === 4`: `'junction'` (matte-carbon `P-04` junction sleeve + bolted couplings + A-frame support)
+   *   - `phase === 1,2,3,5,6,7`: `'plain'` (clean uninterrupted copper-orange 3D spline pipe — 6m clear span!)
+   * - Standalone 1-tile straight bridges & isolated pipes always show `'gauge'` so fluid color is clearly visible.
    */
-  private shouldShowPipeGauge(
+  private getPipeStraightStyle(
     mask: number,
     gx: number,
     gz: number,
     state: WorldState,
     extraPipeKeys?: Set<string>
-  ): boolean {
-    // 90-degree smooth elbows stay sleek solid curved metal tubes
-    if (mask === 3 || mask === 6 || mask === 12 || mask === 9) return false;
-    // Straight N-S (5) or E-W (10): periodic sight-glass every 2 tiles (4m) OR on standalone 1-tile bridge
+  ): PipeStraightStyle {
+    // 90-degree smooth elbows stay sleek solid curved copper-orange tubes
+    if (mask === 3 || mask === 6 || mask === 12 || mask === 9) return 'plain';
+    // Straight N-S (5) or E-W (10): spaced 8-tile (16m) cycle with 6m clean spans between hardware nodes
     if (mask === 5 || mask === 10) {
-      if (Math.abs(gx + gz) % 2 === 0) return true;
       const dA: Dir = mask === 5 ? 0 : 1;
       const dB: Dir = mask === 5 ? 2 : 3;
       const hasPipeNeighbor = (d: Dir) => {
@@ -2839,10 +2843,16 @@ export class WorldRenderer {
         const k = tileKey(gx + dx, gz + dz);
         return Boolean(extraPipeKeys?.has(k) || state.buildings[k]?.type === 'pipe');
       };
-      return !hasPipeNeighbor(dA) && !hasPipeNeighbor(dB);
+      if (!hasPipeNeighbor(dA) && !hasPipeNeighbor(dB)) return 'gauge';
+
+      const axisCoord = mask === 5 ? gz : gx;
+      const phase = ((axisCoord % 8) + 8) % 8;
+      if (phase === 0) return 'gauge';
+      if (phase === 4) return 'junction';
+      return 'plain';
     }
-    // Isolated (0), End-cap (1,2,4,8), or Junction (3+ connections): include gauge / pressure lens
-    return true;
+    // Isolated (0), End-cap (1,2,4,8), or Manifold Junction (3+ connections)
+    return 'gauge';
   }
 
   /**
@@ -2850,14 +2860,14 @@ export class WorldRenderer {
    * using C1-continuous 3D cubic-Hermite `TubeGeometry` splines (`PipeElevationProfile`) so pipelines
    * flow together as one unbroken continuous unit across hills, slopes, ramps, turns, and machine ports:
    * - Thick glossy industrial copper-orange / matte-carbon clad tubes aligned to `y = 0.72m` (flush with machine ports),
-   * - Chunky bubbly rounded chalk-white pressure-collar couplings with acid-lime flow indicator bands & bolted flanges,
-   * - Transparent glowing fluid-color sight-glass window tube with tangent-aligned pulsing flow indicator rings,
-   * - Smooth 3D swept 90° elbows, armored T-junction / 4-way manifolds, and height-adaptive A-frame support brackets.
+   * - Spaced chalk-white pressure-collar couplings with acid-lime flow bands & bolted flanges,
+   * - Periodic glowing fluid-color sight-glass window tubes with tangent-aligned pulsing flow indicator rings,
+   * - Sleek 3D swept 90° elbows, armored T-junction / 4-way manifolds, and height-adaptive A-frame support brackets.
    */
   private createConnectedPipeMesh(
     mask: number,
     fallbackDir: Dir,
-    showGauge: boolean,
+    straightStyle: PipeStraightStyle,
     previewFluidColor?: string,
     profile: PipeElevationProfile = FLAT_PIPE_PROFILE
   ): { group: THREE.Group; led?: THREE.Mesh; flowRings: THREE.Mesh[] } {
@@ -3046,11 +3056,7 @@ export class WorldRenderer {
       // Continuous 3D curved pipe tube extended slightly past both tile borders for watertight seams
       addTubeSegment(elbowCurve, -0.02, 1.02, pipeR, 22, 16, pipeMat);
 
-      // Tangent-aligned chalk-white pressure couplings near each elbow border
-      addPressureCouplingAt(elbowCurve.evalPosAtT(0.08), elbowCurve.evalTangentAtT(0.08), 1);
-      addPressureCouplingAt(elbowCurve.evalPosAtT(0.92), elbowCurve.evalTangentAtT(0.92), -1);
-
-      // Height-adaptive support bracket seated under the exact elbow midpoint
+      // Height-adaptive support bracket seated under the exact elbow midpoint (clean sleek bend without double collars)
       const midPos = elbowCurve.evalPosAtT(0.5);
       const midTan = elbowCurve.evalTangentAtT(0.5);
       addSupportBracket(midPos.x, midPos.z, Math.atan2(midTan.x, midTan.z), midPos.y, profile.supportGroundRelY);
@@ -3079,7 +3085,7 @@ export class WorldRenderer {
       });
 
       const tubeSegs = profile.isFlat ? 6 : 18;
-      if (showGauge) {
+      if (straightStyle === 'gauge') {
         // Two continuous copper-orange barrels meeting a smoothly curved central glowing sight-glass tube
         addTubeSegment(straightCurve, -0.018, 0.34, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 16, pipeMat);
         addTubeSegment(straightCurve, 0.66, 1.018, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 16, pipeMat);
@@ -3104,8 +3110,8 @@ export class WorldRenderer {
           group.add(ring);
           flowRings.push(ring);
         });
-      } else {
-        // Unbroken continuous copper-orange tube wrapped in curved matte-carbon "P-04" armor cladding
+      } else if (straightStyle === 'junction') {
+        // Periodic matte-carbon "P-04" junction collar + chalk-white pressure couplings
         addTubeSegment(straightCurve, -0.018, 1.018, pipeR, tubeSegs, 16, pipeMat);
         addTubeSegment(straightCurve, 0.265, 0.735, pipeR + 0.045, Math.max(6, Math.round(tubeSegs * 0.6)), 16, carbonCladMat);
 
@@ -3124,6 +3130,9 @@ export class WorldRenderer {
         // Bubbly chalk-white pressure-collar couplings framing the armor sleeve
         addPressureCouplingAt(straightCurve.evalPosAtT(0.21), straightCurve.evalTangentAtT(0.21), 1);
         addPressureCouplingAt(straightCurve.evalPosAtT(0.79), straightCurve.evalTangentAtT(0.79), -1);
+      } else {
+        // Clean, sleek, uninterrupted copper-orange 3D spline pipe span (no collars or legs!)
+        addTubeSegment(straightCurve, -0.018, 1.018, pipeR, tubeSegs, 16, pipeMat);
       }
 
       if (mask === 0) {
@@ -3132,8 +3141,11 @@ export class WorldRenderer {
         addPressureCouplingAt(straightCurve.evalPosAtT(0.94), straightCurve.evalTangentAtT(0.94), -1);
       }
 
-      const midPos = straightCurve.evalPosAtT(0.5);
-      addSupportBracket(0, 0, isStraightX ? Math.PI / 2 : 0, midPos.y, 0);
+      // Grounded A-frame supports sit only under spaced hardware nodes (every 8m along straight runs) or isolated pipes
+      if (straightStyle !== 'plain' || mask === 0) {
+        const midPos = straightCurve.evalPosAtT(0.5);
+        addSupportBracket(0, 0, isStraightX ? Math.PI / 2 : 0, midPos.y, 0);
+      }
       return { group, led, flowRings };
     }
 
@@ -3260,8 +3272,8 @@ export class WorldRenderer {
       });
 
       for (const { seg, surf, mask, profile } of segInfos) {
-        const showGauge = this.shouldShowPipeGauge(mask, seg.gx, seg.gz, state, previewSet);
-        const built = this.createConnectedPipeMesh(mask, seg.dir, showGauge, undefined, profile);
+        const straightStyle = this.getPipeStraightStyle(mask, seg.gx, seg.gz, state, previewSet);
+        const built = this.createConnectedPipeMesh(mask, seg.dir, straightStyle, undefined, profile);
         const wx = seg.gx * TILE_SIZE;
         const wz = seg.gz * TILE_SIZE;
         const gy = surf.centerY;
@@ -10047,7 +10059,7 @@ export class WorldRenderer {
     } else if (type === 'pipe') {
       // NuCaloric Fluid Pipe (P-04): Satisfactory-style industrial pipe with central glass fluid-color sight window
       // (Used for Build Catalog thumbnail & single-tile start anchor ghost; placed pipes dynamically adapt in sync())
-      const builtPipe = this.createConnectedPipeMesh(5, 0, true, '#38bdf8');
+      const builtPipe = this.createConnectedPipeMesh(5, 0, 'gauge', '#38bdf8');
       group.add(builtPipe.group);
       led = builtPipe.led;
     } else if (type === 'coal_generator') {
