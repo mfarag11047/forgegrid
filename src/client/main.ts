@@ -651,20 +651,14 @@ function performPrimaryAction(): void {
 
     const target = controller.getTargetTile(renderer, true);
     if (activeHandItem === 'spike_gun') {
+      const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos();
       renderer.viewmodel.triggerAction('fire');
       const ray = controller.getAimRay();
-      // Slight right-hand muzzle offset so the kinetic tracer visibly streaks out of the Spike Carbine!
-      const rightX = Math.cos(controller.yaw);
-      const rightZ = -Math.sin(controller.yaw);
-      const muzzlePos = ray.origin.clone();
-      muzzlePos.x += rightX * 0.28;
-      muzzlePos.y -= 0.16;
-      muzzlePos.z += rightZ * 0.28;
 
       const enemyHit = controller.getAimedEnemy(renderer, 58);
       if (enemyHit && state.enemies[enemyHit.enemyId]) {
-        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#b8e617', 0.042);
-        renderer.spawnImpactSparks(enemyHit.hitPoint, '#facc15', 7);
+        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#fb923c', 0.042);
+        renderer.spawnImpactSparks(enemyHit.hitPoint, '#facc15', 8);
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
@@ -679,7 +673,10 @@ function performPrimaryAction(): void {
       }
 
       const endPoint = ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 58) : 55);
-      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#b8e617', 0.036);
+      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#fb923c', 0.036);
+      if (target) {
+        renderer.spawnImpactSparks(endPoint, '#fb923c', 5);
+      }
 
       if (target?.floraId && state.flora[target.floraId]) {
         const res = transport.sendCommand({

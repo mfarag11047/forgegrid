@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
+import { createFirstPersonSpikeGun, FirstPersonSpikeGunRig } from './itemMeshes';
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
@@ -35,7 +36,8 @@ export class FirstPersonViewmodel {
   private mineFlash: THREE.Mesh;
   private batonCoreMat: THREE.MeshStandardMaterial;
   private batonFlash: THREE.Mesh;
-  private muzzleFlash: THREE.Mesh;
+  private spikeRig: FirstPersonSpikeGunRig;
+  private muzzleLight: THREE.PointLight;
   private scannerScreenMat: THREE.MeshStandardMaterial;
   private scannerRing: THREE.Mesh;
   private buildLensMat: THREE.MeshStandardMaterial;
@@ -55,6 +57,7 @@ export class FirstPersonViewmodel {
   private swayX = 0;
   private swayY = 0;
   private buildModeBlend = 0; // 0 = interact/mine, 1 = build mode
+  private spikePoseBlend = 0; // 0 = standard handheld, 1 = two-handed Rail-Spike Launcher stance
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -160,42 +163,13 @@ export class FirstPersonViewmodel {
     this.arcBatonTool.visible = false;
     this.rightArm.add(this.arcBatonTool);
 
-    // --- Right Hand Tool A3: Traxus Pneumatic Spike Carbine (Ranged) ---
-    const rifleAmber = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.38, metalness: 0.22 });
-    const rGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.13, 0.055), armorDark);
-    rGrip.position.set(0, -0.02, 0.01);
-    rGrip.rotation.x = 0.22;
-    this.spikeGunTool.add(rGrip);
-
-    const rBody = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.095, 0.34), armorDark);
-    rBody.position.set(0, 0.06, -0.1);
-    this.spikeGunTool.add(rBody);
-
-    const rShroud = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.036, 0.24), rifleAmber);
-    rShroud.position.set(0, 0.098, -0.11);
-    this.spikeGunTool.add(rShroud);
-
-    const rBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.24, 10), steelMat);
-    rBarrel.rotation.x = Math.PI / 2;
-    rBarrel.position.set(0, 0.072, -0.34);
-    this.spikeGunTool.add(rBarrel);
-
-    const rMag = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.12, 0.068), armorDark);
-    rMag.position.set(0, -0.02, -0.14);
-    rMag.rotation.x = -0.18;
-    this.spikeGunTool.add(rMag);
-
-    const rSight = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.07), trimAccent);
-    rSight.position.set(0, 0.125, -0.05);
-    this.spikeGunTool.add(rSight);
-
-    this.muzzleFlash = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.08, 0),
-      new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0 })
-    );
-    this.muzzleFlash.position.set(0, 0.072, -0.49);
-    this.spikeGunTool.add(this.muzzleFlash);
-    this.spikeGunTool.position.set(-0.02, 0.03, -0.24);
+    // --- Right Hand Tool A3: MIDA Rail-Spike Launcher (`eq_spike_gun` hero 3D model!) ---
+    this.spikeRig = createFirstPersonSpikeGun();
+    this.spikeGunTool.add(this.spikeRig.group);
+    this.muzzleLight = new THREE.PointLight('#fb923c', 0, 2.6);
+    this.muzzleLight.position.set(0, 0.16, -0.48);
+    this.spikeGunTool.add(this.muzzleLight);
+    this.spikeGunTool.position.set(0, -0.018, -0.285);
     this.spikeGunTool.visible = false;
     this.rightArm.add(this.spikeGunTool);
 
@@ -310,12 +284,22 @@ export class FirstPersonViewmodel {
     this.swayGroup.add(this.rightArm);
     this.swayGroup.add(this.leftArm);
 
-    // Subtle dedicated fill light attached near camera so arms are always crisply shaded
-    const vmLight = new THREE.PointLight('#ffffff', 0.45, 3);
-    vmLight.position.set(0, 0.35, -0.1);
-    this.root.add(vmLight);
+    // Dedicated dual-light viewmodel rig so held 3D items catch crisp metallic speculars & rim light
+    const vmKeyLight = new THREE.PointLight('#fff8f0', 0.85, 3.6);
+    vmKeyLight.position.set(-0.22, 0.38, -0.14);
+    this.root.add(vmKeyLight);
+
+    const vmRimLight = new THREE.PointLight('#cce8ff', 0.45, 2.8);
+    vmRimLight.position.set(0.45, 0.15, -0.55);
+    this.root.add(vmRimLight);
 
     this.setTool('interact', true);
+  }
+
+  /** Returns the live world-space position of the Rail-Spike Launcher twin-barrel muzzle tip. */
+  public getSpikeMuzzleWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    return this.spikeRig.muzzleAnchor.getWorldPosition(out);
   }
 
   private buildArmMesh(
@@ -438,7 +422,7 @@ export class FirstPersonViewmodel {
         (this.mineFlash.material as THREE.MeshBasicMaterial).color.set(MARATHON_PALETTE.acidLime);
         break;
       case 'fire':
-        this.actionDuration = 0.22;
+        this.actionDuration = 0.34;
         break;
       case 'scan':
         this.actionDuration = 0.55;
@@ -457,9 +441,11 @@ export class FirstPersonViewmodel {
   }
 
   public update(dt: number, timeSec: number, motion: ViewmodelMotion): void {
-    // Smoothly blend between Mine/Use posture and Build-Mode posture
+    // Smoothly blend between Mine/Use posture, Build-Mode posture, and Rail-Spike Launcher FPS stance
     const targetBuild = this.currentTool !== 'interact' ? 1 : 0;
     this.buildModeBlend += (targetBuild - this.buildModeBlend) * Math.min(1, dt * 10);
+    const targetSpike = this.currentTool === 'interact' && this.currentHandItem === 'spike_gun' ? 1 : 0;
+    this.spikePoseBlend += (targetSpike - this.spikePoseBlend) * Math.min(1, dt * 12);
 
     // Equip raise curve
     if (this.equipTimer < 1) {
@@ -488,26 +474,50 @@ export class FirstPersonViewmodel {
     this.swayGroup.position.set(bobX + this.swayX, bobY + idleBreathY + this.swayY + airDipY, 0);
 
     // Base resting poses for Right and Left arms
-    // Right arm sits lower-right; raises slightly more forward in Build Mode
+    // Right arm sits lower-right; frames heroically when wielding the Rail-Spike Launcher
     let rPosX = THREE.MathUtils.lerp(0.38, 0.35, this.buildModeBlend);
-    let rPosY = THREE.MathUtils.lerp(-0.33, -0.30, this.buildModeBlend) + equipDropY;
+    let rPosY = THREE.MathUtils.lerp(-0.33, -0.30, this.buildModeBlend);
     let rPosZ = THREE.MathUtils.lerp(-0.52, -0.55, this.buildModeBlend);
-    let rRotX = THREE.MathUtils.lerp(0.12, 0.06, this.buildModeBlend) + equipPitch;
+    let rRotX = THREE.MathUtils.lerp(0.12, 0.06, this.buildModeBlend);
     let rRotY = THREE.MathUtils.lerp(0.18, 0.12, this.buildModeBlend);
     let rRotZ = THREE.MathUtils.lerp(-0.08, -0.04, this.buildModeBlend);
 
-    // Left arm rests lower-left in Mine mode and rises with the Wrist Holo-Pad in Build Mode!
+    // Blend into dedicated tactical FPS weapon framing for the Rail-Spike Launcher
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.spikePoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.295, this.spikePoseBlend) + equipDropY;
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.39, this.spikePoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.04, this.spikePoseBlend) + equipPitch;
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.095, this.spikePoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, -0.025, this.spikePoseBlend);
+
+    // Left arm rests lower-left in Mine mode, tucks cleanly out of sightline for the 1-handed Rail-Spike Launcher,
+    // or raises the Wrist Holo-Pad in Build Mode
     let lPosX = THREE.MathUtils.lerp(-0.42, -0.35, this.buildModeBlend);
-    let lPosY = THREE.MathUtils.lerp(-0.42, -0.31, this.buildModeBlend) + equipDropY * 0.6;
+    let lPosY = THREE.MathUtils.lerp(-0.42, -0.31, this.buildModeBlend);
     let lPosZ = THREE.MathUtils.lerp(-0.47, -0.53, this.buildModeBlend);
     let lRotX = THREE.MathUtils.lerp(0.24, 0.34, this.buildModeBlend);
     let lRotY = THREE.MathUtils.lerp(-0.22, -0.38, this.buildModeBlend);
     let lRotZ = THREE.MathUtils.lerp(0.15, 0.28, this.buildModeBlend);
 
-    // Reset transient VFX
+    lPosX = THREE.MathUtils.lerp(lPosX, -0.48, this.spikePoseBlend);
+    lPosY = THREE.MathUtils.lerp(lPosY, -0.54, this.spikePoseBlend) + equipDropY * 0.6;
+    lPosZ = THREE.MathUtils.lerp(lPosZ, -0.44, this.spikePoseBlend);
+    lRotX = THREE.MathUtils.lerp(lRotX, 0.14, this.spikePoseBlend);
+    lRotY = THREE.MathUtils.lerp(lRotY, -0.18, this.spikePoseBlend);
+    lRotZ = THREE.MathUtils.lerp(lRotZ, 0.12, this.spikePoseBlend);
+
+    // Reset transient VFX & mechanical weapon parts to resting state
     (this.mineFlash.material as THREE.MeshBasicMaterial).opacity = 0;
     (this.batonFlash.material as THREE.MeshBasicMaterial).opacity = 0;
-    (this.muzzleFlash.material as THREE.MeshBasicMaterial).opacity = 0;
+    this.spikeRig.muzzleFlashGroup.visible = false;
+    this.muzzleLight.intensity = 0;
+    this.spikeRig.slideGroup.position.x = 0;
+    this.spikeRig.spikeRodGroup.visible = true;
+    this.spikeRig.spikeRodGroup.position.y = 0.31;
+    this.spikeRig.spikeRodGroup.scale.set(1, 1, 1);
+    this.spikeRig.triggerMesh.rotation.z = 0.25;
+    this.spikeRig.chargeLedMat.color.set(MARATHON_PALETTE.acidLime);
+    this.spikeRig.chargeLedMat.emissive.set(MARATHON_PALETTE.acidLime);
     (this.scannerRing.material as THREE.MeshBasicMaterial).opacity = 0;
     (this.buildBeam.material as THREE.MeshBasicMaterial).opacity = 0;
 
@@ -542,16 +552,57 @@ export class FirstPersonViewmodel {
           }
         }
       } else if (this.actionType === 'fire') {
-        // Snappy pneumatic rifle recoil kick + muzzle flash burst
-        const kick = Math.sin(t * Math.PI);
-        rPosZ += kick * 0.12;
-        rPosY += kick * 0.02;
-        rRotX += kick * 0.18;
-        if (t < 0.38) {
-          const f = 1 - t / 0.38;
-          (this.muzzleFlash.material as THREE.MeshBasicMaterial).opacity = f * 0.95;
-          this.muzzleFlash.scale.setScalar(0.75 + f * 1.15);
-          this.muzzleFlash.rotation.z = timeSec * 28;
+        // Punchy asymmetric pneumatic recoil kick + reciprocating breech slide + top nail-rod chambering!
+        const kick =
+          t < 0.2 ? Math.sin((t / 0.2) * Math.PI * 0.5) : Math.pow(Math.max(0, 1 - (t - 0.2) / 0.8), 1.8);
+        rPosZ += kick * 0.095;
+        rPosY += kick * 0.022;
+        rRotX += kick * 0.24;
+        rRotZ -= kick * 0.065;
+
+        // Left support hand kicks sympathetically
+        lPosZ += kick * 0.055;
+        lPosY += kick * 0.015;
+        lRotX += kick * 0.1;
+
+        // Reciprocating rear breech slide snaps back along +X (rear in weapon core space)
+        this.spikeRig.slideGroup.position.x = kick * 0.052;
+        if (t < 0.28) {
+          this.spikeRig.triggerMesh.rotation.z = 0.58;
+        }
+
+        // Top-fed vertical steel rail-spike slams into breech on fire, then a fresh nail-rod chambers back up!
+        if (t < 0.2) {
+          const drop = t / 0.2;
+          this.spikeRig.spikeRodGroup.position.y = THREE.MathUtils.lerp(0.31, 0.22, drop);
+          this.spikeRig.spikeRodGroup.scale.y = THREE.MathUtils.lerp(1.0, 0.45, drop);
+        } else if (t < 0.42) {
+          this.spikeRig.spikeRodGroup.visible = false;
+        } else {
+          const pop = Math.min(1, (t - 0.42) / 0.46);
+          const overshoot = 1 + Math.sin(pop * Math.PI) * 0.08;
+          this.spikeRig.spikeRodGroup.visible = true;
+          this.spikeRig.spikeRodGroup.position.y = THREE.MathUtils.lerp(0.225, 0.31, pop) + (overshoot - 1) * 0.06;
+          this.spikeRig.spikeRodGroup.scale.y = THREE.MathUtils.lerp(0.55, 1.0, pop);
+        }
+
+        // Rear pneumatic charge LED flashes hot amber-orange during discharge/reload, then locks back to Acid-Lime
+        if (t < 0.52) {
+          this.spikeRig.chargeLedMat.color.set('#f97316');
+          this.spikeRig.chargeLedMat.emissive.set('#ea580c');
+        }
+
+        // Directional twin-barrel star muzzle flash + warm point light pop
+        if (t < 0.26) {
+          const f = 1 - t / 0.26;
+          this.spikeRig.muzzleFlashGroup.visible = true;
+          this.spikeRig.muzzleFlashGroup.scale.setScalar(0.65 + f * 1.15);
+          this.spikeRig.muzzleFlashGroup.rotation.x = timeSec * 36;
+          this.spikeRig.muzzleFlashGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = f * 0.95;
+          });
+          this.muzzleLight.intensity = f * 2.4;
         }
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner & emit expanding cyan radar pulse ring

@@ -8504,89 +8504,211 @@ function buildEqArcBaton(): THREE.Group {
   return finalizeGroundedGroup(g);
 }
 
+export interface FirstPersonSpikeGunRig {
+  group: THREE.Group;
+  slideGroup: THREE.Group;
+  spikeRodGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  chargeLedMat: THREE.MeshStandardMaterial;
+  muzzleFlashGroup: THREE.Group;
+  muzzleAnchor: THREE.Object3D;
+}
+
 /**
- * Rail-Spike Launcher (`eq_spike_gun`)
- * Heavy industrial Marathon crimson-red & gunmetal twin over-under barrel
- * rail-spike pistol with vertical top-fed steel spike sticking out of the breech
- * and a bold crimson skeletonized triangular pistol grip guard.
+ * Shared Rail-Spike Launcher (`eq_spike_gun`) core assembly.
+ * Heavy industrial Marathon crimson-red & gunmetal twin over-under barrel rail-spike pistol
+ * with vertical top-fed steel nail-rod sticking out of the breech, machined cooling louvers,
+ * fiber-optic iron sights, rear pneumatic charge bar, and bold crimson triangular knuckle guard.
  */
-function buildEqSpikeGun(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqSpikeGunCore(): {
+  root: THREE.Group;
+  slideGroup: THREE.Group;
+  spikeRodGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  chargeLedMat: THREE.MeshStandardMaterial;
+  muzzleFlashGroup: THREE.Group;
+  muzzleAnchor: THREE.Object3D;
+} {
   const root = new THREE.Group();
-  root.rotation.y = -0.26;
-  g.add(root);
 
   const crimsonMat = new THREE.MeshStandardMaterial({
-    color: '#9b232e',
-    roughness: 0.36,
+    color: '#a82230',
+    roughness: 0.34,
     metalness: 0.24,
-    emissive: '#2a070b',
-    emissiveIntensity: 0.16,
+    emissive: '#2e070c',
+    emissiveIntensity: 0.18,
   });
   const charcoalMat = new THREE.MeshStandardMaterial({
-    color: '#2a303a',
-    roughness: 0.52,
-    metalness: 0.32,
+    color: '#232933',
+    roughness: 0.48,
+    metalness: 0.38,
+  });
+  const darkGripMat = new THREE.MeshStandardMaterial({
+    color: '#171b22',
+    roughness: 0.78,
+    metalness: 0.15,
   });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#c6d2de',
-    roughness: 0.19,
-    metalness: 0.54,
-    emissive: '#222e3d',
-    emissiveIntensity: 0.22,
+    color: '#d2dce6',
+    roughness: 0.18,
+    metalness: 0.68,
+    emissive: '#1e293b',
+    emissiveIntensity: 0.18,
   });
   const boreMat = new THREE.MeshStandardMaterial({
-    color: '#11151b',
-    roughness: 0.85,
-    metalness: 0.1,
+    color: '#0b0e13',
+    roughness: 0.9,
+    metalness: 0.08,
+  });
+  const sightGlowMat = new THREE.MeshStandardMaterial({
+    color: '#b8e617',
+    emissive: '#b8e617',
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  const chargeLedMat = new THREE.MeshStandardMaterial({
+    color: '#b8e617',
+    emissive: '#b8e617',
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
   });
 
-  // Heavy twin over-under gleaming steel barrels extending toward -X
+  // 1. Heavy twin over-under gleaming steel barrels extending toward -X
   for (const by of [0.275, 0.21]) {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.03, 0.245, 18), steelMat);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.03, 0.255, 20), steelMat);
     barrel.rotation.z = Math.PI / 2;
-    barrel.position.set(-0.155, by, 0);
+    barrel.position.set(-0.16, by, 0);
     root.add(barrel);
 
-    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.012, 14), boreMat);
+    // Subtle machined muzzle crown bevel ring
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.0285, 0.004, 8, 20), charcoalMat);
+    crown.rotation.y = Math.PI / 2;
+    crown.position.set(-0.285, by, 0);
+    root.add(crown);
+
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.014, 14), boreMat);
     bore.rotation.z = Math.PI / 2;
-    bore.position.set(-0.274, by, 0);
+    bore.position.set(-0.283, by, 0);
     root.add(bore);
   }
-  // Center connecting rib between barrels
-  const barrelWeb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.032), charcoalMat);
-  barrelWeb.position.set(-0.145, 0.242, 0);
+
+  // Center connecting rib + machined barrel clamp bridge + front iron sight post
+  const barrelWeb = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.04, 0.034), charcoalMat);
+  barrelWeb.position.set(-0.148, 0.242, 0);
   root.add(barrelWeb);
 
-  // Faceted crimson-red mid receiver block
-  const receiverFront = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.082), crimsonMat);
-  receiverFront.position.set(0.005, 0.242, 0);
+  const muzzleClamp = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.128, 0.068), charcoalMat);
+  muzzleClamp.position.set(-0.238, 0.242, 0);
+  root.add(muzzleClamp);
+
+  const clampPin = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.074, 8), steelMat);
+  clampPin.rotation.x = Math.PI / 2;
+  clampPin.position.set(-0.238, 0.242, 0);
+  root.add(clampPin);
+
+  // Front raised blade sight with glowing Acid-Lime fiber-optic tip
+  const frontSightBase = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.014), charcoalMat);
+  frontSightBase.position.set(-0.238, 0.312, 0);
+  root.add(frontSightBase);
+
+  const frontSightDot = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.012), sightGlowMat);
+  frontSightDot.position.set(-0.236, 0.324, 0);
+  root.add(frontSightDot);
+
+  // 2. Faceted Marathon crimson-red mid receiver block with recessed side cooling louvers & steel pins
+  const receiverFront = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.138, 0.086), crimsonMat);
+  receiverFront.position.set(0.002, 0.242, 0);
   root.add(receiverFront);
 
-  // Dark charcoal rear breech slide with machined top/side vents
-  const breechRear = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.105, 0.074), charcoalMat);
-  breechRear.position.set(0.125, 0.254, 0);
-  root.add(breechRear);
+  // Upper beveled receiver spine
+  const receiverSpine = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.066), charcoalMat);
+  receiverSpine.position.set(0.002, 0.315, 0);
+  root.add(receiverSpine);
 
-  const breechTrim = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.034, 0.078), crimsonMat);
-  breechTrim.position.set(0.122, 0.205, 0);
-  root.add(breechTrim);
+  // Side cooling louvers + Marathon accent calibration tick + brushed steel hex pins on BOTH cheeks
+  for (const zSign of [-1, 1] as const) {
+    for (let vi = 0; vi < 3; vi++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.056, 0.008), boreMat);
+      vent.position.set(-0.028 + vi * 0.026, 0.252, zSign * 0.044);
+      vent.rotation.z = -0.22;
+      root.add(vent);
+    }
 
-  // Top loading rail slot + exposed vertical sharpened steel rail-spike jutting upward!
-  const feedSlot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.036), boreMat);
-  feedSlot.position.set(0.115, 0.306, 0);
-  root.add(feedSlot);
+    const cheekStripe = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.01, 0.006), sightGlowMat);
+    cheekStripe.position.set(0.012, 0.194, zSign * 0.044);
+    root.add(cheekStripe);
 
-  const spikeShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.075, 10), steelMat);
-  spikeShaft.position.set(0.088, 0.34, 0);
-  root.add(spikeShaft);
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.008, 6), steelMat);
+    pin.rotation.x = Math.PI / 2;
+    pin.position.set(-0.042, 0.194, zSign * 0.045);
+    root.add(pin);
+  }
 
-  const spikeTip = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.045, 10), steelMat);
-  spikeTip.position.set(0.088, 0.4, 0);
-  root.add(spikeTip);
+  // 3. Reciprocating dark charcoal rear breech slide (`slideGroup` kicks back along +X on fire!)
+  const slideGroup = new THREE.Group();
+  root.add(slideGroup);
 
-  // Angled dark pistol grip + bold crimson front knuckle-guard creating the signature skeletonized loop
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.175, 0.066), charcoalMat);
+  const breechRear = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.106, 0.078), charcoalMat);
+  breechRear.position.set(0.128, 0.254, 0);
+  slideGroup.add(breechRear);
+
+  const breechTrim = new THREE.Mesh(new THREE.BoxGeometry(0.138, 0.034, 0.082), crimsonMat);
+  breechTrim.position.set(0.124, 0.205, 0);
+  slideGroup.add(breechTrim);
+
+  // Machined rear slide serrations (grip ridges visible in first-person)
+  for (const zSign of [-1, 1] as const) {
+    for (let si = 0; si < 4; si++) {
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.068, 0.007), boreMat);
+      ridge.position.set(0.138 + si * 0.014, 0.258, zSign * 0.04);
+      slideGroup.add(ridge);
+    }
+  }
+
+  // Rear protective open-ear iron sights with twin glowing Acid-Lime fiber-optic dots (crisp FPS sight picture!)
+  for (const zSign of [-1, 1] as const) {
+    const rearEar = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.014), charcoalMat);
+    rearEar.position.set(0.184, 0.316, zSign * 0.024);
+    slideGroup.add(rearEar);
+
+    const rearDot = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.009, 0.009), sightGlowMat);
+    rearDot.position.set(0.194, 0.318, zSign * 0.024);
+    slideGroup.add(rearDot);
+  }
+
+  // Rear-facing pneumatic charge status bar (faces player camera directly!)
+  const chargeHousing = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 0.056), boreMat);
+  chargeHousing.position.set(0.202, 0.264, 0);
+  slideGroup.add(chargeHousing);
+
+  const chargeBar = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.016, 0.044), chargeLedMat);
+  chargeBar.position.set(0.207, 0.264, 0);
+  slideGroup.add(chargeBar);
+
+  // Top loading rail slot
+  const feedSlot = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.018, 0.036), boreMat);
+  feedSlot.position.set(0.108, 0.306, 0);
+  slideGroup.add(feedSlot);
+
+  // 4. Animated exposed vertical sharpened steel rail-spike ("nail rod") jutting upward out of breech!
+  const spikeRodGroup = new THREE.Group();
+  spikeRodGroup.position.set(0.095, 0.31, 0);
+  root.add(spikeRodGroup);
+
+  const spikeFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.009, 10), charcoalMat);
+  spikeFlange.position.set(0, 0.012, 0);
+  spikeRodGroup.add(spikeFlange);
+
+  const spikeShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.075, 12), steelMat);
+  spikeShaft.position.set(0, 0.044, 0);
+  spikeRodGroup.add(spikeShaft);
+
+  const spikeTip = new THREE.Mesh(new THREE.ConeGeometry(0.0125, 0.048, 12), steelMat);
+  spikeTip.position.set(0, 0.104, 0);
+  spikeRodGroup.add(spikeTip);
+
+  // 5. Angled dark ribbed pistol grip + bold crimson front knuckle-guard creating the signature skeletonized loop
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.175, 0.066), darkGripMat);
   grip.position.set(0.115, 0.11, 0);
   grip.rotation.z = 0.28;
   root.add(grip);
@@ -8607,12 +8729,87 @@ function buildEqSpikeGun(): THREE.Group {
   root.add(gripBase);
 
   // Trigger shoe inside guard
-  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.042, 0.018), steelMat);
-  trigger.position.set(0.056, 0.165, 0);
-  trigger.rotation.z = 0.25;
-  root.add(trigger);
+  const triggerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.042, 0.018), steelMat);
+  triggerMesh.position.set(0.056, 0.165, 0);
+  triggerMesh.rotation.z = 0.25;
+  root.add(triggerMesh);
 
+  // 6. Directional twin-barrel muzzle flash star + world muzzle anchor point
+  const muzzleAnchor = new THREE.Object3D();
+  muzzleAnchor.position.set(-0.295, 0.252, 0);
+  root.add(muzzleAnchor);
+
+  const muzzleFlashGroup = new THREE.Group();
+  muzzleFlashGroup.position.set(-0.305, 0.252, 0);
+  muzzleFlashGroup.visible = false;
+
+  const flashOuterMat = new THREE.MeshBasicMaterial({
+    color: '#fb923c',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const flashCoreMat = new THREE.MeshBasicMaterial({
+    color: '#fef3c7',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  for (let fi = 0; fi < 3; fi++) {
+    const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), flashOuterMat);
+    fin.position.set(-0.06, 0, 0);
+    fin.rotation.x = (fi * Math.PI) / 3;
+    muzzleFlashGroup.add(fin);
+  }
+  const coreBurst = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), flashCoreMat);
+  coreBurst.scale.set(1.8, 0.9, 0.9);
+  coreBurst.position.set(-0.03, 0, 0);
+  muzzleFlashGroup.add(coreBurst);
+  root.add(muzzleFlashGroup);
+
+  return { root, slideGroup, spikeRodGroup, triggerMesh, chargeLedMat, muzzleFlashGroup, muzzleAnchor };
+}
+
+/**
+ * Rail-Spike Launcher (`eq_spike_gun`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqSpikeGun(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqSpikeGunCore();
+  root.rotation.y = -0.26;
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Rail-Spike Launcher (`eq_spike_gun`),
+ * oriented straight forward along `-Z` with its pistol grip centered cleanly at `(0, 0, 0)`
+ * so the Runner's gloved right hand wraps naturally inside the crimson knuckle guard.
+ */
+export function createFirstPersonSpikeGun(): FirstPersonSpikeGunRig {
+  const group = new THREE.Group();
+  const core = buildEqSpikeGunCore();
+
+  // Rotate -90° around Y so weapon barrel axis (-X) points dead forward along -Z
+  // and shift pistol grip center (0.115, 0.11, 0) cleanly to (0, 0, 0)
+  const mount = new THREE.Group();
+  mount.rotation.y = -Math.PI / 2;
+  mount.scale.setScalar(1.12);
+  core.root.position.set(-0.115, -0.11, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    slideGroup: core.slideGroup,
+    spikeRodGroup: core.spikeRodGroup,
+    triggerMesh: core.triggerMesh,
+    chargeLedMat: core.chargeLedMat,
+    muzzleFlashGroup: core.muzzleFlashGroup,
+    muzzleAnchor: core.muzzleAnchor,
+  };
 }
 
 /**
