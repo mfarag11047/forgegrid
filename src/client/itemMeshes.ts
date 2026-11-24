@@ -6064,6 +6064,585 @@ function buildPartCetScrap(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// BATCH 09 — NUCLEAR CELLS, WASTE, OVERCLOCK CORE & CRYSTALS (10 Models)
+// ---------------------------------------------------------------------------
+
+/**
+ * #123 Encased Isotope Cell (`nuc_iso_cell`)
+ * Heavy octagonal armored gunmetal nuclear containment drum ringed by a hazard-yellow
+ * stripe collar and topped with a recessed glowing acid-lime radioactive core window.
+ */
+function buildNucIsoCell(): THREE.Group {
+  const g = new THREE.Group();
+  const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#586270', roughness: 0.36, metalness: 0.5 });
+  const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#212730', roughness: 0.48, metalness: 0.42 });
+  const hazardMat = new THREE.MeshStandardMaterial({
+    color: '#eab308',
+    emissive: '#785600',
+    emissiveIntensity: 0.28,
+    roughness: 0.35,
+  });
+  const isoGlowMat = new THREE.MeshStandardMaterial({
+    color: '#d4ff4d',
+    emissive: '#84cc16',
+    emissiveIntensity: 1.65,
+    roughness: 0.16,
+  });
+
+  // Lower & upper octagonal armored flanges framing dark center cask
+  const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.168, 0.068, 8), gunmetalMat);
+  botCap.position.y = 0.034;
+  g.add(botCap);
+  const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.185, 8), darkCoreMat);
+  waist.position.y = 0.16;
+  g.add(waist);
+
+  // Hazard yellow warning band collar
+  const hazardRing = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.024, 8), hazardMat);
+  hazardRing.position.y = 0.258;
+  g.add(hazardRing);
+
+  // Upper octagonal collar bezel + glowing acid-lime top window & 4 glowing perimeter indicator pips
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.174, 0.176, 0.082, 8), gunmetalMat);
+  topCap.position.y = 0.31;
+  g.add(topCap);
+  const glowLens = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.016, 8), isoGlowMat);
+  glowLens.position.y = 0.352;
+  g.add(glowLens);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const pip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 0.014), isoGlowMat);
+    pip.position.set(Math.cos(a) * 0.168, 0.326, Math.sin(a) * 0.168);
+    pip.rotation.y = -a + Math.PI / 2;
+    g.add(pip);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #125 Depleted Isotope Waste (`nuc_iso_waste`)
+ * Weathered dark olive-charcoal radioactive steel storage barrel with bolted top lid,
+ * rolling hoops, and bold hazard-yellow nuclear warning stripes at top & bottom.
+ */
+function buildNucIsoWaste(): THREE.Group {
+  const g = new THREE.Group();
+  const barrelMat = new THREE.MeshStandardMaterial({
+    color: '#3c4532',
+    roughness: 0.72,
+    metalness: 0.28,
+  });
+  const lidMat = new THREE.MeshStandardMaterial({ color: '#5f6956', roughness: 0.56, metalness: 0.38 });
+  const yellowMat = new THREE.MeshStandardMaterial({
+    color: '#eab308',
+    emissive: '#6e5200',
+    emissiveIntensity: 0.22,
+    roughness: 0.38,
+  });
+  const blackMat = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.52 });
+
+  // Main corrugated olive-charcoal radioactive steel drum
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.142, 0.375, 22), barrelMat);
+  body.position.y = 0.19;
+  g.add(body);
+
+  // Rolling hoops around barrel waist
+  for (const hy of [0.13, 0.25]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.144, 0.011, 8, 22), lidMat);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = hy;
+    g.add(hoop);
+  }
+
+  // Alternating hazard-yellow & black warning bands at top and bottom rims
+  for (const by of [0.042, 0.338]) {
+    const darkBand = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.032, 22), blackMat);
+    darkBand.position.y = by;
+    g.add(darkBand);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.034, 0.016), yellowMat);
+      stripe.position.set(Math.cos(a) * 0.145, by, Math.sin(a) * 0.145);
+      stripe.rotation.set(0, -a + Math.PI / 2, 0.38);
+      g.add(stripe);
+    }
+  }
+
+  // Heavy bolted circular top containment flange lid
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.154, 0.152, 0.032, 22), lidMat);
+  lid.position.y = 0.382;
+  g.add(lid);
+  const lidCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.012, 18), barrelMat);
+  lidCenter.position.y = 0.398;
+  g.add(lidCenter);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.016, 6), blackMat);
+    bolt.position.set(Math.cos(a) * 0.132, 0.4, Math.sin(a) * 0.132);
+    g.add(bolt);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #126 Fertile Isotope Powder (`nuc_fertile`)
+ * Circular gunmetal-clamped laboratory dish with clear glass rim and 4 retaining clips
+ * holding a peaked mound of pale glowing ice-cyan radioactive isotope powder.
+ */
+function buildNucFertile(): THREE.Group {
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: '#3b4452', roughness: 0.42, metalness: 0.46 });
+  const clipMat = new THREE.MeshStandardMaterial({ color: '#6b7788', roughness: 0.34, metalness: 0.52 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#d8f3ff',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.4,
+  });
+  const powderMat = new THREE.MeshStandardMaterial({
+    color: '#c4f5ff',
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.48,
+    roughness: 0.86,
+    flatShading: true,
+  });
+
+  // Circular steel base + clear glass bowl wall + 4 heavy rim clamp brackets
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.2, 0.045, 24), baseMat);
+  base.position.y = 0.0225;
+  g.add(base);
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(0.212, 0.21, 0.072, 24, 1, true), glassMat);
+  wall.position.y = 0.076;
+  g.add(wall);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.008, 8, 24), glassMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.112;
+  g.add(rim);
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const clip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.092, 0.028), clipMat);
+    clip.position.set(Math.cos(a) * 0.212, 0.068, Math.sin(a) * 0.212);
+    clip.rotation.y = -a + Math.PI / 2;
+    g.add(clip);
+  }
+
+  // Softly peaked conical mound of pale glowing ice-blue fertile isotope powder
+  const mound = new THREE.Mesh(
+    createRockGeo({ radius: 0.185, detail: 1, seed: 1801, sx: 1.0, sy: 0.42, sz: 1.0, crag: 0.1 }),
+    powderMat
+  );
+  mound.position.y = 0.075;
+  g.add(mound);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #127 Breeder Pellet (`nuc_breed_pel`)
+ * Sleek flat matte-black precision transport tray holding 3 upright gleaming anodized
+ * cyan-blue metallic nuclear breeder fuel cylinders in a crisp linear row.
+ */
+function buildNucBreedPel(): THREE.Group {
+  const g = new THREE.Group();
+  const trayMat = new THREE.MeshStandardMaterial({ color: '#212732', roughness: 0.42, metalness: 0.46 });
+  const pelletSideMat = new THREE.MeshStandardMaterial({
+    color: '#20a8d8',
+    roughness: 0.2,
+    metalness: 0.54,
+    emissive: '#084c6b',
+    emissiveIntensity: 0.34,
+  });
+  const pelletTopMat = new THREE.MeshStandardMaterial({
+    color: '#9ce6f8',
+    roughness: 0.18,
+    metalness: 0.5,
+    emissive: '#146282',
+    emissiveIntensity: 0.28,
+  });
+
+  // Sleek beveled dark transport tray
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.024, 0.48), trayMat);
+  tray.position.y = 0.012;
+  g.add(tray);
+
+  // 3 upright gleaming metallic cyan breeder pellets seated in recessed sockets
+  for (const pz of [-0.145, 0, 0.145]) {
+    const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.07, 0.016, 18), trayMat);
+    socket.position.set(0, 0.026, pz);
+    g.add(socket);
+
+    const pellet = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.135, 20), pelletSideMat);
+    pellet.position.set(0, 0.095, pz);
+    g.add(pellet);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.056, 0.014, 20), pelletTopMat);
+    cap.position.set(0, 0.166, pz);
+    g.add(cap);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #128 Encased Breeder Cell (`nuc_breed_cell`)
+ * Heavy horizontal octagonal chalk-white & dark-gunmetal radiation-shielded cask
+ * glowing intensely with a recessed ice-cyan Cherenkov core lens on both end faces.
+ */
+function buildNucBreedCell(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#edf2f7', roughness: 0.26, metalness: 0.12 });
+  const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#3b4452', roughness: 0.38, metalness: 0.5 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.5 });
+  const cherenkovMat = new THREE.MeshStandardMaterial({
+    color: '#7cf6ff',
+    emissive: '#00c4ff',
+    emissiveIntensity: 1.85,
+    roughness: 0.12,
+  });
+
+  const y = 0.165;
+
+  // Chalk-white octagonal main radiation shielding jacket
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.29, 8), whiteMat);
+  shell.rotation.set(Math.PI / 2, Math.PI / 8, 0);
+  shell.position.y = y;
+  g.add(shell);
+
+  // Dark gunmetal heavy octagonal end bezels + blazing ice-cyan Cherenkov viewport lenses
+  for (const sz of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.172, 0.178, 0.068, 8), gunmetalMat);
+    bezel.rotation.set(Math.PI / 2, Math.PI / 8, 0);
+    bezel.position.set(0, y, sz * 0.165);
+    g.add(bezel);
+
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.018, 8, 18), darkMat);
+    frame.position.set(0, y, sz * 0.198);
+    g.add(frame);
+
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), cherenkovMat);
+    lens.scale.set(1, 1, 0.32);
+    lens.position.set(0, y, sz * 0.195);
+    g.add(lens);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #130 Spent Breeder Waste (`nuc_breed_waste`)
+ * Horizontal dark-charcoal & muted crimson-red ribbed radiation cask with perimeter rivets
+ * and glowing crimson-red thermal vent louver slits on its circular end-caps.
+ */
+function buildNucBreedWaste(): THREE.Group {
+  const g = new THREE.Group();
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#242a34', roughness: 0.44, metalness: 0.46 });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: '#b03434',
+    roughness: 0.34,
+    metalness: 0.28,
+    emissive: '#470d0d',
+    emissiveIntensity: 0.2,
+  });
+  const ventGlowMat = new THREE.MeshStandardMaterial({
+    color: '#ff4252',
+    emissive: '#e6001f',
+    emissiveIntensity: 1.55,
+    roughness: 0.2,
+  });
+
+  const y = 0.145;
+
+  // Heavy ribbed dark-charcoal cylindrical containment cask
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.138, 0.4, 22), darkMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.y = y;
+  g.add(body);
+
+  // Crimson-red central armored heat collar + perimeter cooling ribs
+  const redCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.18, 22), crimsonMat);
+  redCollar.rotation.x = Math.PI / 2;
+  redCollar.position.y = y;
+  g.add(redCollar);
+
+  for (const rz of [-0.15, -0.115, 0.115, 0.15]) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.144, 0.011, 8, 22), darkMat);
+    rib.position.set(0, y, rz);
+    g.add(rib);
+  }
+
+  // Glowing crimson thermal exhaust louver slits on both circular end-caps
+  for (const sz of [-1, 1]) {
+    for (let i = -2; i <= 2; i++) {
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.11 - Math.abs(i) * 0.018, 0.014), ventGlowMat);
+      slit.position.set(i * 0.032, y, sz * 0.202);
+      g.add(slit);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #150 Anomaly Isotope (`nuc_anom_iso`)
+ * Upright hexagonal dark obsidian armored lantern-cage vessel enclosing a levitating,
+ * radiant faceted neon-violet anomaly isotope crystal glowing through all 6 side windows.
+ */
+function buildNucAnomIso(): THREE.Group {
+  const g = new THREE.Group();
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: '#252936',
+    roughness: 0.34,
+    metalness: 0.5,
+    emissive: '#0e0b1a',
+    emissiveIntensity: 0.2,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#d8b4fe',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.26,
+  });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: '#f0abfc',
+    emissive: '#a855f7',
+    emissiveIntensity: 1.95,
+    roughness: 0.12,
+    flatShading: true,
+  });
+
+  // Heavy bolted hexagonal bottom & top containment caps
+  const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.16, 0.065, 6), obsidianMat);
+  botCap.position.y = 0.0325;
+  g.add(botCap);
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.158, 0.068, 6), obsidianMat);
+  topCap.position.y = 0.365;
+  g.add(topCap);
+
+  // Inner translucent hexagonal glass chamber
+  const chamber = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.275, 6), glassMat);
+  chamber.position.y = 0.2;
+  g.add(chamber);
+
+  // 6 dark obsidian vertical corner cage pillars framing the glowing crystal windows
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.295, 0.032), obsidianMat);
+    pillar.position.set(Math.cos(a) * 0.142, 0.2, Math.sin(a) * 0.142);
+    pillar.rotation.y = -a;
+    g.add(pillar);
+  }
+
+  // Radiant suspended faceted violet anomaly crystal shard glowing inside
+  const crystal = new THREE.Mesh(
+    createCrystalSpireGeo({ radiusBottom: 0.072, radiusTop: 0.056, height: 0.21, sides: 6, tipRatio: 0.35 }),
+    crystalMat
+  );
+  crystal.position.y = 0.1;
+  g.add(crystal);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #054 Overclock Core (`core_overclock`)
+ * Iconic Sekiguchi chalk-white chamfered containment cube with twin gold-brass contact strips
+ * wrapping the frame and a blazing emerald-green plasma crystal core inside.
+ */
+function buildCoreOverclock(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#eff3f8', roughness: 0.22, metalness: 0.12 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.44, metalness: 0.45 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#f2c444',
+    roughness: 0.22,
+    metalness: 0.54,
+    emissive: '#755000',
+    emissiveIntensity: 0.22,
+  });
+  const emeraldCoreMat = new THREE.MeshStandardMaterial({
+    color: '#6effa0',
+    emissive: '#10e658',
+    emissiveIntensity: 1.9,
+    roughness: 0.12,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#b8ffcf',
+    roughness: 0.08,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.26,
+  });
+
+  const s = 0.34;
+  const h = s * 0.5;
+  const cy = h;
+
+  // Blazing emerald Sekiguchi overclock plasma core cube suspended inside
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.145, 0.145), emeraldCoreMat);
+  core.position.y = cy;
+  core.rotation.y = Math.PI / 4;
+  g.add(core);
+
+  // Subtle green-tinted inner containment glass cube
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(s * 0.78, s * 0.78, s * 0.78), glassMat);
+  glass.position.y = cy;
+  g.add(glass);
+
+  // Chalk-white 12-edge chamfered outer housing frame + dark recessed inner trim
+  const b = 0.054;
+  for (const x of [-1, 1]) {
+    for (const y of [-1, 1]) {
+      const ex = new THREE.Mesh(new THREE.BoxGeometry(s, b, b), whiteMat);
+      ex.position.set(0, cy + x * (h - b * 0.45), y * (h - b * 0.45));
+      g.add(ex);
+      const ey = new THREE.Mesh(new THREE.BoxGeometry(b, s, b), whiteMat);
+      ey.position.set(x * (h - b * 0.45), cy, y * (h - b * 0.45));
+      g.add(ey);
+      const ez = new THREE.Mesh(new THREE.BoxGeometry(b, b, s), whiteMat);
+      ez.position.set(x * (h - b * 0.45), cy + y * (h - b * 0.45), 0);
+      g.add(ez);
+    }
+  }
+
+  // Twin gleaming gold-brass Sekiguchi bus contact strips wrapping opposite white ribs
+  for (const off of [-0.04, 0.04]) {
+    const stripTop = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 0.058), goldMat);
+    stripTop.position.set(off, s + 0.002, h - 0.025);
+    g.add(stripTop);
+    const stripBot = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 0.058), goldMat);
+    stripBot.position.set(off, s + 0.002, -(h - 0.025));
+    g.add(stripBot);
+    const stripSide = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.022, 0.012), goldMat);
+    stripSide.position.set(h - 0.025, cy + off, h + 0.002);
+    g.add(stripSide);
+  }
+  // Small dark corner fasteners
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 8), darkMat);
+      screw.position.set(sx * (h - 0.026), s + 0.002, sz * (h - 0.026));
+      g.add(screw);
+    }
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #045 Optic Crystal (`part_opt_crys`)
+ * Circular matte-black optical mounting pedestal supporting a gleaming translucent
+ * magenta-orchid optical beam-splitter cube with an internal glowing faceted crystal prism.
+ */
+function buildPartOptCrys(): THREE.Group {
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.36, metalness: 0.46 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: '#6b7788', roughness: 0.28, metalness: 0.54 });
+  const outerCrystalMat = new THREE.MeshStandardMaterial({
+    color: '#ee88eb',
+    emissive: '#b832c4',
+    emissiveIntensity: 0.42,
+    roughness: 0.08,
+    metalness: 0.14,
+    transparent: true,
+    opacity: 0.58,
+  });
+  const innerPrismMat = new THREE.MeshStandardMaterial({
+    color: '#fbc4ff',
+    emissive: '#d946ef',
+    emissiveIntensity: 1.15,
+    roughness: 0.1,
+    flatShading: true,
+  });
+
+  // Heavy circular matte-black optical pedestal mount
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.195, 0.058, 24), baseMat);
+  plinth.position.y = 0.029;
+  g.add(plinth);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 0.022, 24), rimMat);
+  collar.position.y = 0.068;
+  g.add(collar);
+
+  // Gleaming translucent magenta optical beam-splitter cube
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), outerCrystalMat);
+  cube.position.y = 0.198;
+  g.add(cube);
+
+  // Radiant faceted octahedral beam-splitter refraction core suspended cleanly inside the cube
+  const inner = new THREE.Mesh(new THREE.OctahedronGeometry(0.115, 0), innerPrismMat);
+  inner.position.y = 0.198;
+  g.add(inner);
+
+  return finalizeGroundedGroup(g);
+}
+
+/**
+ * #138 Carbon-Diamond Lattice (`part_diamond`)
+ * Sleek square matte-black laboratory mounting plinth topped by a crystal-clear gleaming
+ * diamond-white transparent optical cube with crisp prismatic internal facets.
+ */
+function buildPartDiamond(): THREE.Group {
+  const g = new THREE.Group();
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#1f2530', roughness: 0.36, metalness: 0.48 });
+  const diamondOuterMat = new THREE.MeshStandardMaterial({
+    color: '#f8fcff',
+    emissive: '#bae6fd',
+    emissiveIntensity: 0.38,
+    roughness: 0.06,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.52,
+  });
+  const diamondCoreMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#e0f2fe',
+    emissiveIntensity: 0.95,
+    roughness: 0.08,
+    flatShading: true,
+  });
+  const edgeMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#f0f9ff',
+    emissiveIntensity: 0.75,
+    roughness: 0.1,
+  });
+
+  // Square chamfered matte-black sample plinth
+  const plinth = new THREE.Mesh(
+    createTrapezoidBarGeo({ botW: 0.39, topW: 0.36, height: 0.036, botL: 0.39, topL: 0.36 }),
+    plinthMat
+  );
+  g.add(plinth);
+
+  // Gleaming transparent diamond-lattice cube seated on plinth
+  const s = 0.25;
+  const cy = 0.036 + s * 0.5;
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), diamondOuterMat);
+  cube.position.y = cy;
+  g.add(cube);
+
+  // Brilliant faceted prismatic inner diamond octahedron core
+  const inner = new THREE.Mesh(new THREE.OctahedronGeometry(0.102, 0), diamondCoreMat);
+  inner.position.y = cy;
+  g.add(inner);
+
+  // Razor-crisp bright specular top bevel edge lines
+  for (const sign of [-1, 1]) {
+    const e1 = new THREE.Mesh(new THREE.BoxGeometry(s + 0.004, 0.008, 0.008), edgeMat);
+    e1.position.set(0, 0.036 + s, sign * (s * 0.5));
+    g.add(e1);
+    const e2 = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, s + 0.004), edgeMat);
+    e2.position.set(sign * (s * 0.5), 0.036 + s, 0);
+    g.add(e2);
+  }
+
+  return finalizeGroundedGroup(g);
+}
+
+// ---------------------------------------------------------------------------
 // Registry & Public API
 // ---------------------------------------------------------------------------
 
@@ -6182,6 +6761,18 @@ const ITEM_BUILDERS: Partial<Record<ItemId, ItemBuilder>> = {
   ord_propellant: buildOrdPropellant,
   ord_cluster: buildOrdCluster,
   part_cet_scrap: buildPartCetScrap,
+
+  // Batch 09 — Nuclear Cells, Waste, Overclock Core & Crystals (10 Models)
+  nuc_iso_cell: buildNucIsoCell,
+  nuc_iso_waste: buildNucIsoWaste,
+  nuc_fertile: buildNucFertile,
+  nuc_breed_pel: buildNucBreedPel,
+  nuc_breed_cell: buildNucBreedCell,
+  nuc_breed_waste: buildNucBreedWaste,
+  nuc_anom_iso: buildNucAnomIso,
+  core_overclock: buildCoreOverclock,
+  part_opt_crys: buildPartOptCrys,
+  part_diamond: buildPartDiamond,
 };
 
 export function listCustomItemMeshIds(): ItemId[] {
@@ -6294,6 +6885,18 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     'ord_cluster',
     'part_cet_scrap',
   ]);
+  const batch09Set = new Set<ItemId>([
+    'nuc_iso_cell',
+    'nuc_iso_waste',
+    'nuc_fertile',
+    'nuc_breed_pel',
+    'nuc_breed_cell',
+    'nuc_breed_waste',
+    'nuc_anom_iso',
+    'core_overclock',
+    'part_opt_crys',
+    'part_diamond',
+  ]);
   const ids =
     filter === 'ores'
       ? allIds.filter((id) => id.startsWith('ore_'))
@@ -6320,9 +6923,11 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
                     ? allIds.filter((id) => batch07Set.has(id))
                     : filter === 'batch08'
                       ? allIds.filter((id) => batch08Set.has(id))
-                      : filter && filter !== 'all'
-                        ? allIds.filter((id) => id.includes(filter))
-                        : allIds;
+                      : filter === 'batch09'
+                        ? allIds.filter((id) => batch09Set.has(id))
+                        : filter && filter !== 'all'
+                          ? allIds.filter((id) => id.includes(filter))
+                          : allIds;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
