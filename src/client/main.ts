@@ -41,6 +41,7 @@ import { Dir, dirDelta, StructureType, TILE_SIZE, tileKey, WorldState } from '..
 import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
+import { mountItemShowcase } from './itemMeshes';
 import {
   BeltRunPreview,
   GhostPreview,
@@ -61,6 +62,16 @@ import {
 import { VirtualGamepadCursor } from './virtualCursor';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+
+// Opt-in 3D item showcase mode (?itemGallery=ores or ?itemGallery=all)
+const galleryParam = new URLSearchParams(window.location.search).get('itemGallery');
+if (galleryParam !== null) {
+  mountItemShowcase(canvas, galleryParam || 'all');
+} else {
+  bootGame();
+}
+
+function bootGame(): void {
 
 // Boot decoupled local simulation through the network-ready transport interface
 const transport = new LocalTransport('player_local', 'Pioneer');
@@ -1749,3 +1760,4 @@ function frame(now: number): void {
 }
 
 requestAnimationFrame(frame);
+}

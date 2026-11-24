@@ -55,6 +55,7 @@ import {
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
+import { createCustomItemMesh } from './itemMeshes';
 import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
@@ -186,12 +187,15 @@ export class WorldRenderer {
       beltProfileSig?: string;
       pipeSig?: string;
       flowRings?: THREE.Mesh[];
+      workbayAnchor?: THREE.Group;
+      workbayItemId?: ItemId | null;
+      workbayMesh?: THREE.Object3D | null;
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
   private structureGhostGroup: THREE.Group | null = null;
   private structureGhostType: StructureType | null = null;
-  private beltItemMeshes = new Map<string, THREE.Mesh>();
+  private beltItemMeshes = new Map<string, THREE.Object3D>();
   private powerLineMeshes = new Map<string, THREE.Mesh>();
   private wirePreviewMesh: THREE.Mesh | null = null;
   private lastWirePreviewSig = '';
@@ -1057,6 +1061,43 @@ export class WorldRenderer {
         }
       }
 
+      if (entry.workbayAnchor) {
+        const rec = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
+        let displayItem: ItemId | null = null;
+        if (rec) {
+          const solidIn = rec.inputs.find((i) => ITEMS[i.item]?.form === 'SOLID')?.item ?? null;
+          const solidOut = (rec.outputs ?? [rec.output]).find((o) => ITEMS[o.item]?.form === 'SOLID')?.item ?? null;
+          const hasActivity =
+            b.craftProgress > 0.01 ||
+            Object.values(b.inputs).some((v) => (v ?? 0) > 0) ||
+            Object.values(b.outputs).some((v) => (v ?? 0) > 0);
+          if (hasActivity) {
+            const halfCycle = b.craftProgress >= rec.craftTime * 0.5;
+            displayItem = halfCycle ? (solidOut ?? solidIn) : (solidIn ?? solidOut);
+          }
+        }
+        if (displayItem) {
+          entry.workbayAnchor.visible = true;
+          if (entry.workbayItemId !== displayItem) {
+            if (entry.workbayMesh) {
+              entry.workbayAnchor.remove(entry.workbayMesh);
+            }
+            const mesh = this.createItemMesh(displayItem);
+            if (!mesh.userData.grounded) {
+              mesh.position.y = 0.14;
+            }
+            entry.workbayAnchor.add(mesh);
+            entry.workbayMesh = mesh;
+            entry.workbayItemId = displayItem;
+          }
+          if (isWorking) {
+            entry.workbayAnchor.rotation.y = timeSec * 0.75;
+          }
+        } else {
+          entry.workbayAnchor.visible = false;
+        }
+      }
+
       if (isBeltType(b.type)) {
         const curve = entry.beltCurve ?? 'straight';
         // Dynamically bridge 90-degree side connections on straight belts when a perpendicular belt/machine feeds into them
@@ -1089,6 +1130,13 @@ export class WorldRenderer {
           let itemMesh = this.beltItemMeshes.get(bi.id);
           if (!itemMesh) {
             itemMesh = this.createItemMesh(bi.item);
+            // Deterministic natural resting yaw per belt item ID so adjacent ores/parts feel organic
+            let h = 2166136261;
+            for (let ci = 0; ci < bi.id.length; ci++) {
+              h ^= bi.id.charCodeAt(ci);
+              h = Math.imul(h, 16777619);
+            }
+            itemMesh.userData.baseYaw = ((h >>> 0) % 360) * (Math.PI / 180);
             this.scene.add(itemMesh);
             this.beltItemMeshes.set(bi.id, itemMesh);
           }
@@ -1096,13 +1144,29 @@ export class WorldRenderer {
           const pt = this.evalBeltRibbonFrame(curve, desiredBeltProfile, t);
           const wxOff = pt.x * cosR + pt.z * sinR;
           const wzOff = -pt.x * sinR + pt.z * cosR;
-          itemMesh.position.set(bwx + wxOff, baseY + pt.relY + 0.85, bwz + wzOff);
-          if (curve === 'left' || curve === 'right') {
-            const localYaw = curve === 'left' ? -(Math.PI / 2) * (1 - t) : (Math.PI / 2) * (1 - t);
-            itemMesh.rotation.y = rotY + localYaw;
-          } else {
-            itemMesh.rotation.y = timeSec * 1.4;
-          }
+          const isGrounded = Boolean(itemMesh.userData.grounded);
+          const deckOffset = isGrounded ? 0.71 : 0.85;
+          itemMesh.position.set(bwx + wxOff, baseY + pt.relY + deckOffset, bwz + wzOff);
+
+          // Align naturally to belt slope & curve tangent without arcade spinning
+          const localYaw =
+            curve === 'left'
+              ? -(Math.PI / 2) * (1 - t)
+              : curve === 'right'
+                ? (Math.PI / 2) * (1 - t)
+                : 0;
+          const baseYaw = isGrounded ? (itemMesh.userData.baseYaw as number) ?? 0 : 0;
+          const upWorld = new THREE.Vector3(
+            pt.ux * cosR + pt.uz * sinR,
+            pt.uy,
+            -pt.ux * sinR + pt.uz * cosR
+          ).normalize();
+          const tiltQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upWorld);
+          const yawQuat = new THREE.Quaternion().setFromAxisAngle(
+            new THREE.Vector3(0, 1, 0),
+            isGrounded ? rotY + localYaw + baseYaw : curve === 'straight' ? timeSec * 1.4 : rotY + localYaw
+          );
+          itemMesh.quaternion.copy(tiltQuat).multiply(yawQuat);
         }
       }
     }
@@ -3863,6 +3927,7 @@ export class WorldRenderer {
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
     beltCurve?: BeltCurveKind;
     beltProfileSig?: string;
+    workbayAnchor?: THREE.Group;
   } {
     if (isStructureType(type)) {
       return { group: this.createStructureMesh(type), type };
@@ -3894,6 +3959,7 @@ export class WorldRenderer {
     let animPart: THREE.Object3D | undefined;
     let led: THREE.Mesh | undefined;
     let beltSpurs: { left: THREE.Group; right: THREE.Group } | undefined;
+    let workbayAnchor: THREE.Group | undefined;
 
     const fp = BUILDING_FOOTPRINTS[type] ?? { width: 1, depth: 1 };
     const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
@@ -6213,6 +6279,12 @@ export class WorldRenderer {
       addBox(1.56, 0.34, 1.48, 1.0, 1.76, 1.78, gunmetalMat);
       addBox(1.12, 0.1, 1.04, 1.0, 1.96, 1.78, chromeMat);
 
+      workbayAnchor = new THREE.Group();
+      workbayAnchor.position.set(1.0, 2.01, 1.78);
+      workbayAnchor.scale.setScalar(1.55);
+      workbayAnchor.visible = false;
+      group.add(workbayAnchor);
+
       const armGroup = new THREE.Group();
       armGroup.position.set(1.0, 2.52, 1.78);
       // Vertical telescopic gantry piston
@@ -6530,6 +6602,12 @@ export class WorldRenderer {
       // Central heavy assembly jig table
       addBox(2.2, 0.56, 2.45, 3.0, 1.42, 2.85, gunmetalMat);
       addBox(1.55, 0.12, 1.75, 3.0, 1.76, 2.85, chromeMat);
+
+      workbayAnchor = new THREE.Group();
+      workbayAnchor.position.set(3.0, 1.82, 2.85);
+      workbayAnchor.scale.setScalar(1.85);
+      workbayAnchor.visible = false;
+      group.add(workbayAnchor);
 
       const twinArmsGroup = new THREE.Group();
       twinArmsGroup.position.set(3.0, 2.68, 2.85);
@@ -14516,10 +14594,17 @@ export class WorldRenderer {
       beltSpurs,
       beltCurve: isBeltType(type) ? beltCurve : undefined,
       beltProfileSig: isBeltType(type) ? beltProfile.sig : undefined,
+      workbayAnchor,
     };
   }
 
-  private createItemMesh(item: ItemId): THREE.Mesh {
+  private createItemMesh(item: ItemId): THREE.Object3D {
+    const custom = createCustomItemMesh(item);
+    if (custom) {
+      custom.userData.grounded = true;
+      return custom;
+    }
+
     const def = ITEMS[item];
     let geo = this.itemGeoCache.get(def.shape);
     if (!geo) {
