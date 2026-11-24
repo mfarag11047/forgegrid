@@ -8047,115 +8047,180 @@ function buildEqDropDrill(): THREE.Group {
   return finalizeGroundedGroup(g);
 }
 
+export interface FirstPersonChiselRig {
+  group: THREE.Group;
+  bladeGroup: THREE.Group;
+  powerLedMat: THREE.MeshStandardMaterial;
+  sparkBurstGroup: THREE.Group;
+  tipAnchor: THREE.Object3D;
+}
+
 /**
- * Kinetic Cutter (`eq_kin_cutter`)
+ * Shared Kinetic Cutter / Chisel (`eq_kin_cutter`) core assembly.
  * Marathon crimson-red & gunmetal handheld reciprocating industrial cutter with
- * curved ergonomic rear grip, lanyard pommel, faceted red motor shroud, brushed-steel
- * guide bar, and sharp metallic sawtooth edge.
+ * curved ergonomic rear grip, lanyard pommel, faceted red motor shroud, cooling vents,
+ * Acid-Lime power conduits, brushed-steel guide bar, and 12 metallic reciprocating sawteeth.
  */
-function buildEqKinCutter(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqKinCutterCore(bodyTiltZ: number): {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  bladeGroup: THREE.Group;
+  powerLedMat: THREE.MeshStandardMaterial;
+  sparkBurstGroup: THREE.Group;
+  tipAnchor: THREE.Object3D;
+} {
   const root = new THREE.Group();
-  root.rotation.y = -0.22;
-  g.add(root);
 
   const crimsonMat = new THREE.MeshStandardMaterial({
-    color: '#a3232f',
+    color: '#a82230',
     roughness: 0.34,
     metalness: 0.24,
-    emissive: '#2c070b',
-    emissiveIntensity: 0.16,
+    emissive: '#2e070c',
+    emissiveIntensity: 0.18,
   });
   const charcoalMat = new THREE.MeshStandardMaterial({
-    color: '#323944',
-    roughness: 0.52,
-    metalness: 0.28,
+    color: '#2b323d',
+    roughness: 0.48,
+    metalness: 0.36,
   });
   const darkGripMat = new THREE.MeshStandardMaterial({
-    color: '#222730',
-    roughness: 0.72,
+    color: '#191e26',
+    roughness: 0.76,
     metalness: 0.16,
   });
+  const boreMat = new THREE.MeshStandardMaterial({
+    color: '#0c0f14',
+    roughness: 0.88,
+    metalness: 0.1,
+  });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#c4d0dd',
-    roughness: 0.2,
-    metalness: 0.52,
-    emissive: '#222d3a',
+    color: '#d0dce8',
+    roughness: 0.18,
+    metalness: 0.66,
+    emissive: '#1e293b',
     emissiveIntensity: 0.2,
   });
+  const powerLedMat = new THREE.MeshStandardMaterial({
+    color: '#b8e617',
+    emissive: '#b8e617',
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+  });
 
-  // Main faceted crimson-red blade shroud housing (tilted slightly forward-down like icon)
+  // Main faceted crimson-red blade shroud housing
   const bodyGroup = new THREE.Group();
   bodyGroup.position.set(0, 0.17, 0);
-  bodyGroup.rotation.z = 0.24;
+  bodyGroup.rotation.z = bodyTiltZ;
   root.add(bodyGroup);
 
-  const shroudMain = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.088, 0.056), crimsonMat);
+  const shroudMain = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.09, 0.062), crimsonMat);
   shroudMain.position.set(-0.04, 0.022, 0);
   bodyGroup.add(shroudMain);
 
   // Tapered front nose plate of crimson shroud
-  const shroudFront = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.068, 0.052), crimsonMat);
-  shroudFront.position.set(-0.175, 0.012, 0);
+  const shroudFront = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.07, 0.056), crimsonMat);
+  shroudFront.position.set(-0.178, 0.012, 0);
   shroudFront.rotation.z = 0.22;
   bodyGroup.add(shroudFront);
 
   // Dark charcoal nose guard & top rail trim
-  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.058), charcoalMat);
-  noseGuard.position.set(-0.215, -0.015, 0);
+  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.064), charcoalMat);
+  noseGuard.position.set(-0.218, -0.015, 0);
   noseGuard.rotation.z = 0.15;
   bodyGroup.add(noseGuard);
 
-  const topSpine = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.046), charcoalMat);
-  topSpine.position.set(-0.035, 0.07, 0);
+  const topSpine = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.02, 0.05), charcoalMat);
+  topSpine.position.set(-0.035, 0.072, 0);
   bodyGroup.add(topSpine);
 
-  // Rivet/bolt accents on both sides of the crimson shroud
-  for (const sz of [-0.03, 0.03]) {
+  // Top Acid-Lime kinetic status ridge along the rear spine (clearly visible from FPS camera!)
+  const topLed = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.01, 0.02), powerLedMat);
+  topLed.position.set(0.025, 0.084, 0);
+  bodyGroup.add(topLed);
+
+  // Side rivets, recessed motor cooling louvers & glowing Acid-Lime kinetic conduit strips on BOTH sides
+  for (const zSign of [-1, 1] as const) {
     for (const [bx, by] of [
-      [-0.14, 0.02],
-      [-0.02, 0.042],
-      [0.055, 0.025],
-      [-0.21, -0.012],
+      [-0.145, 0.022],
+      [-0.02, 0.044],
+      [0.058, 0.028],
+      [-0.214, -0.012],
     ]) {
       const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.008, 10), steelMat);
       bolt.rotation.x = Math.PI / 2;
-      bolt.position.set(bx, by, sz);
+      bolt.position.set(bx, by, zSign * 0.033);
       bodyGroup.add(bolt);
     }
+
+    for (let vi = 0; vi < 3; vi++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.034, 0.007), boreMat);
+      vent.position.set(-0.075 + vi * 0.028, 0.012, zSign * 0.032);
+      vent.rotation.z = -0.25;
+      bodyGroup.add(vent);
+    }
+
+    const sideLed = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.01, 0.006), powerLedMat);
+    sideLed.position.set(-0.11, -0.006, zSign * 0.032);
+    bodyGroup.add(sideLed);
   }
 
-  // Brushed-steel guide bar emerging beneath the red shroud
-  const guideBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.048, 0.016), steelMat);
-  guideBar.position.set(-0.115, -0.046, 0);
-  bodyGroup.add(guideBar);
+  // Reciprocating brushed-steel guide bar + pointed kinetic chisel nose + 12 metallic sawteeth (`bladeGroup`)
+  const bladeGroup = new THREE.Group();
+  bodyGroup.add(bladeGroup);
+
+  const guideBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.05, 0.018), steelMat);
+  guideBar.position.set(-0.12, -0.046, 0);
+  bladeGroup.add(guideBar);
+
+  // Tapered steel chisel tip extending cleanly past the nose guard
+  const chiselTip = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.075, 4), steelMat);
+  chiselTip.rotation.z = Math.PI / 2;
+  chiselTip.scale.set(1.0, 1.0, 0.45);
+  chiselTip.position.set(-0.272, -0.044, 0);
+  bladeGroup.add(chiselTip);
 
   // Dark center groove slot on guide bar
-  const barSlot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.021), darkGripMat);
-  barSlot.position.set(-0.1, -0.042, 0);
-  bodyGroup.add(barSlot);
+  const barSlot = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.014, 0.023), darkGripMat);
+  barSlot.position.set(-0.102, -0.042, 0);
+  bladeGroup.add(barSlot);
 
-  // Crisp row of metallic sawteeth along the bottom edge of the cutter bar
+  // Crisp row of 12 metallic sawteeth along the bottom cutting edge
   for (let i = 0; i < 12; i++) {
-    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.018, 4), steelMat);
+    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.0095, 0.02, 4), steelMat);
     tooth.rotation.z = Math.PI;
-    tooth.position.set(-0.215 + i * 0.018, -0.076, 0);
-    bodyGroup.add(tooth);
+    tooth.position.set(-0.222 + i * 0.0185, -0.078, 0);
+    bladeGroup.add(tooth);
   }
 
-  // Rear angled ergonomic dark-charcoal handle & lanyard pommel
-  const handleNeck = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.068, 0.048), charcoalMat);
-  handleNeck.position.set(0.115, 0.026, 0);
+  // Rear angled ergonomic dark-charcoal handle, motor collar, trigger lever & lanyard pommel
+  const neckCollar = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.076, 0.058), steelMat);
+  neckCollar.position.set(0.088, 0.026, 0);
+  bodyGroup.add(neckCollar);
+
+  const handleNeck = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.052), charcoalMat);
+  handleNeck.position.set(0.12, 0.026, 0);
   handleNeck.rotation.z = -0.18;
   bodyGroup.add(handleNeck);
 
-  const gripBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.058, 0.046), darkGripMat);
+  // Rear-facing kinetic drive charge indicator facing the FPS camera!
+  const rearLed = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.036), powerLedMat);
+  rearLed.position.set(0.172, 0.036, 0);
+  rearLed.rotation.z = -0.18;
+  bodyGroup.add(rearLed);
+
+  const gripBar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.048), darkGripMat);
   gripBar.position.set(0.215, -0.018, 0);
   gripBar.rotation.z = -0.58;
   bodyGroup.add(gripBar);
 
+  // Subtle crimson power trigger beneath handle neck
+  const triggerLever = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.018, 0.022), crimsonMat);
+  triggerLever.position.set(0.135, -0.022, 0);
+  triggerLever.rotation.z = -0.35;
+  bodyGroup.add(triggerLever);
+
   // Pommel with lanyard notch
-  const pommel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.064, 0.048), charcoalMat);
+  const pommel = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.064, 0.05), charcoalMat);
   pommel.position.set(0.275, -0.068, 0);
   pommel.rotation.z = -0.78;
   bodyGroup.add(pommel);
@@ -8166,7 +8231,76 @@ function buildEqKinCutter(): THREE.Group {
   heelRest.rotation.z = -0.24;
   bodyGroup.add(heelRest);
 
+  // Leading tip anchor & multi-plane kinetic spark burst for mining strikes
+  const tipAnchor = new THREE.Object3D();
+  tipAnchor.position.set(-0.305, -0.044, 0);
+  bodyGroup.add(tipAnchor);
+
+  const sparkBurstGroup = new THREE.Group();
+  sparkBurstGroup.position.set(-0.295, -0.05, 0);
+  sparkBurstGroup.visible = false;
+
+  const sparkOuterMat = new THREE.MeshBasicMaterial({
+    color: '#b8e617',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const sparkCoreMat = new THREE.MeshBasicMaterial({
+    color: '#f7fee7',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  for (let si = 0; si < 3; si++) {
+    const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.075), sparkOuterMat);
+    fin.rotation.x = (si * Math.PI) / 3;
+    sparkBurstGroup.add(fin);
+  }
+  const sparkCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), sparkCoreMat);
+  sparkBurstGroup.add(sparkCore);
+  bodyGroup.add(sparkBurstGroup);
+
+  return { root, bodyGroup, bladeGroup, powerLedMat, sparkBurstGroup, tipAnchor };
+}
+
+/**
+ * Kinetic Cutter (`eq_kin_cutter`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqKinCutter(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqKinCutterCore(0.24);
+  root.rotation.y = -0.22;
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Kinetic Chisel / Cutter (`eq_kin_cutter`),
+ * oriented straight forward along `-Z` with its curved ergonomic handle centered at `(0, 0, 0)`
+ * so the Runner's gloved right hand grips it cleanly behind the faceted crimson motor shroud.
+ */
+export function createFirstPersonKineticChisel(): FirstPersonChiselRig {
+  const group = new THREE.Group();
+  const core = buildEqKinCutterCore(0.06);
+
+  const mount = new THREE.Group();
+  mount.rotation.y = -Math.PI / 2;
+  mount.scale.setScalar(1.18);
+  // Shift ergonomic grip center (x ≈ 0.19, y ≈ 0.16) cleanly to (0, 0, 0)
+  core.root.position.set(-0.19, -0.155, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    bladeGroup: core.bladeGroup,
+    powerLedMat: core.powerLedMat,
+    sparkBurstGroup: core.sparkBurstGroup,
+    tipAnchor: core.tipAnchor,
+  };
 }
 
 /**
