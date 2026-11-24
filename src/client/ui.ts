@@ -11,17 +11,21 @@ import {
 } from '../shared/equipment';
 import { JetpackStepOutput } from '../shared/jetpack';
 import {
+  ANY_FUEL_BURN_SECONDS,
+  ANY_FUEL_PRIORITY,
   BELT_TIERS,
   BUILDING_CATEGORIES,
   BUILDING_LIST,
   BUILDINGS,
   CRADLE_RESEARCH_NODES,
+  DROP_DRILL_MAX_BUFFER,
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
   getBeltItemsPerMin,
   getBuildingAtTile,
   getBuildingWorldPorts,
+  getDropDrillRatePerMin,
   getMinerBaseRatePerMin,
   getNextScripThreshold,
   getOverclockPowerMult,
@@ -63,7 +67,15 @@ import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 
-export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'patch_kit' | 'zipline' | 'scanner';
+export type HandItemId =
+  | 'chisel'
+  | 'arc_baton'
+  | 'spike_gun'
+  | 'pulse_rifle'
+  | 'patch_kit'
+  | 'zipline'
+  | 'drop_drill'
+  | 'scanner';
 
 export interface HandItemDef {
   id: HandItemId;
@@ -142,6 +154,17 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     iconItemId: 'eq_zipline',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M3 7l18 4"/><circle cx="12" cy="9" r="3"/><path d="M12 12v7M9 19h6"/></svg>',
+  },
+  {
+    id: 'drop_drill',
+    name: 'Drop-Drill Unit',
+    shortName: 'Drop-Drill',
+    role: 'UTILITY',
+    color: '#ee6e1e',
+    desc: 'Deploy tripod bore drill on any empty ore node — runs on any fuel',
+    iconItemId: 'eq_drop_drill',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="8" y="4" width="8" height="9" rx="1"/><path d="M9 13l3 7 3-7"/><path d="M8 10L4 19M16 10l4 9"/></svg>',
   },
   {
     id: 'scanner',
@@ -266,6 +289,7 @@ export class GameUI {
   private lastSpikeAmmoCount = -1;
   private lastPulseAmmoCount = -1;
   private lastPatchKitCount = -1;
+  private lastDropDrillCount = -1;
   private inputMode: InputMode = 'kbm';
   private activeTool: ToolSelection = 'interact';
   private activeHandItem: HandItemId = 'chisel';
@@ -742,9 +766,11 @@ export class GameUI {
     const spikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
     const pulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const patchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
+    const dropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
     this.lastSpikeAmmoCount = spikeAmmo;
     this.lastPulseAmmoCount = pulseAmmo;
     this.lastPatchKitCount = patchKits;
+    this.lastDropDrillCount = dropDrills;
 
     for (const item of HAND_EQUIPMENT) {
       const isSelected = item.id === activeHandItem;
@@ -764,7 +790,9 @@ export class GameUI {
             ? `${item.role} &nbsp;•&nbsp; <span style="color:${pulseAmmo > 0 ? '#38e8ff' : '#e62e4d'};font-weight:800">${pulseAmmo > 0 ? `${pulseAmmo} PULSE` : 'NO AMMO'}</span>`
             : item.id === 'patch_kit'
               ? `${item.role} &nbsp;•&nbsp; <span style="color:${patchKits > 0 ? '#4ade80' : '#e62e4d'};font-weight:800">${patchKits > 0 ? `${patchKits} KITS` : 'EMPTY'}</span>`
-              : item.role;
+              : item.id === 'drop_drill'
+                ? `${item.role} &nbsp;•&nbsp; <span style="color:${dropDrills > 0 ? '#ee6e1e' : '#e62e4d'};font-weight:800">${dropDrills > 0 ? `${dropDrills} UNITS` : 'EMPTY'}</span>`
+                : item.role;
       card.innerHTML = `
         <div class="hand-slot-icon" style="color:${item.color};border-color:${isSelected ? item.color : 'rgba(236,239,242,0.16)'}">
           <img class="hand-slot-img" src="${getItemIcon(item.iconItemId)}" alt="${item.name}" />
@@ -1050,10 +1078,12 @@ export class GameUI {
     const curSpikeAmmo = localPlayer?.inventory.ammo_kin_spike ?? 0;
     const curPulseAmmo = localPlayer?.inventory.ammo_pulse ?? 0;
     const curPatchKits = localPlayer?.inventory.eq_patch_kit ?? 0;
+    const curDropDrills = localPlayer?.inventory.eq_drop_drill ?? 0;
     if (
       curSpikeAmmo !== this.lastSpikeAmmoCount ||
       curPulseAmmo !== this.lastPulseAmmoCount ||
-      curPatchKits !== this.lastPatchKitCount
+      curPatchKits !== this.lastPatchKitCount ||
+      curDropDrills !== this.lastDropDrillCount
     ) {
       this.renderHandEquipment(this.activeHandItem, this.activeTool);
     }
@@ -1460,6 +1490,8 @@ export class GameUI {
         );
       });
       container.appendChild(outGrid);
+    } else if (b.type === 'drop_drill') {
+      this.renderDropDrillPanel(container, b, state);
     } else if (b.type === 'biomass_burner') {
       this.renderBiomassBurnerPanel(container, b, state);
     } else if (b.type === 'solar_panel') {
@@ -1485,7 +1517,12 @@ export class GameUI {
     const label = this.inspectorBody.querySelector<HTMLElement>('[data-live-label]');
     if (!fill || !label) return;
 
-    if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fission_reactor') {
+    if (
+      b.type === 'biomass_burner' ||
+      b.type === 'coal_generator' ||
+      b.type === 'fission_reactor' ||
+      b.type === 'drop_drill'
+    ) {
       const active = b.fuelBurnRemaining > 0;
       const pct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
       fill.style.width = `${pct}%`;
@@ -1963,6 +2000,173 @@ export class GameUI {
         </div>
       </div>
     `;
+  }
+
+  private renderDropDrillPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const node = state.nodes[tileKey(b.gx, b.gz)];
+    const resourceId: ItemId | null = node?.resource ?? null;
+    const resourceName = resourceId ? ITEMS[resourceId]?.name ?? resourceId : 'Unknown Deposit';
+    const ratePerMin = node ? getDropDrillRatePerMin(node.purity) : 0;
+    const storedOre = resourceId ? (b.outputs[resourceId] ?? 0) : 0;
+    const isFull = storedOre >= DROP_DRILL_MAX_BUFFER;
+    const isBurning = b.fuelBurnRemaining > 0;
+    const isDrilling = isBurning && !isFull;
+
+    const banner = document.createElement('div');
+    banner.className = `power-banner ${isDrilling ? 'powered' : isFull ? 'overloaded' : 'unpowered'}`;
+    banner.innerHTML = `
+      <span>${
+        isFull
+          ? `⚠ HOPPER FULL (${storedOre}/${DROP_DRILL_MAX_BUFFER}) — COLLECT ORE`
+          : isDrilling
+            ? `⛏ DRILLING ${resourceName.toUpperCase()} (${ratePerMin}/MIN)`
+            : '⚠ OFFLINE — LOAD ANY FUEL'
+      }</span>
+      <span>${node ? node.purity.toUpperCase() : 'NO NODE'} • ANY FUEL</span>
+    `;
+    parent.appendChild(banner);
+
+    // Active fuel burn progress bar (live updated at 10 Hz via data-live-fill / data-live-label)
+    const burnPct = b.fuelBurnDuration > 0 ? Math.min(100, (b.fuelBurnRemaining / b.fuelBurnDuration) * 100) : 0;
+    const burnWrap = document.createElement('div');
+    burnWrap.innerHTML = `
+      <div class="section-label" data-live-label>Active Fuel Burn — ${isBurning ? `${b.fuelBurnRemaining.toFixed(1)}s remaining` : 'Empty'}</div>
+      <div class="progress-bar"><div class="progress-fill" data-live-fill style="width:${burnPct}%"></div></div>
+    `;
+    parent.appendChild(burnWrap);
+
+    // Internal Extracted Ore Inventory (2 stacks = 100 ore max) + Collect All button
+    const outHeader = document.createElement('div');
+    outHeader.style.display = 'flex';
+    outHeader.style.justifyContent = 'space-between';
+    outHeader.style.alignItems = 'center';
+    outHeader.style.marginTop = '10px';
+    const outLabel = document.createElement('div');
+    outLabel.className = 'section-label';
+    outLabel.style.margin = '0';
+    outLabel.textContent = `Internal Ore Hopper (${storedOre} / ${DROP_DRILL_MAX_BUFFER})`;
+    outHeader.appendChild(outLabel);
+
+    if (resourceId && storedOre > 0) {
+      const collectBtn = document.createElement('button');
+      collectBtn.className = 'action-btn primary';
+      collectBtn.style.padding = '4px 10px';
+      collectBtn.style.fontSize = '11px';
+      collectBtn.textContent = `Collect All ${resourceName} (+${storedOre})`;
+      collectBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'TAKE_FROM_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: resourceId,
+          amount: storedOre,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      outHeader.appendChild(collectBtn);
+    }
+    parent.appendChild(outHeader);
+
+    const outGrid = document.createElement('div');
+    outGrid.className = 'inv-grid cols-4';
+    outGrid.style.margin = '6px 0 12px';
+    const outStacks = this.bagToStacks(b.outputs, 2, 50);
+    outStacks.forEach((stack, i) => {
+      outGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack && resourceId ? resourceId : undefined,
+          hint: stack ? `Click to collect ${stack.count}× ${ITEMS[stack.item]?.name ?? stack.item}` : 'Extracted ore slot',
+          onClick: stack
+            ? () => {
+                const res = this.transport.sendCommand({
+                  type: 'TAKE_FROM_BUILDING',
+                  playerId: this.transport.localPlayerId,
+                  gx: b.gx,
+                  gz: b.gz,
+                  item: stack.item,
+                  amount: stack.count,
+                });
+                if (res.message) this.showToast(res.message);
+                this.lastInspectorSig = '';
+                this.renderInspector(this.transport.getWorldState());
+              }
+            : undefined,
+        })
+      );
+    });
+    parent.appendChild(outGrid);
+
+    // Loaded Fuel Hopper Grid (4 slots)
+    const qLabel = document.createElement('div');
+    qLabel.className = 'section-label';
+    qLabel.textContent = 'Multi-Fuel Combustion Hopper (Accepts Any Fuel)';
+    parent.appendChild(qLabel);
+
+    const hopperGrid = document.createElement('div');
+    hopperGrid.className = 'inv-grid cols-4';
+    hopperGrid.style.marginBottom = '12px';
+    const fuelStacks = this.bagToStacks(b.fuelInventory, 4, 50);
+    const ghostFuels: ItemId[] = ['bio_raw', 'ore_carbonite', 'pkg_fuel', 'nuc_iso_rod'];
+    fuelStacks.forEach((stack, i) => {
+      hopperGrid.appendChild(
+        this.createIconSlot({
+          index: i,
+          stack,
+          ghostItem: !stack ? ghostFuels[i] : undefined,
+        })
+      );
+    });
+    parent.appendChild(hopperGrid);
+
+    // Load ANY Fuel from player inventory (Bio, Coal/Carbon, Packaged Liquid/Rocket/Ion, Nuclear Rods!)
+    const player = state.players[this.transport.localPlayerId];
+    const fuelChoices = ANY_FUEL_PRIORITY.filter((id) => (player?.inventory[id] ?? 0) > 0);
+
+    const addLabel = document.createElement('div');
+    addLabel.className = 'section-label';
+    addLabel.textContent = 'Load Any Fuel (Click Icon From Your Inventory)';
+    parent.appendChild(addLabel);
+
+    if (fuelChoices.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'recipe-meta';
+      hint.textContent =
+        'No fuel in inventory — load Biomass, Sparkleaf, Carbonite, Bio-Cells, Packaged Fuel, or Nuclear Rods.';
+      parent.appendChild(hint);
+    } else {
+      const loadGrid = document.createElement('div');
+      loadGrid.className = 'inv-grid cols-4';
+      fuelChoices.forEach((fuelId, i) => {
+        const have = player!.inventory[fuelId] ?? 0;
+        const burnSec = ANY_FUEL_BURN_SECONDS[fuelId] ?? 4;
+        loadGrid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack: { item: fuelId, count: have },
+            hint: `Click to load up to 10 (${burnSec}s burn each)`,
+            onClick: () => {
+              const res = this.transport.sendCommand({
+                type: 'ADD_FUEL',
+                playerId: this.transport.localPlayerId,
+                gx: b.gx,
+                gz: b.gz,
+                item: fuelId,
+                amount: Math.min(have, 10),
+              });
+              if (res.message) this.showToast(res.message);
+              this.lastInspectorSig = '';
+              this.renderInspector(this.transport.getWorldState());
+            },
+          })
+        );
+      });
+      parent.appendChild(loadGrid);
+    }
   }
 
   private renderBiomassBurnerPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

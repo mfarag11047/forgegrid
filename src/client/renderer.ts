@@ -7,6 +7,7 @@ import {
   BUILDING_PORTS,
   BuildingPortSlot,
   BUILDINGS,
+  DROP_DRILL_MAX_BUFFER,
   getBeltSpeedTilesPerSec,
   getBeltTier,
   getBuildingAtTile,
@@ -62,6 +63,7 @@ import {
   createCustomItemMesh,
   createKineticSpikeProjectile,
   createResourceNodeCenterOutcrop,
+  createWorldDropDrillMesh,
 } from './itemMeshes';
 import {
   BELT_PORT_COLORS,
@@ -1386,6 +1388,17 @@ export class WorldRenderer {
               ring.scale.set(pulse, pulse, 1);
             });
           }
+        } else if (b.type === 'drop_drill') {
+          const node = state.nodes[tileKey(b.gx, b.gz)];
+          const stored = node ? (b.outputs[node.resource] ?? 0) : 0;
+          const isFull = stored >= DROP_DRILL_MAX_BUFFER;
+          const ddColor = isFull
+            ? '#f59e0b'
+            : b.fuelBurnRemaining > 0
+              ? MARATHON_PALETTE.acidLime
+              : MARATHON_PALETTE.crimson;
+          mat.emissive.set(ddColor);
+          mat.color.set(ddColor);
         } else if (b.type === 'orbital_uplink') {
           mat.emissive.set(MARATHON_PALETTE.bioTeal);
           mat.color.set(MARATHON_PALETTE.bioTeal);
@@ -1406,7 +1419,34 @@ export class WorldRenderer {
           mat.color.set(ledColor);
         }
       }
-      if (entry.animPart && isWorking) {
+      if (b.type === 'drop_drill') {
+        const node = state.nodes[tileKey(b.gx, b.gz)];
+        const stored = node ? (b.outputs[node.resource] ?? 0) : 0;
+        const ddDrilling = b.fuelBurnRemaining > 0 && stored < DROP_DRILL_MAX_BUFFER;
+        const ddAnim = entry.group.userData.dropDrillAnim as
+          | {
+              bodyCluster: THREE.Group;
+              fuelGlowMat: THREE.MeshStandardMaterial;
+              sparkGroup: THREE.Group;
+            }
+          | undefined;
+        if (entry.animPart && ddDrilling) {
+          entry.animPart.rotation.y = timeSec * 15.5;
+        }
+        if (ddAnim) {
+          ddAnim.bodyCluster.position.y = ddDrilling ? Math.sin(timeSec * 34) * 0.008 : 0;
+          ddAnim.fuelGlowMat.emissiveIntensity = ddDrilling
+            ? 1.55 + Math.sin(timeSec * 12) * 0.35
+            : b.fuelBurnRemaining > 0
+              ? 0.85
+              : 0.18;
+          ddAnim.sparkGroup.visible = ddDrilling;
+          if (ddDrilling) {
+            ddAnim.sparkGroup.rotation.y = timeSec * 18;
+            ddAnim.sparkGroup.scale.setScalar(0.85 + Math.sin(timeSec * 28) * 0.25);
+          }
+        }
+      } else if (entry.animPart && isWorking) {
         if (isMinerType(b.type)) {
           const spinSpeed = b.type === 'miner_mk3' ? 11.5 : b.type === 'miner_mk2' ? 7.8 : 5.2;
           entry.animPart.rotation.y = timeSec * spinSpeed;
@@ -1618,6 +1658,7 @@ export class WorldRenderer {
       miner: 6.08,
       miner_mk2: 8.12,
       miner_mk3: 10.56,
+      drop_drill: 1.95,
       fluid_extractor: 6.52,
       well_pressurizer: 11.08,
       smelter: 4.92,
@@ -2831,6 +2872,7 @@ export class WorldRenderer {
 
   private isBuildingActive(b: BuildingEntity): boolean {
     if (b.type === 'solar_panel') return true;
+    if (b.type === 'drop_drill') return b.fuelBurnRemaining > 0;
     if (b.type === 'biomass_burner') return b.fuelBurnRemaining > 0;
     if (b.type === 'coal_generator') return b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05;
     if (b.type === 'fuel_generator') {
@@ -6728,7 +6770,17 @@ export class WorldRenderer {
       led = bar;
     };
 
-    if (isBeltType(type)) {
+    if (type === 'drop_drill') {
+      const dd = createWorldDropDrillMesh();
+      group.add(dd.group);
+      group.userData.dropDrillAnim = {
+        bodyCluster: dd.bodyCluster,
+        fuelGlowMat: dd.fuelGlowMat,
+        sparkGroup: dd.sparkGroup,
+      };
+      animPart = dd.augerGroup;
+      led = dd.statusLed;
+    } else if (isBeltType(type)) {
       // =========================================================================
       // 4.1 CONVEYOR BELTS Mk.1–Mk.5 (L-01 to L-05) — ~1.2m wide elevated tracks
       // - L-01 (Mk.1): Matte-black rubber chevron track, beveled Acid-Lime rail caps,
@@ -16408,6 +16460,7 @@ export class WorldRenderer {
 
     const THUMB_PRESETS: Partial<Record<BuildingType, ThumbPreset>> = {
       // Extractors
+      drop_drill: { azimuthDeg: 34, elev: 0.42, zoom: 1.48 },
       miner: { azimuthDeg: 148, elev: 0.46, zoom: 1.64 },
       miner_mk2: { azimuthDeg: 148, elev: 0.44, zoom: 1.66 },
       miner_mk3: { azimuthDeg: 148, elev: 0.4, zoom: 1.68 },

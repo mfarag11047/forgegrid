@@ -7991,18 +7991,40 @@ function buildAmmoSmart(): THREE.Group {
 // Batch 12 — Handheld Runner Tools & Weapons (8 Models)
 // ---------------------------------------------------------------------------
 
+export interface FirstPersonDropDrillRig {
+  group: THREE.Group;
+  augerGroup: THREE.Group;
+  statusLedMat: THREE.MeshStandardMaterial;
+  fuelGlowMat: THREE.MeshStandardMaterial;
+  deployLight: THREE.PointLight;
+}
+
+export interface WorldDropDrillRig {
+  group: THREE.Group;
+  augerGroup: THREE.Group;
+  bodyCluster: THREE.Group;
+  statusLed: THREE.Mesh;
+  fuelGlowMat: THREE.MeshStandardMaterial;
+  sparkGroup: THREE.Group;
+}
+
 /**
- * Drop-Drill Unit (`eq_drop_drill`)
- * Chunky Traxus safety-orange cylindrical handheld mining auger wrapped in a
- * matte-charcoal ribbed rubberized exocage with rear end-knob and spiral-fluted
- * brushed-steel tapered drill cone.
+ * Shared Traxus Drop-Drill Unit (`eq_drop_drill`) core assembly built upright along `+Y`:
+ * - Heavy safety-orange cylindrical motor body + matte-charcoal protective exocage + top carry bail
+ * - 3 articulated tripod stabilizer legs with hydraulic knee pistons & wide ground anchor footpads (`y = 0`)
+ * - Glowing fuel-cell sight-glass, top status beacon LED, and spinning spiral-fluted steel auger bit
  */
-function buildEqDropDrill(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqDropDrillCore(deployed: boolean): {
+  root: THREE.Group;
+  augerGroup: THREE.Group;
+  bodyCluster: THREE.Group;
+  statusLed: THREE.Mesh;
+  statusLedMat: THREE.MeshStandardMaterial;
+  fuelGlowMat: THREE.MeshStandardMaterial;
+  sparkGroup: THREE.Group;
+  deployLight: THREE.PointLight;
+} {
   const root = new THREE.Group();
-  // Lay horizontally on a subtle heroic diagonal matching the catalog icon
-  root.rotation.set(0.08, -0.58, 0.14);
-  g.add(root);
 
   const orangeMat = new THREE.MeshStandardMaterial({
     color: '#ee6e1e',
@@ -8012,103 +8034,354 @@ function buildEqDropDrill(): THREE.Group {
     emissiveIntensity: 0.14,
   });
   const darkRubberMat = new THREE.MeshStandardMaterial({
-    color: '#262b33',
-    roughness: 0.72,
-    metalness: 0.18,
+    color: '#2c333e',
+    roughness: 0.66,
+    metalness: 0.22,
   });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#c2cedb',
-    roughness: 0.2,
-    metalness: 0.52,
-    emissive: '#202b38',
-    emissiveIntensity: 0.2,
+    color: '#c8d4e0',
+    roughness: 0.22,
+    metalness: 0.62,
+    emissive: '#1e293b',
+    emissiveIntensity: 0.18,
   });
   const darkSteelMat = new THREE.MeshStandardMaterial({
     color: '#5c6876',
-    roughness: 0.3,
-    metalness: 0.48,
+    roughness: 0.32,
+    metalness: 0.52,
     emissive: '#141a22',
     emissiveIntensity: 0.14,
   });
+  const hazardYellowMat = new THREE.MeshStandardMaterial({
+    color: '#e6b817',
+    roughness: 0.42,
+    metalness: 0.18,
+  });
+  const statusLedMat = new THREE.MeshStandardMaterial({
+    color: '#b8e617',
+    emissive: '#b8e617',
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  });
+  const fuelGlowMat = new THREE.MeshStandardMaterial({
+    color: '#fb923c',
+    emissive: '#f97316',
+    emissiveIntensity: 1.15,
+    roughness: 0.25,
+  });
 
-  // Main cylindrical safety-orange motor body along X axis
-  const mainBody = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.28, 22), orangeMat);
-  mainBody.rotation.z = Math.PI / 2;
-  mainBody.position.set(0.04, 0, 0);
-  root.add(mainBody);
+  // Vibrating upper motor + exocage cluster suspended above ground by the 3 tripod legs
+  const bodyCluster = new THREE.Group();
+  root.add(bodyCluster);
 
-  // Rear tapered orange cap + dark-charcoal ribbed drive knob
-  const rearTaper = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.112, 0.045, 22), orangeMat);
-  rearTaper.rotation.z = Math.PI / 2;
-  rearTaper.position.set(0.202, 0, 0);
-  root.add(rearTaper);
+  const bodyCenterY = 0.39;
 
-  const rearKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.088, 0.048, 20), darkRubberMat);
-  rearKnob.rotation.z = Math.PI / 2;
-  rearKnob.position.set(0.244, 0, 0);
-  root.add(rearKnob);
+  // Main vertical cylindrical safety-orange motor body
+  const mainBody = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.118, 0.27, 22), orangeMat);
+  mainBody.position.set(0, bodyCenterY, 0);
+  bodyCluster.add(mainBody);
 
-  // Matte-charcoal protective grip exocage: front & rear rings + 6 longitudinal bumper rails + mid crossbars
-  for (const cx of [-0.072, 0.12]) {
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.121, 0.017, 10, 24), darkRubberMat);
-    collar.rotation.y = Math.PI / 2;
-    collar.position.set(cx, 0, 0);
-    root.add(collar);
+  // Top tapered orange motor crown + ribbed charcoal drive cap + top industrial carry handle
+  const topTaper = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.114, 0.048, 22), orangeMat);
+  topTaper.position.set(0, bodyCenterY + 0.158, 0);
+  bodyCluster.add(topTaper);
+
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.086, 0.042, 20), darkRubberMat);
+  topCap.position.set(0, bodyCenterY + 0.198, 0);
+  bodyCluster.add(topCap);
+
+  // Top status beacon ring + central status LED dome
+  const beaconCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.022, 14), darkSteelMat);
+  beaconCollar.position.set(0, bodyCenterY + 0.226, 0);
+  bodyCluster.add(beaconCollar);
+
+  const statusLed = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.024, 14), statusLedMat);
+  statusLed.position.set(0, bodyCenterY + 0.246, 0);
+  bodyCluster.add(statusLed);
+
+  // Arched charcoal top carry bail handle spanning cleanly over the crown (grip point in FPS!)
+  for (const hx of [-0.078, 0.078]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.09, 0.026), darkRubberMat);
+    post.position.set(hx, bodyCenterY + 0.23, 0);
+    bodyCluster.add(post);
+  }
+  const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.176, 12), darkRubberMat);
+  handleBar.rotation.z = Math.PI / 2;
+  handleBar.position.set(0, bodyCenterY + 0.28, 0);
+  bodyCluster.add(handleBar);
+
+  // Matte-charcoal protective exocage: upper & lower collars + 6 vertical bumper rails + mid rings
+  for (const cy of [bodyCenterY - 0.112, bodyCenterY + 0.108]) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.017, 10, 24), darkRubberMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, cy, 0);
+    bodyCluster.add(collar);
   }
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.022, 0.028), darkRubberMat);
-    rail.position.set(0.024, Math.sin(a) * 0.119, Math.cos(a) * 0.119);
-    rail.rotation.x = -a;
-    root.add(rail);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.22, 0.026), darkRubberMat);
+    rail.position.set(Math.sin(a) * 0.121, bodyCenterY - 0.002, Math.cos(a) * 0.121);
+    rail.rotation.y = a;
+    bodyCluster.add(rail);
   }
-  for (const bx of [-0.012, 0.058]) {
-    const midBand = new THREE.Mesh(new THREE.TorusGeometry(0.119, 0.009, 8, 22), darkRubberMat);
-    midBand.rotation.y = Math.PI / 2;
-    midBand.position.set(bx, 0, 0);
-    root.add(midBand);
+  for (const by of [bodyCenterY - 0.04, bodyCenterY + 0.04]) {
+    const midBand = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.009, 8, 22), darkRubberMat);
+    midBand.rotation.x = Math.PI / 2;
+    midBand.position.set(0, by, 0);
+    bodyCluster.add(midBand);
   }
 
-  // Forward tapered orange chuck nose cone
-  const noseCone = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.108, 0.078, 20), orangeMat);
-  noseCone.rotation.z = Math.PI / 2;
-  noseCone.position.set(-0.135, 0, 0);
-  root.add(noseCone);
+  // Side multi-fuel combustion chamber sight-glass (+Z) & twin exhaust vent stack (-Z)
+  const fuelFrame = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.12, 0.042), darkSteelMat);
+  fuelFrame.position.set(0, bodyCenterY + 0.01, 0.126);
+  bodyCluster.add(fuelFrame);
 
-  const chuckCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.078, 0.022, 18), darkSteelMat);
-  chuckCollar.rotation.z = Math.PI / 2;
-  chuckCollar.position.set(-0.178, 0, 0);
-  root.add(chuckCollar);
+  const fuelGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.095, 12), fuelGlowMat);
+  fuelGlass.position.set(0, bodyCenterY + 0.01, 0.142);
+  bodyCluster.add(fuelGlass);
 
-  // Spiral-fluted steel auger bit core cone
-  const augerCore = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.165, 16), darkSteelMat);
-  augerCore.rotation.z = Math.PI / 2;
-  augerCore.position.set(-0.265, 0, 0);
-  root.add(augerCore);
+  const exhaustBox = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.11, 0.045), darkSteelMat);
+  exhaustBox.position.set(0, bodyCenterY + 0.02, -0.126);
+  bodyCluster.add(exhaustBox);
 
-  // Twin helical spiral steel auger flutes winding cleanly from chuck to tip
+  for (const ex of [-0.018, 0.018]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.085, 10), steelMat);
+    pipe.position.set(ex, bodyCenterY + 0.1, -0.135);
+    pipe.rotation.x = -0.25;
+    bodyCluster.add(pipe);
+  }
+
+  // Lower tapered orange chuck nose cone + heavy steel chuck collar
+  const noseCone = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.07, 0.078, 20), orangeMat);
+  noseCone.position.set(0, bodyCenterY - 0.172, 0);
+  bodyCluster.add(noseCone);
+
+  const chuckCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.074, 0.024, 18), darkSteelMat);
+  chuckCollar.position.set(0, bodyCenterY - 0.215, 0);
+  bodyCluster.add(chuckCollar);
+
+  // --- 3 ARTICULATED HEAVY TRIPOD STABILIZER LEGS (hold Drop-Drill upright while drilling!) ---
+  const hipY = bodyCenterY - 0.112; // 0.278
+  const kneeRadius = deployed ? 0.245 : 0.215;
+  const kneeY = deployed ? 0.215 : 0.205;
+  const footRadius = deployed ? 0.295 : 0.245;
+  const footY = 0.018;
+
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const legRoot = new THREE.Group();
+    legRoot.rotation.y = ang;
+    root.add(legRoot);
+
+    // Shoulder hinge clevis anchored to the lower collar
+    const hipMount = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.056, 0.068), darkSteelMat);
+    hipMount.position.set(0, hipY, 0.132);
+    legRoot.add(hipMount);
+
+    const hipPin = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.056, 10), steelMat);
+    hipPin.rotation.z = Math.PI / 2;
+    hipPin.position.set(0, hipY, 0.145);
+    legRoot.add(hipPin);
+
+    // Upper outward-angled shoulder strut (hip -> knee)
+    const hipPos = new THREE.Vector3(0, hipY, 0.142);
+    const kneePos = new THREE.Vector3(0, kneeY, kneeRadius);
+    const upperDelta = kneePos.clone().sub(hipPos);
+    const upperLen = upperDelta.length();
+    const upperMid = hipPos.clone().add(kneePos).multiplyScalar(0.5);
+
+    const upperStrut = new THREE.Mesh(new THREE.BoxGeometry(0.032, upperLen, 0.036), darkRubberMat);
+    upperStrut.position.copy(upperMid);
+    upperStrut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), upperDelta.clone().normalize());
+    legRoot.add(upperStrut);
+
+    // Safety-orange hydraulic stabilizer piston bracing upper motor ring -> knee joint
+    const pistonTop = new THREE.Vector3(0, bodyCenterY + 0.035, 0.128);
+    const pistonDelta = kneePos.clone().sub(pistonTop);
+    const pistonLen = pistonDelta.length();
+    const pistonMid = pistonTop.clone().add(kneePos).multiplyScalar(0.5);
+
+    const pistonOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.016, pistonLen * 0.58, 10),
+      orangeMat
+    );
+    pistonOuter.position.copy(pistonTop.clone().lerp(kneePos, 0.34));
+    pistonOuter.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pistonDelta.clone().normalize());
+    legRoot.add(pistonOuter);
+
+    const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, pistonLen * 0.96, 8), steelMat);
+    pistonRod.position.copy(pistonMid);
+    pistonRod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pistonDelta.clone().normalize());
+    legRoot.add(pistonRod);
+
+    // Articulated knee knuckle joint
+    const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.05, 12), darkSteelMat);
+    kneeJoint.rotation.z = Math.PI / 2;
+    kneeJoint.position.copy(kneePos);
+    legRoot.add(kneeJoint);
+
+    // Lower telescoping stabilizer leg strut (knee -> ground footpad at y = 0)
+    const footPos = new THREE.Vector3(0, footY, footRadius);
+    const lowerDelta = footPos.clone().sub(kneePos);
+    const lowerLen = lowerDelta.length();
+    const lowerMid = kneePos.clone().add(footPos).multiplyScalar(0.5);
+
+    const lowerStrut = new THREE.Mesh(new THREE.BoxGeometry(0.03, lowerLen, 0.034), darkRubberMat);
+    lowerStrut.position.copy(lowerMid);
+    lowerStrut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lowerDelta.clone().normalize());
+    legRoot.add(lowerStrut);
+
+    // Brushed-steel telescoping lower ankle sleeve
+    const ankleRod = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, lowerLen * 0.45, 10), steelMat);
+    ankleRod.position.copy(kneePos.clone().lerp(footPos, 0.72));
+    ankleRod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lowerDelta.clone().normalize());
+    legRoot.add(ankleRod);
+
+    // Heavy splayed industrial ground anchor footpad planted solidly at y = 0
+    const footPad = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.026, 0.098), darkRubberMat);
+    footPad.position.set(0, 0.013, footRadius + 0.012);
+    legRoot.add(footPad);
+
+    const footHazardTip = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.016, 0.026), hazardYellowMat);
+    footHazardTip.position.set(0, 0.026, footRadius + 0.044);
+    legRoot.add(footHazardTip);
+
+    const anchorSpike = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.032, 6), steelMat);
+    anchorSpike.rotation.x = Math.PI;
+    anchorSpike.position.set(0, 0.002, footRadius + 0.012);
+    legRoot.add(anchorSpike);
+  }
+
+  // --- SPINNING SPIRAL-FLUTED STEEL AUGER BIT (`augerGroup`, plunges straight down to y = 0) ---
+  const augerGroup = new THREE.Group();
+  augerGroup.position.set(0, bodyCenterY - 0.22, 0);
+  bodyCluster.add(augerGroup);
+
+  const augerCore = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.17, 16), darkSteelMat);
+  augerCore.rotation.x = Math.PI;
+  augerCore.position.set(0, -0.085, 0);
+  augerGroup.add(augerCore);
+
   for (const phase of [0, Math.PI]) {
     const pts: THREE.Vector3[] = [];
-    const steps = 40;
+    const steps = 38;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const x = -0.185 - t * 0.158;
+      const y = -0.006 - t * 0.162;
       const r = (1 - t * 0.84) * 0.076;
       const ang = phase + t * Math.PI * 5.2;
-      pts.push(new THREE.Vector3(x, Math.sin(ang) * r, Math.cos(ang) * r));
+      pts.push(new THREE.Vector3(Math.cos(ang) * r, y, Math.sin(ang) * r));
     }
     const fluteCurve = new THREE.CatmullRomCurve3(pts);
-    const fluteMesh = new THREE.Mesh(new THREE.TubeGeometry(fluteCurve, 44, 0.0135, 8, false), steelMat);
-    root.add(fluteMesh);
+    const fluteMesh = new THREE.Mesh(new THREE.TubeGeometry(fluteCurve, 40, 0.013, 8, false), steelMat);
+    augerGroup.add(fluteMesh);
   }
 
-  // Sharp steel drill tip cap
   const tipCap = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.036, 8), steelMat);
-  tipCap.rotation.z = Math.PI / 2;
-  tipCap.position.set(-0.352, 0, 0);
-  root.add(tipCap);
+  tipCap.rotation.x = Math.PI;
+  tipCap.position.set(0, -0.176, 0);
+  augerGroup.add(tipCap);
 
+  // Subtle drilling mineral spark burst ring at ground bore entry (`y = 0.04`)
+  const sparkGroup = new THREE.Group();
+  sparkGroup.position.set(0, 0.04, 0);
+  const sparkMat = new THREE.MeshBasicMaterial({
+    color: '#fbbf24',
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const chip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.01, 0.01), sparkMat);
+    chip.position.set(Math.cos(a) * 0.06, 0.015, Math.sin(a) * 0.06);
+    chip.rotation.y = -a;
+    chip.rotation.z = 0.45;
+    sparkGroup.add(chip);
+  }
+  sparkGroup.visible = false;
+  root.add(sparkGroup);
+
+  const deployLight = new THREE.PointLight('#fb923c', 0, 2.4);
+  deployLight.position.set(0, bodyCenterY, 0.18);
+  root.add(deployLight);
+
+  return {
+    root,
+    augerGroup,
+    bodyCluster,
+    statusLed,
+    statusLedMat,
+    fuelGlowMat,
+    sparkGroup,
+    deployLight,
+  };
+}
+
+/**
+ * Drop-Drill Unit (`eq_drop_drill`) — grounded 3/4 catalog icon & world drop model with tripod legs.
+ */
+function buildEqDropDrill(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqDropDrillCore(true);
+  root.rotation.y = 0.35;
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Drop-Drill Unit (`eq_drop_drill`),
+ * carried upright by its top/side frame so the safety-orange body, 3 articulated tripod legs,
+ * hydraulic pistons, glowing fuel cell, and spiral steel auger read clearly in the Runner's right hand.
+ */
+export function createFirstPersonDropDrill(): FirstPersonDropDrillRig {
+  const group = new THREE.Group();
+  const core = buildEqDropDrillCore(false);
+
+  const mount = new THREE.Group();
+  mount.scale.setScalar(0.8);
+  // Rotate slightly so fuel sight-glass, orange body, 3 tripod legs & auger present heroically beneath the hand
+  mount.rotation.set(0.14, -0.42, 0.06);
+  // Seat the top arched carry handle (y = 0.67) cleanly inside the Runner's gloved fingers at (0, -0.02, 0)
+  core.root.position.set(0, -0.66, -0.02);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    augerGroup: core.augerGroup,
+    statusLedMat: core.statusLedMat,
+    fuelGlowMat: core.fuelGlowMat,
+    deployLight: core.deployLight,
+  };
+}
+
+/**
+ * Placed world 3D mesh for a deployed Drop-Drill Unit (`drop_drill`) standing firmly on its
+ * 3 splayed tripod legs straddling the resource node with a live spinning vertical auger.
+ */
+export function createWorldDropDrillMesh(): WorldDropDrillRig {
+  const group = new THREE.Group();
+  const core = buildEqDropDrillCore(true);
+  // Scale up to rugged ~1.95m industrial portable miner size on the ore node
+  core.root.scale.setScalar(2.75);
+  core.root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && !obj.parent?.userData?.noShadow) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+  group.add(core.root);
+  return {
+    group,
+    augerGroup: core.augerGroup,
+    bodyCluster: core.bodyCluster,
+    statusLed: core.statusLed,
+    fuelGlowMat: core.fuelGlowMat,
+    sparkGroup: core.sparkGroup,
+  };
 }
 
 export interface FirstPersonChiselRig {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUILDINGS } from '../shared/recipes';
 import {
   createFirstPersonArcBaton,
+  createFirstPersonDropDrill,
   createFirstPersonKineticChisel,
   createFirstPersonPatchKit,
   createFirstPersonPulseRifle,
@@ -10,6 +11,7 @@ import {
   createFirstPersonZipline,
   FirstPersonArcBatonRig,
   FirstPersonChiselRig,
+  FirstPersonDropDrillRig,
   FirstPersonPatchKitRig,
   FirstPersonPulseRifleRig,
   FirstPersonScannerRig,
@@ -26,6 +28,7 @@ export type ViewmodelAction =
   | 'pulse_fire'
   | 'heal'
   | 'zipline_deploy'
+  | 'drop_deploy'
   | 'scan'
   | 'place'
   | 'dismantle'
@@ -57,6 +60,7 @@ export class FirstPersonViewmodel {
   private pulseRifleTool = new THREE.Group();
   private patchKitTool = new THREE.Group();
   private ziplineTool = new THREE.Group();
+  private dropDrillTool = new THREE.Group();
   private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
@@ -74,6 +78,7 @@ export class FirstPersonViewmodel {
   private pulseRig: FirstPersonPulseRifleRig;
   private patchRig: FirstPersonPatchKitRig;
   private ziplineRig: FirstPersonZiplineRig;
+  private dropDrillRig: FirstPersonDropDrillRig;
   private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
@@ -99,10 +104,14 @@ export class FirstPersonViewmodel {
   private patchPoseBlend = 0; // 0 = other tool, 1 = NuCaloric Bio-Patch Kit medical stance
   private ziplinePoseBlend = 0; // 0 = other tool, 1 = Line-Zipper aiming/deploy stance
   private ziplineRideBlend = 0; // 0 = walking, 1 = overhead pulley engaged on zipline cable
+  private dropDrillPoseBlend = 0; // 0 = other tool, 1 = Traxus Drop-Drill portable carry stance
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
   private spikeAmmoLoaded = true;
   private pulseAmmoLoaded = true;
   private patchKitsAvailable = true;
+  private dropDrillAvailable = true;
+  private dropDrillTargetValid = false;
+  private dropDrillAugerAngle = 0;
   private ziplineTargetValid = false;
   private ziplineRiding = false;
   private ziplineRideSpeed = 0;
@@ -179,6 +188,13 @@ export class FirstPersonViewmodel {
     this.ziplineTool.position.set(0, -0.01, -0.27);
     this.ziplineTool.visible = false;
     this.rightArm.add(this.ziplineTool);
+
+    // --- Right Hand Tool A3e: Traxus Drop-Drill Unit (`eq_drop_drill` tripod portable bore auger!) ---
+    this.dropDrillRig = createFirstPersonDropDrill();
+    this.dropDrillTool.add(this.dropDrillRig.group);
+    this.dropDrillTool.position.set(0.01, -0.02, -0.28);
+    this.dropDrillTool.visible = false;
+    this.rightArm.add(this.dropDrillTool);
 
     // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
     this.scannerRig = createFirstPersonScanner();
@@ -337,6 +353,12 @@ export class FirstPersonViewmodel {
     this.patchKitsAvailable = available;
   }
 
+  /** Syncs live Drop-Drill Unit stock & valid empty resource node target lock. */
+  public setDropDrillState(available: boolean, targetValid: boolean): void {
+    this.dropDrillAvailable = available;
+    this.dropDrillTargetValid = targetValid;
+  }
+
   /** Syncs live Line-Zipper rangefinder lock status & overhead riding state. */
   public setZiplineState(targetValid: boolean, riding: boolean, rideSpeed = 0): void {
     const rideChanged = this.ziplineRiding !== riding;
@@ -425,6 +447,7 @@ export class FirstPersonViewmodel {
       this.pulseRifleTool.visible = false;
       this.patchKitTool.visible = false;
       this.ziplineTool.visible = true;
+      this.dropDrillTool.visible = false;
       this.scannerTool.visible = false;
       this.wristPad.visible = false;
       return;
@@ -437,6 +460,7 @@ export class FirstPersonViewmodel {
     this.pulseRifleTool.visible = !isBuildOrDismantle && this.currentHandItem === 'pulse_rifle';
     this.patchKitTool.visible = !isBuildOrDismantle && this.currentHandItem === 'patch_kit';
     this.ziplineTool.visible = !isBuildOrDismantle && this.currentHandItem === 'zipline';
+    this.dropDrillTool.visible = !isBuildOrDismantle && this.currentHandItem === 'drop_drill';
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
     this.wristPad.visible = isBuildOrDismantle || this.currentHandItem !== 'pulse_rifle';
   }
@@ -457,9 +481,11 @@ export class FirstPersonViewmodel {
                 ? '#4ade80'
                 : item === 'zipline'
                   ? '#22d3ee'
-                  : item === 'scanner'
-                    ? '#38bdf8'
-                    : MARATHON_PALETTE.acidLime;
+                  : item === 'drop_drill'
+                    ? '#ee6e1e'
+                    : item === 'scanner'
+                      ? '#38bdf8'
+                      : MARATHON_PALETTE.acidLime;
       this.padScreenMat.color.set(handTint);
       this.padScreenMat.emissive.set(handTint);
     }
@@ -534,6 +560,9 @@ export class FirstPersonViewmodel {
       case 'zipline_deploy':
         this.actionDuration = 0.44;
         break;
+      case 'drop_deploy':
+        this.actionDuration = 0.48;
+        break;
       case 'scan':
         this.actionDuration = 0.78;
         break;
@@ -568,6 +597,8 @@ export class FirstPersonViewmodel {
     this.ziplinePoseBlend += (targetZipline - this.ziplinePoseBlend) * Math.min(1, dt * 12);
     const targetZiplineRide = this.ziplineRiding ? 1 : 0;
     this.ziplineRideBlend += (targetZiplineRide - this.ziplineRideBlend) * Math.min(1, dt * 14);
+    const targetDropDrill = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'drop_drill' ? 1 : 0;
+    this.dropDrillPoseBlend += (targetDropDrill - this.dropDrillPoseBlend) * Math.min(1, dt * 12);
     const targetScanner = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
@@ -653,6 +684,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.14, this.ziplinePoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, -0.05, this.ziplinePoseBlend);
 
+    // Traxus Drop-Drill portable carry stance: held cleanly by top carry bail so safety-orange drum, 3 tripod legs & auger hang heroically below the hand!
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.30, this.dropDrillPoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, 0.04, this.dropDrillPoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.48, this.dropDrillPoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, -0.1, this.dropDrillPoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.14, this.dropDrillPoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, -0.06, this.dropDrillPoseBlend);
+
     // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
@@ -688,6 +727,7 @@ export class FirstPersonViewmodel {
       this.patchPoseBlend,
       this.ziplinePoseBlend,
       this.ziplineRideBlend,
+      this.dropDrillPoseBlend,
       this.scannerPoseBlend
     );
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
@@ -795,6 +835,25 @@ export class FirstPersonViewmodel {
       this.ziplineRig.rideSparkGroup.scale.setScalar(0.8 + Math.sin(timeSec * 44) * 0.28);
       this.ziplineRig.deployLight.intensity = 1.4 + Math.sin(timeSec * 30) * 0.35;
     }
+
+    // Traxus Drop-Drill Unit resting state (slow idle auger spin + top beacon LED indicating valid node lock / stock)
+    this.dropDrillRig.deployLight.intensity = 0;
+    const drillSpinRate = this.dropDrillAvailable ? (this.dropDrillTargetValid ? 5.4 : 1.1) : 0;
+    this.dropDrillAugerAngle += dt * drillSpinRate;
+    this.dropDrillRig.augerGroup.rotation.y = this.dropDrillAugerAngle;
+    const ddColor = !this.dropDrillAvailable
+      ? MARATHON_PALETTE.crimson
+      : this.dropDrillTargetValid
+        ? MARATHON_PALETTE.acidLime
+        : '#f59e0b';
+    this.dropDrillRig.statusLedMat.color.set(ddColor);
+    this.dropDrillRig.statusLedMat.emissive.set(ddColor);
+    this.dropDrillRig.statusLedMat.emissiveIntensity = this.dropDrillTargetValid
+      ? 1.85 + Math.sin(timeSec * 7) * 0.35
+      : 1.15 + Math.sin(timeSec * 4) * 0.2;
+    this.dropDrillRig.fuelGlowMat.emissiveIntensity = this.dropDrillAvailable
+      ? 1.0 + Math.sin(timeSec * 3.5) * 0.22
+      : 0.25;
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -1095,6 +1154,15 @@ export class FirstPersonViewmodel {
           });
           this.ziplineRig.deployLight.intensity = f * 3.0;
         }
+      } else if (this.actionType === 'drop_deploy') {
+        // Satisfying weighted drop-toss downrange + rapid auger rev + recovery raise for next unit!
+        const thrust = Math.sin(t * Math.PI);
+        rPosZ -= thrust * 0.16;
+        rPosY -= thrust * 0.14;
+        rRotX -= thrust * 0.32;
+        this.dropDrillAugerAngle += dt * (22 * (1 - t));
+        this.dropDrillRig.augerGroup.rotation.y = this.dropDrillAugerAngle;
+        this.dropDrillRig.deployLight.intensity = (1 - t) * 2.2;
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!
         const raise = Math.sin(t * Math.PI);

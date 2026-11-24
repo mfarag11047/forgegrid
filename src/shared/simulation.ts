@@ -22,10 +22,13 @@ import {
 } from './structures';
 import { validateZiplineSpan } from './zipline';
 import {
+  ANY_FUEL_BURN_SECONDS,
+  ANY_FUEL_PRIORITY,
   BELT_ITEM_SPACING,
   BUILDINGS,
   canUpgradeBuildingInPlace,
   CRADLE_RESEARCH_NODES,
+  DROP_DRILL_MAX_BUFFER,
   FISSION_FUEL_RODS,
   FUEL_BURN_SECONDS,
   FUEL_PRIORITY,
@@ -36,6 +39,7 @@ import {
   getBuildingOccupiedTiles,
   getBuildingPipePortAtTile,
   getBuildingWorldPorts,
+  getDropDrillRatePerMin,
   getMinerBaseRatePerMin,
   getNextScripThreshold,
   getOverclockPowerMult,
@@ -363,6 +367,7 @@ export class FactorySimulation {
             ammo_kin_spike: 25,
             ammo_pulse: 60,
             eq_patch_kit: 5,
+            eq_drop_drill: 3,
           };
 
           // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
@@ -387,6 +392,9 @@ export class FactorySimulation {
             }
             if (ITEMS.eq_patch_kit) {
               startingInventory.eq_patch_kit = 15;
+            }
+            if (ITEMS.eq_drop_drill) {
+              startingInventory.eq_drop_drill = 10;
             }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
@@ -1217,24 +1225,35 @@ export class FactorySimulation {
       case 'ADD_FUEL': {
         const p = this.state.players[cmd.playerId];
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
-        if (!p || !b || (b.type !== 'biomass_burner' && b.type !== 'coal_generator' && b.type !== 'fission_reactor')) {
-          return { ok: false, message: 'Target is not a Power Generator' };
+        if (
+          !p ||
+          !b ||
+          (b.type !== 'biomass_burner' &&
+            b.type !== 'coal_generator' &&
+            b.type !== 'fission_reactor' &&
+            b.type !== 'drop_drill')
+        ) {
+          return { ok: false, message: 'Target does not accept fuel' };
         }
         const validFuel =
-          b.type === 'fission_reactor'
-            ? Boolean(FISSION_FUEL_RODS[cmd.item])
-            : b.type === 'coal_generator'
-              ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
-              : Boolean(FUEL_BURN_SECONDS[cmd.item]);
+          b.type === 'drop_drill'
+            ? Boolean(ANY_FUEL_BURN_SECONDS[cmd.item])
+            : b.type === 'fission_reactor'
+              ? Boolean(FISSION_FUEL_RODS[cmd.item])
+              : b.type === 'coal_generator'
+                ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
+                : Boolean(FUEL_BURN_SECONDS[cmd.item]);
         if (!validFuel) {
           return {
             ok: false,
             message:
-              b.type === 'fission_reactor'
-                ? 'Fission Reactor requires Isotope, Breeder, or Anomaly Fuel Rods'
-                : b.type === 'coal_generator'
-                  ? 'Thermal Generator requires Carbonite Ore, Compacted Carbonite, or Carbide Coke'
-                  : 'Not a valid organic/combustible fuel',
+              b.type === 'drop_drill'
+                ? 'Drop-Drill Unit requires any combustible, packaged, or nuclear fuel'
+                : b.type === 'fission_reactor'
+                  ? 'Fission Reactor requires Isotope, Breeder, or Anomaly Fuel Rods'
+                  : b.type === 'coal_generator'
+                    ? 'Thermal Generator requires Carbonite Ore, Compacted Carbonite, or Carbide Coke'
+                    : 'Not a valid organic/combustible fuel',
           };
         }
         const have = p.inventory[cmd.item] ?? 0;
@@ -1346,22 +1365,31 @@ export class FactorySimulation {
           return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
 
-        if (b.type === 'biomass_burner' || b.type === 'coal_generator' || b.type === 'fission_reactor') {
+        if (
+          b.type === 'biomass_burner' ||
+          b.type === 'coal_generator' ||
+          b.type === 'fission_reactor' ||
+          b.type === 'drop_drill'
+        ) {
           const validFuel =
-            b.type === 'fission_reactor'
-              ? Boolean(FISSION_FUEL_RODS[cmd.item])
-              : b.type === 'coal_generator'
-                ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
-                : Boolean(FUEL_BURN_SECONDS[cmd.item]);
+            b.type === 'drop_drill'
+              ? Boolean(ANY_FUEL_BURN_SECONDS[cmd.item])
+              : b.type === 'fission_reactor'
+                ? Boolean(FISSION_FUEL_RODS[cmd.item])
+                : b.type === 'coal_generator'
+                  ? Boolean(THERMAL_FUEL_BURN_SECONDS[cmd.item])
+                  : Boolean(FUEL_BURN_SECONDS[cmd.item]);
           if (!validFuel) {
             return {
               ok: false,
               message:
-                b.type === 'fission_reactor'
-                  ? 'Fission Reactor requires Nuclear Fuel Rods'
-                  : b.type === 'coal_generator'
-                    ? 'Thermal Generator requires Carbonite Ore or thermal solid fuel'
-                    : 'Burner requires solid organic or combustible fuel',
+                b.type === 'drop_drill'
+                  ? 'Drop-Drill Unit accepts any solid, packaged, or nuclear fuel'
+                  : b.type === 'fission_reactor'
+                    ? 'Fission Reactor requires Nuclear Fuel Rods'
+                    : b.type === 'coal_generator'
+                      ? 'Thermal Generator requires Carbonite Ore or thermal solid fuel'
+                      : 'Burner requires solid organic or combustible fuel',
             };
           }
           this.removeItem(p.inventory, cmd.item, amt);
@@ -1669,10 +1697,12 @@ export class FactorySimulation {
 
     const allBuildings = Object.values(this.state.buildings);
 
-    // 3. Update Miners, Production Machines, Storage Crates & Logistics Routers (Splitters/Mergers)
+    // 3. Update Miners, Drop-Drills, Production Machines, Storage Crates & Logistics Routers (Splitters/Mergers)
     for (const b of allBuildings) {
       if (isMinerType(b.type)) {
         this.tickMiner(b, dt);
+      } else if (b.type === 'drop_drill') {
+        this.tickDropDrill(b, dt);
       } else if (isProcessorBuilding(b.type)) {
         this.tickProcessor(b, dt);
       } else if (b.type === 'storage') {
@@ -2281,6 +2311,50 @@ export class FactorySimulation {
       return true;
     }
     return getBuildingBeltPortAtTile(target, targetGx, targetGz, entrySideOnTarget) === 'in';
+  }
+
+  private tickDropDrill(b: BuildingEntity, dt: number): void {
+    const node = this.state.nodes[tileKey(b.gx, b.gz)];
+    if (!node) return;
+
+    const currentOut = b.outputs[node.resource] ?? 0;
+    // Pause fuel consumption automatically once the 100-ore internal hopper is full!
+    if (currentOut >= DROP_DRILL_MAX_BUFFER) {
+      b.extractTimer = 0;
+      return;
+    }
+
+    // Consume any loaded fuel item (bio, coal, packaged liquid/rocket/ion, or nuclear rod)
+    if (b.fuelBurnRemaining <= 0) {
+      let ignitedFuel: ItemId | null = null;
+      for (const fuelId of ANY_FUEL_PRIORITY) {
+        if ((b.fuelInventory[fuelId] ?? 0) > 0 && ANY_FUEL_BURN_SECONDS[fuelId]) {
+          ignitedFuel = fuelId;
+          break;
+        }
+      }
+      if (!ignitedFuel) return;
+      const dur = ANY_FUEL_BURN_SECONDS[ignitedFuel]!;
+      this.removeItem(b.fuelInventory, ignitedFuel, 1);
+      b.fuelBurnRemaining = dur;
+      b.fuelBurnDuration = dur;
+    }
+
+    b.fuelBurnRemaining = Math.max(0, b.fuelBurnRemaining - dt);
+
+    const basePerMin = getDropDrillRatePerMin(node.purity);
+    const interval = 60 / basePerMin;
+    b.extractTimer += dt;
+    while (b.extractTimer >= interval) {
+      const stored = b.outputs[node.resource] ?? 0;
+      if (stored < DROP_DRILL_MAX_BUFFER) {
+        b.extractTimer -= interval;
+        this.addItem(b.outputs, node.resource, 1);
+      } else {
+        b.extractTimer = 0;
+        break;
+      }
+    }
   }
 
   private tickMiner(b: BuildingEntity, dt: number): void {

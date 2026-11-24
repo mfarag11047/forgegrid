@@ -157,6 +157,29 @@ export const FUEL_PRIORITY: ItemId[] = ALL_TAU_CETI_ITEMS.filter(
   .sort((a, b) => (a.energyMJ ?? 0) - (b.energyMJ ?? 0))
   .map((item) => item.id);
 
+/**
+ * Universal fuel burn durations for the portable Drop-Drill Unit (`drop_drill`):
+ * accepts ANY fuel item holdable in inventory (Bio, Carbonite, Packaged Liquid/Rocket/Ion Fuels & Nuclear Rods).
+ */
+export const ANY_FUEL_BURN_SECONDS: Partial<Record<ItemId, number>> = Object.fromEntries(
+  ALL_TAU_CETI_ITEMS.filter(
+    (item) => item.form === 'SOLID' && typeof item.energyMJ === 'number' && item.energyMJ > 0
+  ).map((item) => [item.id, Math.max(4, Math.min(3600, Math.round(item.energyMJ! / 10)))])
+);
+
+export const ANY_FUEL_PRIORITY: ItemId[] = ALL_TAU_CETI_ITEMS.filter(
+  (item) => ANY_FUEL_BURN_SECONDS[item.id] !== undefined
+)
+  .sort((a, b) => (a.energyMJ ?? 0) - (b.energyMJ ?? 0))
+  .map((item) => item.id);
+
+/** Internal ore hopper capacity of a deployed portable Drop-Drill Unit (2 stacks of 50). */
+export const DROP_DRILL_MAX_BUFFER = 100;
+
+export function getDropDrillRatePerMin(purity: 'impure' | 'normal' | 'pure'): number {
+  return purity === 'pure' ? 90 : purity === 'normal' ? 60 : 30;
+}
+
 /** Escalating Black Market Deconstructor point threshold per Syndicate Scrip minted */
 export function getNextScripThreshold(scripEarned: number): number {
   return 100 * (scripEarned + 1);
@@ -440,6 +463,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   miner: { demandMW: 5, capacityMW: 0, maxConnections: 1 },
   miner_mk2: { demandMW: 15, capacityMW: 0, maxConnections: 1 },
   miner_mk3: { demandMW: 45, capacityMW: 0, maxConnections: 1 },
+  drop_drill: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   fluid_extractor: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
   well_pressurizer: { demandMW: 150, capacityMW: 0, maxConnections: 1 },
   smelter: { demandMW: 4, capacityMW: 0, maxConnections: 1 },
@@ -544,6 +568,19 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_servo_motor', amount: 4 },
       { item: 'elec_paradox', amount: 2 },
     ],
+  },
+  drop_drill: {
+    type: 'drop_drill',
+    code: 'DD-01',
+    name: 'Drop-Drill Unit',
+    faction: 'TRAXUS',
+    category: 'extraction',
+    tier: 0,
+    specs: 'Any Fuel • Internal 100-Ore Hopper • 30/60/90 /min',
+    shortDesc: 'Portable tripod bore drill. Deploy on any empty ore node, load any fuel, and collect extracted ore.',
+    color: '#ee6e1e',
+    requiresNode: true,
+    costs: [{ item: 'eq_drop_drill', amount: 1 }],
   },
   fluid_extractor: {
     type: 'fluid_extractor',
@@ -1195,6 +1232,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   miner: { width: 3, depth: 3, centered: true },
   miner_mk2: { width: 3, depth: 3, centered: true },
   miner_mk3: { width: 3, depth: 3, centered: true },
+  drop_drill: { width: 1, depth: 1 },
   fluid_extractor: { width: 3, depth: 3, centered: true },
   well_pressurizer: { width: 3, depth: 3, centered: true },
   belt: { width: 1, depth: 1 },
@@ -1246,6 +1284,7 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   miner: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
   miner_mk2: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
   miner_mk3: [{ side: 'front', lx: 0, kind: 'out', media: 'belt' }],
+  drop_drill: [],
   fluid_extractor: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
   well_pressurizer: [{ side: 'front', lx: 0, kind: 'out', media: 'pipe' }],
   belt: [],

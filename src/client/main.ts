@@ -13,6 +13,7 @@ import {
   BUILDING_PORTS,
   BUILDINGS,
   canUpgradeBuildingInPlace,
+  DROP_DRILL_MAX_BUFFER,
   findBeltSnapForTile,
   findBeltSnapFromAimedBuilding,
   findPipeSnapForTile,
@@ -151,12 +152,14 @@ let batonSwingCooldown = 0;
 let pulseFireCooldown = 0;
 let patchKitCooldown = 0;
 let ziplineDeployCooldown = 0;
+let dropDrillDeployCooldown = 0;
 let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
 const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic cadence
 const PATCH_KIT_COOLDOWN = 0.8; // seconds between Bio-Patch Kit applications
 const ZIPLINE_DEPLOY_COOLDOWN = 0.45; // seconds between Line-Zipper anchor deployments
+const DROP_DRILL_DEPLOY_COOLDOWN = 0.4; // seconds between Drop-Drill Unit deployments
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
@@ -774,6 +777,52 @@ function performPrimaryAction(): void {
       renderer.spawnWeaponTracer(muzzlePos, endHead, '#ecfeff', 0.014);
       renderer.spawnImpactSparks(endHead, '#38e4f5', 9);
       ui.showToast(`${res.message ?? 'Deployed Zipline'} — Press [E] to ride`);
+      return;
+    }
+
+    if (activeHandItem === 'drop_drill') {
+      if (dropDrillDeployCooldown > 0) return;
+      const target = controller.getTargetTile(renderer, true, 22);
+      if (!target) {
+        ui.showToast('Aim at an empty solid ore node to deploy Drop-Drill Unit');
+        return;
+      }
+      const key = tileKey(target.gx, target.gz);
+      const existingBuilding = state.buildings[key];
+      if (existingBuilding && existingBuilding.type === 'drop_drill') {
+        renderer.viewmodel.triggerAction('inspect');
+        ui.openInspector(target.gx, target.gz, state);
+        return;
+      }
+      const node = state.nodes[key];
+      if (!node || ITEMS[node.resource]?.acquisition !== 'raw_node') {
+        ui.showToast('Drop-Drill Unit must be deployed on an empty Solid Ore Node');
+        return;
+      }
+      if (existingBuilding) {
+        ui.showToast(`Node already occupied by ${BUILDINGS[existingBuilding.type].name}`);
+        return;
+      }
+      const res = transport.sendCommand({
+        type: 'PLACE_BUILDING',
+        playerId: transport.localPlayerId,
+        buildingType: 'drop_drill',
+        gx: target.gx,
+        gz: target.gz,
+        dir: buildDir,
+      });
+      if (!res.ok) {
+        if (res.message) ui.showToast(res.message);
+        return;
+      }
+      dropDrillDeployCooldown = DROP_DRILL_DEPLOY_COOLDOWN;
+      renderer.viewmodel.triggerAction('drop_deploy');
+      const wx = target.gx * TILE_SIZE;
+      const wz = target.gz * TILE_SIZE;
+      const impactPt = controller.position.clone().set(wx, getTerrainHeight(wx, wz) + 0.35, wz);
+      renderer.spawnImpactSparks(impactPt, '#ee6e1e', 10);
+      const oreName = ITEMS[node.resource]?.name ?? node.resource;
+      ui.showToast(`Deployed Drop-Drill on ${oreName} (${node.purity}) — Press [E] to load any fuel`);
       return;
     }
 
@@ -1534,6 +1583,9 @@ function frame(now: number): void {
   if (ziplineDeployCooldown > 0) {
     ziplineDeployCooldown = Math.max(0, ziplineDeployCooldown - dt);
   }
+  if (dropDrillDeployCooldown > 0) {
+    dropDrillDeployCooldown = Math.max(0, dropDrillDeployCooldown - dt);
+  }
   if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&
@@ -2150,13 +2202,58 @@ function frame(now: number): void {
         ui.setTargetPromptHtml(`${holdGlyph} Harvest Sparkleaf Flora (${fl.hp}/${fl.maxHp}) — Yields Raw Sparkleaf`);
       }
     } else if (existing) {
-      const pwrWarn =
-        existing.powerStatus === 'unpowered'
-          ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ NO POWER</span>'
-          : existing.powerStatus === 'overloaded'
-            ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ OVERLOAD</span>'
-            : '';
-      ui.setTargetPromptHtml(`${inspectGlyph} Inspect ${BUILDINGS[existing.type].name}${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+      if (existing.type === 'drop_drill') {
+        const ddNode = state.nodes[key];
+        const ddStored = ddNode ? (existing.outputs[ddNode.resource] ?? 0) : 0;
+        const ddOreName = ddNode ? ITEMS[ddNode.resource]?.name ?? ddNode.resource : 'Ore';
+        const ddBadge =
+          ddStored >= DROP_DRILL_MAX_BUFFER
+            ? '<span style="color:#f59e0b;font-weight:800">⚠ FULL</span>'
+            : existing.fuelBurnRemaining > 0
+              ? '<span style="color:#b8e617;font-weight:800">⛏ DRILLING</span>'
+              : '<span style="color:#ff6b81;font-weight:800">⚠ NO FUEL</span>';
+        ui.setTargetPromptHtml(
+          `${inspectGlyph} Inspect Drop-Drill (${ddStored}/${DROP_DRILL_MAX_BUFFER} ${ddOreName} • ${ddBadge}) &nbsp;•&nbsp; ${dismantleGlyph} Pick Up`
+        );
+      } else {
+        const pwrWarn =
+          existing.powerStatus === 'unpowered'
+            ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ NO POWER</span>'
+            : existing.powerStatus === 'overloaded'
+              ? ' &nbsp;•&nbsp; <span style="color:#ff6b81">⚡ OVERLOAD</span>'
+              : '';
+        ui.setTargetPromptHtml(`${inspectGlyph} Inspect ${BUILDINGS[existing.type].name}${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+      }
+    } else if (activeTool === 'interact' && activeHandItem === 'drop_drill') {
+      const units = state.players[transport.localPlayerId]?.inventory.eq_drop_drill ?? 0;
+      const isValidOreNode = Boolean(node && ITEMS[node.resource]?.acquisition === 'raw_node');
+      const canPlaceHere = isValidOreNode && units > 0;
+      ghost = {
+        buildingType: 'drop_drill',
+        gx: target.gx,
+        gz: target.gz,
+        dir: buildDir,
+        valid: canPlaceHere,
+      };
+      renderer.viewmodel.setDropDrillState(units > 0, canPlaceHere);
+      if (canPlaceHere && node) {
+        const nName = ITEMS[node.resource]?.name ?? node.resource;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} <span style="color:#ee6e1e;font-weight:800">Deploy Drop-Drill</span> on ${nName} (${node.purity} node) • ${units} unit${units === 1 ? '' : 's'}`
+        );
+      } else if (units <= 0) {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff6b81;font-weight:700">No Drop-Drill Units in inventory</span> — Craft more in Directory [C]`
+        );
+      } else if (node) {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff6b81;font-weight:700">Drop-Drill requires a Solid Ore Node</span> (liquid/gas fissures need extractors)`
+        );
+      } else {
+        ui.setTargetPromptHtml(
+          `<span style="color:#fb923c;font-weight:700">DROP-DRILL READY (${units} unit${units === 1 ? '' : 's'})</span> — Aim at an empty Solid Ore Node to deploy`
+        );
+      }
     } else if (target.structureKey && state.structures[target.structureKey]) {
       const st = state.structures[target.structureKey];
       ui.setTargetPromptHtml(`${BUILDINGS[st.type].name} (Lvl ${st.level}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
@@ -2239,6 +2336,12 @@ function frame(now: number): void {
     renderer.viewmodel.setPatchKitsAvailable(
       (state.players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0) > 0
     );
+    if (activeHandItem !== 'drop_drill' || activeTool !== 'interact' || !target) {
+      renderer.viewmodel.setDropDrillState(
+        (state.players[transport.localPlayerId]?.inventory.eq_drop_drill ?? 0) > 0,
+        false
+      );
+    }
     ui.updateHUD(state, renderer.chunkStreamer.stats);
   }
 }

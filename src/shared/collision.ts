@@ -587,6 +587,12 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 4.55;
       break;
+    case 'drop_drill':
+      halfX = 0.72;
+      halfZ = 0.72;
+      useCustomHalfExtents = true;
+      height = 2.05;
+      break;
     case 'orbital_uplink':
       halfX = 5.64;
       halfZ = 5.74;

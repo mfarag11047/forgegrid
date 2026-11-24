@@ -49,6 +49,7 @@ export type PowerPoleBuildingType = 'power_pole' | 'power_pole_mk2' | 'power_pol
 
 export type BuildingType =
   | MinerBuildingType
+  | 'drop_drill'
   | 'fluid_extractor'
   | 'well_pressurizer'
   | BeltBuildingType
