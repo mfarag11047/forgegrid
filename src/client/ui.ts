@@ -63,7 +63,7 @@ import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 
-export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'patch_kit' | 'scanner';
+export type HandItemId = 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle' | 'patch_kit' | 'zipline' | 'scanner';
 
 export interface HandItemDef {
   id: HandItemId;
@@ -131,6 +131,17 @@ export const HAND_EQUIPMENT: readonly HandItemDef[] = [
     iconItemId: 'eq_patch_kit',
     iconSvg:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="3" y="6" width="18" height="13" rx="1"/><path d="M12 9v7M8.5 12.5h7"/></svg>',
+  },
+  {
+    id: 'zipline',
+    name: 'Line-Zipper',
+    shortName: 'Zipline',
+    role: 'UTILITY',
+    color: '#22d3ee',
+    desc: 'Project & deploy persistent 25m ziplines, then press [E] to ride',
+    iconItemId: 'eq_zipline',
+    iconSvg:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M3 7l18 4"/><circle cx="12" cy="9" r="3"/><path d="M12 12v7M9 19h6"/></svg>',
   },
   {
     id: 'scanner',

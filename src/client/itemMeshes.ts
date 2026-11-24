@@ -9480,17 +9480,36 @@ export function createFirstPersonSpikeGun(): FirstPersonSpikeGunRig {
   };
 }
 
+export interface FirstPersonZiplineRig {
+  group: THREE.Group;
+  pulleyWheelGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  pulleyGlowMat: THREE.MeshStandardMaterial;
+  projectorMat: THREE.MeshStandardMaterial;
+  statusLedMat: THREE.MeshStandardMaterial;
+  projectorAnchor: THREE.Object3D;
+  deployFlashGroup: THREE.Group;
+  rideSparkGroup: THREE.Group;
+  deployLight: THREE.PointLight;
+}
+
 /**
- * Line-Zipper (`eq_zipline`)
- * Sleek Marathon ceramic-white & electric-teal motorized zipline pulley tool
- * featuring a prominent glowing cyan grooved overhead pulley wheel, sculpted
- * white housing, matte-charcoal grip, and closed teal-and-white D-loop handle guard.
+ * Shared high-detail Marathon ceramic-white & electric-teal Line-Zipper (`eq_zipline`) assembly.
+ * Front pulley & holo-anchor projector face `-X`, grip rests at `(+0.098, +0.115, 0)`.
  */
-function buildEqZipline(): THREE.Group {
-  const g = new THREE.Group();
+function buildEqZiplineCore(): {
+  root: THREE.Group;
+  pulleyWheelGroup: THREE.Group;
+  triggerMesh: THREE.Mesh;
+  pulleyGlowMat: THREE.MeshStandardMaterial;
+  projectorMat: THREE.MeshStandardMaterial;
+  statusLedMat: THREE.MeshStandardMaterial;
+  projectorAnchor: THREE.Object3D;
+  deployFlashGroup: THREE.Group;
+  rideSparkGroup: THREE.Group;
+  deployLight: THREE.PointLight;
+} {
   const root = new THREE.Group();
-  root.rotation.y = -0.22;
-  g.add(root);
 
   const whiteMat = new THREE.MeshStandardMaterial({
     color: '#e8edf2',
@@ -9504,45 +9523,74 @@ function buildEqZipline(): THREE.Group {
     roughness: 0.28,
     metalness: 0.28,
     emissive: '#094552',
-    emissiveIntensity: 0.3,
+    emissiveIntensity: 0.32,
   });
   const pulleyGlowMat = new THREE.MeshStandardMaterial({
     color: '#38e4f5',
-    roughness: 0.2,
-    metalness: 0.35,
+    roughness: 0.18,
+    metalness: 0.38,
     emissive: '#109bb0',
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.72,
   });
   const hubRingMat = new THREE.MeshStandardMaterial({
     color: '#e8fbff',
     emissive: '#7cf4ff',
-    emissiveIntensity: 1.25,
-    roughness: 0.2,
+    emissiveIntensity: 1.35,
+    roughness: 0.18,
   });
   const charcoalMat = new THREE.MeshStandardMaterial({
-    color: '#262d37',
-    roughness: 0.62,
-    metalness: 0.22,
+    color: '#2c3542',
+    roughness: 0.56,
+    metalness: 0.28,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#8e9ba8',
+    roughness: 0.34,
+    metalness: 0.72,
+  });
+  const projectorMat = new THREE.MeshStandardMaterial({
+    color: '#67e8f9',
+    emissive: '#22d3ee',
+    emissiveIntensity: 1.6,
+    roughness: 0.15,
+  });
+  const statusLedMat = new THREE.MeshStandardMaterial({
+    color: '#67e8f9',
+    emissive: '#22d3ee',
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
   });
 
-  // Prominent top-front glowing cyan-teal grooved pulley wheel
+  // Prominent top-front spinning glowing cyan-teal grooved pulley wheel
   const wheelY = 0.305;
   const wheelX = -0.068;
+  const pulleyWheelGroup = new THREE.Group();
+  pulleyWheelGroup.position.set(wheelX, wheelY, 0);
+  root.add(pulleyWheelGroup);
+
   for (const wz of [-0.036, 0.036]) {
     const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.022, 26), pulleyGlowMat);
     flange.rotation.x = Math.PI / 2;
-    flange.position.set(wheelX, wheelY, wz);
-    root.add(flange);
+    flange.position.set(0, 0, wz);
+    pulleyWheelGroup.add(flange);
 
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.011, 10, 26), pulleyGlowMat);
-    rim.position.set(wheelX, wheelY, wz + (wz > 0 ? 0.008 : -0.008));
-    root.add(rim);
+    rim.position.set(0, 0, wz + (wz > 0 ? 0.008 : -0.008));
+    pulleyWheelGroup.add(rim);
+
+    // 6 machined radial rotor spokes on both faces so wheel spin reads vividly in first person
+    for (let s = 0; s < 6; s++) {
+      const ang = (s / 6) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.012, 0.008), charcoalMat);
+      spoke.position.set(Math.cos(ang) * 0.055, Math.sin(ang) * 0.055, wz + (wz > 0 ? 0.012 : -0.012));
+      spoke.rotation.z = ang;
+      pulleyWheelGroup.add(spoke);
+    }
   }
-  // Deep cable groove hub between the two pulley flanges
+  // Deep cable groove drum between the two pulley flanges
   const grooveDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.056, 22), tealMat);
   grooveDrum.rotation.x = Math.PI / 2;
-  grooveDrum.position.set(wheelX, wheelY, 0);
-  root.add(grooveDrum);
+  pulleyWheelGroup.add(grooveDrum);
 
   // Crisp glowing white axle ring + dark axle pin on both sides of wheel
   for (const wz of [-0.05, 0.05]) {
@@ -9550,10 +9598,18 @@ function buildEqZipline(): THREE.Group {
     hubRing.position.set(wheelX, wheelY, wz);
     root.add(hubRing);
 
-    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 14), charcoalMat);
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.014, 14), steelMat);
     axle.rotation.x = Math.PI / 2;
     axle.position.set(wheelX, wheelY, wz + (wz > 0 ? 0.004 : -0.004));
     root.add(axle);
+  }
+
+  // Fork yoke arms supporting the pulley axle cleanly from the ceramic housing
+  for (const wz of [-0.049, 0.049]) {
+    const yokeArm = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.034, 0.014), steelMat);
+    yokeArm.position.set(-0.02, 0.292, wz);
+    yokeArm.rotation.z = -0.14;
+    root.add(yokeArm);
   }
 
   // Sculpted white upper motor housing sweeping behind & around the pulley
@@ -9567,6 +9623,32 @@ function buildEqZipline(): THREE.Group {
   rearCrown.position.set(0.095, 0.34, 0);
   root.add(rearCrown);
 
+  // Side cooling vent louvers & Marathon teal racing stripe on motor casing
+  for (const side of [-1, 1]) {
+    const sideStripe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.006), tealMat);
+    sideStripe.position.set(0.072, 0.308, side * 0.044);
+    sideStripe.rotation.z = -0.22;
+    root.add(sideStripe);
+
+    for (let v = 0; v < 3; v++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 0.008), charcoalMat);
+      vent.position.set(0.04 + v * 0.024, 0.265 - v * 0.005, side * 0.044);
+      vent.rotation.z = -0.18;
+      root.add(vent);
+    }
+  }
+
+  // Rear-facing holographic lock/rangefinder status screen (+X face, clearly visible to player in FPS!)
+  const rearBezel = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.062, 0.058), charcoalMat);
+  rearBezel.position.set(0.154, 0.305, 0);
+  rearBezel.rotation.z = -0.22;
+  root.add(rearBezel);
+
+  const rearStatusBar = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.044, 0.044), statusLedMat);
+  rearStatusBar.position.set(0.162, 0.306, 0);
+  rearStatusBar.rotation.z = -0.22;
+  root.add(rearStatusBar);
+
   // Teal accent cowl under the rear housing
   const tealAccent = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.058, 0.088), tealMat);
   tealAccent.position.set(0.072, 0.215, 0);
@@ -9578,7 +9660,23 @@ function buildEqZipline(): THREE.Group {
   frontCheek.position.set(-0.078, 0.175, 0);
   root.add(frontCheek);
 
-  const lowerHook = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.008, 8, 14), charcoalMat);
+  // Front anchor-projector barrel & holographic rangefinder emitter ring (-X muzzle)
+  const projectorBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.078, 16), charcoalMat);
+  projectorBarrel.rotation.z = Math.PI / 2;
+  projectorBarrel.position.set(-0.142, 0.186, 0);
+  root.add(projectorBarrel);
+
+  const projectorRing = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.006, 8, 18), projectorMat);
+  projectorRing.rotation.y = Math.PI / 2;
+  projectorRing.position.set(-0.182, 0.186, 0);
+  root.add(projectorRing);
+
+  const projectorLens = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.01, 14), projectorMat);
+  projectorLens.rotation.z = Math.PI / 2;
+  projectorLens.position.set(-0.178, 0.186, 0);
+  root.add(projectorLens);
+
+  const lowerHook = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.008, 8, 14), steelMat);
   lowerHook.position.set(-0.072, 0.105, 0);
   root.add(lowerHook);
 
@@ -9588,10 +9686,10 @@ function buildEqZipline(): THREE.Group {
   grip.rotation.z = 0.32;
   root.add(grip);
 
-  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.036, 0.024), tealMat);
-  trigger.position.set(0.036, 0.172, 0);
-  trigger.rotation.z = 0.2;
-  root.add(trigger);
+  const triggerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.036, 0.024), tealMat);
+  triggerMesh.position.set(0.036, 0.172, 0);
+  triggerMesh.rotation.z = 0.2;
+  root.add(triggerMesh);
 
   // Signature white-and-teal closed lower D-loop knuckle guard frame
   const frontGuard = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.145, 0.066), whiteMat);
@@ -9607,7 +9705,118 @@ function buildEqZipline(): THREE.Group {
   tealGuardTrim.position.set(0.058, 0.036, 0);
   root.add(tealGuardTrim);
 
+  // Live world-space anchor at the projector muzzle (-X)
+  const projectorAnchor = new THREE.Object3D();
+  projectorAnchor.position.set(-0.19, 0.186, 0);
+  root.add(projectorAnchor);
+
+  // Deploy launch flash burst (hidden until firing anchor pylon)
+  const deployFlashGroup = new THREE.Group();
+  deployFlashGroup.position.set(-0.195, 0.186, 0);
+  const flashRingMat = new THREE.MeshBasicMaterial({
+    color: '#38e4f5',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const flashCoreMat = new THREE.MeshBasicMaterial({
+    color: '#ecfeff',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flashRing = new THREE.Mesh(new THREE.RingGeometry(0.03, 0.078, 18), flashRingMat);
+  flashRing.rotation.y = Math.PI / 2;
+  deployFlashGroup.add(flashRing);
+  const flashCone = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.16, 8), flashRingMat);
+  flashCone.rotation.z = Math.PI / 2;
+  flashCone.position.set(-0.075, 0, 0);
+  deployFlashGroup.add(flashCone);
+  const flashOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), flashCoreMat);
+  deployFlashGroup.add(flashOrb);
+  deployFlashGroup.visible = false;
+  root.add(deployFlashGroup);
+
+  // Overhead pulley cable friction sparks (visible while riding a zipline!)
+  const rideSparkGroup = new THREE.Group();
+  rideSparkGroup.position.set(wheelX, wheelY + 0.088, 0);
+  const sparkMat = new THREE.MeshBasicMaterial({
+    color: '#7cf4ff',
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 6; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.008, 0.008), sparkMat);
+    fin.rotation.z = (i / 6) * Math.PI;
+    fin.rotation.y = (i % 3) * 0.45 - 0.45;
+    rideSparkGroup.add(fin);
+  }
+  rideSparkGroup.visible = false;
+  root.add(rideSparkGroup);
+
+  const deployLight = new THREE.PointLight('#22d3ee', 0, 3.0);
+  deployLight.position.set(-0.2, 0.24, 0);
+  root.add(deployLight);
+
+  return {
+    root,
+    pulleyWheelGroup,
+    triggerMesh,
+    pulleyGlowMat,
+    projectorMat,
+    statusLedMat,
+    projectorAnchor,
+    deployFlashGroup,
+    rideSparkGroup,
+    deployLight,
+  };
+}
+
+/**
+ * Line-Zipper (`eq_zipline`) — grounded 3/4 showcase icon & world drop model.
+ */
+function buildEqZipline(): THREE.Group {
+  const g = new THREE.Group();
+  const { root } = buildEqZiplineCore();
+  root.rotation.y = -0.22;
+  g.add(root);
   return finalizeGroundedGroup(g);
+}
+
+/**
+ * First-person viewmodel rig for the Line-Zipper (`eq_zipline`),
+ * oriented straight forward along `-Z` with the ergonomic grip centered in the Runner's right hand.
+ */
+export function createFirstPersonZipline(): FirstPersonZiplineRig {
+  const group = new THREE.Group();
+  const core = buildEqZiplineCore();
+
+  const mount = new THREE.Group();
+  // Rotate -90 deg around Y so the front pulley & projector (-X) point straight downrange along -Z
+  mount.rotation.y = -Math.PI / 2;
+  mount.scale.setScalar(1.36);
+  // Shift pistol grip center (0.098, 0.115, 0) cleanly into the Runner's right gloved hand
+  core.root.position.set(-0.098, -0.115, 0);
+  mount.add(core.root);
+  group.add(mount);
+
+  return {
+    group,
+    pulleyWheelGroup: core.pulleyWheelGroup,
+    triggerMesh: core.triggerMesh,
+    pulleyGlowMat: core.pulleyGlowMat,
+    projectorMat: core.projectorMat,
+    statusLedMat: core.statusLedMat,
+    projectorAnchor: core.projectorAnchor,
+    deployFlashGroup: core.deployFlashGroup,
+    rideSparkGroup: core.rideSparkGroup,
+    deployLight: core.deployLight,
+  };
 }
 
 export interface FirstPersonPulseRifleRig {

@@ -497,7 +497,7 @@ html, body {
 #jetpack-hud {
   position: absolute;
   left: 16px;
-  bottom: 378px;
+  bottom: 392px;
   width: 224px;
   padding: 7px 10px 6px;
   background: rgba(14, 18, 25, 0.9);
@@ -604,7 +604,7 @@ html, body {
 #player-hp-hud {
   position: absolute;
   left: 16px;
-  bottom: 332px;
+  bottom: 344px;
   width: 224px;
   padding: 6px 10px;
   background: rgba(14, 18, 25, 0.88);
@@ -680,12 +680,12 @@ html, body {
 /* Bottom-Left Handheld Weapons & Utility Equipment Panel (Satisfactory-style) */
 #hand-equipment-hud {
   position: absolute;
-  bottom: 16px;
+  bottom: 14px;
   left: 16px;
   width: 224px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   pointer-events: auto;
   z-index: 6;
 }
@@ -726,7 +726,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 3px 8px;
   background: rgba(16, 20, 26, 0.86);
   border: 1px solid rgba(236, 239, 242, 0.18);
   border-left: 3px solid rgba(236, 239, 242, 0.22);
@@ -761,8 +761,8 @@ html, body {
 }
 
 .hand-slot-icon {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: 2px;
   background: rgba(10, 14, 20, 0.88);
   border: 1px solid rgba(236, 239, 242, 0.16);

@@ -36,9 +36,17 @@ import {
   structureKey,
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
+import { PLAYER_EYE_HEIGHT } from '../shared/collision';
 import { LocalTransport } from '../shared/transport';
 import { Dir, dirDelta, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
-import { getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
+import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
+import {
+  findNearestZipline,
+  getZiplineCableEndpoints,
+  validateZiplineSpan,
+  ZIPLINE_MAX_LENGTH,
+  ZIPLINE_POST_HEIGHT,
+} from '../shared/zipline';
 import { FirstPersonController, TargetTile } from './controller';
 import { InputDeviceManager } from './gamepad';
 import { mountItemShowcase } from './itemMeshes';
@@ -49,6 +57,7 @@ import {
   StructureGhostPreview,
   WirePreview,
   WorldRenderer,
+  ZiplinePreview,
 } from './renderer';
 import {
   CompassPing,
@@ -141,17 +150,19 @@ let mineRepeatTimer = 0;
 let batonSwingCooldown = 0;
 let pulseFireCooldown = 0;
 let patchKitCooldown = 0;
+let ziplineDeployCooldown = 0;
 let jetpackExhaustTimer = 0;
 const MINE_REPEAT_INTERVAL = 0.38; // seconds between continuous mining strikes
 const BATON_SWING_COOLDOWN = 0.4; // seconds between Arc Stun Baton melee swings
 const PULSE_FIRE_INTERVAL = 0.13; // ~7.7 rounds/sec MIDA Pulse Rifle automatic cadence
 const PATCH_KIT_COOLDOWN = 0.8; // seconds between Bio-Patch Kit applications
+const ZIPLINE_DEPLOY_COOLDOWN = 0.45; // seconds between Line-Zipper anchor deployments
 
 // Hold-to-dismantle state (prevents accidental one-tap destruction on KB/Mouse & Controller)
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
 let dismantleKeyHeld = false;
 let dismantleTargetKey: string | null = null;
-let dismantleTargetKind: 'building' | 'structure' | null = null;
+let dismantleTargetKind: 'building' | 'structure' | 'zipline' | null = null;
 let dismantleProgress = 0;
 let dismantleWaitRelease = false;
 let lastSeenDamageTick = -1000;
@@ -683,13 +694,86 @@ function isSingleBeltTileValid(state: WorldState, gx: number, gz: number): { val
   return { valid: true };
 }
 
+function computeLiveZiplinePreview(): ZiplinePreview {
+  const startX = controller.position.x;
+  const startZ = controller.position.z;
+  const startY = Math.max(getTerrainHeight(startX, startZ), controller.position.y - PLAYER_EYE_HEIGHT);
+  const startFoot = controller.position.clone().set(startX, startY, startZ);
+  const hit = controller.getZiplineEndpoint(renderer, startFoot, ZIPLINE_MAX_LENGTH);
+
+  if (!hit.hitSurface) {
+    return {
+      startX,
+      startY,
+      startZ,
+      endX: hit.point.x,
+      endY: hit.point.y,
+      endZ: hit.point.z,
+      distance: hit.distance,
+      valid: false,
+      reason: `Aim at terrain, structure, or building within ${ZIPLINE_MAX_LENGTH}m`,
+    };
+  }
+
+  const check = validateZiplineSpan(startFoot, hit.point);
+  return {
+    startX,
+    startY,
+    startZ,
+    endX: hit.point.x,
+    endY: hit.point.y,
+    endZ: hit.point.z,
+    distance: check.distance,
+    valid: check.valid,
+    reason: check.reason,
+  };
+}
+
 function performPrimaryAction(): void {
   const state = transport.getWorldState();
 
   // Dedicated Handheld Weapons & Utility Mode (default state when Build Gun is not locked)
   if (activeTool === 'interact') {
+    if (controller.ridingZipline) {
+      return;
+    }
+
     if (activeHandItem === 'scanner') {
       performScannerPing(state);
+      return;
+    }
+
+    if (activeHandItem === 'zipline') {
+      if (ziplineDeployCooldown > 0) return;
+      const preview = computeLiveZiplinePreview();
+      if (!preview.valid) {
+        ui.showToast(preview.reason ?? `Aim at a surface within ${ZIPLINE_MAX_LENGTH}m`);
+        return;
+      }
+      const res = transport.sendCommand({
+        type: 'PLACE_ZIPLINE',
+        playerId: transport.localPlayerId,
+        startX: preview.startX,
+        startY: preview.startY,
+        startZ: preview.startZ,
+        endX: preview.endX,
+        endY: preview.endY,
+        endZ: preview.endZ,
+      });
+      if (!res.ok) {
+        if (res.message) ui.showToast(res.message);
+        return;
+      }
+      ziplineDeployCooldown = ZIPLINE_DEPLOY_COOLDOWN;
+      const muzzlePos = renderer.viewmodel.getZiplineProjectorWorldPos();
+      const endHead = controller.position
+        .clone()
+        .set(preview.endX, preview.endY + ZIPLINE_POST_HEIGHT, preview.endZ);
+      renderer.viewmodel.triggerAction('zipline_deploy');
+      renderer.spawnWeaponTracer(muzzlePos, endHead, '#22d3ee', 0.036);
+      renderer.spawnWeaponTracer(muzzlePos, endHead, '#ecfeff', 0.014);
+      renderer.spawnImpactSparks(endHead, '#38e4f5', 9);
+      ui.showToast(`${res.message ?? 'Deployed Zipline'} — Press [E] to ride`);
       return;
     }
 
@@ -958,11 +1042,15 @@ function performPrimaryAction(): void {
     return;
   }
 
-  // Dedicated Build Gun: Dismantle Mode ([F]) — instant 1-click removal of any Building or Structure
+  // Dedicated Build Gun: Dismantle Mode ([F]) — instant 1-click removal of any Building, Structure, or Zipline
   if (activeTool === 'dismantle') {
     const target = controller.getTargetTile(renderer, true);
     if (!target) {
-      ui.showToast('Aim at a Building or Structure to dismantle (F / ESC to exit)');
+      ui.showToast('Aim at a Building, Structure, or Zipline to dismantle (F / ESC to exit)');
+      return;
+    }
+    if (target.ziplineId) {
+      performZiplineDismantleAction(target.ziplineId);
       return;
     }
     const bKey = !target.floraId && !target.structureKey ? tileKey(target.gx, target.gz) : null;
@@ -971,7 +1059,7 @@ function performPrimaryAction(): void {
     } else if (target.structureKey && state.structures[target.structureKey]) {
       performStructureDismantleAction(target.structureKey);
     } else {
-      ui.showToast('Aim at a Building or Structure to dismantle (F / ESC to exit)');
+      ui.showToast('Aim at a Building, Structure, or Zipline to dismantle (F / ESC to exit)');
     }
     return;
   }
@@ -1150,9 +1238,52 @@ function performPrimaryAction(): void {
 }
 
 function performInspectAction(): void {
-  const target = controller.getTargetTile(renderer, true);
-  if (!target) return;
+  if (controller.ridingZipline) {
+    controller.detachZipline(false);
+    ui.showToast('Dismounted Zipline');
+    return;
+  }
+
   const state = transport.getWorldState();
+  const target = controller.getTargetTile(renderer, true);
+
+  // Check if aiming directly at a close zipline OR standing within grab radius of any deployed zipline
+  const lookDirX = -Math.sin(controller.yaw);
+  const lookDirZ = -Math.cos(controller.yaw);
+  const nearZip = findNearestZipline(
+    state.ziplines ?? [],
+    controller.position.x,
+    controller.position.y,
+    controller.position.z,
+    lookDirX,
+    lookDirZ
+  );
+  if (nearZip) {
+    controller.attachZipline(nearZip.zipline.id, nearZip.t, nearZip.direction);
+    ui.showToast('ZIPPING — [SHIFT] Boost • [S] Reverse • [SPACE] Jump Off • [E] Dismount');
+    return;
+  }
+  if (target?.ziplineId && target.distance <= 5.2) {
+    const aimedZl = (state.ziplines ?? []).find((z) => z.id === target.ziplineId);
+    if (aimedZl) {
+      const hitZip = findNearestZipline(
+        [aimedZl],
+        controller.position.x,
+        controller.position.y,
+        controller.position.z,
+        lookDirX,
+        lookDirZ,
+        6.0
+      );
+      if (hitZip) {
+        controller.attachZipline(hitZip.zipline.id, hitZip.t, hitZip.direction);
+        ui.showToast('ZIPPING — [SHIFT] Boost • [S] Reverse • [SPACE] Jump Off • [E] Dismount');
+        return;
+      }
+    }
+  }
+
+  if (!target) return;
   if (state.buildings[tileKey(target.gx, target.gz)]) {
     renderer.viewmodel.triggerAction('inspect');
     ui.openInspector(target.gx, target.gz, state);
@@ -1175,6 +1306,16 @@ function performStructureDismantleAction(key: string): void {
     type: 'REMOVE_STRUCTURE',
     playerId: transport.localPlayerId,
     key,
+  });
+  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.message) ui.showToast(res.message);
+}
+
+function performZiplineDismantleAction(ziplineId: string): void {
+  const res = transport.sendCommand({
+    type: 'REMOVE_ZIPLINE',
+    playerId: transport.localPlayerId,
+    ziplineId,
   });
   if (res.ok) renderer.viewmodel.triggerAction('dismantle');
   if (res.message) ui.showToast(res.message);
@@ -1390,6 +1531,9 @@ function frame(now: number): void {
   if (patchKitCooldown > 0) {
     patchKitCooldown = Math.max(0, patchKitCooldown - dt);
   }
+  if (ziplineDeployCooldown > 0) {
+    ziplineDeployCooldown = Math.max(0, ziplineDeployCooldown - dt);
+  }
   if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&
@@ -1513,7 +1657,7 @@ function frame(now: number): void {
     lastKnownPlayerHp = localSimPlayer.hp;
   }
 
-  // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller) — supports both Buildings & Structures
+  // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller) — supports Buildings, Structures & Ziplines
   const dismantleInputHeld = !ui.isAnyModalOpen() && (dismantleKeyHeld || gp.dismantleHeld);
   if (!dismantleInputHeld) {
     dismantleWaitRelease = false;
@@ -1522,11 +1666,21 @@ function frame(now: number): void {
     dismantleTargetKind = null;
   } else if (!dismantleWaitRelease) {
     const dTarget = controller.getTargetTile(renderer, true);
-    const dBuildingKey = dTarget && !dTarget.floraId && !dTarget.structureKey ? tileKey(dTarget.gx, dTarget.gz) : null;
+    const dZiplineId =
+      dTarget?.ziplineId && (state.ziplines ?? []).some((z) => z.id === dTarget.ziplineId) ? dTarget.ziplineId : null;
+    const dBuildingKey =
+      dTarget && !dZiplineId && !dTarget.floraId && !dTarget.structureKey ? tileKey(dTarget.gx, dTarget.gz) : null;
     const dBuilding = dBuildingKey ? state.buildings[dBuildingKey] : undefined;
-    const dStructureKey = dTarget?.structureKey && state.structures[dTarget.structureKey] ? dTarget.structureKey : null;
-    const activeDKey = dBuilding ? dBuildingKey : dStructureKey;
-    const activeDKind: 'building' | 'structure' | null = dBuilding ? 'building' : dStructureKey ? 'structure' : null;
+    const dStructureKey =
+      !dZiplineId && dTarget?.structureKey && state.structures[dTarget.structureKey] ? dTarget.structureKey : null;
+    const activeDKey = dZiplineId ?? (dBuilding ? dBuildingKey : dStructureKey);
+    const activeDKind: 'building' | 'structure' | 'zipline' | null = dZiplineId
+      ? 'zipline'
+      : dBuilding
+        ? 'building'
+        : dStructureKey
+          ? 'structure'
+          : null;
     if (dTarget && activeDKey && activeDKind) {
       if (dismantleTargetKey !== activeDKey || dismantleTargetKind !== activeDKind) {
         dismantleTargetKey = activeDKey;
@@ -1535,7 +1689,9 @@ function frame(now: number): void {
       }
       dismantleProgress = Math.min(1, dismantleProgress + dt / DISMANTLE_HOLD_DURATION);
       if (dismantleProgress >= 1) {
-        if (activeDKind === 'building') {
+        if (activeDKind === 'zipline') {
+          performZiplineDismantleAction(activeDKey);
+        } else if (activeDKind === 'building') {
           performDismantleAction(dTarget.gx, dTarget.gz);
         } else {
           performStructureDismantleAction(activeDKey);
@@ -1554,12 +1710,22 @@ function frame(now: number): void {
   }
   ui.setDismantleRingProgress(dismantleProgress);
 
-  // 4. Compute raycast target + ghost/structure/wire/belt-drag/pipe-drag preview + input-aware HUD prompt
+  // 4. Compute raycast target + ghost/structure/wire/belt-drag/pipe-drag/zipline preview + input-aware HUD prompt
   let ghost: GhostPreview | null = null;
   let structureGhost: StructureGhostPreview | null = null;
   let wirePreview: WirePreview | null = null;
   let beltRunPreview: BeltRunPreview | null = null;
   let pipeRunPreview: PipeRunPreview | null = null;
+  const ziplinePreview: ZiplinePreview | null =
+    !ui.isAnyModalOpen() && activeTool === 'interact' && activeHandItem === 'zipline' && !controller.ridingZipline
+      ? computeLiveZiplinePreview()
+      : null;
+  renderer.viewmodel.setZiplineState(
+    ziplinePreview?.valid ?? false,
+    controller.ridingZipline,
+    controller.currentZiplineSpeed
+  );
+
   const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
   const target = !ui.isAnyModalOpen()
     ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach)
@@ -1567,6 +1733,17 @@ function frame(now: number): void {
   const aimedEnemyHit =
     !ui.isAnyModalOpen() && activeTool === 'interact' ? controller.getAimedEnemy(renderer, 58) : null;
   const aimedEnemy = aimedEnemyHit ? state.enemies[aimedEnemyHit.enemyId] : undefined;
+  const nearbyZipline =
+    !ui.isAnyModalOpen() && !controller.ridingZipline
+      ? findNearestZipline(
+          state.ziplines ?? [],
+          controller.position.x,
+          controller.position.y,
+          controller.position.z,
+          -Math.sin(controller.yaw),
+          -Math.cos(controller.yaw)
+        )
+      : null;
   const isGp = inputManager.mode === 'gamepad';
   const dismantleGlyph = isGp ? '<span class="xb-shoulder">HOLD LT</span>' : '<kbd>HOLD X</kbd>';
 
@@ -1574,13 +1751,21 @@ function frame(now: number): void {
     dismantleTargetKind === 'building' && dismantleTargetKey ? state.buildings[dismantleTargetKey] : undefined;
   const activeDismantleStructure =
     dismantleTargetKind === 'structure' && dismantleTargetKey ? state.structures[dismantleTargetKey] : undefined;
-  const activeDismantleName = activeDismantleBuilding
-    ? BUILDINGS[activeDismantleBuilding.type].name
-    : activeDismantleStructure
-      ? BUILDINGS[activeDismantleStructure.type].name
-      : null;
+  const activeDismantleName =
+    dismantleTargetKind === 'zipline'
+      ? 'Zipline'
+      : activeDismantleBuilding
+        ? BUILDINGS[activeDismantleBuilding.type].name
+        : activeDismantleStructure
+          ? BUILDINGS[activeDismantleStructure.type].name
+          : null;
 
-  if (controller.climbingLadder) {
+  if (controller.ridingZipline) {
+    const rideHint = isGp
+      ? '<span class="xb-shoulder">LS</span> Reverse &nbsp;•&nbsp; <span class="xb-btn xb-a">A</span> Jump Off &nbsp;•&nbsp; <span class="xb-btn xb-y">Y</span> Dismount'
+      : '<kbd>SHIFT</kbd> Boost &nbsp;•&nbsp; <kbd>S</kbd> Reverse &nbsp;•&nbsp; <kbd>SPACE</kbd> Jump Off &nbsp;•&nbsp; <kbd>E</kbd> Dismount';
+    ui.setTargetPromptHtml(`<span style="color:#22d3ee;font-weight:800">⚡ ZIPLINE</span> &nbsp;•&nbsp; ${rideHint}`);
+  } else if (controller.climbingLadder) {
     const climbHint = isGp
       ? '<span class="xb-shoulder">LS</span> Climb &nbsp;•&nbsp; <span class="xb-btn xb-a">A</span> Jump Off'
       : '<kbd>W</kbd>/<kbd>S</kbd> Climb &nbsp;•&nbsp; <kbd>SHIFT</kbd> Fast &nbsp;•&nbsp; <kbd>SPACE</kbd> Jump Off';
@@ -1614,6 +1799,21 @@ function frame(now: number): void {
       `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
       aimedEnemy.alertState === 'combat'
     );
+  } else if (ziplinePreview) {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+    const rideTag = nearbyZipline
+      ? ` &nbsp;•&nbsp; ${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span>`
+      : '';
+    if (ziplinePreview.valid) {
+      ui.setTargetPromptHtml(
+        `${primaryGlyph} <span style="color:#22d3ee;font-weight:800">Deploy Zipline</span> (${ziplinePreview.distance.toFixed(1)}m / ${ZIPLINE_MAX_LENGTH}m)${rideTag}`
+      );
+    } else {
+      ui.setTargetPromptHtml(
+        `<span style="color:#ff6b81;font-weight:700">${ziplinePreview.reason ?? 'Invalid Zipline Target'}</span> (${ziplinePreview.distance.toFixed(1)}m)${rideTag}`
+      );
+    }
   } else if (!ui.isAnyModalOpen() && isStructureType(activeTool)) {
     const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
     const rotateGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
@@ -1653,7 +1853,12 @@ function frame(now: number): void {
 
     if (activeTool === 'dismantle') {
       const returnName = HAND_EQUIPMENT_BY_ID[activeHandItem].shortName;
-      if (existing && !target.structureKey) {
+      if (target.ziplineId) {
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Dismantle Zipline &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      } else if (existing && !target.structureKey) {
         ui.setTargetPromptHtml(
           `${primaryGlyph} Dismantle ${BUILDINGS[existing.type].name} (100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
           true
@@ -1666,7 +1871,7 @@ function frame(now: number): void {
         );
       } else {
         ui.setTargetPromptHtml(
-          `DISMANTLE MODE (BUILD GUN) — Aim at any Building or Structure &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          `DISMANTLE MODE (BUILD GUN) — Aim at any Building, Structure, or Zipline &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
           true
         );
       }
@@ -1918,6 +2123,14 @@ function frame(now: number): void {
                         : 'Cannot place here (Resource Node in footprint)'
         );
       }
+    } else if (target.ziplineId) {
+      const aimedZl = (state.ziplines ?? []).find((z) => z.id === target.ziplineId);
+      const lenStr = aimedZl ? ` (${getZiplineCableEndpoints(aimedZl).length.toFixed(1)}m)` : '';
+      const rideStr =
+        nearbyZipline || target.distance <= 5.2
+          ? `${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span>${lenStr} &nbsp;•&nbsp; `
+          : `Zipline${lenStr} &nbsp;•&nbsp; `;
+      ui.setTargetPromptHtml(`${rideStr}${dismantleGlyph} Dismantle`);
     } else if (target.floraId && state.flora[target.floraId]) {
       const fl = state.flora[target.floraId];
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
@@ -1957,9 +2170,18 @@ function frame(now: number): void {
       } else {
         ui.setTargetPromptHtml(`${holdGlyph} Mine ${nDef.name} (${node.purity} node)`);
       }
+    } else if (nearbyZipline) {
+      ui.setTargetPromptHtml(
+        `${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span> (${nearbyZipline.length.toFixed(1)}m)`
+      );
     } else {
       ui.setTargetPromptHtml(null);
     }
+  } else if (nearbyZipline && activeTool === 'interact') {
+    const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+    ui.setTargetPromptHtml(
+      `${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span> (${nearbyZipline.length.toFixed(1)}m)`
+    );
   } else if (activeTool === 'dismantle') {
     const returnName = HAND_EQUIPMENT_BY_ID[activeHandItem].shortName;
     const cancelGlyph = isGp ? '<span class="xb-btn xb-b">B</span>' : '<kbd>ESC</kbd>';
@@ -1996,7 +2218,8 @@ function frame(now: number): void {
     dismantleVisual,
     beltRunPreview,
     pipeRunPreview,
-    structureGhost
+    structureGhost,
+    ziplinePreview
   );
   renderer.render();
 

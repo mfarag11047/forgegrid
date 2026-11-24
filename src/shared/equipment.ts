@@ -1,6 +1,6 @@
 import { BodyEquipmentSlot, EquipmentSlotType, ItemId, PlayerEquipment } from './types';
 
-export const HAND_EQUIPMENT_SLOT_COUNT = 6;
+export const HAND_EQUIPMENT_SLOT_COUNT = 7;
 
 export const BODY_EQUIPMENT_SLOTS: readonly BodyEquipmentSlot[] = ['head', 'body', 'back', 'legs'];
 
@@ -57,6 +57,14 @@ export function createDefaultPlayerEquipment(): PlayerEquipment {
     body: null,
     back: null,
     legs: null,
-    hands: ['eq_kin_cutter', 'eq_arc_baton', 'eq_spike_gun', 'eq_pulse_rifle', 'eq_patch_kit', 'eq_scanner'],
+    hands: [
+      'eq_kin_cutter',
+      'eq_arc_baton',
+      'eq_spike_gun',
+      'eq_pulse_rifle',
+      'eq_patch_kit',
+      'eq_zipline',
+      'eq_scanner',
+    ],
   };
 }

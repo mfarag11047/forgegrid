@@ -102,6 +102,19 @@ export interface PowerLine {
   toKey: string; // tileKey(gx, gz)
 }
 
+export interface ZiplineEntity {
+  id: string;
+  /** World base anchor position where player stood when confirming deployment */
+  startX: number;
+  startY: number;
+  startZ: number;
+  /** World base anchor position where player aimed (up to 25m away) when confirming deployment */
+  endX: number;
+  endY: number;
+  endZ: number;
+  ownerId?: string;
+}
+
 export interface ItemDef {
   id: ItemId;
   name: string;
@@ -347,6 +360,7 @@ export interface WorldState {
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
   powerLines: PowerLine[];
+  ziplines: ZiplineEntity[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
 }
@@ -404,7 +418,18 @@ export type GameCommand =
   | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number }
   | { type: 'CONSUME_AMMO'; playerId: string; itemId: ItemId; amount: number }
   | { type: 'CONSUME_JETPACK_FUEL'; playerId: string; itemId: ItemId; amount: number }
-  | { type: 'USE_PATCH_KIT'; playerId: string };
+  | { type: 'USE_PATCH_KIT'; playerId: string }
+  | {
+      type: 'PLACE_ZIPLINE';
+      playerId: string;
+      startX: number;
+      startY: number;
+      startZ: number;
+      endX: number;
+      endY: number;
+      endZ: number;
+    }
+  | { type: 'REMOVE_ZIPLINE'; playerId: string; ziplineId: string };
 
 export interface CommandResult {
   ok: boolean;

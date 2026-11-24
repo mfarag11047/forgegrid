@@ -52,8 +52,10 @@ import {
   TILE_SIZE,
   tileKey,
   WorldState,
+  ZiplineEntity,
 } from '../shared/types';
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
+import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
 import { WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
 import {
@@ -148,6 +150,18 @@ export interface StructureGhostPreview {
   level: number;
   dir: Dir;
   valid: boolean;
+}
+
+export interface ZiplinePreview {
+  startX: number;
+  startY: number;
+  startZ: number;
+  endX: number;
+  endY: number;
+  endZ: number;
+  distance: number;
+  valid: boolean;
+  reason?: string;
 }
 
 type BeltCurveKind = 'straight' | 'left' | 'right';
@@ -529,6 +543,18 @@ export class WorldRenderer {
   private ghostGroup: THREE.Group | null = null;
   private ghostType: BuildingType | null = null;
   private ghostBeltSig = 'flat';
+  private ziplineMeshes = new Map<string, THREE.Group>();
+  private ziplinePreviewGroup: THREE.Group | null = null;
+  private ziplinePreviewStartPost: THREE.Group | null = null;
+  private ziplinePreviewEndPost: THREE.Group | null = null;
+  private ziplinePreviewEndRing: THREE.Mesh | null = null;
+  private ziplinePreviewEndBeacon: THREE.Mesh | null = null;
+  private ziplinePreviewCable: THREE.Mesh | null = null;
+  private ziplinePreviewPulses: THREE.Mesh[] = [];
+  private ziplinePreviewHoloMat: THREE.MeshBasicMaterial | null = null;
+  private ziplinePreviewWireMat: THREE.MeshBasicMaterial | null = null;
+  private ziplinePreviewPulseMat: THREE.MeshBasicMaterial | null = null;
+  private lastZiplinePreviewSig = '';
   private buildGridOverlay: THREE.Mesh;
   private itemGeoCache = new Map<string, THREE.BufferGeometry>();
   private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -1094,7 +1120,8 @@ export class WorldRenderer {
     dismantleTarget: { key: string; progress: number } | null = null,
     beltRunPreview: BeltRunPreview | null = null,
     pipeRunPreview: PipeRunPreview | null = null,
-    structureGhost: StructureGhostPreview | null = null
+    structureGhost: StructureGhostPreview | null = null,
+    ziplinePreview: ZiplinePreview | null = null
   ): void {
     // Animate scrolling Marathon chevron belt textures proportionally to each tier's physical speed!
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
@@ -1568,6 +1595,9 @@ export class WorldRenderer {
     // 4. Sync 3D catenary power cables + live wire drag preview
     this.syncPowerLines(state, wirePreview);
 
+    // 4b. Sync persistent world ziplines + live 25m Line-Zipper preview hologram
+    this.syncZiplines(state, ziplinePreview, timeSec, dismantleTarget);
+
     // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
     this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
     this.syncStructureGhost(state, structureGhost);
@@ -1802,6 +1832,386 @@ export class WorldRenderer {
       this.scene.add(this.wirePreviewMesh);
     }
     if (this.wirePreviewMesh) this.wirePreviewMesh.visible = true;
+  }
+
+  private createZiplineCableGeo(
+    zl: Pick<ZiplineEntity, 'startX' | 'startY' | 'startZ' | 'endX' | 'endY' | 'endZ'>,
+    radius: number,
+    segments = 20
+  ): THREE.TubeGeometry {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= segments; i++) {
+      const p = sampleZiplineCablePoint(zl, i / segments);
+      pts.push(new THREE.Vector3(p.x, p.y, p.z));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    return new THREE.TubeGeometry(curve, segments, radius, 8, false);
+  }
+
+  private createZiplinePylonMesh(isHologram: boolean, holoMat?: THREE.Material): THREE.Group {
+    const g = new THREE.Group();
+
+    const baseMat =
+      isHologram && holoMat
+        ? holoMat
+        : new THREE.MeshStandardMaterial({
+            color: '#2c3542',
+            roughness: 0.54,
+            metalness: 0.42,
+          });
+    const whiteMat =
+      isHologram && holoMat
+        ? holoMat
+        : new THREE.MeshStandardMaterial({
+            color: '#e6ecf2',
+            roughness: 0.34,
+            metalness: 0.14,
+          });
+    const tealMat =
+      isHologram && holoMat
+        ? holoMat
+        : new THREE.MeshStandardMaterial({
+            color: '#1da6b8',
+            roughness: 0.28,
+            metalness: 0.32,
+            emissive: '#094552',
+            emissiveIntensity: 0.4,
+          });
+    const glowMat =
+      isHologram && holoMat
+        ? holoMat
+        : new THREE.MeshStandardMaterial({
+            color: '#38e4f5',
+            emissive: '#22d3ee',
+            emissiveIntensity: 1.45,
+            roughness: 0.18,
+          });
+
+    // Heavy octagonal industrial anchor plate + 3 angled ground stakes
+    const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.14, 8), baseMat);
+    basePlate.position.y = 0.07;
+    if (!isHologram) {
+      basePlate.castShadow = true;
+      basePlate.receiveShadow = true;
+    }
+    g.add(basePlate);
+
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2 + Math.PI / 6;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.54, 0.11), baseMat);
+      leg.position.set(Math.cos(ang) * 0.3, 0.25, Math.sin(ang) * 0.3);
+      leg.rotation.y = -ang;
+      leg.rotation.z = 0.46;
+      if (!isHologram) leg.castShadow = true;
+      g.add(leg);
+    }
+
+    // Lower armored collar + Marathon ceramic-white vertical mast up to ZIPLINE_POST_HEIGHT (2.35m)
+    const lowerCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.48, 10), baseMat);
+    lowerCollar.position.y = 0.36;
+    if (!isHologram) lowerCollar.castShadow = true;
+    g.add(lowerCollar);
+
+    const mastHeight = ZIPLINE_POST_HEIGHT - 0.55;
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.16, mastHeight, 0.18), whiteMat);
+    mast.position.y = 0.5 + mastHeight * 0.5;
+    if (!isHologram) {
+      mast.castShadow = true;
+      mast.receiveShadow = true;
+    }
+    g.add(mast);
+
+    // Teal structural tension rib facing along +Z (toward opposite pylon)
+    const tealRib = new THREE.Mesh(new THREE.BoxGeometry(0.08, mastHeight * 0.88, 0.22), tealMat);
+    tealRib.position.y = 0.55 + mastHeight * 0.46;
+    g.add(tealRib);
+
+    // Rear angled tension buttress strut bracing opposite cable pull (-Z)
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.55, 0.1), baseMat);
+    brace.position.set(0, 0.82, -0.34);
+    brace.rotation.x = 0.36;
+    if (!isHologram) brace.castShadow = true;
+    g.add(brace);
+
+    // Overhead winch pulley head centered cleanly at y = ZIPLINE_POST_HEIGHT
+    const headHousing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.38), whiteMat);
+    headHousing.position.set(0, ZIPLINE_POST_HEIGHT - 0.04, 0.04);
+    if (!isHologram) headHousing.castShadow = true;
+    g.add(headHousing);
+
+    const pulleyRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 10, 22), glowMat);
+    pulleyRing.rotation.y = Math.PI / 2;
+    pulleyRing.position.set(0, ZIPLINE_POST_HEIGHT, 0.16);
+    g.add(pulleyRing);
+
+    const topBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.12, 12), glowMat);
+    topBeacon.position.set(0, ZIPLINE_POST_HEIGHT + 0.19, 0.02);
+    g.add(topBeacon);
+
+    return g;
+  }
+
+  private createZiplineWorldMesh(zl: ZiplineEntity): THREE.Group {
+    const group = new THREE.Group();
+    group.userData.ziplineId = zl.id;
+
+    const dx = zl.endX - zl.startX;
+    const dz = zl.endZ - zl.startZ;
+    const yawToEnd = Math.atan2(dx, dz);
+
+    const startPost = this.createZiplinePylonMesh(false);
+    startPost.position.set(zl.startX, zl.startY, zl.startZ);
+    startPost.rotation.y = yawToEnd;
+    group.add(startPost);
+
+    const endPost = this.createZiplinePylonMesh(false);
+    endPost.position.set(zl.endX, zl.endY, zl.endZ);
+    endPost.rotation.y = yawToEnd + Math.PI;
+    group.add(endPost);
+
+    // High-tension metallic braided overhead cable with conductive cyan guide sheen
+    const cableGeo = this.createZiplineCableGeo(zl, 0.038, 22);
+    const cableMat = new THREE.MeshStandardMaterial({
+      color: '#324152',
+      emissive: '#128599',
+      emissiveIntensity: 0.55,
+      roughness: 0.32,
+      metalness: 0.68,
+    });
+    const cableMesh = new THREE.Mesh(cableGeo, cableMat);
+    cableMesh.castShadow = true;
+    group.add(cableMesh);
+
+    // Generous invisible raycast collider sleeve along the cable so aiming at the wire to ride/dismantle is effortless
+    const hitSleeveGeo = this.createZiplineCableGeo(zl, 0.24, 14);
+    const hitSleeveMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const hitSleeve = new THREE.Mesh(hitSleeveGeo, hitSleeveMat);
+    hitSleeve.userData.isRaycastProxy = true;
+    group.add(hitSleeve);
+
+    // Subtle glowing guide collars spaced along the cable for crisp visual readability against bright sky
+    const spanLen = Math.hypot(dx, zl.endY - zl.startY, dz);
+    const nodeCount = Math.max(2, Math.min(7, Math.floor(spanLen / 3.5)));
+    const beadMat = new THREE.MeshStandardMaterial({
+      color: '#67e8f9',
+      emissive: '#22d3ee',
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+    });
+    for (let i = 1; i <= nodeCount; i++) {
+      const t = i / (nodeCount + 1);
+      const pt = sampleZiplineCablePoint(zl, t);
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 8), beadMat);
+      bead.position.set(pt.x, pt.y, pt.z);
+      group.add(bead);
+    }
+
+    return group;
+  }
+
+  private ensureZiplinePreviewObjects(): void {
+    if (this.ziplinePreviewGroup) return;
+    this.ziplinePreviewGroup = new THREE.Group();
+    this.ziplinePreviewHoloMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.ziplinePreviewWireMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    this.ziplinePreviewPulseMat = new THREE.MeshBasicMaterial({
+      color: '#cffafe',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.ziplinePreviewStartPost = this.createZiplinePylonMesh(true, this.ziplinePreviewHoloMat);
+    this.ziplinePreviewEndPost = this.createZiplinePylonMesh(true, this.ziplinePreviewHoloMat);
+    this.ziplinePreviewGroup.add(this.ziplinePreviewStartPost);
+    this.ziplinePreviewGroup.add(this.ziplinePreviewEndPost);
+
+    // Crisp rotating holographic landing target ring around the projected end point
+    this.ziplinePreviewEndRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.58, 0.78, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.ziplinePreviewEndRing.rotation.x = -Math.PI / 2;
+    this.ziplinePreviewGroup.add(this.ziplinePreviewEndRing);
+
+    // Floating holographic diamond beacon above the end pylon so long-range aim pops cleanly
+    this.ziplinePreviewEndBeacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 0),
+      this.ziplinePreviewPulseMat
+    );
+    this.ziplinePreviewGroup.add(this.ziplinePreviewEndBeacon);
+
+    // 5 animated directional energy pulses streaming start -> end along the projected cable
+    this.ziplinePreviewPulses = [];
+    for (let i = 0; i < 5; i++) {
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), this.ziplinePreviewPulseMat);
+      this.ziplinePreviewGroup.add(orb);
+      this.ziplinePreviewPulses.push(orb);
+    }
+
+    this.ziplinePreviewGroup.visible = false;
+    this.scene.add(this.ziplinePreviewGroup);
+  }
+
+  private syncZiplines(
+    state: WorldState,
+    preview: ZiplinePreview | null,
+    timeSec: number,
+    dismantleTarget: { key: string; progress: number } | null
+  ): void {
+    const activeIds = new Set<string>();
+    const list = state.ziplines ?? [];
+
+    for (const zl of list) {
+      activeIds.add(zl.id);
+      let group = this.ziplineMeshes.get(zl.id);
+      if (!group) {
+        group = this.createZiplineWorldMesh(zl);
+        this.scene.add(group);
+        this.ziplineMeshes.set(zl.id, group);
+      }
+
+      // Highlight crimson when player is actively dismantling this zipline
+      const isDismantling = dismantleTarget?.key === zl.id;
+      const wasDismantling = Boolean(group.userData.wasDismantling);
+      if (isDismantling || wasDismantling) {
+        group.userData.wasDismantling = isDismantling;
+        const pulse = isDismantling ? 0.55 + Math.sin(timeSec * 18) * 0.35 : 0;
+        group.traverse((obj) => {
+          if (obj.userData?.isRaycastProxy) return;
+          const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+          if (!m || !('emissive' in m)) return;
+          if (!obj.userData.baseEmissiveHex) {
+            obj.userData.baseEmissiveHex = m.emissive.getHex();
+            obj.userData.baseEmissiveIntensity = m.emissiveIntensity;
+          }
+          if (isDismantling) {
+            m.emissive.set(MARATHON_PALETTE.crimson);
+            m.emissiveIntensity = 0.7 + pulse;
+          } else {
+            m.emissive.setHex(obj.userData.baseEmissiveHex as number);
+            m.emissiveIntensity = obj.userData.baseEmissiveIntensity as number;
+          }
+        });
+      }
+    }
+
+    for (const [id, group] of this.ziplineMeshes) {
+      if (!activeIds.has(id)) {
+        group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          if (mesh.material) {
+            if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+            else mesh.material.dispose();
+          }
+        });
+        this.scene.remove(group);
+        this.ziplineMeshes.delete(id);
+      }
+    }
+
+    // Live 25m holographic preview when Line-Zipper is equipped
+    if (!preview) {
+      if (this.ziplinePreviewGroup) {
+        this.ziplinePreviewGroup.visible = false;
+      }
+      this.lastZiplinePreviewSig = '';
+      return;
+    }
+
+    this.ensureZiplinePreviewObjects();
+    if (
+      !this.ziplinePreviewGroup ||
+      !this.ziplinePreviewStartPost ||
+      !this.ziplinePreviewEndPost ||
+      !this.ziplinePreviewEndRing ||
+      !this.ziplinePreviewEndBeacon ||
+      !this.ziplinePreviewHoloMat ||
+      !this.ziplinePreviewWireMat ||
+      !this.ziplinePreviewPulseMat
+    ) {
+      return;
+    }
+
+    this.ziplinePreviewGroup.visible = true;
+    const tint = preview.valid ? '#22d3ee' : MARATHON_PALETTE.crimson;
+    const pulseTint = preview.valid ? '#cffafe' : '#fecdd3';
+    this.ziplinePreviewHoloMat.color.set(tint);
+    this.ziplinePreviewHoloMat.opacity = preview.valid
+      ? 0.38 + Math.sin(timeSec * 5.2) * 0.08
+      : 0.34 + Math.sin(timeSec * 10) * 0.1;
+    this.ziplinePreviewWireMat.color.set(tint);
+    this.ziplinePreviewPulseMat.color.set(pulseTint);
+    (this.ziplinePreviewEndRing.material as THREE.MeshBasicMaterial).color.set(tint);
+
+    const dx = preview.endX - preview.startX;
+    const dz = preview.endZ - preview.startZ;
+    const yawToEnd = Math.atan2(dx, dz);
+
+    this.ziplinePreviewStartPost.position.set(preview.startX, preview.startY, preview.startZ);
+    this.ziplinePreviewStartPost.rotation.y = yawToEnd;
+
+    this.ziplinePreviewEndPost.position.set(preview.endX, preview.endY, preview.endZ);
+    this.ziplinePreviewEndPost.rotation.y = yawToEnd + Math.PI;
+
+    this.ziplinePreviewEndRing.position.set(preview.endX, preview.endY + 0.06, preview.endZ);
+    this.ziplinePreviewEndRing.rotation.z = timeSec * (preview.valid ? 1.8 : 4.2);
+    const ringScale = 0.94 + Math.sin(timeSec * 6) * 0.08;
+    this.ziplinePreviewEndRing.scale.set(ringScale, ringScale, 1);
+
+    this.ziplinePreviewEndBeacon.position.set(
+      preview.endX,
+      preview.endY + ZIPLINE_POST_HEIGHT + 0.65 + Math.sin(timeSec * 4.5) * 0.12,
+      preview.endZ
+    );
+    this.ziplinePreviewEndBeacon.rotation.y = timeSec * 2.6;
+
+    // Rebuild holographic catenary cable whenever either endpoint shifts appreciably (> 3cm)
+    const sig = `${Math.round(preview.startX * 30)},${Math.round(preview.startY * 30)},${Math.round(preview.startZ * 30)}->${Math.round(preview.endX * 30)},${Math.round(preview.endY * 30)},${Math.round(preview.endZ * 30)}`;
+    if (sig !== this.lastZiplinePreviewSig) {
+      this.lastZiplinePreviewSig = sig;
+      if (this.ziplinePreviewCable) {
+        this.ziplinePreviewCable.geometry.dispose();
+        this.ziplinePreviewGroup.remove(this.ziplinePreviewCable);
+      }
+      const geo = this.createZiplineCableGeo(preview, 0.044, 18);
+      this.ziplinePreviewCable = new THREE.Mesh(geo, this.ziplinePreviewWireMat);
+      this.ziplinePreviewGroup.add(this.ziplinePreviewCable);
+    }
+
+    // Stream directional pulse beads along the projected cable from start -> end
+    for (let i = 0; i < this.ziplinePreviewPulses.length; i++) {
+      const orb = this.ziplinePreviewPulses[i];
+      const t = ((timeSec * 0.65 + i / this.ziplinePreviewPulses.length) % 1 + 1) % 1;
+      const pt = sampleZiplineCablePoint(preview, t);
+      orb.position.set(pt.x, pt.y, pt.z);
+      orb.rotation.y = timeSec * 4 + i;
+      const edgeFade = Math.sin(t * Math.PI);
+      orb.scale.setScalar(0.55 + edgeFade * 0.75);
+    }
   }
 
   public render(): void {
@@ -2220,6 +2630,7 @@ export class WorldRenderer {
     gz: number;
     distance: number;
     floraId?: string;
+    ziplineId?: string;
     structureKey?: string;
     structureHit?: StructureHitInfo;
     hitX?: number;
@@ -2231,6 +2642,7 @@ export class WorldRenderer {
     for (const sGroup of this.structureMeshes.values()) targets.push(sGroup);
     if (includeEntities) {
       for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
+      for (const zGroup of this.ziplineMeshes.values()) targets.push(zGroup);
       if (includeEntities === true) {
         for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
         for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
@@ -2243,6 +2655,17 @@ export class WorldRenderer {
         if (hit.distance > maxReach) break;
         let cur: THREE.Object3D | null = hit.object;
         while (cur) {
+          if (cur.userData?.ziplineId) {
+            return {
+              gx: Math.round(hit.point.x / TILE_SIZE),
+              gz: Math.round(hit.point.z / TILE_SIZE),
+              distance: hit.distance,
+              ziplineId: cur.userData.ziplineId as string,
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
+          }
           if (cur.userData?.tile) {
             const { gx, gz } = cur.userData.tile as { gx: number; gz: number };
             return {
@@ -2318,6 +2741,91 @@ export class WorldRenderer {
       hitX: gHit.point.x,
       hitY: gHit.point.y,
       hitZ: gHit.point.z,
+    };
+  }
+
+  /**
+   * Projects the Line-Zipper endpoint hologram up to `maxSpan` (25m) from `startFoot` along the player's aim ray.
+   * Snaps directly onto any terrain, foundation/ramp/wall, factory building, node slab, or boulder within 25m;
+   * when aiming across terrain farther than 25m, smoothly clamps the endpoint onto the terrain at the exact 25m rim!
+   */
+  public raycastZiplineEndpoint(
+    raycaster: THREE.Raycaster,
+    startFoot: THREE.Vector3,
+    maxSpan = ZIPLINE_MAX_LENGTH
+  ): { point: THREE.Vector3; distance: number; hitSurface: boolean } {
+    const targets: THREE.Object3D[] = [this.groundPlane];
+    for (const sGroup of this.structureMeshes.values()) targets.push(sGroup);
+    for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
+    for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
+    for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
+
+    const hits = raycaster.intersectObjects(targets, true);
+    let closestHit: THREE.Intersection | null = null;
+    for (const h of hits) {
+      if (h.distance < 0.65) continue;
+      if (h.object.userData?.isRaycastProxy) continue;
+      closestHit = h;
+      break;
+    }
+
+    if (closestHit) {
+      const spanDist = closestHit.point.distanceTo(startFoot);
+      if (spanDist <= maxSpan) {
+        return {
+          point: closestHit.point.clone(),
+          distance: spanDist,
+          hitSurface: true,
+        };
+      }
+      // Hit lies beyond 25m: project cleanly along the player-to-hit horizontal direction onto ground at 25m rim
+      const dx = closestHit.point.x - startFoot.x;
+      const dz = closestHit.point.z - startFoot.z;
+      const hLen = Math.hypot(dx, dz);
+      if (hLen > 0.01) {
+        const clampedX = startFoot.x + (dx / hLen) * (maxSpan - 0.15);
+        const clampedZ = startFoot.z + (dz / hLen) * (maxSpan - 0.15);
+        const groundY = getTerrainHeight(clampedX, clampedZ);
+        const clampedPt = new THREE.Vector3(clampedX, groundY, clampedZ);
+        let d = clampedPt.distanceTo(startFoot);
+        if (d > maxSpan) {
+          // Slope elevation pushed 3D distance slightly over 25m -> tighten horizontal radius cleanly
+          const shrink = (maxSpan - 0.2) / d;
+          const sx = startFoot.x + (clampedX - startFoot.x) * shrink;
+          const sz = startFoot.z + (clampedZ - startFoot.z) * shrink;
+          clampedPt.set(sx, getTerrainHeight(sx, sz), sz);
+          d = clampedPt.distanceTo(startFoot);
+        }
+        return { point: clampedPt, distance: d, hitSurface: true };
+      }
+    }
+
+    // Looking into open sky or horizontally past terrain edge: if looking level/slightly down, clamp onto ground at 25m
+    const dir = raycaster.ray.direction;
+    if (dir.y <= 0.12) {
+      const hLen = Math.hypot(dir.x, dir.z);
+      if (hLen > 0.01) {
+        const clampedX = startFoot.x + (dir.x / hLen) * (maxSpan - 0.15);
+        const clampedZ = startFoot.z + (dir.z / hLen) * (maxSpan - 0.15);
+        const clampedPt = new THREE.Vector3(clampedX, getTerrainHeight(clampedX, clampedZ), clampedZ);
+        let d = clampedPt.distanceTo(startFoot);
+        if (d > maxSpan) {
+          const shrink = (maxSpan - 0.2) / d;
+          const sx = startFoot.x + (clampedX - startFoot.x) * shrink;
+          const sz = startFoot.z + (clampedZ - startFoot.z) * shrink;
+          clampedPt.set(sx, getTerrainHeight(sx, sz), sz);
+          d = clampedPt.distanceTo(startFoot);
+        }
+        return { point: clampedPt, distance: d, hitSurface: true };
+      }
+    }
+
+    // Aiming high up into open sky with no solid surface within 25m: show invalid crimson marker at 25m
+    const skyPt = raycaster.ray.origin.clone().addScaledVector(dir, maxSpan);
+    return {
+      point: skyPt,
+      distance: skyPt.distanceTo(startFoot),
+      hitSurface: false,
     };
   }
 

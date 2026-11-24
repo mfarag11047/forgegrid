@@ -7,17 +7,30 @@ import {
   createFirstPersonPulseRifle,
   createFirstPersonScanner,
   createFirstPersonSpikeGun,
+  createFirstPersonZipline,
   FirstPersonArcBatonRig,
   FirstPersonChiselRig,
   FirstPersonPatchKitRig,
   FirstPersonPulseRifleRig,
   FirstPersonScannerRig,
   FirstPersonSpikeGunRig,
+  FirstPersonZiplineRig,
 } from './itemMeshes';
 import { createMarathonPanelTexture, MARATHON_PALETTE } from './marathonStyle';
 import { HandItemId, ToolSelection } from './ui';
 
-export type ViewmodelAction = 'mine' | 'baton_swing' | 'fire' | 'pulse_fire' | 'heal' | 'scan' | 'place' | 'dismantle' | 'rotate' | 'inspect';
+export type ViewmodelAction =
+  | 'mine'
+  | 'baton_swing'
+  | 'fire'
+  | 'pulse_fire'
+  | 'heal'
+  | 'zipline_deploy'
+  | 'scan'
+  | 'place'
+  | 'dismantle'
+  | 'rotate'
+  | 'inspect';
 
 export interface ViewmodelMotion {
   moveSpeed: number;
@@ -43,6 +56,7 @@ export class FirstPersonViewmodel {
   private spikeGunTool = new THREE.Group();
   private pulseRifleTool = new THREE.Group();
   private patchKitTool = new THREE.Group();
+  private ziplineTool = new THREE.Group();
   private scannerTool = new THREE.Group();
   private buildGun = new THREE.Group();
   private wristPad = new THREE.Group();
@@ -59,6 +73,7 @@ export class FirstPersonViewmodel {
   private muzzleLight: THREE.PointLight;
   private pulseRig: FirstPersonPulseRifleRig;
   private patchRig: FirstPersonPatchKitRig;
+  private ziplineRig: FirstPersonZiplineRig;
   private scannerRig: FirstPersonScannerRig;
   private buildLensMat: THREE.MeshStandardMaterial;
   private buildHoloCube: THREE.Mesh;
@@ -82,10 +97,16 @@ export class FirstPersonViewmodel {
   private batonPoseBlend = 0; // 0 = other tool, 1 = Arc Stun Baton melee stance
   private pulsePoseBlend = 0; // 0 = other tool, 1 = MIDA Pulse Rifle two-handed stance
   private patchPoseBlend = 0; // 0 = other tool, 1 = NuCaloric Bio-Patch Kit medical stance
+  private ziplinePoseBlend = 0; // 0 = other tool, 1 = Line-Zipper aiming/deploy stance
+  private ziplineRideBlend = 0; // 0 = walking, 1 = overhead pulley engaged on zipline cable
   private scannerPoseBlend = 0; // 0 = other tool, 1 = Telemetry Scanner readout stance
   private spikeAmmoLoaded = true;
   private pulseAmmoLoaded = true;
   private patchKitsAvailable = true;
+  private ziplineTargetValid = false;
+  private ziplineRiding = false;
+  private ziplineRideSpeed = 0;
+  private pulleyWheelAngle = 0;
 
   constructor() {
     this.root.add(this.swayGroup);
@@ -151,6 +172,13 @@ export class FirstPersonViewmodel {
     this.patchKitTool.position.set(0.01, 0.03, -0.27);
     this.patchKitTool.visible = false;
     this.rightArm.add(this.patchKitTool);
+
+    // --- Right Hand Tool A3d: Line-Zipper (`eq_zipline` motorized overhead pulley & holo anchor projector!) ---
+    this.ziplineRig = createFirstPersonZipline();
+    this.ziplineTool.add(this.ziplineRig.group);
+    this.ziplineTool.position.set(0, -0.01, -0.27);
+    this.ziplineTool.visible = false;
+    this.rightArm.add(this.ziplineTool);
 
     // --- Right Hand Tool A4: CyberAcme Handheld Telemetry Scanner (`eq_scanner` hero 3D model!) ---
     this.scannerRig = createFirstPersonScanner();
@@ -309,6 +337,26 @@ export class FirstPersonViewmodel {
     this.patchKitsAvailable = available;
   }
 
+  /** Syncs live Line-Zipper rangefinder lock status & overhead riding state. */
+  public setZiplineState(targetValid: boolean, riding: boolean, rideSpeed = 0): void {
+    const rideChanged = this.ziplineRiding !== riding;
+    this.ziplineTargetValid = targetValid;
+    this.ziplineRiding = riding;
+    this.ziplineRideSpeed = rideSpeed;
+    if (rideChanged) {
+      this.syncVisibleHandModels();
+    }
+  }
+
+  /** Returns the live world-space position of the Line-Zipper front anchor-projector muzzle. */
+  public getZiplineProjectorWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    if (this.ziplineTool.visible) {
+      return this.ziplineRig.projectorAnchor.getWorldPosition(out);
+    }
+    return this.rightArm.getWorldPosition(out);
+  }
+
   /** Returns the live world-space position of the Telemetry Scanner emitter head (or right-hand origin if holstered). */
   public getScannerOriginWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
@@ -369,6 +417,18 @@ export class FirstPersonViewmodel {
   }
 
   private syncVisibleHandModels(): void {
+    if (this.ziplineRiding) {
+      this.buildGun.visible = false;
+      this.miningTool.visible = false;
+      this.arcBatonTool.visible = false;
+      this.spikeGunTool.visible = false;
+      this.pulseRifleTool.visible = false;
+      this.patchKitTool.visible = false;
+      this.ziplineTool.visible = true;
+      this.scannerTool.visible = false;
+      this.wristPad.visible = false;
+      return;
+    }
     const isBuildOrDismantle = this.currentTool !== 'interact';
     this.buildGun.visible = isBuildOrDismantle;
     this.miningTool.visible = !isBuildOrDismantle && this.currentHandItem === 'chisel';
@@ -376,6 +436,7 @@ export class FirstPersonViewmodel {
     this.spikeGunTool.visible = !isBuildOrDismantle && this.currentHandItem === 'spike_gun';
     this.pulseRifleTool.visible = !isBuildOrDismantle && this.currentHandItem === 'pulse_rifle';
     this.patchKitTool.visible = !isBuildOrDismantle && this.currentHandItem === 'patch_kit';
+    this.ziplineTool.visible = !isBuildOrDismantle && this.currentHandItem === 'zipline';
     this.scannerTool.visible = !isBuildOrDismantle && this.currentHandItem === 'scanner';
     this.wristPad.visible = isBuildOrDismantle || this.currentHandItem !== 'pulse_rifle';
   }
@@ -394,9 +455,11 @@ export class FirstPersonViewmodel {
               ? '#f43f5e'
               : item === 'patch_kit'
                 ? '#4ade80'
-                : item === 'scanner'
-                  ? '#38bdf8'
-                  : MARATHON_PALETTE.acidLime;
+                : item === 'zipline'
+                  ? '#22d3ee'
+                  : item === 'scanner'
+                    ? '#38bdf8'
+                    : MARATHON_PALETTE.acidLime;
       this.padScreenMat.color.set(handTint);
       this.padScreenMat.emissive.set(handTint);
     }
@@ -468,6 +531,9 @@ export class FirstPersonViewmodel {
       case 'heal':
         this.actionDuration = 0.72;
         break;
+      case 'zipline_deploy':
+        this.actionDuration = 0.44;
+        break;
       case 'scan':
         this.actionDuration = 0.78;
         break;
@@ -496,9 +562,13 @@ export class FirstPersonViewmodel {
     this.batonPoseBlend += (targetBaton - this.batonPoseBlend) * Math.min(1, dt * 12);
     const targetPulse = this.currentTool === 'interact' && this.currentHandItem === 'pulse_rifle' ? 1 : 0;
     this.pulsePoseBlend += (targetPulse - this.pulsePoseBlend) * Math.min(1, dt * 12);
-    const targetPatch = this.currentTool === 'interact' && this.currentHandItem === 'patch_kit' ? 1 : 0;
+    const targetPatch = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'patch_kit' ? 1 : 0;
     this.patchPoseBlend += (targetPatch - this.patchPoseBlend) * Math.min(1, dt * 12);
-    const targetScanner = this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
+    const targetZipline = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'zipline' ? 1 : 0;
+    this.ziplinePoseBlend += (targetZipline - this.ziplinePoseBlend) * Math.min(1, dt * 12);
+    const targetZiplineRide = this.ziplineRiding ? 1 : 0;
+    this.ziplineRideBlend += (targetZiplineRide - this.ziplineRideBlend) * Math.min(1, dt * 14);
+    const targetScanner = !this.ziplineRiding && this.currentTool === 'interact' && this.currentHandItem === 'scanner' ? 1 : 0;
     this.scannerPoseBlend += (targetScanner - this.scannerPoseBlend) * Math.min(1, dt * 12);
 
     // Equip raise curve
@@ -575,6 +645,14 @@ export class FirstPersonViewmodel {
     rRotY = THREE.MathUtils.lerp(rRotY, 0.24, this.patchPoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, 0.04, this.patchPoseBlend);
 
+    // Line-Zipper aiming stance: crisp lower-right framing highlighting glowing overhead pulley wheel, white chassis & teal projector
+    rPosX = THREE.MathUtils.lerp(rPosX, 0.275, this.ziplinePoseBlend);
+    rPosY = THREE.MathUtils.lerp(rPosY, -0.325, this.ziplinePoseBlend);
+    rPosZ = THREE.MathUtils.lerp(rPosZ, -0.39, this.ziplinePoseBlend);
+    rRotX = THREE.MathUtils.lerp(rRotX, 0.04, this.ziplinePoseBlend);
+    rRotY = THREE.MathUtils.lerp(rRotY, 0.14, this.ziplinePoseBlend);
+    rRotZ = THREE.MathUtils.lerp(rRotZ, -0.05, this.ziplinePoseBlend);
+
     // Telemetry Scanner readout stance: compact handheld angle so the cyan oscilloscope screen & antenna read cleanly
     rPosX = THREE.MathUtils.lerp(rPosX, 0.255, this.scannerPoseBlend);
     rPosY = THREE.MathUtils.lerp(rPosY, -0.285, this.scannerPoseBlend) + equipDropY;
@@ -582,6 +660,17 @@ export class FirstPersonViewmodel {
     rRotX = THREE.MathUtils.lerp(rRotX, 0.12, this.scannerPoseBlend) + equipPitch;
     rRotY = THREE.MathUtils.lerp(rRotY, 0.26, this.scannerPoseBlend);
     rRotZ = THREE.MathUtils.lerp(rRotZ, 0.04, this.scannerPoseBlend);
+
+    // Active Zipline Riding pose: raise Line-Zipper heroically up to the overhead cable!
+    if (this.ziplineRideBlend > 0.001) {
+      const rideVibe = Math.sin(timeSec * 36) * 0.004 * this.ziplineRideBlend;
+      rPosX = THREE.MathUtils.lerp(rPosX, 0.065, this.ziplineRideBlend);
+      rPosY = THREE.MathUtils.lerp(rPosY, 0.075 + rideVibe, this.ziplineRideBlend);
+      rPosZ = THREE.MathUtils.lerp(rPosZ, -0.42, this.ziplineRideBlend);
+      rRotX = THREE.MathUtils.lerp(rRotX, -0.04, this.ziplineRideBlend);
+      rRotY = THREE.MathUtils.lerp(rRotY, 0.04, this.ziplineRideBlend);
+      rRotZ = THREE.MathUtils.lerp(rRotZ, 0.02, this.ziplineRideBlend);
+    }
 
     // Left arm rests lower-left in Mine mode, tucks cleanly out of sightline for 1-handed tools,
     // or raises the Wrist Holo-Pad in Build Mode
@@ -597,6 +686,8 @@ export class FirstPersonViewmodel {
       this.chiselPoseBlend,
       this.batonPoseBlend,
       this.patchPoseBlend,
+      this.ziplinePoseBlend,
+      this.ziplineRideBlend,
       this.scannerPoseBlend
     );
     lPosX = THREE.MathUtils.lerp(lPosX, -0.48, oneHandTuck);
@@ -668,6 +759,42 @@ export class FirstPersonViewmodel {
       ? 1.35 + Math.sin(timeSec * 3.6) * 0.25
       : 1.0 + Math.sin(timeSec * 11) * 0.5;
     this.patchRig.gelTrayMat.emissiveIntensity = 1.4;
+
+    // Line-Zipper resting & live riding pulley spin / holographic rangefinder LED state
+    this.ziplineRig.deployFlashGroup.visible = false;
+    this.ziplineRig.deployLight.intensity = 0;
+    this.ziplineRig.triggerMesh.rotation.z = 0.2;
+    const zipSpinRate = this.ziplineRiding
+      ? Math.max(14, this.ziplineRideSpeed * 1.45)
+      : this.ziplineTargetValid
+        ? 1.85
+        : 0.35;
+    this.pulleyWheelAngle += dt * zipSpinRate;
+    this.ziplineRig.pulleyWheelGroup.rotation.z = this.pulleyWheelAngle;
+    const zipColor = this.ziplineRiding
+      ? '#7cf4ff'
+      : this.ziplineTargetValid
+        ? '#22d3ee'
+        : MARATHON_PALETTE.crimson;
+    this.ziplineRig.statusLedMat.color.set(zipColor);
+    this.ziplineRig.statusLedMat.emissive.set(zipColor);
+    this.ziplineRig.statusLedMat.emissiveIntensity = this.ziplineRiding
+      ? 2.4 + Math.sin(timeSec * 24) * 0.4
+      : this.ziplineTargetValid
+        ? 1.45 + Math.sin(timeSec * 5) * 0.25
+        : 1.0 + Math.sin(timeSec * 10) * 0.45;
+    this.ziplineRig.projectorMat.color.set(zipColor);
+    this.ziplineRig.projectorMat.emissive.set(zipColor);
+    this.ziplineRig.projectorMat.emissiveIntensity = this.ziplineTargetValid || this.ziplineRiding ? 1.8 : 0.9;
+    this.ziplineRig.pulleyGlowMat.emissiveIntensity = this.ziplineRiding
+      ? 1.55 + Math.sin(timeSec * 28) * 0.35
+      : 0.72 + Math.sin(timeSec * 4) * 0.12;
+    this.ziplineRig.rideSparkGroup.visible = this.ziplineRiding;
+    if (this.ziplineRiding) {
+      this.ziplineRig.rideSparkGroup.rotation.z = timeSec * 32;
+      this.ziplineRig.rideSparkGroup.scale.setScalar(0.8 + Math.sin(timeSec * 44) * 0.28);
+      this.ziplineRig.deployLight.intensity = 1.4 + Math.sin(timeSec * 30) * 0.35;
+    }
     this.scannerRig.pulseRingPrimary.visible = false;
     this.scannerRig.pulseRingSecondary.visible = false;
     this.scannerRig.emitterLight.intensity = 0.22;
@@ -939,6 +1066,34 @@ export class FirstPersonViewmodel {
             if (m && 'opacity' in m) m.opacity = h * 0.9;
           });
           this.patchRig.healLight.intensity = h * 2.8;
+        }
+      } else if (this.actionType === 'zipline_deploy') {
+        // Pneumatic anchor-tether launch kick + rapid pulley spin-up + bright cyan projector flare!
+        const kick =
+          t < 0.26 ? Math.sin((t / 0.26) * Math.PI * 0.5) : Math.pow(Math.max(0, 1 - (t - 0.26) / 0.74), 1.65);
+        rPosZ += kick * 0.075;
+        rPosY += kick * 0.024;
+        rRotX += kick * 0.14;
+        rRotZ -= kick * 0.04;
+
+        this.pulleyWheelAngle += dt * (28 * (1 - t));
+        this.ziplineRig.pulleyWheelGroup.rotation.z = this.pulleyWheelAngle;
+        if (t < 0.45) {
+          this.ziplineRig.triggerMesh.rotation.z = 0.52;
+        }
+        this.ziplineRig.projectorMat.emissiveIntensity = 2.0 + kick * 3.0;
+        this.ziplineRig.pulleyGlowMat.emissiveIntensity = 1.2 + kick * 1.8;
+
+        if (t < 0.52) {
+          const f = 1 - t / 0.52;
+          this.ziplineRig.deployFlashGroup.visible = true;
+          this.ziplineRig.deployFlashGroup.scale.setScalar(0.75 + f * 1.25);
+          this.ziplineRig.deployFlashGroup.rotation.x = timeSec * 42;
+          this.ziplineRig.deployFlashGroup.traverse((obj) => {
+            const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (m && 'opacity' in m) m.opacity = f * 0.95;
+          });
+          this.ziplineRig.deployLight.intensity = f * 3.0;
         }
       } else if (this.actionType === 'scan') {
         // Raise Telemetry Scanner cleanly toward sightline & fire dual staggered cyan holographic sonar rings!

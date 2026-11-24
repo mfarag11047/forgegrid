@@ -13,12 +13,14 @@ import {
   HAND_EQUIPMENT_SLOT_COUNT,
 } from './equipment';
 import {
+  FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
   isStructureType,
   MAX_STRUCTURE_LEVEL,
   structureKey,
 } from './structures';
+import { validateZiplineSpan } from './zipline';
 import {
   BELT_ITEM_SPACING,
   BUILDINGS,
@@ -118,6 +120,9 @@ export class FactorySimulation {
 
   constructor(initialState?: WorldState) {
     this.state = initialState ?? this.createDefaultWorld();
+    if (!Array.isArray(this.state.ziplines)) {
+      this.state.ziplines = [];
+    }
   }
 
   private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
@@ -167,6 +172,7 @@ export class FactorySimulation {
       buildings: {},
       structures: {},
       powerLines: [],
+      ziplines: [],
       players: {},
       progression: {
         orbitalPhase: 1,
@@ -1027,6 +1033,24 @@ export class FactorySimulation {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
         delete this.state.structures[cmd.key];
+        // Collapse any zipline whose anchor rested directly on this dismantled structure
+        const stWx = s.gx * TILE_SIZE;
+        const stWz = s.gz * TILE_SIZE;
+        const stMinY = s.level * FLOOR_HEIGHT - 0.15;
+        const stMaxY = (s.level + 1) * FLOOR_HEIGHT + 1.2;
+        this.state.ziplines = this.state.ziplines.filter((zl) => {
+          const startOn =
+            Math.abs(zl.startX - stWx) <= TILE_SIZE * 0.65 &&
+            Math.abs(zl.startZ - stWz) <= TILE_SIZE * 0.65 &&
+            zl.startY >= stMinY &&
+            zl.startY <= stMaxY;
+          const endOn =
+            Math.abs(zl.endX - stWx) <= TILE_SIZE * 0.65 &&
+            Math.abs(zl.endZ - stWz) <= TILE_SIZE * 0.65 &&
+            zl.endY >= stMinY &&
+            zl.endY <= stMaxY;
+          return !startOn && !endOn;
+        });
         return { ok: true, message: `Dismantled ${def.name}` };
       }
 
@@ -1105,6 +1129,25 @@ export class FactorySimulation {
         }
 
         delete this.state.buildings[key];
+        // Collapse any zipline anchored directly atop this dismantled building footprint
+        const bTiles = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
+        this.state.ziplines = this.state.ziplines.filter((zl) => {
+          for (const t of bTiles) {
+            const tx = t.gx * TILE_SIZE;
+            const tz = t.gz * TILE_SIZE;
+            const groundY = getTerrainHeight(tx, tz);
+            const startOn =
+              Math.abs(zl.startX - tx) <= TILE_SIZE * 0.6 &&
+              Math.abs(zl.startZ - tz) <= TILE_SIZE * 0.6 &&
+              zl.startY > groundY + 0.35;
+            const endOn =
+              Math.abs(zl.endX - tx) <= TILE_SIZE * 0.6 &&
+              Math.abs(zl.endZ - tz) <= TILE_SIZE * 0.6 &&
+              zl.endY > groundY + 0.35;
+            if (startOn || endOn) return false;
+          }
+          return true;
+        });
         this.solvePowerGrids(0);
         return { ok: true, message: `Dismantled ${def.name}` };
       }
@@ -1568,6 +1611,48 @@ export class FactorySimulation {
           ok: true,
           message: `Bio-Patch applied +${gained} HP (${Math.round(p.hp)}/${p.maxHp}) • ${p.inventory.eq_patch_kit ?? 0} kits left`,
         };
+      }
+
+      case 'PLACE_ZIPLINE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const check = validateZiplineSpan(
+          { x: cmd.startX, y: cmd.startY, z: cmd.startZ },
+          { x: cmd.endX, y: cmd.endY, z: cmd.endZ }
+        );
+        if (!check.valid) {
+          return { ok: false, message: check.reason ?? 'Invalid zipline placement' };
+        }
+        if (!Array.isArray(this.state.ziplines)) {
+          this.state.ziplines = [];
+        }
+        const id = `zip_${this.state.nextEntityId++}`;
+        this.state.ziplines.push({
+          id,
+          startX: cmd.startX,
+          startY: cmd.startY,
+          startZ: cmd.startZ,
+          endX: cmd.endX,
+          endY: cmd.endY,
+          endZ: cmd.endZ,
+          ownerId: cmd.playerId,
+        });
+        return {
+          ok: true,
+          message: `Deployed Zipline (${check.distance.toFixed(1)}m)`,
+        };
+      }
+
+      case 'REMOVE_ZIPLINE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.ziplines)) {
+          return { ok: false, message: 'Zipline not found' };
+        }
+        const idx = this.state.ziplines.findIndex((z) => z.id === cmd.ziplineId);
+        if (idx === -1) return { ok: false, message: 'Zipline not found' };
+        this.state.ziplines.splice(idx, 1);
+        return { ok: true, message: 'Dismantled Zipline' };
       }
     }
   }

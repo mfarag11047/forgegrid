@@ -12,6 +12,14 @@ import {
   stepJetpack,
 } from '../shared/jetpack';
 import { Dir, ItemId, StructureType, WorldState } from '../shared/types';
+import {
+  getZiplineCableEndpoints,
+  sampleZiplineCablePoint,
+  ZIPLINE_BOOST_SPEED,
+  ZIPLINE_MAX_LENGTH,
+  ZIPLINE_PLAYER_HANG_OFFSET,
+  ZIPLINE_RIDE_SPEED,
+} from '../shared/zipline';
 import { GamepadFrameState } from './gamepad';
 import { WorldRenderer } from './renderer';
 
@@ -33,6 +41,7 @@ export interface TargetTile {
   gz: number;
   distance: number;
   floraId?: string;
+  ziplineId?: string;
   structureKey?: string;
   structureHit?: StructureHitInfo;
   hitX?: number;
@@ -53,6 +62,11 @@ export class FirstPersonController {
   private onGround = true;
   private activeLadder: WorldLadder | null = null;
   private ladderCooldown = 0;
+  private activeZiplineId: string | null = null;
+  private ziplineT = 0;
+  private ziplineDir: 1 | -1 = 1;
+  private ziplineSpeed = 0;
+  private ziplineReverseLock = 0;
   private prevJumpHeld = false;
   private jetpackState = createJetpackRuntimeState();
   private baseFov = 75;
@@ -152,6 +166,42 @@ export class FirstPersonController {
     return this.activeLadder !== null;
   }
 
+  public get ridingZipline(): boolean {
+    return this.activeZiplineId !== null;
+  }
+
+  public get ridingZiplineId(): string | null {
+    return this.activeZiplineId;
+  }
+
+  public get currentZiplineSpeed(): number {
+    return this.activeZiplineId ? this.ziplineSpeed : 0;
+  }
+
+  public attachZipline(ziplineId: string, startT: number, dir: 1 | -1): void {
+    this.activeLadder = null;
+    this.activeZiplineId = ziplineId;
+    this.ziplineT = THREE.MathUtils.clamp(startT, 0.015, 0.985);
+    this.ziplineDir = dir;
+    this.ziplineSpeed = ZIPLINE_RIDE_SPEED;
+    this.ziplineReverseLock = 0.25;
+    this.velocityY = 0;
+    this.onGround = false;
+  }
+
+  public detachZipline(withJumpHop = false): void {
+    if (!this.activeZiplineId) return;
+    this.activeZiplineId = null;
+    this.ziplineSpeed = 0;
+    if (withJumpHop) {
+      this.velocityY = 6.2;
+      this.onGround = false;
+      this.jetpackState.mustReleaseJump = true;
+    } else {
+      this.velocityY = Math.min(this.velocityY, 0);
+    }
+  }
+
   public update(
     dt: number,
     modalOpen: boolean,
@@ -220,14 +270,82 @@ export class FirstPersonController {
     const jumpJustPressed = jumpHeld && !this.prevJumpHeld;
     this.prevJumpHeld = jumpHeld;
 
-    const updateFov = (thrusting: boolean) => {
-      const targetFov = thrusting ? this.baseFov + 4.5 : this.baseFov;
+    const updateFov = (boostAmount: number) => {
+      const targetFov = this.baseFov + boostAmount;
       const nextFov = this.camera.fov + (targetFov - this.camera.fov) * Math.min(1, dt * 10);
       if (Math.abs(nextFov - this.camera.fov) > 0.01) {
         this.camera.fov = nextFov;
         this.camera.updateProjectionMatrix();
       }
     };
+
+    if (this.ziplineReverseLock > 0) {
+      this.ziplineReverseLock = Math.max(0, this.ziplineReverseLock - dt);
+    }
+
+    // Active Zipline riding mode (high-speed smooth cable glide with boost, reverse, jump-off & safe terminal landing!)
+    if (this.activeZiplineId) {
+      const zl = (worldState.ziplines ?? []).find((z) => z.id === this.activeZiplineId);
+      if (!zl) {
+        this.detachZipline(false);
+      } else if (jumpJustPressed) {
+        this.detachZipline(true);
+        this.camera.position.copy(this.position);
+        this.camera.rotation.y = this.yaw;
+        this.camera.rotation.x = this.pitch;
+        updateFov(0);
+        return;
+      } else {
+        this.jetpackHudState = stepJetpack(this.jetpackState, {
+          dt,
+          equipped: jetpackEquipped,
+          onGround: false,
+          climbingLadder: true,
+          jumpHeld,
+          jumpJustPressed,
+          velocityY: 0,
+          inventory: playerInventory,
+        });
+        const { length } = getZiplineCableEndpoints(zl);
+        // Pressing S / Pull-Back flips travel direction cleanly along the cable!
+        if (forwardInput < -0.45 && this.ziplineReverseLock <= 0) {
+          this.ziplineDir = this.ziplineDir === 1 ? -1 : 1;
+          this.ziplineReverseLock = 0.35;
+        }
+        const targetSpeed = sprinting ? ZIPLINE_BOOST_SPEED : ZIPLINE_RIDE_SPEED;
+        this.ziplineSpeed += (targetSpeed - this.ziplineSpeed) * Math.min(1, dt * 10);
+        this.ziplineT += (this.ziplineDir * this.ziplineSpeed * dt) / Math.max(0.5, length);
+
+        if (this.ziplineT >= 0.992 || this.ziplineT <= 0.008) {
+          const atEnd = this.ziplineT >= 0.992;
+          const landX = atEnd ? zl.endX : zl.startX;
+          const landY = (atEnd ? zl.endY : zl.startY) + PLAYER_EYE_HEIGHT + 0.04;
+          const landZ = atEnd ? zl.endZ : zl.startZ;
+          this.position.set(landX, landY, landZ);
+          this.velocityY = 0;
+          this.onGround = true;
+          this.activeZiplineId = null;
+          this.ziplineSpeed = 0;
+          this.lastMoveSpeed = 0;
+          this.camera.position.copy(this.position);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          updateFov(0);
+          return;
+        }
+
+        const cablePt = sampleZiplineCablePoint(zl, this.ziplineT);
+        this.position.set(cablePt.x, cablePt.y - ZIPLINE_PLAYER_HANG_OFFSET, cablePt.z);
+        this.velocityY = 0;
+        this.onGround = false;
+        this.lastMoveSpeed = this.ziplineSpeed;
+        this.camera.position.copy(this.position);
+        this.camera.rotation.y = this.yaw;
+        this.camera.rotation.x = this.pitch;
+        updateFov(sprinting ? 7.0 : 4.5);
+        return;
+      }
+    }
 
     // Active ladder climbing mode (suspend gravity, climb smoothly up/down, mantle top deck, or jump off!)
     if (this.activeLadder) {
@@ -244,7 +362,7 @@ export class FirstPersonController {
         this.camera.position.copy(this.position);
         this.camera.rotation.y = this.yaw;
         this.camera.rotation.x = this.pitch;
-        updateFov(false);
+        updateFov(0);
         return;
       } else {
         this.jetpackHudState = stepJetpack(this.jetpackState, {
@@ -257,7 +375,7 @@ export class FirstPersonController {
           velocityY: 0,
           inventory: playerInventory,
         });
-        updateFov(false);
+        updateFov(0);
         const climbInput = forwardInput > 0.05 && this.pitch < -0.58 ? -forwardInput : forwardInput;
         const climbSpeed = sprinting ? 7.2 : 5.0;
         let nextFeetY = prevFeetY + climbInput * climbSpeed * dt;
@@ -427,7 +545,7 @@ export class FirstPersonController {
     this.onGround = resolved.onGround;
     this.lastMoveSpeed = dt > 0.0001 ? Math.hypot(resolved.x - prevX, resolved.z - prevZ) / dt : 0;
 
-    updateFov(jpResult.isThrusting);
+    updateFov(jpResult.isThrusting ? 4.5 : 0);
     this.camera.position.copy(this.position);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
@@ -440,6 +558,15 @@ export class FirstPersonController {
   ): TargetTile | null {
     this.raycaster.setFromCamera(this.ndcCenter, this.camera);
     return worldRenderer.raycastTile(this.raycaster, includeEntities, maxReach);
+  }
+
+  public getZiplineEndpoint(
+    worldRenderer: WorldRenderer,
+    startFoot: THREE.Vector3,
+    maxSpan = ZIPLINE_MAX_LENGTH
+  ): { point: THREE.Vector3; distance: number; hitSurface: boolean } {
+    this.raycaster.setFromCamera(this.ndcCenter, this.camera);
+    return worldRenderer.raycastZiplineEndpoint(this.raycaster, startFoot, maxSpan);
   }
 
   public getAimedEnemy(
