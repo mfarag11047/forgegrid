@@ -20,6 +20,7 @@ import {
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
   OutpostDef,
+  TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_BROKEN_RAMPS,
   UESC_CARGO_LIFT_POLES,
@@ -370,6 +371,8 @@ export class WorldMapRenderer {
     const colToxicMud = hexToRgb('#6c2f26');   // Rust-crimson iron-oxide marsh banks
     const colToxicMoss = hexToRgb('#4a6935');  // Mossy olive marsh hummock islands
     const colUescBase = hexToRgb('#59636e');   // Northern UESC Forward Base poured concrete tarmac
+    const colTitanForest = hexToRgb('#5a9c4e'); // Southern Ancient Titan Forest rich emerald canopy floor
+    const colTitanCliff = hexToRgb('#343f3c');  // Steep outer Titan Forest granite cliff walls
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -484,7 +487,8 @@ export class WorldMapRenderer {
             colAmber.r * bw.amber_canyon +
             colCryo.r * bw.cryo_timber +
             colToxicMarsh.r * bw.toxic_marsh +
-            colUescBase.r * bw.uesc_base,
+            colUescBase.r * bw.uesc_base +
+            colTitanForest.r * bw.titan_forest,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
@@ -492,7 +496,8 @@ export class WorldMapRenderer {
             colAmber.g * bw.amber_canyon +
             colCryo.g * bw.cryo_timber +
             colToxicMarsh.g * bw.toxic_marsh +
-            colUescBase.g * bw.uesc_base,
+            colUescBase.g * bw.uesc_base +
+            colTitanForest.g * bw.titan_forest,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
@@ -500,8 +505,13 @@ export class WorldMapRenderer {
             colAmber.b * bw.amber_canyon +
             colCryo.b * bw.cryo_timber +
             colToxicMarsh.b * bw.toxic_marsh +
-            colUescBase.b * bw.uesc_base,
+            colUescBase.b * bw.uesc_base +
+            colTitanForest.b * bw.titan_forest,
         };
+
+        if (bw.titan_forest > 0.2 && slope > 0.45) {
+          eCol = lerpRgb(eCol, colTitanCliff, Math.min(0.88, (slope - 0.45) * 1.1) * bw.titan_forest);
+        }
 
         if (bw.toxic_marsh > 0.15) {
           if (h < 0.58) {
@@ -883,6 +893,26 @@ export class WorldMapRenderer {
         }
         ctx.restore();
       }
+    }
+
+    // 2d. Southern Ancient Titan Forest Colossal Mega-Tree Canopies
+    for (const tc of TITAN_COLOSSUS_TREES) {
+      const p = toPx(tc.x, tc.z);
+      const r = Math.max(4.5, 14.5 * tc.scale * scale);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.fillStyle = 'rgba(34, 92, 42, 0.72)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(134, 212, 114, 0.82)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(132, 168, 255, 0.7)';
+      ctx.beginPath();
+      ctx.arc(r * 0.42, r * 0.34, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // 3. Major Derelict World Structures (Viaducts, Comms Arrays, Crash Hulls, Monolith Gates, Silos)

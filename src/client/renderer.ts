@@ -1084,6 +1084,7 @@ export class WorldRenderer {
   private static readonly ATMO_FOG_AMBER = new THREE.Color('#6b584b');
   private static readonly ATMO_FOG_TOXIC_MARSH = new THREE.Color('#5a674d');
   private static readonly ATMO_FOG_UESC_BASE = new THREE.Color('#6a818f');
+  private static readonly ATMO_FOG_TITAN_FOREST = new THREE.Color('#73947d');
   private static readonly ATMO_FOG_CANOPY = new THREE.Color('#344842');
   private static readonly ATMO_SKY_OPEN = new THREE.Color('#b4cec8');
   private static readonly ATMO_SKY_CANOPY = new THREE.Color('#6a8c80');
@@ -1130,21 +1131,24 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_BASALT.r * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.r * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.r * w.toxic_marsh +
-        WorldRenderer.ATMO_FOG_UESC_BASE.r * w.uesc_base,
+        WorldRenderer.ATMO_FOG_UESC_BASE.r * w.uesc_base +
+        WorldRenderer.ATMO_FOG_TITAN_FOREST.r * w.titan_forest,
       WorldRenderer.ATMO_FOG_MEADOW.g * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.g * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.g * w.cryo_timber +
         WorldRenderer.ATMO_FOG_BASALT.g * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.g * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.g * w.toxic_marsh +
-        WorldRenderer.ATMO_FOG_UESC_BASE.g * w.uesc_base,
+        WorldRenderer.ATMO_FOG_UESC_BASE.g * w.uesc_base +
+        WorldRenderer.ATMO_FOG_TITAN_FOREST.g * w.titan_forest,
       WorldRenderer.ATMO_FOG_MEADOW.b * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.b * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.b * w.cryo_timber +
         WorldRenderer.ATMO_FOG_BASALT.b * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.b * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.b * w.toxic_marsh +
-        WorldRenderer.ATMO_FOG_UESC_BASE.b * w.uesc_base
+        WorldRenderer.ATMO_FOG_UESC_BASE.b * w.uesc_base +
+        WorldRenderer.ATMO_FOG_TITAN_FOREST.b * w.titan_forest
     );
 
     const biomeFogDensity =
@@ -1154,20 +1158,22 @@ export class WorldRenderer {
       0.0165 * w.basalt_ridge +
       0.016 * w.amber_canyon +
       0.0185 * w.toxic_marsh +
-      0.0056 * w.uesc_base;
+      0.0056 * w.uesc_base +
+      0.0108 * w.titan_forest;
 
-    // Deepen fog tint & pull mist closer under dense forest / jungle canopy
-    this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62);
-    const targetFogDensity = biomeFogDensity + c * 0.0095;
+    // Deepen fog tint & pull mist closer under dense forest / jungle canopy (softer sunlit filter in Titan Forest!)
+    const canopyShadeMul = 1 - w.titan_forest * 0.62;
+    this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62 * canopyShadeMul);
+    const targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;
 
     this.sceneFog.color.lerp(this.atmoColorScratch, blendRate);
     this.sceneBgColor.copy(this.sceneFog.color);
     this.sceneFog.density += (targetFogDensity - this.sceneFog.density) * blendRate;
 
     // 3. Modulate filtered sunlight, shadow hemisphere, IBL, exposure & close-range suit fill
-    this.atmoSunScratch.copy(WorldRenderer.ATMO_SUN_OPEN).lerp(WorldRenderer.ATMO_SUN_CANOPY, c);
+    this.atmoSunScratch.copy(WorldRenderer.ATMO_SUN_OPEN).lerp(WorldRenderer.ATMO_SUN_CANOPY, c * canopyShadeMul);
     this.sunLight.color.copy(this.atmoSunScratch);
-    this.sunLight.intensity = 1.68 - c * 0.58;
+    this.sunLight.intensity = 1.68 - c * 0.58 * canopyShadeMul;
 
     this.atmoSkyScratch.copy(WorldRenderer.ATMO_SKY_OPEN).lerp(WorldRenderer.ATMO_SKY_CANOPY, c);
     this.atmoGroundScratch.copy(WorldRenderer.ATMO_GROUND_OPEN).lerp(WorldRenderer.ATMO_GROUND_CANOPY, c);

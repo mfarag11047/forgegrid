@@ -14,7 +14,8 @@ export type BiomeId =
   | 'amber_canyon'
   | 'cryo_timber'
   | 'toxic_marsh'
-  | 'uesc_base';
+  | 'uesc_base'
+  | 'titan_forest';
 
 export interface BiomeWeights {
   starter_meadow: number;
@@ -24,6 +25,7 @@ export interface BiomeWeights {
   cryo_timber: number;
   toxic_marsh: number;
   uesc_base: number;
+  titan_forest: number;
 }
 
 export interface MarshPoolDef {
@@ -52,6 +54,22 @@ export interface ToxicSpireDef {
 export const TOXIC_MARSH_CENTER_X = 340;
 export const TOXIC_MARSH_CENTER_Z = 60;
 export const TOXIC_MARSH_RADIUS = 148;
+
+// Southern safe early-mid Ancient Titan Forest (close to player spawn, colossal trees, diverse mega-flora & outer cliffs!)
+export const TITAN_FOREST_CENTER_X = -15;
+export const TITAN_FOREST_CENTER_Z = 225;
+export const TITAN_FOREST_RADIUS = 144;
+
+export interface TitanColossusTreeDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  /** Overall scale multiplier (1.0 ≈ 44m tall, 36m wide canopy!) */
+  scale: number;
+  /** Canopy tint variant */
+  canopyTone: 'emerald' | 'sage' | 'sunlit';
+}
 
 // Northern mid-map UESC Sector 07 Derelict Forward Base — compact asymmetric jagged concrete compound
 export const UESC_BASE_CENTER_X = 6;
@@ -633,6 +651,28 @@ export const UESC_SMOKE_FLARES: UescSmokeFlareDef[] = [
   { id: 'uf_red_2', x: 24, z: -358, color: 'crimson' },
 ];
 
+/**
+ * 12 Colossal Ancient Titan Trees (40–54m tall, 32–46m wide canopies, mossy flared buttresses,
+ * ochre bracket shelf fungi & twisting curled upper boughs) anchoring the Southern Titan Forest
+ * and crowning its elevated outer cliff bluffs (Satisfactory Titan Forest reference!).
+ */
+export const TITAN_COLOSSUS_TREES: TitanColossusTreeDef[] = [
+  // Inner lush mossy forest glade giants (visible right from the northern approach near spawn!)
+  { id: 'tc_01', x: -34, z: 162, rotY: 0.4, scale: 1.05, canopyTone: 'emerald' },
+  { id: 'tc_02', x: 18, z: 186, rotY: 1.7, scale: 1.12, canopyTone: 'sunlit' },
+  { id: 'tc_03', x: -58, z: 204, rotY: 2.9, scale: 1.18, canopyTone: 'sage' },
+  { id: 'tc_04', x: -6, z: 228, rotY: 4.1, scale: 1.24, canopyTone: 'emerald' },
+  { id: 'tc_05', x: 46, z: 224, rotY: 5.2, scale: 1.08, canopyTone: 'sage' },
+  { id: 'tc_06', x: -68, z: 256, rotY: 0.9, scale: 1.15, canopyTone: 'sunlit' },
+  { id: 'tc_07', x: 12, z: 274, rotY: 2.3, scale: 1.2, canopyTone: 'emerald' },
+  // Outer elevated cliff-bluff colossi crowning the dramatic grassy rock plateaus (Image 4!)
+  { id: 'tc_cliff_w', x: -116, z: 238, rotY: 1.2, scale: 1.1, canopyTone: 'sage' },
+  { id: 'tc_cliff_sw', x: -86, z: 316, rotY: 3.4, scale: 1.16, canopyTone: 'sunlit' },
+  { id: 'tc_cliff_s1', x: -24, z: 334, rotY: 4.8, scale: 1.22, canopyTone: 'sage' },
+  { id: 'tc_cliff_s2', x: 34, z: 326, rotY: 0.6, scale: 1.14, canopyTone: 'sunlit' },
+  { id: 'tc_cliff_e', x: 88, z: 276, rotY: 2.1, scale: 1.1, canopyTone: 'emerald' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -778,7 +818,20 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     uescBaseW = (1 - smoothstep(-6, 18, polySdf + edgeWarp)) * outerW;
   }
 
-  const pocketOverlay = Math.min(1, toxicMarshW + uescBaseW);
+  // Southern Ancient Titan Forest (`titan_forest`): lush safe mega-flora sanctuary close to spawn with elevated outer cliffs
+  const tdx = x - TITAN_FOREST_CENTER_X;
+  const tdz = z - TITAN_FOREST_CENTER_Z;
+  const titanDist = Math.hypot(tdx, tdz);
+  let titanForestW = 0;
+  if (titanDist < TITAN_FOREST_RADIUS + 46) {
+    const ang = Math.atan2(tdz, tdx);
+    const organicWarp =
+      14 * Math.sin(ang * 3 - 0.5) + 8 * Math.cos(ang * 5 + 0.9) + 5 * Math.sin(x * 0.022 + z * 0.024);
+    const effectiveR = TITAN_FOREST_RADIUS + organicWarp;
+    titanForestW = (1 - smoothstep(effectiveR - 32, effectiveR + 12, titanDist)) * outerW;
+  }
+
+  const pocketOverlay = Math.min(1, toxicMarshW + uescBaseW + titanForestW);
   const nonPocketOuter = outerW * (1 - pocketOverlay);
 
   return {
@@ -789,6 +842,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     cryo_timber: nonPocketOuter * westT * southT,
     toxic_marsh: toxicMarshW,
     uesc_base: uescBaseW,
+    titan_forest: titanForestW,
   };
 }
 
@@ -799,6 +853,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.uesc_base > max) {
     max = w.uesc_base;
     best = 'uesc_base';
+  }
+  if (w.titan_forest > max) {
+    max = w.titan_forest;
+    best = 'titan_forest';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -996,13 +1054,46 @@ export function getTerrainHeight(x: number, z: number): number {
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
   const toxicMarshHills = Math.max(0, (toxicWave + 0.12) * 1.15);
 
+  // Southern Ancient Titan Forest: stepped mossy interior ledges & dramatic elevated outer cliff bluffs (14–22m plateaus!)
+  let titanForestHills = 0;
+  if (bw.titan_forest > 0.001) {
+    const tdx = x - TITAN_FOREST_CENTER_X;
+    const tdz = z - TITAN_FOREST_CENTER_Z;
+    const tDist = Math.hypot(tdx, tdz);
+    const tAng = Math.atan2(tdz, tdx);
+
+    // Gentle stepped mossy forest floor ledges inside the glade (0..5.2m) with winding sunken trail channels
+    const floorWave =
+      Math.sin(x * 0.026 + 0.7) * Math.cos(z * 0.024 - 0.4) + 0.45 * Math.sin((x - z) * 0.019);
+    const floorRaw = Math.max(0, (floorWave + 0.42) * 4.4) * (0.28 + 0.72 * valleyCorridorMask);
+    const floorTerrace =
+      Math.floor(floorRaw / 2.4) * 2.4 + smoothstep(0.14, 0.86, (floorRaw % 2.4) / 2.4) * 2.4;
+
+    // Dramatic outer elevated flat-topped rocky cliff bluffs (Image 4!) along the S/SE/SW/W/E outer rim
+    // Leaves the northern approach facing spawn (tdz < -42) open as a gentle valley entrance!
+    const outerArcMask = smoothstep(-52, 6, tdz); // 0 on North spawn-facing side, 1 across E/S/W outer rim!
+    const cliffNoise = 8 * Math.sin(tAng * 4 + 0.3) + 5 * Math.cos(tAng * 7 - 0.9);
+    const cliffInnerEdge = 82 + cliffNoise;
+    const cliffOuterEdge = 148 + cliffNoise * 0.5;
+    // Crisp sheer cliff riser (12m run -> 23m vertical drop!) opening onto flat grassy plateau tabletops
+    const cliffRise = smoothstep(cliffInnerEdge - 5, cliffInnerEdge + 8, tDist);
+    const cliffDropOutside = 1 - smoothstep(cliffOuterEdge - 10, cliffOuterEdge + 14, tDist);
+    // Occasional scenic canyon notches separating adjacent cliff headlands
+    const bluffBreaks = smoothstep(0.12, 0.36, Math.abs(Math.sin(tAng * 3.0 + 0.5)));
+    const cliffHeight =
+      outerArcMask * cliffRise * cliffDropOutside * (0.45 + 0.55 * bluffBreaks) * (23.5 + 3.5 * Math.cos(tAng * 3));
+
+    titanForestHills = floorTerrace + cliffHeight;
+  }
+
   const biomeHills =
     meadowHills * bw.starter_meadow +
     basaltTerrace * bw.basalt_ridge +
     marshHills * bw.marsh_lagoon +
     canyonBench * bw.amber_canyon +
     cryoHills * bw.cryo_timber +
-    toxicMarshHills * bw.toxic_marsh;
+    toxicMarshHills * bw.toxic_marsh +
+    titanForestHills * bw.titan_forest;
 
   // Northern UESC Base sits on a graded, flat concrete compound pad (y = 0) with smooth outer slope transitions
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
@@ -1141,6 +1232,7 @@ const MAX_CLEAR_ZONE_RADIUS = Math.max(
   MAX_PAD_FEATURE_RADIUS,
   ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4),
   ...TOXIC_SPIRES.map((sp) => Math.hypot(sp.x, sp.z) + 6 * sp.scale + 4),
+  ...TITAN_COLOSSUS_TREES.map((tc) => Math.hypot(tc.x, tc.z) + 9 * tc.scale + 4),
   Math.hypot(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z) + UESC_BASE_RADIUS + 20
 );
 
@@ -1180,6 +1272,12 @@ export function isGameplayClearZone(
   for (const sp of TOXIC_SPIRES) {
     const r = 4.4 * sp.scale + pad;
     if (Math.abs(x - sp.x) < r && Math.abs(z - sp.z) < r && Math.hypot(x - sp.x, z - sp.z) < r) return true;
+  }
+
+  // Colossal Ancient Titan Tree flared trunks (keep regular trees out of the giant trunk cores!)
+  for (const tc of TITAN_COLOSSUS_TREES) {
+    const r = 5.4 * tc.scale + pad;
+    if (Math.abs(x - tc.x) < r && Math.abs(z - tc.z) < r && Math.hypot(x - tc.x, z - tc.z) < r) return true;
   }
 
   // Ore deposits
@@ -1667,6 +1765,24 @@ export interface ChunkContent {
     leanZ: number;
     tint: number;
   }>;
+  blueShrooms: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    capScale: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+  }>;
+  violetPlants: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    tint: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -1705,6 +1821,8 @@ export function generateChunkContent(
   const canopyTrees: ChunkContent['canopyTrees'] = [];
   const bambooClusters: ChunkContent['bambooClusters'] = [];
   const coralClusters: ChunkContent['coralClusters'] = [];
+  const blueShrooms: ChunkContent['blueShrooms'] = [];
+  const violetPlants: ChunkContent['violetPlants'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -1746,6 +1864,8 @@ export function generateChunkContent(
       canopyTrees,
       bambooClusters,
       coralClusters,
+      blueShrooms,
+      violetPlants,
       marshPools,
       toxicSpires,
       outposts,
@@ -1764,17 +1884,19 @@ export function generateChunkContent(
   // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
   if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 && chunkBiome !== 'uesc_base') {
     const targetTrees =
-      chunkBiome === 'starter_meadow'
-        ? 18
-        : chunkBiome === 'cryo_timber'
-          ? 16
-          : chunkBiome === 'basalt_ridge'
-            ? 14
-            : chunkBiome === 'toxic_marsh'
-              ? 13
-              : chunkBiome === 'amber_canyon'
-                ? 12
-                : 10; // marsh_lagoon
+      chunkBiome === 'titan_forest'
+        ? 11
+        : chunkBiome === 'starter_meadow'
+          ? 18
+          : chunkBiome === 'cryo_timber'
+            ? 16
+            : chunkBiome === 'basalt_ridge'
+              ? 14
+              : chunkBiome === 'toxic_marsh'
+                ? 13
+                : chunkBiome === 'amber_canyon'
+                  ? 12
+                  : 10; // marsh_lagoon
 
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
@@ -1796,7 +1918,37 @@ export function generateChunkContent(
       let height = 9.0 + rand() * 8.5;
       let crownScale = 1.0 + rand() * 0.65;
 
-      if (b === 'starter_meadow') {
+      if (b === 'titan_forest') {
+        // Satisfactory-inspired Ancient Titan Forest: tall slender flat-topped emerald umbrella trees
+        // mixed with soft pastel sakura-pink, coral-rose & lavender blossom understory trees (Images 1 & 4!)
+        style = 'umbrella';
+        const roll = rand();
+        if (roll < 0.34) {
+          tint = 0; // Deep emerald jungle canopy
+          height = 11.0 + rand() * 8.5;
+          crownScale = 1.1 + rand() * 0.55;
+        } else if (roll < 0.64) {
+          tint = 1; // Lush mid-green flat umbrella canopy
+          height = 9.5 + rand() * 8.0;
+          crownScale = 1.05 + rand() * 0.55;
+        } else if (roll < 0.78) {
+          tint = 2; // Sunlit sage-lime cliff-top canopy
+          height = 8.5 + rand() * 7.0;
+          crownScale = 1.0 + rand() * 0.5;
+        } else if (roll < 0.91) {
+          tint = 3; // Pastel sakura-pink flowering mid-tree (Image 1!)
+          height = 5.5 + rand() * 5.2;
+          crownScale = 0.85 + rand() * 0.45;
+        } else if (roll < 0.96) {
+          tint = 7; // Soft rose-coral flowering tree
+          height = 5.0 + rand() * 4.5;
+          crownScale = 0.82 + rand() * 0.42;
+        } else {
+          tint = 4; // Lavender-violet flowering understory
+          height = 5.2 + rand() * 4.2;
+          crownScale = 0.8 + rand() * 0.4;
+        }
+      } else if (b === 'starter_meadow') {
         // Dense Titan Forest: layered emerald & lime umbrella canopies + occasional pink/violet blossom understory!
         style = rand() < 0.16 ? 'pine' : 'umbrella';
         const roll = rand();
@@ -1920,6 +2072,52 @@ export function generateChunkContent(
     }
   }
 
+  // --- 3b. Ancient Titan Forest Exotic Mega-Flora: Bioluminescent Blue Giant Mushrooms & Giant Deep-Violet Broad-Leafed Plants (Images 2 & 3!) ---
+  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 && chunkBiome === 'titan_forest') {
+    // Tall slender bioluminescent periwinkle-blue giant umbrella mushrooms (clustered on the mossy valley floor!)
+    const shroomClusters = 3;
+    for (let c = 0; c < shroomClusters; c++) {
+      const cx0 = minX + rand() * CHUNK_SIZE;
+      const cz0 = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(cx0, cz0, oreNodes, 1.0) || getTerrainSlope(cx0, cz0) > 0.55) continue;
+      if (getTerrainHeight(cx0, cz0) > 12.5) continue; // Keep upper grassy cliff tabletops clean like Image 4!
+      const inCluster = 3 + Math.floor(rand() * 4);
+      for (let k = 0; k < inCluster; k++) {
+        const sx = cx0 + (rand() - 0.5) * 4.2;
+        const sz = cz0 + (rand() - 0.5) * 4.2;
+        if (getTerrainSlope(sx, sz) > 0.58) continue;
+        const sy = getTerrainHeight(sx, sz);
+        blueShrooms.push({
+          x: sx,
+          y: sy,
+          z: sz,
+          height: 1.8 + rand() * 3.8,
+          capScale: 0.68 + rand() * 0.78,
+          rotY: rand() * Math.PI * 2,
+          leanX: (rand() - 0.5) * 0.24,
+          leanZ: (rand() - 0.5) * 0.24,
+        });
+      }
+    }
+
+    // Giant Deep-Violet / Indigo Broad-Leafed Alien Megaplants (lush valley understory accents, clear of upper cliff rim!)
+    for (let i = 0; i < 5; i++) {
+      const vx = minX + rand() * CHUNK_SIZE;
+      const vz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(vx, vz, oreNodes, 1.4) || getTerrainSlope(vx, vz) > 0.52) continue;
+      const vy = getTerrainHeight(vx, vz);
+      if (vy > 11.5) continue;
+      violetPlants.push({
+        x: vx,
+        y: vy,
+        z: vz,
+        scale: 0.65 + rand() * 0.55,
+        rotY: rand() * Math.PI * 2,
+        tint: rand() < 0.55 ? 0 : rand() < 0.85 ? 1 : 2, // 0: deep indigo-violet, 1: royal plum, 2: orchid-magenta tipped
+      });
+    }
+  }
+
   // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
@@ -1949,17 +2147,19 @@ export function generateChunkContent(
   const baseGrass =
     chunkBiome === 'uesc_base'
       ? 14
-      : chunkBiome === 'starter_meadow'
-        ? 86
-        : chunkBiome === 'toxic_marsh'
-          ? 82
-          : chunkBiome === 'marsh_lagoon'
-            ? 78
-            : chunkBiome === 'cryo_timber'
-              ? 74
-              : chunkBiome === 'amber_canyon'
-                ? 42
-                : 46;
+      : chunkBiome === 'titan_forest'
+        ? 104
+        : chunkBiome === 'starter_meadow'
+          ? 86
+          : chunkBiome === 'toxic_marsh'
+            ? 82
+            : chunkBiome === 'marsh_lagoon'
+              ? 78
+              : chunkBiome === 'cryo_timber'
+                ? 74
+                : chunkBiome === 'amber_canyon'
+                  ? 42
+                  : 46;
   const grassCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseGrass : 18;
   for (let i = 0; i < grassCount; i++) {
     const gx = minX + rand() * CHUNK_SIZE;
@@ -1971,7 +2171,8 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > 15) continue;
+    if (gy > (chunkBiome === 'titan_forest' ? 28 : 15)) continue;
+    if (chunkBiome === 'titan_forest' && getTerrainSlope(gx, gz) > 0.65) continue;
     grass.push({
       x: gx,
       y: gy,
@@ -1988,17 +2189,19 @@ export function generateChunkContent(
   const baseFerns =
     chunkBiome === 'uesc_base'
       ? 5
-      : chunkBiome === 'toxic_marsh'
-        ? 34
-        : chunkBiome === 'starter_meadow'
-          ? 28
-          : chunkBiome === 'cryo_timber'
-            ? 26
-            : chunkBiome === 'marsh_lagoon'
-              ? 22
-              : chunkBiome === 'basalt_ridge'
-                ? 18
-                : 14;
+      : chunkBiome === 'titan_forest'
+        ? 44
+        : chunkBiome === 'toxic_marsh'
+          ? 34
+          : chunkBiome === 'starter_meadow'
+            ? 28
+            : chunkBiome === 'cryo_timber'
+              ? 26
+              : chunkBiome === 'marsh_lagoon'
+                ? 22
+                : chunkBiome === 'basalt_ridge'
+                  ? 18
+                  : 14;
   const fernCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
@@ -2009,20 +2212,27 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > 14) continue;
+    if (fy > (chunkBiome === 'titan_forest' ? 28 : 14)) continue;
+    if (chunkBiome === 'titan_forest' && getTerrainSlope(fx, fz) > 0.65) continue;
     const fb = getBiomeAt(fx, fz);
     const tint =
-      fb === 'cryo_timber'
-        ? rand() < 0.65
-          ? 1 // warm crimson/rust understory fern
-          : 0
-        : fb === 'marsh_lagoon'
-          ? 2 // teal-moss coastal fern
-          : fb === 'amber_canyon'
-            ? fy < 4.5
-              ? 0
-              : 3 // arid golden scrub
-            : 0; // lush emerald/swamp marsh fern
+      fb === 'titan_forest'
+        ? rand() < 0.45
+          ? 0 // rich emerald fern
+          : rand() < 0.76
+            ? 4 // electric cobalt-blue alien fern (Image 3 bottom-left!)
+            : 5 // deep orchid-violet fern
+        : fb === 'cryo_timber'
+          ? rand() < 0.65
+            ? 1 // warm crimson/rust understory fern
+            : 0
+          : fb === 'marsh_lagoon'
+            ? 2 // teal-moss coastal fern
+            : fb === 'amber_canyon'
+              ? fy < 4.5
+                ? 0
+                : 3 // arid golden scrub
+              : 0; // lush emerald/swamp marsh fern
     ferns.push({
       x: fx,
       y: fy,
@@ -2055,6 +2265,7 @@ export function generateChunkContent(
     }
   } else if (
     chunkBiome === 'starter_meadow' ||
+    chunkBiome === 'titan_forest' ||
     chunkBiome === 'cryo_timber' ||
     chunkBiome === 'basalt_ridge' ||
     chunkBiome === 'marsh_lagoon' ||
@@ -2062,7 +2273,12 @@ export function generateChunkContent(
   ) {
     // Low mossy forest floor rock outcrops for organic ground layering
     const outcropCount =
-      chunkBiome === 'starter_meadow' || chunkBiome === 'cryo_timber' || chunkBiome === 'toxic_marsh' ? 3 : 2;
+      chunkBiome === 'starter_meadow' ||
+      chunkBiome === 'titan_forest' ||
+      chunkBiome === 'cryo_timber' ||
+      chunkBiome === 'toxic_marsh'
+        ? 3
+        : 2;
     for (let i = 0; i < outcropCount; i++) {
       const rx = minX + rand() * CHUNK_SIZE;
       const rz = minZ + rand() * CHUNK_SIZE;
@@ -2092,6 +2308,8 @@ export function generateChunkContent(
     canopyTrees,
     bambooClusters,
     coralClusters,
+    blueShrooms,
+    violetPlants,
     marshPools,
     toxicSpires,
     outposts,

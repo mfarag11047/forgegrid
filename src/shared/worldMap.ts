@@ -1,6 +1,8 @@
 import {
   BiomeId,
   getBiomeAt,
+  TITAN_FOREST_CENTER_X,
+  TITAN_FOREST_CENTER_Z,
   TOXIC_MARSH_CENTER_X,
   TOXIC_MARSH_CENTER_Z,
   UESC_BASE_CENTER_X,
@@ -38,11 +40,19 @@ export interface BiomeMapMeta {
 export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
   starter_meadow: {
     id: 'starter_meadow',
-    name: 'Titan Forest Valley',
-    shortName: 'TITAN VALLEY',
+    name: 'Emerald Landing Valley',
+    shortName: 'LANDING VALLEY',
     color: '#8fb877',
     anchorX: 0,
     anchorZ: 22,
+  },
+  titan_forest: {
+    id: 'titan_forest',
+    name: 'Ancient Titan Forest',
+    shortName: 'TITAN FOREST',
+    color: '#4ea854',
+    anchorX: TITAN_FOREST_CENTER_X,
+    anchorZ: TITAN_FOREST_CENTER_Z,
   },
   basalt_ridge: {
     id: 'basalt_ridge',
@@ -96,6 +106,7 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
 
 export const BIOME_ORDER: BiomeId[] = [
   'starter_meadow',
+  'titan_forest',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

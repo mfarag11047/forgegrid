@@ -19,6 +19,7 @@ import {
   getTerrainHeight,
   isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
+  TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_CARGO_LIFT_POLES,
   UESC_CONTAINERS,
@@ -362,6 +363,13 @@ function buildStaticOBBs(): OBBCollider[] {
     const baseY = getTerrainHeight(sp.x, sp.z);
     pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.85, 1.85, -1.0, 2.4);
     pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.15, 1.15, 2.2, 6.2);
+  }
+
+  // 7b. Southern Ancient Titan Forest Colossal Mega-Tree Trunks & Flared Buttress Roots (40–54m giants!)
+  for (const tc of TITAN_COLOSSUS_TREES) {
+    const baseY = getTerrainHeight(tc.x, tc.z);
+    pushLocalOBB(tc.x, tc.z, tc.rotY, tc.scale, baseY, 0, 0, 4.4, 4.4, -2.5, 5.2);
+    pushLocalOBB(tc.x, tc.z, tc.rotY, tc.scale, baseY, 0, 0, 3.1, 3.1, 4.8, 28.0);
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures

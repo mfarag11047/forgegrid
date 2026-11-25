@@ -31,6 +31,10 @@ import {
   isChunkBoulderMineable,
   NaturalLandmarkDef,
   OutpostDef,
+  TITAN_COLOSSUS_TREES,
+  TITAN_FOREST_CENTER_X,
+  TITAN_FOREST_CENTER_Z,
+  TitanColossusTreeDef,
   ToxicSpireDef,
   UESC_BASE_CENTER_X,
   UESC_BASE_CENTER_Z,
@@ -115,6 +119,14 @@ const FERN_TINT_PALETTE = [
   new THREE.Color('#7a3235'), // 1: Crimson bamboo understory fern
   new THREE.Color('#2c6654'), // 2: Coastal spire teal fern
   new THREE.Color('#7b6d36'), // 3: Arid golden scrub
+  new THREE.Color('#285ea8'), // 4: Electric cobalt-blue Titan Forest alien fern
+  new THREE.Color('#6f3c8c'), // 5: Deep orchid-violet Titan Forest fern
+];
+
+const VIOLET_PLANT_TINT_PALETTE = [
+  new THREE.Color('#3d2463'), // 0: Deep indigo-violet broad-leafed megaplant
+  new THREE.Color('#5a2f7a'), // 1: Royal plum alien palm
+  new THREE.Color('#7d3e8f'), // 2: Orchid-magenta understory megaplant
 ];
 
 const BAMBOO_TINT_PALETTE = [
@@ -262,6 +274,8 @@ export class WorldChunkStreamer {
   private readonly colToxicMud = new THREE.Color('#6b2e26');
   private readonly colToxicMoss = new THREE.Color('#476533');
   private readonly colUescConcrete = new THREE.Color('#5a636d');
+  private readonly colTitanForest = new THREE.Color('#6fa354');
+  private readonly colTitanCliff = new THREE.Color('#323c3b');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -287,6 +301,13 @@ export class WorldChunkStreamer {
   private deadSnagCrownGeo: THREE.BufferGeometry;
   private bambooGeo: THREE.BufferGeometry;
   private coralGeo: THREE.BufferGeometry;
+  private shroomStemGeo: THREE.BufferGeometry;
+  private shroomCapGeo: THREE.BufferGeometry;
+  private violetPlantGeo: THREE.BufferGeometry;
+  private shroomStemMat: THREE.MeshStandardMaterial;
+  private shroomCapMat: THREE.MeshStandardMaterial;
+  private violetPlantMat: THREE.MeshStandardMaterial;
+  private titanColossiGroup: THREE.Group | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -685,7 +706,82 @@ export class WorldChunkStreamer {
     });
     this.uescRedSmokeTex = this.createRedSmokeTexture();
 
+    // Ancient Titan Forest Exotic Mega-Flora Shared Geometries & Materials (Images 2 & 3!)
+    // 1) Tall slender bioluminescent periwinkle-blue giant umbrella mushroom (stem + fluted glowing cap)
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.05, 0.38, 0.03),
+      new THREE.Vector3(-0.04, 0.75, -0.02),
+      new THREE.Vector3(0, 1.0, 0),
+    ]);
+    this.shroomStemGeo = new THREE.TubeGeometry(stemCurve, 8, 0.095, 6, false);
+
+    const capParts: THREE.BufferGeometry[] = [];
+    const capDome = new THREE.SphereGeometry(0.95, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    capDome.scale(1.0, 0.62, 1.0);
+    capParts.push(capDome);
+    const capRim = new THREE.TorusGeometry(0.86, 0.14, 5, 10);
+    capRim.rotateX(Math.PI / 2);
+    capRim.translate(0, 0.06, 0);
+    capParts.push(capRim);
+    this.shroomCapGeo = mergeStaticGeos(capParts);
+    for (const p of capParts) p.dispose();
+
+    this.shroomStemMat = new THREE.MeshStandardMaterial({
+      color: '#cfd8f5',
+      emissive: '#4d65b8',
+      emissiveIntensity: 0.24,
+      roughness: 0.45,
+    });
+    this.shroomCapMat = new THREE.MeshStandardMaterial({
+      color: '#9ebfff',
+      emissive: '#4a70f0',
+      emissiveIntensity: 0.62,
+      roughness: 0.32,
+      metalness: 0.08,
+    });
+
+    // 2) Giant Broad-Leafed Deep-Violet / Indigo Alien Megaplant (4.5–9m tall radiating paddle-leaf palm!)
+    const vpParts: THREE.BufferGeometry[] = [];
+    const vpStems = 5;
+    for (let s = 0; s < vpStems; s++) {
+      const a = (s / vpStems) * Math.PI * 2 + 0.3;
+      const stemH = 2.6 + (s % 3) * 1.1;
+      const stalk = new THREE.CylinderGeometry(0.08, 0.18, stemH, 5);
+      stalk.rotateZ(0.28 + (s % 2) * 0.14);
+      stalk.rotateY(a);
+      stalk.translate(Math.cos(a) * 0.45, stemH * 0.46, -Math.sin(a) * 0.45);
+      vpParts.push(stalk);
+
+      // 4 broad glossy paddle leaves fanning out along each arching stalk
+      for (let lf = 0; lf < 4; lf++) {
+        const frac = 0.42 + lf * 0.2;
+        const leaf = new THREE.SphereGeometry(0.75, 6, 5);
+        leaf.scale(1.55, 0.12, 0.72);
+        const la = a + (lf % 2 === 0 ? 0.55 : -0.55);
+        leaf.rotateZ(0.45 - lf * 0.12);
+        leaf.rotateY(la);
+        leaf.translate(
+          Math.cos(a) * (0.9 + frac * 1.35),
+          stemH * frac + 0.25,
+          -Math.sin(a) * (0.9 + frac * 1.35)
+        );
+        vpParts.push(leaf);
+      }
+    }
+    this.violetPlantGeo = mergeStaticGeos(vpParts);
+    for (const p of vpParts) p.dispose();
+
+    this.violetPlantMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.48,
+      metalness: 0.06,
+      emissive: '#1e0d33',
+      emissiveIntensity: 0.22,
+    });
+
     this.initUescCompoundHorizonAssets();
+    this.initTitanForestColossi();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -725,6 +821,10 @@ export class WorldChunkStreamer {
       this.uescBeaconTime += dt;
       const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.uescBeaconTime * 3.8), 2);
       this.uescBeaconMat.emissiveIntensity = 0.5 + pulse * 1.9;
+    }
+    if (this.titanColossiGroup) {
+      const titanDist = Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z);
+      this.titanColossiGroup.visible = titanDist <= 520;
     }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
@@ -954,6 +1054,13 @@ export class WorldChunkStreamer {
     if (this.uescDrnGroup && this.uescDrnGroup.visible && Math.hypot(px - DRN_COMPLEX_X, pz - DRN_COMPLEX_Z) <= maxRange + 68) {
       out.push(this.uescDrnGroup);
     }
+    if (
+      this.titanColossiGroup &&
+      this.titanColossiGroup.visible &&
+      Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z) <= maxRange + 175
+    ) {
+      out.push(this.titanColossiGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1039,6 +1146,8 @@ export class WorldChunkStreamer {
     const colToxicMud = this.colToxicMud;
     const colToxicMoss = this.colToxicMoss;
     const colUescConcrete = this.colUescConcrete;
+    const colTitanForest = this.colTitanForest;
+    const colTitanCliff = this.colTitanCliff;
     const colHill = this.colHill;
     const colMountain = this.colMountain;
     const colPeak = this.colPeak;
@@ -1096,22 +1205,34 @@ export class WorldChunkStreamer {
           colAmber.r * bw.amber_canyon +
           colCryo.r * bw.cryo_timber +
           colToxicMarsh.r * bw.toxic_marsh +
-          colUescConcrete.r * bw.uesc_base,
+          colUescConcrete.r * bw.uesc_base +
+          colTitanForest.r * bw.titan_forest,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
           colAmber.g * bw.amber_canyon +
           colCryo.g * bw.cryo_timber +
           colToxicMarsh.g * bw.toxic_marsh +
-          colUescConcrete.g * bw.uesc_base,
+          colUescConcrete.g * bw.uesc_base +
+          colTitanForest.g * bw.titan_forest,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
           colAmber.b * bw.amber_canyon +
           colCryo.b * bw.cryo_timber +
           colToxicMarsh.b * bw.toxic_marsh +
-          colUescConcrete.b * bw.uesc_base
+          colUescConcrete.b * bw.uesc_base +
+          colTitanForest.b * bw.titan_forest
       );
+
+      // Ancient Titan Forest: dark mossy granite cliff risers framing bright emerald grassy tabletops (Image 4!)
+      if (bw.titan_forest > 0.15) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (slopeMag > 0.42) {
+          const cliffRockT = Math.min(0.92, (slopeMag - 0.42) * 1.15) * bw.titan_forest;
+          tmp.lerp(colTitanCliff, cliffRockT);
+        }
+      }
 
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
@@ -1503,6 +1624,62 @@ export class WorldChunkStreamer {
       macroGroup.add(crInst);
       harvestableMeshes.push(crInst);
       disposables.push(crInst);
+    }
+
+    // --- Ancient Titan Forest: GPU-Instanced Bioluminescent Blue Giant Mushrooms (Image 2 & 3!) ---
+    if (content.blueShrooms.length > 0) {
+      const stemInst = new THREE.InstancedMesh(this.shroomStemGeo, this.shroomStemMat, content.blueShrooms.length);
+      const capInst = new THREE.InstancedMesh(this.shroomCapGeo, this.shroomCapMat, content.blueShrooms.length);
+      for (let i = 0; i < content.blueShrooms.length; i++) {
+        const sh = content.blueShrooms[i];
+        this.dummy.position.set(sh.x, sh.y - 0.08, sh.z);
+        this.dummy.rotation.set(sh.leanX, sh.rotY, sh.leanZ);
+        this.dummy.scale.set(sh.capScale * 0.9, sh.height, sh.capScale * 0.9);
+        this.dummy.updateMatrix();
+        stemInst.setMatrixAt(i, this.dummy.matrix);
+
+        // Place fluted glowing cap cleanly at top of tilted stalk
+        const topX = sh.x + Math.sin(sh.leanZ) * -sh.height * 0.95;
+        const topZ = sh.z + Math.sin(sh.leanX) * sh.height * 0.95;
+        const topY = sh.y + sh.height * Math.cos(Math.hypot(sh.leanX, sh.leanZ)) - 0.14;
+        this.dummy.position.set(topX, topY, topZ);
+        this.dummy.rotation.set(sh.leanX * 0.7, sh.rotY, sh.leanZ * 0.7);
+        this.dummy.scale.setScalar(sh.capScale);
+        this.dummy.updateMatrix();
+        capInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      stemInst.instanceMatrix.needsUpdate = true;
+      stemInst.computeBoundingSphere();
+      stemInst.frustumCulled = false;
+      capInst.instanceMatrix.needsUpdate = true;
+      capInst.computeBoundingSphere();
+      capInst.castShadow = true;
+      capInst.frustumCulled = false;
+      macroGroup.add(stemInst);
+      macroGroup.add(capInst);
+      disposables.push(stemInst, capInst);
+    }
+
+    // --- Ancient Titan Forest: GPU-Instanced Giant Deep-Violet Broad-Leafed Alien Megaplants (Image 3!) ---
+    if (content.violetPlants.length > 0) {
+      const vpInst = new THREE.InstancedMesh(this.violetPlantGeo, this.violetPlantMat, content.violetPlants.length);
+      for (let i = 0; i < content.violetPlants.length; i++) {
+        const vp = content.violetPlants[i];
+        this.dummy.position.set(vp.x, vp.y - 0.15, vp.z);
+        this.dummy.rotation.set(0, vp.rotY, 0);
+        this.dummy.scale.setScalar(vp.scale);
+        this.dummy.updateMatrix();
+        vpInst.setMatrixAt(i, this.dummy.matrix);
+        vpInst.setColorAt(i, VIOLET_PLANT_TINT_PALETTE[vp.tint % VIOLET_PLANT_TINT_PALETTE.length]);
+      }
+      vpInst.instanceMatrix.needsUpdate = true;
+      if (vpInst.instanceColor) vpInst.instanceColor.needsUpdate = true;
+      vpInst.computeBoundingSphere();
+      vpInst.castShadow = true;
+      vpInst.receiveShadow = true;
+      vpInst.frustumCulled = false;
+      macroGroup.add(vpInst);
+      disposables.push(vpInst);
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -5793,5 +5970,112 @@ export class WorldChunkStreamer {
         puffs,
       },
     };
+  }
+
+  /**
+   * Builds all 12 Colossal Ancient Titan Trees (40–54m tall, 32–46m wide canopies) as an extended-horizon
+   * landmark group visible across the southern skyline right from spawn (Satisfactory Titan Forest Images 1–4!).
+   */
+  private initTitanForestColossi(): void {
+    const group = new THREE.Group();
+    const mossyBarkMat = new THREE.MeshStandardMaterial({ color: '#4d5f3d', roughness: 0.9, metalness: 0.03 });
+    const shelfFungiMat = new THREE.MeshStandardMaterial({ color: '#d48d3b', roughness: 0.72 });
+    const vineRibbonMat = new THREE.MeshStandardMaterial({
+      color: '#2d572a',
+      roughness: 0.92,
+      side: THREE.DoubleSide,
+    });
+    const canopyMats: Record<TitanColossusTreeDef['canopyTone'], THREE.MeshStandardMaterial> = {
+      emerald: new THREE.MeshStandardMaterial({ color: '#2b5e2e', roughness: 0.86 }),
+      sage: new THREE.MeshStandardMaterial({ color: '#619963', roughness: 0.84 }),
+      sunlit: new THREE.MeshStandardMaterial({ color: '#7db56c', roughness: 0.84 }),
+    };
+    const subCanopyMat = new THREE.MeshStandardMaterial({ color: '#437d41', roughness: 0.86 });
+
+    for (const tc of TITAN_COLOSSUS_TREES) {
+      const tree = new THREE.Group();
+      const baseY = getTerrainHeight(tc.x, tc.z);
+      tree.position.set(tc.x, baseY, tc.z);
+      tree.rotation.y = tc.rotY;
+      tree.scale.setScalar(tc.scale);
+      group.add(tree);
+
+      // 1. Massive Flared Mossy Buttress Roots (6 giant root fins sinking -3m so cliffside trees never float!)
+      for (let r = 0; r < 6; r++) {
+        const a = (r / 6) * Math.PI * 2 + (r % 2) * 0.18;
+        const rootFin = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.35, 11.5, 7), mossyBarkMat);
+        rootFin.position.set(Math.cos(a) * 3.1, 2.8, Math.sin(a) * 3.1);
+        rootFin.rotation.z = Math.cos(a) * 0.34;
+        rootFin.rotation.x = -Math.sin(a) * 0.34;
+        rootFin.castShadow = true;
+        rootFin.receiveShadow = true;
+        tree.add(rootFin);
+      }
+
+      // 2. Colossal Gnarled Mossy Trunk Shaft (rising 28m up before splitting into curling boughs!)
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 4.35, 29.0, 10), mossyBarkMat);
+      trunk.position.y = 13.5;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      tree.add(trunk);
+
+      // Ochre/Amber Bracket Shelf Fungi stepping up the lower mossy bark (Image 1 bottom-right!)
+      for (let f = 0; f < 10; f++) {
+        const fa = f * 1.15 + 0.4;
+        const fy = 1.6 + f * 0.85;
+        const fr = 4.15 - (fy / 28) * 1.5;
+        const shelf = new THREE.Mesh(new THREE.CylinderGeometry(0.55 + (f % 3) * 0.22, 0.32, 0.18, 7), shelfFungiMat);
+        shelf.position.set(Math.cos(fa) * fr, fy, Math.sin(fa) * fr);
+        shelf.scale.set(1.25, 1, 0.85);
+        tree.add(shelf);
+      }
+
+      // 3. Six Massive Curling / Twisting Gnarled Upper Boughs (Images 1, 2 & 3 silhouette!)
+      const primaryMat = canopyMats[tc.canopyTone];
+      for (let b = 0; b < 6; b++) {
+        const ba = (b / 6) * Math.PI * 2 + 0.3;
+        const dirX = Math.cos(ba);
+        const dirZ = Math.sin(ba);
+        const perpX = -dirZ;
+        const perpZ = dirX;
+        const reach = 13.5 + (b % 3) * 3.2;
+        const topH = 31.5 + (b % 2) * 4.5;
+
+        const boughCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(dirX * 1.8, 22.5, dirZ * 1.8),
+          new THREE.Vector3(dirX * (reach * 0.55) + perpX * 2.2, 26.8, dirZ * (reach * 0.55) + perpZ * 2.2),
+          new THREE.Vector3(dirX * (reach * 0.92) - perpX * 1.4, topH - 1.5, dirZ * (reach * 0.92) - perpZ * 1.4),
+          new THREE.Vector3(dirX * reach, topH + 1.8, dirZ * reach),
+        ]);
+        const bough = new THREE.Mesh(new THREE.TubeGeometry(boughCurve, 10, 0.92, 6, false), mossyBarkMat);
+        bough.castShadow = true;
+        tree.add(bough);
+
+        // Wide Feathery Canopy Lobe crowning each bough tip (creating a gigantic 36–46m canopy roof!)
+        const lobe = new THREE.Mesh(new THREE.DodecahedronGeometry(9.2 + (b % 2) * 2.2, 1), b % 2 === 0 ? primaryMat : subCanopyMat);
+        lobe.scale.set(1.38, 0.42, 1.32);
+        lobe.position.set(dirX * (reach * 0.88), topH + 2.8, dirZ * (reach * 0.88));
+        lobe.castShadow = true;
+        lobe.receiveShadow = true;
+        tree.add(lobe);
+
+        // Graceful hanging aerial vines trailing down beneath the colossal boughs
+        const vine = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 9.5 + (b % 3) * 2.8), vineRibbonMat);
+        vine.position.set(dirX * (reach * 0.65), 22.0, dirZ * (reach * 0.65));
+        vine.rotation.y = ba + 0.6;
+        tree.add(vine);
+      }
+
+      // 4. Enormous Central Crown Dome uniting the sprawling canopy roof (Image 4!)
+      const centerCrown = new THREE.Mesh(new THREE.DodecahedronGeometry(14.5, 1), primaryMat);
+      centerCrown.scale.set(1.35, 0.36, 1.35);
+      centerCrown.position.y = 37.8;
+      centerCrown.castShadow = true;
+      centerCrown.receiveShadow = true;
+      tree.add(centerCrown);
+    }
+
+    this.scene.add(group);
+    this.titanColossiGroup = group;
   }
 }
