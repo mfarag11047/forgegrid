@@ -42,7 +42,8 @@ export type StructureType =
   | 'wall'
   | 'window_wall'
   | 'ramp_wall'
-  | 'blast_door';
+  | 'blast_door'
+  | 'armored_fence';
 
 export type MinerBuildingType = 'miner' | 'miner_mk2' | 'miner_mk3';
 export type BeltBuildingType = 'belt' | 'belt_mk2' | 'belt_mk3' | 'belt_mk4' | 'belt_mk5';

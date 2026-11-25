@@ -27,6 +27,7 @@ import {
   RECIPES_BY_ID,
 } from '../shared/recipes';
 import {
+  FENCE_HEIGHT,
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
@@ -69,6 +70,7 @@ import {
 } from './itemMeshes';
 import {
   BELT_PORT_COLORS,
+  createArmoredFenceGlassTexture,
   createBeltPortBadgeTexture,
   createBlastDoorFasciaTexture,
   createBlastDoorLowerHazardTexture,
@@ -1803,6 +1805,7 @@ export class WorldRenderer {
       window_wall: 2.0,
       ramp_wall: 1.0,
       blast_door: 2.0,
+      armored_fence: FENCE_HEIGHT,
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
@@ -6770,6 +6773,175 @@ export class WorldRenderer {
         statusLedMat,
         buttonMat,
       };
+
+      return group;
+    }
+
+    if (type === 'armored_fence') {
+      // =========================================================================
+      // AR-08 ARMORED PERIMETER FENCE (TRAXUS // PERIMETER) — Marathon (2025)
+      // Faithful 3D realization of the user's armored-glass concept sheet
+      // (symmetrical clean side stanchions with NO side push-button box):
+      //  - Heavy bolted matte-carbon stepped base plinth with dual tie-down notches
+      //    & exposed chrome hex anchor bolts
+      //  - Symmetrical matte-carbon vertical end stanchions with 4 glossy molded
+      //    Acid-Lime (#b8e617) wrap-around clamping collars
+      //  - Heavy top rail with centered glowing warm amber/orange-red crown LED bar
+      //  - Thick cyan-teal etched ballistic glass panel ("AR-08 / TRAXUS // PERIMETER",
+      //    micro-grid, hex mesh, "+" crosshairs, lower-left WARNING hazard badge)
+      // =========================================================================
+      const zEdge = -(TILE_SIZE * 0.5 - 0.12);
+      const fh = FENCE_HEIGHT; // 1.42m
+
+      const frameCarbonMat = new THREE.MeshStandardMaterial({
+        color: '#222832',
+        roughness: 0.44,
+        metalness: 0.42,
+      });
+      const darkSteelMat = new THREE.MeshStandardMaterial({
+        color: '#161b22',
+        roughness: 0.56,
+        metalness: 0.48,
+      });
+      const chromeBoltMat = new THREE.MeshStandardMaterial({
+        color: '#cdd8e4',
+        roughness: 0.22,
+        metalness: 0.86,
+      });
+      const limeClampMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.22,
+        metalness: 0.08,
+        emissive: '#3a4d06',
+        emissiveIntensity: 0.18,
+      });
+      const crownLedMat = new THREE.MeshStandardMaterial({
+        color: '#ff6a1a',
+        emissive: '#ff4810',
+        emissiveIntensity: 2.1,
+        roughness: 0.16,
+      });
+      const fenceGlassMat = new THREE.MeshPhysicalMaterial({
+        map: createArmoredFenceGlassTexture(),
+        color: '#9ee8ee',
+        transparent: true,
+        opacity: 0.88,
+        roughness: 0.07,
+        metalness: 0.12,
+        reflectivity: 0.92,
+        depthWrite: false,
+      });
+
+      // 1. Heavy Bolted Matte-Carbon Base Plinth with dual underside tie-down cutouts
+      const plinthTop = new THREE.Mesh(
+        createRoundedBoxGeometry(TILE_SIZE, 0.075, 0.25, 0.014, 2),
+        frameCarbonMat
+      );
+      plinthTop.position.set(0, 0.105, zEdge);
+      plinthTop.castShadow = true;
+      plinthTop.receiveShadow = true;
+      group.add(plinthTop);
+
+      // 3 lower base foot blocks creating the two crisp underside cutout notches
+      const footCenter = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.072, 0.24), darkSteelMat);
+      footCenter.position.set(0, 0.036, zEdge);
+      footCenter.castShadow = true;
+      group.add(footCenter);
+
+      for (const sx of [-1, 1] as const) {
+        const footOuter = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.072, 0.24), darkSteelMat);
+        footOuter.position.set(sx * 0.84, 0.036, zEdge);
+        footOuter.castShadow = true;
+        group.add(footOuter);
+
+        // Exposed chrome hex anchor bolts on front & rear of each outer plinth foot
+        for (const bz of [-0.09, 0.09]) {
+          for (const bxOff of [-0.055, 0.055]) {
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.022, 6), chromeBoltMat);
+            bolt.position.set(sx * 0.87 + bxOff, 0.15, zEdge + bz);
+            group.add(bolt);
+          }
+        }
+
+        // Compact recessed lower glass sill clamp lugs along bottom sill (x = ±0.56)
+        const sillClamp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.145), darkSteelMat);
+        sillClamp.position.set(sx * 0.56, 0.16, zEdge);
+        group.add(sillClamp);
+      }
+
+      // 2. Symmetrical Heavy Matte-Carbon Vertical Stanchions + 4 Acid-Lime Wrap-Around Collars (NO side button!)
+      const collarGeo = createRoundedBoxGeometry(0.215, 0.125, 0.225, 0.018, 2);
+      for (const side of [-1, 1] as const) {
+        const postX = side * 0.89;
+        const post = new THREE.Mesh(
+          createRoundedBoxGeometry(0.18, fh - 0.11, 0.2, 0.016, 2),
+          frameCarbonMat
+        );
+        post.position.set(postX, 0.11 + (fh - 0.11) * 0.5, zEdge);
+        post.castShadow = true;
+        post.receiveShadow = true;
+        group.add(post);
+
+        // Subtle outer vertical machined recessed flute channel along stanchion edge
+        const outerFlute = new THREE.Mesh(new THREE.BoxGeometry(0.025, fh - 0.24, 0.095), darkSteelMat);
+        outerFlute.position.set(side * 0.975, 0.12 + (fh - 0.24) * 0.5, zEdge);
+        group.add(outerFlute);
+
+        // Upper & lower glossy Acid-Lime (#b8e617) wrap-around clamping collars
+        for (const cy of [0.34, fh - 0.19]) {
+          const collar = new THREE.Mesh(collarGeo, limeClampMat);
+          collar.position.set(postX, cy, zEdge);
+          collar.castShadow = true;
+          group.add(collar);
+        }
+      }
+
+      // 3. Heavy Upper Cross-Beam + Centered Glowing Warm Amber-Orange Crown Light Bar
+      const topRail = new THREE.Mesh(
+        createRoundedBoxGeometry(1.66, 0.088, 0.165, 0.014, 2),
+        frameCarbonMat
+      );
+      topRail.position.set(0, fh - 0.075, zEdge);
+      topRail.castShadow = true;
+      group.add(topRail);
+
+      const bottomSill = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.052, 0.13), darkSteelMat);
+      bottomSill.position.set(0, 0.165, zEdge);
+      group.add(bottomSill);
+
+      // Centered proud dark light-bar housing sitting atop the upper rail
+      const lightHousing = new THREE.Mesh(
+        createRoundedBoxGeometry(0.68, 0.076, 0.145, 0.014, 2),
+        darkSteelMat
+      );
+      lightHousing.position.set(0, fh - 0.012, zEdge);
+      lightHousing.castShadow = true;
+      group.add(lightHousing);
+
+      for (const faceSign of [-1, 1] as const) {
+        const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.036, 0.022), crownLedMat);
+        ledBar.position.set(0, fh - 0.012, zEdge + faceSign * 0.072);
+        group.add(ledBar);
+      }
+
+      // 4. Recessed Inner Dark Glass Retaining Channel + Thick Dual-Face Cyan-Teal Armored Glass Pane
+      const glassCenterY = 0.755;
+      const glassW = 1.59;
+      const glassH = 1.12;
+      for (const sx of [-1, 1] as const) {
+        const sideTrack = new THREE.Mesh(new THREE.BoxGeometry(0.03, glassH + 0.04, 0.09), darkSteelMat);
+        sideTrack.position.set(sx * 0.79, glassCenterY, zEdge);
+        group.add(sideTrack);
+      }
+
+      // Dual-face armored glass planes (separated cleanly by 0.024m for realistic thick laminated glass depth,
+      // and oriented so "AR-08 / TRAXUS // PERIMETER" reads cleanly left-to-right from BOTH sides!)
+      for (const faceSign of [-1, 1] as const) {
+        const pane = new THREE.Mesh(new THREE.PlaneGeometry(glassW, glassH), fenceGlassMat);
+        pane.position.set(0, glassCenterY, zEdge + faceSign * 0.012);
+        if (faceSign < 0) pane.rotation.y = Math.PI;
+        group.add(pane);
+      }
 
       return group;
     }
@@ -17229,6 +17401,7 @@ export class WorldRenderer {
       window_wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
       ramp_wall: { azimuthDeg: 24, elev: 0.28, zoom: 1.56 },
       blast_door: { azimuthDeg: 28, elev: 0.26, zoom: 1.64 },
+      armored_fence: { azimuthDeg: 28, elev: 0.26, zoom: 1.52 },
     };
 
     const preset = THUMB_PRESETS[type] ?? { azimuthDeg: 32, elev: 0.54, zoom: 1.58 };

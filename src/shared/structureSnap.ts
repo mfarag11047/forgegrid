@@ -1,4 +1,5 @@
 import {
+  FENCE_HEIGHT,
   FLOOR_HEIGHT,
   getGroundStructureLevel,
   getStructureSlot,
@@ -202,7 +203,7 @@ function getWallAabb(gx: number, gz: number, level: number, dir: Dir, type: Stru
   const cx = gx * TILE_SIZE;
   const cz = gz * TILE_SIZE;
   const baseY = level * FLOOR_HEIGHT;
-  const h = type === 'ramp_wall' ? FLOOR_HEIGHT + 0.85 : WALL_HEIGHT;
+  const h = type === 'ramp_wall' ? FLOOR_HEIGHT + 0.85 : type === 'armored_fence' ? FENCE_HEIGHT : WALL_HEIGHT;
   const { dx, dz } = dirDelta(dir);
   const edgeX = cx + dx * 0.89;
   const edgeZ = cz + dz * 0.89;

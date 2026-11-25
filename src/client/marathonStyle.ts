@@ -993,6 +993,169 @@ export function createBlastDoorLowerHazardTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-08 Armored Perimeter Fence ballistic glass texture (Marathon 2025 TRAXUS):
+ * Cool cyan-teal tinted armored glass pane with subtle etched micro-grid, hexagonal
+ * ballistic cell clusters, crisp frosted-white "AR-08 / TRAXUS // PERIMETER" stencil,
+ * "+" registration crosshairs, lower-left WARNING hazard badge, and diagonal sheen.
+ */
+export function createArmoredFenceGlassTexture(): THREE.CanvasTexture {
+  const key = 'ar08_armored_fence_glass';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base cyan-teal armored glazing tint with subtle vertical depth gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(128, 194, 198, 0.56)');
+  grad.addColorStop(0.5, 'rgba(92, 166, 174, 0.48)');
+  grad.addColorStop(1, 'rgba(72, 142, 152, 0.58)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle etched technical micro-grid matrix across the armored glazing
+  ctx.strokeStyle = 'rgba(215, 245, 248, 0.12)';
+  ctx.lineWidth = 1;
+  for (let x = 16; x < w; x += 14) {
+    ctx.beginPath();
+    ctx.moveTo(x, 12);
+    ctx.lineTo(x, h - 12);
+    ctx.stroke();
+  }
+  for (let y = 16; y < h; y += 14) {
+    ctx.beginPath();
+    ctx.moveTo(12, y);
+    ctx.lineTo(w - 12, y);
+    ctx.stroke();
+  }
+
+  // Soft diagonal specular reflection band across the right half
+  const sheen = ctx.createLinearGradient(w * 0.42, 0, w * 0.92, h);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  sheen.addColorStop(0.42, 'rgba(235, 250, 255, 0.28)');
+  sheen.addColorStop(0.55, 'rgba(235, 250, 255, 0.08)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.48, 0);
+  ctx.lineTo(w * 0.78, 0);
+  ctx.lineTo(w, h * 0.74);
+  ctx.lineTo(w, h);
+  ctx.lineTo(w * 0.72, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle etched hexagonal ballistic honeycomb clusters (mid-left & upper-right)
+  const drawHex = (cx: number, cy: number, r: number) => {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i + Math.PI / 6;
+      const hx = cx + Math.cos(a) * r;
+      const hy = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = 'rgba(224, 248, 250, 0.34)';
+  ctx.lineWidth = 1.4;
+  for (const [cx, cy] of [
+    [52, 206],
+    [76, 192],
+    [76, 220],
+    [52, 234],
+    [100, 206],
+    [442, 82],
+    [464, 69],
+    [464, 95],
+    [442, 108],
+  ]) {
+    drawHex(cx, cy, 13);
+  }
+
+  // Bold frosted-white upper-left stencil "AR-08" + "TRAXUS // PERIMETER"
+  ctx.fillStyle = 'rgba(242, 248, 250, 0.92)';
+  ctx.textAlign = 'left';
+  ctx.font = '900 56px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-08', 28, 72);
+
+  ctx.font = '800 16px Consolas, "Courier New", monospace';
+  ctx.fillStyle = 'rgba(232, 246, 248, 0.85)';
+  ctx.fillText('TRAXUS // PERIMETER', 30, 96);
+
+  // Secondary lower-right stamp "AR-08 / TRAXUS // PERIMETER" + caution triangle
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(242, 248, 250, 0.88)';
+  ctx.font = '900 26px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-08', w - 28, h - 62);
+  ctx.font = '700 10px Consolas, "Courier New", monospace';
+  ctx.fillText('TRAXUS // PERIMETER', w - 28, h - 48);
+
+  ctx.strokeStyle = 'rgba(232, 246, 248, 0.78)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(w - 118, h - 22);
+  ctx.lineTo(w - 109, h - 38);
+  ctx.lineTo(w - 100, h - 22);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Crisp "+" registration crosshairs in center and perimeter quadrants
+  const drawCross = (cx: number, cy: number) => {
+    ctx.fillStyle = 'rgba(240, 250, 252, 0.76)';
+    ctx.fillRect(cx - 6, cy - 1, 12, 2);
+    ctx.fillRect(cx - 1, cy - 6, 2, 12);
+  };
+  drawCross(w * 0.5, h * 0.44);
+  drawCross(w * 0.5, h * 0.78);
+  drawCross(36, 132);
+  drawCross(w - 36, 132);
+  drawCross(36, h - 84);
+  drawCross(w - 36, h - 84);
+
+  // Lower-left dark WARNING + diagonal hazard stripes badge
+  ctx.fillStyle = 'rgba(18, 24, 31, 0.86)';
+  ctx.fillRect(34, h - 54, 74, 18);
+  ctx.fillStyle = '#eceff2';
+  ctx.textAlign = 'left';
+  ctx.font = '800 11px Consolas, "Courier New", monospace';
+  ctx.fillText('▲ WARNING', 39, h - 41);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(34, h - 33, 74, 11);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(18, 24, 31, 0.88)';
+  for (let x = 22; x < 120; x += 14) {
+    ctx.beginPath();
+    ctx.moveTo(x, h - 22);
+    ctx.lineTo(x + 7, h - 22);
+    ctx.lineTo(x + 14, h - 33);
+    ctx.lineTo(x + 7, h - 33);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Crisp inner beveled glass edge rim highlight
+  ctx.strokeStyle = 'rgba(230, 250, 252, 0.42)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * AR-05 Glass Window Wall armored glazing texture (Marathon 2025 CYBERACME):
  * Crystal-clear cyan-tinted architectural glass (#9ad0ec) with subtle frosted-white
  * Swiss "+" registration crosshairs in each pane quadrant, a thin mid-height frosted

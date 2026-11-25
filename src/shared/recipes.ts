@@ -505,6 +505,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   window_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   ramp_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   blast_door: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  armored_fence: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
 };
 
 export function isPowerCapable(type: BuildingType): boolean {
@@ -1190,6 +1191,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_alt_wire', amount: 1 },
     ],
   },
+  armored_fence: {
+    type: 'armored_fence',
+    code: 'AR-08',
+    name: 'Armored Perimeter Fence AR-08',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 1.4m • Ballistic Armored Glass Barrier',
+    shortDesc:
+      'Fortified Traxus armored-glass perimeter barrier with matte-carbon stanchions, Acid-Lime clamps, and amber crown light bar. Blocks enemy movement and ballistic fire.',
+    color: '#15d4b6',
+    costs: [
+      { item: 'part_deimos_plate', amount: 2 },
+      { item: 'part_poly_conc', amount: 1 },
+    ],
+  },
 };
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
@@ -1292,6 +1309,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   window_wall: { width: 1, depth: 1 },
   ramp_wall: { width: 1, depth: 1 },
   blast_door: { width: 1, depth: 1 },
+  armored_fence: { width: 1, depth: 1 },
 };
 
 /**
@@ -1422,6 +1440,7 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   window_wall: [],
   ramp_wall: [],
   blast_door: [],
+  armored_fence: [],
 };
 
 export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {

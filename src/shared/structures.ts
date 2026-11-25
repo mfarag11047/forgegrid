@@ -3,8 +3,10 @@ import { getTerrainHeight } from './worldGen';
 
 /** Vertical height of one Foundation / Ramp level in meters (2m wide × 1m tall -> 26.57° Satisfactory ramp incline). */
 export const FLOOR_HEIGHT = 1.0;
-/** Vertical height of standard Factory Walls & Glass Windows in meters (2 floor levels). */
+/** Vertical height of standard Factory Walls, Glass Windows & Blast Doors in meters (2 floor levels). */
 export const WALL_HEIGHT = 2.0;
+/** Vertical height of the AR-08 Armored Glass Perimeter Fence in meters (~1.42m defensive waist-to-shoulder barrier). */
+export const FENCE_HEIGHT = 1.42;
 /** Maximum buildable architectural elevation level (24m above datum). */
 export const MAX_STRUCTURE_LEVEL = 24;
 /** Exact ramp incline angle in radians (`atan2(1, 2) ≈ 26.565°`). */
@@ -26,6 +28,7 @@ export const STRUCTURE_TYPES: readonly StructureType[] = [
   'window_wall',
   'ramp_wall',
   'blast_door',
+  'armored_fence',
 ];
 
 export function isStructureType(type: string): type is StructureType {
@@ -37,7 +40,13 @@ export function isFloorStructure(type: StructureType): boolean {
 }
 
 export function isWallStructure(type: StructureType): boolean {
-  return type === 'wall' || type === 'window_wall' || type === 'ramp_wall' || type === 'blast_door';
+  return (
+    type === 'wall' ||
+    type === 'window_wall' ||
+    type === 'ramp_wall' ||
+    type === 'blast_door' ||
+    type === 'armored_fence'
+  );
 }
 
 /** Deterministic unique storage key for a structure entity in `WorldState.structures`. */

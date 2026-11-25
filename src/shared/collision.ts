@@ -2,6 +2,7 @@ import { BUILDING_TRAVERSAL, LocalStairSpec } from './buildingTraversal';
 import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
 import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
 import {
+  FENCE_HEIGHT,
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
@@ -876,7 +877,9 @@ export function resolvePlayerCollisions(
         halfZ: 0.14,
         rotY: -s.dir * (Math.PI / 2),
         minY,
-        maxY: minY + (s.type === 'ramp_wall' ? FLOOR_HEIGHT : WALL_HEIGHT),
+        maxY:
+          minY +
+          (s.type === 'ramp_wall' ? FLOOR_HEIGHT : s.type === 'armored_fence' ? FENCE_HEIGHT : WALL_HEIGHT),
       });
     }
   }
@@ -1269,9 +1272,9 @@ export function raycastCombatObstacles(
     }
   };
 
-  // 1. Player-built Architectural Structures (Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls)
+  // 1. Player-built Architectural Structures (Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls, Blast Doors, Armored Fences)
   for (const s of Object.values(state.structures)) {
-    if (ignoreGlass && (s.type === 'window_wall' || s.type === 'glass_foundation')) {
+    if (ignoreGlass && (s.type === 'window_wall' || s.type === 'glass_foundation' || s.type === 'armored_fence')) {
       continue;
     }
     const sx = s.gx * TILE_SIZE;
@@ -1281,7 +1284,12 @@ export function raycastCombatObstacles(
     }
     const minY = s.level * FLOOR_HEIGHT;
     const maxY =
-      minY + (s.type === 'wall' || s.type === 'window_wall' || s.type === 'blast_door' ? WALL_HEIGHT : FLOOR_HEIGHT);
+      minY +
+      (s.type === 'wall' || s.type === 'window_wall' || s.type === 'blast_door'
+        ? WALL_HEIGHT
+        : s.type === 'armored_fence'
+          ? FENCE_HEIGHT
+          : FLOOR_HEIGHT);
     if (maxY < segMinY || minY > segMaxY) continue;
 
     if (s.type === 'foundation' || s.type === 'glass_foundation') {
@@ -1537,7 +1545,9 @@ export function resolveEnemyMovement(
         halfZ: 0.14,
         rotY: -s.dir * (Math.PI / 2),
         minY,
-        maxY: minY + (s.type === 'ramp_wall' ? FLOOR_HEIGHT : WALL_HEIGHT),
+        maxY:
+          minY +
+          (s.type === 'ramp_wall' ? FLOOR_HEIGHT : s.type === 'armored_fence' ? FENCE_HEIGHT : WALL_HEIGHT),
       });
     }
   }
