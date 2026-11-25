@@ -844,8 +844,29 @@ export function resolvePlayerCollisions(
       });
     } else if (s.type === 'ramp') {
       nearbyRamps.push(s);
+    } else if (s.type === 'blast_door' && s.doorOpen) {
+      // Raised AR-07 Armored Blast Door: solid left/right armored stanchions leaving a 1.56m walk-through portal!
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const rotY = -s.dir * (Math.PI / 2);
+      const c = Math.cos(rotY);
+      const sn = Math.sin(rotY);
+      const cxBase = sx + dx * edgeOffset;
+      const czBase = sz + dz * edgeOffset;
+      for (const sideSign of [-1, 1] as const) {
+        const lx = sideSign * 0.89;
+        obbs.push({
+          cx: cxBase + lx * c,
+          cz: czBase + lx * sn,
+          halfX: 0.11,
+          halfZ: 0.15,
+          rotY,
+          minY,
+          maxY: minY + WALL_HEIGHT,
+        });
+      }
     } else {
-      // Wall, Glass Window Wall, or Ramp Wall snapped along tile edge `s.dir`
+      // Wall, Glass Window Wall, Ramp Wall, or Closed Blast Door snapped along tile edge `s.dir`
       const { dx, dz } = dirDelta(s.dir);
       const edgeOffset = TILE_SIZE * 0.5 - 0.12;
       obbs.push({
@@ -1259,7 +1280,8 @@ export function raycastCombatObstacles(
       continue;
     }
     const minY = s.level * FLOOR_HEIGHT;
-    const maxY = minY + (s.type === 'wall' || s.type === 'window_wall' ? WALL_HEIGHT : FLOOR_HEIGHT);
+    const maxY =
+      minY + (s.type === 'wall' || s.type === 'window_wall' || s.type === 'blast_door' ? WALL_HEIGHT : FLOOR_HEIGHT);
     if (maxY < segMinY || minY > segMaxY) continue;
 
     if (s.type === 'foundation' || s.type === 'glass_foundation') {
@@ -1278,6 +1300,61 @@ export function raycastCombatObstacles(
       );
     } else if (s.type === 'ramp') {
       recordHit(intersectSegmentRamp(ax, ay, az, bx, by, bz, s), 'structure');
+    } else if (s.type === 'blast_door' && s.doorOpen) {
+      // Open AR-07 Blast Door: only the armored side stanchions & overhead header block sight/shots; center portal is open!
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const rotY = -s.dir * (Math.PI / 2);
+      const c = Math.cos(rotY);
+      const sn = Math.sin(rotY);
+      const cxBase = sx + dx * edgeOffset;
+      const czBase = sz + dz * edgeOffset;
+      for (const sideSign of [-1, 1] as const) {
+        const lx = sideSign * 0.89;
+        recordHit(
+          intersectSegmentOBB(
+            ax,
+            ay,
+            az,
+            bx,
+            by,
+            bz,
+            {
+              cx: cxBase + lx * c,
+              cz: czBase + lx * sn,
+              halfX: 0.11,
+              halfZ: 0.15,
+              rotY,
+              minY,
+              maxY,
+            },
+            0.01
+          ),
+          'structure'
+        );
+      }
+      // Overhead lift header housing
+      recordHit(
+        intersectSegmentOBB(
+          ax,
+          ay,
+          az,
+          bx,
+          by,
+          bz,
+          {
+            cx: cxBase,
+            cz: czBase,
+            halfX: TILE_SIZE * 0.5,
+            halfZ: 0.16,
+            rotY,
+            minY: minY + 1.82,
+            maxY: minY + WALL_HEIGHT + 0.06,
+          },
+          0.01
+        ),
+        'structure'
+      );
     } else {
       const { dx, dz } = dirDelta(s.dir);
       const edgeOffset = TILE_SIZE * 0.5 - 0.12;
@@ -1430,6 +1507,26 @@ export function resolveEnemyMovement(
       });
     } else if (s.type === 'ramp') {
       nearbyRamps.push(s);
+    } else if (s.type === 'blast_door' && s.doorOpen) {
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const rotY = -s.dir * (Math.PI / 2);
+      const c = Math.cos(rotY);
+      const sn = Math.sin(rotY);
+      const cxBase = sx + dx * edgeOffset;
+      const czBase = sz + dz * edgeOffset;
+      for (const sideSign of [-1, 1] as const) {
+        const lx = sideSign * 0.89;
+        obbs.push({
+          cx: cxBase + lx * c,
+          cz: czBase + lx * sn,
+          halfX: 0.11,
+          halfZ: 0.15,
+          rotY,
+          minY,
+          maxY: minY + WALL_HEIGHT,
+        });
+      }
     } else {
       const { dx, dz } = dirDelta(s.dir);
       const edgeOffset = TILE_SIZE * 0.5 - 0.12;

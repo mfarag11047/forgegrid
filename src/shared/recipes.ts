@@ -504,6 +504,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   window_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   ramp_wall: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
+  blast_door: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
 };
 
 export function isPowerCapable(type: BuildingType): boolean {
@@ -1172,6 +1173,23 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     color: '#f59e0b',
     costs: [{ item: 'part_deimos_plate', amount: 1 }],
   },
+  blast_door: {
+    type: 'blast_door',
+    code: 'AR-07',
+    name: 'Armored Blast Door AR-07',
+    faction: 'TRAXUS',
+    category: 'architecture',
+    tier: 0,
+    specs: '2m × 2m • Vertical-Lift Bulkhead • [E] Button',
+    shortDesc:
+      'Heavy Traxus vertical-lift armored bulkhead door with wall-mounted actuator button. Seals out enemy fire when closed and raises cleanly overhead when opened.',
+    color: '#b8e617',
+    costs: [
+      { item: 'part_deimos_plate', amount: 3 },
+      { item: 'part_poly_conc', amount: 1 },
+      { item: 'part_alt_wire', amount: 1 },
+    ],
+  },
 };
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
@@ -1273,6 +1291,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   wall: { width: 1, depth: 1 },
   window_wall: { width: 1, depth: 1 },
   ramp_wall: { width: 1, depth: 1 },
+  blast_door: { width: 1, depth: 1 },
 };
 
 /**
@@ -1402,6 +1421,7 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   wall: [],
   window_wall: [],
   ramp_wall: [],
+  blast_door: [],
 };
 
 export function localSideToWorldDir(buildingDir: Dir, side: LocalSide): Dir {

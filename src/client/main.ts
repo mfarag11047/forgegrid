@@ -30,6 +30,7 @@ import {
   POWER_SPECS,
 } from '../shared/recipes';
 import {
+  FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
   isStructureType,
@@ -1444,6 +1445,44 @@ function performPrimaryAction(): void {
   }
 }
 
+const BLAST_DOOR_INTERACT_RANGE = 8.0;
+
+function findInteractableBlastDoor(
+  state: WorldState,
+  target: TargetTile | null
+): { key: string; doorOpen: boolean } | null {
+  if (target?.structureKey) {
+    const st = state.structures[target.structureKey];
+    if (st && st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
+      return { key: target.structureKey, doorOpen: Boolean(st.doorOpen) };
+    }
+  }
+  // Proximity + facing fallback so you can press [E] while facing an open doorway or button jamb
+  const lookX = -Math.sin(controller.yaw);
+  const lookZ = -Math.cos(controller.yaw);
+  let bestKey: string | null = null;
+  let bestOpen = false;
+  let bestDist = 3.2;
+  for (const [sKey, s] of Object.entries(state.structures)) {
+    if (s.type !== 'blast_door') continue;
+    const { dx, dz } = dirDelta(s.dir);
+    const doorX = s.gx * TILE_SIZE + dx * (TILE_SIZE * 0.5 - 0.12);
+    const doorZ = s.gz * TILE_SIZE + dz * (TILE_SIZE * 0.5 - 0.12);
+    const doorY = s.level * FLOOR_HEIGHT + 1.0;
+    const dist = Math.hypot(doorX - controller.position.x, doorY - controller.position.y, doorZ - controller.position.z);
+    if (dist > bestDist) continue;
+    const horizLen = Math.hypot(doorX - controller.position.x, doorZ - controller.position.z);
+    if (horizLen > 0.25) {
+      const dot = ((doorX - controller.position.x) * lookX + (doorZ - controller.position.z) * lookZ) / horizLen;
+      if (dot < 0.35) continue;
+    }
+    bestDist = dist;
+    bestKey = sKey;
+    bestOpen = Boolean(s.doorOpen);
+  }
+  return bestKey ? { key: bestKey, doorOpen: bestOpen } : null;
+}
+
 function performInspectAction(): void {
   if (controller.ridingZipline) {
     controller.detachZipline(false);
@@ -1453,6 +1492,21 @@ function performInspectAction(): void {
 
   const state = transport.getWorldState();
   const target = controller.getTargetTile(renderer, true);
+
+  // Check if aiming at or standing directly in front of an AR-07 Armored Blast Door button
+  const doorHit = findInteractableBlastDoor(state, target);
+  if (doorHit) {
+    const res = transport.sendCommand({
+      type: 'TOGGLE_STRUCTURE_DOOR',
+      playerId: transport.localPlayerId,
+      key: doorHit.key,
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('inspect');
+      if (res.message) ui.showToast(res.message);
+    }
+    return;
+  }
 
   // Check if aiming directly at a close zipline OR standing within grab radius of any deployed zipline
   const lookDirX = -Math.sin(controller.yaw);
@@ -2590,7 +2644,16 @@ function frame(now: number): void {
       }
     } else if (target.structureKey && state.structures[target.structureKey]) {
       const st = state.structures[target.structureKey];
-      ui.setTargetPromptHtml(`${BUILDINGS[st.type].name} (Lvl ${st.level}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+      if (st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
+        const doorAction = st.doorOpen
+          ? `<span style="color:#f97316;font-weight:800">Close</span>`
+          : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+        ui.setTargetPromptHtml(
+          `${inspectGlyph} ${doorAction} ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+        );
+      } else {
+        ui.setTargetPromptHtml(`${BUILDINGS[st.type].name} (Lvl ${st.level}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+      }
     } else if (node) {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';
       const nDef = ITEMS[node.resource];
@@ -2606,7 +2669,15 @@ function frame(now: number): void {
         `${inspectGlyph} <span style="color:#22d3ee;font-weight:800">Ride Zipline</span> (${nearbyZipline.length.toFixed(1)}m)`
       );
     } else {
-      ui.setTargetPromptHtml(null);
+      const nearDoor = findInteractableBlastDoor(state, null);
+      if (nearDoor) {
+        const doorAction = nearDoor.doorOpen
+          ? `<span style="color:#f97316;font-weight:800">Close</span>`
+          : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+        ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+      } else {
+        ui.setTargetPromptHtml(null);
+      }
     }
   } else if (nearbyZipline && activeTool === 'interact') {
     const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
@@ -2621,7 +2692,16 @@ function frame(now: number): void {
       true
     );
   } else {
-    ui.setTargetPromptHtml(null);
+    const nearDoor = !ui.isAnyModalOpen() && activeTool === 'interact' ? findInteractableBlastDoor(state, null) : null;
+    if (nearDoor) {
+      const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+      const doorAction = nearDoor.doorOpen
+        ? `<span style="color:#f97316;font-weight:800">Close</span>`
+        : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+      ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+    } else {
+      ui.setTargetPromptHtml(null);
+    }
   }
 
   // Tint crosshair subtly by active hand/build/dismantle mode

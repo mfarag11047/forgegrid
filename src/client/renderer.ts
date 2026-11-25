@@ -70,6 +70,8 @@ import {
 import {
   BELT_PORT_COLORS,
   createBeltPortBadgeTexture,
+  createBlastDoorFasciaTexture,
+  createBlastDoorLowerHazardTexture,
   createBuildHoloGridTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
@@ -1297,6 +1299,59 @@ export class WorldRenderer {
         this.scene.add(sGroup);
         this.structureMeshes.set(sKey, sGroup);
       }
+
+      // Smooth vertical hydraulic lift & overhead status LED animation for AR-07 Armored Blast Doors!
+      const doorRig = sGroup.userData.doorRig as
+        | {
+            openProgress: number;
+            upperLeaf: THREE.Group;
+            lowerLeaf: THREE.Group;
+            statusLedMat: THREE.MeshStandardMaterial;
+            buttonMat: THREE.MeshStandardMaterial;
+          }
+        | undefined;
+      if (doorRig && s.type === 'blast_door') {
+        const targetOpen = s.doorOpen ? 1 : 0;
+        const step = Math.min(1, syncDt * 2.1);
+        if (doorRig.openProgress < targetOpen) {
+          doorRig.openProgress = Math.min(targetOpen, doorRig.openProgress + step);
+        } else if (doorRig.openProgress > targetOpen) {
+          doorRig.openProgress = Math.max(targetOpen, doorRig.openProgress - step);
+        }
+        const p = doorRig.openProgress;
+        const ease = p * p * (3 - 2 * p);
+
+        // Two-stage vertical hydraulic telescoping into the chunky overhead motor housing:
+        // Stage 1: lower Signal-Orange ribbed panel glides upward behind the white AR-07 slab.
+        // Stage 2: both panels rise & telescope cleanly into the header (clear 1.84m portal, zero roof poke-through!).
+        const lowerLiftPhase = Math.min(1, ease / 0.55);
+        const lowerEase = lowerLiftPhase * lowerLiftPhase * (3 - 2 * lowerLiftPhase);
+        const headerTuckPhase = Math.max(0, (ease - 0.32) / 0.68);
+        const headerEase = headerTuckPhase * headerTuckPhase * (3 - 2 * headerTuckPhase);
+
+        // Upper AR-07 Chalk-White bulkhead leaf (pivots cleanly at top y = 1.84m)
+        const upperScaleY = THREE.MathUtils.lerp(1.0, 0.14, headerEase);
+        doorRig.upperLeaf.scale.set(1, upperScaleY, 1);
+        doorRig.upperLeaf.position.y = THREE.MathUtils.lerp(1.8, 1.97, headerEase);
+
+        // Lower Signal-Orange ribbed armor leaf slides up behind upperLeaf, then tucks inside header
+        const lowerScaleY = THREE.MathUtils.lerp(1.0, 0.12, headerEase);
+        doorRig.lowerLeaf.scale.set(1, lowerScaleY, 1);
+        doorRig.lowerLeaf.position.y =
+          THREE.MathUtils.lerp(0.92, 1.76, lowerEase) + headerEase * 0.2;
+        doorRig.lowerLeaf.visible = ease < 0.96;
+
+        // Overhead horizontal LED strip transitions smoothly: Crimson (Sealed) <-> Acid-Lime (Open)
+        const ledColor = p > 0.5 ? '#b8e617' : '#ff2a4b';
+        doorRig.statusLedMat.color.set(ledColor);
+        doorRig.statusLedMat.emissive.set(ledColor);
+        doorRig.statusLedMat.emissiveIntensity = 1.9 + Math.sin(timeSec * (p > 0.05 && p < 0.95 ? 16 : 3.2)) * 0.35;
+
+        // Tactile wall push-button gently breathes Acid-Lime (bright flare while actuating)
+        doorRig.buttonMat.emissiveIntensity =
+          p > 0.02 && p < 0.98 ? 2.6 : 1.45 + Math.sin(timeSec * 3.8) * 0.25;
+      }
+
       if (dismantleTarget && dismantleTarget.key === sKey && dismantleTarget.progress > 0.01) {
         const amp = 0.02 + dismantleTarget.progress * 0.045;
         sGroup.position.set(swx + Math.sin(timeSec * 58) * amp, sBaseY, swz + Math.cos(timeSec * 52) * amp);
@@ -1747,6 +1802,7 @@ export class WorldRenderer {
       wall: 2.0,
       window_wall: 2.0,
       ramp_wall: 1.0,
+      blast_door: 2.0,
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
@@ -6415,6 +6471,305 @@ export class WorldRenderer {
         if (zSign < 0) plaqueDecal.rotation.y = Math.PI;
         group.add(plaqueDecal);
       }
+
+      return group;
+    }
+
+    if (type === 'blast_door') {
+      // =========================================================================
+      // AR-07 ARMORED BLAST DOOR (TRAXUS // BULKHEAD) — Marathon (2025) Graphic Realism
+      // Exact 3D realization of the user's Nano Banana concept sheet:
+      //  - Heavy matte-carbon stepped side stanchions + exposed gleaming stainless
+      //    vertical hydraulic guide tracks + chunky overhead lift-motor header box
+      //  - 4 glossy molded Acid-Lime (#b8e617) L-shaped corner clamping brackets
+      //  - Overhead horizontal status LED bar (Crimson = Sealed / Acid-Lime = Open)
+      //  - Two-stage vertical-lift armored bulkhead leaf:
+      //      * Upper Chalk-White ceramic armor plate ("AR-07 / TRAXUS // BULKHEAD",
+      //        "+" crosshairs, 4 recessed dark mechanical latch pockets)
+      //      * Lower dark slate-carbon ballistic plate with 2 bold Signal-Orange
+      //        ribbed vertical armor bumper bars, diagonal hazard chevrons & floor lugs
+      //  - Wall-mounted push-button actuator console on the right jamb (both faces!)
+      // =========================================================================
+      const zEdge = -(TILE_SIZE * 0.5 - 0.12);
+
+      const frameCarbonMat = new THREE.MeshStandardMaterial({
+        color: '#222832',
+        roughness: 0.44,
+        metalness: 0.42,
+      });
+      const darkSteelMat = new THREE.MeshStandardMaterial({
+        color: '#161b22',
+        roughness: 0.58,
+        metalness: 0.48,
+      });
+      const railChromeMat = new THREE.MeshStandardMaterial({
+        color: '#cdd8e4',
+        roughness: 0.22,
+        metalness: 0.86,
+      });
+      const whiteArmorMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.chalkWhite,
+        roughness: 0.28,
+        metalness: 0.08,
+      });
+      const fasciaDecalMat = new THREE.MeshStandardMaterial({
+        map: createBlastDoorFasciaTexture(),
+        roughness: 0.28,
+        metalness: 0.06,
+      });
+      const lowerHazardMat = new THREE.MeshStandardMaterial({
+        map: createBlastDoorLowerHazardTexture(),
+        roughness: 0.42,
+        metalness: 0.32,
+      });
+      const orangeRibMat = new THREE.MeshStandardMaterial({
+        color: '#ea6c12',
+        roughness: 0.32,
+        metalness: 0.16,
+      });
+      const limeClampMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        roughness: 0.22,
+        metalness: 0.08,
+        emissive: '#3a4d06',
+        emissiveIntensity: 0.18,
+      });
+      const statusLedMat = new THREE.MeshStandardMaterial({
+        color: '#ff2a4b',
+        emissive: '#ff2a4b',
+        emissiveIntensity: 2.1,
+        roughness: 0.15,
+      });
+      const buttonMat = new THREE.MeshStandardMaterial({
+        color: '#b8e617',
+        emissive: '#9be212',
+        emissiveIntensity: 1.6,
+        roughness: 0.18,
+      });
+      const microLedMat = new THREE.MeshStandardMaterial({
+        color: '#4ade80',
+        emissive: '#22c55e',
+        emissiveIntensity: 1.8,
+        roughness: 0.2,
+      });
+
+      // 1. Heavy Stepped Matte-Carbon Side Stanchions + Exposed Brushed-Steel Vertical Lift Rails
+      for (const side of [-1, 1] as const) {
+        const postX = side * 0.885;
+        const mainPost = new THREE.Mesh(
+          createRoundedBoxGeometry(0.23, WALL_HEIGHT, 0.26, 0.018, 2),
+          frameCarbonMat
+        );
+        mainPost.position.set(postX, WALL_HEIGHT * 0.5, zEdge);
+        mainPost.castShadow = true;
+        mainPost.receiveShadow = true;
+        group.add(mainPost);
+
+        // Flared lower armored kick-base step on outer stanchion
+        const kickBase = new THREE.Mesh(
+          createRoundedBoxGeometry(0.25, 0.72, 0.29, 0.016, 2),
+          frameCarbonMat
+        );
+        kickBase.position.set(postX, 0.36, zEdge);
+        kickBase.castShadow = true;
+        group.add(kickBase);
+
+        // Exposed gleaming stainless-steel vertical hydraulic guide rail along inner doorway jamb
+        const guideChannel = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.82, 0.16), darkSteelMat);
+        guideChannel.position.set(side * 0.765, 0.91, zEdge);
+        group.add(guideChannel);
+
+        for (const rz of [-0.045, 0.045]) {
+          const steelRail = new THREE.Mesh(new THREE.BoxGeometry(0.022, 1.8, 0.026), railChromeMat);
+          steelRail.position.set(side * 0.752, 0.91, zEdge + rz);
+          group.add(steelRail);
+        }
+      }
+
+      // 2. Chunky Overhead Hydraulic Lift-Motor Header Housing
+      const lintelCore = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.22, 0.27), darkSteelMat);
+      lintelCore.position.set(0, 1.91, zEdge);
+      lintelCore.castShadow = true;
+      group.add(lintelCore);
+
+      const headerBox = new THREE.Mesh(
+        createRoundedBoxGeometry(1.44, 0.22, 0.36, 0.022, 2),
+        frameCarbonMat
+      );
+      headerBox.position.set(0, 1.95, zEdge);
+      headerBox.castShadow = true;
+      headerBox.receiveShadow = true;
+      group.add(headerBox);
+
+      // Subtle beveled top cap ridge on header box
+      const headerCap = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.04, 0.3), darkSteelMat);
+      headerCap.position.set(0, 2.06, zEdge);
+      group.add(headerCap);
+
+      // Floor recessed dark steel threshold channel strip
+      const thresholdStrip = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.024, 0.22), darkSteelMat);
+      thresholdStrip.position.set(0, 0.012, zEdge);
+      group.add(thresholdStrip);
+
+      // 3. Four Iconic Glossy Molded Acid-Lime (#b8e617) Corner Clamping Brackets (BOTH sides!)
+      const clampArmH = createRoundedBoxGeometry(0.145, 0.062, 0.055, 0.012, 2);
+      const clampArmV = createRoundedBoxGeometry(0.062, 0.16, 0.055, 0.012, 2);
+      for (const faceSign of [-1, 1] as const) {
+        const cz = zEdge + faceSign * 0.135;
+        for (const sx of [-1, 1] as const) {
+          // Upper inner-corner L-clamp
+          const upH = new THREE.Mesh(clampArmH, limeClampMat);
+          upH.position.set(sx * 0.74, 1.795, cz);
+          group.add(upH);
+          const upV = new THREE.Mesh(clampArmV, limeClampMat);
+          upV.position.set(sx * 0.785, 1.745, cz);
+          group.add(upV);
+
+          // Lower inner-corner L-clamp
+          const loH = new THREE.Mesh(clampArmH, limeClampMat);
+          loH.position.set(sx * 0.74, 0.045, cz);
+          group.add(loH);
+          const loV = new THREE.Mesh(clampArmV, limeClampMat);
+          loV.position.set(sx * 0.785, 0.1, cz);
+          group.add(loV);
+        }
+
+        // 4. Overhead Horizontal Glowing Status LED Bar (Crimson when Sealed -> Acid-Lime when Open!)
+        const ledBezel = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.066, 0.036), darkSteelMat);
+        ledBezel.position.set(0, 1.825, zEdge + faceSign * 0.165);
+        group.add(ledBezel);
+
+        const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.61, 0.038, 0.024), statusLedMat);
+        ledStrip.position.set(0, 1.825, zEdge + faceSign * 0.178);
+        group.add(ledStrip);
+
+        // 5. Tactile Wall-Mounted Manual Push-Button Actuator Console on the right-hand jamb of EACH face!
+        const consoleGroup = new THREE.Group();
+        const btnX = faceSign > 0 ? 0.885 : -0.885;
+        consoleGroup.position.set(btnX, 0.88, zEdge + faceSign * 0.145);
+        if (faceSign < 0) consoleGroup.rotation.y = Math.PI;
+
+        const shroud = new THREE.Mesh(
+          createRoundedBoxGeometry(0.145, 0.23, 0.068, 0.014, 2),
+          darkSteelMat
+        );
+        shroud.castShadow = true;
+        consoleGroup.add(shroud);
+
+        const plateFace = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.185, 0.018), frameCarbonMat);
+        plateFace.position.set(0, 0, 0.032);
+        consoleGroup.add(plateFace);
+
+        // Glowing circular Acid-Lime actuator button
+        const btnRing = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.006, 8, 18), railChromeMat);
+        btnRing.position.set(0, 0.016, 0.044);
+        consoleGroup.add(btnRing);
+
+        const btnCap = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.022, 16), buttonMat);
+        btnCap.rotation.x = Math.PI / 2;
+        btnCap.position.set(0, 0.016, 0.048);
+        consoleGroup.add(btnCap);
+
+        // 3 tiny green status micro-LEDs beneath the push-button
+        for (let li = -1; li <= 1; li++) {
+          const dot = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.012), microLedMat);
+          dot.position.set(li * 0.024, -0.056, 0.044);
+          consoleGroup.add(dot);
+        }
+
+        // Crisp mini white stencil tags above & below button housing
+        const tagTop = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.02, 0.01), whiteArmorMat);
+        tagTop.position.set(0, 0.14, -0.005);
+        consoleGroup.add(tagTop);
+        const tagBot = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.02, 0.01), whiteArmorMat);
+        tagBot.position.set(0, -0.14, -0.005);
+        consoleGroup.add(tagBot);
+
+        group.add(consoleGroup);
+      }
+
+      // 6. Animated Two-Stage Vertical-Lift Armored Bulkhead Door Leaves
+      // Upper Chalk-White Ceramic Plate ("AR-07 / TRAXUS // BULKHEAD") — pivoted at top y = 1.80m
+      const upperLeaf = new THREE.Group();
+      upperLeaf.position.set(0, 1.8, zEdge);
+
+      const upperSlab = new THREE.Mesh(
+        createRoundedBoxGeometry(1.48, 0.9, 0.145, 0.018, 2),
+        whiteArmorMat
+      );
+      upperSlab.position.set(0, -0.45, 0);
+      upperSlab.castShadow = true;
+      upperSlab.receiveShadow = true;
+      upperLeaf.add(upperSlab);
+
+      for (const faceSign of [-1, 1] as const) {
+        const decal = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.85), fasciaDecalMat);
+        decal.position.set(0, -0.45, faceSign * 0.075);
+        if (faceSign < 0) decal.rotation.y = Math.PI;
+        upperLeaf.add(decal);
+
+        // 4 recessed matte-carbon mechanical latch pockets along the bottom edge of the white plate
+        for (const lx of [-0.56, -0.34, 0.34, 0.56]) {
+          const pocketW = Math.abs(lx) > 0.45 ? 0.115 : 0.12;
+          const pocket = new THREE.Mesh(new THREE.BoxGeometry(pocketW, 0.115, 0.022), darkSteelMat);
+          pocket.position.set(lx, -0.78, faceSign * 0.072);
+          upperLeaf.add(pocket);
+          const latchPin = new THREE.Mesh(new THREE.BoxGeometry(pocketW * 0.55, 0.032, 0.024), railChromeMat);
+          latchPin.position.set(lx, -0.76, faceSign * 0.074);
+          upperLeaf.add(latchPin);
+        }
+      }
+      group.add(upperLeaf);
+
+      // Lower Dark Slate-Carbon + Signal-Orange Ribbed Armor Plate — pivoted at top y = 0.92m
+      // Slightly inset behind upperLeaf's ±0.076m ceramic face so it telescopes cleanly UP behind AR-07 with zero clipping!
+      const lowerLeaf = new THREE.Group();
+      lowerLeaf.position.set(0, 0.92, zEdge);
+
+      const lowerSlab = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.9, 0.088), frameCarbonMat);
+      lowerSlab.position.set(0, -0.45, 0);
+      lowerSlab.castShadow = true;
+      lowerSlab.receiveShadow = true;
+      lowerLeaf.add(lowerSlab);
+
+      const ribGeo = createRoundedBoxGeometry(0.135, 0.84, 0.032, 0.011, 2);
+      for (const faceSign of [-1, 1] as const) {
+        const lowerFace = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 0.88), lowerHazardMat);
+        lowerFace.position.set(0, -0.45, faceSign * 0.046);
+        if (faceSign < 0) lowerFace.rotation.y = Math.PI;
+        lowerLeaf.add(lowerFace);
+
+        // 2 bold vertical Signal-Orange ribbed bumper bars with horizontal machined grooves (total extent ±0.066 < upperLeaf ±0.076!)
+        for (const rx of [-0.34, 0.34]) {
+          const rib = new THREE.Mesh(ribGeo, orangeRibMat);
+          rib.position.set(rx, -0.44, faceSign * 0.05);
+          rib.castShadow = true;
+          lowerLeaf.add(rib);
+
+          for (let gi = 0; gi < 7; gi++) {
+            const groove = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.026, 0.008), darkSteelMat);
+            groove.position.set(rx, -0.14 - gi * 0.095, faceSign * 0.064);
+            lowerLeaf.add(groove);
+          }
+
+          // Heavy steel bottom floor locking lug beneath each orange bar
+          const lug = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.085, 0.032), darkSteelMat);
+          lug.position.set(rx, -0.855, faceSign * 0.05);
+          lowerLeaf.add(lug);
+          const lugPin = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.032, 0.036), railChromeMat);
+          lugPin.position.set(rx, -0.865, faceSign * 0.052);
+          lowerLeaf.add(lugPin);
+        }
+      }
+      group.add(lowerLeaf);
+
+      group.userData.doorRig = {
+        openProgress: 0,
+        upperLeaf,
+        lowerLeaf,
+        statusLedMat,
+        buttonMat,
+      };
 
       return group;
     }
@@ -16873,6 +17228,7 @@ export class WorldRenderer {
       wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
       window_wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
       ramp_wall: { azimuthDeg: 24, elev: 0.28, zoom: 1.56 },
+      blast_door: { azimuthDeg: 28, elev: 0.26, zoom: 1.64 },
     };
 
     const preset = THUMB_PRESETS[type] ?? { azimuthDeg: 32, elev: 0.54, zoom: 1.58 };

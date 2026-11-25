@@ -41,7 +41,8 @@ export type StructureType =
   | 'glass_foundation'
   | 'wall'
   | 'window_wall'
-  | 'ramp_wall';
+  | 'ramp_wall'
+  | 'blast_door';
 
 export type MinerBuildingType = 'miner' | 'miner_mk2' | 'miner_mk3';
 export type BeltBuildingType = 'belt' | 'belt_mk2' | 'belt_mk3' | 'belt_mk4' | 'belt_mk5';
@@ -381,8 +382,10 @@ export interface StructureEntity {
   level: number;
   /** Facing direction (uphill direction for ramps; edge side for walls/windows/ramp_walls). */
   dir: Dir;
-  /** `'floor'` for decks/ramps, or `'edge_0'..'edge_3'` for perimeter walls & glass windows. */
+  /** `'floor'` for decks/ramps, or `'edge_0'..'edge_3'` for perimeter walls, windows & blast doors. */
   slot: 'floor' | `edge_${Dir}`;
+  /** True when an architectural `blast_door` is raised open via its wall button. */
+  doorOpen?: boolean;
 }
 
 export interface WorldState {
@@ -436,6 +439,7 @@ export type GameCommand =
   | { type: 'PLACE_STRUCTURE'; playerId: string; structureType: StructureType; gx: number; gz: number; level: number; dir: Dir }
   | { type: 'REMOVE_BUILDING'; playerId: string; gx: number; gz: number }
   | { type: 'REMOVE_STRUCTURE'; playerId: string; key: string }
+  | { type: 'TOGGLE_STRUCTURE_DOOR'; playerId: string; key: string }
   | { type: 'FLUSH_PIPE'; playerId: string; gx: number; gz: number; network?: boolean }
   | { type: 'SET_RECIPE'; playerId: string; gx: number; gz: number; recipeId: string | null }
   | { type: 'HAND_CRAFT'; playerId: string; recipeId: string }

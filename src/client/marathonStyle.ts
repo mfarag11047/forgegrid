@@ -857,6 +857,142 @@ export function createFactoryWallFasciaTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * AR-07 Armored Blast Door upper ceramic bulkhead fascia texture (Marathon 2025 TRAXUS):
+ * Clean Chalk-White (#eceff2) ballistic plate with bold black Swiss-stencil "AR-07",
+ * "TRAXUS // BULKHEAD" sub-stamp, and four corner "+" registration crosshairs.
+ */
+export function createBlastDoorFasciaTexture(): THREE.CanvasTexture {
+  const key = 'ar07_blast_door_fascia';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 320;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#eef1f4');
+  grad.addColorStop(1, '#dce2e8');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.22)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Oversized bold black Swiss-brutalist "AR-07" stencil
+  ctx.fillStyle = '#14181f';
+  ctx.textAlign = 'center';
+  ctx.font = '900 112px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-07', w * 0.5, 162);
+
+  // Crisp corporate sub-stamp "TRAXUS // BULKHEAD"
+  ctx.textAlign = 'left';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.fillText('TRAXUS // BULKHEAD', 84, 198);
+
+  // Subtle vertical stencil break cut through the "0"
+  ctx.fillStyle = '#e5eaef';
+  ctx.fillRect(w * 0.5 + 46, 80, 6, 92);
+
+  // Four crisp "+" registration crosshairs
+  const drawCross = (cx: number, cy: number) => {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(cx - 7, cy - 1.4, 14, 2.8);
+    ctx.fillRect(cx - 1.4, cy - 7, 2.8, 14);
+  };
+  drawCross(36, 46);
+  drawCross(w - 36, 46);
+  drawCross(36, h - 78);
+  drawCross(w - 36, h - 78);
+
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.16)';
+  ctx.fillRect(16, h - 18, w - 32, 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * AR-07 Armored Blast Door lower dark slate ballistic armor texture with Signal-Orange
+ * diagonal hazard chevrons along the bottom threshold lip.
+ */
+export function createBlastDoorLowerHazardTexture(): THREE.CanvasTexture {
+  const key = 'ar07_blast_door_lower_hazard';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 280;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#2d3642';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.35)';
+  ctx.fillRect(0, 0, w, 14);
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.45)';
+  ctx.fillRect(0, h - 46, w, 5);
+
+  ctx.fillStyle = '#526072';
+  for (const bx of [24, w - 24]) {
+    ctx.beginPath();
+    ctx.arc(bx, 34, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Signal-Orange (#ea6c12) symmetric diagonal hazard chevrons along bottom apron
+  const bandTop = h - 98;
+  const bandH = 44;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(12, bandTop, w * 0.5 - 12, bandH);
+  ctx.clip();
+  ctx.fillStyle = '#ea6c12';
+  for (let x = -40; x < w * 0.5 + 40; x += 26) {
+    ctx.beginPath();
+    ctx.moveTo(x, bandTop + bandH);
+    ctx.lineTo(x + 13, bandTop + bandH);
+    ctx.lineTo(x + 28, bandTop);
+    ctx.lineTo(x + 15, bandTop);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(w * 0.5, bandTop, w * 0.5 - 12, bandH);
+  ctx.clip();
+  ctx.fillStyle = '#ea6c12';
+  for (let x = w * 0.5 - 30; x < w + 40; x += 26) {
+    ctx.beginPath();
+    ctx.moveTo(x + 15, bandTop + bandH);
+    ctx.lineTo(x + 28, bandTop + bandH);
+    ctx.lineTo(x + 13, bandTop);
+    ctx.lineTo(x, bandTop);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * AR-05 Glass Window Wall armored glazing texture (Marathon 2025 CYBERACME):
  * Crystal-clear cyan-tinted architectural glass (#9ad0ec) with subtle frosted-white
  * Swiss "+" registration crosshairs in each pane quadrant, a thin mid-height frosted

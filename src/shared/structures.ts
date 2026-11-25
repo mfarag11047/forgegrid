@@ -25,6 +25,7 @@ export const STRUCTURE_TYPES: readonly StructureType[] = [
   'wall',
   'window_wall',
   'ramp_wall',
+  'blast_door',
 ];
 
 export function isStructureType(type: string): type is StructureType {
@@ -36,7 +37,7 @@ export function isFloorStructure(type: StructureType): boolean {
 }
 
 export function isWallStructure(type: StructureType): boolean {
-  return type === 'wall' || type === 'window_wall' || type === 'ramp_wall';
+  return type === 'wall' || type === 'window_wall' || type === 'ramp_wall' || type === 'blast_door';
 }
 
 /** Deterministic unique storage key for a structure entity in `WorldState.structures`. */

@@ -1145,8 +1145,23 @@ export class FactorySimulation {
           level,
           dir: cmd.dir,
           slot,
+          ...(cmd.structureType === 'blast_door' ? { doorOpen: false } : {}),
         };
         return { ok: true, message: `Placed ${def.name}` };
+      }
+
+      case 'TOGGLE_STRUCTURE_DOOR': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const s = this.state.structures[cmd.key];
+        if (!s || s.type !== 'blast_door') {
+          return { ok: false, message: 'No armored door found' };
+        }
+        s.doorOpen = !s.doorOpen;
+        return {
+          ok: true,
+          message: s.doorOpen ? 'AR-07 Blast Door — OPEN' : 'AR-07 Blast Door — SEALED',
+        };
       }
 
       case 'REMOVE_STRUCTURE': {
