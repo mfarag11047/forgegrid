@@ -14,6 +14,9 @@ import {
   SPIRE_CORRIDOR_WALLS,
 } from '../shared/uescSpireComplex';
 import {
+  CLIFF_BRIDGES,
+  CLIFF_MONOLITHS,
+  CLIFF_WATERFALLS,
   getBiomeAt,
   getBiomeWeights,
   getTerrainHeight,
@@ -373,6 +376,10 @@ export class WorldMapRenderer {
     const colUescBase = hexToRgb('#59636e');   // Northern UESC Forward Base poured concrete tarmac
     const colTitanForest = hexToRgb('#5a9c4e'); // Southern Ancient Titan Forest rich emerald canopy floor
     const colTitanCliff = hexToRgb('#343f3c');  // Steep outer Titan Forest granite cliff walls
+    const colSpireLimestone = hexToRgb('#9ea498'); // Pale stepped Cascade Maze Cliffs limestone plateaus
+    const colSpireCliff = hexToRgb('#474e47');  // Steep Maze Cliffs canyon walls
+    const colSpireCharcoal = hexToRgb('#2e3338'); // Towering dark Western Waterfall massif
+    const colSpireSand = hexToRgb('#c2b38f');   // Sandy deep canyon floor
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -488,7 +495,8 @@ export class WorldMapRenderer {
             colCryo.r * bw.cryo_timber +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
-            colTitanForest.r * bw.titan_forest,
+            colTitanForest.r * bw.titan_forest +
+            colSpireLimestone.r * bw.spire_cliffs,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
@@ -497,7 +505,8 @@ export class WorldMapRenderer {
             colCryo.g * bw.cryo_timber +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
-            colTitanForest.g * bw.titan_forest,
+            colTitanForest.g * bw.titan_forest +
+            colSpireLimestone.g * bw.spire_cliffs,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
@@ -506,11 +515,20 @@ export class WorldMapRenderer {
             colCryo.b * bw.cryo_timber +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
-            colTitanForest.b * bw.titan_forest,
+            colTitanForest.b * bw.titan_forest +
+            colSpireLimestone.b * bw.spire_cliffs,
         };
 
         if (bw.titan_forest > 0.2 && slope > 0.45) {
           eCol = lerpRgb(eCol, colTitanCliff, Math.min(0.88, (slope - 0.45) * 1.1) * bw.titan_forest);
+        }
+        if (bw.spire_cliffs > 0.15) {
+          if (slope > 0.45) {
+            const darkW = wx < -414;
+            eCol = lerpRgb(eCol, darkW ? colSpireCharcoal : colSpireCliff, Math.min(0.92, (slope - 0.45) * 1.15) * bw.spire_cliffs);
+          } else if (h < 2.8) {
+            eCol = lerpRgb(eCol, colSpireSand, (1 - h / 2.8) * bw.spire_cliffs * 0.72);
+          }
         }
 
         if (bw.toxic_marsh > 0.15) {
@@ -912,6 +930,59 @@ export class WorldMapRenderer {
       ctx.beginPath();
       ctx.arc(r * 0.42, r * 0.34, 1.35, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    // 2e. Western Cascade Maze Cliffs: Waterfall Plunge Pools, Cascades, Natural Stone Bridges & Monolith Pillars
+    for (const wf of CLIFF_WATERFALLS) {
+      const pp = toPx(wf.poolX, wf.poolZ);
+      ctx.save();
+      ctx.translate(pp.x, pp.y);
+      ctx.fillStyle = 'rgba(38, 168, 178, 0.82)';
+      ctx.strokeStyle = 'rgba(195, 244, 255, 0.85)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(3.5, wf.poolRx * scale), Math.max(3.5, wf.poolRz * scale), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      const lp = toPx(wf.x, wf.z);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
+      ctx.lineWidth = Math.max(2.0, wf.width * 0.22 * scale);
+      ctx.beginPath();
+      ctx.moveTo(lp.x, lp.y);
+      ctx.lineTo(pp.x, pp.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const cb of CLIFF_BRIDGES) {
+      const bp = toPx(cb.x, cb.z);
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+      ctx.rotate(-cb.rotY);
+      const bwPx = Math.max(5.5, cb.length * scale);
+      const bhPx = Math.max(2.2, cb.width * scale);
+      ctx.fillStyle = 'rgba(186, 192, 180, 0.9)';
+      ctx.strokeStyle = 'rgba(42, 48, 44, 0.9)';
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(-bwPx * 0.5, -bhPx * 0.5, bwPx, bhPx);
+      ctx.strokeRect(-bwPx * 0.5, -bhPx * 0.5, bwPx, bhPx);
+      ctx.restore();
+    }
+    for (const cm of CLIFF_MONOLITHS) {
+      const mp = toPx(cm.x, cm.z);
+      ctx.save();
+      ctx.translate(mp.x, mp.y);
+      ctx.rotate(-cm.rotY);
+      const mw = Math.max(3.2, cm.width * scale);
+      const md = Math.max(3.2, cm.depth * scale);
+      ctx.fillStyle = cm.tone === 'charcoal' ? 'rgba(48, 54, 60, 0.92)' : 'rgba(142, 148, 134, 0.92)';
+      ctx.strokeStyle = 'rgba(92, 152, 72, 0.78)';
+      ctx.lineWidth = 0.85;
+      ctx.fillRect(-mw * 0.5, -md * 0.5, mw, md);
+      ctx.strokeRect(-mw * 0.5, -md * 0.5, mw, md);
       ctx.restore();
     }
 

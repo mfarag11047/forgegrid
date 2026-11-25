@@ -216,6 +216,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.yaw = 0.28;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: -0.08 });
+} else if (searchParams.get('spawn') === 'spire_cliffs') {
+  // Standing directly atop the walkable natural limestone canyon skybridge (cb_central_1, y=13.5m) looking across the deep Maze Canyon, monolithic pillars & stepped emerald plateaus (Image 1!)
+  const sx = -332;
+  const sz = -36;
+  const sy = 13.5 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 1.25;
+  controller.pitch = -0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'cliff_waterfall') {
+  // Open sandy eastern shore among electric-blue starburst palms looking cleanly across the turquoise plunge pool at the full 36m 2-tier roaring waterfall & dark charcoal cliffs (Image 2!)
+  const sx = -393;
+  const sz = -23;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = Math.PI * 0.5;
+  controller.pitch = 0.22;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

@@ -1,6 +1,8 @@
 import {
   BiomeId,
   getBiomeAt,
+  SPIRE_CLIFFS_CENTER_X,
+  SPIRE_CLIFFS_CENTER_Z,
   TITAN_FOREST_CENTER_X,
   TITAN_FOREST_CENTER_Z,
   TOXIC_MARSH_CENTER_X,
@@ -102,11 +104,20 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: UESC_BASE_CENTER_X,
     anchorZ: UESC_BASE_CENTER_Z,
   },
+  spire_cliffs: {
+    id: 'spire_cliffs',
+    name: 'Cascade Maze Cliffs',
+    shortName: 'MAZE CLIFFS',
+    color: '#8f9c88',
+    anchorX: SPIRE_CLIFFS_CENTER_X,
+    anchorZ: SPIRE_CLIFFS_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
   'starter_meadow',
   'titan_forest',
+  'spire_cliffs',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

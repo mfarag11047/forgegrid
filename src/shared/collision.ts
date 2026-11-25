@@ -15,6 +15,8 @@ import { DRN_COMPLEX_X, DRN_COMPLEX_Z, getUescDrnComplexLocalOBBs } from './uesc
 import { getUescSpireComplexLocalOBBs, SPIRE_COMPLEX_X, SPIRE_COMPLEX_Z } from './uescSpireComplex';
 import {
   CHUNK_SIZE,
+  CLIFF_BRIDGES,
+  CLIFF_MONOLITHS,
   generateChunkContent,
   getTerrainHeight,
   isChunkBoulderMineable,
@@ -370,6 +372,31 @@ function buildStaticOBBs(): OBBCollider[] {
     const baseY = getTerrainHeight(tc.x, tc.z);
     pushLocalOBB(tc.x, tc.z, tc.rotY, tc.scale, baseY, 0, 0, 4.4, 4.4, -2.5, 5.2);
     pushLocalOBB(tc.x, tc.z, tc.rotY, tc.scale, baseY, 0, 0, 3.1, 3.1, 4.8, 28.0);
+  }
+
+  // 7c. Western Cascade Maze Cliffs Monolithic Rock Pillars & Walkable Natural Stone Canyon Skybridges!
+  for (const cm of CLIFF_MONOLITHS) {
+    const baseY = getTerrainHeight(cm.x, cm.z);
+    list.push({
+      cx: cm.x,
+      cz: cm.z,
+      halfX: cm.width * 0.5,
+      halfZ: cm.depth * 0.5,
+      rotY: cm.rotY,
+      minY: baseY - 3.5,
+      maxY: baseY + cm.height,
+    });
+  }
+  for (const cb of CLIFF_BRIDGES) {
+    list.push({
+      cx: cb.x,
+      cz: cb.z,
+      halfX: cb.length * 0.5,
+      halfZ: cb.width * 0.5,
+      rotY: cb.rotY,
+      minY: cb.deckY - cb.thickness,
+      maxY: cb.deckY,
+    });
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures

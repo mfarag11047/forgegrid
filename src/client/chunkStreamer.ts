@@ -22,6 +22,10 @@ import {
 } from '../shared/uescSpireComplex';
 import {
   CHUNK_SIZE,
+  CLIFF_BRIDGES,
+  CLIFF_MONOLITHS,
+  CLIFF_WATERFALLS,
+  CliffMonolithDef,
   createSeededRandom,
   generateChunkContent,
   getBiomeAt,
@@ -31,6 +35,8 @@ import {
   isChunkBoulderMineable,
   NaturalLandmarkDef,
   OutpostDef,
+  SPIRE_CLIFFS_CENTER_X,
+  SPIRE_CLIFFS_CENTER_Z,
   TITAN_COLOSSUS_TREES,
   TITAN_FOREST_CENTER_X,
   TITAN_FOREST_CENTER_Z,
@@ -283,6 +289,11 @@ export class WorldChunkStreamer {
   private readonly colUescConcrete = new THREE.Color('#5a636d');
   private readonly colTitanForest = new THREE.Color('#6fa354');
   private readonly colTitanCliff = new THREE.Color('#323c3b');
+  private readonly colSpireLimestone = new THREE.Color('#bcc2b4');
+  private readonly colSpireCliffOlive = new THREE.Color('#697264');
+  private readonly colSpireCliffCharcoal = new THREE.Color('#383e43');
+  private readonly colSpireSand = new THREE.Color('#d8c9a5');
+  private readonly colSpireMoss = new THREE.Color('#74a852');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -319,6 +330,31 @@ export class WorldChunkStreamer {
   private violetPlantMat: THREE.MeshStandardMaterial;
   private giantFernMat: THREE.MeshStandardMaterial;
   private titanColossiGroup: THREE.Group | null = null;
+  // Western Cascade Maze Cliffs shared exotic flora & animated waterfall pools
+  private bluePalmTrunkGeo: THREE.BufferGeometry;
+  private bluePalmCrownGeo: THREE.BufferGeometry;
+  private peachLanternGeo: THREE.BufferGeometry;
+  private coralAgaveGeo: THREE.BufferGeometry;
+  private bluePalmTrunkMat: THREE.MeshStandardMaterial;
+  private bluePalmCrownMat: THREE.MeshStandardMaterial;
+  private peachLanternMat: THREE.MeshStandardMaterial;
+  private coralAgaveMat: THREE.MeshStandardMaterial;
+  private spireCliffsGroup: THREE.Group | null = null;
+  private cliffWaterfallTex: THREE.CanvasTexture | null = null;
+  private cliffMistPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    originX: number;
+    originY: number;
+    originZ: number;
+    phase: number;
+    speed: number;
+    riseH: number;
+    driftX: number;
+    driftZ: number;
+    baseScale: number;
+  }> = [];
+  private cliffAnimTime = 0;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -883,8 +919,91 @@ export class WorldChunkStreamer {
       side: THREE.DoubleSide,
     });
 
+    // Western Cascade Maze Cliffs Exotic Flora Geometries & Materials (Images 1 & 2!)
+    // 1) Electric-Blue Starburst Palm: slender ringed golden-tan trunk + vivid spiky cyan-cobalt crown!
+    const palmTrunkPts = [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.06, 0.35, 0.02),
+      new THREE.Vector3(-0.04, 0.72, -0.03),
+      new THREE.Vector3(0, 1.0, 0),
+    ];
+    this.bluePalmTrunkGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(palmTrunkPts), 7, 0.13, 6, false);
+    this.bluePalmTrunkMat = new THREE.MeshStandardMaterial({ color: '#b89e74', roughness: 0.82 });
+
+    const palmCrownParts: THREE.BufferGeometry[] = [];
+    // 16 radiating electric-blue sword fronds forming a dramatic starburst crown (Image 2 bottom!)
+    for (let f = 0; f < 16; f++) {
+      const tier = f < 8 ? 0 : f < 13 ? 1 : 2;
+      const countInTier = tier === 0 ? 8 : tier === 1 ? 5 : 3;
+      const idx = tier === 0 ? f : tier === 1 ? f - 8 : f - 13;
+      const a = (idx / countInTier) * Math.PI * 2 + tier * 0.42;
+      const pitch = tier === 0 ? 1.05 : tier === 1 ? 0.62 : 0.22;
+      const len = tier === 0 ? 1.65 : tier === 1 ? 1.48 : 1.18;
+      const frond = new THREE.ConeGeometry(0.24, len, 4);
+      frond.scale(1.0, 1.0, 0.35);
+      frond.translate(0, len * 0.5, 0);
+      frond.rotateX(pitch);
+      frond.rotateY(a);
+      palmCrownParts.push(frond);
+    }
+    this.bluePalmCrownGeo = mergeStaticGeos(palmCrownParts);
+    for (const p of palmCrownParts) p.dispose();
+    this.bluePalmCrownMat = new THREE.MeshStandardMaterial({
+      color: '#20a4f3',
+      emissive: '#0c4e94',
+      emissiveIntensity: 0.28,
+      roughness: 0.42,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+
+    // 2) Glowing Peach-Amber Lantern Blossoms (Image 1 bottom-left foreground!)
+    const lanternParts: THREE.BufferGeometry[] = [];
+    for (let b = 0; b < 3; b++) {
+      const a = (b / 3) * Math.PI * 2 + 0.3;
+      const r = b === 0 ? 0.05 : 0.36;
+      const h = b === 0 ? 1.05 : 0.68 + b * 0.14;
+      const stem = new THREE.CylinderGeometry(0.035, 0.055, h, 5);
+      stem.translate(Math.cos(a) * r, h * 0.5, Math.sin(a) * r);
+      lanternParts.push(stem);
+      const bulb = new THREE.DodecahedronGeometry(b === 0 ? 0.32 : 0.24, 1);
+      bulb.scale(1.05, 0.85, 1.05);
+      bulb.translate(Math.cos(a) * r, h + 0.14, Math.sin(a) * r);
+      lanternParts.push(bulb);
+    }
+    this.peachLanternGeo = mergeStaticGeos(lanternParts);
+    for (const p of lanternParts) p.dispose();
+    this.peachLanternMat = new THREE.MeshStandardMaterial({
+      color: '#ffba7a',
+      emissive: '#eb7a34',
+      emissiveIntensity: 0.44,
+      roughness: 0.4,
+    });
+
+    // 3) Coral-Salmon Spiky Canyon Agave Rosettes (Images 1 & 2 ground flora!)
+    const agaveParts: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < 10; s++) {
+      const a = (s / 10) * Math.PI * 2;
+      const blade = new THREE.ConeGeometry(0.18, 0.95 + (s % 2) * 0.25, 4);
+      blade.scale(1.0, 1.0, 0.32);
+      blade.translate(0, 0.48, 0);
+      blade.rotateX(0.75 + (s % 2) * 0.35);
+      blade.rotateY(a);
+      agaveParts.push(blade);
+    }
+    this.coralAgaveGeo = mergeStaticGeos(agaveParts);
+    for (const p of agaveParts) p.dispose();
+    this.coralAgaveMat = new THREE.MeshStandardMaterial({
+      color: '#d97664',
+      emissive: '#4d1f19',
+      emissiveIntensity: 0.16,
+      roughness: 0.58,
+      side: THREE.DoubleSide,
+    });
+
     this.initUescCompoundHorizonAssets();
     this.initTitanForestColossi();
+    this.initSpireCliffsFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -928,6 +1047,31 @@ export class WorldChunkStreamer {
     if (this.titanColossiGroup) {
       const titanDist = Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z);
       this.titanColossiGroup.visible = titanDist <= 520;
+    }
+    if (this.spireCliffsGroup) {
+      const cliffDist = Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z);
+      const visible = cliffDist <= 560;
+      this.spireCliffsGroup.visible = visible;
+      if (visible) {
+        this.cliffAnimTime += dt;
+        if (this.cliffWaterfallTex) {
+          // Scroll roaring white-water cascades continuously downward!
+          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+        }
+        if (cliffDist <= 340) {
+          for (const puff of this.cliffMistPuffs) {
+            const cycle = (this.cliffAnimTime * puff.speed + puff.phase) % 1;
+            puff.sprite.position.set(
+              puff.originX + puff.driftX * cycle,
+              puff.originY + puff.riseH * cycle,
+              puff.originZ + puff.driftZ * cycle
+            );
+            const s = puff.baseScale * (0.72 + cycle * 1.15);
+            puff.sprite.scale.set(s, s * 0.82, 1);
+            puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.52;
+          }
+        }
+      }
     }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
@@ -1164,6 +1308,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.titanColossiGroup);
     }
+    if (
+      this.spireCliffsGroup &&
+      this.spireCliffsGroup.visible &&
+      Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) <= maxRange + 195
+    ) {
+      out.push(this.spireCliffsGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1309,7 +1460,8 @@ export class WorldChunkStreamer {
           colCryo.r * bw.cryo_timber +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
-          colTitanForest.r * bw.titan_forest,
+          colTitanForest.r * bw.titan_forest +
+          this.colSpireLimestone.r * bw.spire_cliffs,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
@@ -1317,7 +1469,8 @@ export class WorldChunkStreamer {
           colCryo.g * bw.cryo_timber +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
-          colTitanForest.g * bw.titan_forest,
+          colTitanForest.g * bw.titan_forest +
+          this.colSpireLimestone.g * bw.spire_cliffs,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
@@ -1325,7 +1478,8 @@ export class WorldChunkStreamer {
           colCryo.b * bw.cryo_timber +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
-          colTitanForest.b * bw.titan_forest
+          colTitanForest.b * bw.titan_forest +
+          this.colSpireLimestone.b * bw.spire_cliffs
       );
 
       // Ancient Titan Forest: dark mossy granite cliff risers framing bright emerald grassy tabletops (Image 4!)
@@ -1334,6 +1488,26 @@ export class WorldChunkStreamer {
         if (slopeMag > 0.42) {
           const cliffRockT = Math.min(0.92, (slopeMag - 0.42) * 1.15) * bw.titan_forest;
           tmp.lerp(colTitanCliff, cliffRockT);
+        }
+      }
+
+      // Western Cascade Maze Cliffs: pale limestone terraces + lush mossy ledge caps + sandy canyon floor +
+      // craggy olive-slate & towering dark-charcoal waterfall cliffs (Images 1 & 2!)
+      if (bw.spire_cliffs > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (slopeMag > 0.42) {
+          // Sheer rock cliff walls: dark charcoal on the Western Waterfall Massif, olive-grey slate across Maze Canyons
+          const cliffWallT = Math.min(0.96, (slopeMag - 0.42) * 1.15) * bw.spire_cliffs;
+          const darkMassifT = Math.max(0, Math.min(1, (-414 - wx) / 36));
+          tmp.lerp(darkMassifT > 0.45 ? this.colSpireCliffCharcoal : this.colSpireCliffOlive, cliffWallT);
+        } else if (wy < 2.8) {
+          // Warm sandy canyon floor & reflective waterfall pool shores
+          const sandT = (1 - wy / 2.8) * bw.spire_cliffs * 0.72;
+          tmp.lerp(this.colSpireSand, sandT);
+        } else if (wy > 14) {
+          // Patchy sunlit mossy grass clinging to flat elevated plateau shelves
+          const mossPatch = 0.5 + 0.5 * Math.sin(wx * 0.08 + wz * 0.07) * Math.cos(wx * 0.05 - wz * 0.09);
+          tmp.lerp(this.colSpireMoss, mossPatch * 0.58 * bw.spire_cliffs);
         }
       }
 
@@ -1353,12 +1527,13 @@ export class WorldChunkStreamer {
         tmp.lerp(colValleyLush, valleyGreenT);
       }
 
+      const mtnTintScale = 1 - bw.spire_cliffs * 0.85;
       if (wy >= 8 && wy < 20) {
-        tmp.lerp(colHill, ((wy - 8) / 12) * 0.45);
+        tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
       } else if (wy >= 20 && wy < 42) {
-        tmp.lerp(colMountain, (wy - 20) / 22);
+        tmp.lerp(colMountain, ((wy - 20) / 22) * mtnTintScale);
       } else if (wy >= 42) {
-        tmp.copy(colMountain).lerp(colPeak, Math.min(1, (wy - 42) / 26));
+        tmp.lerp(colPeak, Math.min(1, (wy - 42) / 26) * mtnTintScale);
       }
 
       colors[i * 3] = tmp.r;
@@ -1811,6 +1986,78 @@ export class WorldChunkStreamer {
       gfInst.frustumCulled = false;
       macroGroup.add(gfInst);
       disposables.push(gfInst);
+    }
+
+    // --- Western Cascade Maze Cliffs: GPU-Instanced Electric-Blue Starburst Palms (Image 2!) ---
+    if (content.bluePalms.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(this.bluePalmTrunkGeo, this.bluePalmTrunkMat, content.bluePalms.length);
+      const crownInst = new THREE.InstancedMesh(this.bluePalmCrownGeo, this.bluePalmCrownMat, content.bluePalms.length);
+      for (let i = 0; i < content.bluePalms.length; i++) {
+        const bp = content.bluePalms[i];
+        this.dummy.position.set(bp.x, bp.y - 0.12, bp.z);
+        this.dummy.rotation.set(bp.leanX, bp.rotY, bp.leanZ);
+        this.dummy.scale.set(bp.crownScale * 0.92, bp.height, bp.crownScale * 0.92);
+        this.dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, this.dummy.matrix);
+
+        const topX = bp.x + Math.sin(bp.leanZ) * -bp.height * 0.95;
+        const topZ = bp.z + Math.sin(bp.leanX) * bp.height * 0.95;
+        const topY = bp.y + bp.height * Math.cos(Math.hypot(bp.leanX, bp.leanZ)) - 0.15;
+        this.dummy.position.set(topX, topY, topZ);
+        this.dummy.rotation.set(bp.leanX * 0.65, bp.rotY, bp.leanZ * 0.65);
+        this.dummy.scale.setScalar(bp.crownScale);
+        this.dummy.updateMatrix();
+        crownInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      trunkInst.computeBoundingSphere();
+      trunkInst.castShadow = true;
+      trunkInst.frustumCulled = false;
+      crownInst.instanceMatrix.needsUpdate = true;
+      crownInst.computeBoundingSphere();
+      crownInst.castShadow = true;
+      crownInst.frustumCulled = false;
+      macroGroup.add(trunkInst);
+      macroGroup.add(crownInst);
+      disposables.push(trunkInst, crownInst);
+    }
+
+    // --- Western Cascade Maze Cliffs: Glowing Peach-Amber Lantern Blossoms & Coral Agaves (Images 1 & 2!) ---
+    if (content.cliffBlossoms.length > 0) {
+      const lanterns = content.cliffBlossoms.filter((c) => c.kind === 'peach_lantern');
+      const agaves = content.cliffBlossoms.filter((c) => c.kind === 'coral_agave');
+      if (lanterns.length > 0) {
+        const lInst = new THREE.InstancedMesh(this.peachLanternGeo, this.peachLanternMat, lanterns.length);
+        for (let i = 0; i < lanterns.length; i++) {
+          const item = lanterns[i];
+          this.dummy.position.set(item.x, item.y - 0.05, item.z);
+          this.dummy.rotation.set(0, item.rotY, 0);
+          this.dummy.scale.setScalar(item.scale);
+          this.dummy.updateMatrix();
+          lInst.setMatrixAt(i, this.dummy.matrix);
+        }
+        lInst.instanceMatrix.needsUpdate = true;
+        lInst.computeBoundingSphere();
+        lInst.frustumCulled = false;
+        detailGroup.add(lInst);
+        disposables.push(lInst);
+      }
+      if (agaves.length > 0) {
+        const aInst = new THREE.InstancedMesh(this.coralAgaveGeo, this.coralAgaveMat, agaves.length);
+        for (let i = 0; i < agaves.length; i++) {
+          const item = agaves[i];
+          this.dummy.position.set(item.x, item.y - 0.05, item.z);
+          this.dummy.rotation.set(0, item.rotY, 0);
+          this.dummy.scale.setScalar(item.scale);
+          this.dummy.updateMatrix();
+          aInst.setMatrixAt(i, this.dummy.matrix);
+        }
+        aInst.instanceMatrix.needsUpdate = true;
+        aInst.computeBoundingSphere();
+        aInst.frustumCulled = false;
+        detailGroup.add(aInst);
+        disposables.push(aInst);
+      }
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -6208,5 +6455,427 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.titanColossiGroup = group;
+  }
+
+  /** Generates a vertical seamless foaming white-water waterfall cascade texture for animated cliff waterfalls. */
+  private createWaterfallTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    // Luminous translucent glacial cyan-white base
+    const grad = ctx.createLinearGradient(0, 0, 128, 0);
+    grad.addColorStop(0.0, 'rgba(205, 240, 248, 0.35)');
+    grad.addColorStop(0.14, 'rgba(225, 248, 255, 0.88)');
+    grad.addColorStop(0.5, 'rgba(244, 252, 255, 0.96)');
+    grad.addColorStop(0.86, 'rgba(225, 248, 255, 0.88)');
+    grad.addColorStop(1.0, 'rgba(205, 240, 248, 0.35)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 256);
+
+    // Seamless vertical rushing white-water foam ribbons & turquoise depth troughs
+    const rand = createSeededRandom(4409);
+    for (let i = 0; i < 42; i++) {
+      const x = 6 + rand() * 116;
+      const w = 2 + rand() * 7;
+      const y = rand() * 256;
+      const h = 48 + rand() * 110;
+      const bright = rand() > 0.32;
+      ctx.fillStyle = bright ? 'rgba(255, 255, 255, 0.72)' : 'rgba(128, 198, 214, 0.42)';
+      ctx.fillRect(x, y, w, h);
+      if (y + h > 256) {
+        ctx.fillRect(x, y - 256, w, h);
+      }
+    }
+    // Horizontal frothy plunge surges
+    for (let i = 0; i < 16; i++) {
+      const y = rand() * 256;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fillRect(8, y, 112, 4 + rand() * 7);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2.2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** Soft glowing white-cyan radial spray puff texture for roaring waterfall plunge mist. */
+  private createWaterfallMistTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    const g = ctx.createRadialGradient(48, 48, 4, 48, 48, 46);
+    g.addColorStop(0.0, 'rgba(242, 252, 255, 0.92)');
+    g.addColorStop(0.45, 'rgba(205, 238, 248, 0.52)');
+    g.addColorStop(1.0, 'rgba(180, 224, 240, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 96, 96);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the Western Cascade Maze Cliffs (`spire_cliffs`):
+   * - 14 Towering chiseled limestone, olive-slate & dark-charcoal monolithic cliff pillars with clinging moss & bushy tops (Image 1!)
+   * - 5 Walkable weathered pale-limestone natural stone canyon skybridges spanning deep chasms (Image 1!)
+   * - 4 Roaring multi-tier animated white-water waterfalls with mid-cliff splitting rocks, rising spray mist & reflective turquoise plunge pools (Image 2!)
+   */
+  private initSpireCliffsFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(6129);
+
+    const rockMats: Record<CliffMonolithDef['tone'], THREE.MeshStandardMaterial> = {
+      limestone: new THREE.MeshStandardMaterial({ color: '#8e9487', roughness: 0.88, metalness: 0.04 }),
+      olive_slate: new THREE.MeshStandardMaterial({ color: '#6b7367', roughness: 0.9, metalness: 0.05 }),
+      charcoal: new THREE.MeshStandardMaterial({ color: '#393e42', roughness: 0.92, metalness: 0.08 }),
+    };
+    const rockDarkMats: Record<CliffMonolithDef['tone'], THREE.MeshStandardMaterial> = {
+      limestone: new THREE.MeshStandardMaterial({ color: '#6e7568', roughness: 0.92, metalness: 0.04 }),
+      olive_slate: new THREE.MeshStandardMaterial({ color: '#4f574c', roughness: 0.92, metalness: 0.06 }),
+      charcoal: new THREE.MeshStandardMaterial({ color: '#272b2e', roughness: 0.94, metalness: 0.08 }),
+    };
+    const bridgeTopMat = new THREE.MeshStandardMaterial({ color: '#a8ada2', roughness: 0.86, metalness: 0.03 });
+    const bridgeUnderMat = new THREE.MeshStandardMaterial({ color: '#636b5f', roughness: 0.92, metalness: 0.05 });
+    const sandPatchMat = new THREE.MeshStandardMaterial({ color: '#d4c39c', roughness: 0.92 });
+    const mossPatchMat = new THREE.MeshStandardMaterial({ color: '#468232', roughness: 0.88 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: '#2d5c28', roughness: 0.86 });
+    const bushBrightMat = new THREE.MeshStandardMaterial({ color: '#589c3b', roughness: 0.84 });
+
+    // 1. 14 Towering Monolithic Sculpted Cliff Pillars (Image 1!)
+    for (const cm of CLIFF_MONOLITHS) {
+      const pillar = new THREE.Group();
+      const baseY = getTerrainHeight(cm.x, cm.z);
+      pillar.position.set(cm.x, baseY, cm.z);
+      pillar.rotation.y = cm.rotY;
+      group.add(pillar);
+
+      const mainMat = rockMats[cm.tone];
+      const darkMat = rockDarkMats[cm.tone];
+
+      // Main chiseled vertical monolith shaft sinking -4m into ground so sloped canyon pillars never float
+      const coreH = cm.height + 4.0;
+      const core = new THREE.Mesh(new THREE.BoxGeometry(cm.width, coreH, cm.depth), mainMat);
+      core.position.y = cm.height * 0.5 - 2.0;
+      core.castShadow = true;
+      core.receiveShadow = true;
+      pillar.add(core);
+
+      // Angled corner buttresses & stepped geological strata ribs breaking up the silhouette into rugged natural rock!
+      const strataLevels = 4;
+      for (let s = 0; s < strataLevels; s++) {
+        const sy = (s / strataLevels) * cm.height * 0.85 + 2.5;
+        const sh = 3.2 + rand() * 3.8;
+        const wFactor = 1.06 + (s === 0 ? 0.16 : (rand() - 0.35) * 0.14);
+        const dFactor = 1.06 + (s === 0 ? 0.16 : (rand() - 0.35) * 0.14);
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(cm.width * wFactor, sh, cm.depth * dFactor),
+          s % 2 === 0 ? darkMat : mainMat
+        );
+        slab.position.set((rand() - 0.5) * 0.7, sy, (rand() - 0.5) * 0.7);
+        slab.rotation.y = (rand() - 0.5) * 0.18;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        pillar.add(slab);
+      }
+
+      // Clinging bright emerald moss patches stuck onto sheer vertical pillar faces (Image 1 foreground detail!)
+      for (let m = 0; m < 6; m++) {
+        const face = m % 4;
+        const my = 3.0 + rand() * (cm.height - 6.0);
+        const mw = 0.9 + rand() * 1.3;
+        const mh = 0.85 + rand() * 1.4;
+        const moss = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 0), mossPatchMat);
+        moss.scale.set(mw, mh, 0.32);
+        if (face === 0) moss.position.set((rand() - 0.5) * cm.width * 0.65, my, cm.depth * 0.52);
+        else if (face === 1) moss.position.set((rand() - 0.5) * cm.width * 0.65, my, -cm.depth * 0.52);
+        else if (face === 2) {
+          moss.position.set(cm.width * 0.52, my, (rand() - 0.5) * cm.depth * 0.65);
+          moss.rotation.y = Math.PI * 0.5;
+        } else {
+          moss.position.set(-cm.width * 0.52, my, (rand() - 0.5) * cm.depth * 0.65);
+          moss.rotation.y = Math.PI * 0.5;
+        }
+        pillar.add(moss);
+      }
+
+      // Pale weathered flat limestone cap + lush green mossy bushes crowning the summit!
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(cm.width * 1.03, 0.9, cm.depth * 1.03), bridgeTopMat);
+      cap.position.y = cm.height - 0.35;
+      cap.receiveShadow = true;
+      pillar.add(cap);
+
+      for (let b = 0; b < 3; b++) {
+        const bush = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(1.1 + rand() * 0.9, 1),
+          b % 2 === 0 ? bushMat : bushBrightMat
+        );
+        bush.scale.set(1.25, 0.72, 1.15);
+        bush.position.set(
+          (rand() - 0.5) * cm.width * 0.6,
+          cm.height + 0.55,
+          (rand() - 0.5) * cm.depth * 0.6
+        );
+        bush.castShadow = true;
+        pillar.add(bush);
+      }
+    }
+
+    // 2. 5 Walkable Natural Weathered-Limestone Canyon Skybridges (Image 1 center bridge!)
+    for (const cb of CLIFF_BRIDGES) {
+      const bridge = new THREE.Group();
+      bridge.position.set(cb.x, cb.deckY, cb.z);
+      bridge.rotation.y = cb.rotY;
+      group.add(bridge);
+
+      // Walkable flat pale-limestone top slab matching collision.ts OBB exactly
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(cb.length, cb.thickness * 0.55, cb.width), bridgeTopMat);
+      deck.position.y = -cb.thickness * 0.275;
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      bridge.add(deck);
+
+      // Rough cantilevered fractured rock underside ribs & tapered arch abutments at both ends
+      const underCore = new THREE.Mesh(
+        new THREE.BoxGeometry(cb.length * 0.94, cb.thickness * 0.55, cb.width * 0.86),
+        bridgeUnderMat
+      );
+      underCore.position.y = -cb.thickness * 0.78;
+      underCore.castShadow = true;
+      bridge.add(underCore);
+
+      for (const endSign of [-1, 1]) {
+        // Tapered rocky arch brackets anchoring each bridge end deep into opposing canyon walls
+        const haunch = new THREE.Mesh(
+          new THREE.BoxGeometry(cb.length * 0.28, cb.thickness * 2.2, cb.width * 1.08),
+          bridgeUnderMat
+        );
+        haunch.position.set(endSign * cb.length * 0.38, -cb.thickness * 1.45, 0);
+        haunch.rotation.z = endSign * 0.26;
+        haunch.castShadow = true;
+        bridge.add(haunch);
+      }
+
+      // Warm sandy dust clearing patch on top of the pale limestone bridge (Image 1 detail!)
+      const sand = new THREE.Mesh(new THREE.CylinderGeometry(cb.width * 0.34, cb.width * 0.36, 0.08, 9), sandPatchMat);
+      sand.position.set(0.5, 0.03, 0);
+      sand.scale.set(1.4, 1, 0.85);
+      bridge.add(sand);
+
+      // Low dark-green mossy bushes clinging along the outer stone bridge rims
+      for (let b = 0; b < 6; b++) {
+        const bx = -cb.length * 0.38 + (b / 5) * cb.length * 0.76;
+        const side = b % 2 === 0 ? 1 : -1;
+        const rimBush = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.65 + (b % 3) * 0.18, 0),
+          b % 3 === 0 ? bushBrightMat : bushMat
+        );
+        rimBush.scale.set(1.2, 0.65, 0.95);
+        rimBush.position.set(bx, 0.25, side * (cb.width * 0.44));
+        bridge.add(rimBush);
+      }
+    }
+
+    // 3. 4 Roaring Multi-Tier Animated Waterfalls & Reflective Turquoise Plunge Pools (Image 2!)
+    this.cliffWaterfallTex = this.createWaterfallTexture();
+    const mistTex = this.createWaterfallMistTexture();
+    const waterfallMat = new THREE.MeshStandardMaterial({
+      map: this.cliffWaterfallTex,
+      color: '#f2fcff',
+      emissive: '#88d4e8',
+      emissiveIntensity: 0.34,
+      roughness: 0.24,
+      metalness: 0.06,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: '#f4fdff',
+      emissive: '#b4e8f5',
+      emissiveIntensity: 0.4,
+      roughness: 0.35,
+      transparent: true,
+      opacity: 0.82,
+    });
+    const cliffPoolWaterMat = new THREE.MeshStandardMaterial({
+      color: '#2b8f94',
+      emissive: '#104952',
+      emissiveIntensity: 0.28,
+      roughness: 0.14,
+      metalness: 0.36,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const splitRockMat = rockDarkMats.charcoal;
+
+    for (const wf of CLIFF_WATERFALLS) {
+      const wfGroup = new THREE.Group();
+      wfGroup.position.set(wf.x, 0, wf.z);
+      wfGroup.rotation.y = wf.rotY;
+      group.add(wfGroup);
+
+      const dirX = Math.sin(wf.rotY);
+      const dirZ = Math.cos(wf.rotY);
+      const upperDrop = Math.max(4, wf.topY - wf.midShelfY);
+      const lowerDrop = Math.max(4, wf.midShelfY - wf.bottomY);
+      const lipZ = 2.6; // Project lip cleanly clear of sheer terrain cliff riser!
+      const upperReach = wf.outReach * 0.42;
+      const midZ = lipZ + upperReach;
+      const lowerHoriz = Math.max(2.6, wf.outReach * 0.48);
+      const impactZ = midZ + 1.8 + lowerHoriz;
+
+      // Sculpted dark-charcoal sheer flanking cliff shoulders & rock gorge framing both sides of the cascade (Image 2!)
+      for (const side of [-1, 1]) {
+        const flankH = wf.topY + 4.5;
+        const flank = new THREE.Mesh(
+          new THREE.BoxGeometry(8.5, flankH, 10.5),
+          side < 0 ? splitRockMat : rockMats.charcoal
+        );
+        flank.position.set(side * (wf.width * 0.5 + 3.6), flankH * 0.5 - 2.0, lipZ - 1.2);
+        flank.rotation.y = side * 0.14;
+        flank.castShadow = true;
+        flank.receiveShadow = true;
+        wfGroup.add(flank);
+
+        // Lower jagged buttress jutting out beside the mid-shelf & plunge pool
+        const lowerButtress = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(4.8, 0),
+          rockDarkMats.charcoal
+        );
+        lowerButtress.scale.set(1.0, 2.2, 1.1);
+        lowerButtress.position.set(side * (wf.width * 0.54 + 2.4), wf.midShelfY * 0.55, midZ + 0.6);
+        lowerButtress.castShadow = true;
+        wfGroup.add(lowerButtress);
+      }
+
+      // Solid dark cliff backwall directly behind both waterfall tiers so no terrain slope pokes through!
+      const backWall = new THREE.Mesh(
+        new THREE.BoxGeometry(wf.width * 1.15, wf.topY + 2.0, 5.5),
+        splitRockMat
+      );
+      backWall.position.set(0, wf.topY * 0.5 - 1.0, lipZ - 3.0);
+      backWall.receiveShadow = true;
+      wfGroup.add(backWall);
+
+      // Upper foaming crest apron curving gracefully over the cliff lip
+      const crest = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.75, 1.75, wf.width * 0.96, 10, 1, false, 0, Math.PI * 0.5),
+        waterfallMat
+      );
+      crest.rotation.z = Math.PI * 0.5;
+      crest.position.set(0, wf.topY - 1.55, lipZ - 0.2);
+      wfGroup.add(crest);
+
+      // Upper gleaming feeder pool behind the cliff lip
+      const upperPool = new THREE.Mesh(new THREE.CircleGeometry(wf.width * 0.56, 12), cliffPoolWaterMat);
+      upperPool.rotation.x = -Math.PI * 0.5;
+      upperPool.position.set(0, wf.topY + 0.12, lipZ - wf.width * 0.42);
+      wfGroup.add(upperPool);
+
+      // Tier 1 (Tall Upper Roaring Cascade Curtain): pouring clearly from topY down to midShelfY!
+      const upperLen = Math.hypot(upperDrop, upperReach);
+      const upperSheet = new THREE.Mesh(new THREE.PlaneGeometry(wf.width * 0.96, upperLen, 4, 10), waterfallMat);
+      upperSheet.position.set(0, (wf.topY + wf.midShelfY) * 0.5, lipZ + upperReach * 0.5 + 0.8);
+      upperSheet.rotation.x = -Math.atan2(upperReach, upperDrop);
+      wfGroup.add(upperSheet);
+
+      // Mid-cliff dark wet basalt rock shelf + iconic dark boulder splitting the roaring cascade (Image 2 center!)
+      const midShelf = new THREE.Mesh(
+        new THREE.BoxGeometry(wf.width * 1.18, 3.2, 6.0),
+        splitRockMat
+      );
+      midShelf.position.set(0, wf.midShelfY - 1.4, midZ - 0.6);
+      midShelf.castShadow = true;
+      midShelf.receiveShadow = true;
+      wfGroup.add(midShelf);
+
+      const splitBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(2.35, 0), splitRockMat);
+      splitBoulder.scale.set(0.95, 1.4, 0.95);
+      splitBoulder.position.set(wf.width * 0.14, wf.midShelfY + 1.15, midZ + 1.3);
+      splitBoulder.castShadow = true;
+      wfGroup.add(splitBoulder);
+
+      // Mid-shelf churning white-water crash foam bar
+      const midFoam = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.55, wf.width * 1.04, 8), foamMat);
+      midFoam.rotation.z = Math.PI * 0.5;
+      midFoam.position.set(0, wf.midShelfY + 0.25, midZ + 1.8);
+      wfGroup.add(midFoam);
+
+      // Tier 2 (Broad Lower Cascade Curtain): plunging from midShelfY down into the canyon plunge pool!
+      const lowerLen = Math.hypot(lowerDrop, lowerHoriz);
+      const lowerSheet = new THREE.Mesh(new THREE.PlaneGeometry(wf.width * 1.1, lowerLen, 4, 10), waterfallMat);
+      lowerSheet.position.set(0, (wf.midShelfY + wf.bottomY) * 0.5, midZ + 1.8 + lowerHoriz * 0.5);
+      lowerSheet.rotation.x = -Math.atan2(lowerHoriz, lowerDrop);
+      wfGroup.add(lowerSheet);
+
+      // Plunge pool impact foam collar at the base of the falls
+      const baseFoam = new THREE.Mesh(new THREE.TorusGeometry(wf.width * 0.44, 1.45, 6, 12), foamMat);
+      baseFoam.rotation.x = Math.PI * 0.5;
+      baseFoam.scale.set(1.2, 0.55, 1.0);
+      baseFoam.position.set(0, wf.bottomY + 0.28, impactZ);
+      wfGroup.add(baseFoam);
+
+      // Reflective Turquoise Canyon Plunge Pool (world-positioned ellipse with sandy/pebble shore collar!)
+      const poolMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 22), cliffPoolWaterMat);
+      poolMesh.rotation.x = -Math.PI * 0.5;
+      poolMesh.scale.set(wf.poolRx, wf.poolRz, 1);
+      poolMesh.position.set(wf.poolX, wf.bottomY, wf.poolZ);
+      poolMesh.receiveShadow = true;
+      group.add(poolMesh);
+
+      const poolShore = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.14, 22), sandPatchMat);
+      poolShore.rotation.x = -Math.PI * 0.5;
+      poolShore.scale.set(wf.poolRx, wf.poolRz, 1);
+      poolShore.position.set(wf.poolX, wf.bottomY - 0.08, wf.poolZ);
+      group.add(poolShore);
+
+      // Animated rising waterfall mist puffs at both the bottom splash pool & mid-shelf crash!
+      const impactWorldX = wf.x + dirX * impactZ;
+      const impactWorldZ = wf.z + dirZ * impactZ;
+      const midWorldX = wf.x + dirX * (midZ + 1.8);
+      const midWorldZ = wf.z + dirZ * (midZ + 1.8);
+      const perpX = Math.cos(wf.rotY);
+      const perpZ = -Math.sin(wf.rotY);
+
+      for (let p = 0; p < 7; p++) {
+        const isMid = p >= 5;
+        const spread = ((p % 5) / 4 - 0.5) * wf.width * 0.85;
+        const ox = (isMid ? midWorldX : impactWorldX) + perpX * spread;
+        const oz = (isMid ? midWorldZ : impactWorldZ) + perpZ * spread;
+        const oy = isMid ? wf.midShelfY + 0.8 : wf.bottomY + 1.2;
+        const mat = new THREE.SpriteMaterial({
+          map: mistTex,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(mat);
+        sprite.position.set(ox, oy, oz);
+        group.add(sprite);
+        this.cliffMistPuffs.push({
+          sprite,
+          mat,
+          originX: ox,
+          originY: oy,
+          originZ: oz,
+          phase: rand(),
+          speed: 0.24 + rand() * 0.14,
+          riseH: isMid ? 4.5 + rand() * 2.5 : 6.8 + rand() * 3.8,
+          driftX: dirX * (3.2 + rand() * 2.6),
+          driftZ: dirZ * (3.2 + rand() * 2.6),
+          baseScale: isMid ? 6.0 + rand() * 3.0 : 8.5 + rand() * 4.5,
+        });
+      }
+    }
+
+    this.scene.add(group);
+    this.spireCliffsGroup = group;
   }
 }
