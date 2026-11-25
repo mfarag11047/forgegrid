@@ -13,6 +13,8 @@ import {
   LAKE_FOREST_CENTER_Z,
   RED_FOREST_CENTER_X,
   RED_FOREST_CENTER_Z,
+  ROCKY_DESERT_CENTER_X,
+  ROCKY_DESERT_CENTER_Z,
   SPIRE_CLIFFS_CENTER_X,
   SPIRE_CLIFFS_CENTER_Z,
   TITAN_FOREST_CENTER_X,
@@ -172,6 +174,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: DUNE_DESERT_CENTER_X,
     anchorZ: DUNE_DESERT_CENTER_Z,
   },
+  rocky_desert: {
+    id: 'rocky_desert',
+    name: 'Pale-Sand Rocky Desert',
+    shortName: 'ROCKY DESERT',
+    color: '#e5cdc2',
+    anchorX: ROCKY_DESERT_CENTER_X,
+    anchorZ: ROCKY_DESERT_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
@@ -182,6 +192,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'coral_coast',
   'dune_forest',
   'dune_desert',
+  'rocky_desert',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

@@ -1085,6 +1085,7 @@ export class WorldRenderer {
   private static readonly ATMO_FOG_CORAL_COAST = new THREE.Color('#78c9c2');
   private static readonly ATMO_FOG_DUNE_FOREST = new THREE.Color('#a4b8a6');
   private static readonly ATMO_FOG_DUNE_DESERT = new THREE.Color('#d4a590');
+  private static readonly ATMO_FOG_ROCKY_DESERT = new THREE.Color('#a4c2de');
   private static readonly ATMO_FOG_BASALT = new THREE.Color('#505f6c');
   private static readonly ATMO_FOG_AMBER = new THREE.Color('#6b584b');
   private static readonly ATMO_FOG_TOXIC_MARSH = new THREE.Color('#5a674d');
@@ -1140,6 +1141,7 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_CORAL_COAST.r * w.coral_coast +
         WorldRenderer.ATMO_FOG_DUNE_FOREST.r * w.dune_forest +
         WorldRenderer.ATMO_FOG_DUNE_DESERT.r * w.dune_desert +
+        WorldRenderer.ATMO_FOG_ROCKY_DESERT.r * w.rocky_desert +
         WorldRenderer.ATMO_FOG_BASALT.r * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.r * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.r * w.toxic_marsh +
@@ -1155,6 +1157,7 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_CORAL_COAST.g * w.coral_coast +
         WorldRenderer.ATMO_FOG_DUNE_FOREST.g * w.dune_forest +
         WorldRenderer.ATMO_FOG_DUNE_DESERT.g * w.dune_desert +
+        WorldRenderer.ATMO_FOG_ROCKY_DESERT.g * w.rocky_desert +
         WorldRenderer.ATMO_FOG_BASALT.g * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.g * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.g * w.toxic_marsh +
@@ -1170,6 +1173,7 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_CORAL_COAST.b * w.coral_coast +
         WorldRenderer.ATMO_FOG_DUNE_FOREST.b * w.dune_forest +
         WorldRenderer.ATMO_FOG_DUNE_DESERT.b * w.dune_desert +
+        WorldRenderer.ATMO_FOG_ROCKY_DESERT.b * w.rocky_desert +
         WorldRenderer.ATMO_FOG_BASALT.b * w.basalt_ridge +
         WorldRenderer.ATMO_FOG_AMBER.b * w.amber_canyon +
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.b * w.toxic_marsh +
@@ -1188,6 +1192,7 @@ export class WorldRenderer {
       0.0036 * w.coral_coast +
       0.0056 * w.dune_forest +
       0.0034 * w.dune_desert +
+      0.0044 * w.rocky_desert +
       0.0165 * w.basalt_ridge +
       0.016 * w.amber_canyon +
       0.0185 * w.toxic_marsh +
@@ -1207,7 +1212,8 @@ export class WorldRenderer {
         w.lake_forest * 0.75 -
         w.coral_coast * 0.88 -
         w.dune_forest * 0.72 -
-        w.dune_desert * 0.92
+        w.dune_desert * 0.92 -
+        w.rocky_desert * 0.85
     );
     this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62 * canopyShadeMul);
     const targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;

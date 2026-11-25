@@ -18,6 +18,7 @@ export type BiomeId =
   | 'coral_coast'
   | 'dune_forest'
   | 'dune_desert'
+  | 'rocky_desert'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -35,6 +36,7 @@ export interface BiomeWeights {
   coral_coast: number;
   dune_forest: number;
   dune_desert: number;
+  rocky_desert: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -197,6 +199,26 @@ export interface DesertRockOutcropDef {
   height: number;
   /** Chunky fractured sandstone boulder crag vs. low flat cracked desert bedrock shelf */
   kind: 'sandstone_crag' | 'rock_slab';
+}
+
+// Southeast Pale-Sand Rocky Desert (`rocky_desert`) — sunlit pale cream-blush sand plains & stepped cool blue-grey
+// rocky ledges cut by 3 smaller winding cerulean desert streams, densely populated with tall electric-cobalt
+// spiky palms, magenta-crimson alien rosette shrubs & striped pink-cyan alien totem stalks (Reference Image!)
+export const ROCKY_DESERT_CENTER_X = 365;
+export const ROCKY_DESERT_CENTER_Z = 410;
+export const ROCKY_DESERT_RADIUS = 305;
+export const ROCKY_RIVER_WATER_Y = 1.15;
+
+export interface RockyDesertOutcropDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Stepped riverside grey rock shelf vs. angular weathered blue-grey granite river boulder vs. tall desert mesa */
+  kind: 'rock_ledge' | 'river_boulder' | 'desert_butte';
 }
 
 export interface LakeArchRibDef {
@@ -1450,6 +1472,125 @@ export const DESERT_ROCK_OUTCROPS: DesertRockOutcropDef[] = [
   { id: 'dro_14', x: -442, z: -482, rotY: 0.92, rx: 11.0, rz: 8.5, height: 1.8, kind: 'rock_slab' },
 ];
 
+/**
+ * 3 Smaller Winding Desert Streams crisscrossing the Southeast Rocky Desert (`rocky_desert`):
+ * North tributary + Central main stream converging mid-desert + Southern canyon stream!
+ */
+export const ROCKY_DESERT_RIVERS: Array<{
+  id: string;
+  halfWidth: number;
+  points: ReadonlyArray<readonly [number, number]>;
+}> = [
+  {
+    id: 'rd_river_north',
+    halfWidth: 4.8,
+    points: [
+      [212, 244],
+      [252, 274],
+      [296, 304],
+      [342, 326],
+      [388, 358],
+      [432, 392],
+      [482, 428],
+      [536, 466],
+    ],
+  },
+  {
+    id: 'rd_river_center',
+    halfWidth: 5.6,
+    points: [
+      [168, 368],
+      [218, 386],
+      [268, 378],
+      [318, 364],
+      [368, 362],
+      [414, 382],
+      [464, 418],
+      [518, 456],
+      [564, 498],
+    ],
+  },
+  {
+    id: 'rd_river_south',
+    halfWidth: 4.5,
+    points: [
+      [196, 498],
+      [252, 482],
+      [308, 492],
+      [366, 514],
+      [424, 536],
+      [482, 558],
+      [538, 578],
+    ],
+  },
+];
+
+/** Fast O(1)-AABB-guarded distance query to the nearest of the 3 winding Southeast Rocky Desert streams. */
+export function getRockyRiverInfo(x: number, z: number): { dist: number; halfWidth: number; riverIdx: number } {
+  if (x < 130 || x > 610 || z < 210 || z > 615) {
+    return { dist: 999, halfWidth: 5.0, riverIdx: -1 };
+  }
+  let bestDistSq = Infinity;
+  let bestHalfW = 5.0;
+  let bestIdx = -1;
+
+  for (let rIdx = 0; rIdx < ROCKY_DESERT_RIVERS.length; rIdx++) {
+    const rev = ROCKY_DESERT_RIVERS[rIdx];
+    const pts = rev.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ax = pts[i][0];
+      const az = pts[i][1];
+      const bx = pts[i + 1][0];
+      const bz = pts[i + 1][1];
+      const abx = bx - ax;
+      const abz = bz - az;
+      const lenSq = abx * abx + abz * abz;
+      const proj = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
+      const px = ax + abx * proj;
+      const pz = az + abz * proj;
+      const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestHalfW = rev.halfWidth + 0.9 * Math.sin((i + proj) * 1.9);
+        bestIdx = rIdx;
+      }
+    }
+  }
+  return { dist: Math.sqrt(bestDistSq), halfWidth: bestHalfW, riverIdx: bestIdx };
+}
+
+/** Returns true if world (x, z) lies inside any of the 3 winding Southeast Rocky Desert streams. */
+export function isPointInRockyRiver(x: number, z: number, margin = 0): boolean {
+  const info = getRockyRiverInfo(x, z);
+  return info.dist < info.halfWidth + margin;
+}
+
+/**
+ * 16 Cool Weathered Blue-Grey Fractured Rock Ledges, Stream-Bank Boulders & Stepped Desert Buttes
+ * lining the 3 winding streams and pale sand plains of the SE Rocky Desert (Reference Image!).
+ */
+export const ROCKY_DESERT_OUTCROPS: RockyDesertOutcropDef[] = [
+  // Hero foreground stream-bank boulders & stepped right-bank rock ledges along rd_river_center (Reference Image!)
+  { id: 'rdo_1', x: 266, z: 382, rotY: 0.42, rx: 1.9, rz: 1.5, height: 1.7, kind: 'river_boulder' },
+  { id: 'rdo_2', x: 274, z: 380, rotY: -0.65, rx: 1.6, rz: 1.3, height: 1.4, kind: 'river_boulder' },
+  { id: 'rdo_3', x: 286, z: 388, rotY: 0.28, rx: 8.5, rz: 5.2, height: 2.6, kind: 'rock_ledge' },
+  { id: 'rdo_4', x: 304, z: 384, rotY: -0.18, rx: 9.2, rz: 5.8, height: 3.4, kind: 'rock_ledge' },
+  { id: 'rdo_5', x: 256, z: 368, rotY: 1.1, rx: 7.4, rz: 4.8, height: 2.2, kind: 'rock_ledge' },
+  // Mid-desert weathered blue-grey ledges & stream-crossing granite boulders
+  { id: 'rdo_6', x: 332, z: 348, rotY: 0.72, rx: 9.8, rz: 6.4, height: 4.2, kind: 'rock_ledge' },
+  { id: 'rdo_7', x: 358, z: 374, rotY: -0.45, rx: 8.2, rz: 5.4, height: 3.1, kind: 'rock_ledge' },
+  { id: 'rdo_8', x: 294, z: 296, rotY: 0.55, rx: 7.8, rz: 5.2, height: 3.5, kind: 'rock_ledge' },
+  { id: 'rdo_9', x: 396, z: 352, rotY: -0.82, rx: 9.0, rz: 6.0, height: 4.0, kind: 'rock_ledge' },
+  { id: 'rdo_10', x: 322, z: 484, rotY: 0.34, rx: 8.6, rz: 5.6, height: 3.6, kind: 'rock_ledge' },
+  { id: 'rdo_11', x: 432, z: 416, rotY: 1.25, rx: 2.4, rz: 2.0, height: 2.1, kind: 'river_boulder' },
+  { id: 'rdo_12', x: 382, z: 506, rotY: -0.5, rx: 2.2, rz: 1.8, height: 1.9, kind: 'river_boulder' },
+  // 4 Sculpted outer-SE weathered rocky desert mesas/buttes framing the sunlit pale horizon!
+  { id: 'rdo_13', x: 446, z: 322, rotY: 0.4, rx: 18.0, rz: 14.0, height: 16.5, kind: 'desert_butte' },
+  { id: 'rdo_14', x: 498, z: 386, rotY: -0.6, rx: 21.0, rz: 15.5, height: 19.0, kind: 'desert_butte' },
+  { id: 'rdo_15', x: 458, z: 492, rotY: 0.85, rx: 19.5, rz: 14.5, height: 17.5, kind: 'desert_butte' },
+  { id: 'rdo_16', x: 356, z: 566, rotY: -0.25, rx: 17.0, rz: 13.5, height: 15.0, kind: 'desert_butte' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1711,6 +1852,23 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     duneDesertW = rawDesertW * borderClamp;
   }
 
+  // Southeast Pale-Sand Rocky Desert (`rocky_desert`) — fills the big open SE quadrant with pale blush sand,
+  // weathered blue-grey rock ledges, 3 winding desert streams & vibrant alien cobalt-palm / crimson-rosette flora!
+  const rsdx = x - ROCKY_DESERT_CENTER_X;
+  const rsdz = z - ROCKY_DESERT_CENTER_Z;
+  const rockyDist = Math.hypot(rsdx, rsdz);
+  let rockyDesertW = 0;
+  if (rockyDist < ROCKY_DESERT_RADIUS + 54) {
+    const ang = Math.atan2(rsdz, rsdx);
+    const organicWarp =
+      18 * Math.sin(ang * 3 - 0.5) + 12 * Math.cos(ang * 5 + 0.6) + 6 * Math.sin(x * 0.018 - z * 0.016);
+    const effectiveR = ROCKY_DESERT_RADIUS + organicWarp;
+    const rawRockyW = (1 - smoothstep(effectiveR - 42, effectiveR + 18, rockyDist)) * outerW;
+    // Respect Blighted Gas Marsh and Ancient Titan Forest cleanly along shared borders!
+    const borderClamp = (1 - Math.min(1, toxicMarshW * 1.12)) * (1 - Math.min(1, titanForestW * 1.12));
+    rockyDesertW = rawRockyW * borderClamp;
+  }
+
   const rawPocketSum =
     toxicMarshW +
     uescBaseW +
@@ -1721,7 +1879,8 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     lakeForestW +
     coralCoastW +
     duneForestW +
-    duneDesertW;
+    duneDesertW +
+    rockyDesertW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1737,10 +1896,21 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nCoralCoast = coralCoastW * pocketScale;
   const nDuneForest = duneForestW * pocketScale;
   const nDuneDesert = duneDesertW * pocketScale;
+  const nRockyDesert = rockyDesertW * pocketScale;
   const nonPocketOuter = Math.max(
     0,
     outerW -
-      (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast + nDuneForest + nDuneDesert)
+      (nToxic +
+        nUesc +
+        nTitan +
+        nCliffs +
+        nCrater +
+        nRedForest +
+        nLakeForest +
+        nCoralCoast +
+        nDuneForest +
+        nDuneDesert +
+        nRockyDesert)
   );
 
   return {
@@ -1754,6 +1924,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     coral_coast: nCoralCoast,
     dune_forest: nDuneForest,
     dune_desert: nDuneDesert,
+    rocky_desert: nRockyDesert,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1801,6 +1972,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.dune_desert > max) {
     max = w.dune_desert;
     best = 'dune_desert';
+  }
+  if (w.rocky_desert > max) {
+    max = w.rocky_desert;
+    best = 'rocky_desert';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -2154,6 +2329,23 @@ export function getTerrainHeight(x: number, z: number): number {
     duneDesertHills = sweepingDunes * (1 - rockPlate * 0.65) + rockBench * (rockPlate * 0.65);
   }
 
+  // Southeast Pale-Sand Rocky Desert (`rocky_desert`):
+  // gentle undulating pale cream-blush sand flats & stepped weathered grey rocky terraces (2.2–12.5m),
+  // carved cleanly down to shallow streambeds (y ≈ 0.35m) along the 3 winding desert streams!
+  let rockyDesertHills = 0;
+  if (bw.rocky_desert > 0.001) {
+    const gentleDunes =
+      2.6 +
+      2.4 * Math.sin(x * 0.024 + 0.5) * Math.cos(z * 0.021 - 0.3) +
+      1.8 * Math.cos((x + z) * 0.017);
+    const terraceRaw = Math.max(0, 5.2 + 4.8 * Math.sin(x * 0.016 - 0.8) * Math.sin(z * 0.018 + 0.4));
+    const stepH = 3.6;
+    const tIdx = Math.floor(terraceRaw / stepH);
+    const tFrac = (terraceRaw - tIdx * stepH) / stepH;
+    const rockySteps = (tIdx + smoothstep(0.16, 0.84, tFrac)) * stepH;
+    rockyDesertHills = Math.max(2.1, gentleDunes * 0.55 + rockySteps * 0.72);
+  }
+
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
@@ -2330,6 +2522,7 @@ export function getTerrainHeight(x: number, z: number): number {
     coralCoastHills * bw.coral_coast +
     duneForestHills * bw.dune_forest +
     duneDesertHills * bw.dune_desert +
+    rockyDesertHills * bw.rocky_desert +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -2345,6 +2538,16 @@ export function getTerrainHeight(x: number, z: number): number {
     if (rInfo.dist < rInfo.halfWidth + 8.5) {
       const bankT = smoothstep(rInfo.halfWidth - 2.2, rInfo.halfWidth + 7.5, rInfo.dist);
       const bedY = 0.05 + 0.35 * smoothstep(0, rInfo.halfWidth - 2.0, rInfo.dist);
+      hills = bedY + (hills - bedY) * bankT;
+    }
+  }
+
+  // Carve the 3 smaller winding cerulean desert streams smoothly through the Southeast Rocky Desert (`rocky_desert`)!
+  if (bw.rocky_desert > 0.08) {
+    const rInfo = getRockyRiverInfo(x, z);
+    if (rInfo.dist < rInfo.halfWidth + 11.5) {
+      const bankT = smoothstep(rInfo.halfWidth - 1.5, rInfo.halfWidth + 10.5, rInfo.dist);
+      const bedY = 0.28 + 0.42 * smoothstep(0, rInfo.halfWidth - 1.2, rInfo.dist);
       hills = bedY + (hills - bedY) * bankT;
     }
   }
@@ -2592,6 +2795,12 @@ export function isGameplayClearZone(
     if (dr.kind === 'rock_slab') continue;
     const r = Math.max(dr.rx, dr.rz) * 0.9 + pad;
     if (Math.abs(x - dr.x) < r && Math.abs(z - dr.z) < r && Math.hypot(x - dr.x, z - dr.z) < r) return true;
+  }
+
+  // Southeast Rocky Desert rock ledges & desert buttes
+  for (const rdo of ROCKY_DESERT_OUTCROPS) {
+    const r = Math.max(rdo.rx, rdo.rz) * 0.92 + pad;
+    if (Math.abs(x - rdo.x) < r && Math.abs(z - rdo.z) < r && Math.hypot(x - rdo.x, z - rdo.z) < r) return true;
   }
 
   // Ore deposits
@@ -3164,6 +3373,24 @@ export interface ChunkContent {
     scale: number;
     rotY: number;
   }>;
+  /** Striped magenta-pink & pale-cyan fleshy columnar alien cactus totem stalks in SE Rocky Desert (Reference Image far-left!) */
+  rockyTotems: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    scale: number;
+    rotY: number;
+  }>;
+  /** Lush crimson-magenta & coral-pink alien spiky rosette shrubs blanketing SE Rocky Desert riverbanks (Reference Image!) */
+  rockyRosettes: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    tint: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -3212,6 +3439,8 @@ export function generateChunkContent(
   const redBushes: ChunkContent['redBushes'] = [];
   const desertTrumpets: ChunkContent['desertTrumpets'] = [];
   const desertPods: ChunkContent['desertPods'] = [];
+  const rockyTotems: ChunkContent['rockyTotems'] = [];
+  const rockyRosettes: ChunkContent['rockyRosettes'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -3263,6 +3492,8 @@ export function generateChunkContent(
       redBushes,
       desertTrumpets,
       desertPods,
+      rockyTotems,
+      rockyRosettes,
       marshPools,
       toxicSpires,
       outposts,
@@ -3283,7 +3514,8 @@ export function generateChunkContent(
     centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 &&
     chunkBiome !== 'uesc_base' &&
     chunkBiome !== 'blue_crater' &&
-    chunkBiome !== 'dune_desert'
+    chunkBiome !== 'dune_desert' &&
+    chunkBiome !== 'rocky_desert'
   ) {
     const targetTrees =
       chunkBiome === 'titan_forest'
@@ -3844,6 +4076,68 @@ export function generateChunkContent(
       });
     }
   }
+
+  // --- 3i. Southeast Pale-Sand Rocky Desert: Dense Groves of Spiky Cobalt-Blue Alien Palms,
+  // Crimson-Magenta Spiky Rosette Shrubs & Striped Pink-Cyan Cactus Totem Stalks (Reference Image!) ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && chunkBiome === 'rocky_desert') {
+    // 1. Dense groves of tall electric-cobalt blue spiky agave-palms + young low blue starburst shoots!
+    for (let i = 0; i < 16; i++) {
+      const px = minX + rand() * CHUNK_SIZE;
+      const pz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(px, pz, oreNodes, 1.0) || isPointInRockyRiver(px, pz, 0.8)) continue;
+      if (getTerrainSlope(px, pz) > 0.44) continue;
+      const py = getTerrainHeight(px, pz);
+      if (py < ROCKY_RIVER_WATER_Y + 0.1 || py > 22) continue;
+      const isJuvenile = rand() < 0.24;
+      bluePalms.push({
+        x: px,
+        y: py,
+        z: pz,
+        height: isJuvenile ? 1.6 + rand() * 1.8 : 5.2 + rand() * 5.8,
+        crownScale: isJuvenile ? 0.65 + rand() * 0.35 : 1.05 + rand() * 0.58,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.16,
+        leanZ: (rand() - 0.5) * 0.16,
+      });
+    }
+
+    // 2. Striped coral-pink & pale-cyan alien columnar cactus totem stalks (Reference Image far-left!)
+    for (let i = 0; i < 8; i++) {
+      const tx = minX + rand() * CHUNK_SIZE;
+      const tz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(tx, tz, oreNodes, 0.6) || isPointInRockyRiver(tx, tz, 0.5)) continue;
+      if (getTerrainSlope(tx, tz) > 0.42) continue;
+      const ty = getTerrainHeight(tx, tz);
+      if (ty < ROCKY_RIVER_WATER_Y + 0.15 || ty > 22) continue;
+      rockyTotems.push({
+        x: tx,
+        y: ty,
+        z: tz,
+        height: 1.5 + rand() * 2.1,
+        scale: 0.78 + rand() * 0.55,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+
+    // 3. Abundant crimson-magenta, wine-rose & coral-pink spiky alien rosette shrubs carpeting stream banks & palms!
+    for (let i = 0; i < 26; i++) {
+      const rx = minX + rand() * CHUNK_SIZE;
+      const rz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(rx, rz, oreNodes, 0.4) || isPointInRockyRiver(rx, rz, 0.9)) continue;
+      if (getTerrainSlope(rx, rz) > 0.48) continue;
+      const ry = getTerrainHeight(rx, rz);
+      if (ry < ROCKY_RIVER_WATER_Y + 0.15 || ry > 22) continue;
+      const roll = rand();
+      rockyRosettes.push({
+        x: rx,
+        y: ry,
+        z: rz,
+        scale: 0.75 + rand() * 0.95,
+        rotY: rand() * Math.PI * 2,
+        tint: roll < 0.42 ? 0 : roll < 0.76 ? 1 : 2, // 0: deep crimson-magenta, 1: coral-rose, 2: violet-plum
+      });
+    }
+  }
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
       const a = rand() * Math.PI * 2;
@@ -3900,6 +4194,7 @@ export function generateChunkContent(
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(gx, gz) > 0.28 || getDuneInlandFactor(gx, gz) < 0.42 || rand() > getDuneInlandFactor(gx, gz))) continue;
     if (chunkBiome === 'dune_desert' && (getDesertRockPlateMask(gx, gz) < 0.25 || rand() > 0.55)) continue;
+    if (chunkBiome === 'rocky_desert') continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
@@ -3947,7 +4242,7 @@ export function generateChunkContent(
     if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(fx, fz) > 0.28 || getDuneInlandFactor(fx, fz) < 0.42 || rand() > getDuneInlandFactor(fx, fz))) continue;
-    if (chunkBiome === 'dune_desert') continue;
+    if (chunkBiome === 'dune_desert' || chunkBiome === 'rocky_desert') continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(fx, fz, 1.2) || fy < LAKE_FOREST_WATER_Y + 0.8)) continue;
@@ -4062,6 +4357,8 @@ export function generateChunkContent(
     redBushes,
     desertTrumpets,
     desertPods,
+    rockyTotems,
+    rockyRosettes,
     marshPools,
     toxicSpires,
     outposts,

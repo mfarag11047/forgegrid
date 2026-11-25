@@ -24,6 +24,7 @@ import {
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
+  ROCKY_DESERT_OUTCROPS,
   generateChunkContent,
   getTerrainHeight,
   isChunkBoulderMineable,
@@ -538,6 +539,20 @@ function buildStaticOBBs(): OBBCollider[] {
       rotY: dr.rotY,
       minY: baseY - 2.5,
       maxY: baseY + dr.height,
+    });
+  }
+
+  // 7j. Southeast Pale-Sand Rocky Desert Weathered Blue-Grey Rock Ledges, River Boulders & Buttes
+  for (const rdo of ROCKY_DESERT_OUTCROPS) {
+    const baseY = getTerrainHeight(rdo.x, rdo.z);
+    list.push({
+      cx: rdo.x,
+      cz: rdo.z,
+      halfX: rdo.rx * 0.88,
+      halfZ: rdo.rz * 0.88,
+      rotY: rdo.rotY,
+      minY: baseY - 2.5,
+      maxY: baseY + rdo.height,
     });
   }
 

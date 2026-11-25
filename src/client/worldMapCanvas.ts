@@ -43,6 +43,9 @@ import {
   OutpostDef,
   RED_BIOME_OUTCROPS,
   RED_FOREST_RIVER_POINTS,
+  ROCKY_DESERT_OUTCROPS,
+  ROCKY_DESERT_RIVERS,
+  ROCKY_RIVER_WATER_Y,
   TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_BROKEN_RAMPS,
@@ -419,6 +422,9 @@ export class WorldMapRenderer {
     const colDesertSand = hexToRgb('#df7d46');  // NW Terracotta Dune Desert sweeping orange barchan dunes
     const colDesertCrest = hexToRgb('#f09d65'); // Sunlit apricot-copper dune ridges
     const colDesertRock = hexToRgb('#944c30');  // Cracked terracotta sandstone slabs & crags
+    const colRockySand = hexToRgb('#edd9cf');   // SE Pale-Sand Rocky Desert sunlit blush-ivory sand
+    const colRockyStone = hexToRgb('#7a828c');  // Cool weathered blue-grey desert rock ledges
+    const colRockyWater = hexToRgb('#4c7da6');  // Cerulean-slate desert streams
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -537,6 +543,7 @@ export class WorldMapRenderer {
             colCoastGrass.r * bw.coral_coast +
             colDuneGrass.r * bw.dune_forest +
             colDesertSand.r * bw.dune_desert +
+            colRockySand.r * bw.rocky_desert +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -553,6 +560,7 @@ export class WorldMapRenderer {
             colCoastGrass.g * bw.coral_coast +
             colDuneGrass.g * bw.dune_forest +
             colDesertSand.g * bw.dune_desert +
+            colRockySand.g * bw.rocky_desert +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -569,6 +577,7 @@ export class WorldMapRenderer {
             colCoastGrass.b * bw.coral_coast +
             colDuneGrass.b * bw.dune_forest +
             colDesertSand.b * bw.dune_desert +
+            colRockySand.b * bw.rocky_desert +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
@@ -614,6 +623,13 @@ export class WorldMapRenderer {
             eCol = lerpRgb(eCol, colDesertRock, Math.min(0.88, Math.max((slope - 0.42) * 1.15, (rockPlate - 0.55) * 1.4)) * bw.dune_desert);
           } else if (h > 8.5) {
             eCol = lerpRgb(eCol, colDesertCrest, Math.min(0.75, (h - 8.5) / 8.0) * bw.dune_desert);
+          }
+        }
+        if (bw.rocky_desert > 0.15) {
+          if (h < ROCKY_RIVER_WATER_Y) {
+            eCol = lerpRgb(eCol, colRockyWater, bw.rocky_desert * 0.92);
+          } else if (slope > 0.36) {
+            eCol = lerpRgb(eCol, colRockyStone, Math.min(0.88, (slope - 0.36) * 1.25) * bw.rocky_desert);
           }
         }
 
@@ -1252,6 +1268,41 @@ export class WorldMapRenderer {
       ctx.arc(rp.x, rp.y, Math.max(2.0, dr.rx * 0.6 * scale), 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2l. Southeast Pale-Sand Rocky Desert 3 Winding Cerulean Streams & Blue-Grey Ledges/Buttes
+    for (const rev of ROCKY_DESERT_RIVERS) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < rev.points.length; i++) {
+        const rp = toPx(rev.points[i][0], rev.points[i][1]);
+        if (i === 0) ctx.moveTo(rp.x, rp.y);
+        else ctx.lineTo(rp.x, rp.y);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(235, 212, 202, 0.58)';
+      ctx.lineWidth = Math.max(3.6, (rev.halfWidth * 2 + 4) * scale);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(72, 134, 186, 0.9)';
+      ctx.lineWidth = Math.max(2.0, rev.halfWidth * 2 * scale);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const rdo of ROCKY_DESERT_OUTCROPS) {
+      if (rdo.kind === 'river_boulder') continue;
+      const op = toPx(rdo.x, rdo.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-rdo.rotY);
+      ctx.fillStyle = rdo.kind === 'desert_butte' ? 'rgba(108, 116, 128, 0.88)' : 'rgba(130, 138, 148, 0.82)';
+      ctx.strokeStyle = 'rgba(66, 168, 232, 0.72)';
+      ctx.lineWidth = 0.8;
+      const rw = Math.max(2.8, rdo.rx * 1.45 * scale);
+      const rd = Math.max(2.4, rdo.rz * 1.45 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.restore();
     }
 

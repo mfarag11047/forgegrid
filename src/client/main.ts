@@ -347,6 +347,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.06;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'rocky_desert') {
+  // Dry sunlit pale cream-blush sandy riverbank beside the center Rocky Desert stream looking ESE diagonally across the foreground pale sand bank, striped totems, crimson rosettes, angular blue-grey granite river boulders, shimmering cerulean stream & towering cobalt-blue spiky palms (Reference Image!)
+  const sx = 258;
+  const sz = 368;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.86;
+  controller.pitch = -0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'rocky_confluence') {
+  // Elevated dry rocky sandy terrace between the converging North & Center Rocky Desert streams looking SE over both winding cerulean channels, dense cobalt-blue alien palms & outer desert buttes!
+  const sx = 336;
+  const sz = 342;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -2.18;
+  controller.pitch = -0.12;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
