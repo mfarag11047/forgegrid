@@ -3,6 +3,8 @@ import {
   BLUE_CRATER_CENTER_X,
   BLUE_CRATER_CENTER_Z,
   getBiomeAt,
+  RED_FOREST_CENTER_X,
+  RED_FOREST_CENTER_Z,
   SPIRE_CLIFFS_CENTER_X,
   SPIRE_CLIFFS_CENTER_Z,
   TITAN_FOREST_CENTER_X,
@@ -84,11 +86,19 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
   },
   cryo_timber: {
     id: 'cryo_timber',
-    name: 'Crimson Bamboo Basin',
-    shortName: 'CRIMSON BASIN',
-    color: '#b06d72',
-    anchorX: -320,
-    anchorZ: 300,
+    name: 'Red Bamboo Fields',
+    shortName: 'BAMBOO FIELDS',
+    color: '#c4767a',
+    anchorX: -206,
+    anchorZ: 188,
+  },
+  red_forest: {
+    id: 'red_forest',
+    name: 'Crimson Red Forest',
+    shortName: 'RED FOREST',
+    color: '#b83e4e',
+    anchorX: RED_FOREST_CENTER_X,
+    anchorZ: RED_FOREST_CENTER_Z,
   },
   toxic_marsh: {
     id: 'toxic_marsh',
@@ -135,6 +145,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'marsh_lagoon',
   'amber_canyon',
   'cryo_timber',
+  'red_forest',
 ];
 
 export interface ScannedMapNode {

@@ -23,6 +23,7 @@ import {
   getTerrainHeight,
   isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
+  RED_BIOME_OUTCROPS,
   TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_CARGO_LIFT_POLES,
@@ -429,6 +430,20 @@ function buildStaticOBBs(): OBBCollider[] {
   for (const cc of CRATER_CORAL_MONOLITHS) {
     const baseY = cc.baseYOverride ?? getTerrainHeight(cc.x, cc.z);
     pushLocalOBB(cc.x, cc.z, cc.rotY, cc.scale, baseY, 0, 0, 2.2, 2.2, -1.5, 11.5);
+  }
+
+  // 7e. Dual SW Red Bamboo Fields Rock Outcrops & Crimson Red Forest Cliff Monoliths / Overhangs!
+  for (const ro of RED_BIOME_OUTCROPS) {
+    const baseY = getTerrainHeight(ro.x, ro.z);
+    list.push({
+      cx: ro.x,
+      cz: ro.z,
+      halfX: ro.rx * 0.88,
+      halfZ: ro.rz * 0.88,
+      rotY: ro.rotY,
+      minY: baseY - 3.0,
+      maxY: baseY + ro.height,
+    });
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures

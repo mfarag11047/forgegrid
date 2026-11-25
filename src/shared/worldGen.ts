@@ -13,6 +13,7 @@ export type BiomeId =
   | 'marsh_lagoon'
   | 'amber_canyon'
   | 'cryo_timber'
+  | 'red_forest'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -25,6 +26,7 @@ export interface BiomeWeights {
   marsh_lagoon: number;
   amber_canyon: number;
   cryo_timber: number;
+  red_forest: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -78,6 +80,25 @@ export const BLUE_CRATER_CENTER_X = -585;
 export const BLUE_CRATER_CENTER_Z = -35;
 export const BLUE_CRATER_RADIUS = 134;
 export const BLUE_CRATER_WATER_Y = 14.0;
+
+// Expanded Dual SW Red Biomes:
+// 1) Red Bamboo Fields (`cryo_timber` inner-SW): mostly flat crimson bamboo fields with scattered rock outcrops & winding Crimson River
+// 2) Red Forest (`red_forest` expanded outer-SW): tall dramatic rock cliffs & stepped plateaus with red trees & bushes up top and on the ground, fed by the same river!
+export const RED_FOREST_CENTER_X = -395;
+export const RED_FOREST_CENTER_Z = 345;
+export const RED_FOREST_RADIUS = 182;
+export const RED_RIVER_WATER_Y = 0.78;
+
+export interface RedBiomeOutcropDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  kind: 'bamboo_outcrop' | 'red_cliff_monolith' | 'red_cliff_overhang';
+}
 
 export interface CraterShalePlatformDef {
   id: string;
@@ -984,6 +1005,88 @@ export const CRATER_CORAL_MONOLITHS: CraterCoralMonolithDef[] = [
   { id: 'ccm_18', x: -558, z: 46, rotY: 1.9, scale: 1.12, style: 'pillar_cluster', baseYOverride: 33.7 },
 ];
 
+/**
+ * Continuous winding Crimson River flowing through the flat Red Bamboo Fields (`cryo_timber`)
+ * directly into the cliff-lined Crimson Red Forest (`red_forest`) and ending in a reflective basin!
+ */
+export const RED_FOREST_RIVER_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [-136, 108], // Headwater spring in northern Red Bamboo Fields
+  [-160, 136],
+  [-184, 168],
+  [-210, 194], // Heart of flat Red Bamboo Fields (Image 3!)
+  [-242, 214],
+  [-272, 242], // Flowing into Red Forest border
+  [-304, 276],
+  [-338, 304], // Entering tall Red Forest cliff valley
+  [-372, 336], // Center of Crimson Red Forest
+  [-408, 368],
+  [-446, 396],
+  [-484, 428], // Reflective Red Forest river terminus basin
+];
+
+/** Fast O(1)-AABB-guarded distance query to the winding Crimson River flowing from Red Bamboo Fields into Red Forest. */
+export function getRedRiverInfo(x: number, z: number): { dist: number; t: number; halfWidth: number } {
+  if (x > -104 || x < -524 || z < 76 || z > 468) {
+    return { dist: 999, t: 0, halfWidth: 7.5 };
+  }
+  let bestDistSq = Infinity;
+  let bestT = 0;
+  const pts = RED_FOREST_RIVER_POINTS;
+  const segCount = pts.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const ax = pts[i][0];
+    const az = pts[i][1];
+    const bx = pts[i + 1][0];
+    const bz = pts[i + 1][1];
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const proj = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
+    const px = ax + abx * proj;
+    const pz = az + abz * proj;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestT = (i + proj) / segCount;
+    }
+  }
+  // Gentle 7.5–9.5m channel widening softly to a ~15m pond at both spring headwater and Red Forest terminus basin
+  const headFlare = (1 - smoothstep(0.0, 0.08, bestT)) * 5.0;
+  const tailFlare = smoothstep(0.88, 1.0, bestT) * 7.5;
+  const halfWidth = 7.4 + 1.4 * Math.sin(bestT * Math.PI * 5) + headFlare + tailFlare;
+  return { dist: Math.sqrt(bestDistSq), t: bestT, halfWidth };
+}
+
+/** Returns true if world (x, z) lies inside the Red Bamboo Fields -> Red Forest Crimson River channel. */
+export function isPointInRedRiver(x: number, z: number, margin = 0): boolean {
+  const info = getRedRiverInfo(x, z);
+  return info.dist < info.halfWidth + margin;
+}
+
+/**
+ * Sculpted rock outcrops in the flat Red Bamboo Fields (low weathered crags) +
+ * dramatic tall flat-topped cliff monoliths & overhanging rock ledges in the Crimson Red Forest (Images 1 & 2!).
+ */
+export const RED_BIOME_OUTCROPS: RedBiomeOutcropDef[] = [
+  // Red Bamboo Fields: just a few natural weathered mossy rock outcrops dotting the flat crimson meadows
+  { id: 'rbo_b1', x: -178, z: 144, rotY: 0.4, rx: 5.5, rz: 4.2, height: 3.4, kind: 'bamboo_outcrop' },
+  { id: 'rbo_b2', x: -224, z: 174, rotY: 1.2, rx: 6.2, rz: 4.6, height: 3.8, kind: 'bamboo_outcrop' },
+  { id: 'rbo_b3', x: -194, z: 222, rotY: -0.6, rx: 5.8, rz: 4.5, height: 3.2, kind: 'bamboo_outcrop' },
+  { id: 'rbo_b4', x: -258, z: 196, rotY: 0.85, rx: 6.8, rz: 5.0, height: 4.2, kind: 'bamboo_outcrop' },
+  { id: 'rbo_b5', x: -154, z: 198, rotY: 2.1, rx: 5.2, rz: 4.0, height: 2.9, kind: 'bamboo_outcrop' },
+  { id: 'rbo_b6', x: -248, z: 260, rotY: -1.1, rx: 6.0, rz: 4.8, height: 3.6, kind: 'bamboo_outcrop' },
+
+  // Crimson Red Forest: towering stone pillars & dramatic overhanging cliff crags flanking the forest floor & plateaus (Images 1 & 2!)
+  { id: 'rbo_f1', x: -348, z: 332, rotY: 0.35, rx: 6.8, rz: 5.8, height: 22.0, kind: 'red_cliff_monolith' },
+  { id: 'rbo_f2', x: -384, z: 312, rotY: -0.45, rx: 8.5, rz: 6.4, height: 15.5, kind: 'red_cliff_overhang' },
+  { id: 'rbo_f3', x: -362, z: 368, rotY: 1.15, rx: 7.4, rz: 6.2, height: 24.5, kind: 'red_cliff_monolith' },
+  { id: 'rbo_f4', x: -414, z: 338, rotY: 0.72, rx: 9.2, rz: 6.8, height: 17.0, kind: 'red_cliff_overhang' },
+  { id: 'rbo_f5', x: -322, z: 342, rotY: -0.82, rx: 7.6, rz: 5.8, height: 18.5, kind: 'red_cliff_overhang' },
+  { id: 'rbo_f6', x: -428, z: 408, rotY: 2.05, rx: 7.2, rz: 6.4, height: 26.0, kind: 'red_cliff_monolith' },
+  { id: 'rbo_f7', x: -458, z: 368, rotY: 0.2, rx: 8.8, rz: 6.5, height: 19.0, kind: 'red_cliff_overhang' },
+  { id: 'rbo_f8', x: -396, z: 422, rotY: 1.55, rx: 6.6, rz: 5.8, height: 23.0, kind: 'red_cliff_monolith' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1156,7 +1259,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     spireCliffsW = (1 - smoothstep(effectiveR - 30, effectiveR + 12, cliffDist)) * outerW;
   }
 
-  // Far-Southeast Blue Crater Lake (`blue_crater`): deep sapphire crater lake, sandy beaches,
+  // Far-West Elevated Blue Crater Lake (`blue_crater`): deep sapphire crater lake, sandy beaches,
   // stepped sedimentary shale platforms & upper dried prehistoric coral seabed!
   const bdx = x - BLUE_CRATER_CENTER_X;
   const bdz = z - BLUE_CRATER_CENTER_Z;
@@ -1170,7 +1273,21 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     blueCraterW = (1 - smoothstep(effectiveR - 28, effectiveR + 12, craterDist)) * outerW;
   }
 
-  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW;
+  // Expanded Outer-SW Crimson Red Forest (`red_forest`): tall dramatic rock cliffs & stepped plateaus
+  // crowned with red trees & crimson bushes, fed continuously by the river flowing out of Red Bamboo Fields!
+  const rdx = x - RED_FOREST_CENTER_X;
+  const rdz = z - RED_FOREST_CENTER_Z;
+  const redDist = Math.hypot(rdx, rdz);
+  let redForestW = 0;
+  if (redDist < RED_FOREST_RADIUS + 46) {
+    const ang = Math.atan2(rdz, rdx);
+    const organicWarp =
+      16 * Math.sin(ang * 3 + 0.7) + 10 * Math.cos(ang * 5 - 0.9) + 5 * Math.sin(x * 0.02 - z * 0.022);
+    const effectiveR = RED_FOREST_RADIUS + organicWarp;
+    redForestW = (1 - smoothstep(effectiveR - 36, effectiveR + 14, redDist)) * outerW;
+  }
+
+  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1181,7 +1298,8 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nTitan = titanForestW * pocketScale;
   const nCliffs = spireCliffsW * pocketScale;
   const nCrater = blueCraterW * pocketScale;
-  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater));
+  const nRedForest = redForestW * pocketScale;
+  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest));
 
   return {
     starter_meadow: starterW,
@@ -1189,6 +1307,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     marsh_lagoon: nonPocketOuter * eastT * northT,
     amber_canyon: nonPocketOuter * eastT * southT,
     cryo_timber: nonPocketOuter * westT * southT,
+    red_forest: nRedForest,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1216,6 +1335,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.blue_crater > max) {
     max = w.blue_crater;
     best = 'blue_crater';
+  }
+  if (w.red_forest > max) {
+    max = w.red_forest;
+    best = 'red_forest';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -1401,12 +1524,34 @@ export function getTerrainHeight(x: number, z: number): number {
   const canyonRaw = Math.max(0, (canyonWave + 0.52) * 6.8) * (0.16 + 0.84 * valleyCorridorMask);
   const canyonBench = Math.floor(canyonRaw / 3.4) * 3.4 + smoothstep(0.08, 0.92, (canyonRaw % 3.4) / 3.4) * 3.4;
 
-  // SW Crimson Bamboo Jungle: undulating misty terraced ridges & winding moss-boulder stream gorges
-  const cryoRaw = Math.max(
-    0,
-    (Math.sin(x * 0.021 + 1.2) * Math.cos(z * 0.024 - 0.7) + 0.48 * Math.sin(z * 0.035) + 0.46) * 5.8
-  ) * (0.25 + 0.75 * valleyCorridorMask);
-  const cryoHills = Math.floor(cryoRaw / 2.6) * 2.6 + smoothstep(0.12, 0.88, (cryoRaw % 2.6) / 2.6) * 2.6;
+  // SW Red Bamboo Fields (`cryo_timber`): mostly flat sweeping crimson bamboo meadows (1.9..3.6m) with subtle gentle ripples!
+  const bambooWave = Math.sin(x * 0.019 + 0.8) * Math.cos(z * 0.021 - 0.5) + 0.35 * Math.sin((x + z) * 0.014);
+  const cryoHills = 2.4 + bambooWave * 0.85;
+
+  // Expanded Outer-SW Crimson Red Forest (`red_forest`): lush low forest floor along the winding river corridor,
+  // flanked by tall dramatic flat-topped rock cliffs & stepped plateaus (14–27m) crowned with red trees & crimson bushes!
+  let redForestHills = 0;
+  if (bw.red_forest > 0.001) {
+    const rInfo = getRedRiverInfo(x, z);
+    // Keep wide navigable misty forest valley floor (22–34m from river spine) before cliffs soar upward!
+    const valleyWall = smoothstep(rInfo.halfWidth + 14, rInfo.halfWidth + 28, rInfo.dist);
+    const floorGentle = 2.3 + 0.8 * Math.sin(x * 0.028 + 0.4) * Math.cos(z * 0.026 - 0.7);
+    const plateauWave =
+      14.5 +
+      8.5 * Math.sin(x * 0.023 + 0.6) * Math.cos(z * 0.022 - 0.4) +
+      6.5 * Math.cos((x - z) * 0.018 + 1.1) +
+      4.5 * Math.sin((x + z) * 0.025);
+    const stepH = 8.2;
+    const clampedP = Math.max(8.0, Math.min(27.0, plateauWave));
+    const tIdx = Math.floor(clampedP / stepH);
+    const tFrac = (clampedP - tIdx * stepH) / stepH;
+    // Crisp flat-topped cliff tabletops so crimson trees & flowering bushes thrive up top and down on the ground!
+    const steppedPlateau = (tIdx + smoothstep(0.16, 0.84, tFrac)) * stepH;
+    // Carve occasional scenic forest passes through the plateaus so the player can traverse between lower groves & cliffs
+    const passMask = smoothstep(0.18, 0.44, Math.abs(Math.sin((x + z) * 0.016 + 0.5)));
+    const cliffBody = valleyWall * (0.28 + 0.72 * passMask) * steppedPlateau;
+    redForestHills = floorGentle + cliffBody;
+  }
 
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
@@ -1579,6 +1724,7 @@ export function getTerrainHeight(x: number, z: number): number {
     marshHills * bw.marsh_lagoon +
     canyonBench * bw.amber_canyon +
     cryoHills * bw.cryo_timber +
+    redForestHills * bw.red_forest +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -1586,7 +1732,17 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // Northern UESC Base sits on a graded, flat concrete compound pad (y = 0) with smooth outer slope transitions
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
-  const hills = biomeHills * valleyFlatMask * uescPadFlatten;
+  let hills = biomeHills * valleyFlatMask * uescPadFlatten;
+
+  // Carve the continuous winding Crimson River smoothly through Red Bamboo Fields (`cryo_timber`) into Red Forest (`red_forest`)!
+  if (bw.cryo_timber + bw.red_forest > 0.05) {
+    const rInfo = getRedRiverInfo(x, z);
+    if (rInfo.dist < rInfo.halfWidth + 8.5) {
+      const bankT = smoothstep(rInfo.halfWidth - 2.2, rInfo.halfWidth + 7.5, rInfo.dist);
+      const bedY = 0.05 + 0.35 * smoothstep(0, rInfo.halfWidth - 2.0, rInfo.dist);
+      hills = bedY + (hills - bedY) * bankT;
+    }
+  }
 
   // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
   // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake; smoothly push outer rim beyond the crater's far edge
@@ -1786,6 +1942,13 @@ export function isGameplayClearZone(
   for (const cc of CRATER_CORAL_MONOLITHS) {
     const r = 3.2 * cc.scale + pad;
     if (Math.abs(x - cc.x) < r && Math.abs(z - cc.z) < r && Math.hypot(x - cc.x, z - cc.z) < r) return true;
+  }
+
+  // Crimson River channel & Red Biome rock outcrops / monoliths
+  if (isPointInRedRiver(x, z, Math.max(0, pad - 0.4))) return true;
+  for (const ro of RED_BIOME_OUTCROPS) {
+    const r = Math.max(ro.rx, ro.rz) * 0.85 + pad;
+    if (Math.abs(x - ro.x) < r && Math.abs(z - ro.z) < r && Math.hypot(x - ro.x, z - ro.z) < r) return true;
   }
 
   // Ore deposits
@@ -2333,6 +2496,14 @@ export interface ChunkContent {
     scale: number;
     rotY: number;
   }>;
+  redBushes: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    tint: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -2378,6 +2549,7 @@ export function generateChunkContent(
   const cliffBlossoms: ChunkContent['cliffBlossoms'] = [];
   const driedCorals: ChunkContent['driedCorals'] = [];
   const craterUmbrellas: ChunkContent['craterUmbrellas'] = [];
+  const redBushes: ChunkContent['redBushes'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -2426,6 +2598,7 @@ export function generateChunkContent(
       cliffBlossoms,
       driedCorals,
       craterUmbrellas,
+      redBushes,
       marshPools,
       toxicSpires,
       outposts,
@@ -2446,19 +2619,21 @@ export function generateChunkContent(
     const targetTrees =
       chunkBiome === 'titan_forest'
         ? 11
-        : chunkBiome === 'spire_cliffs'
-          ? 12
-          : chunkBiome === 'starter_meadow'
-            ? 18
-            : chunkBiome === 'cryo_timber'
-              ? 16
-              : chunkBiome === 'basalt_ridge'
-                ? 14
-                : chunkBiome === 'toxic_marsh'
-                  ? 13
-                  : chunkBiome === 'amber_canyon'
-                    ? 12
-                    : 10; // marsh_lagoon
+        : chunkBiome === 'red_forest'
+          ? 18
+          : chunkBiome === 'spire_cliffs'
+            ? 12
+            : chunkBiome === 'starter_meadow'
+              ? 18
+              : chunkBiome === 'cryo_timber'
+                ? 9
+                : chunkBiome === 'basalt_ridge'
+                  ? 14
+                  : chunkBiome === 'toxic_marsh'
+                    ? 13
+                    : chunkBiome === 'amber_canyon'
+                      ? 12
+                      : 10; // marsh_lagoon
 
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
@@ -2537,11 +2712,19 @@ export function generateChunkContent(
           crownScale = 0.78 + rand() * 0.4;
         }
       } else if (b === 'cryo_timber') {
-        // SW Crimson Bamboo Canopy Forest (Image 2!): towering coral-pink & scarlet canopies
+        // SW Red Bamboo Fields (Image 3!): airy tall scarlet & coral-pink canopy trees flanking open crimson bamboo plains!
         style = 'crimson';
         const roll = rand();
-        tint = roll < 0.44 ? 5 : roll < 0.78 ? 6 : 7;
-        height = 12.5 + rand() * 11.0;
+        tint = roll < 0.45 ? 5 : roll < 0.8 ? 6 : 7;
+        height = 11.5 + rand() * 8.5;
+        crownScale = 1.05 + rand() * 0.52;
+      } else if (b === 'red_forest') {
+        // Expanded Outer-SW Crimson Red Forest (Images 1 & 2!): soaring towering slender scarlet redwoods & pink-crimson canopies
+        // flourishing BOTH on top of the high 14–27m cliff plateaus AND down along the misty forest floor!
+        style = 'crimson';
+        const roll = rand();
+        tint = roll < 0.42 ? 5 : roll < 0.78 ? 6 : 7;
+        height = ty > 10 ? 12.5 + rand() * 9.5 : 15.0 + rand() * 11.5;
         crownScale = 1.15 + rand() * 0.65;
       } else if (b === 'basalt_ridge') {
         // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
@@ -2590,31 +2773,41 @@ export function generateChunkContent(
     }
   }
 
-  // --- 2. Dense Vertical Bamboo Stalk Thickets (SW Crimson Jungle + light wetland edges!) ---
+  // --- 2. Dense Vertical Bamboo Stalk Thickets (extra-lush in Red Bamboo Fields, accent groves in Red Forest!) ---
   if (
-    centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 &&
-    (chunkBiome === 'cryo_timber' || chunkBiome === 'starter_meadow' || chunkBiome === 'marsh_lagoon')
+    centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 &&
+    (chunkBiome === 'cryo_timber' ||
+      chunkBiome === 'red_forest' ||
+      chunkBiome === 'starter_meadow' ||
+      chunkBiome === 'marsh_lagoon')
   ) {
-    const bambooCount = chunkBiome === 'cryo_timber' ? 20 : chunkBiome === 'marsh_lagoon' ? 5 : 4;
+    const bambooCount =
+      chunkBiome === 'cryo_timber'
+        ? 30
+        : chunkBiome === 'red_forest'
+          ? 8
+          : chunkBiome === 'marsh_lagoon'
+            ? 5
+            : 4;
     for (let i = 0; i < bambooCount; i++) {
       const bx = minX + rand() * CHUNK_SIZE;
       const bz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(bx, bz) > WORLD_BASIN_INTERIOR_RADIUS + 8) continue;
+      if (Math.hypot(bx, bz) > WORLD_BASIN_INTERIOR_RADIUS + 16) continue;
       if (isGameplayClearZone(bx, bz, oreNodes, 1.1) || isPointInMarsh(bx, bz, -0.15)) continue;
-      if (getTerrainSlope(bx, bz) > 0.5) continue;
+      if (getTerrainSlope(bx, bz) > 0.48) continue;
       const by = getTerrainHeight(bx, bz);
-      if (by > 13) continue;
+      if (by > (chunkBiome === 'red_forest' ? 28 : 13)) continue;
       const b = getBiomeAt(bx, bz);
-      if (b !== 'cryo_timber' && b !== 'marsh_lagoon' && rand() > 0.35) continue;
+      if (b !== 'cryo_timber' && b !== 'red_forest' && b !== 'marsh_lagoon' && rand() > 0.35) continue;
 
       bambooClusters.push({
         x: bx,
         y: by,
         z: bz,
-        scaleX: 0.75 + rand() * 0.65,
-        scaleY: b === 'cryo_timber' ? 0.9 + rand() * 0.85 : 0.65 + rand() * 0.5,
+        scaleX: 0.78 + rand() * 0.68,
+        scaleY: b === 'cryo_timber' ? 1.05 + rand() * 0.95 : b === 'red_forest' ? 0.85 + rand() * 0.7 : 0.65 + rand() * 0.5,
         rotY: rand() * Math.PI * 2,
-        tint: b === 'cryo_timber' ? (rand() < 0.65 ? 0 : 1) : 2, // 0: rust-red bamboo, 1: dark umber, 2: olive-teal reed
+        tint: b === 'cryo_timber' || b === 'red_forest' ? (rand() < 0.68 ? 0 : 1) : 2,
       });
     }
   }
@@ -2784,6 +2977,46 @@ export function generateChunkContent(
     }
   }
 
+  // --- 3e. Dual SW Red Bamboo Fields & Crimson Red Forest: Lush Red Bushes (ground + cliff plateaus!) & Riverside Pinwheel Stalks (Image 3!) ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && (chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest')) {
+    const bushTarget = chunkBiome === 'red_forest' ? 18 : 10;
+    for (let i = 0; i < bushTarget; i++) {
+      const bx = minX + rand() * CHUNK_SIZE;
+      const bz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(bx, bz, oreNodes, 0.7) || isPointInRedRiver(bx, bz, 0.3)) continue;
+      if (getTerrainSlope(bx, bz) > 0.52) continue;
+      const by = getTerrainHeight(bx, bz);
+      if (by > 34) continue;
+      const roll = rand();
+      redBushes.push({
+        x: bx,
+        y: by,
+        z: bz,
+        scale: 0.85 + rand() * 0.95,
+        rotY: rand() * Math.PI * 2,
+        tint: roll < 0.42 ? 0 : roll < 0.78 ? 1 : 2, // 0: crimson scarlet, 1: rosy sakura-pink, 2: deep autumn sunset-coral
+      });
+    }
+
+    // Pink-and-white radial pinwheel umbrella stalks blooming along the winding Crimson River banks (Image 3 center!)
+    for (let i = 0; i < 8; i++) {
+      const ux = minX + rand() * CHUNK_SIZE;
+      const uz = minZ + rand() * CHUNK_SIZE;
+      const rInfo = getRedRiverInfo(ux, uz);
+      if (rInfo.dist < rInfo.halfWidth - 1.8 || rInfo.dist > rInfo.halfWidth + 7.5) continue;
+      const uy = getTerrainHeight(ux, uz);
+      if (uy > 3.6) continue;
+      craterUmbrellas.push({
+        x: ux,
+        y: uy,
+        z: uz,
+        height: 2.2 + rand() * 2.8,
+        scale: 0.72 + rand() * 0.52,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+  }
+
   // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
@@ -2837,9 +3070,10 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' ? 28 : 15)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater') && getTerrainSlope(gx, gz) > 0.52) continue;
+    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' ? 32 : 15)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
+    if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(gx, gz, 1.5) || gy < BLUE_CRATER_WATER_Y + 1.4)) continue;
     grass.push({
       x: gx,
@@ -2880,9 +3114,10 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' ? 28 : 14)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' ? 32 : 14)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
+    if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(fx, fz, 1.5) || fy < BLUE_CRATER_WATER_Y + 1.2)) continue;
     const fb = getBiomeAt(fx, fz);
     const tint =
@@ -2896,8 +3131,8 @@ export function generateChunkContent(
           : rand() < 0.76
             ? 4 // electric cobalt-blue alien fern (Image 3 bottom-left!)
             : 5 // deep orchid-violet fern
-        : fb === 'cryo_timber'
-          ? rand() < 0.65
+        : fb === 'cryo_timber' || fb === 'red_forest'
+          ? rand() < 0.74
             ? 1 // warm crimson/rust understory fern
             : 0
           : fb === 'marsh_lagoon'
@@ -2990,6 +3225,7 @@ export function generateChunkContent(
     cliffBlossoms,
     driedCorals,
     craterUmbrellas,
+    redBushes,
     marshPools,
     toxicSpires,
     outposts,

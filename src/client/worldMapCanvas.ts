@@ -28,6 +28,8 @@ import {
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
   OutpostDef,
+  RED_BIOME_OUTCROPS,
+  RED_FOREST_RIVER_POINTS,
   TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_BROKEN_RAMPS,
@@ -389,6 +391,8 @@ export class WorldMapRenderer {
     const colCraterBeach = hexToRgb('#e2cac5'); // Crescent pale pink-cream lake beaches
     const colCraterShale = hexToRgb('#4a5363'); // Raised dark slate-blue sedimentary shale rims
     const colCraterWater = hexToRgb('#1f54bd'); // Deep sapphire Blue Crater Lake water
+    const colRedForest = hexToRgb('#b65b68');   // Crimson Red Forest rose-scarlet floor
+    const colRedCliff = hexToRgb('#58444b');    // Red Forest steep rock cliff walls
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -502,6 +506,7 @@ export class WorldMapRenderer {
             colMarsh.r * bw.marsh_lagoon +
             colAmber.r * bw.amber_canyon +
             colCryo.r * bw.cryo_timber +
+            colRedForest.r * bw.red_forest +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -513,6 +518,7 @@ export class WorldMapRenderer {
             colMarsh.g * bw.marsh_lagoon +
             colAmber.g * bw.amber_canyon +
             colCryo.g * bw.cryo_timber +
+            colRedForest.g * bw.red_forest +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -524,12 +530,17 @@ export class WorldMapRenderer {
             colMarsh.b * bw.marsh_lagoon +
             colAmber.b * bw.amber_canyon +
             colCryo.b * bw.cryo_timber +
+            colRedForest.b * bw.red_forest +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
             colSpireLimestone.b * bw.spire_cliffs +
             colCraterMoss.b * bw.blue_crater,
         };
+
+        if (bw.red_forest > 0.15 && slope > 0.42) {
+          eCol = lerpRgb(eCol, colRedCliff, Math.min(0.88, (slope - 0.42) * 1.15) * bw.red_forest);
+        }
 
         if (bw.titan_forest > 0.2 && slope > 0.45) {
           eCol = lerpRgb(eCol, colTitanCliff, Math.min(0.88, (slope - 0.45) * 1.1) * bw.titan_forest);
@@ -1037,6 +1048,40 @@ export class WorldMapRenderer {
       ctx.ellipse(0, 0, Math.max(2.6, sp.rx * scale), Math.max(2.0, sp.rz * scale), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2g. Dual SW Red Bamboo Fields -> Crimson Red Forest Winding River & Cliff Monoliths
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < RED_FOREST_RIVER_POINTS.length; i++) {
+      const rp = toPx(RED_FOREST_RIVER_POINTS[i][0], RED_FOREST_RIVER_POINTS[i][1]);
+      if (i === 0) ctx.moveTo(rp.x, rp.y);
+      else ctx.lineTo(rp.x, rp.y);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(205, 168, 158, 0.55)';
+    ctx.lineWidth = Math.max(4.5, 18 * scale);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(138, 56, 76, 0.88)';
+    ctx.lineWidth = Math.max(2.6, 13 * scale);
+    ctx.stroke();
+    ctx.restore();
+
+    for (const ro of RED_BIOME_OUTCROPS) {
+      if (ro.kind === 'bamboo_outcrop') continue;
+      const op = toPx(ro.x, ro.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-ro.rotY);
+      ctx.fillStyle = 'rgba(92, 66, 74, 0.88)';
+      ctx.strokeStyle = 'rgba(222, 92, 112, 0.78)';
+      ctx.lineWidth = 0.8;
+      const rw = Math.max(3.2, ro.rx * 1.4 * scale);
+      const rd = Math.max(3.0, ro.rz * 1.4 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.restore();
     }
 

@@ -256,6 +256,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = -0.08;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'red_bamboo') {
+  // Mostly flat Red Bamboo Fields beside the winding Crimson River lined with crimson bamboo, scarlet trees, pink-white pinwheels & scattered rock outcrops (Image 3!)
+  const sx = -202;
+  const sz = 212;
+  const sy = Math.max(getTerrainHeight(sx, sz), 2.2) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 1.88;
+  controller.pitch = -0.02;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'red_forest') {
+  // Crimson Red Forest elevated cliff plateau overlook gazing across towering red trees, rosy flowering bushes up top & below, rock monoliths & the Crimson River valley (Images 1 & 2!)
+  const sx = -340;
+  const sz = 362;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.68;
+  controller.pitch = -0.10;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

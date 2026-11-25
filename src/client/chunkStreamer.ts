@@ -38,9 +38,15 @@ import {
   getBlueCraterLakeRadius,
   getChunkPropMaxHp,
   getTerrainHeight,
+  getRedRiverInfo,
   isChunkBoulderMineable,
   NaturalLandmarkDef,
   OutpostDef,
+  RED_BIOME_OUTCROPS,
+  RED_FOREST_CENTER_X,
+  RED_FOREST_CENTER_Z,
+  RED_FOREST_RIVER_POINTS,
+  RED_RIVER_WATER_Y,
   SPIRE_CLIFFS_CENTER_X,
   SPIRE_CLIFFS_CENTER_Z,
   TITAN_COLOSSUS_TREES,
@@ -304,6 +310,9 @@ export class WorldChunkStreamer {
   private readonly colCraterBeachSand = new THREE.Color('#e3ccc7');
   private readonly colCraterLakeBed = new THREE.Color('#1d3a82');
   private readonly colCraterShaleCliff = new THREE.Color('#4d5666');
+  private readonly colRedForestFloor = new THREE.Color('#b86d78');
+  private readonly colRedForestCliff = new THREE.Color('#5a484e');
+  private readonly colRedRiverBank = new THREE.Color('#cba89c');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -376,6 +385,11 @@ export class WorldChunkStreamer {
   private craterUmbrellaMat: THREE.MeshStandardMaterial;
   private blueCraterGroup: THREE.Group | null = null;
   private blueCraterWaterTex: THREE.CanvasTexture | null = null;
+  // Dual SW Red Bamboo Fields & Crimson Red Forest shared flowering bushes, river & cliff outcrops
+  private redBushGeo: THREE.BufferGeometry;
+  private redBushMat: THREE.MeshStandardMaterial;
+  private redBiomesGroup: THREE.Group | null = null;
+  private redRiverTex: THREE.CanvasTexture | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1118,6 +1132,29 @@ export class WorldChunkStreamer {
     });
 
     this.initBlueCraterFeatures();
+
+    // Dual SW Red Bamboo Fields & Crimson Red Forest Lush Flowering Bushes (Images 1, 2 & 3!)
+    const rbParts: THREE.BufferGeometry[] = [];
+    for (let l = 0; l < 6; l++) {
+      const a = (l / 6) * Math.PI * 2 + (l % 2) * 0.25;
+      const r = l === 0 ? 0 : 0.42 + (l % 2) * 0.24;
+      const rad = l === 0 ? 0.72 : 0.48 + (l % 3) * 0.14;
+      const puff = new THREE.DodecahedronGeometry(rad, 1);
+      puff.scale(1.22, 0.78, 1.18);
+      puff.translate(Math.cos(a) * r, rad * 0.58 + (l === 0 ? 0.22 : 0.05), Math.sin(a) * r);
+      rbParts.push(puff);
+    }
+    this.redBushGeo = mergeStaticGeos(rbParts);
+    for (const p of rbParts) p.dispose();
+    this.redBushMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.76,
+      metalness: 0.04,
+      emissive: '#3b0e18',
+      emissiveIntensity: 0.18,
+    });
+
+    this.initRedBiomesFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1194,6 +1231,15 @@ export class WorldChunkStreamer {
       if (visible && this.blueCraterWaterTex) {
         this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.014) % 1;
         this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.01) % 1;
+      }
+    }
+    if (this.redBiomesGroup) {
+      const redDist = Math.hypot(px - (RED_FOREST_CENTER_X + 90), pz - (RED_FOREST_CENTER_Z - 70));
+      const visible = redDist <= 640;
+      this.redBiomesGroup.visible = visible;
+      if (visible && this.redRiverTex) {
+        // Gentle downstream flow from Red Bamboo Fields into Red Forest!
+        this.redRiverTex.offset.y = (this.redRiverTex.offset.y - dt * 0.14 + 1) % 1;
       }
     }
 
@@ -1445,6 +1491,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.blueCraterGroup);
     }
+    if (
+      this.redBiomesGroup &&
+      this.redBiomesGroup.visible &&
+      Math.hypot(px - (RED_FOREST_CENTER_X + 90), pz - (RED_FOREST_CENTER_Z - 70)) <= maxRange + 320
+    ) {
+      out.push(this.redBiomesGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1588,6 +1641,7 @@ export class WorldChunkStreamer {
           colMarsh.r * bw.marsh_lagoon +
           colAmber.r * bw.amber_canyon +
           colCryo.r * bw.cryo_timber +
+          this.colRedForestFloor.r * bw.red_forest +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
@@ -1598,6 +1652,7 @@ export class WorldChunkStreamer {
           colMarsh.g * bw.marsh_lagoon +
           colAmber.g * bw.amber_canyon +
           colCryo.g * bw.cryo_timber +
+          this.colRedForestFloor.g * bw.red_forest +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
@@ -1608,6 +1663,7 @@ export class WorldChunkStreamer {
           colMarsh.b * bw.marsh_lagoon +
           colAmber.b * bw.amber_canyon +
           colCryo.b * bw.cryo_timber +
+          this.colRedForestFloor.b * bw.red_forest +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
@@ -1664,6 +1720,18 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Dual SW Red Bamboo Fields & Crimson Red Forest: weathered rose-slate cliff walls + warm sandy pebble riverbanks!
+      if (bw.red_forest > 0.12 || bw.cryo_timber > 0.15) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (bw.red_forest > 0.12 && slopeMag > 0.42) {
+          const cliffT = Math.min(0.92, (slopeMag - 0.42) * 1.15) * bw.red_forest;
+          tmp.lerp(this.colRedForestCliff, cliffT);
+        } else if (wy < RED_RIVER_WATER_Y + 0.95) {
+          const bankT = Math.max(0, Math.min(1, 1 - Math.abs(wy - RED_RIVER_WATER_Y) / 1.1)) * Math.min(1, bw.cryo_timber + bw.red_forest);
+          tmp.lerp(this.colRedRiverBank, bankT * 0.72);
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1680,7 +1748,7 @@ export class WorldChunkStreamer {
         tmp.lerp(colValleyLush, valleyGreenT);
       }
 
-      const mtnTintScale = Math.max(0, 1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78);
+      const mtnTintScale = Math.max(0, 1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78 - bw.red_forest * 0.72);
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
       } else if (wy >= 20 && wy < 42) {
@@ -2267,6 +2335,33 @@ export class WorldChunkStreamer {
       uInst.frustumCulled = false;
       macroGroup.add(uInst);
       disposables.push(uInst);
+    }
+
+    // --- Dual SW Red Bamboo Fields & Crimson Red Forest: Lush Rosy-Pink & Scarlet Flowering Bushes (Images 1, 2 & 3!) ---
+    if (content.redBushes.length > 0) {
+      const rbInst = new THREE.InstancedMesh(this.redBushGeo, this.redBushMat, content.redBushes.length);
+      const redBushPalette = [
+        new THREE.Color('#cf3042'), // Crimson scarlet
+        new THREE.Color('#eb758c'), // Rosy sakura-pink
+        new THREE.Color('#e05b46'), // Sunset coral-red
+      ];
+      for (let i = 0; i < content.redBushes.length; i++) {
+        const rb = content.redBushes[i];
+        this.dummy.position.set(rb.x, rb.y - 0.08, rb.z);
+        this.dummy.rotation.set(0, rb.rotY, 0);
+        this.dummy.scale.setScalar(rb.scale);
+        this.dummy.updateMatrix();
+        rbInst.setMatrixAt(i, this.dummy.matrix);
+        rbInst.setColorAt(i, redBushPalette[rb.tint % redBushPalette.length]);
+      }
+      rbInst.instanceMatrix.needsUpdate = true;
+      if (rbInst.instanceColor) rbInst.instanceColor.needsUpdate = true;
+      rbInst.computeBoundingSphere();
+      rbInst.castShadow = true;
+      rbInst.receiveShadow = true;
+      rbInst.frustumCulled = false;
+      macroGroup.add(rbInst);
+      disposables.push(rbInst);
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -7346,5 +7441,196 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.blueCraterGroup = group;
+  }
+
+  /** Animated shimmering crimson-mirror river surface texture flowing from Red Bamboo Fields into Red Forest. */
+  private createRedRiverTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 128, 0);
+    grad.addColorStop(0.0, 'rgba(130, 68, 78, 0.52)');
+    grad.addColorStop(0.18, 'rgba(116, 52, 68, 0.88)');
+    grad.addColorStop(0.5, 'rgba(150, 66, 82, 0.94)');
+    grad.addColorStop(0.82, 'rgba(116, 52, 68, 0.88)');
+    grad.addColorStop(1.0, 'rgba(130, 68, 78, 0.52)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 256);
+
+    const rand = createSeededRandom(5519);
+    for (let i = 0; i < 65; i++) {
+      const x = 10 + rand() * 108;
+      const y = rand() * 256;
+      const w = 2 + rand() * 6;
+      const h = 24 + rand() * 68;
+      ctx.fillStyle = rand() > 0.4 ? 'rgba(245, 190, 185, 0.28)' : 'rgba(65, 24, 38, 0.30)';
+      ctx.fillRect(x, y, w, h);
+      if (y + h > 256) ctx.fillRect(x, y - 256, w, h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 22);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds extended-horizon features for the Dual SW Red Biomes:
+   * 1) Continuous winding Crimson River ribbon flowing smoothly through the flat Red Bamboo Fields
+   *    straight into the towering cliff-lined Crimson Red Forest (Image 3!)
+   * 2) Sculpted mossy-rose rock outcrops in Red Bamboo Fields + dramatic flat-topped Red Forest cliff
+   *    monoliths & overhanging crags crowned with lush crimson bushes (Images 1 & 2!)
+   */
+  private initRedBiomesFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(7733);
+
+    // 1. Continuous Winding Crimson River Water Ribbon (following RED_FOREST_RIVER_POINTS smoothly!)
+    const splinePts = RED_FOREST_RIVER_POINTS.map(([x, z]) => new THREE.Vector3(x, RED_RIVER_WATER_Y, z));
+    const riverCurve = new THREE.CatmullRomCurve3(splinePts);
+    const samples = 76;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      const pt = riverCurve.getPoint(t);
+      const tan = riverCurve.getTangent(t).normalize();
+      const perp = new THREE.Vector3().crossVectors(up, tan).normalize();
+      const info = getRedRiverInfo(pt.x, pt.z);
+      const w = info.halfWidth + 2.4; // Tuck water edges cleanly beneath riverbanks with zero gaps!
+
+      const lx = pt.x - perp.x * w;
+      const lz = pt.z - perp.z * w;
+      const rx = pt.x + perp.x * w;
+      const rz = pt.z + perp.z * w;
+      positions.push(lx, RED_RIVER_WATER_Y, lz, rx, RED_RIVER_WATER_Y, rz);
+      uvs.push(0, t, 1, t);
+
+      if (i < samples) {
+        const base = i * 2;
+        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+    }
+
+    const riverGeo = new THREE.BufferGeometry();
+    riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    riverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    riverGeo.setIndex(indices);
+    riverGeo.computeVertexNormals();
+
+    this.redRiverTex = this.createRedRiverTexture();
+    const riverMat = new THREE.MeshStandardMaterial({
+      map: this.redRiverTex,
+      color: '#9c4e5e',
+      emissive: '#3d1522',
+      emissiveIntensity: 0.26,
+      roughness: 0.12,
+      metalness: 0.42,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+    riverMesh.receiveShadow = true;
+    group.add(riverMesh);
+
+    // Reflective headwater spring pond & Red Forest river terminus basin pools
+    const headPt = RED_FOREST_RIVER_POINTS[0];
+    const tailPt = RED_FOREST_RIVER_POINTS[RED_FOREST_RIVER_POINTS.length - 1];
+    const headPool = new THREE.Mesh(new THREE.CircleGeometry(14.5, 20), riverMat);
+    headPool.rotation.x = -Math.PI * 0.5;
+    headPool.position.set(headPt[0], RED_RIVER_WATER_Y - 0.01, headPt[1]);
+    group.add(headPool);
+    const tailPool = new THREE.Mesh(new THREE.CircleGeometry(18.5, 22), riverMat);
+    tailPool.rotation.x = -Math.PI * 0.5;
+    tailPool.position.set(tailPt[0], RED_RIVER_WATER_Y - 0.01, tailPt[1]);
+    group.add(tailPool);
+
+    // 2. Sculpted Bamboo Field Rock Outcrops & Tall Red Forest Cliff Monoliths / Overhangs (Images 1 & 2!)
+    const rockWarmMat = new THREE.MeshStandardMaterial({ color: '#6b555a', roughness: 0.9, metalness: 0.05 });
+    const rockDarkMat = new THREE.MeshStandardMaterial({ color: '#4d3c42', roughness: 0.92, metalness: 0.06 });
+    const rockCapMat = new THREE.MeshStandardMaterial({ color: '#8a6c72', roughness: 0.86, metalness: 0.04 });
+    const bushCrimsonMat = new THREE.MeshStandardMaterial({ color: '#cf3245', roughness: 0.78 });
+    const bushPinkMat = new THREE.MeshStandardMaterial({ color: '#ea758c', roughness: 0.78 });
+
+    for (const ro of RED_BIOME_OUTCROPS) {
+      const outcrop = new THREE.Group();
+      const baseY = getTerrainHeight(ro.x, ro.z);
+      outcrop.position.set(ro.x, baseY, ro.z);
+      outcrop.rotation.y = ro.rotY;
+      group.add(outcrop);
+
+      if (ro.kind === 'bamboo_outcrop') {
+        // Low weathered flat-topped rock outcrop dotting the flat Red Bamboo Fields
+        const base = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rockDarkMat);
+        base.scale.set(ro.rx, ro.height * 0.65, ro.rz);
+        base.position.y = ro.height * 0.25;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        outcrop.add(base);
+
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(ro.rx * 0.85, ro.rx * 0.96, ro.height * 0.45, 7), rockCapMat);
+        cap.scale.set(1, 1, ro.rz / ro.rx);
+        cap.position.y = ro.height * 0.72;
+        cap.castShadow = true;
+        cap.receiveShadow = true;
+        outcrop.add(cap);
+
+        // 2 scarlet/pink flowering bushes perched on the rock shoulder
+        for (let b = 0; b < 2; b++) {
+          const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 1), b === 0 ? bushCrimsonMat : bushPinkMat);
+          bush.scale.set(1.2, 0.7, 1.1);
+          bush.position.set((b === 0 ? -1 : 1) * ro.rx * 0.35, ro.height + 0.35, (rand() - 0.5) * ro.rz * 0.4);
+          outcrop.add(bush);
+        }
+      } else {
+        // Towering Red Forest flat-topped stone monolith or cantilevered cliff overhang (Images 1 & 2!)
+        const isOverhang = ro.kind === 'red_cliff_overhang';
+        const shaftH = ro.height + 3.5;
+        const shaft = new THREE.Mesh(
+          new THREE.BoxGeometry(ro.rx * (isOverhang ? 1.55 : 1.7), shaftH, ro.rz * (isOverhang ? 1.55 : 1.7)),
+          rockDarkMat
+        );
+        shaft.position.y = ro.height * 0.5 - 1.75;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        outcrop.add(shaft);
+
+        // Stepped sedimentary cliff strata bands + protruding top overhang ledge (Image 2 right!)
+        for (let s = 0; s < 3; s++) {
+          const sy = (s + 1) * (ro.height * 0.28);
+          const expand = isOverhang && s === 2 ? 1.24 : 1.05 + (s % 2) * 0.08;
+          const slab = new THREE.Mesh(
+            new THREE.BoxGeometry(ro.rx * 1.75 * expand, ro.height * 0.24, ro.rz * 1.75 * expand),
+            s === 2 ? rockCapMat : rockWarmMat
+          );
+          slab.position.set(isOverhang && s === 2 ? ro.rx * 0.24 : 0, sy, 0);
+          slab.rotation.y = (rand() - 0.5) * 0.16;
+          slab.castShadow = true;
+          slab.receiveShadow = true;
+          outcrop.add(slab);
+        }
+
+        // Lush crimson & rosy-pink bushes crowning the high cliff monolith / overhang top!
+        for (let b = 0; b < 4; b++) {
+          const bush = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(1.35 + rand() * 0.85, 1),
+            b % 2 === 0 ? bushCrimsonMat : bushPinkMat
+          );
+          bush.scale.set(1.35, 0.72, 1.25);
+          bush.position.set((rand() - 0.5) * ro.rx * 1.1, ro.height + 0.65, (rand() - 0.5) * ro.rz * 1.1);
+          bush.castShadow = true;
+          outcrop.add(bush);
+        }
+      }
+    }
+
+    this.scene.add(group);
+    this.redBiomesGroup = group;
   }
 }
