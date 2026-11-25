@@ -108,12 +108,12 @@ export class WorldMapRenderer {
   private lastFogVersion = -1;
   private lastContoursLayer = true;
 
-  // Camera state in world coordinates (center of viewport) + zoom multiplier (1.0 = full map fits)
+  // Camera state in world coordinates (center of viewport) + zoom multiplier (1.0 = full 1.6 km map fits)
   public centerX = 0;
   public centerZ = 0;
-  public zoom = 1.25;
+  public zoom = 1.8;
   public readonly minZoom = 1.0;
-  public readonly maxZoom = 5.5;
+  public readonly maxZoom = 10.0;
 
   public layers: MapLayerVisibility = {
     resources: true,
@@ -856,7 +856,7 @@ export class WorldMapRenderer {
     viewH: number,
     ppm: number
   ): void {
-    const gridStepM = this.zoom >= 2.4 ? 25 : 50;
+    const gridStepM = this.zoom >= 4.5 ? 25 : this.zoom >= 2.2 ? 50 : 100;
     const minWorld = this.screenToWorld(0, 0, viewW, viewH);
     const maxWorld = this.screenToWorld(viewW, viewH, viewW, viewH);
     const startX = Math.max(-MAP_HALF_SPAN, Math.floor(minWorld.wx / gridStepM) * gridStepM);
@@ -1332,9 +1332,9 @@ export class WorldMapRenderer {
     viewH: number,
     ppm: number
   ): void {
-    // Pick a clean round scale length (25m, 50m, 100m, or 150m) that spans ~60..120px
-    const candidates = [25, 50, 100, 150];
-    let meters = 100;
+    // Pick a clean round scale length (25m..500m) that spans ~52..130px
+    const candidates = [25, 50, 100, 200, 250, 500];
+    let meters = 250;
     for (const c of candidates) {
       if (c * ppm >= 52 && c * ppm <= 130) {
         meters = c;

@@ -485,7 +485,7 @@ function performScannerPing(state: WorldState): void {
   const px = origin.x;
   const pz = origin.z;
   const SCAN_DURATION_SEC = 45;
-  const SCAN_MAX_RADIUS = 360;
+  const SCAN_MAX_RADIUS = 450;
 
   // Sort all deposits by distance from the scanner origin and pick closest deposit of each distinct material (up to 8)
   const sorted = Object.values(state.nodes)
@@ -524,8 +524,8 @@ function performScannerPing(state: WorldState): void {
   }
 
   const pickedById = new Map(picked.map((p) => [p.id, p]));
-  // Plot all deposits within 230m PLUS every distinct-material compass pick out to 360m onto the Tactical Map
-  const MAP_SCAN_ALL_RADIUS = 230;
+  // Plot all deposits within 280m PLUS every distinct-material compass pick out to 450m onto the Tactical Map
+  const MAP_SCAN_ALL_RADIUS = 280;
   const mapTargets = sorted.filter((n) => n.dist <= MAP_SCAN_ALL_RADIUS || pickedById.has(n.id));
   const mapPlottedIds = new Set<string>();
   let mapPlotCount = 0;
@@ -631,7 +631,7 @@ function performScannerPing(state: WorldState): void {
       });
       ui.setScanSweepStatus(null, revealedCount);
       if (revealedCount === 0 && mapPlotCount === 0) {
-        ui.showToast('Scanner: No deposits detected within 360m sweep');
+        ui.showToast('Scanner: No deposits detected within 450m sweep');
       } else {
         const topSummary = revealedSummary
           .slice(0, 3)

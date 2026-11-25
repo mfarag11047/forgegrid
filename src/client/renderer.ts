@@ -421,11 +421,13 @@ export class WorldRenderer {
   private readonly atmoSunScratch = new THREE.Color();
 
   private nodeMeshes = new Map<string, THREE.Group>();
+  private skyGroup: THREE.Group | null = null;
   private floraMeshes = new Map<
     string,
     { group: THREE.Group; kind: FloraKind; x: number; y: number; z: number; radius: number; hp: number; shakeTimer: number }
   >();
   private floraSphere = new THREE.Sphere();
+  private scratchVec3 = new THREE.Vector3();
   private fallingFlora: Array<{
     group: THREE.Group;
     kind: FloraKind;
@@ -941,6 +943,7 @@ export class WorldRenderer {
     orbitalBeam.rotation.z = 0.22;
     skyGroup.add(orbitalBeam);
 
+    this.skyGroup = skyGroup;
     this.scene.add(skyGroup);
 
     // Iconic trio of towering sloped grey monoliths with Acid-Lime top caps framing the northern vista
@@ -965,11 +968,11 @@ export class WorldRenderer {
       this.scene.add(cap);
     }
 
-    // Distant corporate colony megastructures perched along the outer 300m mountain ridges
-    this.addColonyMonolith(-242, -228, 26, 42, 22, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
-    this.addColonyComplex(244, -216);
-    this.addColonyMonolith(236, 224, 24, 38, 20, MARATHON_PALETTE.acidLime, MARATHON_PALETTE.carbon, 'M40', 'AMBER // SE');
-    this.addColonyMonolith(-234, 226, 24, 40, 20, MARATHON_PALETTE.bioTeal, MARATHON_PALETTE.carbon, 'K12', 'CRYO // SW');
+    // Distant corporate colony megastructures perched along the outer 1.5 km mountain rim (~710m radius)
+    this.addColonyMonolith(-520, -490, 26, 42, 22, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
+    this.addColonyComplex(525, -470);
+    this.addColonyMonolith(510, 485, 24, 38, 20, MARATHON_PALETTE.acidLime, MARATHON_PALETTE.carbon, 'M40', 'AMBER // SE');
+    this.addColonyMonolith(-505, 490, 24, 40, 20, MARATHON_PALETTE.bioTeal, MARATHON_PALETTE.carbon, 'K12', 'CRYO // SW');
   }
 
   private addColonyMonolith(
@@ -1190,12 +1193,15 @@ export class WorldRenderer {
       tex.offset.y = -(timeSec * getBeltSpeedTilesPerSec(bt)) % 1;
     }
 
-    // Keep directional sunlight shadow frustum centered around player across the entire 648m map (quantized to 2m to prevent shimmer)
+    // Keep directional sunlight shadow frustum & infinite skybox centered around player across the entire 1.5 km map
     const snapX = Math.round(this.camera.position.x / 2) * 2;
     const snapZ = Math.round(this.camera.position.z / 2) * 2;
     const snapY = Math.round(this.camera.position.y / 2) * 2;
     this.sunLight.target.position.set(snapX, snapY, snapZ);
     this.sunLight.position.set(snapX + 48, snapY + 33, snapZ - 30);
+    if (this.skyGroup) {
+      this.skyGroup.position.set(this.camera.position.x, 0, this.camera.position.z);
+    }
 
     // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors + hide destroyed trees/rocks
     const oreList = Object.values(state.nodes);
@@ -2597,7 +2603,7 @@ export class WorldRenderer {
         if (dist > FLORA_LOAD_DIST || spawnedThisFrame >= MAX_FLORA_PER_FRAME) continue;
         const fy = getTerrainHeight(f.x, f.z);
         const radius = f.kind === 'tree' ? f.height * 0.72 : f.kind === 'stone' ? Math.max(1.8, f.height * 1.45) : 1.8;
-        this.floraSphere.set(new THREE.Vector3(f.x, fy + radius * 0.5, f.z), radius);
+        this.floraSphere.set(this.scratchVec3.set(f.x, fy + radius * 0.5, f.z), radius);
         if (dist > 36 && !frustum.intersectsSphere(this.floraSphere)) continue;
 
         const group = this.createFloraMesh(f);
@@ -2629,7 +2635,7 @@ export class WorldRenderer {
         }
 
         // Active camera frustum culling so trees behind the player cost zero GPU work
-        this.floraSphere.set(new THREE.Vector3(entry.x, entry.y + entry.radius * 0.5, entry.z), entry.radius);
+        this.floraSphere.set(this.scratchVec3.set(entry.x, entry.y + entry.radius * 0.5, entry.z), entry.radius);
         entry.group.visible = frustum.intersectsSphere(this.floraSphere);
       }
     }

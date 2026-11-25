@@ -390,7 +390,7 @@ export class GameUI {
       this.mapRenderer.zoomBy(1 / 1.3);
     });
     document.getElementById('map-btn-center')!.addEventListener('click', () => {
-      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 1.8));
+      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 2.6));
     });
     document.getElementById('map-btn-reset')!.addEventListener('click', () => {
       this.mapRenderer.resetView();
@@ -859,7 +859,7 @@ export class GameUI {
     if (isMap) {
       if (!this.mapCenteredOnce) {
         this.mapCenteredOnce = true;
-        this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, 1.35);
+        this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, 2.2);
       }
       this.renderMapSidebar();
       this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);

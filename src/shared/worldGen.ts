@@ -1,7 +1,10 @@
 import { ChunkPropKind, EnemyEntity, EnemyKind, FloraEntity, ResourceNode, TILE_SIZE } from './types';
 
 export const CHUNK_SIZE = 32; // 32m x 32m spatial streaming chunks
-export const WORLD_PLAYABLE_RADIUS = 324; // Doubled playable boundary (~648m diameter) inside outer mountain ring
+export const WORLD_PLAYABLE_RADIUS = 750; // ~1.5 km playable basin diameter (1,500m) inside outer mountain ring
+export const WORLD_BASIN_INTERIOR_RADIUS = 660; // Open navigable biome interior before outer mountain rim begins rising
+export const WORLD_RIM_OUTER_RADIUS = 790; // Outer mountain peak crest radius framing the 1.5 km horizon
+export const WORLD_CHUNK_PROP_MAX_RADIUS = 780; // Max chunk radius for streamed trees, grass, ferns & rim boulders
 export const ENEMY_SPAWN_SAFE_RADIUS = 76; // Peaceful starter valley radius (zero hostile spawns inside 76m!)
 
 export type BiomeId = 'starter_meadow' | 'basalt_ridge' | 'marsh_lagoon' | 'amber_canyon' | 'cryo_timber';
@@ -411,6 +414,7 @@ export function getBiomeAt(x: number, z: number): BiomeId {
 }
 
 export function isPointInMarsh(x: number, z: number, margin = 0): boolean {
+  if (Math.hypot(x, z) > MAX_MARSH_FEATURE_RADIUS + Math.max(0, margin)) return false;
   for (const p of MARSH_POOLS) {
     const dx = x - p.x;
     const dz = z - p.z;
@@ -426,14 +430,14 @@ export function isPointInMarsh(x: number, z: number, margin = 0): boolean {
 }
 
 /**
- * Deterministic Tau Ceti IV doubled-scale heightfield (648m playable diameter):
+ * Deterministic Tau Ceti IV 1.5 km-scale heightfield (1,500m playable diameter):
  * - Strictly flat (y = 0) inside the starter factory valley, marsh lagoons, and every outpost/structure pad.
- * - Distinct biome topography:
+ * - Distinct biome topography across the 4 quadrants:
  *   - NE Marsh Lagoons: low gentle wetland flats
  *   - NW Basalt Ridge: terraced volcanic plateaus & crags
  *   - SE Amber Canyon: broad stepped sandstone benches & valleys
  *   - SW Cryo-Mist Timberlands: rolling alpine ridges & gorges
- * - Dramatic outer mountain ring rising beyond r = 248m up to 74m peaks framing the horizon.
+ * - Dramatic outer mountain ring rising beyond r = 660m up to ~74m peaks framing the 1.5 km horizon.
  */
 export function getTerrainHeight(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
@@ -442,54 +446,59 @@ export function getTerrainHeight(x: number, z: number): number {
   // then transition smoothly into mossy Titan Forest shelves & winding sunken trails
   const spawnBlend = smoothstep(28, 52, distOrigin);
 
-  // Flatten around every frontier Marathon outpost plateau so players can expand factories cleanly
+  // Fast O(1) outer-basin short-circuit: skip pad-flattening scans when outside all placed pad bounds
   let padBlend = 1;
-  for (const op of MARATHON_OUTPOSTS) {
-    const dx = x - op.x;
-    const dz = z - op.z;
-    if (dx > -28 && dx < 28 && dz > -28 && dz < 28) {
-      const d = Math.hypot(dx, dz);
-      if (d < 26) {
-        padBlend = Math.min(padBlend, smoothstep(14, 26, d));
+  if (distOrigin <= MAX_PAD_FEATURE_RADIUS) {
+    // Flatten around every frontier Marathon outpost plateau so players can expand factories cleanly
+    for (const op of MARATHON_OUTPOSTS) {
+      const dx = x - op.x;
+      const dz = z - op.z;
+      if (dx > -28 && dx < 28 && dz > -28 && dz < 28) {
+        const d = Math.hypot(dx, dz);
+        if (d < 26) {
+          padBlend = Math.min(padBlend, smoothstep(14, 26, d));
+        }
       }
     }
-  }
 
-  // Gently flatten pads under major man-made structures so foundations sit flush
-  for (const st of WORLD_STRUCTURES) {
-    const dx = x - st.x;
-    const dz = z - st.z;
-    if (dx > -24 && dx < 24 && dz > -24 && dz < 24) {
-      const d = Math.hypot(dx, dz);
-      if (d < 22) {
-        padBlend = Math.min(padBlend, smoothstep(10, 22, d));
+    // Gently flatten pads under major man-made structures so foundations sit flush
+    for (const st of WORLD_STRUCTURES) {
+      const dx = x - st.x;
+      const dz = z - st.z;
+      if (dx > -24 && dx < 24 && dz > -24 && dz < 24) {
+        const d = Math.hypot(dx, dz);
+        if (d < 22) {
+          padBlend = Math.min(padBlend, smoothstep(10, 22, d));
+        }
       }
     }
-  }
 
-  // Ensure every frontier resource deposit sits on a cleanly buildable flat clearing (never on a steep terrace riser)
-  for (const np of WORLD_ORE_NODE_WORLD_COORDS) {
-    const dx = x - np.x;
-    const dz = z - np.z;
-    if (dx > -13 && dx < 13 && dz > -13 && dz < 13) {
-      const d = Math.hypot(dx, dz);
-      if (d < 12.5) {
-        padBlend = Math.min(padBlend, smoothstep(5.5, 12.5, d));
+    // Ensure every frontier resource deposit sits on a cleanly buildable flat clearing (never on a steep terrace riser)
+    for (const np of WORLD_ORE_NODE_WORLD_COORDS) {
+      const dx = x - np.x;
+      const dz = z - np.z;
+      if (dx > -13 && dx < 13 && dz > -13 && dz < 13) {
+        const d = Math.hypot(dx, dz);
+        if (d < 12.5) {
+          padBlend = Math.min(padBlend, smoothstep(5.5, 12.5, d));
+        }
       }
     }
   }
 
   // Keep marsh basins flat at waterline (y = 0)
   let marshBlend = 1;
-  for (const p of MARSH_POOLS) {
-    const maxR = Math.max(p.rx, p.rz);
-    const pad = maxR + 10;
-    const dx = x - p.x;
-    const dz = z - p.z;
-    if (dx > -pad && dx < pad && dz > -pad && dz < pad) {
-      const d = Math.hypot(dx, dz);
-      if (d < pad) {
-        marshBlend = Math.min(marshBlend, smoothstep(maxR + 1.5, pad, d));
+  if (distOrigin <= MAX_MARSH_PAD_RADIUS) {
+    for (const p of MARSH_POOLS) {
+      const maxR = Math.max(p.rx, p.rz);
+      const pad = maxR + 10;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      if (dx > -pad && dx < pad && dz > -pad && dz < pad) {
+        const d = Math.hypot(dx, dz);
+        if (d < pad) {
+          marshBlend = Math.min(marshBlend, smoothstep(maxR + 1.5, pad, d));
+        }
       }
     }
   }
@@ -540,13 +549,13 @@ export function getTerrainHeight(x: number, z: number): number {
 
   const hills = biomeHills * valleyFlatMask;
 
-  // Dramatic outer mountain ring rising beyond r = 248m up to ~74m jagged horizon peaks
-  const rimT = smoothstep(248, 356, distOrigin);
+  // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
+  const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS, WORLD_RIM_OUTER_RADIUS, distOrigin);
   const ridgeNoise =
     0.68 +
-    0.34 * Math.sin(Math.atan2(z, x) * 9 + distOrigin * 0.025) +
-    0.26 * Math.cos(x * 0.034) * Math.sin(z * 0.034);
-  const mountains = rimT * rimT * 68 * Math.max(0.35, ridgeNoise);
+    0.34 * Math.sin(Math.atan2(z, x) * 14 + distOrigin * 0.022) +
+    0.26 * Math.cos(x * 0.028) * Math.sin(z * 0.028);
+  const mountains = rimT * rimT * 74 * Math.max(0.35, ridgeNoise);
 
   return hills + mountains;
 }
@@ -661,6 +670,19 @@ const WORLD_ORE_NODE_WORLD_COORDS: Array<{ x: number; z: number }> = getWorldOre
   z: n.gz * TILE_SIZE,
 }));
 
+// Auto-computed outer bounding radii for O(1) short-circuiting of pad/marsh/clear-zone loops across the 1.5 km basin
+const MAX_PAD_FEATURE_RADIUS = Math.max(
+  ...MARATHON_OUTPOSTS.map((op) => Math.hypot(op.x, op.z) + 30),
+  ...WORLD_STRUCTURES.map((st) => Math.hypot(st.x, st.z) + 26),
+  ...WORLD_ORE_NODE_WORLD_COORDS.map((np) => Math.hypot(np.x, np.z) + 15)
+);
+const MAX_MARSH_FEATURE_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, p.z) + Math.max(p.rx, p.rz) + 2));
+const MAX_MARSH_PAD_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, p.z) + Math.max(p.rx, p.rz) + 12));
+const MAX_CLEAR_ZONE_RADIUS = Math.max(
+  MAX_PAD_FEATURE_RADIUS,
+  ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4)
+);
+
 /** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes). */
 export function isGameplayClearZone(
   x: number,
@@ -668,6 +690,7 @@ export function isGameplayClearZone(
   oreNodes: Array<{ gx: number; gz: number }>,
   pad = 2.0
 ): boolean {
+  if (Math.hypot(x, z) > MAX_CLEAR_ZONE_RADIUS + pad) return false;
   // Starter factory pad + burner/poles + spawn corridor
   if (x > -11.5 - pad && x < 16.5 + pad && z > -15.5 - pad && z < 8.5 + pad) return true;
 
@@ -1179,7 +1202,7 @@ export function generateChunkContent(
   const centerX = minX + CHUNK_SIZE * 0.5;
   const centerZ = minZ + CHUNK_SIZE * 0.5;
   const centerDist = Math.hypot(centerX, centerZ);
-  if (centerDist > 344) {
+  if (centerDist > WORLD_CHUNK_PROP_MAX_RADIUS) {
     return {
       cx,
       cz,
@@ -1199,7 +1222,7 @@ export function generateChunkContent(
   const chunkBiome = getBiomeAt(centerX, centerZ);
 
   // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
-  if (centerDist < 268) {
+  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18) {
     const targetTrees =
       chunkBiome === 'starter_meadow'
         ? 18
@@ -1214,7 +1237,7 @@ export function generateChunkContent(
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
       const tz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(tx, tz) > 264) continue;
+      if (Math.hypot(tx, tz) > WORLD_BASIN_INTERIOR_RADIUS + 14) continue;
       if (isGameplayClearZone(tx, tz, oreNodes, 1.35) || isPointInMarsh(tx, tz, -0.35)) continue;
       const slope = getTerrainSlope(tx, tz);
       if (slope > 0.52) continue;
@@ -1292,12 +1315,15 @@ export function generateChunkContent(
   }
 
   // --- 2. Dense Vertical Bamboo Stalk Thickets (SW Crimson Jungle + light wetland edges!) ---
-  if (centerDist < 262 && (chunkBiome === 'cryo_timber' || chunkBiome === 'starter_meadow' || chunkBiome === 'marsh_lagoon')) {
+  if (
+    centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 &&
+    (chunkBiome === 'cryo_timber' || chunkBiome === 'starter_meadow' || chunkBiome === 'marsh_lagoon')
+  ) {
     const bambooCount = chunkBiome === 'cryo_timber' ? 20 : chunkBiome === 'marsh_lagoon' ? 5 : 4;
     for (let i = 0; i < bambooCount; i++) {
       const bx = minX + rand() * CHUNK_SIZE;
       const bz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(bx, bz) > 258) continue;
+      if (Math.hypot(bx, bz) > WORLD_BASIN_INTERIOR_RADIUS + 8) continue;
       if (isGameplayClearZone(bx, bz, oreNodes, 1.1) || isPointInMarsh(bx, bz, -0.15)) continue;
       if (getTerrainSlope(bx, bz) > 0.5) continue;
       const by = getTerrainHeight(bx, bz);
@@ -1318,11 +1344,11 @@ export function generateChunkContent(
   }
 
   // --- 3. Alien Branching Violet/Indigo Coral Clusters (NE Spire Coast Lagoons — Image 3 left!) ---
-  if (centerDist < 262 && chunkBiome === 'marsh_lagoon') {
+  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 && chunkBiome === 'marsh_lagoon') {
     for (let i = 0; i < 14; i++) {
       const rx = minX + rand() * CHUNK_SIZE;
       const rz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(rx, rz) > 258) continue;
+      if (Math.hypot(rx, rz) > WORLD_BASIN_INTERIOR_RADIUS + 8) continue;
       if (isGameplayClearZone(rx, rz, oreNodes, 1.1)) continue;
       if (getTerrainSlope(rx, rz) > 0.62) continue;
       const ry = getTerrainHeight(rx, rz);
@@ -1375,7 +1401,7 @@ export function generateChunkContent(
           : chunkBiome === 'amber_canyon'
             ? 42
             : 46;
-  const grassCount = centerDist < 258 ? baseGrass : 18;
+  const grassCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseGrass : 18;
   for (let i = 0; i < grassCount; i++) {
     const gx = minX + rand() * CHUNK_SIZE;
     const gz = minZ + rand() * CHUNK_SIZE;
@@ -1405,7 +1431,7 @@ export function generateChunkContent(
           : chunkBiome === 'basalt_ridge'
             ? 18
             : 14;
-  const fernCount = centerDist < 258 ? baseFerns : 5;
+  const fernCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
     const fz = minZ + rand() * CHUNK_SIZE;
@@ -1436,12 +1462,12 @@ export function generateChunkContent(
   }
 
   // --- 7. Mossy Forest Ledge Rocks & Outer Mountain Outcrops ---
-  if (centerDist > 246) {
+  if (centerDist > WORLD_BASIN_INTERIOR_RADIUS - 4) {
     const boulderCount = 6;
     for (let i = 0; i < boulderCount; i++) {
       const rx = minX + rand() * CHUNK_SIZE;
       const rz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(rx, rz) <= 254) continue;
+      if (Math.hypot(rx, rz) <= WORLD_BASIN_INTERIOR_RADIUS + 4) continue;
       const ry = getTerrainHeight(rx, rz);
       const baseScale = 1.8 + rand() * 3.0;
       boulders.push({
@@ -1501,10 +1527,10 @@ export function generateChunkContent(
 
 /**
  * Returns true if a streamed boulder is a mineable ground rock rather than a massive outer-rim landscape slab.
- * All ground boulders inside the playable 254m basin are mineable; only huge outer-boundary mountain boulders (>= 3.5m) stay permanent.
+ * All ground boulders inside the playable interior basin are mineable; only huge outer-boundary mountain boulders (>= 3.5m) stay permanent.
  */
 export function isChunkBoulderMineable(b: { x: number; z: number; sx: number; sz: number }): boolean {
-  if (Math.hypot(b.x, b.z) <= 254) return true;
+  if (Math.hypot(b.x, b.z) <= WORLD_BASIN_INTERIOR_RADIUS + 4) return true;
   return Math.max(b.sx, b.sz) < 3.5;
 }
 

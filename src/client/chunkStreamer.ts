@@ -29,13 +29,13 @@ const MACRO_LOD_DIST = 195;   // forest canopies, spires, titan trees, outposts 
 const UNLOAD_DIST = 215;      // prop chunks beyond 215m are disposed from GPU memory
 const MAX_CHUNKS_PER_FRAME = 2; // frame-budgeted streaming to prevent frame hitches
 
-// Seamless Chunk-Streamed Terrain Mesh constants (scales effortlessly to 4km+ worlds with zero seams!)
+// Seamless Chunk-Streamed Terrain Mesh constants (scales effortlessly to 1.5 km+ worlds with zero seams!)
 const TERRAIN_SEGMENTS = 12;          // 2.67m vertex spacing (sharper than old 3.43m monolithic terrain!)
 const TERRAIN_LOAD_RADIUS_CHUNKS = 9; // ~288m horizon coverage (well beyond exponential fog curtain)
 const TERRAIN_SYNC_RADIUS = 104;      // 360° immediate synchronous load radius -> zero ground holes near player
 const TERRAIN_LOAD_DIST = 290;
 const TERRAIN_UNLOAD_DIST = 325;
-const MAX_TERRAIN_CHUNKS_PER_FRAME = 10;
+const MAX_TERRAIN_CHUNKS_PER_FRAME = 6; // smooth frame-budgeted streaming during fast jetpack/zipline travel
 
 /** Merges multiple primitive BufferGeometries into a single GPU-instantiable BufferGeometry (1 draw call!). */
 function mergeStaticGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -172,8 +172,23 @@ export class WorldChunkStreamer {
   private frustum = new THREE.Frustum();
   private projScreenMatrix = new THREE.Matrix4();
   private scratchBox = new THREE.Box3();
+  private scratchMin = new THREE.Vector3();
+  private scratchMax = new THREE.Vector3();
   private dummy = new THREE.Object3D();
   private zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  // Reusable terrain chunk scratch buffers & biome colors (zero GC churn during 1.5 km traversal)
+  private readonly terrainHeightGrid = new Float32Array((TERRAIN_SEGMENTS + 3) * (TERRAIN_SEGMENTS + 3));
+  private readonly colStarter = new THREE.Color('#a4bf8d');
+  private readonly colBasalt = new THREE.Color('#5f6974');
+  private readonly colMarsh = new THREE.Color('#8bb8aa');
+  private readonly colAmber = new THREE.Color('#d89460');
+  private readonly colValleyLush = new THREE.Color('#88ab72');
+  private readonly colCryo = new THREE.Color('#b09686');
+  private readonly colHill = new THREE.Color('#8c967c');
+  private readonly colMountain = new THREE.Color('#5a666f');
+  private readonly colPeak = new THREE.Color('#9aa8b0');
+  private readonly tmpColor = new THREE.Color();
 
   // Shared geometry & material pools (allocated once, reused across every streamed chunk)
   private bladeGeo: THREE.BufferGeometry;
@@ -524,8 +539,8 @@ export class WorldChunkStreamer {
         if (dist > MACRO_LOD_DIST) continue;
 
         this.scratchBox.set(
-          new THREE.Vector3(cx * CHUNK_SIZE - 8, -4, cz * CHUNK_SIZE - 8),
-          new THREE.Vector3((cx + 1) * CHUNK_SIZE + 8, 44, (cz + 1) * CHUNK_SIZE + 8)
+          this.scratchMin.set(cx * CHUNK_SIZE - 8, -4, cz * CHUNK_SIZE - 8),
+          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 8, 44, (cz + 1) * CHUNK_SIZE + 8)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
 
@@ -702,8 +717,8 @@ export class WorldChunkStreamer {
         }
 
         this.scratchBox.set(
-          new THREE.Vector3(cx * CHUNK_SIZE - 2, -6, cz * CHUNK_SIZE - 2),
-          new THREE.Vector3((cx + 1) * CHUNK_SIZE + 2, 72, (cz + 1) * CHUNK_SIZE + 2)
+          this.scratchMin.set(cx * CHUNK_SIZE - 2, -6, cz * CHUNK_SIZE - 2),
+          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 2, 82, (cz + 1) * CHUNK_SIZE + 2)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
         farQueue.push({ cx, cz, dist, inView });
@@ -744,26 +759,46 @@ export class WorldChunkStreamer {
     const normals = new Float32Array(pos.count * 3);
     const colors = new Float32Array(pos.count * 3);
 
-    const colStarter = new THREE.Color('#a4bf8d');     // Dense Titan Forest mossy floor
-    const colBasalt = new THREE.Color('#5f6974');      // NW Obsidian Spire Highlands
-    const colMarsh = new THREE.Color('#8bb8aa');       // NE Spire Coast sandy-teal lagoons
-    const colAmber = new THREE.Color('#d89460');       // SE Amber Spire cliffs
-    const colValleyLush = new THREE.Color('#88ab72');  // Lush sunken valley floor contrast!
-    const colCryo = new THREE.Color('#b09686');        // SW Crimson Bamboo Jungle warm mossy-rose loam
-    const colHill = new THREE.Color('#8c967c');
-    const colMountain = new THREE.Color('#5a666f');
-    const colPeak = new THREE.Color('#9aa8b0');
-    const tmp = new THREE.Color();
+    const colStarter = this.colStarter;
+    const colBasalt = this.colBasalt;
+    const colMarsh = this.colMarsh;
+    const colAmber = this.colAmber;
+    const colValleyLush = this.colValleyLush;
+    const colCryo = this.colCryo;
+    const colHill = this.colHill;
+    const colMountain = this.colMountain;
+    const colPeak = this.colPeak;
+    const tmp = this.tmpColor;
+
+    // Pre-sample padded (TERRAIN_SEGMENTS + 3)^2 height grid once (225 samples instead of 845 -> 3.75x faster!)
+    // Guarantees bit-for-bit identical central-difference normals across every shared chunk border (zero seams).
+    const step = CHUNK_SIZE / TERRAIN_SEGMENTS;
+    const gridW = TERRAIN_SEGMENTS + 3;
+    const baseOriginX = cx * CHUNK_SIZE;
+    const baseOriginZ = cz * CHUNK_SIZE;
+    const hGrid = this.terrainHeightGrid;
+    for (let gz = 0; gz < gridW; gz++) {
+      const wz = baseOriginZ + (gz - 1) * step;
+      const row = gz * gridW;
+      for (let gx = 0; gx < gridW; gx++) {
+        hGrid[row + gx] = getTerrainHeight(baseOriginX + (gx - 1) * step, wz);
+      }
+    }
 
     let minY = Infinity;
     let maxY = -Infinity;
-    const normalEps = 0.5;
+    const invTwoStep = 1 / (2 * step);
     const uvScale = 76 / 768; // matches original natural terrain texture repeat scale seamlessly
 
     for (let i = 0; i < pos.count; i++) {
-      const wx = pos.getX(i) + centerX;
-      const wz = pos.getZ(i) + centerZ;
-      const wy = getTerrainHeight(wx, wz);
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = lx + centerX;
+      const wz = lz + centerZ;
+      const gx = Math.round((lx + CHUNK_SIZE * 0.5) / step) + 1;
+      const gz = Math.round((lz + CHUNK_SIZE * 0.5) / step) + 1;
+      const hIdx = gz * gridW + gx;
+      const wy = hGrid[hIdx];
 
       pos.setXYZ(i, wx, wy, wz);
       uv.setXY(i, wx * uvScale, -wz * uvScale);
@@ -771,9 +806,8 @@ export class WorldChunkStreamer {
       if (wy < minY) minY = wy;
       if (wy > maxY) maxY = wy;
 
-      // Exact analytical central-difference normal -> bit-for-bit identical across shared chunk borders (zero seams!)
-      const dhdx = (getTerrainHeight(wx + normalEps, wz) - getTerrainHeight(wx - normalEps, wz)) / (2 * normalEps);
-      const dhdz = (getTerrainHeight(wx, wz + normalEps) - getTerrainHeight(wx, wz - normalEps)) / (2 * normalEps);
+      const dhdx = (hGrid[hIdx + 1] - hGrid[hIdx - 1]) * invTwoStep;
+      const dhdz = (hGrid[hIdx + gridW] - hGrid[hIdx - gridW]) * invTwoStep;
       const invLen = 1 / Math.hypot(-dhdx, 1, -dhdz);
       normals[i * 3] = -dhdx * invLen;
       normals[i * 3 + 1] = invLen;

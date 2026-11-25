@@ -10,13 +10,13 @@ import { BiomeId, getBiomeAt, WORLD_PLAYABLE_RADIUS } from './worldGen';
  * Strictly zero Three.js or DOM dependencies so headless tests can verify all logic directly.
  */
 
-export const MAP_HALF_SPAN = 340; // covers [-340m, +340m] in X and Z (encloses 324m playable basin + outer rim)
+export const MAP_HALF_SPAN = 800; // covers [-800m, +800m] in X and Z (encloses 1.5 km playable basin + outer rim)
 export const MAP_WORLD_SPAN = MAP_HALF_SPAN * 2;
-export const FOG_GRID_SIZE = 136; // 5m per fog cell (136 x 136 = 18,496 bytes)
-export const FOG_CELL_SIZE = MAP_WORLD_SPAN / FOG_GRID_SIZE; // 5.0m
+export const FOG_GRID_SIZE = 200; // 8m per fog cell (200 x 200 = 40,000 bytes)
+export const FOG_CELL_SIZE = MAP_WORLD_SPAN / FOG_GRID_SIZE; // 8.0m
 
-export const EXPLORE_CORE_RADIUS = 44; // Full 100% clarity radius around the Runner
-export const EXPLORE_FADE_RADIUS = 62; // Outer soft feather falloff radius for organic fog edges
+export const EXPLORE_CORE_RADIUS = 52; // Full 100% clarity radius around the Runner
+export const EXPLORE_FADE_RADIUS = 74; // Outer soft feather falloff radius for organic fog edges
 
 export interface BiomeMapMeta {
   id: BiomeId;
@@ -34,39 +34,39 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     shortName: 'TITAN VALLEY',
     color: '#8fb877',
     anchorX: 0,
-    anchorZ: 18,
+    anchorZ: 22,
   },
   basalt_ridge: {
     id: 'basalt_ridge',
     name: 'Obsidian Basalt Ridge',
     shortName: 'BASALT RIDGE',
     color: '#5f6b78',
-    anchorX: -145,
-    anchorZ: -135,
+    anchorX: -320,
+    anchorZ: -300,
   },
   marsh_lagoon: {
     id: 'marsh_lagoon',
     name: 'Spire Coast Lagoons',
     shortName: 'SPIRE LAGOONS',
     color: '#5ea89b',
-    anchorX: 145,
-    anchorZ: -125,
+    anchorX: 320,
+    anchorZ: -290,
   },
   amber_canyon: {
     id: 'amber_canyon',
     name: 'Amber Spire Canyon',
     shortName: 'AMBER CANYON',
     color: '#d48b55',
-    anchorX: 145,
-    anchorZ: 135,
+    anchorX: 320,
+    anchorZ: 300,
   },
   cryo_timber: {
     id: 'cryo_timber',
     name: 'Crimson Bamboo Basin',
     shortName: 'CRIMSON BASIN',
     color: '#b06d72',
-    anchorX: -145,
-    anchorZ: 135,
+    anchorX: -320,
+    anchorZ: 300,
   },
 };
 
