@@ -4,6 +4,8 @@ import {
   BLUE_CRATER_CENTER_Z,
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
+  DUNE_FOREST_CENTER_X,
+  DUNE_FOREST_CENTER_Z,
   getBiomeAt,
   LAKE_FOREST_CENTER_X,
   LAKE_FOREST_CENTER_Z,
@@ -152,6 +154,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: CORAL_COAST_CENTER_X,
     anchorZ: CORAL_COAST_CENTER_Z,
   },
+  dune_forest: {
+    id: 'dune_forest',
+    name: 'Sunlit Dune Forest',
+    shortName: 'DUNE FOREST',
+    color: '#c7b87a',
+    anchorX: DUNE_FOREST_CENTER_X,
+    anchorZ: DUNE_FOREST_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
@@ -160,6 +170,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'spire_cliffs',
   'blue_crater',
   'coral_coast',
+  'dune_forest',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

@@ -21,6 +21,7 @@ import {
   COAST_WATERFALL_ARCH,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
+  DUNE_FOREST_OUTCROPS,
   generateChunkContent,
   getTerrainHeight,
   isChunkBoulderMineable,
@@ -496,6 +497,20 @@ function buildStaticOBBs(): OBBCollider[] {
     pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, a.archSpan * 0.52, 0, 7.2, 8.2, -3.0, a.archHeight);
     // Walkable upper mossy stone arch bridge spanning across the top of the waterfall!
     pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, 0, 0, a.archSpan * 0.65, 5.2, a.archHeight - 5.5, a.archHeight + 1.2);
+  }
+
+  // 7h. Inland-NE Sunlit Dune Forest Fractured Limestone Cliff Crags & Wind-Carved Dune Rocks
+  for (const df of DUNE_FOREST_OUTCROPS) {
+    const baseY = getTerrainHeight(df.x, df.z);
+    list.push({
+      cx: df.x,
+      cz: df.z,
+      halfX: df.rx * 0.88,
+      halfZ: df.rz * 0.88,
+      rotY: df.rotY,
+      minY: baseY - 3.0,
+      maxY: baseY + df.height,
+    });
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures

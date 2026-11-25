@@ -307,6 +307,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.02;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_forest') {
+  // Unobstructed elevated rocky terrace overlook (h≈15.5m) looking ESE down into the luminous pale-cream braided sandy wash, fractured grey limestone crag (dfo_1), stepped sage cliff ledges & glowing apricot-orange + emerald trees!
+  const sx = 152;
+  const sz = -302;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -2.18;
+  controller.pitch = -0.19;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_coast') {
+  // Open sunlit wind-swept coastal sand dunes bordering Coral Coast looking inland WNW across pale cream dunes & dune rocks straight into the rising stepped grey rocky hills & apricot/emerald forest toward UESC Base!
+  const sx = 284;
+  const sz = -238;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 1.24;
+  controller.pitch = -0.02;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

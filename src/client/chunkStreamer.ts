@@ -37,11 +37,16 @@ import {
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   createSeededRandom,
+  DUNE_FOREST_CENTER_X,
+  DUNE_FOREST_CENTER_Z,
+  DUNE_FOREST_OUTCROPS,
   generateChunkContent,
   getBiomeAt,
   getBiomeWeights,
   getBlueCraterLakeRadius,
   getChunkPropMaxHp,
+  getDuneInlandFactor,
+  getDuneSandWashMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
   getTerrainHeight,
@@ -143,6 +148,8 @@ const CANOPY_TINT_PALETTE = [
   new THREE.Color('#1d3a2c'), // 8: Dark alpine pine
   new THREE.Color('#294f47'), // 9: Blue-spruce / coastal cypress
   new THREE.Color('#6f7d55'), // 10: Pale swamp moss draped on dead snags
+  new THREE.Color('#eba05e'), // 11: Sunlit apricot-orange Dune Forest flat canopy
+  new THREE.Color('#d97d42'), // 12: Warm burnt-peach Dune Forest canopy
 ];
 
 const FERN_TINT_PALETTE = [
@@ -334,6 +341,11 @@ export class WorldChunkStreamer {
   private readonly colCoastGrass = new THREE.Color('#64b852');
   private readonly colCoastReefBed = new THREE.Color('#3098cf');
   private readonly colCoastCliff = new THREE.Color('#667568');
+  // Linear-compensated through #475938 naturalTerrainTex so sunlit sand renders luminous pale cream-ivory
+  // and fractured cliff faces render crisp neutral weathered grey limestone (Reference Image!)
+  private readonly colDuneSand = new THREE.Color().setRGB(5.8, 3.1, 5.4);
+  private readonly colDuneGrass = new THREE.Color().setRGB(1.35, 1.55, 1.15);
+  private readonly colDuneCliff = new THREE.Color().setRGB(1.85, 1.12, 2.55);
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -415,6 +427,7 @@ export class WorldChunkStreamer {
   private lakeForestWaterTex: THREE.CanvasTexture | null = null;
   private coralCoastGroup: THREE.Group | null = null;
   private coralCoastWaterTex: THREE.CanvasTexture | null = null;
+  private duneForestGroup: THREE.Group | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1182,6 +1195,7 @@ export class WorldChunkStreamer {
     this.initRedBiomesFeatures();
     this.initLakeForestFeatures();
     this.initCoralCoastFeatures();
+    this.initDuneForestFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1303,6 +1317,10 @@ export class WorldChunkStreamer {
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
         }
       }
+    }
+    if (this.duneForestGroup) {
+      const dfDist = Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z);
+      this.duneForestGroup.visible = dfDist <= 620;
     }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
@@ -1574,6 +1592,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.coralCoastGroup);
     }
+    if (
+      this.duneForestGroup &&
+      this.duneForestGroup.visible &&
+      Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z) <= maxRange + 240
+    ) {
+      out.push(this.duneForestGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1720,6 +1745,7 @@ export class WorldChunkStreamer {
           this.colRedForestFloor.r * bw.red_forest +
           this.colLakeForestGrass.r * bw.lake_forest +
           this.colCoastGrass.r * bw.coral_coast +
+          this.colDuneGrass.r * bw.dune_forest +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
@@ -1733,6 +1759,7 @@ export class WorldChunkStreamer {
           this.colRedForestFloor.g * bw.red_forest +
           this.colLakeForestGrass.g * bw.lake_forest +
           this.colCoastGrass.g * bw.coral_coast +
+          this.colDuneGrass.g * bw.dune_forest +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
@@ -1746,6 +1773,7 @@ export class WorldChunkStreamer {
           this.colRedForestFloor.b * bw.red_forest +
           this.colLakeForestGrass.b * bw.lake_forest +
           this.colCoastGrass.b * bw.coral_coast +
+          this.colDuneGrass.b * bw.dune_forest +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
@@ -1845,6 +1873,26 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Inland-NE Sunlit Dune Forest: wind-swept pale cream coastal sand dunes & braided sandy dry-wash channels
+      // transitioning inland into stepped weathered grey limestone cliff walls topped with bright sage-emerald grass!
+      if (bw.dune_forest > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        const inlandT = getDuneInlandFactor(wx, wz);
+        const wash = getDuneSandWashMask(wx, wz);
+        if (slopeMag > 0.34 && inlandT > 0.28) {
+          const cliffT = Math.min(0.96, (slopeMag - 0.34) * 1.35) * bw.dune_forest;
+          tmp.lerp(this.colDuneCliff, cliffT);
+        } else {
+          // Wide coastal dune belt (inlandT < 0.48) + braided inland sandy dry washes glow bright pale cream sand!
+          const coastalSand = 1 - Math.max(0, Math.min(1, (inlandT - 0.22) / 0.34));
+          const washSand = Math.max(0, Math.min(1, (wash - 0.15) / 0.45));
+          const sandT = Math.min(1, Math.max(coastalSand, washSand)) * bw.dune_forest;
+          if (sandT > 0.02) {
+            tmp.lerp(this.colDuneSand, sandT);
+          }
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1868,7 +1916,8 @@ export class WorldChunkStreamer {
           bw.blue_crater * 0.78 -
           bw.red_forest * 0.72 -
           bw.lake_forest * 0.78 -
-          bw.coral_coast * 0.82
+          bw.coral_coast * 0.82 -
+          bw.dune_forest * 0.8
       );
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
@@ -8251,5 +8300,101 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.coralCoastGroup = group;
+  }
+
+  /**
+   * Builds fractured grey limestone cliff crags & wind-carved coastal dune boulders for the
+   * Inland-NE Sunlit Dune Forest (`dune_forest`, Reference Image!):
+   * - `cliff_crag`: blocky stratified grey limestone outcrops rising out of braided sandy washes with sage grass & emerald/apricot foliage crowns.
+   * - `dune_rock`: lower weathered limestone slabs half-buried in coastal wind-swept sand dunes.
+   */
+  private initDuneForestFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(7391);
+
+    const cragRockMat = new THREE.MeshStandardMaterial({ color: '#6b6e66', roughness: 0.92, metalness: 0.04 });
+    const cragDarkMat = new THREE.MeshStandardMaterial({ color: '#4c4f48', roughness: 0.95, metalness: 0.05 });
+    const sageCapMat = new THREE.MeshStandardMaterial({ color: '#78ad5b', roughness: 0.88 });
+    const emeraldBushMat = new THREE.MeshStandardMaterial({ color: '#3f7634', roughness: 0.84 });
+    const apricotBushMat = new THREE.MeshStandardMaterial({ color: '#e89958', roughness: 0.82 });
+
+    for (const oc of DUNE_FOREST_OUTCROPS) {
+      const crag = new THREE.Group();
+      const baseY = getTerrainHeight(oc.x, oc.z);
+      crag.position.set(oc.x, baseY, oc.z);
+      crag.rotation.y = oc.rotY;
+      group.add(crag);
+
+      const w = oc.rx * 2;
+      const d = oc.rz * 2;
+      const h = oc.height;
+
+      // Primary fractured limestone block core sunk 2.5m into hillside/dune so zero gaps show on slopes
+      const core = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, h + 2.5, d * 0.92), cragRockMat);
+      core.position.y = h * 0.5 - 1.25;
+      core.castShadow = true;
+      core.receiveShadow = true;
+      crag.add(core);
+
+      if (oc.kind === 'cliff_crag') {
+        // Horizontal sedimentary strata ledges & jutting fractured rock buttresses (Reference Image square crag!)
+        const tiers = 3;
+        for (let t = 0; t < tiers; t++) {
+          const ty = h * (0.22 + t * 0.28);
+          const ox = (rand() - 0.5) * w * 0.24;
+          const oz = (rand() - 0.5) * d * 0.24;
+          const shelf = new THREE.Mesh(
+            new THREE.BoxGeometry(w * (1.06 - t * 0.06), h * 0.26, d * (1.04 - t * 0.05)),
+            t % 2 === 0 ? cragDarkMat : cragRockMat
+          );
+          shelf.position.set(ox, ty, oz);
+          shelf.rotation.y = (rand() - 0.5) * 0.14;
+          shelf.castShadow = true;
+          shelf.receiveShadow = true;
+          crag.add(shelf);
+        }
+
+        // Bright sage-green grass tabletop cap crowning the crag
+        const grassCap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.9, d * 0.96), sageCapMat);
+        grassCap.position.y = h + 0.2;
+        grassCap.receiveShadow = true;
+        crag.add(grassCap);
+
+        // 2-3 lush emerald & apricot-orange flat canopy shrubs perched on the crag summit & shoulder
+        const bushCount = 3;
+        for (let b = 0; b < bushCount; b++) {
+          const useApricot = b === 0 && rand() < 0.48;
+          const bRad = Math.min(oc.rx, oc.rz) * (0.34 + rand() * 0.18);
+          const bush = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(bRad, 1),
+            useApricot ? apricotBushMat : emeraldBushMat
+          );
+          bush.scale.set(1.35, 0.52, 1.25);
+          bush.position.set(
+            (rand() - 0.5) * w * 0.55,
+            h + 0.95 + (useApricot ? 0.65 : 0.15),
+            (rand() - 0.5) * d * 0.55
+          );
+          bush.castShadow = true;
+          crag.add(bush);
+        }
+      } else {
+        // Low wind-sculpted weathered limestone dune rock half-buried in coastal sand
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(w * 1.12, h * 0.55, d * 0.85), cragDarkMat);
+        slab.position.set(w * 0.12, h * 0.28, -d * 0.08);
+        slab.rotation.z = -0.14;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        crag.add(slab);
+
+        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.min(oc.rx, oc.rz) * 0.36, 1), emeraldBushMat);
+        tuft.scale.set(1.25, 0.55, 1.15);
+        tuft.position.set(-w * 0.18, h + 0.25, d * 0.12);
+        crag.add(tuft);
+      }
+    }
+
+    this.scene.add(group);
+    this.duneForestGroup = group;
   }
 }

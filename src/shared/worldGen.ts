@@ -16,6 +16,7 @@ export type BiomeId =
   | 'red_forest'
   | 'lake_forest'
   | 'coral_coast'
+  | 'dune_forest'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -31,6 +32,7 @@ export interface BiomeWeights {
   red_forest: number;
   lake_forest: number;
   coral_coast: number;
+  dune_forest: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -107,7 +109,7 @@ export const LAKE_FOREST_WATER_Y = 2.0;
 // shallow cobalt-veined coral channels, mossy coastal sea-stacks & a colossal mossy waterfall stone arch!
 export const CORAL_COAST_CENTER_X = 435;
 export const CORAL_COAST_CENTER_Z = -395;
-export const CORAL_COAST_RADIUS = 250;
+export const CORAL_COAST_RADIUS = 198;
 export const CORAL_COAST_WATER_Y = 0.65;
 
 export interface CoastIslandDef {
@@ -143,6 +145,26 @@ export const COAST_WATERFALL_ARCH = {
   archSpan: 24.0,
   waterfallWidth: 9.8,
 } as const;
+
+// Inland-NE Dune Forest (`dune_forest`) — fills the corridor between Spire Coral Coast (East/NE) and UESC Base (West):
+// wind-swept pale cream sand dunes touching the Coral Coast transitioning smoothly inland into stepped grey
+// limestone cliff ledges, winding sandy washes, sunlit sage meadows & dense emerald + apricot-orange forest!
+export const DUNE_FOREST_CENTER_X = 250;
+export const DUNE_FOREST_CENTER_Z = -255;
+export const DUNE_FOREST_RX = 180;
+export const DUNE_FOREST_RZ = 215;
+
+export interface DuneForestOutcropDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Flat-topped fractured limestone crag vs. lower wind-carved dune boulder outcrop */
+  kind: 'cliff_crag' | 'dune_rock';
+}
 
 export interface LakeArchRibDef {
   id: string;
@@ -1294,6 +1316,56 @@ export function isPointInCoralCoastWater(x: number, z: number, margin = 0): bool
   return getTerrainHeight(x, z) < CORAL_COAST_WATER_Y + margin;
 }
 
+/**
+ * Spatial progression factor across Dune Forest (`dune_forest`):
+ * - `0.0` along the Eastern/NE edge touching Spire Coral Coast (wind-swept open sand dunes!)
+ * - `1.0` moving inland West/Northwest toward UESC Base (stepped grey rocky hills, cliff ledges & lush mixed forest!)
+ */
+export function getDuneInlandFactor(x: number, z: number): number {
+  // Distance inland away from Coral Coast's inner bay (390, -355):
+  // ~155-220m = wide open wind-swept pale sand dunes touching Coral Coast;
+  // ~245-320m = stepped grey limestone rocky hills & dense apricot/emerald forest toward UESC Base!
+  const coastDist = Math.hypot(x - 390, z + 355);
+  return smoothstep(155, 315, coastDist);
+}
+
+/**
+ * Returns `1.0` inside the winding pale-sand dry-wash channels weaving inland from the coastal dunes
+ * between stepped rocky cliff ledges (Reference Image center-left sandy corridors!).
+ */
+export function getDuneSandWashMask(x: number, z: number): number {
+  // Primary wide braided dry wash curving WNW from coastal dunes (305,-235) past (200,-268) toward (120,-282)
+  const zWash1 = -242 - (305 - x) * 0.24 + 24 * Math.sin(x * 0.032 + 0.4);
+  const d1 = Math.abs(z - zWash1);
+  const w1 = 1 - smoothstep(14.5, 28.0, d1);
+
+  // Secondary branching sandy wash sweeping NW from coastal dunes (275,-305) toward UESC Base SE flank (130,-375)
+  const zWash2 = -305 - (275 - x) * 0.44 + 18 * Math.cos(x * 0.036 - 0.5);
+  const d2 = Math.abs(z - zWash2);
+  const w2 = 1 - smoothstep(11.5, 23.0, d2);
+
+  return Math.max(w1, w2);
+}
+
+/**
+ * 10 Fractured Grey Limestone Cliff Crags & Wind-Carved Dune Rock Outcrops dotting the
+ * Sunlit Dune Forest (`dune_forest`) from the coastal sand dunes inland toward UESC Base!
+ */
+export const DUNE_FOREST_OUTCROPS: DuneForestOutcropDef[] = [
+  // Hero square/fractured rocky cliff crags overlooking the sandy dry-wash channels (Reference Image upper-center!)
+  { id: 'dfo_1', x: 204, z: -264, rotY: 0.32, rx: 7.5, rz: 6.4, height: 11.5, kind: 'cliff_crag' },
+  { id: 'dfo_2', x: 178, z: -318, rotY: -0.48, rx: 8.2, rz: 6.8, height: 13.0, kind: 'cliff_crag' },
+  { id: 'dfo_3', x: 158, z: -222, rotY: 1.15, rx: 7.8, rz: 6.2, height: 12.0, kind: 'cliff_crag' },
+  { id: 'dfo_4', x: 142, z: -368, rotY: 0.65, rx: 8.5, rz: 7.0, height: 14.5, kind: 'cliff_crag' },
+  { id: 'dfo_5', x: 162, z: -385, rotY: -0.82, rx: 7.4, rz: 6.0, height: 11.0, kind: 'cliff_crag' },
+  { id: 'dfo_6', x: 188, z: -192, rotY: 0.25, rx: 8.0, rz: 6.5, height: 13.5, kind: 'cliff_crag' },
+  // Lower wind-carved rocky outcrops poking out of the coastal sand dunes bordering Coral Coast
+  { id: 'dfo_7', x: 286, z: -232, rotY: 0.9, rx: 6.2, rz: 4.8, height: 4.8, kind: 'dune_rock' },
+  { id: 'dfo_8', x: 258, z: -268, rotY: -0.35, rx: 6.8, rz: 5.2, height: 5.4, kind: 'dune_rock' },
+  { id: 'dfo_9', x: 235, z: -310, rotY: 1.6, rx: 6.4, rz: 5.0, height: 5.0, kind: 'dune_rock' },
+  { id: 'dfo_10', x: 264, z: -168, rotY: 0.5, rx: 6.0, rz: 4.6, height: 4.6, kind: 'dune_rock' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1522,8 +1594,22 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     coralCoastW = Math.max(pocketW, neCorridor) * outerW;
   }
 
+  // Inland-NE Sunlit Dune Forest (`dune_forest`): coastal sand dunes touching Coral Coast -> inland rocky hills & apricot/emerald forest toward UESC Base!
+  const ddx = (x - DUNE_FOREST_CENTER_X) / DUNE_FOREST_RX;
+  const ddz = (z - DUNE_FOREST_CENTER_Z) / DUNE_FOREST_RZ;
+  const duneNormDist = Math.hypot(ddx, ddz);
+  let duneForestW = 0;
+  if (duneNormDist < 1.32) {
+    const ang = Math.atan2(ddz, ddx);
+    const warp = 0.09 * Math.sin(ang * 3 - 0.4) + 0.06 * Math.cos(ang * 5 + 0.7);
+    const eff = 1.0 + warp;
+    // Let Coral Coast & UESC Base keep priority where edges kiss cleanly!
+    const rawDuneW = (1 - smoothstep(eff - 0.24, eff + 0.08, duneNormDist)) * outerW;
+    duneForestW = rawDuneW * (1 - Math.min(1, uescBaseW * 1.15)) * (1 - Math.min(1, coralCoastW * 0.92));
+  }
+
   const rawPocketSum =
-    toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW + coralCoastW;
+    toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW + coralCoastW + duneForestW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1537,9 +1623,10 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nRedForest = redForestW * pocketScale;
   const nLakeForest = lakeForestW * pocketScale;
   const nCoralCoast = coralCoastW * pocketScale;
+  const nDuneForest = duneForestW * pocketScale;
   const nonPocketOuter = Math.max(
     0,
-    outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast)
+    outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast + nDuneForest)
   );
 
   return {
@@ -1551,6 +1638,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     red_forest: nRedForest,
     lake_forest: nLakeForest,
     coral_coast: nCoralCoast,
+    dune_forest: nDuneForest,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1590,6 +1678,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.coral_coast > max) {
     max = w.coral_coast;
     best = 'coral_coast';
+  }
+  if (w.dune_forest > max) {
+    max = w.dune_forest;
+    best = 'dune_forest';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -1894,6 +1986,37 @@ export function getTerrainHeight(x: number, z: number): number {
     coralCoastHills = h;
   }
 
+  // Inland-NE Sunlit Dune Forest (`dune_forest`):
+  // smooth wind-swept cream sand dunes along the Coral Coast edge transitioning inland into stepped
+  // grey limestone rocky hills & grassy cliff ledges separated by winding sandy dry-wash channels!
+  let duneForestHills = 0;
+  if (bw.dune_forest > 0.001) {
+    const inlandT = getDuneInlandFactor(x, z); // 0 = coastal sand dunes, 1 = rocky forested inland hills toward UESC Base
+    const washMask = getDuneSandWashMask(x, z);
+
+    // 1. Wind-swept asymmetric coastal sand dunes (smooth 2.2..8.6m sand waves near Coral Coast!)
+    const dunePhase = x * 0.048 - z * 0.032 + 1.4 * Math.sin(z * 0.024);
+    const duneCrest = Math.pow(0.5 + 0.5 * Math.sin(dunePhase), 1.45);
+    const duneCross = 0.5 + 0.5 * Math.cos(x * 0.025 + z * 0.041);
+    const sandDunes = 2.0 + (duneCrest * 5.2 + duneCross * 1.8) * (1 - washMask * 0.68);
+
+    // 2. Stepped inland rocky cliff hills & grassy limestone terraces (rising to 12–23m as you move inland!)
+    const hillWave =
+      10.5 +
+      6.8 * Math.sin(x * 0.027 + 0.4) * Math.cos(z * 0.026 - 0.5) +
+      5.4 * Math.cos((x - z) * 0.021 + 0.9) +
+      4.2 * Math.sin(z * 0.034);
+    const rawHill = Math.max(4.0, Math.min(22.5, hillWave)) * (1 - washMask * 0.78);
+    const stepH = 6.2;
+    const tIdx = Math.floor(rawHill / stepH);
+    const tFrac = (rawHill - tIdx * stepH) / stepH;
+    // Crisp stepped rocky limestone ledges with flat grassy tabletops (Reference Image!)
+    const rockyTerraces = 2.6 + (tIdx + smoothstep(0.14, 0.86, tFrac)) * stepH;
+
+    // Smoothly blend coastal sand dunes -> inland rocky forested cliff hills!
+    duneForestHills = sandDunes * (1 - inlandT) + rockyTerraces * inlandT;
+  }
+
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
@@ -2068,6 +2191,7 @@ export function getTerrainHeight(x: number, z: number): number {
     redForestHills * bw.red_forest +
     lakeForestHills * bw.lake_forest +
     coralCoastHills * bw.coral_coast +
+    duneForestHills * bw.dune_forest +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -2313,6 +2437,12 @@ export function isGameplayClearZone(
     if (Math.abs(x - ss.x) < r && Math.abs(z - ss.z) < r && Math.hypot(x - ss.x, z - ss.z) < r) return true;
   }
   if (Math.hypot(x - COAST_WATERFALL_ARCH.x, z - COAST_WATERFALL_ARCH.z) < 22 + pad) return true;
+
+  // Inland-NE Dune Forest rocky cliff crags & dune outcrops
+  for (const df of DUNE_FOREST_OUTCROPS) {
+    const r = Math.max(df.rx, df.rz) * 0.9 + pad;
+    if (Math.abs(x - df.x) < r && Math.abs(z - df.z) < r && Math.hypot(x - df.x, z - df.z) < r) return true;
+  }
 
   // Ore deposits
   for (const n of oreNodes) {
@@ -2994,9 +3124,11 @@ export function generateChunkContent(
                   ? 14
                   : chunkBiome === 'toxic_marsh'
                     ? 13
-                    : chunkBiome === 'amber_canyon'
-                      ? 12
-                      : 10; // marsh_lagoon
+                    : chunkBiome === 'dune_forest'
+                      ? 18
+                      : chunkBiome === 'amber_canyon'
+                        ? 12
+                        : 10; // marsh_lagoon
 
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
@@ -3119,6 +3251,27 @@ export function generateChunkContent(
         tint = rand() < 0.55 ? 1 : rand() < 0.88 ? 2 : 0; // Vibrant tropical emerald & sunlit lime canopies
         height = ty > 7 ? 7.0 + rand() * 5.5 : 6.0 + rand() * 5.0;
         crownScale = 1.05 + rand() * 0.52;
+      } else if (b === 'dune_forest') {
+        // Inland-NE Sunlit Dune Forest (Reference Image!):
+        // Completely open coastal sand dunes (inlandT < 0.24), sparse wind-swept trees in transition (0.24..0.45),
+        // thickening progressively inland into lush emerald woodland & glowing apricot-orange canopies!
+        const inlandT = getDuneInlandFactor(tx, tz);
+        const wash = getDuneSandWashMask(tx, tz);
+        if (inlandT < 0.24) continue; // Keep coastal sand dunes sweeping & open!
+        if (wash > 0.34) continue; // Keep braided pale-cream sandy dry wash channels cleanly open!
+        const treeChance = smoothstep(0.24, 0.72, inlandT);
+        if (rand() > treeChance) continue;
+        style = 'umbrella';
+        const roll = rand();
+        if (roll < 0.36) {
+          tint = roll < 0.24 ? 11 : 12; // Iconic glowing apricot-orange & burnt-peach flat-topped canopies!
+          height = 6.5 + rand() * 5.2;
+          crownScale = 1.08 + rand() * 0.55;
+        } else {
+          tint = roll < 0.72 ? 2 : 1; // Sunlit sage-lime & fresh emerald woodland trees
+          height = 8.0 + rand() * 6.8;
+          crownScale = 0.98 + rand() * 0.52;
+        }
       } else if (b === 'basalt_ridge') {
         // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
         style = 'pine';
@@ -3525,8 +3678,9 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' ? 32 : 15)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
+    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 15)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
+    if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(gx, gz) > 0.28 || getDuneInlandFactor(gx, gz) < 0.42 || rand() > getDuneInlandFactor(gx, gz))) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
@@ -3571,8 +3725,9 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' ? 32 : 14)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(fx, fz) > 0.28 || getDuneInlandFactor(fx, fz) < 0.42 || rand() > getDuneInlandFactor(fx, fz))) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(fx, fz, 1.2) || fy < LAKE_FOREST_WATER_Y + 0.8)) continue;

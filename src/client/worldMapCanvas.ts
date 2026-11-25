@@ -24,9 +24,12 @@ import {
   COAST_WATERFALL_ARCH,
   CORAL_COAST_WATER_Y,
   CRATER_SHALE_PLATFORMS,
+  DUNE_FOREST_OUTCROPS,
   getBiomeAt,
   getBiomeWeights,
   getBlueCraterLakeRadius,
+  getDuneInlandFactor,
+  getDuneSandWashMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
   getTerrainHeight,
@@ -407,6 +410,9 @@ export class WorldMapRenderer {
     const colCoastOcean = hexToRgb('#34b4b0');  // Open NE turquoise coral ocean
     const colCoastSand = hexToRgb('#eed8b0');   // Golden sandy archipelago spits
     const colCoastGrass = hexToRgb('#59a34c');  // Tropical island emerald canopies
+    const colDuneSand = hexToRgb('#ede0bd');    // Sunlit cream coastal sand dunes & dry washes
+    const colDuneGrass = hexToRgb('#7aad5e');   // Bright sage-emerald Dune Forest cliff terraces
+    const colDuneCliff = hexToRgb('#656860');   // Fractured grey limestone rocky cliff hills
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -523,6 +529,7 @@ export class WorldMapRenderer {
             colRedForest.r * bw.red_forest +
             colLakeGrass.r * bw.lake_forest +
             colCoastGrass.r * bw.coral_coast +
+            colDuneGrass.r * bw.dune_forest +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -537,6 +544,7 @@ export class WorldMapRenderer {
             colRedForest.g * bw.red_forest +
             colLakeGrass.g * bw.lake_forest +
             colCoastGrass.g * bw.coral_coast +
+            colDuneGrass.g * bw.dune_forest +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -551,6 +559,7 @@ export class WorldMapRenderer {
             colRedForest.b * bw.red_forest +
             colLakeGrass.b * bw.lake_forest +
             colCoastGrass.b * bw.coral_coast +
+            colDuneGrass.b * bw.dune_forest +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
@@ -575,6 +584,19 @@ export class WorldMapRenderer {
             eCol = lerpRgb(eCol, colCoastOcean, bw.coral_coast * 0.94);
           } else if (h < CORAL_COAST_WATER_Y + 1.6 && slope < 0.48) {
             eCol = lerpRgb(eCol, colCoastSand, bw.coral_coast * 0.9);
+          }
+        }
+        if (bw.dune_forest > 0.15) {
+          const inlandT = getDuneInlandFactor(wx, wz);
+          const wash = getDuneSandWashMask(wx, wz);
+          if (slope > 0.38 && inlandT > 0.18) {
+            eCol = lerpRgb(eCol, colDuneCliff, Math.min(0.92, (slope - 0.38) * 1.2) * bw.dune_forest);
+          } else {
+            const coastalSand = Math.max(0, 1 - inlandT * 1.38);
+            const sandT = Math.min(1, Math.max(coastalSand * 1.12, wash * 0.92)) * bw.dune_forest;
+            if (sandT > 0.04) {
+              eCol = lerpRgb(eCol, colDuneSand, sandT);
+            }
           }
         }
 
@@ -1168,6 +1190,22 @@ export class WorldMapRenderer {
       ctx.arc(sp.x, sp.y, Math.max(2.2, ss.rx * 0.65 * scale), 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2j. Inland-NE Sunlit Dune Forest Fractured Limestone Cliff Crags & Dune Boulders
+    for (const oc of DUNE_FOREST_OUTCROPS) {
+      const op = toPx(oc.x, oc.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-oc.rotY);
+      ctx.fillStyle = oc.kind === 'cliff_crag' ? 'rgba(104, 108, 98, 0.88)' : 'rgba(148, 144, 128, 0.78)';
+      ctx.strokeStyle = oc.kind === 'cliff_crag' ? 'rgba(235, 160, 94, 0.78)' : 'rgba(237, 224, 189, 0.78)';
+      ctx.lineWidth = 0.8;
+      const rw = Math.max(2.6, oc.rx * 1.5 * scale);
+      const rd = Math.max(2.4, oc.rz * 1.5 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.restore();
     }
 
