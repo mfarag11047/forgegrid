@@ -3,6 +3,8 @@ import {
   BLUE_CRATER_CENTER_X,
   BLUE_CRATER_CENTER_Z,
   getBiomeAt,
+  LAKE_FOREST_CENTER_X,
+  LAKE_FOREST_CENTER_Z,
   RED_FOREST_CENTER_X,
   RED_FOREST_CENTER_Z,
   SPIRE_CLIFFS_CENTER_X,
@@ -100,6 +102,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: RED_FOREST_CENTER_X,
     anchorZ: RED_FOREST_CENTER_Z,
   },
+  lake_forest: {
+    id: 'lake_forest',
+    name: 'Jade Lake Forest',
+    shortName: 'LAKE FOREST',
+    color: '#5a9477',
+    anchorX: LAKE_FOREST_CENTER_X,
+    anchorZ: LAKE_FOREST_CENTER_Z,
+  },
   toxic_marsh: {
     id: 'toxic_marsh',
     name: 'Blighted Gas Marsh',
@@ -146,6 +156,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'amber_canyon',
   'cryo_timber',
   'red_forest',
+  'lake_forest',
 ];
 
 export interface ScannedMapNode {

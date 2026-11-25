@@ -14,6 +14,7 @@ export type BiomeId =
   | 'amber_canyon'
   | 'cryo_timber'
   | 'red_forest'
+  | 'lake_forest'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -27,6 +28,7 @@ export interface BiomeWeights {
   amber_canyon: number;
   cryo_timber: number;
   red_forest: number;
+  lake_forest: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -88,6 +90,47 @@ export const RED_FOREST_CENTER_X = -395;
 export const RED_FOREST_CENTER_Z = 345;
 export const RED_FOREST_RADIUS = 182;
 export const RED_RIVER_WATER_Y = 0.78;
+
+// Far-South-Southwest Lake Forest (`lake_forest`) — placed further out from spawn with edges touching BOTH
+// Crimson/Pink Red Forest (to the West) and Ancient Titan Forest (to the North-Northeast)!
+// Elongated jade-emerald valley lake, pale sandy beaches, flanking mossy cliffs, sweeping arched stone ribs,
+// twin cliff waterfalls, pastel pink blossom western shore, sunlit olive-lime eastern pines & water pinwheels!
+export const LAKE_FOREST_CENTER_X = -155;
+export const LAKE_FOREST_CENTER_Z = 485;
+export const LAKE_FOREST_RADIUS = 158;
+export const LAKE_FOREST_WATER_Y = 2.0;
+
+export interface LakeArchRibDef {
+  id: string;
+  /** Foot base inside shallow lake water */
+  baseX: number;
+  baseZ: number;
+  /** Upper anchor resting high up on the flanking cliff rim */
+  topX: number;
+  topY: number;
+  topZ: number;
+  radius: number;
+}
+
+export interface LakeWaterfallDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  topY: number;
+  bottomY: number;
+  width: number;
+}
+
+export interface LakeCliffPillarDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+}
 
 export interface RedBiomeOutcropDef {
   id: string;
@@ -1087,6 +1130,67 @@ export const RED_BIOME_OUTCROPS: RedBiomeOutcropDef[] = [
   { id: 'rbo_f8', x: -396, z: 422, rotY: 1.55, rx: 6.6, rz: 5.8, height: 23.0, kind: 'red_cliff_monolith' },
 ];
 
+/** Center X coordinate of the elongated Jade Lake Forest basin at world Z. */
+export function getLakeForestAxisX(z: number): number {
+  const dz = z - LAKE_FOREST_CENTER_Z;
+  return LAKE_FOREST_CENTER_X + 9 * Math.sin(dz * 0.032) + 4 * Math.cos(dz * 0.055);
+}
+
+/** Organic half-width (m) of the elongated Jade Lake Forest water basin at world Z (0 outside dz ∈ [-92, +92]). */
+export function getLakeForestHalfWidth(z: number): number {
+  const dz = z - LAKE_FOREST_CENTER_Z;
+  const endTaper = 1 - smoothstep(66, 94, Math.abs(dz));
+  if (endTaper <= 0.001) return 0;
+  const baseW = 31 + 7.5 * Math.cos(dz * 0.044 + 0.4) + 4.5 * Math.sin(dz * 0.082);
+  return baseW * Math.sqrt(endTaper);
+}
+
+/** Returns true if world (x, z) lies inside the submerged Jade Lake Forest water basin. */
+export function isPointInLakeForestWater(x: number, z: number, margin = 0): boolean {
+  if (Math.abs(z - LAKE_FOREST_CENTER_Z) > 98 + margin || Math.abs(x - LAKE_FOREST_CENTER_X) > 65 + margin) {
+    return false;
+  }
+  const w = getLakeForestHalfWidth(z);
+  if (w <= 0.5) return false;
+  return Math.abs(x - getLakeForestAxisX(z)) < w + margin;
+}
+
+/**
+ * 5 Iconic Curved Pale-Stone Sweeping Arch Ribs rising straight out of the Jade Lake water
+ * and curving high up onto the towering western cliff ledges (Reference Image left-center!).
+ */
+export const LAKE_ARCH_RIBS: LakeArchRibDef[] = [
+  { id: 'lar_1', baseX: -179, baseZ: 492, topX: -214, topY: 26.5, topZ: 484, radius: 2.35 },
+  { id: 'lar_2', baseX: -183, baseZ: 472, topX: -218, topY: 27.5, topZ: 466, radius: 2.15 },
+  { id: 'lar_3', baseX: -194, baseZ: 512, topX: -222, topY: 23.0, topZ: 506, radius: 1.85 },
+  { id: 'lar_4', baseX: -174, baseZ: 446, topX: -212, topY: 25.0, topZ: 440, radius: 2.05 },
+  { id: 'lar_5', baseX: -132, baseZ: 526, topX: -102, topY: 24.0, topZ: 522, radius: 1.9 },
+];
+
+/**
+ * 2 Tall Slender White-Water Cascades plunging down the steep Western Lake Forest cliff wall
+ * directly into the glassy jade lake right beside the sweeping stone arch ribs (Reference Image upper-left!).
+ */
+export const LAKE_FOREST_WATERFALLS: LakeWaterfallDef[] = [
+  { id: 'lwf_1', x: -206, z: 476, rotY: Math.PI * 0.5, topY: 25.5, bottomY: LAKE_FOREST_WATER_Y, width: 4.8 },
+  { id: 'lwf_2', x: -204, z: 454, rotY: Math.PI * 0.5, topY: 24.8, bottomY: LAKE_FOREST_WATER_Y, width: 4.4 },
+];
+
+/**
+ * 8 Eroded Weathered Grey Limestone Rim Pillars & Crags crowning the distant northern, western & eastern
+ * Lake Forest cliff horizon (Reference Image skyline!).
+ */
+export const LAKE_CLIFF_PILLARS: LakeCliffPillarDef[] = [
+  { id: 'lcp_1', x: -220, z: 442, rotY: 0.3, rx: 5.5, rz: 4.8, height: 14.5 },
+  { id: 'lcp_2', x: -214, z: 422, rotY: 1.1, rx: 5.0, rz: 4.4, height: 16.0 },
+  { id: 'lcp_3', x: -196, z: 404, rotY: -0.5, rx: 6.2, rz: 5.2, height: 13.5 },
+  { id: 'lcp_4', x: -144, z: 392, rotY: 0.7, rx: 5.8, rz: 4.8, height: 15.0 },
+  { id: 'lcp_5', x: -104, z: 416, rotY: -0.9, rx: 5.4, rz: 4.6, height: 14.0 },
+  { id: 'lcp_6', x: -96, z: 458, rotY: 0.4, rx: 6.0, rz: 5.0, height: 12.5 },
+  { id: 'lcp_7', x: -226, z: 504, rotY: 1.6, rx: 5.6, rz: 5.0, height: 13.0 },
+  { id: 'lcp_8', x: -106, z: 518, rotY: -0.3, rx: 5.8, rz: 5.2, height: 14.5 },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1287,7 +1391,20 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     redForestW = (1 - smoothstep(effectiveR - 36, effectiveR + 14, redDist)) * outerW;
   }
 
-  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW;
+  // Far-SSW Jade Lake Forest (`lake_forest`): further out from spawn, edges touching BOTH Pink/Red Forest & Titan Forest!
+  const ldx = x - LAKE_FOREST_CENTER_X;
+  const ldz = z - LAKE_FOREST_CENTER_Z;
+  const lakeDist = Math.hypot(ldx, ldz);
+  let lakeForestW = 0;
+  if (lakeDist < LAKE_FOREST_RADIUS + 44) {
+    const ang = Math.atan2(ldz, ldx);
+    const organicWarp =
+      14 * Math.sin(ang * 3 - 0.4) + 9 * Math.cos(ang * 4 + 0.8) + 4.5 * Math.sin(x * 0.021 + z * 0.023);
+    const effectiveR = LAKE_FOREST_RADIUS + organicWarp;
+    lakeForestW = (1 - smoothstep(effectiveR - 34, effectiveR + 14, lakeDist)) * outerW;
+  }
+
+  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1299,7 +1416,8 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nCliffs = spireCliffsW * pocketScale;
   const nCrater = blueCraterW * pocketScale;
   const nRedForest = redForestW * pocketScale;
-  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest));
+  const nLakeForest = lakeForestW * pocketScale;
+  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest));
 
   return {
     starter_meadow: starterW,
@@ -1308,6 +1426,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     amber_canyon: nonPocketOuter * eastT * southT,
     cryo_timber: nonPocketOuter * westT * southT,
     red_forest: nRedForest,
+    lake_forest: nLakeForest,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1339,6 +1458,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.red_forest > max) {
     max = w.red_forest;
     best = 'red_forest';
+  }
+  if (w.lake_forest > max) {
+    max = w.lake_forest;
+    best = 'lake_forest';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -1553,6 +1676,50 @@ export function getTerrainHeight(x: number, z: number): number {
     redForestHills = floorGentle + cliffBody;
   }
 
+  // Far-SSW Jade Lake Forest (`lake_forest`): elongated sunken jade lake valley with pale sandy beach coves,
+  // flanking towering mossy limestone cliffs (22–28m) & scenic elevated southern overlook bluff!
+  let lakeForestHills = 0;
+  if (bw.lake_forest > 0.001) {
+    const ldz = z - LAKE_FOREST_CENTER_Z;
+    const axisX = getLakeForestAxisX(z);
+    const lat = x - axisX; // <0 = West (Red/Pink Forest side with sandy beach + waterfalls), >0 = East (Titan Forest green cliff side)
+    const absLat = Math.abs(lat);
+    const halfW = getLakeForestHalfWidth(z);
+
+    // 1. Sunken elongated jade lakebed (down to y = -0.6m below LAKE_FOREST_WATER_Y = 2.0m) + gentle sandy beach shelves!
+    let basinY: number;
+    if (halfW > 0.5) {
+      const shoreT = smoothstep(halfW - 9, halfW + 4, absLat);
+      basinY = -0.6 + 3.0 * shoreT;
+    } else {
+      // North & South valley saddles beyond the elongated lake ends
+      basinY = 2.4 + smoothstep(92, 118, Math.abs(ldz)) * 9.5;
+    }
+
+    // 2. Wider gentle sandy blossom cove along the West shore (lat < 0, dz ∈ [-10, +58]) like the reference left shore!
+    const westCoveBonus = lat < 0 ? 15.0 * (1 - smoothstep(0, 48, Math.abs(ldz - 22))) : 0;
+    const beachWidth = halfW + 10 + westCoveBonus;
+    const cliffStart = beachWidth + 2;
+    const cliffEnd = cliffStart + 22;
+    const cliffRise = smoothstep(cliffStart, cliffEnd, absLat);
+
+    // Keep northern & southern ends of the lake valley slightly terraced so you can gaze down the full lake length!
+    const sideMask = 1 - smoothstep(78, 108, Math.abs(ldz)) * 0.45;
+    const rawCliff = cliffRise * sideMask * (24.5 + 3.5 * Math.sin(z * 0.038 + x * 0.025));
+    const stepH = 7.4;
+    const tIdx = Math.floor(rawCliff / stepH);
+    const tFrac = (rawCliff - tIdx * stepH) / stepH;
+    const steppedCliff = (tIdx + smoothstep(0.18, 0.82, tFrac)) * stepH;
+
+    // Gentle sandy shore undulation (2.2..4.2m) before cliffs rise
+    const shoreGentle = smoothstep(halfW, halfW + 14 + westCoveBonus * 0.6, absLat) * 1.85;
+    // Scenic low-mid rocky southern overlook promontory at (-155, 566) (y ≈ 11m) gazing North straight down the lake!
+    const southOverlook =
+      (1 - smoothstep(8, 22, Math.hypot(x - (LAKE_FOREST_CENTER_X + 2), z - (LAKE_FOREST_CENTER_Z + 82)))) * 9.5;
+
+    lakeForestHills = basinY + shoreGentle + steppedCliff + southOverlook;
+  }
+
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
@@ -1725,6 +1892,7 @@ export function getTerrainHeight(x: number, z: number): number {
     canyonBench * bw.amber_canyon +
     cryoHills * bw.cryo_timber +
     redForestHills * bw.red_forest +
+    lakeForestHills * bw.lake_forest +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -1746,7 +1914,10 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
   // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake; smoothly push outer rim beyond the crater's far edge
-  const craterRimClear = 1 - smoothstep(100, 145, Math.hypot(x - BLUE_CRATER_CENTER_X, z - BLUE_CRATER_CENTER_Z));
+  const craterRimClear = Math.max(
+    1 - smoothstep(100, 145, Math.hypot(x - BLUE_CRATER_CENTER_X, z - BLUE_CRATER_CENTER_Z)),
+    1 - smoothstep(108, 152, Math.hypot(x - LAKE_FOREST_CENTER_X, z - LAKE_FOREST_CENTER_Z)) * 0.55
+  );
   const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS + craterRimClear * 52, WORLD_RIM_OUTER_RADIUS + craterRimClear * 32, distOrigin);
   const ridgeNoise =
     0.68 +
@@ -1949,6 +2120,13 @@ export function isGameplayClearZone(
   for (const ro of RED_BIOME_OUTCROPS) {
     const r = Math.max(ro.rx, ro.rz) * 0.85 + pad;
     if (Math.abs(x - ro.x) < r && Math.abs(z - ro.z) < r && Math.hypot(x - ro.x, z - ro.z) < r) return true;
+  }
+
+  // Jade Lake Forest water basin & skyline cliff pillars
+  if (isPointInLakeForestWater(x, z, Math.max(0, pad - 0.4))) return true;
+  for (const lp of LAKE_CLIFF_PILLARS) {
+    const r = Math.max(lp.rx, lp.rz) * 0.9 + pad;
+    if (Math.abs(x - lp.x) < r && Math.abs(z - lp.z) < r && Math.hypot(x - lp.x, z - lp.z) < r) return true;
   }
 
   // Ore deposits
@@ -2726,6 +2904,29 @@ export function generateChunkContent(
         tint = roll < 0.42 ? 5 : roll < 0.78 ? 6 : 7;
         height = ty > 10 ? 12.5 + rand() * 9.5 : 15.0 + rand() * 11.5;
         crownScale = 1.15 + rand() * 0.65;
+      } else if (b === 'lake_forest') {
+        // Far-SSW Jade Lake Forest (Reference Image!):
+        // West shore (bordering Pink/Red Forest): pastel sakura-pink blossom trees + bright green shoreline shrubs!
+        // East shore (bordering Titan Forest): tall slender sunlit olive-lime pines & emerald canopies!
+        const axisX = getLakeForestAxisX(tz);
+        if (tx < axisX) {
+          style = 'umbrella';
+          const roll = rand();
+          if (roll < 0.56) {
+            tint = roll < 0.38 ? 3 : 7; // Pastel sakura-pink & soft rose blossom trees!
+            height = 7.5 + rand() * 6.5;
+            crownScale = 0.85 + rand() * 0.45;
+          } else {
+            tint = rand() < 0.55 ? 1 : 2; // Lush bright green shore shrubs & trees
+            height = 5.5 + rand() * 5.2;
+            crownScale = 0.88 + rand() * 0.48;
+          }
+        } else {
+          style = rand() < 0.62 ? 'pine' : 'umbrella';
+          tint = rand() < 0.65 ? 2 : 1; // Sunlit olive-lime & emerald pines crowning East shore & cliffs!
+          height = 10.5 + rand() * 8.5;
+          crownScale = 0.92 + rand() * 0.48;
+        }
       } else if (b === 'basalt_ridge') {
         // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
         style = 'pine';
@@ -3017,6 +3218,29 @@ export function generateChunkContent(
     }
   }
 
+  // --- 3f. Far-SSW Jade Lake Forest: Clusters of Iconic Red-and-White Pinwheel Stalks Standing in the Shallow Lake! ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && chunkBiome === 'lake_forest') {
+    for (let c = 0; c < 3; c++) {
+      const cx0 = minX + rand() * CHUNK_SIZE;
+      const cz0 = minZ + rand() * CHUNK_SIZE;
+      if (!isPointInLakeForestWater(cx0, cz0, -1.5)) continue;
+      const inGroup = 2 + Math.floor(rand() * 3);
+      for (let k = 0; k < inGroup; k++) {
+        const ux = cx0 + (rand() - 0.5) * 6.5;
+        const uz = cz0 + (rand() - 0.5) * 6.5;
+        if (!isPointInLakeForestWater(ux, uz, -0.5)) continue;
+        craterUmbrellas.push({
+          x: ux,
+          y: LAKE_FOREST_WATER_Y - 1.4,
+          z: uz,
+          height: 3.4 + rand() * 2.4,
+          scale: 0.95 + rand() * 0.65,
+          rotY: rand() * Math.PI * 2,
+        });
+      }
+    }
+  }
+
   // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
@@ -3070,10 +3294,11 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' ? 32 : 15)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
+    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' ? 32 : 15)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
+    if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(gx, gz, 1.5) || gy < BLUE_CRATER_WATER_Y + 1.4)) continue;
     grass.push({
       x: gx,
@@ -3114,10 +3339,11 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' ? 32 : 14)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' ? 32 : 14)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
+    if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(fx, fz, 1.2) || fy < LAKE_FOREST_WATER_Y + 0.8)) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(fx, fz, 1.5) || fy < BLUE_CRATER_WATER_Y + 1.2)) continue;
     const fb = getBiomeAt(fx, fz);
     const tint =

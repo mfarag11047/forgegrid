@@ -276,6 +276,17 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = -0.10;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'lake_forest') {
+  // Elevated southern rocky promontory overlooking the full elongated Jade Lake Forest facing North:
+  // West (left) pastel pink blossom beach + sweeping stone arch ribs + twin cliff waterfalls, center jade lake + pale boulders + red-white pinwheels, East (right) mossy cliffs & sunlit pines!
+  const sx = -153;
+  const sz = 562;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.04;
+  controller.pitch = -0.16;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

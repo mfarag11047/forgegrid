@@ -24,7 +24,11 @@ import {
   getBiomeAt,
   getBiomeWeights,
   getBlueCraterLakeRadius,
+  getLakeForestAxisX,
+  getLakeForestHalfWidth,
   getTerrainHeight,
+  LAKE_FOREST_CENTER_Z,
+  LAKE_FOREST_WATER_Y,
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
   OutpostDef,
@@ -393,6 +397,10 @@ export class WorldMapRenderer {
     const colCraterWater = hexToRgb('#1f54bd'); // Deep sapphire Blue Crater Lake water
     const colRedForest = hexToRgb('#b65b68');   // Crimson Red Forest rose-scarlet floor
     const colRedCliff = hexToRgb('#58444b');    // Red Forest steep rock cliff walls
+    const colLakeGrass = hexToRgb('#6f965c');   // Jade Lake Forest lush mossy shores
+    const colLakeSand = hexToRgb('#e2d3b2');    // Pale sandy Lake Forest beaches
+    const colLakeWater = hexToRgb('#4f8266');   // Glassy jade-emerald valley lake
+    const colLakeCliff = hexToRgb('#636a60');   // Flanking mossy grey limestone cliffs
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -507,6 +515,7 @@ export class WorldMapRenderer {
             colAmber.r * bw.amber_canyon +
             colCryo.r * bw.cryo_timber +
             colRedForest.r * bw.red_forest +
+            colLakeGrass.r * bw.lake_forest +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -519,6 +528,7 @@ export class WorldMapRenderer {
             colAmber.g * bw.amber_canyon +
             colCryo.g * bw.cryo_timber +
             colRedForest.g * bw.red_forest +
+            colLakeGrass.g * bw.lake_forest +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -531,6 +541,7 @@ export class WorldMapRenderer {
             colAmber.b * bw.amber_canyon +
             colCryo.b * bw.cryo_timber +
             colRedForest.b * bw.red_forest +
+            colLakeGrass.b * bw.lake_forest +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
@@ -540,6 +551,15 @@ export class WorldMapRenderer {
 
         if (bw.red_forest > 0.15 && slope > 0.42) {
           eCol = lerpRgb(eCol, colRedCliff, Math.min(0.88, (slope - 0.42) * 1.15) * bw.red_forest);
+        }
+        if (bw.lake_forest > 0.15) {
+          if (h < LAKE_FOREST_WATER_Y - 0.1) {
+            eCol = lerpRgb(eCol, colLakeWater, bw.lake_forest * 0.92);
+          } else if (h < LAKE_FOREST_WATER_Y + 1.6 && slope < 0.55) {
+            eCol = lerpRgb(eCol, colLakeSand, bw.lake_forest * 0.88);
+          } else if (slope > 0.4) {
+            eCol = lerpRgb(eCol, colLakeCliff, Math.min(0.9, (slope - 0.4) * 1.15) * bw.lake_forest);
+          }
         }
 
         if (bw.titan_forest > 0.2 && slope > 0.45) {
@@ -1084,6 +1104,29 @@ export class WorldMapRenderer {
       ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.restore();
     }
+
+    // 2h. Far-SSW Jade Lake Forest Elongated Valley Lake Outline
+    ctx.save();
+    ctx.beginPath();
+    const lfSteps = 32;
+    for (let i = 0; i <= lfSteps; i++) {
+      const z = LAKE_FOREST_CENTER_Z - 92 + (i / lfSteps) * 184;
+      const lp = toPx(getLakeForestAxisX(z) - getLakeForestHalfWidth(z), z);
+      if (i === 0) ctx.moveTo(lp.x, lp.y);
+      else ctx.lineTo(lp.x, lp.y);
+    }
+    for (let i = lfSteps; i >= 0; i--) {
+      const z = LAKE_FOREST_CENTER_Z - 92 + (i / lfSteps) * 184;
+      const rp = toPx(getLakeForestAxisX(z) + getLakeForestHalfWidth(z), z);
+      ctx.lineTo(rp.x, rp.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(79, 134, 104, 0.76)';
+    ctx.strokeStyle = 'rgba(226, 211, 178, 0.88)';
+    ctx.lineWidth = 1.4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
 
     // 3. Major Derelict World Structures (Viaducts, Comms Arrays, Crash Hulls, Monolith Gates, Silos)
     for (const st of WORLD_STRUCTURES) {

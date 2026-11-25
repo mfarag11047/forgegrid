@@ -22,6 +22,8 @@ import {
   generateChunkContent,
   getTerrainHeight,
   isChunkBoulderMineable,
+  LAKE_ARCH_RIBS,
+  LAKE_CLIFF_PILLARS,
   MARATHON_OUTPOSTS,
   RED_BIOME_OUTCROPS,
   TITAN_COLOSSUS_TREES,
@@ -443,6 +445,31 @@ function buildStaticOBBs(): OBBCollider[] {
       rotY: ro.rotY,
       minY: baseY - 3.0,
       maxY: baseY + ro.height,
+    });
+  }
+
+  // 7f. Far-SSW Jade Lake Forest Skyline Limestone Pillars & Sweeping Stone Arch Rib Footings
+  for (const lp of LAKE_CLIFF_PILLARS) {
+    const baseY = getTerrainHeight(lp.x, lp.z);
+    list.push({
+      cx: lp.x,
+      cz: lp.z,
+      halfX: lp.rx * 0.85,
+      halfZ: lp.rz * 0.85,
+      rotY: lp.rotY,
+      minY: baseY - 3.0,
+      maxY: baseY + lp.height,
+    });
+  }
+  for (const rib of LAKE_ARCH_RIBS) {
+    list.push({
+      cx: rib.baseX,
+      cz: rib.baseZ,
+      halfX: rib.radius * 1.05,
+      halfZ: rib.radius * 1.05,
+      rotY: 0,
+      minY: -2.0,
+      maxY: 8.5,
     });
   }
 

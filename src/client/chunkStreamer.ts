@@ -37,9 +37,17 @@ import {
   getBiomeWeights,
   getBlueCraterLakeRadius,
   getChunkPropMaxHp,
+  getLakeForestAxisX,
+  getLakeForestHalfWidth,
   getTerrainHeight,
   getRedRiverInfo,
   isChunkBoulderMineable,
+  LAKE_ARCH_RIBS,
+  LAKE_CLIFF_PILLARS,
+  LAKE_FOREST_CENTER_X,
+  LAKE_FOREST_CENTER_Z,
+  LAKE_FOREST_WATER_Y,
+  LAKE_FOREST_WATERFALLS,
   NaturalLandmarkDef,
   OutpostDef,
   RED_BIOME_OUTCROPS,
@@ -313,6 +321,10 @@ export class WorldChunkStreamer {
   private readonly colRedForestFloor = new THREE.Color('#b86d78');
   private readonly colRedForestCliff = new THREE.Color('#5a484e');
   private readonly colRedRiverBank = new THREE.Color('#cba89c');
+  private readonly colLakeForestGrass = new THREE.Color('#6f965c');
+  private readonly colLakeForestSand = new THREE.Color('#e3d4b4');
+  private readonly colLakeForestCliff = new THREE.Color('#666c63');
+  private readonly colLakeForestBed = new THREE.Color('#345e49');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -390,6 +402,8 @@ export class WorldChunkStreamer {
   private redBushMat: THREE.MeshStandardMaterial;
   private redBiomesGroup: THREE.Group | null = null;
   private redRiverTex: THREE.CanvasTexture | null = null;
+  private lakeForestGroup: THREE.Group | null = null;
+  private lakeForestWaterTex: THREE.CanvasTexture | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1155,6 +1169,7 @@ export class WorldChunkStreamer {
     });
 
     this.initRedBiomesFeatures();
+    this.initLakeForestFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1240,6 +1255,22 @@ export class WorldChunkStreamer {
       if (visible && this.redRiverTex) {
         // Gentle downstream flow from Red Bamboo Fields into Red Forest!
         this.redRiverTex.offset.y = (this.redRiverTex.offset.y - dt * 0.14 + 1) % 1;
+      }
+    }
+    if (this.lakeForestGroup) {
+      const lfDist = Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z);
+      const visible = lfDist <= 600;
+      this.lakeForestGroup.visible = visible;
+      if (visible) {
+        if (this.lakeForestWaterTex) {
+          this.lakeForestWaterTex.offset.x = (this.lakeForestWaterTex.offset.x + dt * 0.008) % 1;
+          this.lakeForestWaterTex.offset.y = (this.lakeForestWaterTex.offset.y + dt * 0.012) % 1;
+        }
+        if (this.cliffWaterfallTex && Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 560) {
+          // Keep shared waterfall cascade texture scrolling smoothly when viewing Lake Forest's cliff waterfalls!
+          this.cliffAnimTime += dt;
+          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+        }
       }
     }
 
@@ -1498,6 +1529,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.redBiomesGroup);
     }
+    if (
+      this.lakeForestGroup &&
+      this.lakeForestGroup.visible &&
+      Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) <= maxRange + 210
+    ) {
+      out.push(this.lakeForestGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1642,6 +1680,7 @@ export class WorldChunkStreamer {
           colAmber.r * bw.amber_canyon +
           colCryo.r * bw.cryo_timber +
           this.colRedForestFloor.r * bw.red_forest +
+          this.colLakeForestGrass.r * bw.lake_forest +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
@@ -1653,6 +1692,7 @@ export class WorldChunkStreamer {
           colAmber.g * bw.amber_canyon +
           colCryo.g * bw.cryo_timber +
           this.colRedForestFloor.g * bw.red_forest +
+          this.colLakeForestGrass.g * bw.lake_forest +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
@@ -1664,6 +1704,7 @@ export class WorldChunkStreamer {
           colAmber.b * bw.amber_canyon +
           colCryo.b * bw.cryo_timber +
           this.colRedForestFloor.b * bw.red_forest +
+          this.colLakeForestGrass.b * bw.lake_forest +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
@@ -1732,6 +1773,22 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Far-SSW Jade Lake Forest: deep emerald lakebed, warm pale-cream sandy shoreline strips & mossy grey flanking cliffs!
+      if (bw.lake_forest > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (wy < LAKE_FOREST_WATER_Y - 0.15) {
+          const bedT = Math.min(1, (LAKE_FOREST_WATER_Y - wy) / 2.0) * bw.lake_forest;
+          tmp.lerp(this.colLakeForestBed, bedT);
+        } else if (wy < LAKE_FOREST_WATER_Y + 1.8 && slopeMag < 0.65) {
+          const band = 1 - Math.abs(wy - (LAKE_FOREST_WATER_Y + 0.55)) / 1.35;
+          const sandT = Math.max(0, Math.min(1, band)) * bw.lake_forest * 0.94;
+          tmp.lerp(this.colLakeForestSand, sandT);
+        } else if (slopeMag > 0.38) {
+          const cliffT = Math.min(0.92, (slopeMag - 0.38) * 1.15) * bw.lake_forest;
+          tmp.lerp(this.colLakeForestCliff, cliffT);
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1748,7 +1805,10 @@ export class WorldChunkStreamer {
         tmp.lerp(colValleyLush, valleyGreenT);
       }
 
-      const mtnTintScale = Math.max(0, 1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78 - bw.red_forest * 0.72);
+      const mtnTintScale = Math.max(
+        0,
+        1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78 - bw.red_forest * 0.72 - bw.lake_forest * 0.78
+      );
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
       } else if (wy >= 20 && wy < 42) {
@@ -7632,5 +7692,228 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.redBiomesGroup = group;
+  }
+
+  /** Calm shimmering jade-emerald valley lake texture for Lake Forest. */
+  private createLakeForestWaterTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#538268';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rand = createSeededRandom(3187);
+    for (let i = 0; i < 120; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const w = 16 + rand() * 38;
+      const h = 3 + rand() * 6;
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(176, 214, 188, 0.20)' : 'rgba(32, 68, 52, 0.22)';
+      ctx.fillRect(x, y, w, h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 12);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the Far-SSW Jade Lake Forest (`lake_forest`):
+   * - Elongated glassy jade-emerald lake water surface contoured cleanly to the pale sandy beaches
+   * - 5 Iconic Curved Pale-Stone Sweeping Arch Ribs rising out of the water onto the towering flanking cliffs
+   * - 2 Tall Slender Animated Western Cliff Waterfalls pouring directly into the jade lake
+   * - Exposed pale-grey shoreline boulder clusters & 8 Eroded Limestone Skyline Rim Pillars (Reference Image!)
+   */
+  private initLakeForestFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(6641);
+
+    // 1. Elongated Glassy Jade-Emerald Lake Water Polygon (y = LAKE_FOREST_WATER_Y = 2.0m!)
+    this.lakeForestWaterTex = this.createLakeForestWaterTexture();
+    const leftPts: Array<[number, number]> = [];
+    const rightPts: Array<[number, number]> = [];
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const z = LAKE_FOREST_CENTER_Z - 94 + t * 188;
+      const axisX = getLakeForestAxisX(z);
+      const w = getLakeForestHalfWidth(z) + 5.8; // Tuck seamlessly under sandy shorelines!
+      leftPts.push([axisX - w, z]);
+      rightPts.push([axisX + w, z]);
+    }
+    const lakeShape = new THREE.Shape();
+    for (let i = 0; i < leftPts.length; i++) {
+      const [lx, lz] = leftPts[i];
+      if (i === 0) lakeShape.moveTo(lx, -lz);
+      else lakeShape.lineTo(lx, -lz);
+    }
+    for (let i = rightPts.length - 1; i >= 0; i--) {
+      const [rx, rz] = rightPts[i];
+      lakeShape.lineTo(rx, -rz);
+    }
+    lakeShape.closePath();
+
+    const lakeGeo = new THREE.ShapeGeometry(lakeShape, 1);
+    lakeGeo.rotateX(-Math.PI * 0.5);
+    const lakeMat = new THREE.MeshStandardMaterial({
+      map: this.lakeForestWaterTex,
+      color: '#5a8f72',
+      emissive: '#1e4232',
+      emissiveIntensity: 0.28,
+      roughness: 0.1,
+      metalness: 0.42,
+      transparent: true,
+      opacity: 0.87,
+    });
+    const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
+    lakeMesh.position.y = LAKE_FOREST_WATER_Y;
+    lakeMesh.receiveShadow = true;
+    group.add(lakeMesh);
+
+    // 2. 5 Iconic Sweeping Curved Pale-Stone Arch Ribs rising from shallow water onto high cliff ledges!
+    const ribStoneMat = new THREE.MeshStandardMaterial({ color: '#9ca396', roughness: 0.86, metalness: 0.05 });
+    const ribDarkMat = new THREE.MeshStandardMaterial({ color: '#6b7368', roughness: 0.9, metalness: 0.05 });
+    const ribMossMat = new THREE.MeshStandardMaterial({ color: '#5c824c', roughness: 0.88 });
+
+    for (const rib of LAKE_ARCH_RIBS) {
+      const midX = (rib.baseX + rib.topX) * 0.5 + (rib.topX < rib.baseX ? 6.5 : -6.5);
+      const midZ = (rib.baseZ + rib.topZ) * 0.5;
+      const midY = rib.topY * 0.56;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(rib.baseX, -1.5, rib.baseZ),
+        new THREE.Vector3(rib.baseX + (rib.topX - rib.baseX) * 0.15, rib.topY * 0.25, rib.baseZ + (rib.topZ - rib.baseZ) * 0.15),
+        new THREE.Vector3(midX, midY, midZ),
+        new THREE.Vector3(rib.topX, rib.topY, rib.topZ),
+      ]);
+      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, rib.radius, 7, false), ribStoneMat);
+      ribMesh.castShadow = true;
+      ribMesh.receiveShadow = true;
+      group.add(ribMesh);
+
+      // Flared mossy wet rock footing rising out of the jade water
+      const foot = new THREE.Mesh(
+        new THREE.CylinderGeometry(rib.radius * 1.1, rib.radius * 1.65, 5.2, 7),
+        ribMossMat
+      );
+      foot.position.set(rib.baseX, 1.2, rib.baseZ);
+      foot.castShadow = true;
+      group.add(foot);
+
+      // 3 sculpted eroded stone ring ribs along the curving arch
+      for (const f of [0.32, 0.58, 0.82]) {
+        const pt = curve.getPoint(f);
+        const collar = new THREE.Mesh(new THREE.DodecahedronGeometry(rib.radius * 1.25, 0), ribDarkMat);
+        collar.scale.set(1.15, 0.72, 1.15);
+        collar.position.copy(pt);
+        group.add(collar);
+      }
+    }
+
+    // 3. 2 Tall Slender Animated Western Cliff Waterfalls pouring directly into the jade lake!
+    if (!this.cliffWaterfallTex) {
+      this.cliffWaterfallTex = this.createWaterfallTexture();
+    }
+    const wfMat = new THREE.MeshStandardMaterial({
+      map: this.cliffWaterfallTex,
+      color: '#f2fcff',
+      emissive: '#88d4e8',
+      emissiveIntensity: 0.34,
+      roughness: 0.22,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const wfFoamMat = new THREE.MeshStandardMaterial({
+      color: '#f2fdff',
+      emissive: '#a8e2eb',
+      emissiveIntensity: 0.36,
+      roughness: 0.36,
+      transparent: true,
+      opacity: 0.78,
+    });
+
+    for (const lwf of LAKE_FOREST_WATERFALLS) {
+      const wfGroup = new THREE.Group();
+      wfGroup.position.set(lwf.x, 0, lwf.z);
+      wfGroup.rotation.y = lwf.rotY;
+      group.add(wfGroup);
+
+      const dropH = lwf.topY - lwf.bottomY;
+      const reach = 7.5;
+      const len = Math.hypot(dropH, reach);
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(lwf.width, len, 3, 8), wfMat);
+      sheet.position.set(0, (lwf.topY + lwf.bottomY) * 0.5, reach * 0.5 + 1.5);
+      sheet.rotation.x = -Math.atan2(reach, dropH);
+      wfGroup.add(sheet);
+
+      // Dark wet cliff shoulder backing + churning white splash foam at lake level
+      const back = new THREE.Mesh(new THREE.BoxGeometry(lwf.width + 5.5, dropH + 4, 4.5), ribDarkMat);
+      back.position.set(0, (lwf.topY + lwf.bottomY) * 0.5, -1.0);
+      wfGroup.add(back);
+
+      const splash = new THREE.Mesh(new THREE.TorusGeometry(lwf.width * 0.55, 0.95, 6, 10), wfFoamMat);
+      splash.rotation.x = Math.PI * 0.5;
+      splash.scale.set(1.2, 0.55, 1.0);
+      splash.position.set(0, lwf.bottomY + 0.15, reach + 1.5);
+      wfGroup.add(splash);
+    }
+
+    // 4. Iconic Pale-Grey Shoreline Boulder Clusters poking out of the shallow jade water (Reference Image center!)
+    const paleRockMat = new THREE.MeshStandardMaterial({ color: '#b8beb6', roughness: 0.85, metalness: 0.04 });
+    const shoreBoulderClusters: Array<[number, number, number]> = [
+      [-164, 526, 2.2],
+      [-160, 522, 1.5],
+      [-168, 523, 1.8],
+      [-146, 474, 2.4],
+      [-142, 470, 1.6],
+      [-172, 460, 2.0],
+      [-136, 512, 1.9],
+      [-166, 434, 2.1],
+    ];
+    for (const [bx, bz, bs] of shoreBoulderClusters) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(bs, 1), paleRockMat);
+      rock.scale.set(1.25, 0.72, 1.1);
+      rock.position.set(bx, LAKE_FOREST_WATER_Y + bs * 0.25, bz);
+      rock.rotation.set(rand() * 0.4, rand() * Math.PI, rand() * 0.4);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+    }
+
+    // 5. 8 Eroded Weathered Grey Limestone Skyline Pillars crowning the far Lake Forest cliff rims!
+    const pillarCapMat = new THREE.MeshStandardMaterial({ color: '#8f968a', roughness: 0.88 });
+    for (const lp of LAKE_CLIFF_PILLARS) {
+      const pil = new THREE.Group();
+      const baseY = getTerrainHeight(lp.x, lp.z);
+      pil.position.set(lp.x, baseY, lp.z);
+      pil.rotation.y = lp.rotY;
+      group.add(pil);
+
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(lp.rx * 0.88, lp.rx * 0.72, lp.height + 3.0, 7),
+        ribDarkMat
+      );
+      shaft.scale.set(1, 1, lp.rz / lp.rx);
+      shaft.position.y = lp.height * 0.5 - 1.5;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      pil.add(shaft);
+
+      const crown = new THREE.Mesh(
+        new THREE.CylinderGeometry(lp.rx * 1.08, lp.rx * 0.86, 2.8, 7),
+        pillarCapMat
+      );
+      crown.scale.set(1, 1, lp.rz / lp.rx);
+      crown.position.y = lp.height - 0.8;
+      crown.castShadow = true;
+      pil.add(crown);
+    }
+
+    this.scene.add(group);
+    this.lakeForestGroup = group;
   }
 }
