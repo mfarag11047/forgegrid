@@ -24,10 +24,13 @@ import {
   COAST_WATERFALL_ARCH,
   CORAL_COAST_WATER_Y,
   CRATER_SHALE_PLATFORMS,
+  DESERT_MESA_ARCHES,
+  DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
   getBiomeAt,
   getBiomeWeights,
   getBlueCraterLakeRadius,
+  getDesertRockPlateMask,
   getDuneInlandFactor,
   getDuneSandWashMask,
   getLakeForestAxisX,
@@ -413,6 +416,9 @@ export class WorldMapRenderer {
     const colDuneSand = hexToRgb('#ede0bd');    // Sunlit cream coastal sand dunes & dry washes
     const colDuneGrass = hexToRgb('#7aad5e');   // Bright sage-emerald Dune Forest cliff terraces
     const colDuneCliff = hexToRgb('#656860');   // Fractured grey limestone rocky cliff hills
+    const colDesertSand = hexToRgb('#df7d46');  // NW Terracotta Dune Desert sweeping orange barchan dunes
+    const colDesertCrest = hexToRgb('#f09d65'); // Sunlit apricot-copper dune ridges
+    const colDesertRock = hexToRgb('#944c30');  // Cracked terracotta sandstone slabs & crags
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -530,6 +536,7 @@ export class WorldMapRenderer {
             colLakeGrass.r * bw.lake_forest +
             colCoastGrass.r * bw.coral_coast +
             colDuneGrass.r * bw.dune_forest +
+            colDesertSand.r * bw.dune_desert +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -545,6 +552,7 @@ export class WorldMapRenderer {
             colLakeGrass.g * bw.lake_forest +
             colCoastGrass.g * bw.coral_coast +
             colDuneGrass.g * bw.dune_forest +
+            colDesertSand.g * bw.dune_desert +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -560,6 +568,7 @@ export class WorldMapRenderer {
             colLakeGrass.b * bw.lake_forest +
             colCoastGrass.b * bw.coral_coast +
             colDuneGrass.b * bw.dune_forest +
+            colDesertSand.b * bw.dune_desert +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
@@ -597,6 +606,14 @@ export class WorldMapRenderer {
             if (sandT > 0.04) {
               eCol = lerpRgb(eCol, colDuneSand, sandT);
             }
+          }
+        }
+        if (bw.dune_desert > 0.15) {
+          const rockPlate = getDesertRockPlateMask(wx, wz);
+          if (slope > 0.42 || rockPlate > 0.55) {
+            eCol = lerpRgb(eCol, colDesertRock, Math.min(0.88, Math.max((slope - 0.42) * 1.15, (rockPlate - 0.55) * 1.4)) * bw.dune_desert);
+          } else if (h > 8.5) {
+            eCol = lerpRgb(eCol, colDesertCrest, Math.min(0.75, (h - 8.5) / 8.0) * bw.dune_desert);
           }
         }
 
@@ -1206,6 +1223,35 @@ export class WorldMapRenderer {
       const rd = Math.max(2.4, oc.rz * 1.5 * scale);
       ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.restore();
+    }
+
+    // 2k. Northwest Terracotta Dune Desert Horizon Arch-Mesas & Sandstone Crags
+    for (const dm of DESERT_MESA_ARCHES) {
+      const mp = toPx(dm.x, dm.z);
+      ctx.save();
+      ctx.translate(mp.x, mp.y);
+      ctx.rotate(-dm.rotY);
+      ctx.fillStyle = 'rgba(156, 82, 52, 0.88)';
+      ctx.strokeStyle = 'rgba(246, 178, 122, 0.92)';
+      ctx.lineWidth = 1.1;
+      const mw = Math.max(5.5, dm.rx * 1.6 * scale);
+      const md = Math.max(4.5, dm.rz * 1.6 * scale);
+      ctx.fillRect(-mw * 0.5, -md * 0.5, mw, md);
+      ctx.strokeRect(-mw * 0.5, -md * 0.5, mw, md);
+      ctx.restore();
+    }
+    for (const dr of DESERT_ROCK_OUTCROPS) {
+      if (dr.kind === 'rock_slab') continue;
+      const rp = toPx(dr.x, dr.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(138, 68, 42, 0.85)';
+      ctx.strokeStyle = 'rgba(242, 168, 108, 0.72)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, Math.max(2.0, dr.rx * 0.6 * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 

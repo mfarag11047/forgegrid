@@ -17,6 +17,7 @@ export type BiomeId =
   | 'lake_forest'
   | 'coral_coast'
   | 'dune_forest'
+  | 'dune_desert'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -33,6 +34,7 @@ export interface BiomeWeights {
   lake_forest: number;
   coral_coast: number;
   dune_forest: number;
+  dune_desert: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -164,6 +166,37 @@ export interface DuneForestOutcropDef {
   height: number;
   /** Flat-topped fractured limestone crag vs. lower wind-carved dune boulder outcrop */
   kind: 'cliff_crag' | 'dune_rock';
+}
+
+// Northwest Terracotta Dune Desert (`dune_desert`) — vast sweeping burnt-orange/copper barchan sand dunes
+// weighted toward the outer NW edge of the world, framed by colossal arched terracotta sandstone mesas on the
+// horizon, chunky fractured sandstone crags & bedrock shelves, banded violet-gold trumpet palms & perforated white pods!
+export const DUNE_DESERT_CENTER_X = -420;
+export const DUNE_DESERT_CENTER_Z = -425;
+export const DUNE_DESERT_RADIUS = 305;
+
+export interface DesertMesaArchDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Number of colossal sweeping thin stone arch ribs soaring over the tiered sandstone mesa (1 or 2) */
+  archCount: 1 | 2;
+}
+
+export interface DesertRockOutcropDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Chunky fractured sandstone boulder crag vs. low flat cracked desert bedrock shelf */
+  kind: 'sandstone_crag' | 'rock_slab';
 }
 
 export interface LakeArchRibDef {
@@ -1366,6 +1399,57 @@ export const DUNE_FOREST_OUTCROPS: DuneForestOutcropDef[] = [
   { id: 'dfo_10', x: 264, z: -168, rotY: 0.5, rx: 6.0, rz: 4.6, height: 4.6, kind: 'dune_rock' },
 ];
 
+/**
+ * Spatial mask (0..1) of cracked flat terracotta sandstone rock-bench aprons across the NW Dune Desert.
+ * High near rock outcrops and inner overlooks (where boulders, scrub grass, white pods & trumpet palms cluster),
+ * zero across the vast open wind-swept barchan sand dune sea!
+ */
+export function getDesertRockPlateMask(x: number, z: number): number {
+  const wave =
+    0.5 +
+    0.34 * Math.sin(x * 0.017 + 0.8) * Math.cos(z * 0.019 - 0.4) +
+    0.22 * Math.cos((x - z) * 0.013 + 1.1);
+  // Keep outer-NW central dune sea wide & open while rocky benches frame the inner/mid overlooks & mesas
+  const distMid = Math.hypot(x + 440, z + 415);
+  const openSeaSuppress = 1 - smoothstep(40, 145, distMid) * 0.0 + (distMid < 120 ? -0.25 : 0);
+  return smoothstep(0.56, 0.78, wave + openSeaSuppress);
+}
+
+/**
+ * 5 Colossal Tiered Terracotta Sandstone Mesas along the outer NW Dune Desert horizon, each crowned with
+ * soaring curved thin stone arch-ribs looping high through the dusty desert sky (Reference Image upper-left skyline!).
+ */
+export const DESERT_MESA_ARCHES: DesertMesaArchDef[] = [
+  { id: 'dma_1', x: -538, z: -508, rotY: 0.52, rx: 36, rz: 26, height: 34, archCount: 2 },
+  { id: 'dma_2', x: -468, z: -568, rotY: -0.35, rx: 32, rz: 24, height: 38, archCount: 2 },
+  { id: 'dma_3', x: -592, z: -422, rotY: 1.05, rx: 34, rz: 26, height: 32, archCount: 2 },
+  { id: 'dma_4', x: -378, z: -582, rotY: 0.18, rx: 30, rz: 24, height: 30, archCount: 2 },
+  { id: 'dma_5', x: -518, z: -348, rotY: -0.68, rx: 28, rz: 22, height: 27, archCount: 1 },
+];
+
+/**
+ * 14 Chunky Fractured Terracotta Sandstone Boulder Crags & Cracked Flat Bedrock Slabs dotting the
+ * NW Dune Desert (Reference Image foreground & midground!).
+ */
+export const DESERT_ROCK_OUTCROPS: DesertRockOutcropDef[] = [
+  // Hero foreground rocky sandstone ridge overlooking the sweeping open barchan dune sea & distant horizon Arch-Mesas!
+  { id: 'dro_1', x: -326, z: -332, rotY: 0.35, rx: 6.4, rz: 5.2, height: 5.8, kind: 'sandstone_crag' },
+  { id: 'dro_2', x: -308, z: -348, rotY: -0.52, rx: 5.8, rz: 4.6, height: 4.8, kind: 'sandstone_crag' },
+  { id: 'dro_3', x: -344, z: -346, rotY: 1.15, rx: 5.4, rz: 4.4, height: 4.4, kind: 'sandstone_crag' },
+  { id: 'dro_4', x: -316, z: -318, rotY: 0.22, rx: 9.5, rz: 7.5, height: 1.5, kind: 'rock_slab' },
+  // Mid-desert sandstone crags & flat shelves emerging from the orange sand dunes
+  { id: 'dro_5', x: -378, z: -392, rotY: -0.78, rx: 7.2, rz: 5.8, height: 7.4, kind: 'sandstone_crag' },
+  { id: 'dro_6', x: -428, z: -342, rotY: 0.62, rx: 6.8, rz: 5.4, height: 6.5, kind: 'sandstone_crag' },
+  { id: 'dro_7', x: -268, z: -386, rotY: 1.42, rx: 7.6, rz: 6.0, height: 7.2, kind: 'sandstone_crag' },
+  { id: 'dro_8', x: -332, z: -454, rotY: -0.25, rx: 8.0, rz: 6.4, height: 8.2, kind: 'sandstone_crag' },
+  { id: 'dro_9', x: -468, z: -446, rotY: 0.88, rx: 7.4, rz: 5.8, height: 6.8, kind: 'sandstone_crag' },
+  { id: 'dro_10', x: -242, z: -292, rotY: -1.05, rx: 6.6, rz: 5.2, height: 5.6, kind: 'sandstone_crag' },
+  { id: 'dro_11', x: -404, z: -268, rotY: 0.44, rx: 7.0, rz: 5.6, height: 6.2, kind: 'sandstone_crag' },
+  { id: 'dro_12', x: -292, z: -498, rotY: 1.72, rx: 8.4, rz: 6.6, height: 8.5, kind: 'sandstone_crag' },
+  { id: 'dro_13', x: -362, z: -368, rotY: -0.4, rx: 10.5, rz: 8.0, height: 1.6, kind: 'rock_slab' },
+  { id: 'dro_14', x: -442, z: -482, rotY: 0.92, rx: 11.0, rz: 8.5, height: 1.8, kind: 'rock_slab' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1608,8 +1692,36 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     duneForestW = rawDuneW * (1 - Math.min(1, uescBaseW * 1.15)) * (1 - Math.min(1, coralCoastW * 0.92));
   }
 
+  // Large Northwest Terracotta Dune Desert (`dune_desert`) weighted strongly toward the outer NW edge of the world!
+  const dsdx = x - DUNE_DESERT_CENTER_X;
+  const dsdz = z - DUNE_DESERT_CENTER_Z;
+  const desertDist = Math.hypot(dsdx, dsdz);
+  let duneDesertW = 0;
+  if (desertDist < DUNE_DESERT_RADIUS + 54) {
+    const ang = Math.atan2(dsdz, dsdx);
+    const organicWarp =
+      18 * Math.sin(ang * 3 + 0.4) + 12 * Math.cos(ang * 5 - 0.8) + 6 * Math.sin(x * 0.017 + z * 0.019);
+    const effectiveR = DUNE_DESERT_RADIUS + organicWarp;
+    const rawDesertW = (1 - smoothstep(effectiveR - 42, effectiveR + 18, desertDist)) * outerW;
+    // Respect UESC Base, Cascade Maze Cliffs, and Blue Crater Lake cleanly along shared borders!
+    const borderClamp =
+      (1 - Math.min(1, uescBaseW * 1.15)) *
+      (1 - Math.min(1, spireCliffsW * 0.95)) *
+      (1 - Math.min(1, blueCraterW * 0.95));
+    duneDesertW = rawDesertW * borderClamp;
+  }
+
   const rawPocketSum =
-    toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW + coralCoastW + duneForestW;
+    toxicMarshW +
+    uescBaseW +
+    titanForestW +
+    spireCliffsW +
+    blueCraterW +
+    redForestW +
+    lakeForestW +
+    coralCoastW +
+    duneForestW +
+    duneDesertW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1624,9 +1736,11 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nLakeForest = lakeForestW * pocketScale;
   const nCoralCoast = coralCoastW * pocketScale;
   const nDuneForest = duneForestW * pocketScale;
+  const nDuneDesert = duneDesertW * pocketScale;
   const nonPocketOuter = Math.max(
     0,
-    outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast + nDuneForest)
+    outerW -
+      (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast + nDuneForest + nDuneDesert)
   );
 
   return {
@@ -1639,6 +1753,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     lake_forest: nLakeForest,
     coral_coast: nCoralCoast,
     dune_forest: nDuneForest,
+    dune_desert: nDuneDesert,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1682,6 +1797,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.dune_forest > max) {
     max = w.dune_forest;
     best = 'dune_forest';
+  }
+  if (w.dune_desert > max) {
+    max = w.dune_desert;
+    best = 'dune_desert';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -2017,6 +2136,24 @@ export function getTerrainHeight(x: number, z: number): number {
     duneForestHills = sandDunes * (1 - inlandT) + rockyTerraces * inlandT;
   }
 
+  // Large Northwest Terracotta Dune Desert (`dune_desert`):
+  // vast sweeping sharp-crested crescent barchan sand dunes (3–16m) punctuated by flat cracked sandstone rock benches!
+  let duneDesertHills = 0;
+  if (bw.dune_desert > 0.001) {
+    const rockPlate = getDesertRockPlateMask(x, z);
+    // Sharp wind-sculpted barchan dune ridges (inverted abs(sin) creates crisp windward/leeward sand crests!)
+    const phase1 = x * 0.023 + z * 0.017 + 1.35 * Math.sin(z * 0.013 - x * 0.009);
+    const barchan1 = Math.pow(1 - Math.abs(Math.sin(phase1)), 1.65);
+    const phase2 = x * 0.014 - z * 0.022 + 0.9 * Math.cos(x * 0.011 + z * 0.014);
+    const barchan2 = Math.pow(1 - Math.abs(Math.sin(phase2)), 1.45);
+    // Broad desert basin undulation so outer dunes rise gently toward the horizon Arch-Mesas
+    const basinLift = 2.6 + 2.8 * (0.5 + 0.5 * Math.sin(x * 0.009 - 0.5) * Math.cos(z * 0.009 + 0.4));
+    const sweepingDunes = basinLift + barchan1 * 9.8 + barchan2 * 4.2;
+    // Flat eroded cracked terracotta sandstone rock-bench terrace (y ≈ 7.8–10.5m) for foreground boulder ridges!
+    const rockBench = 8.4 + 1.4 * Math.sin(x * 0.02 + z * 0.018);
+    duneDesertHills = sweepingDunes * (1 - rockPlate * 0.65) + rockBench * (rockPlate * 0.65);
+  }
+
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
@@ -2192,6 +2329,7 @@ export function getTerrainHeight(x: number, z: number): number {
     lakeForestHills * bw.lake_forest +
     coralCoastHills * bw.coral_coast +
     duneForestHills * bw.dune_forest +
+    duneDesertHills * bw.dune_desert +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -2215,7 +2353,8 @@ export function getTerrainHeight(x: number, z: number): number {
   // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake; smoothly push outer rim beyond the crater's far edge
   const craterRimClear = Math.max(
     1 - smoothstep(100, 145, Math.hypot(x - BLUE_CRATER_CENTER_X, z - BLUE_CRATER_CENTER_Z)),
-    1 - smoothstep(108, 152, Math.hypot(x - LAKE_FOREST_CENTER_X, z - LAKE_FOREST_CENTER_Z)) * 0.55
+    1 - smoothstep(108, 152, Math.hypot(x - LAKE_FOREST_CENTER_X, z - LAKE_FOREST_CENTER_Z)) * 0.55,
+    1 - smoothstep(235, 305, Math.hypot(x - DUNE_DESERT_CENTER_X, z - DUNE_DESERT_CENTER_Z)) * 0.65
   );
   const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS + craterRimClear * 52, WORLD_RIM_OUTER_RADIUS + craterRimClear * 32, distOrigin);
   const ridgeNoise =
@@ -2442,6 +2581,17 @@ export function isGameplayClearZone(
   for (const df of DUNE_FOREST_OUTCROPS) {
     const r = Math.max(df.rx, df.rz) * 0.9 + pad;
     if (Math.abs(x - df.x) < r && Math.abs(z - df.z) < r && Math.hypot(x - df.x, z - df.z) < r) return true;
+  }
+
+  // Northwest Dune Desert horizon Arch-Mesas & chunky sandstone crags
+  for (const dm of DESERT_MESA_ARCHES) {
+    const r = Math.max(dm.rx, dm.rz) * 0.95 + pad;
+    if (Math.abs(x - dm.x) < r && Math.abs(z - dm.z) < r && Math.hypot(x - dm.x, z - dm.z) < r) return true;
+  }
+  for (const dr of DESERT_ROCK_OUTCROPS) {
+    if (dr.kind === 'rock_slab') continue;
+    const r = Math.max(dr.rx, dr.rz) * 0.9 + pad;
+    if (Math.abs(x - dr.x) < r && Math.abs(z - dr.z) < r && Math.hypot(x - dr.x, z - dr.z) < r) return true;
   }
 
   // Ore deposits
@@ -2997,6 +3147,23 @@ export interface ChunkContent {
     rotY: number;
     tint: number;
   }>;
+  /** Banded-stem violet-gold alien trumpet palms in the NW Dune Desert (Reference Image!) */
+  desertTrumpets: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    scale: number;
+    rotY: number;
+  }>;
+  /** Perforated pale bone-white hollow alien desert pods nestled in sparse scrub patches (Reference Image!) */
+  desertPods: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -3043,6 +3210,8 @@ export function generateChunkContent(
   const driedCorals: ChunkContent['driedCorals'] = [];
   const craterUmbrellas: ChunkContent['craterUmbrellas'] = [];
   const redBushes: ChunkContent['redBushes'] = [];
+  const desertTrumpets: ChunkContent['desertTrumpets'] = [];
+  const desertPods: ChunkContent['desertPods'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -3092,6 +3261,8 @@ export function generateChunkContent(
       driedCorals,
       craterUmbrellas,
       redBushes,
+      desertTrumpets,
+      desertPods,
       marshPools,
       toxicSpires,
       outposts,
@@ -3108,7 +3279,12 @@ export function generateChunkContent(
   const chunkBiome = getBiomeAt(centerX, centerZ);
 
   // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
-  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 && chunkBiome !== 'uesc_base' && chunkBiome !== 'blue_crater') {
+  if (
+    centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 &&
+    chunkBiome !== 'uesc_base' &&
+    chunkBiome !== 'blue_crater' &&
+    chunkBiome !== 'dune_desert'
+  ) {
     const targetTrees =
       chunkBiome === 'titan_forest'
         ? 11
@@ -3626,6 +3802,48 @@ export function generateChunkContent(
       });
     }
   }
+
+  // --- 3h. Northwest Terracotta Dune Desert: Banded Violet-Gold Trumpet Palms & Perforated White Alien Pods (Reference Image!) ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && chunkBiome === 'dune_desert') {
+    // Tall slender striped-stem violet & marigold-gold trumpet palms clustered near sandstone ledges & rocky scrub patches!
+    for (let i = 0; i < 6; i++) {
+      const tx = minX + rand() * CHUNK_SIZE;
+      const tz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(tx, tz, oreNodes, 1.0)) continue;
+      if (getTerrainSlope(tx, tz) > 0.38) continue;
+      const plate = getDesertRockPlateMask(tx, tz);
+      if (plate < 0.22 && rand() > 0.22) continue; // Keep vast open dune sea sweeping & uncluttered!
+      const ty = getTerrainHeight(tx, tz);
+      if (ty > 24) continue;
+      desertTrumpets.push({
+        x: tx,
+        y: ty,
+        z: tz,
+        height: 2.8 + rand() * 3.4,
+        scale: 0.82 + rand() * 0.52,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+
+    // Iconic Perforated Pale Bone-White Hollow Alien Pods nestled in sparse desert scrub patches (Reference Image bottom-right!)
+    for (let i = 0; i < 9; i++) {
+      const px = minX + rand() * CHUNK_SIZE;
+      const pz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(px, pz, oreNodes, 0.5)) continue;
+      if (getTerrainSlope(px, pz) > 0.36) continue;
+      const plate = getDesertRockPlateMask(px, pz);
+      if (plate < 0.24 && rand() > 0.18) continue;
+      const py = getTerrainHeight(px, pz);
+      if (py > 24) continue;
+      desertPods.push({
+        x: px,
+        y: py,
+        z: pz,
+        scale: 0.52 + rand() * 0.58,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+  }
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
       const a = rand() * Math.PI * 2;
@@ -3681,6 +3899,7 @@ export function generateChunkContent(
     if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 15)) continue;
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(gx, gz) > 0.28 || getDuneInlandFactor(gx, gz) < 0.42 || rand() > getDuneInlandFactor(gx, gz))) continue;
+    if (chunkBiome === 'dune_desert' && (getDesertRockPlateMask(gx, gz) < 0.25 || rand() > 0.55)) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
@@ -3728,6 +3947,7 @@ export function generateChunkContent(
     if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(fx, fz) > 0.28 || getDuneInlandFactor(fx, fz) < 0.42 || rand() > getDuneInlandFactor(fx, fz))) continue;
+    if (chunkBiome === 'dune_desert') continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(fx, fz, 1.2) || fy < LAKE_FOREST_WATER_Y + 0.8)) continue;
@@ -3840,6 +4060,8 @@ export function generateChunkContent(
     driedCorals,
     craterUmbrellas,
     redBushes,
+    desertTrumpets,
+    desertPods,
     marshPools,
     toxicSpires,
     outposts,

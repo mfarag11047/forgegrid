@@ -327,6 +327,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = -0.02;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_desert') {
+  // Elevated foreground terracotta sandstone ledge overlooking chunky sandstone boulder crags, banded violet-gold trumpet palms, perforated white pods, sweeping barchan orange sand dunes & the colossal soaring horizon Arch-Mesas (Reference Image!)
+  const sx = -302;
+  const sz = -312;
+  const sy = getTerrainHeight(sx, sz) + 1.6 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.72;
+  controller.pitch = -0.05;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_arches') {
+  // Deep outer-NW open terracotta sand dune crest looking cleanly NW up at all colossal tiered mesas & soaring curved stone arch-ribs!
+  const sx = -418;
+  const sz = -462;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.78;
+  controller.pitch = 0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

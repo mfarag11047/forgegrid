@@ -37,6 +37,10 @@ import {
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   createSeededRandom,
+  DESERT_MESA_ARCHES,
+  DESERT_ROCK_OUTCROPS,
+  DUNE_DESERT_CENTER_X,
+  DUNE_DESERT_CENTER_Z,
   DUNE_FOREST_CENTER_X,
   DUNE_FOREST_CENTER_Z,
   DUNE_FOREST_OUTCROPS,
@@ -45,6 +49,7 @@ import {
   getBiomeWeights,
   getBlueCraterLakeRadius,
   getChunkPropMaxHp,
+  getDesertRockPlateMask,
   getDuneInlandFactor,
   getDuneSandWashMask,
   getLakeForestAxisX,
@@ -346,6 +351,10 @@ export class WorldChunkStreamer {
   private readonly colDuneSand = new THREE.Color().setRGB(5.8, 3.1, 5.4);
   private readonly colDuneGrass = new THREE.Color().setRGB(1.35, 1.55, 1.15);
   private readonly colDuneCliff = new THREE.Color().setRGB(1.85, 1.12, 2.55);
+  // Northwest Terracotta Dune Desert linear-compensated through #475938 naturalTerrainTex
+  private readonly colDesertSand = new THREE.Color().setRGB(7.2, 1.95, 1.65);
+  private readonly colDesertCrest = new THREE.Color().setRGB(8.6, 2.75, 2.15);
+  private readonly colDesertRock = new THREE.Color().setRGB(3.2, 0.92, 0.96);
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -428,6 +437,16 @@ export class WorldChunkStreamer {
   private coralCoastGroup: THREE.Group | null = null;
   private coralCoastWaterTex: THREE.CanvasTexture | null = null;
   private duneForestGroup: THREE.Group | null = null;
+  // Northwest Terracotta Dune Desert shared banded violet-gold trumpet palms, perforated white pods & horizon arch-mesas
+  private desertTrumpetStemGeo: THREE.BufferGeometry;
+  private desertTrumpetConeGeo: THREE.BufferGeometry;
+  private desertTrumpetBloomGeo: THREE.BufferGeometry;
+  private desertPodGeo: THREE.BufferGeometry;
+  private desertTrumpetStemMat: THREE.MeshStandardMaterial;
+  private desertTrumpetConeMat: THREE.MeshStandardMaterial;
+  private desertTrumpetBloomMat: THREE.MeshStandardMaterial;
+  private desertPodMat: THREE.MeshStandardMaterial;
+  private duneDesertGroup: THREE.Group | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1196,6 +1215,111 @@ export class WorldChunkStreamer {
     this.initLakeForestFeatures();
     this.initCoralCoastFeatures();
     this.initDuneForestFeatures();
+
+    // Northwest Terracotta Dune Desert Alien Flora: Banded Violet-Gold Trumpet Palms & Perforated White Pods (Reference Image!)
+    {
+      // 1. Striped terracotta-and-cream banded woody stem + dark basal ring root
+      const stemCanvas = document.createElement('canvas');
+      stemCanvas.width = 16;
+      stemCanvas.height = 64;
+      const sctx = stemCanvas.getContext('2d')!;
+      for (let y = 0; y < 64; y += 8) {
+        sctx.fillStyle = (y / 8) % 2 === 0 ? '#c96528' : '#e8caa4';
+        sctx.fillRect(0, y, 16, 8);
+      }
+      const stemTex = new THREE.CanvasTexture(stemCanvas);
+      stemTex.wrapS = THREE.RepeatWrapping;
+      stemTex.wrapT = THREE.RepeatWrapping;
+      stemTex.colorSpace = THREE.SRGBColorSpace;
+
+      const dtStemParts: THREE.BufferGeometry[] = [];
+      const mainStalk = new THREE.CylinderGeometry(0.11, 0.22, 1.0, 7);
+      mainStalk.translate(0, 0.5, 0);
+      dtStemParts.push(mainStalk);
+      const baseRing = new THREE.TorusGeometry(0.32, 0.09, 5, 10);
+      baseRing.rotateX(Math.PI * 0.5);
+      baseRing.translate(0, 0.06, 0);
+      dtStemParts.push(baseRing);
+      this.desertTrumpetStemGeo = mergeStaticGeos(dtStemParts);
+      for (const p of dtStemParts) p.dispose();
+      this.desertTrumpetStemMat = new THREE.MeshStandardMaterial({
+        map: stemTex,
+        color: '#f2b885',
+        roughness: 0.78,
+      });
+
+      // 2. Radiating cluster of 6 fluted deep indigo-violet & magenta-tipped trumpet cones
+      const coneParts: THREE.BufferGeometry[] = [];
+      const bloomParts: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + (i % 2) * 0.18;
+        const tilt = i === 0 ? 0.12 : 0.48 + (i % 2) * 0.16;
+        const coneH = i === 0 ? 1.15 : 0.98 + (i % 3) * 0.1;
+        const cone = new THREE.CylinderGeometry(0.42, 0.1, coneH, 7);
+        cone.translate(0, coneH * 0.5, 0);
+        cone.rotateZ(tilt);
+        cone.rotateY(a);
+        coneParts.push(cone);
+
+        // Glowing golden-amber marigold flower cluster bursting right out of each trumpet cone mouth!
+        const tipR = Math.sin(tilt) * (coneH + 0.08);
+        const tipY = Math.cos(tilt) * (coneH + 0.08);
+        const bloom = new THREE.DodecahedronGeometry(0.46, 1);
+        bloom.scale(1.18, 0.78, 1.18);
+        bloom.translate(Math.cos(-a) * -tipR, tipY, Math.sin(-a) * -tipR);
+        bloomParts.push(bloom);
+      }
+      this.desertTrumpetConeGeo = mergeStaticGeos(coneParts);
+      this.desertTrumpetBloomGeo = mergeStaticGeos(bloomParts);
+      for (const p of coneParts) p.dispose();
+      for (const p of bloomParts) p.dispose();
+
+      this.desertTrumpetConeMat = new THREE.MeshStandardMaterial({
+        color: '#4b2a7d',
+        emissive: '#381552',
+        emissiveIntensity: 0.32,
+        roughness: 0.58,
+      });
+      this.desertTrumpetBloomMat = new THREE.MeshStandardMaterial({
+        color: '#f2ac24',
+        emissive: '#b85d0b',
+        emissiveIntensity: 0.42,
+        roughness: 0.52,
+      });
+
+      // 3. Perforated Pale Bone-White Alien Geode Pod (crisp dark circular pores on pale ivory shell!)
+      const podCanvas = document.createElement('canvas');
+      podCanvas.width = 128;
+      podCanvas.height = 128;
+      const pctx = podCanvas.getContext('2d')!;
+      pctx.fillStyle = '#ece8de';
+      pctx.fillRect(0, 0, 128, 128);
+      const podRand = createSeededRandom(5519);
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 6; col++) {
+          const cx = ((col + (row % 2) * 0.5) / 6) * 128;
+          const cy = ((row + 0.5) / 5) * 128;
+          const rad = 5.8 + podRand() * 2.4;
+          pctx.fillStyle = '#25211d';
+          pctx.beginPath();
+          pctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          pctx.fill();
+          pctx.strokeStyle = '#9c9586';
+          pctx.lineWidth = 1.6;
+          pctx.stroke();
+        }
+      }
+      const podTex = new THREE.CanvasTexture(podCanvas);
+      podTex.colorSpace = THREE.SRGBColorSpace;
+      this.desertPodGeo = new THREE.IcosahedronGeometry(0.68, 1);
+      this.desertPodMat = new THREE.MeshStandardMaterial({
+        map: podTex,
+        color: '#f5f2eb',
+        roughness: 0.72,
+      });
+    }
+
+    this.initDuneDesertFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1321,6 +1445,11 @@ export class WorldChunkStreamer {
     if (this.duneForestGroup) {
       const dfDist = Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z);
       this.duneForestGroup.visible = dfDist <= 620;
+    }
+    if (this.duneDesertGroup) {
+      const ddDist = Math.hypot(px - DUNE_DESERT_CENTER_X, pz - DUNE_DESERT_CENTER_Z);
+      // Keep colossal NW Dune Desert horizon Arch-Mesas visible from far across the sweeping dunes!
+      this.duneDesertGroup.visible = ddDist <= 920;
     }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
@@ -1599,6 +1728,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.duneForestGroup);
     }
+    if (
+      this.duneDesertGroup &&
+      this.duneDesertGroup.visible &&
+      Math.hypot(px - DUNE_DESERT_CENTER_X, pz - DUNE_DESERT_CENTER_Z) <= maxRange + 340
+    ) {
+      out.push(this.duneDesertGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1746,6 +1882,7 @@ export class WorldChunkStreamer {
           this.colLakeForestGrass.r * bw.lake_forest +
           this.colCoastGrass.r * bw.coral_coast +
           this.colDuneGrass.r * bw.dune_forest +
+          this.colDesertSand.r * bw.dune_desert +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
@@ -1760,6 +1897,7 @@ export class WorldChunkStreamer {
           this.colLakeForestGrass.g * bw.lake_forest +
           this.colCoastGrass.g * bw.coral_coast +
           this.colDuneGrass.g * bw.dune_forest +
+          this.colDesertSand.g * bw.dune_desert +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
@@ -1774,6 +1912,7 @@ export class WorldChunkStreamer {
           this.colLakeForestGrass.b * bw.lake_forest +
           this.colCoastGrass.b * bw.coral_coast +
           this.colDuneGrass.b * bw.dune_forest +
+          this.colDesertSand.b * bw.dune_desert +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
@@ -1893,6 +2032,19 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Northwest Terracotta Dune Desert: luminous peach-copper barchan dune crests & cracked rust-brown sandstone rock plates!
+      if (bw.dune_desert > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        const rockPlate = getDesertRockPlateMask(wx, wz);
+        if (slopeMag > 0.42 || rockPlate > 0.55) {
+          const rockT = Math.min(0.92, Math.max((slopeMag - 0.42) * 1.15, (rockPlate - 0.55) * 1.5)) * bw.dune_desert;
+          tmp.lerp(this.colDesertRock, rockT);
+        } else if (wy > 8.5) {
+          const crestT = Math.min(0.85, (wy - 8.5) / 8.0) * bw.dune_desert;
+          tmp.lerp(this.colDesertCrest, crestT);
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1917,7 +2069,8 @@ export class WorldChunkStreamer {
           bw.red_forest * 0.72 -
           bw.lake_forest * 0.78 -
           bw.coral_coast * 0.82 -
-          bw.dune_forest * 0.8
+          bw.dune_forest * 0.8 -
+          bw.dune_desert * 0.88
       );
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
@@ -2532,6 +2685,67 @@ export class WorldChunkStreamer {
       rbInst.frustumCulled = false;
       macroGroup.add(rbInst);
       disposables.push(rbInst);
+    }
+
+    // --- Northwest Terracotta Dune Desert: Banded Violet-Gold Trumpet Palms & Perforated White Pods (Reference Image!) ---
+    if (content.desertTrumpets.length > 0) {
+      const stemInst = new THREE.InstancedMesh(
+        this.desertTrumpetStemGeo,
+        this.desertTrumpetStemMat,
+        content.desertTrumpets.length
+      );
+      const coneInst = new THREE.InstancedMesh(
+        this.desertTrumpetConeGeo,
+        this.desertTrumpetConeMat,
+        content.desertTrumpets.length
+      );
+      const bloomInst = new THREE.InstancedMesh(
+        this.desertTrumpetBloomGeo,
+        this.desertTrumpetBloomMat,
+        content.desertTrumpets.length
+      );
+      for (let i = 0; i < content.desertTrumpets.length; i++) {
+        const dt = content.desertTrumpets[i];
+        this.dummy.position.set(dt.x, dt.y - 0.08, dt.z);
+        this.dummy.rotation.set(0, dt.rotY, 0);
+        this.dummy.scale.set(dt.scale, dt.height, dt.scale);
+        this.dummy.updateMatrix();
+        stemInst.setMatrixAt(i, this.dummy.matrix);
+
+        this.dummy.position.set(dt.x, dt.y + dt.height - 0.14, dt.z);
+        this.dummy.rotation.set(0, dt.rotY, 0);
+        this.dummy.scale.setScalar(dt.scale);
+        this.dummy.updateMatrix();
+        coneInst.setMatrixAt(i, this.dummy.matrix);
+        bloomInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      for (const inst of [stemInst, coneInst, bloomInst]) {
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.castShadow = true;
+        inst.frustumCulled = false;
+        macroGroup.add(inst);
+        disposables.push(inst);
+      }
+    }
+
+    if (content.desertPods.length > 0) {
+      const podInst = new THREE.InstancedMesh(this.desertPodGeo, this.desertPodMat, content.desertPods.length);
+      for (let i = 0; i < content.desertPods.length; i++) {
+        const dp = content.desertPods[i];
+        this.dummy.position.set(dp.x, dp.y + dp.scale * 0.42, dp.z);
+        this.dummy.rotation.set(0.25, dp.rotY, 0.18);
+        this.dummy.scale.setScalar(dp.scale);
+        this.dummy.updateMatrix();
+        podInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      podInst.instanceMatrix.needsUpdate = true;
+      podInst.computeBoundingSphere();
+      podInst.castShadow = true;
+      podInst.receiveShadow = true;
+      podInst.frustumCulled = false;
+      detailGroup.add(podInst);
+      disposables.push(podInst);
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -8396,5 +8610,184 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.duneForestGroup = group;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the Northwest Terracotta Dune Desert (`dune_desert`, Reference Image!):
+   * 1) 5 Colossal Tiered Terracotta Sandstone Mesas along the outer NW rim crowned with 9 soaring curved stone arch-ribs!
+   * 2) 14 Chunky Fractured Terracotta Sandstone Boulder Crags & Wide Flat Cracked Bedrock Slabs emerging from the sand!
+   */
+  private initDuneDesertFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(6143);
+
+    const sandstoneMainMat = new THREE.MeshStandardMaterial({ color: '#a85936', roughness: 0.9, metalness: 0.03, flatShading: true });
+    const sandstoneDarkMat = new THREE.MeshStandardMaterial({ color: '#783c24', roughness: 0.94, metalness: 0.04, flatShading: true });
+    const sandstoneWarmMat = new THREE.MeshStandardMaterial({ color: '#cc784c', roughness: 0.88, metalness: 0.02, flatShading: true });
+    const archStoneMat = new THREE.MeshStandardMaterial({ color: '#8f4d35', roughness: 0.92, metalness: 0.04 });
+
+    // 1. 5 Colossal Tiered Sandstone Mesas crowned with dramatic soaring curved thin stone arch-ribs (Reference Image skyline!)
+    for (const dm of DESERT_MESA_ARCHES) {
+      const mesa = new THREE.Group();
+      const baseY = getTerrainHeight(dm.x, dm.z);
+      mesa.position.set(dm.x, baseY, dm.z);
+      mesa.rotation.y = dm.rotY;
+      group.add(mesa);
+
+      // 4 stepped terraced craggy polygonal terracotta sandstone tiers tapering skyward
+      const tiers = 4;
+      for (let t = 0; t < tiers; t++) {
+        const frac = 1 - t * 0.18;
+        const tierH = dm.height * (0.32 - t * 0.03);
+        const ty = t * (dm.height * 0.24) + tierH * 0.5 - 3.5;
+        const slab = new THREE.Mesh(
+          new THREE.CylinderGeometry(dm.rx * frac * 0.92, dm.rx * frac * 1.08, tierH + 4.0, 7),
+          t % 2 === 0 ? sandstoneMainMat : sandstoneDarkMat
+        );
+        slab.scale.set(1, 1, dm.rz / dm.rx);
+        slab.position.set((rand() - 0.5) * 3.5, ty, (rand() - 0.5) * 3.0);
+        slab.rotation.y = (rand() - 0.5) * 0.4;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        mesa.add(slab);
+      }
+
+      // Colossal graceful curved thin stone arch-ribs soaring high above each sandstone mesa!
+      for (let a = 0; a < dm.archCount; a++) {
+        const span = dm.rx * (2.6 + a * 0.9);
+        const peakY = dm.height + 24 + a * 14 + rand() * 8;
+        const yawA = a * 0.72 - 0.35;
+        const c = Math.cos(yawA);
+        const s = Math.sin(yawA);
+        const pt = (lx: number, ly: number, lz: number) =>
+          new THREE.Vector3(lx * c - lz * s, ly, lx * s + lz * c);
+
+        const curve = new THREE.CatmullRomCurve3([
+          pt(-span * 0.52, -4, 0),
+          pt(-span * 0.38, peakY * 0.68, 4),
+          pt(0, peakY, 0),
+          pt(span * 0.38, peakY * 0.68, -4),
+          pt(span * 0.52, -4, 0),
+        ]);
+        const archMesh = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 22, 1.55 - a * 0.22, 7, false),
+          archStoneMat
+        );
+        archMesh.castShadow = true;
+        mesa.add(archMesh);
+      }
+    }
+
+    // 2. 14 Sculpted Faceted Terracotta Sandstone Boulder Crags & Cracked Bedrock Slabs (Reference Image foreground!)
+    for (const dr of DESERT_ROCK_OUTCROPS) {
+      const rock = new THREE.Group();
+      const baseY = getTerrainHeight(dr.x, dr.z);
+      rock.position.set(dr.x, baseY, dr.z);
+      rock.rotation.y = dr.rotY;
+      group.add(rock);
+
+      const h = dr.height;
+
+      if (dr.kind === 'sandstone_crag') {
+        // Organic polygonal flat-topped cracked sandstone bedrock apron underneath the boulder crag
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(dr.rx * 1.25, dr.rx * 1.42, 2.0, 7), sandstoneWarmMat);
+        plinth.scale.set(1, 1, dr.rz / dr.rx);
+        plinth.position.y = -0.35;
+        plinth.receiveShadow = true;
+        rock.add(plinth);
+
+        // Sculpted jagged fractured sandstone boulder core (flat-shaded dodecahedron -> natural rocky facets!)
+        const core = new THREE.Mesh(new THREE.DodecahedronGeometry(dr.rx * 0.92, 0), sandstoneMainMat);
+        core.scale.set(1.0, (h * 0.72) / (dr.rx * 0.92), dr.rz / dr.rx);
+        core.position.y = h * 0.42;
+        core.rotation.set(0.18, rand() * Math.PI, -0.12);
+        core.castShadow = true;
+        core.receiveShadow = true;
+        rock.add(core);
+
+        // 4 interlocking fissured vertical rock shoulders & split boulder chunks around the core
+        for (let f = 0; f < 4; f++) {
+          const ang = (f / 4) * Math.PI * 2 + rand() * 0.5;
+          const rad = dr.rx * (0.45 + rand() * 0.26);
+          const chunkH = h * (0.48 + rand() * 0.36);
+          const chunk = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(rad, 0),
+            f % 2 === 0 ? sandstoneDarkMat : sandstoneWarmMat
+          );
+          chunk.scale.set(1.05, chunkH / Math.max(1.2, rad * 1.4), 0.92);
+          chunk.position.set(
+            Math.cos(ang) * dr.rx * 0.44,
+            chunkH * 0.36,
+            Math.sin(ang) * dr.rz * 0.44
+          );
+          chunk.rotation.set((rand() - 0.5) * 0.3, rand() * Math.PI, (rand() - 0.5) * 0.3);
+          chunk.castShadow = true;
+          chunk.receiveShadow = true;
+          rock.add(chunk);
+        }
+      } else {
+        // Wide low flat eroded cracked polygonal desert bedrock shelf partially buried in orange sand
+        const mainSlab = new THREE.Mesh(new THREE.CylinderGeometry(dr.rx * 0.96, dr.rx * 1.12, h + 1.4, 7), sandstoneWarmMat);
+        mainSlab.scale.set(1, 1, dr.rz / dr.rx);
+        mainSlab.position.y = h * 0.5 - 0.7;
+        mainSlab.receiveShadow = true;
+        rock.add(mainSlab);
+
+        const stepSlab = new THREE.Mesh(new THREE.CylinderGeometry(dr.rx * 0.62, dr.rx * 0.76, h * 0.75, 6), sandstoneMainMat);
+        stepSlab.scale.set(1, 1, dr.rz / dr.rx);
+        stepSlab.position.set(dr.rx * 0.22, h * 0.78, -dr.rz * 0.16);
+        stepSlab.rotation.y = 0.45;
+        stepSlab.receiveShadow = true;
+        rock.add(stepSlab);
+      }
+    }
+
+    // 3. Guaranteed foreground hero clusters of Banded Violet-Gold Trumpet Palms & Perforated White Pods near the desert overlook!
+    const heroTrumpets: Array<[number, number, number, number]> = [
+      [-301, -323, 3.8, 1.05],
+      [-297, -327, 4.6, 1.15],
+      [-311, -334, 3.4, 0.92],
+      [-316, -342, 4.1, 0.98],
+    ];
+    for (const [tx, tz, th, ts] of heroTrumpets) {
+      const ty = getTerrainHeight(tx, tz);
+      const stem = new THREE.Mesh(this.desertTrumpetStemGeo, this.desertTrumpetStemMat);
+      stem.position.set(tx, ty - 0.08, tz);
+      stem.scale.set(ts, th, ts);
+      stem.castShadow = true;
+      group.add(stem);
+
+      const cones = new THREE.Mesh(this.desertTrumpetConeGeo, this.desertTrumpetConeMat);
+      cones.position.set(tx, ty + th - 0.14, tz);
+      cones.scale.setScalar(ts);
+      cones.castShadow = true;
+      group.add(cones);
+
+      const blooms = new THREE.Mesh(this.desertTrumpetBloomGeo, this.desertTrumpetBloomMat);
+      blooms.position.set(tx, ty + th - 0.14, tz);
+      blooms.scale.setScalar(ts);
+      blooms.castShadow = true;
+      group.add(blooms);
+    }
+
+    const heroPods: Array<[number, number, number]> = [
+      [-304, -320, 0.92],
+      [-307, -324, 0.78],
+      [-301, -319, 0.65],
+      [-310, -327, 0.85],
+    ];
+    for (const [px, pz, ps] of heroPods) {
+      const py = getTerrainHeight(px, pz);
+      const pod = new THREE.Mesh(this.desertPodGeo, this.desertPodMat);
+      pod.position.set(px, py + ps * 0.42, pz);
+      pod.scale.setScalar(ps);
+      pod.rotation.set(0.25, px * 0.4, 0.18);
+      pod.castShadow = true;
+      pod.receiveShadow = true;
+      group.add(pod);
+    }
+
+    this.scene.add(group);
+    this.duneDesertGroup = group;
   }
 }

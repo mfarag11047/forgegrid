@@ -4,6 +4,8 @@ import {
   BLUE_CRATER_CENTER_Z,
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
+  DUNE_DESERT_CENTER_X,
+  DUNE_DESERT_CENTER_Z,
   DUNE_FOREST_CENTER_X,
   DUNE_FOREST_CENTER_Z,
   getBiomeAt,
@@ -162,6 +164,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: DUNE_FOREST_CENTER_X,
     anchorZ: DUNE_FOREST_CENTER_Z,
   },
+  dune_desert: {
+    id: 'dune_desert',
+    name: 'Terracotta Dune Desert',
+    shortName: 'DUNE DESERT',
+    color: '#df7b47',
+    anchorX: DUNE_DESERT_CENTER_X,
+    anchorZ: DUNE_DESERT_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
@@ -171,6 +181,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'blue_crater',
   'coral_coast',
   'dune_forest',
+  'dune_desert',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

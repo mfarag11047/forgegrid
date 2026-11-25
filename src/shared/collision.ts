@@ -21,6 +21,8 @@ import {
   COAST_WATERFALL_ARCH,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
+  DESERT_MESA_ARCHES,
+  DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
   generateChunkContent,
   getTerrainHeight,
@@ -510,6 +512,32 @@ function buildStaticOBBs(): OBBCollider[] {
       rotY: df.rotY,
       minY: baseY - 3.0,
       maxY: baseY + df.height,
+    });
+  }
+
+  // 7i. Northwest Terracotta Dune Desert Horizon Arch-Mesas & Chunky Sandstone Outcrops
+  for (const dm of DESERT_MESA_ARCHES) {
+    const baseY = getTerrainHeight(dm.x, dm.z);
+    list.push({
+      cx: dm.x,
+      cz: dm.z,
+      halfX: dm.rx * 0.88,
+      halfZ: dm.rz * 0.88,
+      rotY: dm.rotY,
+      minY: baseY - 4.0,
+      maxY: baseY + dm.height,
+    });
+  }
+  for (const dr of DESERT_ROCK_OUTCROPS) {
+    const baseY = getTerrainHeight(dr.x, dr.z);
+    list.push({
+      cx: dr.x,
+      cz: dr.z,
+      halfX: dr.rx * 0.88,
+      halfZ: dr.rz * 0.88,
+      rotY: dr.rotY,
+      minY: baseY - 2.5,
+      maxY: baseY + dr.height,
     });
   }
 
