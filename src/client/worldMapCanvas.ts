@@ -2,6 +2,12 @@ import { BUILDINGS } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TILE_SIZE, WorldState } from '../shared/types';
 import {
+  SPIRE_ANNEX_BUILDINGS,
+  SPIRE_COMPLEX_X,
+  SPIRE_COMPLEX_Z,
+  SPIRE_CORRIDOR_WALLS,
+} from '../shared/uescSpireComplex';
+import {
   getBiomeAt,
   getBiomeWeights,
   getTerrainHeight,
@@ -772,7 +778,29 @@ export class WorldMapRenderer {
         ctx.restore();
       }
 
-      // Hero UESC Structures & Spire marker
+      // Hero UESC Structures, Central Spire Annex Buildings & Enclosed Corridors
+      for (const b of SPIRE_ANNEX_BUILDINGS) {
+        const bp = toPx(SPIRE_COMPLEX_X + b.lx, SPIRE_COMPLEX_Z + b.lz);
+        ctx.save();
+        ctx.translate(bp.x, bp.y);
+        const wPx = Math.max(2.6, b.width * scale);
+        const dPx = Math.max(2.6, b.depth * scale);
+        ctx.fillStyle = '#cfd7df';
+        ctx.strokeStyle = b.accent === 'yellow' ? '#e5dc28' : b.accent === 'cobalt' ? '#2554c7' : '#f26419';
+        ctx.lineWidth = 0.9;
+        ctx.fillRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
+        ctx.strokeRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
+        ctx.restore();
+      }
+      for (const cw of SPIRE_CORRIDOR_WALLS) {
+        const cp = toPx(SPIRE_COMPLEX_X + cw.lx, SPIRE_COMPLEX_Z + cw.lz);
+        ctx.save();
+        ctx.translate(cp.x, cp.y);
+        ctx.rotate(-cw.rotY);
+        ctx.fillStyle = '#dde4ec';
+        ctx.fillRect(-(cw.length * scale) * 0.5, -0.7, cw.length * scale, 1.4);
+        ctx.restore();
+      }
       for (const us of UESC_STRUCTURES) {
         const sp = toPx(us.x, us.z);
         ctx.save();

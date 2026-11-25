@@ -162,6 +162,24 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.yaw = 0;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
+} else if (searchParams.get('spawn') === 'uesc_spire') {
+  // Close-up inside the South Cable-Trench Canyon looking north straight into the S-03 clamp & Central Spire Complex!
+  const sx = 4.2;
+  const sz = -356;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.12;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.08 });
+} else if (searchParams.get('spawn') === 'uesc_corridor') {
+  // Close-up inside the West Overgrown Gantry Corridor looking at the yellow 'A' door, RDR boom & hanging cables!
+  const sx = -12.8;
+  const sz = -372;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.28;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.12 });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

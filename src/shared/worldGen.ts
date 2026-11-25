@@ -464,21 +464,21 @@ export const TOXIC_SPIRES: ToxicSpireDef[] = [
  * - Overhead orange utility conduit viaducts & pressurized NuCaloric white tank skids (`751`)
  */
 export const UESC_STRUCTURES: UescStructureDef[] = [
-  // Hero central ~64m canted brutalist UESC Spire (visible from far across the northern horizon!)
-  { id: 'uesc_hero_spire', kind: 'uesc_tall_spire', x: 0, z: -388, rotY: 0.14, scale: 1.08, code: 'B-07' },
+  // Hero central ~66m canted brutalist UESC Spire + interconnected overgrown corridor/annex complex!
+  { id: 'uesc_hero_spire', kind: 'uesc_tall_spire', x: 0, z: -388, rotY: 0, scale: 1.0, code: 'B-07' },
   // Western damaged overhead gantry crane boom with sagging festoon cables & knocked-over orange monoliths
-  { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -34, z: -336, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
+  { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -38, z: -334, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
   // Eastern elevated Signal Orange command/hangar block on carbon stilts
-  { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 48, z: -346, rotY: -0.26, scale: 1.0, code: '2', damaged: true },
+  { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 52, z: -344, rotY: -0.26, scale: 1.0, code: '2', damaged: true },
   // Far-west breached UESC logistics bay with diagonal black/white stripe bulkhead & teal tarps
-  { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -68, z: -386, rotY: 0.36, scale: 1.0, code: 'K-04', damaged: true },
-  // Elevated orange utility conduit viaduct spans crisscrossing the central compound yard
-  { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -26, z: -368, rotY: 0.06, scale: 1.0, code: 'G' },
-  { id: 'uesc_conduit_e', kind: 'uesc_conduit_bridge', x: 28, z: -368, rotY: -0.05, scale: 1.0, code: 'A', damaged: true },
-  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 64, z: -406, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
+  { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -72, z: -386, rotY: 0.36, scale: 1.0, code: 'K-04', damaged: true },
+  // Elevated orange utility conduit viaduct spans linking the outer yards into the Central Spire Complex
+  { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -48, z: -362, rotY: 0.08, scale: 1.0, code: 'G' },
+  { id: 'uesc_conduit_e', kind: 'uesc_conduit_bridge', x: 48, z: -378, rotY: -0.06, scale: 1.0, code: 'A', damaged: true },
+  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 66, z: -412, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
   // NuCaloric pressurized white cylindrical tank skids on elevated orange steel decks
   { id: 'uesc_tank_se', kind: 'uesc_tank_skid', x: 24, z: -304, rotY: -0.22, scale: 1.0, code: '751' },
-  { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -50, z: -362, rotY: 0.78, scale: 0.95, code: '418' },
+  { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -54, z: -388, rotY: 0.78, scale: 0.95, code: '418' },
 ];
 
 /**
@@ -502,11 +502,11 @@ export const UESC_CONTAINERS: UescContainerDef[] = [
   { id: 'uc_se5', x: 68, z: -316, y: 0, rotY: 1.58, length: 6.4, width: 2.8, height: 2.85, color: 'crimson', code: 'R-05', subcode: 'ORDNANCE', tiltX: -0.1, damaged: true },
   { id: 'uc_se6', x: 16, z: -286, y: 0, rotY: 0.42, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-11', subcode: 'SUPPLY' },
 
-  // --- Central Corridor & Tactical Cover Containers ---
-  { id: 'uc_c1', x: -14, z: -346, y: 0, rotY: 1.52, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
-  { id: 'uc_c2', x: 15, z: -332, y: 0, rotY: -1.42, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
-  { id: 'uc_c3', x: 16, z: -350, y: 0, rotY: 0.12, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
-  { id: 'uc_c4', x: 16, z: -350, y: 2.85, rotY: -0.02, length: 5.8, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
+  // --- Central Corridor & Tactical Cover Containers (clear of the Central Spire Complex South Canyon!) ---
+  { id: 'uc_c1', x: -16, z: -340, y: 0, rotY: 1.52, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
+  { id: 'uc_c2', x: 16, z: -330, y: 0, rotY: -1.42, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
+  { id: 'uc_c3', x: 24, z: -344, y: 0, rotY: 0.12, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
+  { id: 'uc_c4', x: 24, z: -344, y: 2.85, rotY: -0.02, length: 5.8, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
   { id: 'uc_c5', x: -8, z: -324, y: 0, rotY: 0.52, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'E-03', subcode: 'CELLS' },
 
   // --- Western Logistics Yard (flanking Gantry Boom & Breached Hangar) ---
@@ -565,8 +565,8 @@ export const UESC_PERIMETER_WALLS: UescPerimeterWallDef[] = [
 
 /** Twin vertical red distress smoke plumes rising from damaged UESC compound deck vents (Image 3). */
 export const UESC_SMOKE_FLARES: UescSmokeFlareDef[] = [
-  { id: 'uf_red_1', x: 11, z: -362, color: 'crimson' },
-  { id: 'uf_red_2', x: 20, z: -372, color: 'crimson' },
+  { id: 'uf_red_1', x: 15, z: -352, color: 'crimson' },
+  { id: 'uf_red_2', x: 24, z: -358, color: 'crimson' },
 ];
 
 export interface ToxicGasExposure {
@@ -1513,8 +1513,10 @@ export function generateWorldEnemies(
     { x: -10, z: -318, label: 'UESC SOUTH YARD', troopers: 1, spiders: 2 },
     { x: -38, z: -326, label: 'UESC GANTRY YARD', troopers: 1, spiders: 1 },
     { x: 42, z: -326, label: 'UESC DRN COMMAND', troopers: 1, spiders: 2 },
-    { x: -16, z: -376, label: 'UESC SPIRE PLAZA', troopers: 1, spiders: 1 },
-    { x: 18, z: -380, label: 'UESC SPIRE PLAZA', troopers: 1, spiders: 2 },
+    { x: -13, z: -386, label: 'SPIRE WEST CORRIDOR', troopers: 1, spiders: 1 },
+    { x: 13, z: -386, label: 'SPIRE EAST CORRIDOR', troopers: 1, spiders: 1 },
+    { x: 4, z: -370, label: 'SPIRE CABLE TRENCH', troopers: 1, spiders: 1 },
+    { x: 0, z: -404, label: 'SPIRE NORTH BREEZEWAY', troopers: 1, spiders: 1 },
     { x: -50, z: -424, label: 'UESC NORTH APRON', troopers: 1, spiders: 1 },
     { x: 52, z: -422, label: 'UESC NORTH APRON', troopers: 1, spiders: 1 },
   ];

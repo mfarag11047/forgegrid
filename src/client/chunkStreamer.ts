@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shared/poiLayout';
 import { ChunkPropKind, chunkPropKey, TILE_SIZE } from '../shared/types';
 import {
+  SPIRE_ANNEX_BUILDINGS,
+  SPIRE_COMPLEX_X,
+  SPIRE_COMPLEX_Z,
+  SPIRE_CORRIDOR_WALLS,
+  SpireAnnexBuildingDef,
+  SpireWallSegmentDef,
+} from '../shared/uescSpireComplex';
+import {
   CHUNK_SIZE,
   createSeededRandom,
   generateChunkContent,
@@ -924,7 +932,7 @@ export class WorldChunkStreamer {
    */
   public getNearbyZiplineSurfaces(px: number, pz: number, maxRange = 80): THREE.Object3D[] {
     const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
-    if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - UESC_BASE_CENTER_X, pz - (UESC_BASE_CENTER_Z - 25)) <= maxRange + 45) {
+    if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - SPIRE_COMPLEX_X, pz - SPIRE_COMPLEX_Z) <= maxRange + 68) {
       out.push(this.uescHeroGroup);
     }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
@@ -3218,14 +3226,14 @@ export class WorldChunkStreamer {
       metalness: 0.08,
     });
     for (const lx of [-8.5, 8.5]) {
-      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 114), paintWhiteMat);
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 82), paintWhiteMat);
       lane.rotation.x = -Math.PI / 2;
-      lane.position.set(lx, 0.052, -330);
+      lane.position.set(lx, 0.052, -314);
       lane.receiveShadow = true;
       tarmacGroup.add(lane);
     }
-    // Dashed center convoy line through South Main Gate up to the Spire plinth
-    for (let z = -274; z >= -382; z -= 10) {
+    // Dashed center convoy line through South Main Gate straight to the mouth of the South Cable-Trench Canyon
+    for (let z = -274; z >= -352; z -= 10) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 4.6), paintOrangeMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(0, 0.054, z);
@@ -3237,14 +3245,8 @@ export class WorldChunkStreamer {
     gateBar.position.set(0, 0.055, -272);
     tarmacGroup.add(gateBar);
 
-    // Painted perimeter safety ring around the central Hero Tall Spire plaza
-    const spireRing = new THREE.Mesh(new THREE.RingGeometry(15.2, 16.0, 32), paintWhiteMat);
-    spireRing.rotation.x = -Math.PI / 2;
-    spireRing.position.set(0, 0.053, -388);
-    tarmacGroup.add(spireRing);
-
     // Cross-yard east-west service roadway markings
-    for (const lz of [-314, -356]) {
+    for (const lz of [-314, -352]) {
       const crossLine = new THREE.Mesh(new THREE.PlaneGeometry(184, 0.34), paintWhiteMat);
       crossLine.rotation.x = -Math.PI / 2;
       crossLine.position.set(0, 0.051, lz);
@@ -3254,18 +3256,20 @@ export class WorldChunkStreamer {
     this.scene.add(tarmacGroup);
     this.uescTarmacGroup = tarmacGroup;
 
-    // 2. Hero ~62m Tall UESC Spire (always visible from 580m+ away on the northern horizon!)
+    // 2. Hero ~66m Tall UESC Spire + Interconnected Enclosed Overgrown Corridor & Annex Complex
     const spireDef = UESC_STRUCTURES.find((s) => s.kind === 'uesc_tall_spire');
     if (spireDef) {
       const heroGroup = this.buildUescTallSpire(spireDef);
+      this.buildUescSpireComplex(heroGroup);
       this.scene.add(heroGroup);
       this.uescHeroGroup = heroGroup;
     }
   }
 
   /**
-   * Builds the iconic ~62m leaning brutalist UESC Spire (inspired by reference Images 1, 2 & 3):
-   * - Stepped concrete/white base plinth with 6 angled buttresses & draped bright Bio-Teal weather tarps
+   * Builds the iconic ~66m leaning brutalist UESC Spire Core:
+   * - Stepped concrete/white base plinth (16.4m x 16.4m x 3.65m) with glowing emerald intake louvers
+   * - 6 sloped white buttresses & draped bright Bio-Teal weather tarps
    * - Canted dark-carbon & chalk-white girder spire with horizontal cross-arms ('B' / '↑' markings)
    * - Huge cantilevered Signal Orange gantry pod with matte-black '+' crosshair endplate
    * - Upper aerostat telemetry lattice with 9 suspended chalk-white pod-buoys & pulsing crimson beacons
@@ -3285,63 +3289,80 @@ export class WorldChunkStreamer {
     });
     this.uescBeaconMat = beaconMat;
 
-    // 1. Stepped Chalk-White & Matte Carbon Base Plinth (19m x 19m, 4.4m high)
-    const lowerBase = new THREE.Mesh(new THREE.BoxGeometry(19.2, 2.2, 19.2), this.uescDarkSteelMat);
-    lowerBase.position.y = 1.1;
+    // 1. Stepped Chalk-White & Matte Carbon Base Plinth (16.4m x 16.4m, 3.65m high — exact collision match!)
+    const lowerBase = new THREE.Mesh(new THREE.BoxGeometry(16.4, 1.85, 16.4), this.uescDarkSteelMat);
+    lowerBase.position.y = 0.92;
     lowerBase.castShadow = true;
     lowerBase.receiveShadow = true;
     group.add(lowerBase);
 
-    const upperPlinth = new THREE.Mesh(new THREE.BoxGeometry(17.6, 2.2, 17.6), this.whiteMat);
-    upperPlinth.position.y = 3.3;
+    const upperPlinth = new THREE.Mesh(new THREE.BoxGeometry(15.6, 1.8, 15.6), this.whiteMat);
+    upperPlinth.position.y = 2.75;
     upperPlinth.castShadow = true;
     upperPlinth.receiveShadow = true;
     group.add(upperPlinth);
 
+    // Glowing emerald-green cooling vent grilles recessed into the Spire's lower base flanks (Image 4!)
+    const neonGreenMat = new THREE.MeshStandardMaterial({
+      color: '#34f56b',
+      emissive: '#18e04e',
+      emissiveIntensity: 1.35,
+      roughness: 0.3,
+    });
+    for (const [gx, gz, gw, gd] of [
+      [-1.8, 7.95, 5.2, 0.22],
+      [4.2, 7.95, 3.0, 0.22],
+      [-7.95, 0.5, 0.22, 5.6],
+      [7.95, -0.5, 0.22, 5.6],
+      [0, -7.95, 5.8, 0.22],
+    ]) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(gw, 1.45, gd), neonGreenMat);
+      vent.position.set(gx, 2.5, gz);
+      group.add(vent);
+    }
+
     // Plinth perimeter carbon curb & safety railing bar
     for (const side of [-1, 1]) {
-      const railX = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.14, 0.14), this.uescDarkSteelMat);
-      railX.position.set(0, 5.2, side * 8.6);
+      const railX = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.14, 0.14), this.uescDarkSteelMat);
+      railX.position.set(0, 4.55, side * 7.7);
       group.add(railX);
-      const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 17.8), this.uescDarkSteelMat);
-      railZ.position.set(side * 8.6, 5.2, 0);
+      const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 15.8), this.uescDarkSteelMat);
+      railZ.position.set(side * 7.7, 4.55, 0);
       group.add(railZ);
     }
 
-    // Access ladder up the south plinth face
-    for (const lx of [-1.2, -0.5]) {
-      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.5, 0.08), this.whiteMat);
-      stile.position.set(lx, 2.25, 9.68);
+    // Access ladder up the south-east plinth face
+    for (const lx of [5.4, 6.1]) {
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.8, 0.08), this.whiteMat);
+      stile.position.set(lx, 1.9, 8.28);
       group.add(stile);
     }
-    for (let ry = 0.6; ry <= 4.2; ry += 0.55) {
+    for (let ry = 0.5; ry <= 3.6; ry += 0.55) {
       const rung = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), this.whiteMat);
-      rung.position.set(-0.85, ry, 9.68);
+      rung.position.set(5.75, ry, 8.28);
       group.add(rung);
     }
 
-    // 2. Six Sloped Chalk-White Brutalist Structural Buttress Housings + Draped Bio-Teal Weather Tarps (Image 2!)
+    // 2. Six Sloped Chalk-White Brutalist Structural Buttress Housings + Draped Bio-Teal Weather Tarps
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.35;
-      const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.6, 3.2), this.whiteMat);
-      buttress.position.set(Math.cos(a) * 5.8, 6.6, Math.sin(a) * 5.8);
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.2, 3.0), this.whiteMat);
+      buttress.position.set(Math.cos(a) * 5.2, 6.0, Math.sin(a) * 5.2);
       buttress.rotation.y = -a;
       buttress.rotation.z = 0.32;
       buttress.castShadow = true;
       buttress.receiveShadow = true;
       group.add(buttress);
 
-      // Steel hydraulic piston strut flanking each buttress
-      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 8.8, 8), this.carbonMat);
-      strut.position.set(Math.cos(a + 0.2) * 5.2, 7.4, Math.sin(a + 0.2) * 5.2);
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 8.4, 8), this.carbonMat);
+      strut.position.set(Math.cos(a + 0.2) * 4.8, 6.8, Math.sin(a + 0.2) * 4.8);
       strut.rotation.y = -(a + 0.2);
       strut.rotation.z = 0.28;
       group.add(strut);
 
-      // Draped vibrant Bio-Teal tarpaulins folded over alternate equipment bays
       if (i % 2 === 0) {
-        const tarp = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 3.8), this.uescTealTarpMat);
-        tarp.position.set(Math.cos(a + 0.38) * 6.4, 6.0, Math.sin(a + 0.38) * 6.4);
+        const tarp = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.6, 3.5), this.uescTealTarpMat);
+        tarp.position.set(Math.cos(a + 0.38) * 5.7, 5.4, Math.sin(a + 0.38) * 5.7);
         tarp.rotation.set(0.18, -a - 0.38, -0.26);
         tarp.castShadow = true;
         group.add(tarp);
@@ -3497,6 +3518,884 @@ export class WorldChunkStreamer {
     mastGroup.add(midBeacon);
 
     return group;
+  }
+
+  /** Creates weathered chalk-white perforated brutalist concrete cabinet texture (Image 4 flanking canyon walls). */
+  private createUescWhiteCabinetTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+
+    ctx.fillStyle = '#dfe4e9';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle vertical dark rain-weathering streaks from the roof edge
+    for (let i = 0; i < 28; i++) {
+      const sx = (i * 37) % size;
+      const sh = 40 + ((i * 53) % 130);
+      ctx.fillStyle = 'rgba(28, 36, 44, 0.09)';
+      ctx.fillRect(sx, 0, 4 + (i % 6), sh);
+    }
+
+    // Recessed architectural panel frame
+    ctx.strokeStyle = 'rgba(32, 40, 50, 0.32)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+
+    // Perforated square cooling dot-grid in upper-middle bay (Image 4 signature!)
+    ctx.fillStyle = 'rgba(34, 42, 52, 0.42)';
+    for (let gy = 48; gy <= 162; gy += 12) {
+      for (let gx = 46; gx <= size - 46; gx += 12) {
+        ctx.fillRect(gx, gy, 4, 4);
+      }
+    }
+
+    // Thin crisp Signal Orange trim accent strip near the bottom
+    ctx.fillStyle = '#f26419';
+    ctx.fillRect(24, size - 34, 48, 8);
+    ctx.fillStyle = '#1b222c';
+    ctx.fillRect(size - 64, size - 34, 38, 8);
+
+    // Registration "+" mark
+    ctx.fillStyle = '#1b222c';
+    ctx.fillRect(size * 0.5 - 8, 24, 16, 3);
+    ctx.fillRect(size * 0.5 - 1.5, 17, 3, 16);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** Creates matte-carbon bumper plate stamped with a bold blocky white Marathon pixel-diamond glyph (Image 4!). */
+  private createPixelDiamondTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#192028';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#323d4a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, size - 8, size - 8);
+    // Blocky white hollow pixel diamond
+    ctx.fillStyle = '#eceff2';
+    const b = 16;
+    const cells: Array<[number, number]> = [
+      [3, 1], [4, 1],
+      [2, 2], [5, 2],
+      [1, 3], [6, 3],
+      [1, 4], [6, 4],
+      [2, 5], [5, 5],
+      [3, 6], [4, 6],
+    ];
+    for (const [gx, gy] of cells) {
+      ctx.fillRect(gx * b, gy * b, b - 1, b - 1);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** Creates a bright Safety-Yellow 'A' bulkhead panel texture with black technical striping (Image 3 left!). */
+  private createYellowDoorTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#dfd626';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#161b22';
+    // Horizontal graphic technical ribs
+    for (let y = 18; y < size; y += 34) {
+      ctx.fillRect(12, y, size - 24, 5);
+    }
+    ctx.fillRect(14, 14, 12, size - 28);
+    ctx.fillRect(size - 26, 14, 12, size - 28);
+    // Bold stencil "A"
+    ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+    ctx.fillText('A', size - 108, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** Creates angled rooftop dark tactical reticle display texture (Image 3 center-right!). */
+  private createTelemetryScreenTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#141a21';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#eceff2';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 18, size - 36, size - 36);
+    // Crosshair + reticle rings
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, 28);
+    ctx.lineTo(size * 0.5, size - 28);
+    ctx.moveTo(28, size * 0.5);
+    ctx.lineTo(size - 28, size * 0.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.5, 42, 0, Math.PI * 2);
+    ctx.stroke();
+    // Acid-yellow corner clamp indicators
+    ctx.fillStyle = '#e4f022';
+    ctx.fillRect(6, 26, 10, 44);
+    ctx.fillRect(size - 16, 26, 10, 44);
+    ctx.fillRect(6, size - 70, 10, 44);
+    ctx.fillRect(size - 16, size - 70, 10, 44);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds the dense, enclosed, overgrown Central Spire Complex directly surrounding & connected
+   * to the Hero Tall Spire (inspired directly by reference close-ups Images 3 & 4):
+   * - South 'S-03' Signal-Orange Power Clamp Head plunging 6 thick cables into a twin-curb Concrete Cable Trench
+   * - West massive overhead 'RDR' Signal-Orange & Carbon Gantry Boom with sagging black/yellow cables & curved hoses
+   * - East overhead Orange Transfer Bridge & Pipe Manifold
+   * - North overgrown Steel Pergola Breezeway
+   * - 5 enterable flanking concrete Annex Buildings ('A', 'R9K-03', 'C-09', 'S-01', 'S-02')
+   * - Flanking perforated white cabinet canyon walls with overhead strung wire masts
+   * - GPU-instanced cascading emerald ivy curtains, rooftop hedges, grass tufts & scarlet alien wildflowers
+   */
+  private buildUescSpireComplex(root: THREE.Group): void {
+    const rand = createSeededRandom(50399);
+
+    const whiteCabMat = new THREE.MeshStandardMaterial({
+      map: this.createUescWhiteCabinetTexture(),
+      roughness: 0.72,
+      metalness: 0.12,
+    });
+    const pixelDiamondMat = new THREE.MeshStandardMaterial({
+      map: this.createPixelDiamondTexture(),
+      roughness: 0.5,
+      metalness: 0.25,
+    });
+    const yellowDoorMat = new THREE.MeshStandardMaterial({
+      map: this.createYellowDoorTexture(),
+      roughness: 0.46,
+      metalness: 0.18,
+    });
+    const screenMat = new THREE.MeshStandardMaterial({
+      map: this.createTelemetryScreenTexture(),
+      roughness: 0.3,
+      metalness: 0.35,
+    });
+    const neonGreenMat = new THREE.MeshStandardMaterial({
+      color: '#34f56b',
+      emissive: '#18e04e',
+      emissiveIntensity: 1.45,
+      roughness: 0.28,
+    });
+    const yellowCableMat = new THREE.MeshStandardMaterial({
+      color: '#e5f224',
+      emissive: '#94a80e',
+      emissiveIntensity: 0.28,
+      roughness: 0.4,
+    });
+    const concreteCurbMat = new THREE.MeshStandardMaterial({
+      color: '#d4dadf',
+      roughness: 0.82,
+      metalness: 0.08,
+    });
+    const darkInteriorMat = new THREE.MeshStandardMaterial({
+      color: '#1b222b',
+      roughness: 0.85,
+      metalness: 0.2,
+    });
+
+    // Batched instance transform collectors for all lush overgrown nature around the Central Spire Complex
+    const ivyMatrices: THREE.Matrix4[] = [];
+    const shrubMatrices: THREE.Matrix4[] = [];
+    const grassMatrices: THREE.Matrix4[] = [];
+    const flowerMatrices: THREE.Matrix4[] = [];
+    const pushInst = (
+      list: THREE.Matrix4[],
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      this.dummy.position.set(x, y, z);
+      this.dummy.rotation.set(rx, ry, rz);
+      this.dummy.scale.set(sx, sy, sz);
+      this.dummy.updateMatrix();
+      list.push(this.dummy.matrix.clone());
+    };
+
+    const addIvyCurtain = (x: number, topY: number, z: number, dropH: number, width: number, rotY = 0) => {
+      const strands = Math.max(3, Math.round(width * 1.65));
+      const c = Math.cos(rotY);
+      const s = Math.sin(rotY);
+      for (let i = 0; i < strands; i++) {
+        const off = ((i + 0.5) / strands - 0.5) * width;
+        const strandDrop = dropH * (0.45 + rand() * 0.55);
+        const segs = Math.max(3, Math.round(strandDrop * 1.45));
+        for (let k = 0; k < segs; k++) {
+          const t = k / Math.max(1, segs - 1);
+          const taper = 1 - t * 0.55;
+          const jitterX = (rand() - 0.5) * 0.24;
+          const jitterZ = (rand() - 0.5) * 0.24;
+          const w = (0.34 + rand() * 0.26) * taper;
+          const h = (0.42 + rand() * 0.34) * (0.85 + (1 - t) * 0.35);
+          const d = (0.2 + rand() * 0.14) * taper;
+          pushInst(
+            ivyMatrices,
+            x + (off + jitterX) * c,
+            topY - t * strandDrop - 0.15,
+            z - (off + jitterZ) * s,
+            w,
+            h,
+            d,
+            (rand() - 0.5) * 0.45,
+            rotY + (rand() - 0.5) * 0.85,
+            (rand() - 0.5) * 0.45
+          );
+        }
+      }
+    };
+
+    const addRoofGreenery = (cx: number, roofY: number, cz: number, w: number, d: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        // Favor perimeter parapet edges so greenery visibly spills over corridor rooflines from ground level!
+        const edgeMode = rand() < 0.72;
+        let gx = cx + (rand() - 0.5) * (w - 0.8);
+        let gz = cz + (rand() - 0.5) * (d - 0.8);
+        if (edgeMode) {
+          if (rand() < 0.5) {
+            gx = cx + (rand() < 0.5 ? -1 : 1) * (w * 0.5 - 0.65);
+          } else {
+            gz = cz + (rand() < 0.5 ? -1 : 1) * (d * 0.5 - 0.65);
+          }
+        }
+        const sc = 0.85 + rand() * 1.15;
+        pushInst(
+          shrubMatrices,
+          gx,
+          roofY + sc * 0.42,
+          gz,
+          sc * (1.05 + rand() * 0.4),
+          sc * (0.68 + rand() * 0.45),
+          sc * (1.05 + rand() * 0.4),
+          0,
+          rand() * Math.PI * 2,
+          0
+        );
+      }
+    };
+
+    // =========================================================================
+    // 1. SOUTH 'S-03' POWER CLAMP HEAD & TWIN-CURB CONCRETE CABLE TRENCH (Image 4!)
+    // =========================================================================
+    const s03Head = new THREE.Group();
+    s03Head.position.set(-2.0, 7.5, 9.2);
+    root.add(s03Head);
+
+    const s03Tex = createMarathonPanelTexture({
+      bg: '#161b22',
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: '#f26419',
+      code: 'S-03',
+      subcode: 'CORE FEED',
+    });
+    const s03TopMat = new THREE.MeshStandardMaterial({ map: s03Tex, roughness: 0.45, metalness: 0.35 });
+    const s03Housing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.3, 4.2), s03TopMat);
+    s03Housing.position.y = 1.05;
+    s03Housing.castShadow = true;
+    s03Head.add(s03Housing);
+
+    const s03OrangeCore = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 3.8), this.uescOrangeMat);
+    s03OrangeCore.position.y = -0.85;
+    s03OrangeCore.castShadow = true;
+    s03Head.add(s03OrangeCore);
+
+    // Diagonal B&W hazard cheek plates flanking the orange S-03 jaws
+    for (const sx of [-2.45, 2.45]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.85, 2.6), this.uescStripeMat);
+      cheek.position.set(sx, -0.8, 0.7);
+      s03Head.add(cheek);
+    }
+    // Crisp white cross badge on front face of S-03 orange clamp
+    const crossBadge = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.16), this.uescCrosshairMat);
+    crossBadge.position.set(0, -1.0, 1.94);
+    s03Head.add(crossBadge);
+
+    // 6 Thick Vertical Glossy Black Umbilical Cables plunging from S-03 straight into the South Cable Trench!
+    for (let i = 0; i < 6; i++) {
+      const cx = -3.4 + i * 0.56;
+      const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 5.2, 8), this.uescBlackCableMat);
+      drop.position.set(cx, 3.1, 9.15 + (i % 2) * 0.25);
+      drop.castShadow = true;
+      root.add(drop);
+    }
+    // Orange clamp bar binding the vertical cables mid-drop
+    const midClamp = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.45, 0.85), this.uescOrangeMat);
+    midClamp.position.set(-2.0, 3.4, 9.25);
+    root.add(midClamp);
+
+    // Twin Waist-High Chalk-White Concrete Cable Trench Curbs (exact match with collision.ts!)
+    for (const cx of [-4.4, 0.4]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.18, 22.4), concreteCurbMat);
+      curb.position.set(cx, 0.59, 19.8);
+      curb.castShadow = true;
+      curb.receiveShadow = true;
+      root.add(curb);
+
+      // Dark pixel-diamond Marathon bumper blocks along the curb flanks (Image 4!)
+      for (const pz of [11.5, 16.5, 21.5, 26.5, 30.2]) {
+        const block = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.92, 1.18), pixelDiamondMat);
+        block.position.set(cx, 0.52, pz);
+        root.add(block);
+      }
+    }
+    // 5 Thick Parallel Glossy Black Heavy Power Cables running the full 22m trench length
+    for (let i = 0; i < 5; i++) {
+      const cableX = -3.3 + i * 0.65;
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 22.2, 8), this.uescBlackCableMat);
+      cable.rotation.x = Math.PI / 2;
+      cable.position.set(cableX, 0.34 + (i % 2) * 0.12, 19.8);
+      cable.castShadow = true;
+      root.add(cable);
+    }
+    // 3 Transverse White Concrete Trench Clamp Bridges with Acid-Yellow Lock Latches
+    for (const bz of [10.6, 19.5, 28.4]) {
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 1.55), this.whiteMat);
+      bridge.position.set(-2.0, 0.98, bz);
+      bridge.castShadow = true;
+      root.add(bridge);
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.8), yellowCableMat);
+      latch.position.set(-2.0, 1.32, bz);
+      root.add(latch);
+    }
+
+    // Overgrown Runner Walkway Floor along the right side of the South Canyon (lx: +1.5..+9.2, lz: +9..+31)
+    for (const gz of [13.2, 23.8]) {
+      const floorGrate = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 3.6), neonGreenMat);
+      floorGrate.position.set(6.8, 0.05, gz);
+      root.add(floorGrate);
+      const grateFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.11, 4.0), this.uescDarkSteelMat);
+      grateFrame.position.set(6.8, 0.04, gz);
+      root.add(grateFrame);
+    }
+
+    // Lush damp grass & vibrant scarlet wildflower clusters along the South Cable-Trench walkway (Image 4 bottom-right!)
+    for (let i = 0; i < 65; i++) {
+      const gx = 1.4 + rand() * 7.8;
+      const gz = 9.0 + rand() * 21.5;
+      const h = 0.65 + rand() * 0.85;
+      pushInst(grassMatrices, gx, 0.05, gz, 0.7 + rand() * 0.65, h, 0.7 + rand() * 0.65, 0, rand() * Math.PI * 2, 0);
+      if (rand() < 0.38 && gx > 2.6) {
+        pushInst(
+          flowerMatrices,
+          gx + (rand() - 0.5) * 0.45,
+          0.26 + rand() * 0.24,
+          gz + (rand() - 0.5) * 0.45,
+          0.55 + rand() * 0.45,
+          0.55 + rand() * 0.35,
+          0.55 + rand() * 0.45,
+          0,
+          rand() * Math.PI * 2,
+          0
+        );
+      }
+    }
+    // Small tufts of grass & red flowers creeping inside the cable trench crevices too!
+    for (let i = 0; i < 20; i++) {
+      const gx = -3.7 + rand() * 3.4;
+      const gz = 11.5 + rand() * 18.5;
+      pushInst(grassMatrices, gx, 0.12, gz, 0.55 + rand() * 0.45, 0.45 + rand() * 0.45, 0.55 + rand() * 0.45, 0, rand() * Math.PI * 2, 0);
+      if (rand() < 0.3) {
+        pushInst(flowerMatrices, gx, 0.36, gz, 0.48, 0.42, 0.48, 0, rand() * Math.PI * 2, 0);
+      }
+    }
+
+    // =========================================================================
+    // 2. WEST MASSIVE OVERHEAD 'RDR' GANTRY BOOM & FESTONING CABLES (Image 3!)
+    // =========================================================================
+    const rdrBoomTex = createMarathonPanelTexture({
+      bg: '#f26419',
+      fg: '#141920',
+      accent: MARATHON_PALETTE.chalkWhite,
+      code: 'RDR',
+      subcode: 'M-528 // FULL RANGE',
+    });
+    const rdrBoomMat = new THREE.MeshStandardMaterial({ map: rdrBoomTex, roughness: 0.4, metalness: 0.24 });
+
+    // Massive overhead orange gantry beam spanning directly from Spire to West Building A-01
+    const rdrTop = new THREE.Mesh(new THREE.BoxGeometry(20.5, 2.3, 3.6), rdrBoomMat);
+    rdrTop.position.set(-12.5, 10.6, -1.5);
+    rdrTop.castShadow = true;
+    root.add(rdrTop);
+
+    const rdrRail = new THREE.Mesh(new THREE.BoxGeometry(21.2, 1.35, 4.0), this.uescDarkSteelMat);
+    rdrRail.position.set(-12.5, 8.85, -1.5);
+    rdrRail.castShadow = true;
+    root.add(rdrRail);
+
+    // Angled carbon knee-brace strut ('EM / A-GK') bracing the boom down toward the Spire
+    const kneeBrace = new THREE.Mesh(new THREE.BoxGeometry(1.75, 8.8, 2.1), this.uescDarkSteelMat);
+    kneeBrace.position.set(-8.2, 5.8, -1.5);
+    kneeBrace.rotation.z = 0.58;
+    kneeBrace.castShadow = true;
+    root.add(kneeBrace);
+    const kneeStripe = new THREE.Mesh(new THREE.BoxGeometry(1.85, 2.2, 2.2), this.uescStripeMat);
+    kneeStripe.position.set(-8.9, 6.6, -1.5);
+    kneeStripe.rotation.z = 0.58;
+    root.add(kneeStripe);
+
+    // Vertical support pier beside the West Corridor, thickly wrapped in climbing emerald vines!
+    const westPier = new THREE.Mesh(new THREE.BoxGeometry(2.1, 8.2, 2.1), this.uescDarkSteelMat);
+    westPier.position.set(-15.8, 4.1, -5.8);
+    westPier.castShadow = true;
+    root.add(westPier);
+    addIvyCurtain(-14.6, 8.2, -5.8, 7.0, 2.0, Math.PI / 2);
+    addIvyCurtain(-15.8, 8.2, -4.6, 6.6, 2.0, 0);
+
+    // 7 Heavy Sagging Black + Acid-Yellow Festoon Power Cable Loops hanging beneath the RDR Boom (Image 3!)
+    const loopGeo = new THREE.TorusGeometry(1.85, 0.15, 6, 14, Math.PI);
+    const thinLoopGeo = new THREE.TorusGeometry(1.55, 0.06, 5, 12, Math.PI);
+    for (let i = 0; i < 7; i++) {
+      const fx = -19.2 + i * 2.1;
+      const bLoop = new THREE.Mesh(loopGeo, this.uescBlackCableMat);
+      bLoop.position.set(fx, 8.2, -0.35);
+      bLoop.rotation.z = Math.PI;
+      root.add(bLoop);
+      if (i % 2 === 0) {
+        const yLoop = new THREE.Mesh(thinLoopGeo, yellowCableMat);
+        yLoop.position.set(fx + 0.35, 8.1, -2.2);
+        yLoop.rotation.z = Math.PI;
+        root.add(yLoop);
+      }
+    }
+
+    // Twin dramatic curved thick diagonal umbilical hoses sweeping from the RDR Boom down to the West Corridor floor!
+    for (const [offsetZ, rad] of [
+      [0.3, 0.24],
+      [-0.7, 0.2],
+    ]) {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-12.2, 8.3, -1.5 + offsetZ),
+        new THREE.Vector3(-11.4, 5.1, 1.4 + offsetZ),
+        new THREE.Vector3(-10.2, 2.0, 4.6 + offsetZ),
+        new THREE.Vector3(-9.6, 0.25, 7.8 + offsetZ),
+      ]);
+      const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, rad, 7, false), this.uescBlackCableMat);
+      hose.castShadow = true;
+      root.add(hose);
+    }
+
+    // West Corridor raised white-and-carbon steel grating walkway deck + lush side planter hedges & red flowers (Image 3 foreground!)
+    const westDeck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 24.0), this.whiteMat);
+    westDeck.position.set(-13.2, 0.08, 1.5);
+    westDeck.receiveShadow = true;
+    root.add(westDeck);
+    for (const rz of [-8.0, 0.0, 8.0]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(4.48, 0.16, 0.35), this.uescDarkSteelMat);
+      strip.position.set(-13.2, 0.09, rz);
+      root.add(strip);
+    }
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 === 0 ? -16.4 : -9.8;
+      const pz = -9.5 + (i / 24) * 23.0;
+      const sc = 0.72 + rand() * 0.68;
+      pushInst(shrubMatrices, side + (rand() - 0.5) * 0.9, sc * 0.45, pz, sc * 1.1, sc * 0.85, sc * 1.1, 0, rand() * Math.PI * 2, 0);
+      if (rand() < 0.45) {
+        pushInst(flowerMatrices, side + (side < -12 ? 0.8 : -0.8), 0.36 + rand() * 0.25, pz, 0.42, 0.3, 0.42, 0, rand() * Math.PI * 2, 0);
+      }
+    }
+
+    // =========================================================================
+    // 3. EAST OVERHEAD ORANGE TRANSFER BRIDGE & NORTH OVERGROWN PERGOLA BREEZEWAY
+    // =========================================================================
+    const eastBridge = new THREE.Mesh(new THREE.BoxGeometry(15.8, 1.85, 4.4), this.uescOrangeMat);
+    eastBridge.position.set(13.0, 7.2, 1.0);
+    eastBridge.castShadow = true;
+    root.add(eastBridge);
+    const eastBridgeTrim = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.45, 4.6), this.uescDarkSteelMat);
+    eastBridgeTrim.position.set(13.0, 6.25, 1.0);
+    root.add(eastBridgeTrim);
+    // Twin thick conduits & yellow cables running atop the East Bridge + hanging vines
+    for (const pz of [0.1, 1.9]) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 15.6, 8), this.uescBlackCableMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(13.0, 8.45, pz);
+      root.add(pipe);
+    }
+    addIvyCurtain(13.0, 6.3, 3.25, 3.8, 9.0, 0);
+    addIvyCurtain(13.0, 6.3, -1.25, 3.5, 8.0, Math.PI);
+
+    // North Overgrown Steel Pergola Breezeway connecting Spire to North Annexes S-01 & S-02
+    for (const bx of [-14, -7, 0, 7, 14]) {
+      const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.72, 11.2), this.uescDarkSteelMat);
+      rafter.position.set(bx, 5.45, -12.6);
+      rafter.castShadow = true;
+      root.add(rafter);
+    }
+    for (const bz of [-16.6, -9.2]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(34.0, 0.55, 0.55), this.uescOrangeMat);
+      beam.position.set(0, 5.75, bz);
+      root.add(beam);
+    }
+    addRoofGreenery(0, 5.75, -12.6, 30.0, 9.0, 26);
+    addIvyCurtain(-6, 5.6, -9.0, 3.8, 12.0, 0);
+    addIvyCurtain(7, 5.6, -16.8, 3.8, 12.0, Math.PI);
+
+    // =========================================================================
+    // 4. FIVE ENTERABLE CONNECTED ANNEX BUILDINGS (Exact Collision Match!)
+    // =========================================================================
+    const wallT = 0.55;
+    const doorHalf = 1.75;
+    const doorTopY = 3.25;
+
+    const buildAnnexBuilding = (b: SpireAnnexBuildingDef) => {
+      const hx = b.width * 0.5;
+      const hz = b.depth * 0.5;
+      const accentHex =
+        b.accent === 'yellow'
+          ? '#e5dc28'
+          : b.accent === 'cobalt'
+            ? '#2554c7'
+            : b.accent === 'teal'
+              ? MARATHON_PALETTE.bioTeal
+              : b.accent === 'lime'
+                ? MARATHON_PALETTE.acidLime
+                : '#f26419';
+      const accentMat =
+        b.accent === 'yellow'
+          ? yellowDoorMat
+          : b.accent === 'cobalt'
+            ? this.uescCobaltMat
+            : b.accent === 'teal'
+              ? this.tealMat
+              : b.accent === 'lime'
+                ? this.limeMat
+                : this.uescOrangeMat;
+
+      // Dark interior floor slab + glowing interior strip light + interior equipment crate
+      const intFloor = new THREE.Mesh(new THREE.PlaneGeometry(b.width - 1.0, b.depth - 1.0), darkInteriorMat);
+      intFloor.rotation.x = -Math.PI / 2;
+      intFloor.position.set(b.lx, 0.06, b.lz);
+      intFloor.receiveShadow = true;
+      root.add(intFloor);
+
+      const intLight = new THREE.Mesh(new THREE.BoxGeometry(b.width * 0.55, 0.14, 0.42), neonGreenMat);
+      intLight.position.set(b.lx, b.height - 0.65, b.lz);
+      root.add(intLight);
+
+      // Walkable concrete roof slab + dark parapet fascia
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(b.width + 0.2, 0.58, b.depth + 0.2), this.uescDarkSteelMat);
+      roof.position.set(b.lx, b.height - 0.28, b.lz);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      root.add(roof);
+
+      // Branded graphic facade panel material
+      const panelTex = createMarathonPanelTexture({
+        bg: '#e0e5ea',
+        fg: '#161b22',
+        accent: accentHex,
+        code: b.code,
+        subcode: b.subcode,
+        stripes: b.accent === 'orange' || b.accent === 'cobalt',
+      });
+      const brandedMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.64, metalness: 0.16 });
+
+      // North & South walls
+      for (const side of ['north', 'south'] as const) {
+        const wz = b.lz + (side === 'north' ? -hz + wallT * 0.5 : hz - wallT * 0.5);
+        const wMat = side === 'south' ? brandedMat : whiteCabMat;
+        if (b.doors.includes(side)) {
+          const segLen = hx - doorHalf;
+          if (segLen > 0.3) {
+            for (const sgn of [-1, 1]) {
+              const seg = new THREE.Mesh(new THREE.BoxGeometry(segLen, b.height, wallT), wMat);
+              seg.position.set(b.lx + sgn * (doorHalf + segLen * 0.5), b.height * 0.5, wz);
+              seg.castShadow = true;
+              seg.receiveShadow = true;
+              root.add(seg);
+            }
+          }
+          const lintelH = b.height - doorTopY;
+          const lintel = new THREE.Mesh(
+            new THREE.BoxGeometry(doorHalf * 2 + 0.2, lintelH, wallT + 0.08),
+            b.accent === 'yellow' ? yellowDoorMat : accentMat
+          );
+          lintel.position.set(b.lx, doorTopY + lintelH * 0.5, wz);
+          lintel.castShadow = true;
+          root.add(lintel);
+        } else {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, wallT), wMat);
+          wall.position.set(b.lx, b.height * 0.5, wz);
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          root.add(wall);
+        }
+      }
+
+      // East & West walls
+      for (const side of ['west', 'east'] as const) {
+        const wx = b.lx + (side === 'west' ? -hx + wallT * 0.5 : hx - wallT * 0.5);
+        const isYellowDoor = b.accent === 'yellow' && side === 'east';
+        const wMat = isYellowDoor ? yellowDoorMat : side === 'west' && b.accent === 'cobalt' ? brandedMat : whiteCabMat;
+        if (b.doors.includes(side)) {
+          const segLen = hz - doorHalf;
+          if (segLen > 0.3) {
+            for (const sgn of [-1, 1]) {
+              const seg = new THREE.Mesh(new THREE.BoxGeometry(wallT, b.height, segLen), wMat);
+              seg.position.set(wx, b.height * 0.5, b.lz + sgn * (doorHalf + segLen * 0.5));
+              seg.castShadow = true;
+              seg.receiveShadow = true;
+              root.add(seg);
+            }
+          }
+          const lintelH = b.height - doorTopY;
+          const lintel = new THREE.Mesh(
+            new THREE.BoxGeometry(wallT + 0.08, lintelH, doorHalf * 2 + 0.2),
+            isYellowDoor ? yellowDoorMat : accentMat
+          );
+          lintel.position.set(wx, doorTopY + lintelH * 0.5, b.lz);
+          lintel.castShadow = true;
+          root.add(lintel);
+        } else {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(wallT, b.height, b.depth), wMat);
+          wall.position.set(wx, b.height * 0.5, b.lz);
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          root.add(wall);
+        }
+      }
+
+      // Cobalt graphic vertical accent band for R9K-03 (Image 3 right!)
+      if (b.accent === 'cobalt') {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.18, b.height * 0.78, 3.4), this.uescCobaltMat);
+        band.position.set(b.lx - hx - 0.06, b.height * 0.45, b.lz - 4.2);
+        root.add(band);
+      }
+
+      // Heavy Protruding Exterior Black Elbow Pipe Manifold + Neon-Yellow Tie Cables (Image 3 right!)
+      if (b.pipeSide === 'west' || b.pipeSide === 'south') {
+        const isWest = b.pipeSide === 'west';
+        const px = isWest ? b.lx - hx - 0.58 : b.lx;
+        const pz = isWest ? b.lz + 3.6 : b.lz + hz + 0.58;
+        const hPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 5.2, 10), this.uescBlackCableMat);
+        if (isWest) hPipe.rotation.x = Math.PI / 2;
+        else hPipe.rotation.z = Math.PI / 2;
+        hPipe.position.set(px, 3.6, pz);
+        hPipe.castShadow = true;
+        root.add(hPipe);
+
+        const vPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 3.6, 10), this.uescBlackCableMat);
+        vPipe.position.set(px, 1.9, pz);
+        root.add(vPipe);
+
+        // Glowing neon-green intake grill behind the black pipe manifold + bright yellow vertical tie cables!
+        const gSlot = new THREE.Mesh(
+          new THREE.BoxGeometry(isWest ? 0.14 : 2.2, 1.6, isWest ? 2.2 : 0.14),
+          neonGreenMat
+        );
+        gSlot.position.set(isWest ? b.lx - hx - 0.05 : px, 2.2, isWest ? pz : b.lz + hz + 0.05);
+        root.add(gSlot);
+
+        for (const off of [-1.4, 0, 1.4]) {
+          const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 3.9, 5), yellowCableMat);
+          tie.position.set(isWest ? px - 0.35 : px + off, 2.1, isWest ? pz + off : pz + 0.35);
+          root.add(tie);
+        }
+      }
+
+      // Angled Rooftop Reticle Telemetry Display Monitors (Image 3 center-right!)
+      if (b.hasRoofScreens) {
+        for (const off of [-2.4, 2.4]) {
+          const scr = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 0.65), [
+            this.uescDarkSteelMat,
+            this.uescDarkSteelMat,
+            this.uescDarkSteelMat,
+            this.uescDarkSteelMat,
+            screenMat,
+            screenMat,
+          ]);
+          scr.position.set(b.lx + off * 0.3, b.height + 1.25, b.lz + off);
+          scr.rotation.y = b.lx > 0 ? -Math.PI * 0.45 : 0;
+          scr.rotation.x = -0.18;
+          scr.castShadow = true;
+          root.add(scr);
+        }
+      }
+
+      // Overgrown Rooftop Hedges & Cascading Emerald Ivy Curtains pouring over walls (framing doorways cleanly!)
+      if (b.overgrown) {
+        addRoofGreenery(b.lx, b.height, b.lz, b.width, b.depth, 18);
+        addIvyCurtain(b.lx - b.width * 0.28, b.height, b.lz + hz + 0.16, b.height * 0.65, b.width * 0.32, 0);
+        addIvyCurtain(b.lx + b.width * 0.28, b.height, b.lz + hz + 0.16, b.height * 0.58, b.width * 0.32, 0);
+        addIvyCurtain(b.lx, b.height, b.lz - hz - 0.16, b.height * 0.68, b.width * 0.55, Math.PI);
+        addIvyCurtain(b.lx - hx - 0.16, b.height, b.lz, b.height * 0.72, b.depth * 0.55, -Math.PI / 2);
+        // Frame the bright yellow 'A' doorway cleanly on both flanks without covering the stencil lettering
+        if (b.accent === 'yellow') {
+          addIvyCurtain(b.lx + hx + 0.16, b.height, b.lz - hz * 0.58, b.height * 0.72, b.depth * 0.28, Math.PI / 2);
+          addIvyCurtain(b.lx + hx + 0.16, b.height, b.lz + hz * 0.58, b.height * 0.65, b.depth * 0.28, Math.PI / 2);
+        } else {
+          addIvyCurtain(b.lx + hx + 0.16, b.height, b.lz, b.height * 0.72, b.depth * 0.58, Math.PI / 2);
+        }
+      }
+    };
+
+    for (const b of SPIRE_ANNEX_BUILDINGS) {
+      buildAnnexBuilding(b);
+    }
+
+    // =========================================================================
+    // 5. ENCLOSED CORRIDOR WHITE CABINET WALLS & OVERHEAD WIRE MASTS (Image 4!)
+    // =========================================================================
+    const buildCorridorWall = (cw: SpireWallSegmentDef) => {
+      const wg = new THREE.Group();
+      wg.position.set(cw.lx, 0, cw.lz);
+      wg.rotation.y = cw.rotY;
+      root.add(wg);
+
+      // Segmented perforated chalk-white cabinet bays (3 monolith modules with crisp expansion grooves)
+      const bays = cw.style === 'white_cabinet' ? 3 : 2;
+      const bayLen = cw.length / bays;
+      for (let i = 0; i < bays; i++) {
+        const bx = -cw.length * 0.5 + (i + 0.5) * bayLen;
+        const bay = new THREE.Mesh(
+          new THREE.BoxGeometry(bayLen - 0.16, cw.height, cw.thickness),
+          cw.style === 'white_cabinet' ? whiteCabMat : this.concreteMat
+        );
+        bay.position.set(bx, cw.height * 0.5, 0);
+        bay.castShadow = true;
+        bay.receiveShadow = true;
+        wg.add(bay);
+      }
+
+      // Dark carbon top roof cap rail
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(cw.length + 0.1, 0.24, cw.thickness + 0.18), this.uescDarkSteelMat);
+      cap.position.y = cw.height + 0.1;
+      wg.add(cap);
+
+      // Overhead double-arm steel utility masts rising above the canyon walls (Image 4 top!)
+      if (cw.hasOverheadPoles) {
+        for (const px of [-cw.length * 0.34, cw.length * 0.34]) {
+          const mast = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.2, 0.28), this.uescDarkSteelMat);
+          mast.position.set(px, cw.height + 1.65, 0);
+          wg.add(mast);
+          const whiteCollar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.46), this.whiteMat);
+          whiteCollar.position.set(px, cw.height + 1.15, 0);
+          wg.add(whiteCollar);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 2.4), this.uescDarkSteelMat);
+          arm.position.set(px, cw.height + 2.95, 0);
+          wg.add(arm);
+        }
+      }
+
+      // Lush rooftop greenery & thick cascading moss/ivy drapes spilling down both corridor faces!
+      if (cw.overgrown) {
+        const c = Math.cos(cw.rotY);
+        const s = Math.sin(cw.rotY);
+        for (let i = 0; i < 7; i++) {
+          const off = ((i + 0.5) / 7 - 0.5) * (cw.length - 0.8);
+          const wx = cw.lx + off * c;
+          const wz = cw.lz - off * s;
+          const sc = 0.78 + rand() * 0.85;
+          pushInst(shrubMatrices, wx, cw.height + 0.38, wz, sc * 1.1, sc * 0.72, sc * 1.1, 0, rand() * Math.PI * 2, 0);
+        }
+        // Thick dramatic emerald curtains facing inward into the South Canyon (Image 4 right!)
+        const inwardSign = cw.lx > 0 ? -1 : 1;
+        const nx = cw.rotY === 0 ? 0 : inwardSign * (cw.thickness * 0.5 + 0.22);
+        const nz = cw.rotY === 0 ? (cw.thickness * 0.5 + 0.22) : 0;
+        addIvyCurtain(cw.lx + nx, cw.height + 0.1, cw.lz + nz, cw.height * 0.88, cw.length * 0.82, cw.rotY);
+      }
+    };
+
+    for (const cw of SPIRE_CORRIDOR_WALLS) {
+      buildCorridorWall(cw);
+    }
+
+    // Strung Overhead Power Wires spanning across the South Cable-Trench Canyon between opposing wall masts (Image 4 top!)
+    for (const wz of [12.0, 17.5, 23.0, 28.5]) {
+      const wireCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-9.8, 7.5, wz),
+        new THREE.Vector3(0.4, 6.95, wz),
+        new THREE.Vector3(10.6, 7.5, wz),
+      ]);
+      const wire = new THREE.Mesh(new THREE.TubeGeometry(wireCurve, 12, 0.045, 4, false), this.uescBlackCableMat);
+      root.add(wire);
+      // Small organic moss clumps hanging off the flanks of the overhead wires (kept clear of S-03 centerpiece!)
+      pushInst(shrubMatrices, wz % 2 === 0 ? 5.2 : -6.4, 7.12, wz, 0.42, 0.34, 0.42, 0, rand() * Math.PI * 2, 0);
+    }
+
+    // =========================================================================
+    // 6. FINALIZE GPU-INSTANCED OVERGROWN NATURE POOLS (4 Draw Calls Total!)
+    // =========================================================================
+    const ivyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 });
+    const shrubMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 });
+    const corridorGrassMat = new THREE.MeshStandardMaterial({ color: '#2e6b35', roughness: 0.88 });
+    const redFlowerMat = new THREE.MeshStandardMaterial({
+      color: '#eb3d2e',
+      emissive: '#78140b',
+      emissiveIntensity: 0.28,
+      roughness: 0.68,
+    });
+
+    const foliageShades = [
+      new THREE.Color('#1f5732'),
+      new THREE.Color('#286939'),
+      new THREE.Color('#347a3c'),
+      new THREE.Color('#1d4b31'),
+    ];
+
+    const buildInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      mats: THREE.Matrix4[],
+      castShadow = false,
+      tintShades?: THREE.Color[]
+    ) => {
+      if (mats.length === 0) return;
+      const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+      for (let i = 0; i < mats.length; i++) {
+        inst.setMatrixAt(i, mats[i]);
+        if (tintShades) inst.setColorAt(i, tintShades[i % tintShades.length]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      inst.castShadow = castShadow;
+      inst.receiveShadow = true;
+      root.add(inst);
+    };
+
+    const ivyGeo = new THREE.DodecahedronGeometry(0.55, 0);
+    const shrubGeo = new THREE.DodecahedronGeometry(0.85, 1);
+    // Delicate 3-blossom alien wildflower cluster geometry (1 merged draw call!)
+    const petalParts: THREE.BufferGeometry[] = [];
+    for (let p = 0; p < 3; p++) {
+      const a = (p / 3) * Math.PI * 2;
+      const blossom = new THREE.ConeGeometry(0.18, 0.14, 5);
+      blossom.rotateX(Math.PI);
+      blossom.translate(Math.cos(a) * 0.18, p * 0.04, Math.sin(a) * 0.18);
+      petalParts.push(blossom);
+    }
+    const flowerGeo = mergeStaticGeos(petalParts);
+    for (const p of petalParts) p.dispose();
+
+    buildInst(ivyGeo, ivyMat, ivyMatrices, false, foliageShades);
+    buildInst(shrubGeo, shrubMat, shrubMatrices, true, foliageShades);
+    buildInst(this.bladeGeo, corridorGrassMat, grassMatrices, false);
+    buildInst(flowerGeo, redFlowerMat, flowerMatrices, false);
   }
 
   /**

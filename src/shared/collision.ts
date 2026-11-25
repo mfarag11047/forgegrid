@@ -11,6 +11,7 @@ import {
   WALL_HEIGHT,
 } from './structures';
 import { BuildingEntity, chunkPropKey, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
+import { getUescSpireComplexLocalOBBs, SPIRE_COMPLEX_X, SPIRE_COMPLEX_Z } from './uescSpireComplex';
 import {
   CHUNK_SIZE,
   generateChunkContent,
@@ -391,9 +392,19 @@ function buildStaticOBBs(): OBBCollider[] {
   for (const us of UESC_STRUCTURES) {
     const baseY = getTerrainHeight(us.x, us.z);
     if (us.kind === 'uesc_tall_spire') {
-      // Massive stepped brutalist plinth (walkable top with jetpack!) + central canted mast shaft
-      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 9.6, 9.6, -1.0, 4.4);
-      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 4.2, 4.2, 4.2, 34.0);
+      // Full Central Spire Complex: plinth, mast, S-03 clamp, 5 enterable annex buildings, corridor walls, cable trench & overhead booms
+      const spireBaseY = getTerrainHeight(SPIRE_COMPLEX_X, SPIRE_COMPLEX_Z);
+      for (const box of getUescSpireComplexLocalOBBs()) {
+        list.push({
+          cx: SPIRE_COMPLEX_X + box.lx,
+          cz: SPIRE_COMPLEX_Z + box.lz,
+          halfX: box.halfX,
+          halfZ: box.halfZ,
+          rotY: box.rotY ?? 0,
+          minY: spireBaseY + box.minY,
+          maxY: spireBaseY + box.maxY,
+        });
+      }
     } else if (us.kind === 'uesc_gantry_boom') {
       // Main crane housing pylon, far gantry support pier & toppled orange monolith barricade cluster
       pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -11.5, 0, 4.2, 3.8, -1.0, 11.2);
