@@ -2059,12 +2059,23 @@ window.addEventListener('blur', () => {
 // Main loop: gamepad poll + fixed-step simulation + variable-rate 3D rendering
 let lastTime = performance.now();
 let hudTimer = 0;
+let fpsFrameCount = 0;
+let fpsAccumSec = 0;
+let smoothedFps = 60;
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
 
-  const dt = Math.min((now - lastTime) / 1000, 0.1);
+  const rawDt = Math.max(0.0001, (now - lastTime) / 1000);
+  const dt = Math.min(rawDt, 0.1);
   lastTime = now;
+  fpsFrameCount++;
+  fpsAccumSec += rawDt;
+  if (fpsAccumSec >= 0.4) {
+    smoothedFps = fpsFrameCount / fpsAccumSec;
+    fpsFrameCount = 0;
+    fpsAccumSec = 0;
+  }
 
   // 1. Poll Xbox / standard gamepad & handle controller button actions
   const gp = inputManager.poll(dt);
@@ -3077,7 +3088,12 @@ function frame(now: number): void {
         false
       );
     }
-    ui.updateHUD(state, renderer.chunkStreamer.stats);
+    const perf = renderer.getPerfStats();
+    ui.updateHUD(state, renderer.chunkStreamer.stats, {
+      fps: smoothedFps,
+      drawCalls: perf.drawCalls,
+      triangles: perf.triangles,
+    });
   }
 }
 

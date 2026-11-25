@@ -1381,7 +1381,11 @@ export class GameUI {
     }, 280);
   }
 
-  public updateHUD(state: WorldState, streamStats?: StreamingStats): void {
+  public updateHUD(
+    state: WorldState,
+    streamStats?: StreamingStats,
+    perfStats?: { fps: number; drawCalls: number; triangles: number }
+  ): void {
     const buildings = Object.values(state.buildings);
     const inTransit = buildings.reduce((sum, b) => sum + b.beltItems.length, 0);
 
@@ -1515,7 +1519,10 @@ export class GameUI {
     }
 
     if (streamStats) {
-      this.statChunksEl.textContent = `View: ${streamStats.visibleChunks}/${streamStats.loadedChunks} Chunks`;
+      const perfPart = perfStats
+        ? ` • ${Math.round(perfStats.fps)} FPS • ${perfStats.drawCalls} DC`
+        : '';
+      this.statChunksEl.textContent = `View: ${streamStats.visibleChunks}/${streamStats.loadedChunks} Chunks${perfPart}`;
     }
     this.statTickEl.textContent = `Tick: ${state.tick}`;
     this.statBuildingsEl.textContent = `Buildings: ${buildings.length}`;

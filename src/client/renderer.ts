@@ -61,7 +61,7 @@ import {
 } from '../shared/types';
 import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
-import { ChunkPropHitMeta, WorldChunkStreamer } from './chunkStreamer';
+import { ChunkPropHitMeta, optimizeStaticGroup, WorldChunkStreamer } from './chunkStreamer';
 import type { StructureHitInfo } from './controller';
 import {
   createCustomItemMesh,
@@ -626,7 +626,7 @@ export class WorldRenderer {
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1501,6 +1501,19 @@ export class WorldRenderer {
           entry.group.rotation.y = 0; // Connected pipe meshes are world-oriented by mask
         } else {
           entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltProfile);
+          if (b.type !== 'drop_drill') {
+            if (entry.led) entry.led.userData.dynamic = true;
+            if (entry.animPart) entry.animPart.userData.dynamic = true;
+            if (entry.workbayAnchor) entry.workbayAnchor.userData.dynamic = true;
+            if (entry.beltSpurs) {
+              entry.beltSpurs.left.userData.dynamic = true;
+              entry.beltSpurs.right.userData.dynamic = true;
+            }
+            if (entry.flowRings) {
+              for (const r of entry.flowRings) r.userData.dynamic = true;
+            }
+            optimizeStaticGroup(entry.group, false);
+          }
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = -b.dir * (Math.PI / 2);
         }
@@ -1508,6 +1521,12 @@ export class WorldRenderer {
         this.scene.add(entry.group);
         this.buildingMeshes.set(key, entry);
       }
+
+      // Distance + frustum visibility culling for buildings so distant factories cost 0 GPU draw calls
+      const bDist = Math.hypot(bwx - this.camera.position.x, bwz - this.camera.position.z);
+      const bVis = bDist <= 225;
+      entry.group.visible = bVis;
+      if (!bVis) continue;
 
       // Subtle tactile tremor while the player holds Dismantle on this building
       if (dismantleTarget && dismantleTarget.key === key && dismantleTarget.progress > 0.01) {
@@ -2454,6 +2473,13 @@ export class WorldRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  public getPerfStats(): { drawCalls: number; triangles: number } {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
+  }
+
   private spawnClusterExplosionVfx(x: number, y: number, z: number, radius: number): void {
     const group = new THREE.Group();
     group.position.set(x, y + 0.35, z);
@@ -2657,8 +2683,8 @@ export class WorldRenderer {
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
 
-    const FLORA_LOAD_DIST = 118;
-    const FLORA_UNLOAD_DIST = 136;
+    const FLORA_LOAD_DIST = 88;
+    const FLORA_UNLOAD_DIST = 104;
     let spawnedThisFrame = 0;
     const MAX_FLORA_PER_FRAME = 16;
 
@@ -2702,9 +2728,22 @@ export class WorldRenderer {
           entry.group.rotation.x = 0;
         }
 
-        // Active camera frustum culling so trees behind the player cost zero GPU work
+        // Active camera frustum culling so trees behind the player cost zero GPU work,
+        // plus distance shadow culling so flora outside the ±58m directional shadow frustum skip the shadow pass!
         this.floraSphere.set(this.scratchVec3.set(entry.x, entry.y + entry.radius * 0.5, entry.z), entry.radius);
-        entry.group.visible = frustum.intersectsSphere(this.floraSphere);
+        const visible = frustum.intersectsSphere(this.floraSphere);
+        entry.group.visible = visible;
+        if (visible) {
+          const wantShadow = dist <= 72;
+          if (entry.group.userData.shadowsOn !== wantShadow) {
+            entry.group.userData.shadowsOn = wantShadow;
+            entry.group.traverse((ch) => {
+              if ((ch as THREE.Mesh).isMesh) {
+                (ch as THREE.Mesh).castShadow = wantShadow;
+              }
+            });
+          }
+        }
       }
     }
 
@@ -2887,17 +2926,27 @@ export class WorldRenderer {
           g.add(crown);
         }
       }
+      optimizeStaticGroup(g, false);
       return g;
     }
 
     if (f.kind === 'stone') {
       // Natural Tau Ceti IV mineable granite/limestone boulder with layered rock facets & occasional moss
       const g = new THREE.Group();
+      const matCache = this.itemMatCache;
+      const getStoneMat = (key: string, color: string, roughness = 0.9, metalness = 0.06) => {
+        let m = matCache.get(key);
+        if (!m) {
+          m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+          matCache.set(key, m);
+        }
+        return m;
+      };
       const shadeRoll = rand();
       const baseHex = shadeRoll < 0.33 ? '#6f736b' : shadeRoll < 0.66 ? '#7b7870' : '#656968';
       const subHex = shadeRoll < 0.5 ? '#5b5e57' : '#8a867c';
-      const rockMat = new THREE.MeshStandardMaterial({ color: baseHex, roughness: 0.9, metalness: 0.06 });
-      const subMat = new THREE.MeshStandardMaterial({ color: subHex, roughness: 0.92, metalness: 0.05 });
+      const rockMat = getStoneMat(`flora_stone_${baseHex}`, baseHex, 0.9, 0.06);
+      const subMat = getStoneMat(`flora_stone_${subHex}`, subHex, 0.92, 0.05);
 
       const main = new THREE.Mesh(new THREE.DodecahedronGeometry(f.height, 0), rockMat);
       main.scale.set(1.06 + rand() * 0.34, 0.58 + rand() * 0.24, 0.96 + rand() * 0.34);
@@ -2921,7 +2970,7 @@ export class WorldRenderer {
       if (f.height > 0.85 && rand() > 0.35) {
         const moss = new THREE.Mesh(
           new THREE.DodecahedronGeometry(f.height * 0.45, 0),
-          new THREE.MeshStandardMaterial({ color: '#4d6636', roughness: 0.95 })
+          getStoneMat('flora_stone_moss', '#4d6636', 0.95, 0.02)
         );
         moss.scale.set(1.25, 0.22, 1.1);
         moss.position.set(0, f.height * 0.72, 0);
@@ -2929,6 +2978,7 @@ export class WorldRenderer {
         g.add(moss);
       }
 
+      optimizeStaticGroup(g, false);
       return g;
     }
 

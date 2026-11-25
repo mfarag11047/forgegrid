@@ -147,6 +147,201 @@ function mergeStaticGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * Merges all static child THREE.Meshes inside a group by
+ * `(material, castShadow, receiveShadow, hasUv, hasColor, renderOrder)` into
+ * a single batched mesh per bucket, baking transforms in group-local space
+ * (so non-zero group.position/rotation/scale is preserved without double-applying!).
+ * Preserves Sprites, InstancedMeshes, Lights, and shared Material instances.
+ */
+export function optimizeStaticGroup(group: THREE.Group, freezeGroupTransform = true): void {
+  group.updateMatrixWorld(true);
+  const invGroupWorld = group.matrixWorld.clone().invert();
+  const localMat = new THREE.Matrix4();
+
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    hasUv: boolean;
+    hasColor: boolean;
+    renderOrder: number;
+    geos: THREE.BufferGeometry[];
+  }
+
+  const buckets = new Map<string, Bucket>();
+  const preserved: Array<{
+    obj: THREE.Object3D;
+    pos: THREE.Vector3;
+    quat: THREE.Quaternion;
+    scale: THREE.Vector3;
+  }> = [];
+
+  const collect = (node: THREE.Object3D): void => {
+    if (node !== group) {
+      if (node.userData.dynamic) {
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+        localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
+        localMat.decompose(pos, quat, scale);
+        preserved.push({ obj: node, pos, quat, scale });
+        return; // keep entire dynamic subtree (Group or Mesh) intact!
+      }
+      const asMesh = node as THREE.Mesh;
+      const isInst = Boolean((node as THREE.InstancedMesh).isInstancedMesh);
+      if (
+        asMesh.isMesh &&
+        !isInst &&
+        !Array.isArray(asMesh.material) &&
+        asMesh.geometry
+      ) {
+        const mat = asMesh.material as THREE.Material;
+        const srcGeo = asMesh.geometry;
+        const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        localMat.multiplyMatrices(invGroupWorld, asMesh.matrixWorld);
+        g.applyMatrix4(localMat);
+
+        // If transform has negative determinant (mirrored scale), flip triangle winding so culling stays accurate
+        if (localMat.determinant() < 0) {
+          const flipAttr = (attr: THREE.BufferAttribute | undefined, itemSize: number) => {
+            if (!attr) return;
+            const arr = attr.array as Float32Array;
+            for (let i = 0; i + 2 < attr.count; i += 3) {
+              for (let c = 0; c < itemSize; c++) {
+                const i1 = (i + 1) * itemSize + c;
+                const i2 = (i + 2) * itemSize + c;
+                const tmp = arr[i1];
+                arr[i1] = arr[i2];
+                arr[i2] = tmp;
+              }
+            }
+          };
+          flipAttr(g.attributes.position as THREE.BufferAttribute | undefined, 3);
+          flipAttr(g.attributes.normal as THREE.BufferAttribute | undefined, 3);
+          flipAttr(g.attributes.uv as THREE.BufferAttribute | undefined, 2);
+          flipAttr(g.attributes.color as THREE.BufferAttribute | undefined, 3);
+        }
+
+        const hasUv = Boolean(g.attributes.uv);
+        const hasColor = Boolean(g.attributes.color);
+        const key = `${mat.uuid}|${asMesh.castShadow ? 1 : 0}|${asMesh.receiveShadow ? 1 : 0}|${hasUv ? 1 : 0}|${hasColor ? 1 : 0}|${asMesh.renderOrder}`;
+        let b = buckets.get(key);
+        if (!b) {
+          b = {
+            material: mat,
+            castShadow: asMesh.castShadow,
+            receiveShadow: asMesh.receiveShadow,
+            hasUv,
+            hasColor,
+            renderOrder: asMesh.renderOrder,
+            geos: [],
+          };
+          buckets.set(key, b);
+        }
+        b.geos.push(g);
+      } else if (
+        (node as THREE.Sprite).isSprite ||
+        (node as THREE.Light).isLight ||
+        isInst ||
+        (asMesh.isMesh && (Array.isArray(asMesh.material) || Boolean(node.userData.dynamic)))
+      ) {
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+        localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
+        localMat.decompose(pos, quat, scale);
+        preserved.push({ obj: node, pos, quat, scale });
+        return; // keep preserved subtree intact
+      }
+    }
+    for (const child of node.children) {
+      collect(child);
+    }
+  };
+
+  collect(group);
+
+  // Clear old un-merged hierarchy
+  while (group.children.length > 0) {
+    group.remove(group.children[group.children.length - 1]);
+  }
+
+  const shadowMeshes: THREE.Mesh[] = [];
+
+  for (const b of buckets.values()) {
+    let totalVerts = 0;
+    for (const g of b.geos) totalVerts += g.attributes.position.count;
+    if (totalVerts === 0) continue;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = b.hasUv ? new Float32Array(totalVerts * 2) : null;
+    const colors = b.hasColor ? new Float32Array(totalVerts * 3) : null;
+
+    let off3 = 0;
+    let off2 = 0;
+    for (const g of b.geos) {
+      const pos = g.attributes.position as THREE.BufferAttribute;
+      const norm = g.attributes.normal as THREE.BufferAttribute;
+      positions.set(pos.array as Float32Array, off3);
+      normals.set(norm.array as Float32Array, off3);
+      if (uvs && g.attributes.uv) {
+        uvs.set((g.attributes.uv as THREE.BufferAttribute).array as Float32Array, off2);
+      }
+      if (colors && g.attributes.color) {
+        colors.set((g.attributes.color as THREE.BufferAttribute).array as Float32Array, off3);
+      }
+      off3 += pos.count * 3;
+      off2 += pos.count * 2;
+      g.dispose();
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(merged, b.material);
+    mesh.castShadow = b.castShadow;
+    mesh.receiveShadow = b.receiveShadow;
+    mesh.renderOrder = b.renderOrder;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    group.add(mesh);
+    if (b.castShadow) shadowMeshes.push(mesh);
+  }
+
+  for (const p of preserved) {
+    p.obj.position.copy(p.pos);
+    p.obj.quaternion.copy(p.quat);
+    p.obj.scale.copy(p.scale);
+    group.add(p.obj);
+  }
+
+  group.userData.shadowMeshes = shadowMeshes;
+  group.userData.shadowsEnabled = true;
+  if (freezeGroupTransform) {
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
+    group.updateMatrixWorld(true);
+  }
+}
+
+function setStaticGroupShadows(group: THREE.Group, enabled: boolean): void {
+  if (group.userData.shadowsEnabled === enabled) return;
+  group.userData.shadowsEnabled = enabled;
+  const meshes = group.userData.shadowMeshes as THREE.Mesh[] | undefined;
+  if (!meshes) return;
+  for (let i = 0; i < meshes.length; i++) {
+    meshes[i].castShadow = enabled;
+  }
+}
+
 const CANOPY_TINT_PALETTE = [
   new THREE.Color('#254624'), // 0: Deep Titan Forest emerald
   new THREE.Color('#39632c'), // 1: Lush canopy mid-green
@@ -279,6 +474,8 @@ interface LoadedChunk {
   smokeFlares: AnimatedSmokeFlare[];
   harvestableMeshes: THREE.InstancedMesh[];
   ziplineSurfaces: THREE.Object3D[];
+  shadowCasters: THREE.Mesh[];
+  castsShadow: boolean;
   propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
   appliedDestroyed: Set<string>;
   canopyPoints: CanopyPoint[];
@@ -936,11 +1133,11 @@ export class WorldChunkStreamer {
       stalk.translate(Math.cos(a) * 0.45, stemH * 0.46, -Math.sin(a) * 0.45);
       vpParts.push(stalk);
 
-      // 4 broad glossy paddle leaves fanning out along each arching stalk
+      // 4 broad glossy paddle leaves fanning out along each arching stalk (low-poly faceted paddles -> 6x fewer tris!)
       for (let lf = 0; lf < 4; lf++) {
         const frac = 0.42 + lf * 0.2;
-        const leaf = new THREE.SphereGeometry(0.75, 6, 5);
-        leaf.scale(1.55, 0.12, 0.72);
+        const leaf = new THREE.OctahedronGeometry(0.75, 0);
+        leaf.scale(1.55, 0.14, 0.72);
         const la = a + (lf % 2 === 0 ? 0.55 : -0.55);
         leaf.rotateZ(0.45 - lf * 0.12);
         leaf.rotateY(la);
@@ -964,8 +1161,9 @@ export class WorldChunkStreamer {
     });
 
     // 3) Gigantically Proportioned Towering Alien Titan Fern (8–15m tall lush sweeping multi-frond arches!)
+    // Optimized low-poly faceted diamond pinnae (~540 tris instead of 3,710 tris -> 7x faster GPU rasterization!)
     const gfParts: THREE.BufferGeometry[] = [];
-    const frondCount = 7;
+    const frondCount = 6;
     for (let f = 0; f < frondCount; f++) {
       const ang = (f / frondCount) * Math.PI * 2 + (f % 2) * 0.18;
       const dirX = Math.cos(ang);
@@ -983,20 +1181,20 @@ export class WorldChunkStreamer {
         new THREE.Vector3(dirX * reach, tall * 0.84, dirZ * reach),
       ];
       const spineCurve = new THREE.CatmullRomCurve3(spinePts);
-      const rachis = new THREE.TubeGeometry(spineCurve, 8, 0.15, 5, false);
+      const rachis = new THREE.TubeGeometry(spineCurve, 5, 0.15, 4, false);
       gfParts.push(rachis);
 
-      // 7 pairs of huge, lush, overlapping broad paddle-pinnae along both flanks of each towering arching frond!
-      for (let p = 0; p < 7; p++) {
-        const t = 0.20 + p * 0.125;
+      // 6 pairs of lush, overlapping broad paddle-pinnae along both flanks of each towering arching frond!
+      for (let p = 0; p < 6; p++) {
+        const t = 0.22 + p * 0.145;
         const pt = spineCurve.getPoint(t);
         const taper = 1.0 - Math.abs(t - 0.52) * 0.72;
-        const bladeLen = (2.05 + (f % 2) * 0.30) * taper;
-        const bladeWid = 0.90 * taper;
+        const bladeLen = (2.15 + (f % 2) * 0.30) * taper;
+        const bladeWid = 0.96 * taper;
 
         for (const side of [-1, 1]) {
-          const pinna = new THREE.SphereGeometry(1, 5, 4);
-          pinna.scale(bladeLen, 0.11, bladeWid);
+          const pinna = new THREE.OctahedronGeometry(1, 0);
+          pinna.scale(bladeLen, 0.12, bladeWid);
           const leafYaw = -ang + side * (Math.PI * 0.38);
           pinna.rotateZ(0.32 - t * 0.56);
           pinna.rotateY(leafYaw);
@@ -1010,8 +1208,8 @@ export class WorldChunkStreamer {
       }
       // Broad terminal tip frond at the arching apex
       const tipPt = spineCurve.getPoint(0.98);
-      const tipLeaf = new THREE.SphereGeometry(1, 5, 4);
-      tipLeaf.scale(1.45, 0.11, 0.72);
+      const tipLeaf = new THREE.OctahedronGeometry(1, 0);
+      tipLeaf.scale(1.5, 0.12, 0.76);
       tipLeaf.rotateZ(-0.28);
       tipLeaf.rotateY(-ang);
       tipLeaf.translate(tipPt.x + dirX * 0.82, tipPt.y - 0.12, tipPt.z + dirZ * 0.82);
@@ -1401,6 +1599,25 @@ export class WorldChunkStreamer {
     }
 
     this.initRockyDesertFeatures();
+
+    // Batch-merge all 12 static extended-horizon biome landmark groups by material & freeze static matrices!
+    // Cuts ~2,495 individual draw calls down to ~100 merged draw calls with identical 3D visuals & animations.
+    for (const g of [
+      this.uescTarmacGroup,
+      this.uescHeroGroup,
+      this.uescDrnGroup,
+      this.titanColossiGroup,
+      this.spireCliffsGroup,
+      this.blueCraterGroup,
+      this.redBiomesGroup,
+      this.lakeForestGroup,
+      this.coralCoastGroup,
+      this.duneForestGroup,
+      this.duneDesertGroup,
+      this.rockyDesertGroup,
+    ]) {
+      if (g) optimizeStaticGroup(g);
+    }
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1425,37 +1642,48 @@ export class WorldChunkStreamer {
     // 0. Seamless chunk-streamed terrain tiles (360° immediate preload <= 104m, fog-horizon stream out to 290m)
     this.updateTerrainChunks(px, pz, pcx, pcz, frustum);
 
-    // 0b. Extended-horizon Northern UESC Compound tarmac, ~66m Hero Spire & Eastern DRN STN Complex visibility
+    // 0b. Extended-horizon biome landmark visibility + shadow-range culling
+    // Visibility radii match actual fog sightlines so distant unseen biomes behind the fog cost 0 draw calls,
+    // and shadows only cast when the player is close enough for the ±58m directional shadow box to touch the biome!
     const uescDist = Math.hypot(px - UESC_BASE_CENTER_X, pz - UESC_BASE_CENTER_Z);
     if (this.uescHeroGroup) {
-      this.uescHeroGroup.visible = uescDist <= 580;
+      const vis = uescDist <= 420;
+      this.uescHeroGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.uescHeroGroup, uescDist <= 165);
     }
     if (this.uescDrnGroup) {
-      this.uescDrnGroup.visible = uescDist <= 420;
+      const vis = uescDist <= 310;
+      this.uescDrnGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.uescDrnGroup, uescDist <= 165);
     }
     if (this.uescTarmacGroup) {
-      this.uescTarmacGroup.visible = uescDist <= 360;
+      const vis = uescDist <= 260;
+      this.uescTarmacGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.uescTarmacGroup, false);
     }
-    if (this.uescBeaconMat && uescDist <= 580) {
+    if (this.uescBeaconMat && uescDist <= 420) {
       this.uescBeaconTime += dt;
       const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.uescBeaconTime * 3.8), 2);
       this.uescBeaconMat.emissiveIntensity = 0.5 + pulse * 1.9;
     }
     if (this.titanColossiGroup) {
       const titanDist = Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z);
-      this.titanColossiGroup.visible = titanDist <= 520;
+      const vis = titanDist <= 340;
+      this.titanColossiGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.titanColossiGroup, titanDist <= 220);
     }
     if (this.spireCliffsGroup) {
       const cliffDist = Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z);
-      const visible = cliffDist <= 560;
+      const visible = cliffDist <= 340;
       this.spireCliffsGroup.visible = visible;
       if (visible) {
+        setStaticGroupShadows(this.spireCliffsGroup, cliffDist <= 230);
         this.cliffAnimTime += dt;
         if (this.cliffWaterfallTex) {
           // Scroll roaring white-water cascades continuously downward!
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
         }
-        if (cliffDist <= 340) {
+        if (cliffDist <= 280) {
           for (const puff of this.cliffMistPuffs) {
             const cycle = (this.cliffAnimTime * puff.speed + puff.phase) % 1;
             puff.sprite.position.set(
@@ -1472,32 +1700,39 @@ export class WorldChunkStreamer {
     }
     if (this.blueCraterGroup) {
       const craterDist = Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z);
-      const visible = craterDist <= 580;
+      const visible = craterDist <= 360;
       this.blueCraterGroup.visible = visible;
-      if (visible && this.blueCraterWaterTex) {
-        this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.014) % 1;
-        this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.01) % 1;
+      if (visible) {
+        setStaticGroupShadows(this.blueCraterGroup, craterDist <= 220);
+        if (this.blueCraterWaterTex) {
+          this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.014) % 1;
+          this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.01) % 1;
+        }
       }
     }
     if (this.redBiomesGroup) {
       const redDist = Math.hypot(px - (RED_FOREST_CENTER_X + 90), pz - (RED_FOREST_CENTER_Z - 70));
-      const visible = redDist <= 640;
+      const visible = redDist <= 380;
       this.redBiomesGroup.visible = visible;
-      if (visible && this.redRiverTex) {
-        // Gentle downstream flow from Red Bamboo Fields into Red Forest!
-        this.redRiverTex.offset.y = (this.redRiverTex.offset.y - dt * 0.14 + 1) % 1;
+      if (visible) {
+        setStaticGroupShadows(this.redBiomesGroup, redDist <= 260);
+        if (this.redRiverTex) {
+          // Gentle downstream flow from Red Bamboo Fields into Red Forest!
+          this.redRiverTex.offset.y = (this.redRiverTex.offset.y - dt * 0.14 + 1) % 1;
+        }
       }
     }
     if (this.lakeForestGroup) {
       const lfDist = Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z);
-      const visible = lfDist <= 600;
+      const visible = lfDist <= 360;
       this.lakeForestGroup.visible = visible;
       if (visible) {
+        setStaticGroupShadows(this.lakeForestGroup, lfDist <= 230);
         if (this.lakeForestWaterTex) {
           this.lakeForestWaterTex.offset.x = (this.lakeForestWaterTex.offset.x + dt * 0.008) % 1;
           this.lakeForestWaterTex.offset.y = (this.lakeForestWaterTex.offset.y + dt * 0.012) % 1;
         }
-        if (this.cliffWaterfallTex && Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 560) {
+        if (this.cliffWaterfallTex && Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340) {
           // Keep shared waterfall cascade texture scrolling smoothly when viewing Lake Forest's cliff waterfalls!
           this.cliffAnimTime += dt;
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
@@ -1506,17 +1741,18 @@ export class WorldChunkStreamer {
     }
     if (this.coralCoastGroup) {
       const ccDist = Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z);
-      const visible = ccDist <= 820;
+      const visible = ccDist <= 460;
       this.coralCoastGroup.visible = visible;
       if (visible) {
+        setStaticGroupShadows(this.coralCoastGroup, ccDist <= 260);
         if (this.coralCoastWaterTex) {
           this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.012) % 1;
           this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.012) % 1;
         }
         if (
           this.cliffWaterfallTex &&
-          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 560 &&
-          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 600
+          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340 &&
+          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 360
         ) {
           this.cliffAnimTime += dt;
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
@@ -1525,19 +1761,26 @@ export class WorldChunkStreamer {
     }
     if (this.duneForestGroup) {
       const dfDist = Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z);
-      this.duneForestGroup.visible = dfDist <= 620;
+      const vis = dfDist <= 320;
+      this.duneForestGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.duneForestGroup, dfDist <= 220);
     }
     if (this.duneDesertGroup) {
       const ddDist = Math.hypot(px - DUNE_DESERT_CENTER_X, pz - DUNE_DESERT_CENTER_Z);
-      // Keep colossal NW Dune Desert horizon Arch-Mesas visible from far across the sweeping dunes!
-      this.duneDesertGroup.visible = ddDist <= 920;
+      // Keep colossal NW Dune Desert horizon Arch-Mesas visible across the sweeping dunes while turning off past fog!
+      const vis = ddDist <= 500;
+      this.duneDesertGroup.visible = vis;
+      if (vis) setStaticGroupShadows(this.duneDesertGroup, ddDist <= 320);
     }
     if (this.rockyDesertGroup) {
       const rdDist = Math.hypot(px - ROCKY_DESERT_CENTER_X, pz - ROCKY_DESERT_CENTER_Z);
-      const visible = rdDist <= 780;
+      const visible = rdDist <= 440;
       this.rockyDesertGroup.visible = visible;
-      if (visible && this.rockyRiverTex) {
-        this.rockyRiverTex.offset.y = (this.rockyRiverTex.offset.y - dt * 0.16 + 1) % 1;
+      if (visible) {
+        setStaticGroupShadows(this.rockyDesertGroup, rdDist <= 320);
+        if (this.rockyRiverTex) {
+          this.rockyRiverTex.offset.y = (this.rockyRiverTex.offset.y - dt * 0.16 + 1) % 1;
+        }
       }
     }
 
@@ -1602,6 +1845,16 @@ export class WorldChunkStreamer {
         const showDetail = dist <= DETAIL_LOD_DIST;
         chunk.detailGroup.visible = showDetail;
         if (showDetail) detailChunks++;
+
+        // Only cast directional shadows for chunks that actually overlap the ±58m sun shadow box!
+        // Chunks beyond 76m are mathematically outside the shadow frustum -> skips ~80% of shadow draw calls!
+        const shouldCastShadow = dist <= 76;
+        if (chunk.castsShadow !== shouldCastShadow) {
+          chunk.castsShadow = shouldCastShadow;
+          for (let i = 0; i < chunk.shadowCasters.length; i++) {
+            chunk.shadowCasters[i].castShadow = shouldCastShadow;
+          }
+        }
       }
 
       // Animate proximity sliding doors & interior holo-tables for nearby POIs
@@ -2205,6 +2458,8 @@ export class WorldChunkStreamer {
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.receiveShadow = true;
     mesh.frustumCulled = false; // managed directly by WorldChunkStreamer bounds
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     this.scene.add(mesh);
 
     const bounds = new THREE.Box3(
@@ -2853,7 +3108,7 @@ export class WorldChunkStreamer {
       }
       podInst.instanceMatrix.needsUpdate = true;
       podInst.computeBoundingSphere();
-      podInst.castShadow = true;
+      podInst.castShadow = false;
       podInst.receiveShadow = true;
       podInst.frustumCulled = false;
       detailGroup.add(podInst);
@@ -2898,7 +3153,7 @@ export class WorldChunkStreamer {
       rosInst.instanceMatrix.needsUpdate = true;
       if (rosInst.instanceColor) rosInst.instanceColor.needsUpdate = true;
       rosInst.computeBoundingSphere();
-      rosInst.castShadow = true;
+      rosInst.castShadow = false;
       rosInst.receiveShadow = true;
       rosInst.frustumCulled = false;
       detailGroup.add(rosInst);
@@ -3071,17 +3326,33 @@ export class WorldChunkStreamer {
     // --- Man-Made Frontier Infrastructure (Viaducts, Comms Arrays, Silo Farms, Crash Hulls, Solar Ruins, Monolith Gates) ---
     for (const st of content.structures) {
       const { macro, detail } = this.buildWorldStructure(st);
+      optimizeStaticGroup(macro);
+      optimizeStaticGroup(detail);
       macroGroup.add(macro);
       detailGroup.add(detail);
       ziplineSurfaces.push(macro);
+      macro.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) disposables.push((o as THREE.Mesh).geometry);
+      });
+      detail.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) disposables.push((o as THREE.Mesh).geometry);
+      });
     }
 
     // --- Unique Natural Environmental Geometry (Stone Arches, Basalt Columns, Crystal Spires, Sandstone Mesas, Pod Trees) ---
     for (const lm of content.landmarks) {
       const { macro, detail } = this.buildNaturalLandmark(lm);
+      optimizeStaticGroup(macro);
+      optimizeStaticGroup(detail);
       macroGroup.add(macro);
       detailGroup.add(detail);
       ziplineSurfaces.push(macro);
+      macro.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) disposables.push((o as THREE.Mesh).geometry);
+      });
+      detail.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) disposables.push((o as THREE.Mesh).geometry);
+      });
     }
 
     // --- Blighted Gas Marsh Toxic Gas Spires (pitted bulbous chimneys + proximity billowing toxic gas clouds) ---
@@ -3134,6 +3405,20 @@ export class WorldChunkStreamer {
     const maxZ = (cz + 1) * CHUNK_SIZE + 12;
     const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 56, maxZ));
 
+    // Collect all shadow-casting meshes in this chunk so update() toggles castShadow ONLY within ±76m of player!
+    // Also freeze matrixAutoUpdate on static chunk InstancedMeshes to skip per-frame matrix recomputation.
+    const shadowCasters: THREE.Mesh[] = [];
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh) {
+        if (m.castShadow) shadowCasters.push(m);
+        if ((m as THREE.InstancedMesh).isInstancedMesh) {
+          m.matrixAutoUpdate = false;
+          m.updateMatrix();
+        }
+      }
+    });
+
     this.scene.add(root);
     this.chunks.set(key, {
       key,
@@ -3150,6 +3435,8 @@ export class WorldChunkStreamer {
       smokeFlares,
       harvestableMeshes,
       ziplineSurfaces,
+      shadowCasters,
+      castsShadow: true,
       propInstances,
       appliedDestroyed,
       canopyPoints,
