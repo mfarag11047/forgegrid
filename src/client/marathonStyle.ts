@@ -999,12 +999,12 @@ export function createBlastDoorLowerHazardTexture(): THREE.CanvasTexture {
  * "+" registration crosshairs, lower-left WARNING hazard badge, and diagonal sheen.
  */
 export function createArmoredFenceGlassTexture(): THREE.CanvasTexture {
-  const key = 'ar08_armored_fence_glass';
+  const key = 'ar08_armored_fence_glass_v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
   const w = 512;
-  const h = 384;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -1021,13 +1021,13 @@ export function createArmoredFenceGlassTexture(): THREE.CanvasTexture {
   // Subtle etched technical micro-grid matrix across the armored glazing
   ctx.strokeStyle = 'rgba(215, 245, 248, 0.12)';
   ctx.lineWidth = 1;
-  for (let x = 16; x < w; x += 14) {
+  for (let x = 16; x < w; x += 16) {
     ctx.beginPath();
     ctx.moveTo(x, 12);
     ctx.lineTo(x, h - 12);
     ctx.stroke();
   }
-  for (let y = 16; y < h; y += 14) {
+  for (let y = 16; y < h; y += 16) {
     ctx.beginPath();
     ctx.moveTo(12, y);
     ctx.lineTo(w - 12, y);
@@ -1064,80 +1064,80 @@ export function createArmoredFenceGlassTexture(): THREE.CanvasTexture {
     ctx.stroke();
   };
   ctx.strokeStyle = 'rgba(224, 248, 250, 0.34)';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.5;
   for (const [cx, cy] of [
-    [52, 206],
-    [76, 192],
-    [76, 220],
-    [52, 234],
-    [100, 206],
-    [442, 82],
-    [464, 69],
-    [464, 95],
-    [442, 108],
+    [56, 266],
+    [82, 250],
+    [82, 282],
+    [56, 298],
+    [108, 266],
+    [438, 102],
+    [462, 88],
+    [462, 116],
+    [438, 130],
   ]) {
-    drawHex(cx, cy, 13);
+    drawHex(cx, cy, 14);
   }
 
   // Bold frosted-white upper-left stencil "AR-08" + "TRAXUS // PERIMETER"
   ctx.fillStyle = 'rgba(242, 248, 250, 0.92)';
   ctx.textAlign = 'left';
-  ctx.font = '900 56px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('AR-08', 28, 72);
+  ctx.font = '900 62px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-08', 28, 82);
 
-  ctx.font = '800 16px Consolas, "Courier New", monospace';
+  ctx.font = '800 18px Consolas, "Courier New", monospace';
   ctx.fillStyle = 'rgba(232, 246, 248, 0.85)';
-  ctx.fillText('TRAXUS // PERIMETER', 30, 96);
+  ctx.fillText('TRAXUS // PERIMETER', 30, 108);
 
   // Secondary lower-right stamp "AR-08 / TRAXUS // PERIMETER" + caution triangle
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(242, 248, 250, 0.88)';
-  ctx.font = '900 26px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('AR-08', w - 28, h - 62);
-  ctx.font = '700 10px Consolas, "Courier New", monospace';
-  ctx.fillText('TRAXUS // PERIMETER', w - 28, h - 48);
+  ctx.font = '900 28px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AR-08', w - 28, h - 66);
+  ctx.font = '700 11px Consolas, "Courier New", monospace';
+  ctx.fillText('TRAXUS // PERIMETER', w - 28, h - 50);
 
   ctx.strokeStyle = 'rgba(232, 246, 248, 0.78)';
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.moveTo(w - 118, h - 22);
-  ctx.lineTo(w - 109, h - 38);
-  ctx.lineTo(w - 100, h - 22);
+  ctx.moveTo(w - 122, h - 22);
+  ctx.lineTo(w - 112, h - 40);
+  ctx.lineTo(w - 102, h - 22);
   ctx.closePath();
   ctx.stroke();
 
   // Crisp "+" registration crosshairs in center and perimeter quadrants
   const drawCross = (cx: number, cy: number) => {
     ctx.fillStyle = 'rgba(240, 250, 252, 0.76)';
-    ctx.fillRect(cx - 6, cy - 1, 12, 2);
-    ctx.fillRect(cx - 1, cy - 6, 2, 12);
+    ctx.fillRect(cx - 7, cy - 1.2, 14, 2.4);
+    ctx.fillRect(cx - 1.2, cy - 7, 2.4, 14);
   };
   drawCross(w * 0.5, h * 0.44);
-  drawCross(w * 0.5, h * 0.78);
-  drawCross(36, 132);
-  drawCross(w - 36, 132);
-  drawCross(36, h - 84);
-  drawCross(w - 36, h - 84);
+  drawCross(w * 0.5, h * 0.76);
+  drawCross(36, 156);
+  drawCross(w - 36, 156);
+  drawCross(36, h - 98);
+  drawCross(w - 36, h - 98);
 
   // Lower-left dark WARNING + diagonal hazard stripes badge
   ctx.fillStyle = 'rgba(18, 24, 31, 0.86)';
-  ctx.fillRect(34, h - 54, 74, 18);
+  ctx.fillRect(34, h - 58, 78, 20);
   ctx.fillStyle = '#eceff2';
   ctx.textAlign = 'left';
-  ctx.font = '800 11px Consolas, "Courier New", monospace';
-  ctx.fillText('▲ WARNING', 39, h - 41);
+  ctx.font = '800 12px Consolas, "Courier New", monospace';
+  ctx.fillText('▲ WARNING', 39, h - 44);
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(34, h - 33, 74, 11);
+  ctx.rect(34, h - 35, 78, 12);
   ctx.clip();
   ctx.fillStyle = 'rgba(18, 24, 31, 0.88)';
-  for (let x = 22; x < 120; x += 14) {
+  for (let x = 22; x < 126; x += 14) {
     ctx.beginPath();
-    ctx.moveTo(x, h - 22);
-    ctx.lineTo(x + 7, h - 22);
-    ctx.lineTo(x + 14, h - 33);
-    ctx.lineTo(x + 7, h - 33);
+    ctx.moveTo(x, h - 23);
+    ctx.lineTo(x + 7, h - 23);
+    ctx.lineTo(x + 14, h - 35);
+    ctx.lineTo(x + 7, h - 35);
     ctx.closePath();
     ctx.fill();
   }

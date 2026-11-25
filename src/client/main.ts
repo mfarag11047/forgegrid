@@ -33,8 +33,10 @@ import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
+  getStructureWorldCenter,
   isStructureType,
   MAX_STRUCTURE_LEVEL,
+  STRUCTURE_HALF,
   structureKey,
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
@@ -1457,18 +1459,19 @@ function findInteractableBlastDoor(
       return { key: target.structureKey, doorOpen: Boolean(st.doorOpen) };
     }
   }
-  // Proximity + facing fallback so you can press [E] while facing an open doorway or button jamb
+  // Proximity + facing fallback so you can press [E] while facing an open 4m×4m doorway or button jamb
   const lookX = -Math.sin(controller.yaw);
   const lookZ = -Math.cos(controller.yaw);
   let bestKey: string | null = null;
   let bestOpen = false;
-  let bestDist = 3.2;
+  let bestDist = 4.5;
   for (const [sKey, s] of Object.entries(state.structures)) {
     if (s.type !== 'blast_door') continue;
     const { dx, dz } = dirDelta(s.dir);
-    const doorX = s.gx * TILE_SIZE + dx * (TILE_SIZE * 0.5 - 0.12);
-    const doorZ = s.gz * TILE_SIZE + dz * (TILE_SIZE * 0.5 - 0.12);
-    const doorY = s.level * FLOOR_HEIGHT + 1.0;
+    const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
+    const doorX = cx + dx * (STRUCTURE_HALF - 0.24);
+    const doorZ = cz + dz * (STRUCTURE_HALF - 0.24);
+    const doorY = s.level * FLOOR_HEIGHT + 1.6;
     const dist = Math.hypot(doorX - controller.position.x, doorY - controller.position.y, doorZ - controller.position.z);
     if (dist > bestDist) continue;
     const horizLen = Math.hypot(doorX - controller.position.x, doorZ - controller.position.z);

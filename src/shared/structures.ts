@@ -1,22 +1,42 @@
 import { Dir, dirDelta, StructureEntity, StructureType, TILE_SIZE, WorldState } from './types';
 import { getTerrainHeight } from './worldGen';
 
-/** Vertical height of one Foundation / Ramp level in meters (2m wide × 1m tall -> 26.57° Satisfactory ramp incline). */
-export const FLOOR_HEIGHT = 1.0;
-/** Vertical height of standard Factory Walls, Glass Windows & Blast Doors in meters (2 floor levels). */
-export const WALL_HEIGHT = 2.0;
-/** Vertical height of the AR-08 Armored Glass Perimeter Fence in meters (~1.42m defensive waist-to-shoulder barrier). */
-export const FENCE_HEIGHT = 1.42;
-/** Maximum buildable architectural elevation level (24m above datum). */
+/** Number of factory grid tiles spanned along X and Z by one architectural block (2×2 tiles = 4m × 4m). */
+export const STRUCTURE_SPAN_TILES = 2;
+/** World width & depth of one modular architectural block in meters (4.0m). */
+export const STRUCTURE_SIZE = TILE_SIZE * STRUCTURE_SPAN_TILES;
+/** Half-width of one modular architectural block in meters (2.0m). */
+export const STRUCTURE_HALF = STRUCTURE_SIZE * 0.5;
+/** Vertical height of one Foundation / Ramp level in meters (4m wide × 2m tall -> 26.57° Satisfactory ramp incline). */
+export const FLOOR_HEIGHT = 2.0;
+/** Vertical height of Factory Walls, Glass Windows, Blast Doors & Armored Fences in meters (2 floor levels = 4.0m). */
+export const WALL_HEIGHT = 4.0;
+/** AR-08 Armored Glass Perimeter Fence matches full wall height (4.0m). */
+export const FENCE_HEIGHT = WALL_HEIGHT;
+/** Maximum buildable architectural elevation level (48m above datum). */
 export const MAX_STRUCTURE_LEVEL = 24;
-/** Exact ramp incline angle in radians (`atan2(1, 2) ≈ 26.565°`). */
-export const RAMP_PITCH_RAD = Math.atan2(FLOOR_HEIGHT, TILE_SIZE);
-/** Hypotenuse stretch factor along a ramp (`sqrt(2^2 + 1^2) / 2 ≈ 1.11803`). */
-export const RAMP_HYPOT_SCALE = Math.hypot(TILE_SIZE, FLOOR_HEIGHT) / TILE_SIZE;
+/** Exact ramp incline angle in radians (`atan2(2, 4) ≈ 26.565°`). */
+export const RAMP_PITCH_RAD = Math.atan2(FLOOR_HEIGHT, STRUCTURE_SIZE);
+/** Hypotenuse stretch factor along a ramp (`sqrt(4^2 + 2^2) / 4 ≈ 1.11803`). */
+export const RAMP_HYPOT_SCALE = Math.hypot(STRUCTURE_SIZE, FLOOR_HEIGHT) / STRUCTURE_SIZE;
+
+/** Snaps any factory tile index to its owning 2×2 architectural cell origin (even integer). */
+export function snapStructureGrid(g: number): number {
+  return Math.floor(g / STRUCTURE_SPAN_TILES) * STRUCTURE_SPAN_TILES;
+}
+
+/** Returns the exact world XZ center of a 2×2 architectural block anchored at `(gx, gz)`. */
+export function getStructureWorldCenter(gx: number, gz: number): { cx: number; cz: number } {
+  return {
+    cx: (gx + (STRUCTURE_SPAN_TILES - 1) * 0.5) * TILE_SIZE,
+    cz: (gz + (STRUCTURE_SPAN_TILES - 1) * 0.5) * TILE_SIZE,
+  };
+}
 
 /** Computes the snapped world-grid elevation level for placing a structure on natural terrain at `(gx, gz)`. */
 export function getGroundStructureLevel(gx: number, gz: number): number {
-  const ty = getTerrainHeight(gx * TILE_SIZE, gz * TILE_SIZE);
+  const { cx, cz } = getStructureWorldCenter(snapStructureGrid(gx), snapStructureGrid(gz));
+  const ty = getTerrainHeight(cx, cz);
   return Math.max(0, Math.min(MAX_STRUCTURE_LEVEL, Math.floor(ty / FLOOR_HEIGHT)));
 }
 
@@ -89,7 +109,8 @@ export function getFactorySurfaceInfo(state: WorldState, gx: number, gz: number)
 
   let topFloor: StructureEntity | undefined;
   for (const s of Object.values(state.structures)) {
-    if (s.gx !== gx || s.gz !== gz || !isFloorStructure(s.type)) continue;
+    if (!isFloorStructure(s.type)) continue;
+    if (gx < s.gx || gx >= s.gx + STRUCTURE_SPAN_TILES || gz < s.gz || gz >= s.gz + STRUCTURE_SPAN_TILES) continue;
     if (!topFloor || s.level > topFloor.level) {
       topFloor = s;
     }
@@ -106,10 +127,14 @@ export function getFactorySurfaceInfo(state: WorldState, gx: number, gz: number)
 
   const baseY = topFloor.level * FLOOR_HEIGHT;
   if (topFloor.type === 'ramp') {
-    const lowY = baseY;
-    const highY = baseY + FLOOR_HEIGHT;
+    // Each 4m×2m ramp spans 2 factory tiles along its incline: sample exact tile sub-segment heights!
+    const { dx, dz } = dirDelta(topFloor.dir);
+    const halfTile = TILE_SIZE * 0.5;
+    const centerY = getRampSurfaceYAtPoint(topFloor, wx, wz);
+    const lowY = getRampSurfaceYAtPoint(topFloor, wx - dx * halfTile, wz - dz * halfTile);
+    const highY = getRampSurfaceYAtPoint(topFloor, wx + dx * halfTile, wz + dz * halfTile);
     return {
-      centerY: baseY + FLOOR_HEIGHT * 0.5,
+      centerY,
       lowY,
       highY,
       topLevel: topFloor.level,
@@ -129,16 +154,15 @@ export function getFactorySurfaceInfo(state: WorldState, gx: number, gz: number)
 }
 
 /**
- * Computes exact world Y along a Ramp structure at world point `(px, pz)`.
+ * Computes exact world Y along a 4m×2m Ramp structure at world point `(px, pz)`.
  * `t = 0` at the ramp's low back edge, `t = 1` at the ramp's high front edge (`ramp.dir`).
  */
 export function getRampSurfaceYAtPoint(ramp: StructureEntity, px: number, pz: number): number {
-  const cx = ramp.gx * TILE_SIZE;
-  const cz = ramp.gz * TILE_SIZE;
+  const { cx, cz } = getStructureWorldCenter(ramp.gx, ramp.gz);
   const baseY = ramp.level * FLOOR_HEIGHT;
   const { dx, dz } = dirDelta(ramp.dir);
   // Project local offset onto ramp uphill direction: -1 at back edge -> +1 at front edge
-  const proj = ((px - cx) * dx + (pz - cz) * dz) / (TILE_SIZE * 0.5);
+  const proj = ((px - cx) * dx + (pz - cz) * dz) / STRUCTURE_HALF;
   const t = Math.max(0, Math.min(1, (proj + 1) * 0.5));
   return baseY + t * FLOOR_HEIGHT;
 }

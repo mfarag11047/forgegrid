@@ -6,6 +6,8 @@ import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
+  getStructureWorldCenter,
+  STRUCTURE_HALF,
   WALL_HEIGHT,
 } from './structures';
 import { BuildingEntity, chunkPropKey, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
@@ -826,19 +828,18 @@ export function resolvePlayerCollisions(
     }
   }
 
-  // 1b. Gather nearby architectural structures (Foundations, Glass Foundations, Walls, Windows & walkable Ramps)
+  // 1b. Gather nearby architectural structures (4m×4m Foundations, Glass Foundations, Walls, Windows, Doors, Fences & Ramps)
   const nearbyRamps: StructureEntity[] = [];
   for (const s of Object.values(state.structures)) {
-    const sx = s.gx * TILE_SIZE;
-    const sz = s.gz * TILE_SIZE;
-    if (Math.abs(sx - px) > 4.2 || Math.abs(sz - pz) > 4.2) continue;
+    const { cx: sx, cz: sz } = getStructureWorldCenter(s.gx, s.gz);
+    if (Math.abs(sx - px) > 6.5 || Math.abs(sz - pz) > 6.5) continue;
     const minY = s.level * FLOOR_HEIGHT;
     if (s.type === 'foundation' || s.type === 'glass_foundation') {
       obbs.push({
         cx: sx,
         cz: sz,
-        halfX: TILE_SIZE * 0.5,
-        halfZ: TILE_SIZE * 0.5,
+        halfX: STRUCTURE_HALF,
+        halfZ: STRUCTURE_HALF,
         rotY: 0,
         minY,
         maxY: minY + FLOOR_HEIGHT,
@@ -846,35 +847,35 @@ export function resolvePlayerCollisions(
     } else if (s.type === 'ramp') {
       nearbyRamps.push(s);
     } else if (s.type === 'blast_door' && s.doorOpen) {
-      // Raised AR-07 Armored Blast Door: solid left/right armored stanchions leaving a 1.56m walk-through portal!
+      // Raised 4m×4m AR-07 Armored Blast Door: solid left/right armored stanchions leaving a 3.08m walk-through portal!
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       const rotY = -s.dir * (Math.PI / 2);
       const c = Math.cos(rotY);
       const sn = Math.sin(rotY);
       const cxBase = sx + dx * edgeOffset;
       const czBase = sz + dz * edgeOffset;
       for (const sideSign of [-1, 1] as const) {
-        const lx = sideSign * 0.89;
+        const lx = sideSign * 1.77;
         obbs.push({
           cx: cxBase + lx * c,
-          cz: czBase + lx * sn,
-          halfX: 0.11,
-          halfZ: 0.15,
+          cz: czBase - lx * sn,
+          halfX: 0.23,
+          halfZ: 0.28,
           rotY,
           minY,
           maxY: minY + WALL_HEIGHT,
         });
       }
     } else {
-      // Wall, Glass Window Wall, Ramp Wall, or Closed Blast Door snapped along tile edge `s.dir`
+      // Wall, Glass Window Wall, Ramp Wall, Armored Fence, or Closed Blast Door snapped along tile edge `s.dir`
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       obbs.push({
         cx: sx + dx * edgeOffset,
         cz: sz + dz * edgeOffset,
-        halfX: TILE_SIZE * 0.5,
-        halfZ: 0.14,
+        halfX: STRUCTURE_HALF,
+        halfZ: 0.24,
         rotY: -s.dir * (Math.PI / 2),
         minY,
         maxY:
@@ -1002,14 +1003,13 @@ export function resolvePlayerCollisions(
     }
   }
 
-  // Smooth continuous ramp climbing & descending across chained 26.6° Ramps
+  // Smooth continuous ramp climbing & descending across chained 26.6° Ramps (4m × 2m)
   for (const ramp of nearbyRamps) {
-    const rx = ramp.gx * TILE_SIZE;
-    const rz = ramp.gz * TILE_SIZE;
-    const margin = TILE_SIZE * 0.5 + PLAYER_RADIUS * 0.55;
+    const { cx: rx, cz: rz } = getStructureWorldCenter(ramp.gx, ramp.gz);
+    const margin = STRUCTURE_HALF + PLAYER_RADIUS * 0.55;
     if (Math.abs(px - rx) <= margin && Math.abs(pz - rz) <= margin) {
       const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
-      if (prevFeetY >= rampY - 0.55 && feetY <= rampY + 0.35) {
+      if (prevFeetY >= rampY - 0.65 && feetY <= rampY + 0.45) {
         supportY = Math.max(supportY, rampY);
       }
     }
@@ -1156,10 +1156,9 @@ function intersectSegmentRamp(
   bz: number,
   ramp: StructureEntity
 ): number | null {
-  const cx = ramp.gx * TILE_SIZE;
-  const cz = ramp.gz * TILE_SIZE;
+  const { cx, cz } = getStructureWorldCenter(ramp.gx, ramp.gz);
   const baseY = ramp.level * FLOOR_HEIGHT;
-  const half = TILE_SIZE * 0.5 + 0.02;
+  const half = STRUCTURE_HALF + 0.02;
 
   const wdx = bx - ax;
   const wdy = by - ay;
@@ -1272,14 +1271,13 @@ export function raycastCombatObstacles(
     }
   };
 
-  // 1. Player-built Architectural Structures (Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls, Blast Doors, Armored Fences)
+  // 1. Player-built Architectural Structures (4m×4m Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls, Blast Doors, Armored Fences)
   for (const s of Object.values(state.structures)) {
     if (ignoreGlass && (s.type === 'window_wall' || s.type === 'glass_foundation' || s.type === 'armored_fence')) {
       continue;
     }
-    const sx = s.gx * TILE_SIZE;
-    const sz = s.gz * TILE_SIZE;
-    if (sx < segMinX - 1.2 || sx > segMaxX + 1.2 || sz < segMinZ - 1.2 || sz > segMaxZ + 1.2) {
+    const { cx: sx, cz: sz } = getStructureWorldCenter(s.gx, s.gz);
+    if (sx < segMinX - 2.4 || sx > segMaxX + 2.4 || sz < segMinZ - 2.4 || sz > segMaxZ + 2.4) {
       continue;
     }
     const minY = s.level * FLOOR_HEIGHT;
@@ -1301,7 +1299,7 @@ export function raycastCombatObstacles(
           bx,
           by,
           bz,
-          { cx: sx, cz: sz, halfX: TILE_SIZE * 0.5, halfZ: TILE_SIZE * 0.5, rotY: 0, minY, maxY },
+          { cx: sx, cz: sz, halfX: STRUCTURE_HALF, halfZ: STRUCTURE_HALF, rotY: 0, minY, maxY },
           0.02
         ),
         'structure'
@@ -1309,16 +1307,16 @@ export function raycastCombatObstacles(
     } else if (s.type === 'ramp') {
       recordHit(intersectSegmentRamp(ax, ay, az, bx, by, bz, s), 'structure');
     } else if (s.type === 'blast_door' && s.doorOpen) {
-      // Open AR-07 Blast Door: only the armored side stanchions & overhead header block sight/shots; center portal is open!
+      // Open 4m×4m AR-07 Blast Door: only the armored side stanchions & overhead header block sight/shots; center portal is open!
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       const rotY = -s.dir * (Math.PI / 2);
       const c = Math.cos(rotY);
       const sn = Math.sin(rotY);
       const cxBase = sx + dx * edgeOffset;
       const czBase = sz + dz * edgeOffset;
       for (const sideSign of [-1, 1] as const) {
-        const lx = sideSign * 0.89;
+        const lx = sideSign * 1.77;
         recordHit(
           intersectSegmentOBB(
             ax,
@@ -1329,9 +1327,9 @@ export function raycastCombatObstacles(
             bz,
             {
               cx: cxBase + lx * c,
-              cz: czBase + lx * sn,
-              halfX: 0.11,
-              halfZ: 0.15,
+              cz: czBase - lx * sn,
+              halfX: 0.23,
+              halfZ: 0.28,
               rotY,
               minY,
               maxY,
@@ -1353,11 +1351,11 @@ export function raycastCombatObstacles(
           {
             cx: cxBase,
             cz: czBase,
-            halfX: TILE_SIZE * 0.5,
-            halfZ: 0.16,
+            halfX: STRUCTURE_HALF,
+            halfZ: 0.3,
             rotY,
-            minY: minY + 1.82,
-            maxY: minY + WALL_HEIGHT + 0.06,
+            minY: minY + 3.64,
+            maxY: minY + WALL_HEIGHT + 0.12,
           },
           0.01
         ),
@@ -1365,7 +1363,7 @@ export function raycastCombatObstacles(
       );
     } else {
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       recordHit(
         intersectSegmentOBB(
           ax,
@@ -1377,8 +1375,8 @@ export function raycastCombatObstacles(
           {
             cx: sx + dx * edgeOffset,
             cz: sz + dz * edgeOffset,
-            halfX: TILE_SIZE * 0.5,
-            halfZ: 0.14,
+            halfX: STRUCTURE_HALF,
+            halfZ: 0.24,
             rotY: -s.dir * (Math.PI / 2),
             minY,
             maxY,
@@ -1499,16 +1497,15 @@ export function resolveEnemyMovement(
   const nearbyRamps: StructureEntity[] = [];
 
   for (const s of Object.values(state.structures)) {
-    const sx = s.gx * TILE_SIZE;
-    const sz = s.gz * TILE_SIZE;
-    if (Math.abs(sx - px) > 3.6 || Math.abs(sz - pz) > 3.6) continue;
+    const { cx: sx, cz: sz } = getStructureWorldCenter(s.gx, s.gz);
+    if (Math.abs(sx - px) > 5.8 || Math.abs(sz - pz) > 5.8) continue;
     const minY = s.level * FLOOR_HEIGHT;
     if (s.type === 'foundation' || s.type === 'glass_foundation') {
       obbs.push({
         cx: sx,
         cz: sz,
-        halfX: TILE_SIZE * 0.5,
-        halfZ: TILE_SIZE * 0.5,
+        halfX: STRUCTURE_HALF,
+        halfZ: STRUCTURE_HALF,
         rotY: 0,
         minY,
         maxY: minY + FLOOR_HEIGHT,
@@ -1517,19 +1514,19 @@ export function resolveEnemyMovement(
       nearbyRamps.push(s);
     } else if (s.type === 'blast_door' && s.doorOpen) {
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       const rotY = -s.dir * (Math.PI / 2);
       const c = Math.cos(rotY);
       const sn = Math.sin(rotY);
       const cxBase = sx + dx * edgeOffset;
       const czBase = sz + dz * edgeOffset;
       for (const sideSign of [-1, 1] as const) {
-        const lx = sideSign * 0.89;
+        const lx = sideSign * 1.77;
         obbs.push({
           cx: cxBase + lx * c,
-          cz: czBase + lx * sn,
-          halfX: 0.11,
-          halfZ: 0.15,
+          cz: czBase - lx * sn,
+          halfX: 0.23,
+          halfZ: 0.28,
           rotY,
           minY,
           maxY: minY + WALL_HEIGHT,
@@ -1537,12 +1534,12 @@ export function resolveEnemyMovement(
       }
     } else {
       const { dx, dz } = dirDelta(s.dir);
-      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      const edgeOffset = STRUCTURE_HALF - 0.24;
       obbs.push({
         cx: sx + dx * edgeOffset,
         cz: sz + dz * edgeOffset,
-        halfX: TILE_SIZE * 0.5,
-        halfZ: 0.14,
+        halfX: STRUCTURE_HALF,
+        halfZ: 0.24,
         rotY: -s.dir * (Math.PI / 2),
         minY,
         maxY:
@@ -1623,9 +1620,8 @@ export function resolveEnemyMovement(
     }
   }
   for (const ramp of nearbyRamps) {
-    const rx = ramp.gx * TILE_SIZE;
-    const rz = ramp.gz * TILE_SIZE;
-    if (Math.abs(px - rx) <= TILE_SIZE * 0.5 + 0.2 && Math.abs(pz - rz) <= TILE_SIZE * 0.5 + 0.2) {
+    const { cx: rx, cz: rz } = getStructureWorldCenter(ramp.gx, ramp.gz);
+    if (Math.abs(px - rx) <= STRUCTURE_HALF + 0.25 && Math.abs(pz - rz) <= STRUCTURE_HALF + 0.25) {
       const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
       if (feetY >= rampY - 0.65 && rampY <= feetY + 0.65) {
         supportY = Math.max(supportY, rampY);

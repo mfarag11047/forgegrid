@@ -31,9 +31,12 @@ import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
+  getStructureWorldCenter,
   isStructureType,
   RAMP_HYPOT_SCALE,
   RAMP_PITCH_RAD,
+  STRUCTURE_SIZE,
+  STRUCTURE_SPAN_TILES,
   WALL_HEIGHT,
 } from '../shared/structures';
 import {
@@ -1268,8 +1271,7 @@ export class WorldRenderer {
     }
     for (const [sKey, s] of Object.entries(state.structures)) {
       let sGroup = this.structureMeshes.get(sKey);
-      const swx = s.gx * TILE_SIZE;
-      const swz = s.gz * TILE_SIZE;
+      const { cx: swx, cz: swz } = getStructureWorldCenter(s.gx, s.gz);
       const sBaseY = s.level * FLOOR_HEIGHT;
       // Auto-match Ramp Wall slope direction to the left OR right side of any Ramp on the same tile!
       let mirrorRampWall = false;
@@ -1798,13 +1800,13 @@ export class WorldRenderer {
       sink: 6.52,
       shell_armory: 4.05,
       telemetry_lab: 4.65,
-      foundation: 1.0,
-      ramp: 1.0,
-      glass_foundation: 1.0,
-      wall: 2.0,
-      window_wall: 2.0,
-      ramp_wall: 1.0,
-      blast_door: 2.0,
+      foundation: FLOOR_HEIGHT,
+      ramp: FLOOR_HEIGHT,
+      glass_foundation: FLOOR_HEIGHT,
+      wall: WALL_HEIGHT,
+      window_wall: WALL_HEIGHT,
+      ramp_wall: FLOOR_HEIGHT,
+      blast_door: WALL_HEIGHT,
       armored_fence: FENCE_HEIGHT,
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
@@ -3356,10 +3358,10 @@ export class WorldRenderer {
       // Plug dead-horizontal into machine chutes and flat foundations, curving smoothly away onto hills!
       slope = 0;
     } else if (bAlignedRamp && aAlignedRamp) {
-      slope = bSurf.rampDir === flowDir ? FLOOR_HEIGHT / TILE_SIZE : -FLOOR_HEIGHT / TILE_SIZE;
+      slope = bSurf.rampDir === flowDir ? FLOOR_HEIGHT / STRUCTURE_SIZE : -FLOOR_HEIGHT / STRUCTURE_SIZE;
     } else if (bAlignedRamp || aAlignedRamp) {
       const rDir = bAlignedRamp ? bSurf.rampDir! : aSurf.rampDir!;
-      slope = rDir === flowDir ? FLOOR_HEIGHT / TILE_SIZE : -FLOOR_HEIGHT / TILE_SIZE;
+      slope = rDir === flowDir ? FLOOR_HEIGHT / STRUCTURE_SIZE : -FLOOR_HEIGHT / STRUCTURE_SIZE;
     } else {
       const yPrev = getTerrainHeight(edgeX - fx * 1.0, edgeZ - fz * 1.0);
       const yNext = getTerrainHeight(edgeX + fx * 1.0, edgeZ + fz * 1.0);
@@ -3613,15 +3615,14 @@ export class WorldRenderer {
       this.scene.add(this.structureGhostGroup);
     }
 
-    const wx = ghost.gx * TILE_SIZE;
-    const wz = ghost.gz * TILE_SIZE;
+    const { cx: wx, cz: wz } = getStructureWorldCenter(ghost.gx, ghost.gz);
     const baseY = ghost.level * FLOOR_HEIGHT;
     this.structureGhostGroup.visible = true;
     this.structureGhostGroup.position.set(wx, baseY + 0.015, wz);
     this.structureGhostGroup.rotation.y = -ghost.dir * (Math.PI / 2);
 
     this.buildGridOverlay.visible = true;
-    this.buildGridOverlay.scale.set(1, 1, 1);
+    this.buildGridOverlay.scale.set(STRUCTURE_SPAN_TILES, STRUCTURE_SPAN_TILES, 1);
     this.buildGridOverlay.position.set(wx, baseY + 0.04, wz);
 
     const tint = ghost.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
@@ -3800,7 +3801,7 @@ export class WorldRenderer {
       bSurf.rampDir !== undefined && (bSurf.rampDir === outDir || ((bSurf.rampDir + 2) % 4) === outDir);
     const aAlignedRamp =
       aSurf.rampDir !== undefined && (aSurf.rampDir === outDir || ((aSurf.rampDir + 2) % 4) === outDir);
-    const rampSlopeMag = FLOOR_HEIGHT / TILE_SIZE;
+    const rampSlopeMag = FLOOR_HEIGHT / STRUCTURE_SIZE;
 
     if (bMachineY !== null || aMachineY !== null || bFlatStruct || aFlatStruct) {
       // Dock dead-horizontal into machine pipe flanges and flat foundations, curving smoothly away onto hills!
@@ -5593,6 +5594,25 @@ export class WorldRenderer {
    * - `ramp_wall` (2m×1m sloped amber-orange side wedge + angled glass railing)
    */
   private createStructureMesh(type: StructureType, mirrorX = false): THREE.Group {
+    const root = new THREE.Group();
+    const inner = this.buildStructureMeshCanonical(type, mirrorX);
+    inner.scale.setScalar(STRUCTURE_SPAN_TILES);
+    root.add(inner);
+    if (inner.userData.doorRig) {
+      root.userData.doorRig = inner.userData.doorRig;
+    }
+    return root;
+  }
+
+  /**
+   * Builds each architectural block in canonical unit-grid coordinates (2m × 1m floors/ramps,
+   * 2m × 2m walls/windows/blast doors/armored glass fences), then uniformly scaled ×2 by
+   * `createStructureMesh` into monumental 4m × 4m × 2m decks and 4m × 4m walls!
+   */
+  private buildStructureMeshCanonical(type: StructureType, mirrorX = false): THREE.Group {
+    const FLOOR_HEIGHT = 1.0;
+    const WALL_HEIGHT = 2.0;
+    const FENCE_HEIGHT = 2.0;
     const group = new THREE.Group();
     const concreteMat = new THREE.MeshStandardMaterial({
       map: createMarathonDeckTexture(),
@@ -6647,9 +6667,10 @@ export class WorldRenderer {
         group.add(ledStrip);
 
         // 5. Tactile Wall-Mounted Manual Push-Button Actuator Console on the right-hand jamb of EACH face!
+        // Placed at canonical y = 0.72 -> 1.44m world chest/hand height on the monumental 4m × 4m bulkhead!
         const consoleGroup = new THREE.Group();
         const btnX = faceSign > 0 ? 0.885 : -0.885;
-        consoleGroup.position.set(btnX, 0.88, zEdge + faceSign * 0.145);
+        consoleGroup.position.set(btnX, 0.72, zEdge + faceSign * 0.145);
         if (faceSign < 0) consoleGroup.rotation.y = Math.PI;
 
         const shroud = new THREE.Mesh(
@@ -6925,9 +6946,10 @@ export class WorldRenderer {
       }
 
       // 4. Recessed Inner Dark Glass Retaining Channel + Thick Dual-Face Cyan-Teal Armored Glass Pane
-      const glassCenterY = 0.755;
+      // Spans full wall height (canonical 1.70m -> 3.40m tall laminated armored glass inside 4m×4m frame!)
+      const glassCenterY = 0.165 + (fh - 0.115 - 0.165) * 0.5;
       const glassW = 1.59;
-      const glassH = 1.12;
+      const glassH = fh - 0.3;
       for (const sx of [-1, 1] as const) {
         const sideTrack = new THREE.Mesh(new THREE.BoxGeometry(0.03, glassH + 0.04, 0.09), darkSteelMat);
         sideTrack.position.set(sx * 0.79, glassCenterY, zEdge);
@@ -17401,7 +17423,7 @@ export class WorldRenderer {
       window_wall: { azimuthDeg: 28, elev: 0.3, zoom: 1.64 },
       ramp_wall: { azimuthDeg: 24, elev: 0.28, zoom: 1.56 },
       blast_door: { azimuthDeg: 28, elev: 0.26, zoom: 1.64 },
-      armored_fence: { azimuthDeg: 28, elev: 0.26, zoom: 1.52 },
+      armored_fence: { azimuthDeg: 28, elev: 0.26, zoom: 1.64 },
     };
 
     const preset = THUMB_PRESETS[type] ?? { azimuthDeg: 32, elev: 0.54, zoom: 1.58 };

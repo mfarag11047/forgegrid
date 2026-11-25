@@ -3,12 +3,16 @@ import {
   FLOOR_HEIGHT,
   getGroundStructureLevel,
   getStructureSlot,
+  getStructureWorldCenter,
   isFloorStructure,
   MAX_STRUCTURE_LEVEL,
+  snapStructureGrid,
+  STRUCTURE_HALF,
+  STRUCTURE_SPAN_TILES,
   structureKey,
   WALL_HEIGHT,
 } from './structures';
-import { Dir, dirDelta, StructureEntity, StructureType, TILE_SIZE, WorldState } from './types';
+import { Dir, dirDelta, StructureEntity, StructureType, WorldState } from './types';
 
 export interface AimRay3D {
   ox: number;
@@ -147,27 +151,26 @@ function intersectRayAabb(ray: AimRay3D, b: Aabb3): BoxHit | null {
  * Ensures clean cardinal side-face normals AND accurate sloped top-face hits.
  */
 function intersectRayRamp(ray: AimRay3D, s: StructureEntity): BoxHit | null {
-  const cx = s.gx * TILE_SIZE;
-  const cz = s.gz * TILE_SIZE;
+  const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
   const baseY = s.level * FLOOR_HEIGHT;
   const boxHit = intersectRayAabb(ray, {
-    minX: cx - 1,
+    minX: cx - STRUCTURE_HALF,
     minY: baseY,
-    minZ: cz - 1,
-    maxX: cx + 1,
+    minZ: cz - STRUCTURE_HALF,
+    maxX: cx + STRUCTURE_HALF,
     maxY: baseY + FLOOR_HEIGHT,
-    maxZ: cz + 1,
+    maxZ: cz + STRUCTURE_HALF,
   });
   if (!boxHit) return null;
 
-  // Clip against sloped plane: (y - baseY) - 0.5 * (1 + rdx*(x - cx) + rdz*(z - cz)) <= 0
-  // Plane normal (unnormalized): n = (-0.5 * rdx, 1, -0.5 * rdz)
+  // Clip against sloped plane: (y - baseY) - (FLOOR_HEIGHT * 0.5) * (1 + (rdx*(x - cx) + rdz*(z - cz)) / STRUCTURE_HALF) <= 0
+  // Since FLOOR_HEIGHT / (2 * STRUCTURE_HALF) = 2 / 4 = 0.5, plane normal is (-0.5 * rdx, 1, -0.5 * rdz)
   const { dx: rdx, dz: rdz } = dirDelta(s.dir);
-  const pnx = -0.5 * rdx;
+  const slope = (FLOOR_HEIGHT * 0.5) / STRUCTURE_HALF;
+  const pnx = -slope * rdx;
   const pny = 1.0;
-  const pnz = -0.5 * rdz;
-  // f(P) = n . (P - P0) where P0 = (cx, baseY + 0.5, cz)
-  const f0 = pnx * (ray.ox - cx) + pny * (ray.oy - (baseY + 0.5)) + pnz * (ray.oz - cz);
+  const pnz = -slope * rdz;
+  const f0 = pnx * (ray.ox - cx) + pny * (ray.oy - (baseY + FLOOR_HEIGHT * 0.5)) + pnz * (ray.oz - cz);
   const denom = pnx * ray.dx + pny * ray.dy + pnz * ray.dz;
 
   let tMin = boxHit.tEnter;
@@ -181,7 +184,6 @@ function intersectRayRamp(ray: AimRay3D, s: StructureEntity): BoxHit | null {
   } else {
     const tPlane = -f0 / denom;
     if (denom < 0) {
-      // Entering half-space f <= 0 from above
       if (tPlane > tMin) {
         tMin = tPlane;
         const invLen = 1 / Math.hypot(pnx, pny, pnz);
@@ -190,7 +192,6 @@ function intersectRayRamp(ray: AimRay3D, s: StructureEntity): BoxHit | null {
         nz = pnz * invLen;
       }
     } else {
-      // Exiting half-space f <= 0 upward
       if (tPlane < tMax) tMax = tPlane;
     }
     if (tMin > tMax || tMax < 0) return null;
@@ -200,15 +201,15 @@ function intersectRayRamp(ray: AimRay3D, s: StructureEntity): BoxHit | null {
 }
 
 function getWallAabb(gx: number, gz: number, level: number, dir: Dir, type: StructureType, halfThick: number): Aabb3 {
-  const cx = gx * TILE_SIZE;
-  const cz = gz * TILE_SIZE;
+  const { cx, cz } = getStructureWorldCenter(gx, gz);
   const baseY = level * FLOOR_HEIGHT;
-  const h = type === 'ramp_wall' ? FLOOR_HEIGHT + 0.85 : type === 'armored_fence' ? FENCE_HEIGHT : WALL_HEIGHT;
+  const h = type === 'ramp_wall' ? FLOOR_HEIGHT + 1.15 : type === 'armored_fence' ? FENCE_HEIGHT : WALL_HEIGHT;
   const { dx, dz } = dirDelta(dir);
-  const edgeX = cx + dx * 0.89;
-  const edgeZ = cz + dz * 0.89;
-  const spanX = dx !== 0 ? halfThick : 1.0;
-  const spanZ = dz !== 0 ? halfThick : 1.0;
+  const edgeOffset = STRUCTURE_HALF - 0.24;
+  const edgeX = cx + dx * edgeOffset;
+  const edgeZ = cz + dz * edgeOffset;
+  const spanX = dx !== 0 ? halfThick : STRUCTURE_HALF;
+  const spanZ = dz !== 0 ? halfThick : STRUCTURE_HALF;
   return {
     minX: edgeX - spanX,
     minY: baseY,
@@ -224,19 +225,18 @@ function getCanonicalStructureHit(ray: AimRay3D, s: StructureEntity): BoxHit | n
     return intersectRayRamp(ray, s);
   }
   if (isFloorStructure(s.type)) {
-    const cx = s.gx * TILE_SIZE;
-    const cz = s.gz * TILE_SIZE;
+    const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
     const baseY = s.level * FLOOR_HEIGHT;
     return intersectRayAabb(ray, {
-      minX: cx - 1,
+      minX: cx - STRUCTURE_HALF,
       minY: baseY,
-      minZ: cz - 1,
-      maxX: cx + 1,
+      minZ: cz - STRUCTURE_HALF,
+      maxX: cx + STRUCTURE_HALF,
       maxY: baseY + FLOOR_HEIGHT,
-      maxZ: cz + 1,
+      maxZ: cz + STRUCTURE_HALF,
     });
   }
-  return intersectRayAabb(ray, getWallAabb(s.gx, s.gz, s.level, s.dir, s.type, 0.14));
+  return intersectRayAabb(ray, getWallAabb(s.gx, s.gz, s.level, s.dir, s.type, 0.24));
 }
 
 function computeSideFloorLevel(
@@ -300,17 +300,17 @@ export function resolveStructureSnap(
 ): ResolvedStructureSnap | null {
   const structures = Object.values(state.structures);
 
+  const step = STRUCTURE_SPAN_TILES;
+
   // =========================================================================
   // TIER 1: Direct hit against canonical solid bounding volumes of placed structures
   // =========================================================================
   let bestDirect: { s: StructureEntity; hit: BoxHit; t: number } | null = null;
   for (const s of structures) {
-    // Broad-phase reject far structures
-    const sx = s.gx * TILE_SIZE;
-    const sy = s.level * FLOOR_HEIGHT + 0.5;
-    const sz = s.gz * TILE_SIZE;
+    const { cx: sx, cz: sz } = getStructureWorldCenter(s.gx, s.gz);
+    const sy = s.level * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.5;
     const distSq = (sx - ray.ox) ** 2 + (sy - ray.oy) ** 2 + (sz - ray.oz) ** 2;
-    if (distSq > (maxReach + 3.5) ** 2) continue;
+    if (distSq > (maxReach + 6.5) ** 2) continue;
 
     const hit = getCanonicalStructureHit(ray, s);
     if (!hit) continue;
@@ -327,57 +327,55 @@ export function resolveStructureSnap(
     const hx = ray.ox + ray.dx * t;
     const hy = ray.oy + ray.dy * t;
     const hz = ray.oz + ray.dz * t;
-    const lx = hx - s.gx * TILE_SIZE;
-    const lz = hz - s.gz * TILE_SIZE;
+    const { cx: scx, cz: scz } = getStructureWorldCenter(s.gx, s.gz);
+    const lx = hx - scx;
+    const lz = hz - scz;
 
     if (isFloorStructure(structureType)) {
       if (isFloorStructure(s.type)) {
         if (hit.ny > 0.55) {
           if (s.type === 'ramp') {
             const rd = dirDelta(s.dir);
-            // Aiming near the lateral rim of a ramp widens it side-by-side if empty; otherwise extend off top!
             const perp = -rd.dz * lx + rd.dx * lz;
-            if (Math.abs(perp) > 0.56) {
+            if (Math.abs(perp) > STRUCTURE_HALF * 0.56) {
               const sideSign = Math.sign(perp);
               const ox = -rd.dz * sideSign;
               const oz = rd.dx * sideSign;
-              if (isSlotEmpty(state, s.gx + ox, s.gz + oz, s.level, structureType, buildDir)) {
-                return { gx: s.gx + ox, gz: s.gz + oz, level: s.level, dir: buildDir, snapMode: 'rim' };
+              if (isSlotEmpty(state, s.gx + ox * step, s.gz + oz * step, s.level, structureType, buildDir)) {
+                return { gx: s.gx + ox * step, gz: s.gz + oz * step, level: s.level, dir: buildDir, snapMode: 'rim' };
               }
             }
             return {
-              gx: s.gx + rd.dx,
-              gz: s.gz + rd.dz,
+              gx: s.gx + rd.dx * step,
+              gz: s.gz + rd.dz * step,
               level: structureType === 'ramp' ? s.level + 1 : s.level,
               dir: buildDir,
               snapMode: 'direct',
             };
           }
 
-          // Top face of a flat Foundation / Glass Foundation:
-          // Generous outer rim (0.48m from any edge) snaps SIDEWAYS when that adjacent edge is exposed,
-          // making bridging across elevated floors effortless while still stacking in the center!
+          // Top face of a flat 4m×4m Foundation / Glass Foundation:
+          // Outer rim snaps SIDEWAYS onto adjacent 4m×4m cell; center stacks vertically!
           const maxAbs = Math.max(Math.abs(lx), Math.abs(lz));
-          if (maxAbs > 0.52) {
+          if (maxAbs > STRUCTURE_HALF * 0.52) {
             const ox = Math.abs(lx) >= Math.abs(lz) ? Math.sign(lx) : 0;
             const oz = Math.abs(lz) > Math.abs(lx) ? Math.sign(lz) : 0;
             const sideLevel = computeSideFloorLevel(s, ox, oz, structureType, buildDir);
-            if (isSlotEmpty(state, s.gx + ox, s.gz + oz, sideLevel, structureType, buildDir)) {
-              return { gx: s.gx + ox, gz: s.gz + oz, level: sideLevel, dir: buildDir, snapMode: 'rim' };
+            if (isSlotEmpty(state, s.gx + ox * step, s.gz + oz * step, sideLevel, structureType, buildDir)) {
+              return { gx: s.gx + ox * step, gz: s.gz + oz * step, level: sideLevel, dir: buildDir, snapMode: 'rim' };
             }
           }
           return { gx: s.gx, gz: s.gz, level: s.level + 1, dir: buildDir, snapMode: 'direct' };
         }
 
         if (hit.ny < -0.55) {
-          // Underside of an elevated Foundation: outer rim expands sideways; center stacks downward
           const maxAbs = Math.max(Math.abs(lx), Math.abs(lz));
-          if (maxAbs > 0.42) {
+          if (maxAbs > STRUCTURE_HALF * 0.42) {
             const ox = Math.abs(lx) >= Math.abs(lz) ? Math.sign(lx) : 0;
             const oz = Math.abs(lz) > Math.abs(lx) ? Math.sign(lz) : 0;
             const sideLevel = computeSideFloorLevel(s, ox, oz, structureType, buildDir);
-            if (isSlotEmpty(state, s.gx + ox, s.gz + oz, sideLevel, structureType, buildDir)) {
-              return { gx: s.gx + ox, gz: s.gz + oz, level: sideLevel, dir: buildDir, snapMode: 'rim' };
+            if (isSlotEmpty(state, s.gx + ox * step, s.gz + oz * step, sideLevel, structureType, buildDir)) {
+              return { gx: s.gx + ox * step, gz: s.gz + oz * step, level: sideLevel, dir: buildDir, snapMode: 'rim' };
             }
           }
           if (s.level > 0) {
@@ -385,11 +383,10 @@ export function resolveStructureSnap(
           }
         }
 
-        // Direct side face snap (clean cardinal normal)
         const ox = Math.abs(hit.nx) >= Math.abs(hit.nz) ? Math.sign(hit.nx) : 0;
         const oz = Math.abs(hit.nz) > Math.abs(hit.nx) ? Math.sign(hit.nz) : 0;
         const sideLevel = computeSideFloorLevel(s, ox, oz, structureType, buildDir);
-        return { gx: s.gx + ox, gz: s.gz + oz, level: sideLevel, dir: buildDir, snapMode: 'direct' };
+        return { gx: s.gx + ox * step, gz: s.gz + oz * step, level: sideLevel, dir: buildDir, snapMode: 'direct' };
       }
 
       // Placing a Floor while aiming directly at a Wall: upper half snaps a ceiling/2nd-story deck on top!
@@ -403,7 +400,7 @@ export function resolveStructureSnap(
       return { gx: s.gx, gz: s.gz, level: s.level, dir: buildDir, snapMode: 'direct' };
     }
 
-    // Placing a Wall / Window Wall / Ramp Wall while hitting an existing structure:
+    // Placing a Wall / Window Wall / Ramp Wall / Blast Door / Armored Fence while hitting an existing structure:
     if (isFloorStructure(s.type)) {
       const level = s.type === 'ramp' ? s.level : s.level + 1;
       return { gx: s.gx, gz: s.gz, level, dir: buildDir, snapMode: 'direct' };
@@ -414,10 +411,10 @@ export function resolveStructureSnap(
     const tangX = -wd.dz;
     const tangZ = wd.dx;
     const along = lx * tangX + lz * tangZ;
-    if (Math.abs(along) > 0.48) {
+    if (Math.abs(along) > STRUCTURE_HALF * 0.48) {
       const sideSign = Math.sign(along);
-      const ngx = s.gx + tangX * sideSign;
-      const ngz = s.gz + tangZ * sideSign;
+      const ngx = s.gx + tangX * sideSign * step;
+      const ngz = s.gz + tangZ * sideSign * step;
       if (isSlotEmpty(state, ngx, ngz, s.level, structureType, s.dir)) {
         return { gx: ngx, gz: ngz, level: s.level, dir: s.dir, snapMode: 'rim' };
       }
@@ -433,8 +430,6 @@ export function resolveStructureSnap(
 
   // =========================================================================
   // TIER 2: Magnetic Elevated Side-Snap Halo (Expanded Tolerance Catch Zone!)
-  // Intersects aim ray against empty adjacent snap slots around placed structures
-  // BEFORE falling through to distant terrain below or empty sky.
   // =========================================================================
   let bestMag: {
     gx: number;
@@ -453,23 +448,21 @@ export function resolveStructureSnap(
 
     if (!isSlotEmpty(state, ngx, ngz, nlevel, structureType, buildDir)) return;
 
-    const cx = ngx * TILE_SIZE;
-    const cz = ngz * TILE_SIZE;
+    const { cx, cz } = getStructureWorldCenter(ngx, ngz);
     const baseY = nlevel * FLOOR_HEIGHT;
     const cy = baseY + FLOOR_HEIGHT * 0.5;
 
-    // Broad-phase distance check
-    if ((cx - ray.ox) ** 2 + (cy - ray.oy) ** 2 + (cz - ray.oz) ** 2 > (maxReach + 2.5) ** 2) return;
+    if ((cx - ray.ox) ** 2 + (cy - ray.oy) ** 2 + (cz - ray.oz) ** 2 > (maxReach + 5.0) ** 2) return;
 
-    // Generous magnetic halo: +0.22m horizontal, -0.55m below & +0.55m above (2.10m vertical catch window!)
-    // Catches shallow forward-bridging angles from atop elevated decks AND distant side aiming from the ground.
+    const haloPad = 0.35;
+    const haloYPad = 0.8;
     const haloBox: Aabb3 = {
-      minX: cx - 1.22,
-      minY: baseY - 0.55,
-      minZ: cz - 1.22,
-      maxX: cx + 1.22,
-      maxY: baseY + FLOOR_HEIGHT + 0.55,
-      maxZ: cz + 1.22,
+      minX: cx - (STRUCTURE_HALF + haloPad),
+      minY: baseY - haloYPad,
+      minZ: cz - (STRUCTURE_HALF + haloPad),
+      maxX: cx + (STRUCTURE_HALF + haloPad),
+      maxY: baseY + FLOOR_HEIGHT + haloYPad,
+      maxZ: cz + (STRUCTURE_HALF + haloPad),
     };
     const haloHit = intersectRayAabb(ray, haloBox);
     if (!haloHit) return;
@@ -478,24 +471,23 @@ export function resolveStructureSnap(
     const tMid = 0.5 * (tEnter + haloHit.tExit);
     if (tEnter > maxReach || tMid < 0.55) return;
 
-    // Only beat the terrain if this elevated/adjacent slot is genuinely in front of the ground along the ray!
     if (nonStructureDist < Infinity && tEnter > nonStructureDist - 0.12) return;
 
     const coreBox: Aabb3 = {
-      minX: cx - 1.0,
+      minX: cx - STRUCTURE_HALF,
       minY: baseY,
-      minZ: cz - 1.0,
-      maxX: cx + 1.0,
+      minZ: cz - STRUCTURE_HALF,
+      maxX: cx + STRUCTURE_HALF,
       maxY: baseY + FLOOR_HEIGHT,
-      maxZ: cz + 1.0,
+      maxZ: cz + STRUCTURE_HALF,
     };
     const coreHit = intersectRayAabb(ray, coreBox) !== null;
     const { perp } = rayToPointPerpDist(ray, cx, cy, cz);
-    if (!coreHit && perp > 1.75) return;
+    if (!coreHit && perp > 3.1) return;
 
     const groundLevel = getGroundStructureLevel(ngx, ngz);
-    const elevatedBonus = nlevel > groundLevel ? -0.7 : 0;
-    const score = (coreHit ? 0 : 3.2) + perp * 1.75 + tMid * 0.22 + elevatedBonus;
+    const elevatedBonus = nlevel > groundLevel ? -0.8 : 0;
+    const score = (coreHit ? 0 : 3.2) + perp * 1.45 + tMid * 0.22 + elevatedBonus;
     if (!bestMag || score < bestMag.score) {
       bestMag = { gx: ngx, gz: ngz, level: nlevel, dir: buildDir, score };
     }
@@ -509,18 +501,17 @@ export function resolveStructureSnap(
 
     if (!isSlotEmpty(state, ngx, ngz, nlevel, structureType, ndir)) return;
 
-    const coreBox = getWallAabb(ngx, ngz, nlevel, ndir, structureType, 0.24);
-    const haloBox = getWallAabb(ngx, ngz, nlevel, ndir, structureType, 0.58);
-    haloBox.minY -= 0.4;
-    haloBox.maxY += 0.4;
-    // Slight horizontal expansion along wall length
+    const coreBox = getWallAabb(ngx, ngz, nlevel, ndir, structureType, 0.34);
+    const haloBox = getWallAabb(ngx, ngz, nlevel, ndir, structureType, 0.85);
+    haloBox.minY -= 0.6;
+    haloBox.maxY += 0.6;
     const wd = dirDelta(ndir);
     if (wd.dx === 0) {
-      haloBox.minX -= 0.22;
-      haloBox.maxX += 0.22;
+      haloBox.minX -= 0.35;
+      haloBox.maxX += 0.35;
     } else {
-      haloBox.minZ -= 0.22;
-      haloBox.maxZ += 0.22;
+      haloBox.minZ -= 0.35;
+      haloBox.maxZ += 0.35;
     }
 
     const haloHit = intersectRayAabb(ray, haloBox);
@@ -536,49 +527,43 @@ export function resolveStructureSnap(
     const cz = 0.5 * (coreBox.minZ + coreBox.maxZ);
     const coreHit = intersectRayAabb(ray, coreBox) !== null;
     const { perp } = rayToPointPerpDist(ray, cx, cy, cz);
-    if (!coreHit && perp > 1.75) return;
+    if (!coreHit && perp > 3.1) return;
 
     const groundLevel = getGroundStructureLevel(ngx, ngz);
-    const elevatedBonus = nlevel > groundLevel ? -0.7 : 0;
-    const score = (coreHit ? 0 : 3.2) + perp * 1.75 + tMid * 0.22 + elevatedBonus;
+    const elevatedBonus = nlevel > groundLevel ? -0.8 : 0;
+    const score = (coreHit ? 0 : 3.2) + perp * 1.45 + tMid * 0.22 + elevatedBonus;
     if (!bestMag || score < bestMag.score) {
       bestMag = { gx: ngx, gz: ngz, level: nlevel, dir: ndir, score };
     }
   };
 
   for (const s of structures) {
-    const sx = s.gx * TILE_SIZE;
-    const sy = s.level * FLOOR_HEIGHT + 0.5;
-    const sz = s.gz * TILE_SIZE;
-    if ((sx - ray.ox) ** 2 + (sy - ray.oy) ** 2 + (sz - ray.oz) ** 2 > (maxReach + 4.5) ** 2) continue;
+    const { cx: sx, cz: sz } = getStructureWorldCenter(s.gx, s.gz);
+    const sy = s.level * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.5;
+    if ((sx - ray.ox) ** 2 + (sy - ray.oy) ** 2 + (sz - ray.oz) ** 2 > (maxReach + 7.5) ** 2) continue;
 
     if (isFloorStructure(structureType)) {
       if (isFloorStructure(s.type)) {
         for (const [ox, oz] of CARDINAL_OFFSETS) {
           const nlevel = computeSideFloorLevel(s, ox, oz, structureType, buildDir);
-          evalFloorCandidate(s.gx + ox, s.gz + oz, nlevel);
+          evalFloorCandidate(s.gx + ox * step, s.gz + oz * step, nlevel);
         }
       } else {
-        // Allow bridging a 2nd-story floor directly off the top of an existing wall
         const topLevel = s.type === 'ramp_wall' ? s.level + 1 : s.level + 2;
         evalFloorCandidate(s.gx, s.gz, topLevel);
       }
     } else {
-      // Placing Wall / Window Wall / Ramp Wall
       if (!isFloorStructure(s.type)) {
         const wd = dirDelta(s.dir);
         const tangX = -wd.dz;
         const tangZ = wd.dx;
-        // Horizontal wall chaining (both sides) + vertical wall stacking
-        evalWallCandidate(s.gx + tangX, s.gz + tangZ, s.level, s.dir);
-        evalWallCandidate(s.gx - tangX, s.gz - tangZ, s.level, s.dir);
+        evalWallCandidate(s.gx + tangX * step, s.gz + tangZ * step, s.level, s.dir);
+        evalWallCandidate(s.gx - tangX * step, s.gz - tangZ * step, s.level, s.dir);
         evalWallCandidate(s.gx, s.gz, s.level + (s.type === 'ramp_wall' ? 1 : 2), s.dir);
       } else if (structureType === 'ramp_wall' && s.type === 'ramp') {
-        // Magnetic snap onto BOTH left & right side edges of any placed Ramp!
         evalWallCandidate(s.gx, s.gz, s.level, ((s.dir + 1) % 4) as Dir);
         evalWallCandidate(s.gx, s.gz, s.level, ((s.dir + 3) % 4) as Dir);
       } else if (s.type !== 'ramp') {
-        // Magnetic snap along the active buildDir edge atop elevated Foundations
         evalWallCandidate(s.gx, s.gz, s.level + 1, buildDir);
       }
     }
@@ -590,13 +575,15 @@ export function resolveStructureSnap(
   }
 
   // =========================================================================
-  // TIER 3: Open Terrain Ground Placement Fallback
+  // TIER 3: Open Terrain Ground Placement Fallback (snapped cleanly to 2×2 architectural macro-grid!)
   // =========================================================================
   if (!groundHint) return null;
+  const snappedGx = snapStructureGrid(groundHint.gx);
+  const snappedGz = snapStructureGrid(groundHint.gz);
   return {
-    gx: groundHint.gx,
-    gz: groundHint.gz,
-    level: getGroundStructureLevel(groundHint.gx, groundHint.gz),
+    gx: snappedGx,
+    gz: snappedGz,
+    level: getGroundStructureLevel(snappedGx, snappedGz),
     dir: buildDir,
     snapMode: 'ground',
   };

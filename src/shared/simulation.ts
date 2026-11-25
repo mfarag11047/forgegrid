@@ -21,8 +21,11 @@ import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
+  getStructureWorldCenter,
   isStructureType,
   MAX_STRUCTURE_LEVEL,
+  snapStructureGrid,
+  STRUCTURE_HALF,
   structureKey,
 } from './structures';
 import { validateZiplineSpan } from './zipline';
@@ -1123,8 +1126,10 @@ export class FactorySimulation {
         if (level < 0 || level > MAX_STRUCTURE_LEVEL) {
           return { ok: false, message: `Elevation out of range (0–${MAX_STRUCTURE_LEVEL})` };
         }
+        const snappedGx = snapStructureGrid(cmd.gx);
+        const snappedGz = snapStructureGrid(cmd.gz);
         const slot = getStructureSlot(cmd.structureType, cmd.dir);
-        const sKey = structureKey(cmd.gx, cmd.gz, level, slot);
+        const sKey = structureKey(snappedGx, snappedGz, level, slot);
         if (this.state.structures[sKey]) {
           return { ok: false, message: 'Structure slot already occupied' };
         }
@@ -1140,8 +1145,8 @@ export class FactorySimulation {
         this.state.structures[sKey] = {
           id: `str_${this.state.nextEntityId++}`,
           type: cmd.structureType,
-          gx: cmd.gx,
-          gz: cmd.gz,
+          gx: snappedGx,
+          gz: snappedGz,
           level,
           dir: cmd.dir,
           slot,
@@ -1174,20 +1179,20 @@ export class FactorySimulation {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
         delete this.state.structures[cmd.key];
-        // Collapse any zipline whose anchor rested directly on this dismantled structure
-        const stWx = s.gx * TILE_SIZE;
-        const stWz = s.gz * TILE_SIZE;
+        // Collapse any zipline whose anchor rested directly on this dismantled 4m×4m structure
+        const { cx: stWx, cz: stWz } = getStructureWorldCenter(s.gx, s.gz);
         const stMinY = s.level * FLOOR_HEIGHT - 0.15;
-        const stMaxY = (s.level + 1) * FLOOR_HEIGHT + 1.2;
+        const stMaxY = (s.level + 2) * FLOOR_HEIGHT + 0.6;
+        const stReach = STRUCTURE_HALF + 0.35;
         this.state.ziplines = this.state.ziplines.filter((zl) => {
           const startOn =
-            Math.abs(zl.startX - stWx) <= TILE_SIZE * 0.65 &&
-            Math.abs(zl.startZ - stWz) <= TILE_SIZE * 0.65 &&
+            Math.abs(zl.startX - stWx) <= stReach &&
+            Math.abs(zl.startZ - stWz) <= stReach &&
             zl.startY >= stMinY &&
             zl.startY <= stMaxY;
           const endOn =
-            Math.abs(zl.endX - stWx) <= TILE_SIZE * 0.65 &&
-            Math.abs(zl.endZ - stWz) <= TILE_SIZE * 0.65 &&
+            Math.abs(zl.endX - stWx) <= stReach &&
+            Math.abs(zl.endZ - stWz) <= stReach &&
             zl.endY >= stMinY &&
             zl.endY <= stMaxY;
           return !startOn && !endOn;
