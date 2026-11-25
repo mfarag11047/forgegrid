@@ -430,13 +430,6 @@ export class WorldMapRenderer {
         let ug = uCol.g * uShade;
         let ub = uCol.b * uShade;
 
-        // Subtle orbital scanline hatching on unexplored fog
-        if ((px + py) % 8 === 0) {
-          ur *= 0.94;
-          ug *= 0.96;
-          ub *= 0.99;
-        }
-
         const off = (row + px) * 4;
         uNoData[off] = clampByte(ur);
         uNoData[off + 1] = clampByte(ug);
@@ -494,11 +487,10 @@ export class WorldMapRenderer {
           eCol = lerpRgb(colMountain, colPeak, Math.min(1, (h - 42) / 26));
         }
 
-        // Subtle natural ground stipple variation so flat valley floors look textured
-        const grain = 0.96 + 0.08 * Math.sin(wx * 0.37 + Math.cos(wz * 0.41) * 2.1);
-        let er = eCol.r * shade * grain;
-        let eg = eCol.g * shade * grain;
-        let eb = eCol.b * shade * grain;
+        // Clean directional hillshaded biome cartography (zero periodic wave/moiré artifacts)
+        let er = eCol.r * shade;
+        let eg = eCol.g * shade;
+        let eb = eCol.b * shade;
 
         // Steep cliff darkening for clear readable ledges
         if (slope > 0.48) {
