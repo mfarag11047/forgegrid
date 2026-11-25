@@ -13,7 +13,8 @@ export type BiomeId =
   | 'marsh_lagoon'
   | 'amber_canyon'
   | 'cryo_timber'
-  | 'toxic_marsh';
+  | 'toxic_marsh'
+  | 'uesc_base';
 
 export interface BiomeWeights {
   starter_meadow: number;
@@ -22,6 +23,7 @@ export interface BiomeWeights {
   amber_canyon: number;
   cryo_timber: number;
   toxic_marsh: number;
+  uesc_base: number;
 }
 
 export interface MarshPoolDef {
@@ -50,6 +52,72 @@ export interface ToxicSpireDef {
 export const TOXIC_MARSH_CENTER_X = 340;
 export const TOXIC_MARSH_CENTER_Z = 60;
 export const TOXIC_MARSH_RADIUS = 148;
+
+// Northern mid-map UESC Sector 07 Derelict Forward Base (directly north / upwards from spawn)
+export const UESC_BASE_CENTER_X = 0;
+export const UESC_BASE_CENTER_Z = -375;
+export const UESC_BASE_HALF_X = 118;
+export const UESC_BASE_HALF_Z = 104;
+export const UESC_BASE_CHAMFER = 26;
+export const UESC_BASE_RADIUS = 152;
+
+export type UescContainerColor = 'orange' | 'teal' | 'white' | 'carbon' | 'cobalt' | 'lime' | 'crimson';
+
+export interface UescContainerDef {
+  id: string;
+  x: number;
+  z: number;
+  /** Vertical base offset above tarmac (0 for ground level, 2.85 for 2nd-story stacked unit) */
+  y: number;
+  rotY: number;
+  length: number;
+  width: number;
+  height: number;
+  color: UescContainerColor;
+  code: string;
+  subcode?: string;
+  /** Slight damage tilt in radians for knocked-askew / half-collapsed containers */
+  tiltX?: number;
+  tiltZ?: number;
+  damaged?: boolean;
+}
+
+export type UescStructureKind =
+  | 'uesc_tall_spire'
+  | 'uesc_gantry_boom'
+  | 'uesc_command_block'
+  | 'uesc_hangar_ruin'
+  | 'uesc_conduit_bridge'
+  | 'uesc_tank_skid';
+
+export interface UescStructureDef {
+  id: string;
+  kind: UescStructureKind;
+  x: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  code: string;
+  damaged?: boolean;
+}
+
+export interface UescPerimeterWallDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  length: number;
+  height: number;
+  /** Breached / blasted wall panel leaning askew */
+  breached?: boolean;
+}
+
+export interface UescSmokeFlareDef {
+  id: string;
+  x: number;
+  z: number;
+  color: 'crimson' | 'orange';
+}
 
 export interface OutpostDef {
   id: string;
@@ -388,6 +456,119 @@ export const TOXIC_SPIRES: ToxicSpireDef[] = [
   { id: 'spire_marsh_16', x: 394, z: -28, rotY: 0.9, scale: 1.06, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
 ];
 
+/**
+ * Large architectural landmarks of the slightly destroyed Northern UESC Forward Base (`uesc_base`):
+ * - Hero ~60m canted Spire with cantilevered Signal Orange gantry pod, teal base tarps & upper buoy mast
+ * - Damaged overhead gantry boom (`371`) with sagging black festoon cables & toppled orange barriers
+ * - Elevated Signal Orange modular Command Block (`2 // DRN STN`) & breached logistics hangar
+ * - Overhead orange utility conduit viaducts & pressurized NuCaloric white tank skids (`751`)
+ */
+export const UESC_STRUCTURES: UescStructureDef[] = [
+  // Hero central ~64m canted brutalist UESC Spire (visible from far across the northern horizon!)
+  { id: 'uesc_hero_spire', kind: 'uesc_tall_spire', x: 0, z: -388, rotY: 0.14, scale: 1.08, code: 'B-07' },
+  // Western damaged overhead gantry crane boom with sagging festoon cables & knocked-over orange monoliths
+  { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -34, z: -336, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
+  // Eastern elevated Signal Orange command/hangar block on carbon stilts
+  { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 48, z: -346, rotY: -0.26, scale: 1.0, code: '2', damaged: true },
+  // Far-west breached UESC logistics bay with diagonal black/white stripe bulkhead & teal tarps
+  { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -68, z: -386, rotY: 0.36, scale: 1.0, code: 'K-04', damaged: true },
+  // Elevated orange utility conduit viaduct spans crisscrossing the central compound yard
+  { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -26, z: -368, rotY: 0.06, scale: 1.0, code: 'G' },
+  { id: 'uesc_conduit_e', kind: 'uesc_conduit_bridge', x: 28, z: -368, rotY: -0.05, scale: 1.0, code: 'A', damaged: true },
+  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 64, z: -406, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
+  // NuCaloric pressurized white cylindrical tank skids on elevated orange steel decks
+  { id: 'uesc_tank_se', kind: 'uesc_tank_skid', x: 24, z: -304, rotY: -0.22, scale: 1.0, code: '751' },
+  { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -50, z: -362, rotY: 0.78, scale: 0.95, code: '418' },
+];
+
+/**
+ * Colorful Marathon-palette UESC shipping containers & cargo modules arrayed across the concrete yard.
+ * Mix of intact stacked rows for tactical FPS cover and tilted/damaged units from the partial destruction.
+ */
+export const UESC_CONTAINERS: UescContainerDef[] = [
+  // --- Southern Approach Staging Yard (framing the breached south main gate) ---
+  { id: 'uc_s1', x: -24, z: -292, y: 0, rotY: 0.04, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'C-14', subcode: 'UESC FREIGHT' },
+  { id: 'uc_s2', x: -24, z: -292, y: 2.85, rotY: -0.08, length: 6.4, width: 2.8, height: 2.75, color: 'white', code: '157', subcode: 'NUCALORIC' },
+  { id: 'uc_s3', x: -34, z: -296, y: 0, rotY: 0.14, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'N-09', subcode: 'CRYO' },
+  { id: 'uc_s4', x: -16, z: -308, y: 0, rotY: -0.32, length: 6.2, width: 2.8, height: 2.85, color: 'carbon', code: 'U-88', subcode: 'ARMORY', tiltZ: 0.12, damaged: true },
+  { id: 'uc_s5', x: -46, z: -308, y: 0, rotY: 1.48, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'T-22', subcode: 'TRAXUS' },
+  { id: 'uc_s6', x: -46, z: -308, y: 2.85, rotY: 1.54, length: 6.0, width: 2.8, height: 2.75, color: 'orange', code: '371', subcode: 'HEAVY' },
+
+  // --- South-East Yard (around the foreground Tank Skid & east approach) ---
+  { id: 'uc_se1', x: 36, z: -290, y: 0, rotY: -0.05, length: 7.4, width: 2.9, height: 2.85, color: 'teal', code: 'H-04', subcode: 'HYDRO' },
+  { id: 'uc_se2', x: 46, z: -294, y: 0, rotY: -0.05, length: 7.2, width: 2.9, height: 2.85, color: 'orange', code: 'M-19', subcode: 'UESC' },
+  { id: 'uc_se3', x: 46, z: -294, y: 2.85, rotY: 0.06, length: 6.4, width: 2.8, height: 2.75, color: 'cobalt', code: 'B-02', subcode: 'LOGISTICS' },
+  { id: 'uc_se4', x: 64, z: -302, y: 0, rotY: 1.45, length: 7.6, width: 2.9, height: 2.85, color: 'carbon', code: 'S-77', subcode: 'SEC OPS' },
+  { id: 'uc_se5', x: 68, z: -316, y: 0, rotY: 1.58, length: 6.4, width: 2.8, height: 2.85, color: 'crimson', code: 'R-05', subcode: 'ORDNANCE', tiltX: -0.1, damaged: true },
+  { id: 'uc_se6', x: 16, z: -286, y: 0, rotY: 0.42, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-11', subcode: 'SUPPLY' },
+
+  // --- Central Corridor & Tactical Cover Containers ---
+  { id: 'uc_c1', x: -14, z: -346, y: 0, rotY: 1.52, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
+  { id: 'uc_c2', x: 15, z: -332, y: 0, rotY: -1.42, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
+  { id: 'uc_c3', x: 16, z: -350, y: 0, rotY: 0.12, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
+  { id: 'uc_c4', x: 16, z: -350, y: 2.85, rotY: -0.02, length: 5.8, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
+  { id: 'uc_c5', x: -8, z: -324, y: 0, rotY: 0.52, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'E-03', subcode: 'CELLS' },
+
+  // --- Western Logistics Yard (flanking Gantry Boom & Breached Hangar) ---
+  { id: 'uc_w1', x: -64, z: -326, y: 0, rotY: 0.08, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'W-01', subcode: 'CRANE' },
+  { id: 'uc_w2', x: -64, z: -326, y: 2.85, rotY: 0.14, length: 6.2, width: 2.8, height: 2.75, color: 'carbon', code: 'K-90', subcode: 'UESC' },
+  { id: 'uc_w3', x: -78, z: -334, y: 0, rotY: 0.28, length: 7.0, width: 2.9, height: 2.85, color: 'cobalt', code: 'F-44', subcode: 'FREIGHT', tiltZ: -0.14, damaged: true },
+  { id: 'uc_w4', x: -84, z: -356, y: 0, rotY: 1.54, length: 7.4, width: 2.9, height: 2.85, color: 'teal', code: 'T-08', subcode: 'SLURRY' },
+  { id: 'uc_w5', x: -74, z: -358, y: 0, rotY: 1.54, length: 7.0, width: 2.9, height: 2.85, color: 'white', code: '204', subcode: 'NUCALORIC' },
+  { id: 'uc_w6', x: -94, z: -396, y: 0, rotY: 1.48, length: 7.2, width: 2.9, height: 2.85, color: 'crimson', code: 'X-19', subcode: 'HAZARD' },
+
+  // --- Eastern Freight Yard (around & behind the Orange Command Block) ---
+  { id: 'uc_e1', x: 78, z: -346, y: 0, rotY: 1.56, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'E-21', subcode: 'DRN STN' },
+  { id: 'uc_e2', x: 78, z: -346, y: 2.85, rotY: 1.5, length: 6.4, width: 2.8, height: 2.75, color: 'teal', code: 'E-22', subcode: 'DRN STN' },
+  { id: 'uc_e3', x: 88, z: -362, y: 0, rotY: 1.56, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'B-18', subcode: 'TRAXUS' },
+  { id: 'uc_e4', x: 74, z: -378, y: 0, rotY: 0.1, length: 7.0, width: 2.9, height: 2.85, color: 'carbon', code: 'M-06', subcode: 'ARMOR' },
+  { id: 'uc_e5', x: 44, z: -392, y: 0, rotY: -0.22, length: 6.6, width: 2.8, height: 2.85, color: 'white', code: '752', subcode: 'TANKAGE' },
+  { id: 'uc_e6', x: 92, z: -392, y: 0, rotY: 1.25, length: 6.4, width: 2.8, height: 2.85, color: 'orange', code: 'D-09', subcode: 'CARGO', tiltX: 0.13, damaged: true },
+
+  // --- Northern Spire Apron (framing the tall central spire & northern ruined wall) ---
+  { id: 'uc_n1', x: -34, z: -422, y: 0, rotY: 0.12, length: 7.4, width: 2.9, height: 2.85, color: 'carbon', code: 'S-01', subcode: 'SPIRE OPS' },
+  { id: 'uc_n2', x: -34, z: -422, y: 2.85, rotY: 0.05, length: 6.2, width: 2.8, height: 2.75, color: 'orange', code: 'S-02', subcode: 'SPIRE OPS' },
+  { id: 'uc_n3', x: 36, z: -426, y: 0, rotY: -0.18, length: 7.2, width: 2.9, height: 2.85, color: 'teal', code: 'S-05', subcode: 'TELEMETRY' },
+  { id: 'uc_n4', x: 48, z: -434, y: 0, rotY: -0.42, length: 6.4, width: 2.8, height: 2.85, color: 'cobalt', code: 'S-08', subcode: 'RESERVE', tiltZ: 0.11, damaged: true },
+  { id: 'uc_n5', x: -64, z: -436, y: 0, rotY: 0.55, length: 7.0, width: 2.9, height: 2.85, color: 'orange', code: 'N-14', subcode: 'UESC' },
+  { id: 'uc_n6', x: -16, z: -446, y: 0, rotY: 0.02, length: 7.2, width: 2.9, height: 2.85, color: 'white', code: '099', subcode: 'CORE' },
+  { id: 'uc_n7', x: 18, z: -448, y: 0, rotY: -0.06, length: 6.8, width: 2.9, height: 2.85, color: 'crimson', code: 'Q-77', subcode: 'SECURE' },
+  { id: 'uc_n8', x: 2, z: -454, y: 0, rotY: 0.34, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-07', subcode: 'BEACON' },
+];
+
+/**
+ * Segmented heavy carbon-concrete compound perimeter blast walls encircling the UESC base,
+ * with wide breached entrance gaps and several blasted/tilted wall sections.
+ */
+export const UESC_PERIMETER_WALLS: UescPerimeterWallDef[] = [
+  // Southern frontage (wide central breach x ∈ [-18, +18] welcoming player from spawn!)
+  { id: 'uw_s1', x: -42, z: -272, rotY: 0, length: 42, height: 4.4 },
+  { id: 'uw_s2', x: -86, z: -274, rotY: 0.12, length: 32, height: 4.4, breached: true },
+  { id: 'uw_s3', x: 42, z: -272, rotY: 0, length: 42, height: 4.4 },
+  { id: 'uw_s4', x: 86, z: -274, rotY: -0.1, length: 32, height: 4.4 },
+
+  // Northern perimeter (behind the Tall Spire)
+  { id: 'uw_n1', x: -66, z: -474, rotY: 0, length: 48, height: 4.6 },
+  { id: 'uw_n2', x: -12, z: -475, rotY: -0.08, length: 34, height: 4.6, breached: true },
+  { id: 'uw_n3', x: 54, z: -474, rotY: 0, length: 56, height: 4.6 },
+
+  // Western perimeter (with mid-wall breach)
+  { id: 'uw_w1', x: -112, z: -318, rotY: Math.PI / 2, length: 48, height: 4.4 },
+  { id: 'uw_w2', x: -113, z: -378, rotY: Math.PI / 2 + 0.14, length: 32, height: 4.4, breached: true },
+  { id: 'uw_w3', x: -112, z: -434, rotY: Math.PI / 2, length: 48, height: 4.4 },
+
+  // Eastern perimeter (with mid-wall breach)
+  { id: 'uw_e1', x: 112, z: -318, rotY: Math.PI / 2, length: 48, height: 4.4 },
+  { id: 'uw_e2', x: 113, z: -380, rotY: Math.PI / 2 - 0.12, length: 30, height: 4.4, breached: true },
+  { id: 'uw_e3', x: 112, z: -434, rotY: Math.PI / 2, length: 48, height: 4.4 },
+];
+
+/** Twin vertical red distress smoke plumes rising from damaged UESC compound deck vents (Image 3). */
+export const UESC_SMOKE_FLARES: UescSmokeFlareDef[] = [
+  { id: 'uf_red_1', x: 11, z: -362, color: 'crimson' },
+  { id: 'uf_red_2', x: 20, z: -372, color: 'crimson' },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -525,15 +706,31 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     toxicMarshW = (1 - smoothstep(effectiveR - 34, effectiveR + 10, marshDist)) * outerW;
   }
 
-  const nonToxicOuter = outerW * (1 - toxicMarshW);
+  // Northern UESC Forward Base (`uesc_base`): chamfered industrial compound pad centered at (0, -375)
+  const udx = Math.abs(x - UESC_BASE_CENTER_X);
+  const udz = Math.abs(z - UESC_BASE_CENTER_Z);
+  let uescBaseW = 0;
+  if (udx < UESC_BASE_HALF_X + 36 && udz < UESC_BASE_HALF_Z + 36) {
+    // Signed distance to a chamfered rectangular industrial pad + slight damaged-edge jitter
+    const edgeWarp = 4.5 * Math.sin(x * 0.055 + z * 0.042) + 2.8 * Math.cos(x * 0.09 - z * 0.075);
+    const sx = udx - UESC_BASE_HALF_X;
+    const sz = udz - UESC_BASE_HALF_Z;
+    const diag = (udx + udz - (UESC_BASE_HALF_X + UESC_BASE_HALF_Z - UESC_BASE_CHAMFER)) * 0.7071;
+    const sdf = Math.max(sx, sz, diag) + edgeWarp;
+    uescBaseW = (1 - smoothstep(-10, 22, sdf)) * outerW;
+  }
+
+  const pocketOverlay = Math.min(1, toxicMarshW + uescBaseW);
+  const nonPocketOuter = outerW * (1 - pocketOverlay);
 
   return {
     starter_meadow: starterW,
-    basalt_ridge: nonToxicOuter * westT * northT,
-    marsh_lagoon: nonToxicOuter * eastT * northT,
-    amber_canyon: nonToxicOuter * eastT * southT,
-    cryo_timber: nonToxicOuter * westT * southT,
+    basalt_ridge: nonPocketOuter * westT * northT,
+    marsh_lagoon: nonPocketOuter * eastT * northT,
+    amber_canyon: nonPocketOuter * eastT * southT,
+    cryo_timber: nonPocketOuter * westT * southT,
     toxic_marsh: toxicMarshW,
+    uesc_base: uescBaseW,
   };
 }
 
@@ -541,6 +738,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   const w = getBiomeWeights(x, z);
   let best: BiomeId = 'starter_meadow';
   let max = w.starter_meadow;
+  if (w.uesc_base > max) {
+    max = w.uesc_base;
+    best = 'uesc_base';
+  }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
     best = 'toxic_marsh';
@@ -561,6 +762,16 @@ export function getBiomeAt(x: number, z: number): BiomeId {
     best = 'cryo_timber';
   }
   return best;
+}
+
+/** Returns true if `(x, z)` lies on the poured concrete compound tarmac of the Northern UESC Base. */
+export function isPointInUescConcrete(x: number, z: number, margin = 0): boolean {
+  const udx = Math.abs(x - UESC_BASE_CENTER_X);
+  const udz = Math.abs(z - UESC_BASE_CENTER_Z);
+  const hx = UESC_BASE_HALF_X + margin;
+  const hz = UESC_BASE_HALF_Z + margin;
+  if (udx > hx || udz > hz) return false;
+  return udx + udz <= hx + hz - UESC_BASE_CHAMFER;
 }
 
 export function isPointInMarsh(x: number, z: number, margin = 0): boolean {
@@ -703,7 +914,9 @@ export function getTerrainHeight(x: number, z: number): number {
     cryoHills * bw.cryo_timber +
     toxicMarshHills * bw.toxic_marsh;
 
-  const hills = biomeHills * valleyFlatMask;
+  // Northern UESC Base sits on a graded, flat concrete compound pad (y = 0) with smooth outer slope transitions
+  const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
+  const hills = biomeHills * valleyFlatMask * uescPadFlatten;
 
   // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
   const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS, WORLD_RIM_OUTER_RADIUS, distOrigin);
@@ -837,10 +1050,11 @@ const MAX_MARSH_PAD_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, 
 const MAX_CLEAR_ZONE_RADIUS = Math.max(
   MAX_PAD_FEATURE_RADIUS,
   ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4),
-  ...TOXIC_SPIRES.map((sp) => Math.hypot(sp.x, sp.z) + 6 * sp.scale + 4)
+  ...TOXIC_SPIRES.map((sp) => Math.hypot(sp.x, sp.z) + 6 * sp.scale + 4),
+  Math.hypot(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z) + UESC_BASE_RADIUS + 20
 );
 
-/** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes, toxic spires). */
+/** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes, toxic spires, UESC base concrete). */
 export function isGameplayClearZone(
   x: number,
   z: number,
@@ -850,6 +1064,9 @@ export function isGameplayClearZone(
   if (Math.hypot(x, z) > MAX_CLEAR_ZONE_RADIUS + pad) return false;
   // Starter factory pad + burner/poles + spawn corridor
   if (x > -11.5 - pad && x < 16.5 + pad && z > -15.5 - pad && z < 8.5 + pad) return true;
+
+  // Northern UESC Forward Base poured concrete compound apron (suppress trees/boulders inside base)
+  if (isPointInUescConcrete(x, z, Math.max(0, pad - 2))) return true;
 
   // Outpost POI pads (keep trees/boulders well clear of the 20x16m buildings & exterior stairs)
   for (const op of MARATHON_OUTPOSTS) {
@@ -1285,6 +1502,40 @@ export function generateWorldEnemies(
     }
   }
 
+  // 4. UESC Sector 07 Forward Base Garrison Squads (guarding breached south gate, freight yards & central spire!)
+  const uescSquads: Array<{
+    x: number;
+    z: number;
+    label: string;
+    troopers: number;
+    spiders: number;
+  }> = [
+    { x: -10, z: -318, label: 'UESC SOUTH YARD', troopers: 1, spiders: 2 },
+    { x: -38, z: -326, label: 'UESC GANTRY YARD', troopers: 1, spiders: 1 },
+    { x: 42, z: -326, label: 'UESC DRN COMMAND', troopers: 1, spiders: 2 },
+    { x: -16, z: -376, label: 'UESC SPIRE PLAZA', troopers: 1, spiders: 1 },
+    { x: 18, z: -380, label: 'UESC SPIRE PLAZA', troopers: 1, spiders: 2 },
+    { x: -50, z: -424, label: 'UESC NORTH APRON', troopers: 1, spiders: 1 },
+    { x: 52, z: -422, label: 'UESC NORTH APRON', troopers: 1, spiders: 1 },
+  ];
+  for (const sq of uescSquads) {
+    for (let i = 0; i < sq.troopers; i++) {
+      spawnUnit('trooper', sq.x + i * 5.2, sq.z, sq.x, sq.z, 6.5, sq.label);
+    }
+    for (let j = 0; j < sq.spiders; j++) {
+      const ang = j * 2.2 + 0.7;
+      spawnUnit(
+        'spider_bot',
+        sq.x + Math.cos(ang) * 6.0,
+        sq.z + Math.sin(ang) * 5.5,
+        sq.x,
+        sq.z,
+        9.0,
+        sq.label
+      );
+    }
+  }
+
   return enemies;
 }
 
@@ -1328,6 +1579,10 @@ export interface ChunkContent {
   outposts: OutpostDef[];
   structures: WorldStructureDef[];
   landmarks: NaturalLandmarkDef[];
+  uescStructures: UescStructureDef[];
+  uescContainers: UescContainerDef[];
+  uescPerimeterWalls: UescPerimeterWallDef[];
+  uescSmokeFlares: UescSmokeFlareDef[];
 }
 
 /**
@@ -1357,12 +1612,23 @@ export function generateChunkContent(
   const bambooClusters: ChunkContent['bambooClusters'] = [];
   const coralClusters: ChunkContent['coralClusters'] = [];
 
-  // Assign marsh pools, toxic spires, outposts, man-made structures & natural landmarks whose center falls inside this chunk
+  // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
   const toxicSpires = TOXIC_SPIRES.filter((sp) => sp.x >= minX && sp.x < maxX && sp.z >= minZ && sp.z < maxZ);
   const outposts = MARATHON_OUTPOSTS.filter((op) => op.x >= minX && op.x < maxX && op.z >= minZ && op.z < maxZ);
   const structures = WORLD_STRUCTURES.filter((st) => st.x >= minX && st.x < maxX && st.z >= minZ && st.z < maxZ);
   const landmarks = WORLD_LANDMARKS.filter((lm) => lm.x >= minX && lm.x < maxX && lm.z >= minZ && lm.z < maxZ);
+  // Hero Tall UESC Spire is rendered as an extended-horizon landmark in WorldChunkStreamer so it stays visible from 500m+ away!
+  const uescStructures = UESC_STRUCTURES.filter(
+    (us) => us.kind !== 'uesc_tall_spire' && us.x >= minX && us.x < maxX && us.z >= minZ && us.z < maxZ
+  );
+  const uescContainers = UESC_CONTAINERS.filter((uc) => uc.x >= minX && uc.x < maxX && uc.z >= minZ && uc.z < maxZ);
+  const uescPerimeterWalls = UESC_PERIMETER_WALLS.filter(
+    (uw) => uw.x >= minX && uw.x < maxX && uw.z >= minZ && uw.z < maxZ
+  );
+  const uescSmokeFlares = UESC_SMOKE_FLARES.filter(
+    (uf) => uf.x >= minX && uf.x < maxX && uf.z >= minZ && uf.z < maxZ
+  );
 
   const centerX = minX + CHUNK_SIZE * 0.5;
   const centerZ = minZ + CHUNK_SIZE * 0.5;
@@ -1382,13 +1648,17 @@ export function generateChunkContent(
       outposts,
       structures,
       landmarks,
+      uescStructures,
+      uescContainers,
+      uescPerimeterWalls,
+      uescSmokeFlares,
     };
   }
 
   const chunkBiome = getBiomeAt(centerX, centerZ);
 
   // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
-  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18) {
+  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 && chunkBiome !== 'uesc_base') {
     const targetTrees =
       chunkBiome === 'starter_meadow'
         ? 18
@@ -1571,24 +1841,31 @@ export function generateChunkContent(
     }
   }
 
-  // --- 5. Biome-Varied Lush Forest Floor Grass ---
+  // --- 5. Biome-Varied Lush Forest Floor Grass (sparse weeds poking through cracked concrete edges in uesc_base!) ---
   const baseGrass =
-    chunkBiome === 'starter_meadow'
-      ? 86
-      : chunkBiome === 'toxic_marsh'
-        ? 82
-        : chunkBiome === 'marsh_lagoon'
-          ? 78
-          : chunkBiome === 'cryo_timber'
-            ? 74
-            : chunkBiome === 'amber_canyon'
-              ? 42
-              : 46;
+    chunkBiome === 'uesc_base'
+      ? 14
+      : chunkBiome === 'starter_meadow'
+        ? 86
+        : chunkBiome === 'toxic_marsh'
+          ? 82
+          : chunkBiome === 'marsh_lagoon'
+            ? 78
+            : chunkBiome === 'cryo_timber'
+              ? 74
+              : chunkBiome === 'amber_canyon'
+                ? 42
+                : 46;
   const grassCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseGrass : 18;
   for (let i = 0; i < grassCount; i++) {
     const gx = minX + rand() * CHUNK_SIZE;
     const gz = minZ + rand() * CHUNK_SIZE;
-    if (isGameplayClearZone(gx, gz, oreNodes, 0.2) || isPointInMarsh(gx, gz, -0.3)) continue;
+    if (chunkBiome === 'uesc_base') {
+      // Keep poured concrete compound tarmac clean; allow sparse weeds only along outer damaged perimeter shoulders
+      if (isPointInUescConcrete(gx, gz, -1.5)) continue;
+    } else if (isGameplayClearZone(gx, gz, oreNodes, 0.2) || isPointInMarsh(gx, gz, -0.3)) {
+      continue;
+    }
     const gy = getTerrainHeight(gx, gz);
     if (gy > 15) continue;
     grass.push({
@@ -1605,22 +1882,28 @@ export function generateChunkContent(
 
   // --- 6. Dense Multi-Frond Woodland Ferns & Forest Understory ---
   const baseFerns =
-    chunkBiome === 'toxic_marsh'
-      ? 34
-      : chunkBiome === 'starter_meadow'
-        ? 28
-        : chunkBiome === 'cryo_timber'
-          ? 26
-          : chunkBiome === 'marsh_lagoon'
-            ? 22
-            : chunkBiome === 'basalt_ridge'
-              ? 18
-              : 14;
+    chunkBiome === 'uesc_base'
+      ? 5
+      : chunkBiome === 'toxic_marsh'
+        ? 34
+        : chunkBiome === 'starter_meadow'
+          ? 28
+          : chunkBiome === 'cryo_timber'
+            ? 26
+            : chunkBiome === 'marsh_lagoon'
+              ? 22
+              : chunkBiome === 'basalt_ridge'
+                ? 18
+                : 14;
   const fernCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
     const fz = minZ + rand() * CHUNK_SIZE;
-    if (isGameplayClearZone(fx, fz, oreNodes, 0.6) || isPointInMarsh(fx, fz, -0.2)) continue;
+    if (chunkBiome === 'uesc_base') {
+      if (isPointInUescConcrete(fx, fz, -1.0)) continue;
+    } else if (isGameplayClearZone(fx, fz, oreNodes, 0.6) || isPointInMarsh(fx, fz, -0.2)) {
+      continue;
+    }
     const fy = getTerrainHeight(fx, fz);
     if (fy > 14) continue;
     const fb = getBiomeAt(fx, fz);
@@ -1710,6 +1993,10 @@ export function generateChunkContent(
     outposts,
     structures,
     landmarks,
+    uescStructures,
+    uescContainers,
+    uescPerimeterWalls,
+    uescSmokeFlares,
   };
 }
 

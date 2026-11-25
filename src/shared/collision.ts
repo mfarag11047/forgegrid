@@ -18,6 +18,9 @@ import {
   isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
   TOXIC_SPIRES,
+  UESC_CONTAINERS,
+  UESC_PERIMETER_WALLS,
+  UESC_STRUCTURES,
   WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
   WORLD_STRUCTURES,
@@ -356,6 +359,70 @@ function buildStaticOBBs(): OBBCollider[] {
     const baseY = getTerrainHeight(sp.x, sp.z);
     pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.85, 1.85, -1.0, 2.4);
     pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.15, 1.15, 2.2, 6.2);
+  }
+
+  // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures
+  for (const uc of UESC_CONTAINERS) {
+    const baseY = getTerrainHeight(uc.x, uc.z);
+    list.push({
+      cx: uc.x,
+      cz: uc.z,
+      halfX: uc.length * 0.5,
+      halfZ: uc.width * 0.5,
+      rotY: uc.rotY,
+      minY: baseY + uc.y,
+      maxY: baseY + uc.y + uc.height,
+    });
+  }
+
+  for (const uw of UESC_PERIMETER_WALLS) {
+    const baseY = getTerrainHeight(uw.x, uw.z);
+    list.push({
+      cx: uw.x,
+      cz: uw.z,
+      halfX: uw.length * 0.5,
+      halfZ: 0.95,
+      rotY: uw.rotY,
+      minY: baseY - 0.5,
+      maxY: baseY + uw.height,
+    });
+  }
+
+  for (const us of UESC_STRUCTURES) {
+    const baseY = getTerrainHeight(us.x, us.z);
+    if (us.kind === 'uesc_tall_spire') {
+      // Massive stepped brutalist plinth (walkable top with jetpack!) + central canted mast shaft
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 9.6, 9.6, -1.0, 4.4);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 4.2, 4.2, 4.2, 34.0);
+    } else if (us.kind === 'uesc_gantry_boom') {
+      // Main crane housing pylon, far gantry support pier & toppled orange monolith barricade cluster
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -11.5, 0, 4.2, 3.8, -1.0, 11.2);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 11.8, 0, 1.5, 2.8, -1.0, 10.2);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -3.2, 4.4, 3.8, 1.9, 0, 2.5);
+    } else if (us.kind === 'uesc_command_block') {
+      // 4 dark steel stilts (walk-under clearance!) + elevated Signal Orange command hull
+      for (const sx of [-6.4, 6.4]) {
+        for (const sz of [-4.4, 4.4]) {
+          pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, sx, sz, 1.05, 1.05, -1.0, 4.6);
+        }
+      }
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 8.2, 6.2, 4.4, 12.6);
+    } else if (us.kind === 'uesc_hangar_ruin') {
+      // Enterable breached logistics bay: back wall, left/right side walls, and partial roof deck
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, -6.4, 9.2, 0.7, -0.5, 7.6);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -8.8, 0, 0.7, 6.8, -0.5, 7.6);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 8.8, 0, 0.7, 6.8, -0.5, 7.6);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -2.0, -1.0, 7.2, 5.8, 7.2, 8.2);
+    } else if (us.kind === 'uesc_conduit_bridge') {
+      // Twin orange support pylons + overhead walkable conduit walkway (clear walk-under span!)
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -11.5, 0, 1.15, 1.45, -1.0, 5.8);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 11.5, 0, 1.15, 1.45, -1.0, 5.8);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 12.8, 1.55, 5.4, 6.8);
+    } else if (us.kind === 'uesc_tank_skid') {
+      // Elevated orange steel deck + horizontal white NuCaloric pressurized tank
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 4.8, 3.2, 0, 2.25);
+      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 3.8, 1.7, 2.2, 5.1);
+    }
   }
 
   return list;

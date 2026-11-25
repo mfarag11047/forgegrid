@@ -13,6 +13,17 @@ import {
   NaturalLandmarkDef,
   OutpostDef,
   ToxicSpireDef,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
+  UESC_BASE_CHAMFER,
+  UESC_BASE_HALF_X,
+  UESC_BASE_HALF_Z,
+  UESC_STRUCTURES,
+  UescContainerColor,
+  UescContainerDef,
+  UescPerimeterWallDef,
+  UescSmokeFlareDef,
+  UescStructureDef,
   WorldStructureDef,
 } from '../shared/worldGen';
 import {
@@ -149,6 +160,22 @@ interface AnimatedToxicSpire {
   animTime: number;
 }
 
+interface AnimatedSmokeFlare {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  animTime: number;
+  puffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    phase: number;
+    speed: number;
+    baseScale: number;
+    driftX: number;
+    driftZ: number;
+  }>;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -161,6 +188,7 @@ interface LoadedChunk {
   detailGroup: THREE.Group;
   doors: AnimatedPoiDoor[];
   toxicSpires: AnimatedToxicSpire[];
+  smokeFlares: AnimatedSmokeFlare[];
   harvestableMeshes: THREE.InstancedMesh[];
   ziplineSurfaces: THREE.Object3D[];
   propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
@@ -213,6 +241,7 @@ export class WorldChunkStreamer {
   private readonly colToxicMarsh = new THREE.Color('#7f7158');
   private readonly colToxicMud = new THREE.Color('#6b2e26');
   private readonly colToxicMoss = new THREE.Color('#476533');
+  private readonly colUescConcrete = new THREE.Color('#5a636d');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -283,6 +312,20 @@ export class WorldChunkStreamer {
   private crystalVioletMat: THREE.MeshStandardMaterial;
   private solarPanelMat: THREE.MeshStandardMaterial;
   private scorchedHullMat: THREE.MeshStandardMaterial;
+
+  // Shared Northern UESC Base ("Graphic Realism" Marathon Compound) materials & persistent horizon landmarks
+  private uescOrangeMat: THREE.MeshStandardMaterial;
+  private uescCobaltMat: THREE.MeshStandardMaterial;
+  private uescTealTarpMat: THREE.MeshStandardMaterial;
+  private uescBlackCableMat: THREE.MeshStandardMaterial;
+  private uescDarkSteelMat: THREE.MeshStandardMaterial;
+  private uescStripeMat: THREE.MeshStandardMaterial;
+  private uescCrosshairMat: THREE.MeshStandardMaterial;
+  private uescRedSmokeTex: THREE.CanvasTexture;
+  private uescHeroGroup: THREE.Group | null = null;
+  private uescTarmacGroup: THREE.Group | null = null;
+  private uescBeaconMat: THREE.MeshStandardMaterial | null = null;
+  private uescBeaconTime = 0;
 
   public stats: StreamingStats = { loadedChunks: 0, visibleChunks: 0, detailChunks: 0 };
 
@@ -599,6 +642,29 @@ export class WorldChunkStreamer {
     solarTex.repeat.set(2, 1);
     this.solarPanelMat = new THREE.MeshStandardMaterial({ map: solarTex, roughness: 0.25, metalness: 0.55 });
     this.scorchedHullMat = new THREE.MeshStandardMaterial({ color: '#39414a', roughness: 0.72, metalness: 0.42 });
+
+    // Shared Northern UESC Base materials (Marathon Signal Orange, Cobalt Freight, Teal Weather Tarps, Cables & Graphics)
+    this.uescOrangeMat = new THREE.MeshStandardMaterial({ color: '#f26419', roughness: 0.42, metalness: 0.22 });
+    this.uescCobaltMat = new THREE.MeshStandardMaterial({ color: '#2554c7', roughness: 0.44, metalness: 0.22 });
+    this.uescTealTarpMat = new THREE.MeshStandardMaterial({
+      color: '#18bfa6',
+      roughness: 0.62,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    this.uescBlackCableMat = new THREE.MeshStandardMaterial({ color: '#14181e', roughness: 0.66, metalness: 0.28 });
+    this.uescDarkSteelMat = new THREE.MeshStandardMaterial({ color: '#1d242d', roughness: 0.54, metalness: 0.52 });
+    const bwStripeTex = createHazardChevronTexture(MARATHON_PALETTE.chalkWhite, '#151a21');
+    bwStripeTex.repeat.set(2, 3);
+    this.uescStripeMat = new THREE.MeshStandardMaterial({ map: bwStripeTex, roughness: 0.52, metalness: 0.2 });
+    this.uescCrosshairMat = new THREE.MeshStandardMaterial({
+      map: this.createUescCrosshairPlateTexture(),
+      roughness: 0.45,
+      metalness: 0.3,
+    });
+    this.uescRedSmokeTex = this.createRedSmokeTexture();
+
+    this.initUescCompoundHorizonAssets();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -622,6 +688,20 @@ export class WorldChunkStreamer {
 
     // 0. Seamless chunk-streamed terrain tiles (360° immediate preload <= 104m, fog-horizon stream out to 290m)
     this.updateTerrainChunks(px, pz, pcx, pcz, frustum);
+
+    // 0b. Extended-horizon Northern UESC Compound tarmac & ~62m Hero Spire visibility + aviation beacon pulse
+    const uescDist = Math.hypot(px - UESC_BASE_CENTER_X, pz - UESC_BASE_CENTER_Z);
+    if (this.uescHeroGroup) {
+      this.uescHeroGroup.visible = uescDist <= 580;
+    }
+    if (this.uescTarmacGroup) {
+      this.uescTarmacGroup.visible = uescDist <= 360;
+    }
+    if (this.uescBeaconMat && uescDist <= 580) {
+      this.uescBeaconTime += dt;
+      const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.uescBeaconTime * 3.8), 2);
+      this.uescBeaconMat.emissiveIntensity = 0.5 + pulse * 1.9;
+    }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
     const toLoad: Array<{ cx: number; cz: number; dist: number; inView: boolean }> = [];
@@ -752,6 +832,26 @@ export class WorldChunkStreamer {
           puff.mat.opacity = envelope * (0.16 * (1 - e) + 0.56 * e);
         }
       }
+
+      // Animate Northern UESC Base red distress smoke flares (tall vertical drifting crimson smoke plumes!)
+      for (const flare of chunk.smokeFlares) {
+        flare.animTime += dt;
+        if (!inView) continue;
+        for (const puff of flare.puffs) {
+          const cycle = (flare.animTime * puff.speed + puff.phase) % 1;
+          const riseY = 0.8 + cycle * 21.0;
+          const sway = Math.sin(flare.animTime * 1.1 + puff.phase * 6.2) * (0.35 + cycle * 1.4);
+          puff.sprite.position.set(
+            flare.worldX + puff.driftX * cycle * 3.2 + sway,
+            flare.worldY + riseY,
+            flare.worldZ + puff.driftZ * cycle * 3.2 + sway * 0.45
+          );
+          const sc = puff.baseScale * (0.48 + cycle * 1.42);
+          puff.sprite.scale.set(sc, sc * 1.18, 1);
+          const env = Math.sin(cycle * Math.PI);
+          puff.mat.opacity = env * (0.62 - cycle * 0.24);
+        }
+      }
     }
 
     this.stats.loadedChunks = this.chunks.size;
@@ -824,6 +924,9 @@ export class WorldChunkStreamer {
    */
   public getNearbyZiplineSurfaces(px: number, pz: number, maxRange = 80): THREE.Object3D[] {
     const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
+    if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - UESC_BASE_CENTER_X, pz - (UESC_BASE_CENTER_Z - 25)) <= maxRange + 45) {
+      out.push(this.uescHeroGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -908,6 +1011,7 @@ export class WorldChunkStreamer {
     const colToxicMarsh = this.colToxicMarsh;
     const colToxicMud = this.colToxicMud;
     const colToxicMoss = this.colToxicMoss;
+    const colUescConcrete = this.colUescConcrete;
     const colHill = this.colHill;
     const colMountain = this.colMountain;
     const colPeak = this.colPeak;
@@ -964,19 +1068,22 @@ export class WorldChunkStreamer {
           colMarsh.r * bw.marsh_lagoon +
           colAmber.r * bw.amber_canyon +
           colCryo.r * bw.cryo_timber +
-          colToxicMarsh.r * bw.toxic_marsh,
+          colToxicMarsh.r * bw.toxic_marsh +
+          colUescConcrete.r * bw.uesc_base,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
           colAmber.g * bw.amber_canyon +
           colCryo.g * bw.cryo_timber +
-          colToxicMarsh.g * bw.toxic_marsh,
+          colToxicMarsh.g * bw.toxic_marsh +
+          colUescConcrete.g * bw.uesc_base,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
           colAmber.b * bw.amber_canyon +
           colCryo.b * bw.cryo_timber +
-          colToxicMarsh.b * bw.toxic_marsh
+          colToxicMarsh.b * bw.toxic_marsh +
+          colUescConcrete.b * bw.uesc_base
       );
 
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
@@ -1560,6 +1667,34 @@ export class WorldChunkStreamer {
       for (const m of mats) disposables.push(m);
     }
 
+    // --- Northern UESC Sector 07 Forward Base: Hero Structures, Colorful Shipping Containers, Blast Walls & Smoke Flares ---
+    for (const us of content.uescStructures) {
+      const { macro, detail } = this.buildUescStructure(us);
+      macroGroup.add(macro);
+      detailGroup.add(detail);
+      ziplineSurfaces.push(macro);
+    }
+
+    for (const uc of content.uescContainers) {
+      const mesh = this.buildUescContainer(uc);
+      macroGroup.add(mesh);
+      ziplineSurfaces.push(mesh);
+    }
+
+    for (const uw of content.uescPerimeterWalls) {
+      const mesh = this.buildUescPerimeterWall(uw);
+      macroGroup.add(mesh);
+      ziplineSurfaces.push(mesh);
+    }
+
+    const smokeFlares: AnimatedSmokeFlare[] = [];
+    for (const uf of content.uescSmokeFlares) {
+      const { group, anim, mats } = this.buildUescSmokeFlare(uf);
+      macroGroup.add(group);
+      smokeFlares.push(anim);
+      for (const m of mats) disposables.push(m);
+    }
+
     const minX = cx * CHUNK_SIZE - 12;
     const maxX = (cx + 1) * CHUNK_SIZE + 12;
     const minZ = cz * CHUNK_SIZE - 12;
@@ -1579,6 +1714,7 @@ export class WorldChunkStreamer {
       detailGroup,
       doors,
       toxicSpires,
+      smokeFlares,
       harvestableMeshes,
       ziplineSurfaces,
       propInstances,
@@ -2917,6 +3053,927 @@ export class WorldChunkStreamer {
         puffs,
         eruptAmount: 0,
         animTime: (sp.x * 0.13 + sp.z * 0.17) % 10,
+      },
+    };
+  }
+
+  /** Creates a matte-black Marathon technical endplate with a crisp oversized white '+' crosshair (Image 2). */
+  private createUescCrosshairPlateTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#12161c';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#38424d';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+    // Bold white central crosshair "+"
+    ctx.fillStyle = '#eceff2';
+    ctx.fillRect(size * 0.5 - 3, 46, 6, size - 92);
+    ctx.fillRect(46, size * 0.5 - 3, size - 92, 6);
+    // Corner registration bolts
+    ctx.fillStyle = '#8b96a3';
+    for (const bx of [28, size - 28]) {
+      for (const by of [28, size - 28]) {
+        ctx.fillRect(bx - 5, by - 5, 10, 10);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** Creates a weathered industrial UESC compound concrete tarmac slab texture with expansion joints & damp mottling. */
+  private createUescTarmacTexture(): THREE.CanvasTexture {
+    const size = 512;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+
+    ctx.fillStyle = '#4e5761';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle rain-damp asphalt/concrete weathering patches
+    const rand = createSeededRandom(37107);
+    for (let i = 0; i < 120; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 14 + rand() * 48;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(20, 26, 34, 0.14)' : 'rgba(138, 150, 162, 0.08)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp 2x2 concrete expansion joints
+    ctx.strokeStyle = 'rgba(18, 22, 28, 0.62)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, size - 4, size - 4);
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, 0);
+    ctx.lineTo(size * 0.5, size);
+    ctx.moveTo(0, size * 0.5);
+    ctx.lineTo(size, size * 0.5);
+    ctx.stroke();
+
+    // Subtle pale concrete micro-bevels & registration "+" ticks
+    ctx.strokeStyle = 'rgba(220, 228, 236, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(10, 10, size * 0.5 - 20, size * 0.5 - 20);
+    ctx.strokeRect(size * 0.5 + 10, size * 0.5 + 10, size * 0.5 - 20, size * 0.5 - 20);
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.24)';
+    ctx.fillRect(size * 0.5 - 10, size * 0.5 - 2, 20, 4);
+    ctx.fillRect(size * 0.5 - 2, size * 0.5 - 10, 4, 20);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    return tex;
+  }
+
+  /** Creates a soft billowing crimson distress smoke puff sprite texture (Image 3 twin red smoke plumes). */
+  private createRedSmokeTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+    const lobes: Array<[number, number, number, string]> = [
+      [64, 64, 54, 'rgba(230, 38, 56, 0.72)'],
+      [50, 52, 36, 'rgba(248, 62, 74, 0.58)'],
+      [78, 56, 36, 'rgba(196, 28, 46, 0.52)'],
+      [62, 78, 34, 'rgba(168, 22, 38, 0.44)'],
+    ];
+    for (const [cx, cy, r, col] of lobes) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      g.addColorStop(0, col);
+      g.addColorStop(0.55, 'rgba(210, 32, 48, 0.24)');
+      g.addColorStop(1, 'rgba(180, 20, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /**
+   * Builds the persistent extended-horizon assets of the Northern UESC Sector 07 Compound:
+   * 1) Poured chamfered industrial concrete tarmac apron with painted tactical lane lines & bays
+   * 2) The iconic ~62m Hero Tall UESC Spire visible on the northern skyline from 500m+ away
+   */
+  private initUescCompoundHorizonAssets(): void {
+    // 1. Chamfered Concrete Compound Tarmac Apron (strictly flush at y = 0.032 over the flat y = 0 graded pad)
+    const tarmacGroup = new THREE.Group();
+    const hx = UESC_BASE_HALF_X - 2;
+    const hz = UESC_BASE_HALF_Z - 2;
+    const ch = UESC_BASE_CHAMFER;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hx + ch, -hz);
+    shape.lineTo(hx - ch, -hz);
+    shape.lineTo(hx, -hz + ch);
+    shape.lineTo(hx, hz - ch);
+    shape.lineTo(hx - ch, hz);
+    shape.lineTo(-hx + ch, hz);
+    shape.lineTo(-hx, hz - ch);
+    shape.lineTo(-hx, -hz + ch);
+    shape.closePath();
+
+    const slabGeo = new THREE.ShapeGeometry(shape);
+    slabGeo.rotateX(-Math.PI / 2);
+    // Assign clean world-scale UVs (1 tile = 16m x 16m concrete slab grid)
+    const posAttr = slabGeo.attributes.position as THREE.BufferAttribute;
+    const uvAttr = slabGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      uvAttr.setXY(i, posAttr.getX(i) / 16, posAttr.getZ(i) / 16);
+    }
+
+    const tarmacMat = new THREE.MeshStandardMaterial({
+      map: this.createUescTarmacTexture(),
+      roughness: 0.86,
+      metalness: 0.08,
+    });
+    const slabMesh = new THREE.Mesh(slabGeo, tarmacMat);
+    slabMesh.position.set(UESC_BASE_CENTER_X, 0.034, UESC_BASE_CENTER_Z);
+    slabMesh.receiveShadow = true;
+    tarmacGroup.add(slabMesh);
+
+    // Crisp Marathon painted white tactical lane markings along the central approach corridor & Spire plaza
+    const paintWhiteMat = new THREE.MeshStandardMaterial({
+      color: '#cfd6de',
+      roughness: 0.82,
+      metalness: 0.05,
+    });
+    const paintOrangeMat = new THREE.MeshStandardMaterial({
+      color: '#e5621e',
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    for (const lx of [-8.5, 8.5]) {
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 114), paintWhiteMat);
+      lane.rotation.x = -Math.PI / 2;
+      lane.position.set(lx, 0.052, -330);
+      lane.receiveShadow = true;
+      tarmacGroup.add(lane);
+    }
+    // Dashed center convoy line through South Main Gate up to the Spire plinth
+    for (let z = -274; z >= -382; z -= 10) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 4.6), paintOrangeMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(0, 0.054, z);
+      tarmacGroup.add(dash);
+    }
+    // Painted orange hazard threshold bar across breached South Main Gate
+    const gateBar = new THREE.Mesh(new THREE.PlaneGeometry(34, 2.2), this.hazardMat);
+    gateBar.rotation.x = -Math.PI / 2;
+    gateBar.position.set(0, 0.055, -272);
+    tarmacGroup.add(gateBar);
+
+    // Painted perimeter safety ring around the central Hero Tall Spire plaza
+    const spireRing = new THREE.Mesh(new THREE.RingGeometry(15.2, 16.0, 32), paintWhiteMat);
+    spireRing.rotation.x = -Math.PI / 2;
+    spireRing.position.set(0, 0.053, -388);
+    tarmacGroup.add(spireRing);
+
+    // Cross-yard east-west service roadway markings
+    for (const lz of [-314, -356]) {
+      const crossLine = new THREE.Mesh(new THREE.PlaneGeometry(184, 0.34), paintWhiteMat);
+      crossLine.rotation.x = -Math.PI / 2;
+      crossLine.position.set(0, 0.051, lz);
+      tarmacGroup.add(crossLine);
+    }
+
+    this.scene.add(tarmacGroup);
+    this.uescTarmacGroup = tarmacGroup;
+
+    // 2. Hero ~62m Tall UESC Spire (always visible from 580m+ away on the northern horizon!)
+    const spireDef = UESC_STRUCTURES.find((s) => s.kind === 'uesc_tall_spire');
+    if (spireDef) {
+      const heroGroup = this.buildUescTallSpire(spireDef);
+      this.scene.add(heroGroup);
+      this.uescHeroGroup = heroGroup;
+    }
+  }
+
+  /**
+   * Builds the iconic ~62m leaning brutalist UESC Spire (inspired by reference Images 1, 2 & 3):
+   * - Stepped concrete/white base plinth with 6 angled buttresses & draped bright Bio-Teal weather tarps
+   * - Canted dark-carbon & chalk-white girder spire with horizontal cross-arms ('B' / '↑' markings)
+   * - Huge cantilevered Signal Orange gantry pod with matte-black '+' crosshair endplate
+   * - Upper aerostat telemetry lattice with 9 suspended chalk-white pod-buoys & pulsing crimson beacons
+   */
+  private buildUescTallSpire(us: UescStructureDef): THREE.Group {
+    const group = new THREE.Group();
+    const baseY = getTerrainHeight(us.x, us.z);
+    group.position.set(us.x, baseY, us.z);
+    group.rotation.y = us.rotY;
+    group.scale.setScalar(us.scale);
+
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.crimson,
+      emissive: MARATHON_PALETTE.crimson,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    });
+    this.uescBeaconMat = beaconMat;
+
+    // 1. Stepped Chalk-White & Matte Carbon Base Plinth (19m x 19m, 4.4m high)
+    const lowerBase = new THREE.Mesh(new THREE.BoxGeometry(19.2, 2.2, 19.2), this.uescDarkSteelMat);
+    lowerBase.position.y = 1.1;
+    lowerBase.castShadow = true;
+    lowerBase.receiveShadow = true;
+    group.add(lowerBase);
+
+    const upperPlinth = new THREE.Mesh(new THREE.BoxGeometry(17.6, 2.2, 17.6), this.whiteMat);
+    upperPlinth.position.y = 3.3;
+    upperPlinth.castShadow = true;
+    upperPlinth.receiveShadow = true;
+    group.add(upperPlinth);
+
+    // Plinth perimeter carbon curb & safety railing bar
+    for (const side of [-1, 1]) {
+      const railX = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.14, 0.14), this.uescDarkSteelMat);
+      railX.position.set(0, 5.2, side * 8.6);
+      group.add(railX);
+      const railZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 17.8), this.uescDarkSteelMat);
+      railZ.position.set(side * 8.6, 5.2, 0);
+      group.add(railZ);
+    }
+
+    // Access ladder up the south plinth face
+    for (const lx of [-1.2, -0.5]) {
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.5, 0.08), this.whiteMat);
+      stile.position.set(lx, 2.25, 9.68);
+      group.add(stile);
+    }
+    for (let ry = 0.6; ry <= 4.2; ry += 0.55) {
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), this.whiteMat);
+      rung.position.set(-0.85, ry, 9.68);
+      group.add(rung);
+    }
+
+    // 2. Six Sloped Chalk-White Brutalist Structural Buttress Housings + Draped Bio-Teal Weather Tarps (Image 2!)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.35;
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.6, 3.2), this.whiteMat);
+      buttress.position.set(Math.cos(a) * 5.8, 6.6, Math.sin(a) * 5.8);
+      buttress.rotation.y = -a;
+      buttress.rotation.z = 0.32;
+      buttress.castShadow = true;
+      buttress.receiveShadow = true;
+      group.add(buttress);
+
+      // Steel hydraulic piston strut flanking each buttress
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 8.8, 8), this.carbonMat);
+      strut.position.set(Math.cos(a + 0.2) * 5.2, 7.4, Math.sin(a + 0.2) * 5.2);
+      strut.rotation.y = -(a + 0.2);
+      strut.rotation.z = 0.28;
+      group.add(strut);
+
+      // Draped vibrant Bio-Teal tarpaulins folded over alternate equipment bays
+      if (i % 2 === 0) {
+        const tarp = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 3.8), this.uescTealTarpMat);
+        tarp.position.set(Math.cos(a + 0.38) * 6.4, 6.0, Math.sin(a + 0.38) * 6.4);
+        tarp.rotation.set(0.18, -a - 0.38, -0.26);
+        tarp.castShadow = true;
+        group.add(tarp);
+      }
+    }
+
+    // 3. Canted Main Brutalist Spire Column (tilted dramatically ~7°, rising to ~44m!)
+    const mastGroup = new THREE.Group();
+    mastGroup.position.set(0, 4.2, 0);
+    mastGroup.rotation.z = -0.115;
+    mastGroup.rotation.x = 0.04;
+    group.add(mastGroup);
+
+    // Core dark-carbon structural spine
+    const coreSpine = new THREE.Mesh(new THREE.BoxGeometry(3.8, 40.5, 4.4), this.uescDarkSteelMat);
+    coreSpine.position.y = 20.2;
+    coreSpine.castShadow = true;
+    coreSpine.receiveShadow = true;
+    mastGroup.add(coreSpine);
+
+    // Brushed Chalk-White chamfered front & rear armor fairings up the column
+    const whiteFairing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 34.0, 1.4), this.whiteMat);
+    whiteFairing.position.set(0, 18.5, 1.9);
+    whiteFairing.castShadow = true;
+    mastGroup.add(whiteFairing);
+
+    const sideGirderL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 39.0, 5.2), this.carbonMat);
+    sideGirderL.position.set(-2.2, 19.8, 0);
+    mastGroup.add(sideGirderL);
+    const sideGirderR = sideGirderL.clone();
+    sideGirderR.position.x = 2.2;
+    mastGroup.add(sideGirderR);
+
+    // Bold black horizontal stencil cross-arms ("B" / "↑" industrial signage — Image 2!)
+    const crossArmTex = createMarathonPanelTexture({
+      bg: '#161b22',
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: '#f26419',
+      code: 'B',
+      subcode: 'UESC-07',
+    });
+    const crossArmMat = new THREE.MeshStandardMaterial({ map: crossArmTex, roughness: 0.5, metalness: 0.35 });
+    for (const [cy, span] of [
+      [19.5, 13.5],
+      [29.5, 16.5],
+      [37.5, 18.0],
+    ]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(span, 1.55, 0.95), crossArmMat);
+      arm.position.set(0, cy, 0.4);
+      arm.castShadow = true;
+      mastGroup.add(arm);
+
+      // Orange end-tip registration tabs
+      for (const sx of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.6, 1.05), this.uescOrangeMat);
+        cap.position.set(sx * (span * 0.5 + 0.25), cy, 0.4);
+        mastGroup.add(cap);
+      }
+    }
+
+    // 4. Massive Cantilevered Signal-Orange Gantry Pod with Black '+' Crosshair Faceplate (Image 2 Hero!)
+    const podGroup = new THREE.Group();
+    podGroup.position.set(5.4, 17.5, 5.2);
+    podGroup.rotation.set(0.38, 0.32, -0.18);
+    group.add(podGroup);
+
+    const podTex = createMarathonPanelTexture({
+      bg: '#f26419',
+      fg: '#151a21',
+      accent: MARATHON_PALETTE.chalkWhite,
+      code: '07',
+      subcode: 'UESC // B-07',
+      stripes: true,
+    });
+    const podSideMat = new THREE.MeshStandardMaterial({ map: podTex, roughness: 0.42, metalness: 0.22 });
+    const podMats = [
+      podSideMat,
+      podSideMat,
+      this.uescOrangeMat,
+      this.uescDarkSteelMat,
+      this.uescCrosshairMat, // front +Z black faceplate with crisp white '+' crosshair!
+      this.uescDarkSteelMat,
+    ];
+    const orangePod = new THREE.Mesh(new THREE.BoxGeometry(5.0, 5.2, 11.8), podMats);
+    orangePod.castShadow = true;
+    orangePod.receiveShadow = true;
+    podGroup.add(orangePod);
+
+    // Side carbon grab-rails & clamp plate along the cantilevered orange pod
+    const podRail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 9.6), this.uescDarkSteelMat);
+    podRail.position.set(2.95, 0.4, 0.5);
+    podGroup.add(podRail);
+    const podClamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.8, 2.4), this.uescDarkSteelMat);
+    podClamp.position.set(-2.6, 0.2, 2.2);
+    podGroup.add(podClamp);
+
+    // Connecting steel truss boom attaching orange pod back into main mast
+    const podBoom = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 6.5), this.uescOrangeMat);
+    podBoom.position.set(0, -1.6, -7.2);
+    podGroup.add(podBoom);
+
+    // 5. Upper Aerostat Telemetry Mast & 9 Suspended Pale Chalk-White Ovoid Buoy Pods (Image 3 Hero!)
+    const upperMast = new THREE.Group();
+    upperMast.position.set(-4.5, 43.0, 1.5);
+    group.add(upperMast);
+
+    const tealMastMat = new THREE.MeshStandardMaterial({ color: '#2b7a72', roughness: 0.48, metalness: 0.4 });
+    const upperSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.15, 21.0, 8), tealMastMat);
+    upperSpine.position.y = 10.5;
+    upperSpine.castShadow = true;
+    upperMast.add(upperSpine);
+
+    // 3 tiers of cross-spars holding suspended white telemetry pod-buoys (visible against the sky & mountains!)
+    const buoyGeo = new THREE.CapsuleGeometry(1.05, 1.8, 6, 10);
+    const tiers: Array<{ y: number; r: number; count: number }> = [
+      { y: 6.5, r: 5.4, count: 3 },
+      { y: 12.2, r: 6.2, count: 3 },
+      { y: 17.8, r: 5.0, count: 3 },
+    ];
+    for (let t = 0; t < tiers.length; t++) {
+      const tier = tiers[t];
+      for (let k = 0; k < tier.count; k++) {
+        const ang = (k / tier.count) * Math.PI * 2 + t * 0.65;
+        const bx = Math.cos(ang) * tier.r;
+        const bz = Math.sin(ang) * tier.r;
+
+        // Horizontal steel support spar
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(tier.r, 0.16, 0.16), this.uescDarkSteelMat);
+        spar.position.set(bx * 0.5, tier.y, bz * 0.5);
+        spar.rotation.y = -ang;
+        upperMast.add(spar);
+
+        // Suspended pale chalk-white ovoid telemetry pod
+        const buoy = new THREE.Mesh(buoyGeo, this.whiteMat);
+        buoy.position.set(bx, tier.y + 1.85, bz);
+        buoy.castShadow = true;
+        upperMast.add(buoy);
+
+        // Dark collar ring around buoy waist
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 0.32, 10), this.uescDarkSteelMat);
+        collar.position.set(bx, tier.y + 1.85, bz);
+        upperMast.add(collar);
+      }
+    }
+
+    // Twin pulsing Signal Crimson aviation warning beacons crowning the ~65m spire peak
+    const peakBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.68, 10, 10), beaconMat);
+    peakBeacon.position.set(0, 21.4, 0);
+    upperMast.add(peakBeacon);
+
+    const midBeacon = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 0.45), beaconMat);
+    midBeacon.position.set(0, 38.6, 2.2);
+    mastGroup.add(midBeacon);
+
+    return group;
+  }
+
+  /**
+   * Builds the large Pass-1 UESC Compound landmarks:
+   * - `uesc_gantry_boom`: Damaged Signal Orange overhead boom ('371'), sagging black festoon cables & toppled orange blocks (Image 1)
+   * - `uesc_command_block`: Elevated Signal Orange modular command block ('2 // DRN STN') on dark stilts (Image 3)
+   * - `uesc_hangar_ruin`: Breached Carbon & Chalk-White logistics bay with B&W stripe bulkhead & teal tarp (Image 2)
+   * - `uesc_conduit_bridge`: Elevated Signal Orange utility viaducts ('G'/'A'/'D') with undulating black conduits (Image 3)
+   * - `uesc_tank_skid`: NuCaloric raised orange platform with glossy white cylindrical pressure tank ('<- 751') (Image 3)
+   */
+  private buildUescStructure(us: UescStructureDef): { macro: THREE.Group; detail: THREE.Group } {
+    const macro = new THREE.Group();
+    const detail = new THREE.Group();
+    const y = getTerrainHeight(us.x, us.z);
+    macro.position.set(us.x, y, us.z);
+    macro.rotation.y = us.rotY;
+    macro.scale.setScalar(us.scale);
+    detail.position.set(us.x, y, us.z);
+    detail.rotation.y = us.rotY;
+    detail.scale.setScalar(us.scale);
+
+    if (us.kind === 'uesc_gantry_boom') {
+      // Main heavy white & carbon pylon tower housing (Image 1 center-left)
+      const baseBlock = new THREE.Mesh(new THREE.BoxGeometry(7.8, 5.2, 6.8), this.whiteMat);
+      baseBlock.position.set(-11.5, 2.6, 0);
+      baseBlock.castShadow = true;
+      baseBlock.receiveShadow = true;
+      macro.add(baseBlock);
+
+      const stripeCorner = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.8, 7.0), this.uescStripeMat);
+      stripeCorner.position.set(-14.2, 2.5, 0);
+      macro.add(stripeCorner);
+
+      const upperTower = new THREE.Mesh(new THREE.BoxGeometry(5.6, 6.6, 5.4), this.uescDarkSteelMat);
+      upperTower.position.set(-11.5, 8.2, 0);
+      upperTower.castShadow = true;
+      macro.add(upperTower);
+
+      // Angled secondary crane mast strut shooting diagonally up behind the pylon (Image 1)
+      const craneMast = new THREE.Mesh(new THREE.BoxGeometry(2.8, 19.5, 3.2), this.uescOrangeMat);
+      craneMast.position.set(-12.5, 16.5, -1.8);
+      craneMast.rotation.z = -0.34;
+      craneMast.castShadow = true;
+      macro.add(craneMast);
+      const craneMastSpine = new THREE.Mesh(new THREE.BoxGeometry(1.4, 20.5, 3.6), this.uescDarkSteelMat);
+      craneMastSpine.position.set(-13.4, 16.5, -1.8);
+      craneMastSpine.rotation.z = -0.34;
+      macro.add(craneMastSpine);
+
+      // Far A-frame steel support pier at x = +11.8
+      const farPier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 10.2, 4.8), this.uescDarkSteelMat);
+      farPier.position.set(11.8, 5.1, 0);
+      farPier.castShadow = true;
+      macro.add(farPier);
+
+      // Massive Overhead Horizontal Signal Orange & Carbon Boom Girder ("371" — Image 1!)
+      const boomTex = createMarathonPanelTexture({
+        bg: '#f26419',
+        fg: '#151a21',
+        accent: MARATHON_PALETTE.chalkWhite,
+        code: us.code,
+        subcode: 'TRAXUS // CRANE',
+        stripes: false,
+      });
+      const boomMat = new THREE.MeshStandardMaterial({ map: boomTex, roughness: 0.42, metalness: 0.25 });
+      const boomTop = new THREE.Mesh(new THREE.BoxGeometry(26.5, 2.0, 2.4), boomMat);
+      boomTop.position.set(0.2, 10.6, 0);
+      boomTop.rotation.z = us.damaged ? -0.05 : 0;
+      boomTop.castShadow = true;
+      macro.add(boomTop);
+
+      const boomRail = new THREE.Mesh(new THREE.BoxGeometry(27.0, 1.0, 2.6), this.uescDarkSteelMat);
+      boomRail.position.set(0.2, 9.2, 0);
+      boomRail.rotation.z = us.damaged ? -0.05 : 0;
+      macro.add(boomRail);
+
+      // 6 Heavy Sagging Black Festoon Power Cable Loops hanging below the boom (Image 1 signature detail!)
+      const festoonGeo = new THREE.TorusGeometry(1.65, 0.16, 6, 14, Math.PI);
+      for (let i = 0; i < 6; i++) {
+        const fx = -6.8 + i * 2.85;
+        const loop = new THREE.Mesh(festoonGeo, this.uescBlackCableMat);
+        loop.position.set(fx, 8.6 - i * 0.12, 0.45);
+        loop.rotation.z = Math.PI;
+        detail.add(loop);
+      }
+      // Twin thick vertical umbilical drop cables falling to the tarmac
+      for (const ux of [6.4, 9.2]) {
+        const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 8.8, 8), this.uescBlackCableMat);
+        drop.position.set(ux, 4.4, 0.8);
+        detail.add(drop);
+      }
+
+      // Cluster of Toppled & Leaning Signal Orange Barrier/Battery Monoliths on the concrete below (Image 1 foreground!)
+      const blocks: Array<[number, number, number, number, number, number]> = [
+        [-6.0, 1.4, 4.2, 0.12, 0.2, 0.35],
+        [-3.8, 1.5, 4.5, -0.06, 0.08, -0.14],
+        [-1.8, 1.35, 4.2, 0.18, -0.1, 0.22],
+        [-4.2, 0.55, 6.4, 1.48, 0.35, 0.15], // knocked flat on concrete!
+        [-0.4, 0.9, 5.6, 0.42, -0.45, -0.68], // leaning at steep damaged angle!
+      ];
+      for (const [bx, by, bz, rx, ry, rz] of blocks) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.8, 1.85), this.uescOrangeMat);
+        b.position.set(bx, by, bz);
+        b.rotation.set(rx, ry, rz);
+        b.castShadow = true;
+        b.receiveShadow = true;
+        macro.add(b);
+      }
+      // Small white technical equipment crate beside the orange blocks
+      const smBox = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 1.4), this.whiteMat);
+      smBox.position.set(1.8, 0.65, 4.6);
+      smBox.rotation.y = 0.22;
+      smBox.castShadow = true;
+      detail.add(smBox);
+    } else if (us.kind === 'uesc_command_block') {
+      // 4 Chamfered Carbon Steel Stilts (4.5m walk-under clearance — Image 3 left!)
+      for (const sx of [-6.4, 6.4]) {
+        for (const sz of [-4.4, 4.4]) {
+          const stilt = new THREE.Mesh(new THREE.BoxGeometry(1.9, 4.8, 1.9), this.uescDarkSteelMat);
+          stilt.position.set(sx, 2.4, sz);
+          stilt.castShadow = true;
+          stilt.receiveShadow = true;
+          macro.add(stilt);
+        }
+      }
+      // Angled matte-black underbelly structural fairing
+      const underBelly = new THREE.Mesh(new THREE.BoxGeometry(14.8, 1.6, 10.6), this.uescDarkSteelMat);
+      underBelly.position.set(0, 4.8, 0);
+      macro.add(underBelly);
+
+      // Massive Elevated Signal Orange Command/Hangar Block ("2 // DRN STN")
+      const hullTex = createMarathonPanelTexture({
+        bg: '#f26419',
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: '#151a21',
+        code: us.code,
+        subcode: 'DRN STN // UESC',
+        stripes: true,
+        dotGrid: true,
+      });
+      const hullMat = new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.42, metalness: 0.2 });
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(16.2, 7.6, 12.0), hullMat);
+      hull.position.set(0, 8.8, 0);
+      hull.castShadow = true;
+      hull.receiveShadow = true;
+      macro.add(hull);
+
+      // Rooftop dark-carbon communications billboard / radar array rack ("DRN STN")
+      const signTex = createMarathonPanelTexture({
+        bg: '#161c24',
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'DRN',
+        subcode: 'STN // 02',
+        dotGrid: true,
+      });
+      const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.46, metalness: 0.35 });
+      const billboard = new THREE.Mesh(new THREE.BoxGeometry(8.8, 5.2, 0.9), signMat);
+      billboard.position.set(-2.6, 15.2, -2.0);
+      billboard.castShadow = true;
+      macro.add(billboard);
+
+      // Orange roof fin ribs behind the radar billboard
+      for (const rx of [-7.4, 2.2]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 5.8, 2.2), this.uescOrangeMat);
+        fin.position.set(rx, 15.2, -2.0);
+        macro.add(fin);
+      }
+
+      // Battle damage: scorched sheared front-left corner patch + fallen orange armor panel on tarmac
+      if (us.damaged) {
+        const scorch = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 1.4), this.scorchedHullMat);
+        scorch.position.set(-6.5, 7.4, 5.6);
+        macro.add(scorch);
+
+        const fallenPanel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.35, 3.2), this.uescOrangeMat);
+        fallenPanel.position.set(-8.6, 0.35, 8.4);
+        fallenPanel.rotation.set(0.14, 0.42, -0.08);
+        fallenPanel.castShadow = true;
+        detail.add(fallenPanel);
+      }
+    } else if (us.kind === 'uesc_hangar_ruin') {
+      // Enterable Breached Logistics Bay with bold Black/White Diagonal Stripe Bulkhead (Image 2 left!)
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(18.4, 7.6, 1.2), this.carbonMat);
+      backWall.position.set(0, 3.8, -6.4);
+      backWall.castShadow = true;
+      backWall.receiveShadow = true;
+      macro.add(backWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7.6, 13.6), this.whiteMat);
+      leftWall.position.set(-8.8, 3.8, 0);
+      leftWall.castShadow = true;
+      leftWall.receiveShadow = true;
+      macro.add(leftWall);
+
+      // Iconic black-and-white diagonal Marathon stripe bulkhead along front-left corner
+      const stripeWall = new THREE.Mesh(new THREE.BoxGeometry(1.35, 7.4, 6.4), this.uescStripeMat);
+      stripeWall.position.set(-8.82, 3.8, 3.5);
+      macro.add(stripeWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7.2, 13.6), this.carbonMat);
+      rightWall.position.set(8.8, 3.6, 0);
+      rightWall.castShadow = true;
+      rightWall.receiveShadow = true;
+      macro.add(rightWall);
+
+      // Partial intact roof slab on west half + exposed breached steel rafters on east half
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.85, 13.6), this.uescDarkSteelMat);
+      roof.position.set(-3.6, 7.6, 0);
+      roof.castShadow = true;
+      macro.add(roof);
+
+      for (const rz of [-4.2, -0.6, 3.0]) {
+        const rafter = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.32, 0.36), this.uescOrangeMat);
+        rafter.position.set(5.4, 7.2, rz);
+        rafter.rotation.z = -0.18;
+        macro.add(rafter);
+      }
+
+      // Bright Bio-Teal weather tarp draped over interior supply stack
+      const interiorTarp = new THREE.Mesh(new THREE.BoxGeometry(5.8, 2.2, 4.4), this.uescTealTarpMat);
+      interiorTarp.position.set(-3.2, 1.1, -1.8);
+      interiorTarp.rotation.y = 0.14;
+      detail.add(interiorTarp);
+    } else if (us.kind === 'uesc_conduit_bridge') {
+      // Twin Signal Orange Steel Support Pylons ("G" / "A" / "D") — Image 3!
+      const pylonTex = createMarathonPanelTexture({
+        bg: '#f26419',
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: '#151a21',
+        code: us.code,
+        subcode: 'CONDUIT',
+      });
+      const pylonMat = new THREE.MeshStandardMaterial({ map: pylonTex, roughness: 0.44, metalness: 0.24 });
+
+      for (const px of [-11.5, 11.5]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.1, 6.2, 2.6), pylonMat);
+        pylon.position.set(px, 3.1, 0);
+        pylon.castShadow = true;
+        pylon.receiveShadow = true;
+        macro.add(pylon);
+      }
+
+      // Elevated Orange Gantry Deck Span (y = 5.8m — clear walk-under height!)
+      const span = new THREE.Mesh(new THREE.BoxGeometry(25.6, 0.95, 2.8), this.uescOrangeMat);
+      span.position.set(0, 5.95, 0);
+      span.castShadow = true;
+      span.receiveShadow = true;
+      macro.add(span);
+
+      // Thick Undulating Black Utility Conduits snaking along the viaduct (Image 3!)
+      for (const cz of [-0.65, 0.65]) {
+        const segCount = 6;
+        for (let i = 0; i < segCount; i++) {
+          const sx = -10.5 + i * 4.2;
+          const waveY = 6.7 + (i % 2 === 0 ? 0.32 : -0.18);
+          const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 4.4, 8), this.uescBlackCableMat);
+          tube.rotation.z = Math.PI / 2 + (i % 2 === 0 ? -0.14 : 0.14);
+          tube.position.set(sx, waveY, cz);
+          detail.add(tube);
+        }
+      }
+
+      // Damaged span: broken conduit end sagging down toward the tarmac
+      if (us.damaged) {
+        const sagPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 6.4, 8), this.uescBlackCableMat);
+        sagPipe.position.set(6.2, 3.4, 1.3);
+        sagPipe.rotation.z = 0.58;
+        detail.add(sagPipe);
+      }
+    } else if (us.kind === 'uesc_tank_skid') {
+      // NuCaloric Pressurized White Cylindrical Tank on Raised Signal Orange Deck ("<- 751" — Image 3!)
+      const baseSkid = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.8, 5.2), this.uescDarkSteelMat);
+      baseSkid.position.y = 0.9;
+      baseSkid.castShadow = true;
+      baseSkid.receiveShadow = true;
+      macro.add(baseSkid);
+
+      const orangeDeck = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.45, 6.4), this.uescOrangeMat);
+      orangeDeck.position.y = 2.02;
+      orangeDeck.castShadow = true;
+      orangeDeck.receiveShadow = true;
+      macro.add(orangeDeck);
+
+      // Horizontal Glossy Chalk-White Pressurized Cylinder ("751")
+      const tankTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.chalkWhite,
+        fg: '#1b222c',
+        accent: MARATHON_PALETTE.bioTeal,
+        code: us.code,
+        subcode: 'NUCALORIC',
+      });
+      const tankMat = new THREE.MeshStandardMaterial({ map: tankTex, roughness: 0.32, metalness: 0.18 });
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.42, 5.8, 16), tankMat);
+      cyl.rotation.z = Math.PI / 2;
+      cyl.position.set(0.4, 3.65, 0);
+      cyl.castShadow = true;
+      cyl.receiveShadow = true;
+      macro.add(cyl);
+
+      // Slate-grey cradle frame endplates & Bio-Teal manifold coupler
+      for (const fx of [-2.8, 3.4]) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.8, 3.2), this.concreteMat);
+        frame.position.set(fx, 3.6, 0);
+        frame.castShadow = true;
+        macro.add(frame);
+      }
+      const tealCoupler = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.2, 12), this.tealMat);
+      tealCoupler.position.set(-1.95, 3.3, 0.65);
+      macro.add(tealCoupler);
+
+      // Looping Bio-Teal umbilical hose resting on the orange service deck
+      const hose = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.08, 6, 14), this.tealMat);
+      hose.rotation.x = Math.PI / 2;
+      hose.position.set(-3.2, 2.32, 1.2);
+      detail.add(hose);
+    }
+
+    return { macro, detail };
+  }
+
+  /** Builds a colorful Marathon-styled UESC shipping container (corrugated ribs, carbon bumper frame & stencil code). */
+  private buildUescContainer(uc: UescContainerDef): THREE.Group {
+    const group = new THREE.Group();
+    const baseY = getTerrainHeight(uc.x, uc.z);
+    group.position.set(uc.x, baseY + uc.y, uc.z);
+    group.rotation.set(uc.tiltX ?? 0, uc.rotY, uc.tiltZ ?? 0);
+
+    const paletteMap: Record<UescContainerColor, { bg: string; fg: string; accent: string }> = {
+      orange: { bg: '#f26419', fg: MARATHON_PALETTE.chalkWhite, accent: '#151a21' },
+      teal: { bg: '#15bfa6', fg: '#141a21', accent: MARATHON_PALETTE.chalkWhite },
+      white: { bg: '#e6eaee', fg: '#181e26', accent: '#f26419' },
+      carbon: { bg: '#222a34', fg: MARATHON_PALETTE.chalkWhite, accent: MARATHON_PALETTE.acidLime },
+      cobalt: { bg: '#2554c7', fg: MARATHON_PALETTE.chalkWhite, accent: '#f26419' },
+      lime: { bg: '#a8d818', fg: '#14181f', accent: '#14181f' },
+      crimson: { bg: '#d92b48', fg: MARATHON_PALETTE.chalkWhite, accent: '#14181f' },
+    };
+    const pal = paletteMap[uc.color];
+    const sideTex = createMarathonPanelTexture({
+      bg: pal.bg,
+      fg: pal.fg,
+      accent: pal.accent,
+      code: uc.code,
+      subcode: uc.subcode ?? 'UESC',
+      stripes: uc.color === 'carbon' || uc.color === 'orange',
+    });
+    const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.48, metalness: 0.24 });
+
+    // Main corrugated container hull
+    const body = new THREE.Mesh(new THREE.BoxGeometry(uc.length - 0.16, uc.height - 0.14, uc.width - 0.14), sideMat);
+    body.position.y = uc.height * 0.5;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    // Matte Carbon structural ISO corner rails (top/bottom longitudinal + end bumper frames)
+    const railH = 0.18;
+    for (const ry of [railH * 0.5, uc.height - railH * 0.5]) {
+      for (const rz of [-uc.width * 0.5 + 0.08, uc.width * 0.5 - 0.08]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(uc.length, railH, 0.16), this.uescDarkSteelMat);
+        rail.position.set(0, ry, rz);
+        group.add(rail);
+      }
+    }
+    for (const rx of [-uc.length * 0.5 + 0.09, uc.length * 0.5 - 0.09]) {
+      const endFrame = new THREE.Mesh(new THREE.BoxGeometry(0.18, uc.height, uc.width), this.uescDarkSteelMat);
+      endFrame.position.set(rx, uc.height * 0.5, 0);
+      group.add(endFrame);
+    }
+
+    // Scorched battle-damage patch on slightly destroyed / tilted containers
+    if (uc.damaged) {
+      const scorch = new THREE.Mesh(
+        new THREE.BoxGeometry(uc.length * 0.34, uc.height * 0.55, uc.width + 0.06),
+        this.scorchedHullMat
+      );
+      scorch.position.set(uc.length * 0.18, uc.height * 0.52, 0);
+      group.add(scorch);
+    }
+
+    return group;
+  }
+
+  /** Builds a heavy brutalist UESC compound perimeter blast wall segment (intact or blasted/tilted breach). */
+  private buildUescPerimeterWall(uw: UescPerimeterWallDef): THREE.Group {
+    const group = new THREE.Group();
+    const baseY = getTerrainHeight(uw.x, uw.z);
+    group.position.set(uw.x, baseY, uw.z);
+    group.rotation.set(uw.breached ? 0.14 : 0, uw.rotY, uw.breached ? 0.06 : 0);
+
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(uw.length, uw.height, 1.45), this.concreteMat);
+    wall.position.y = uw.height * 0.5 - 0.1;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    group.add(wall);
+
+    // Matte Carbon top armor cap & Signal Orange UESC hazard band
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(uw.length + 0.2, 0.52, 1.75), this.uescDarkSteelMat);
+    cap.position.y = uw.height - 0.2;
+    group.add(cap);
+
+    const band = new THREE.Mesh(new THREE.BoxGeometry(uw.length + 0.08, 0.34, 1.54), this.uescOrangeMat);
+    band.position.y = uw.height * 0.72;
+    group.add(band);
+
+    // Brutalist concrete buttress ribs every ~10m
+    const ribCount = Math.max(2, Math.floor(uw.length / 10));
+    for (let i = 0; i <= ribCount; i++) {
+      const rx = -uw.length * 0.46 + (i / ribCount) * uw.length * 0.92;
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.1, uw.height * 0.85, 2.35), this.uescDarkSteelMat);
+      rib.position.set(rx, uw.height * 0.4, 0);
+      rib.castShadow = true;
+      group.add(rib);
+    }
+
+    return group;
+  }
+
+  /** Builds a glowing crimson distress smoke flare emitting a tall billowing vertical red smoke column (Image 3). */
+  private buildUescSmokeFlare(uf: UescSmokeFlareDef): {
+    group: THREE.Group;
+    anim: AnimatedSmokeFlare;
+    mats: THREE.Material[];
+  } {
+    const group = new THREE.Group();
+    const y = getTerrainHeight(uf.x, uf.z);
+
+    // Glowing flare canister on tarmac
+    const emitterMat = new THREE.MeshStandardMaterial({
+      color: '#ff2844',
+      emissive: '#ff1f3d',
+      emissiveIntensity: 2.2,
+      roughness: 0.25,
+    });
+    const mats: THREE.Material[] = [emitterMat];
+    const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.55, 8), this.uescDarkSteelMat);
+    canister.position.set(uf.x, y + 0.28, uf.z);
+    group.add(canister);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 6), emitterMat);
+    glow.position.set(uf.x, y + 0.58, uf.z);
+    group.add(glow);
+
+    const puffs: AnimatedSmokeFlare['puffs'] = [];
+    const puffCount = 10;
+    for (let i = 0; i < puffCount; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.uescRedSmokeTex,
+        color: i % 2 === 0 ? '#f43f5e' : '#dc2626',
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      mats.push(mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(uf.x, y + 2 + i * 2, uf.z);
+      sprite.scale.set(3.2, 3.8, 1);
+      group.add(sprite);
+      puffs.push({
+        sprite,
+        mat,
+        phase: i / puffCount,
+        speed: 0.16 + (i % 3) * 0.025,
+        baseScale: 3.4 + (i % 4) * 0.75,
+        driftX: 0.35 + ((i * 19) % 10) * 0.04,
+        driftZ: -0.25 + ((i * 31) % 10) * 0.04,
+      });
+    }
+
+    return {
+      group,
+      mats,
+      anim: {
+        worldX: uf.x,
+        worldY: y,
+        worldZ: uf.z,
+        animTime: (uf.x * 0.19 + uf.z * 0.11) % 10,
+        puffs,
       },
     };
   }

@@ -3,6 +3,8 @@ import {
   getBiomeAt,
   TOXIC_MARSH_CENTER_X,
   TOXIC_MARSH_CENTER_Z,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
   WORLD_PLAYABLE_RADIUS,
 } from './worldGen';
 
@@ -82,10 +84,19 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: TOXIC_MARSH_CENTER_X,
     anchorZ: TOXIC_MARSH_CENTER_Z,
   },
+  uesc_base: {
+    id: 'uesc_base',
+    name: 'UESC Sector 07 Base',
+    shortName: 'UESC BASE',
+    color: '#f26419',
+    anchorX: UESC_BASE_CENTER_X,
+    anchorZ: UESC_BASE_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
   'starter_meadow',
+  'uesc_base',
   'toxic_marsh',
   'basalt_ridge',
   'marsh_lagoon',

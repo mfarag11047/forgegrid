@@ -9,6 +9,14 @@ import {
   MARSH_POOLS,
   OutpostDef,
   TOXIC_SPIRES,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
+  UESC_BASE_CHAMFER,
+  UESC_BASE_HALF_X,
+  UESC_BASE_HALF_Z,
+  UESC_CONTAINERS,
+  UESC_PERIMETER_WALLS,
+  UESC_STRUCTURES,
   WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
   WORLD_STRUCTURES,
@@ -351,6 +359,7 @@ export class WorldMapRenderer {
     const colToxicMarsh = hexToRgb('#7a6d54'); // Mid-Map Blighted Gas Marsh peat mudflat
     const colToxicMud = hexToRgb('#6c2f26');   // Rust-crimson iron-oxide marsh banks
     const colToxicMoss = hexToRgb('#4a6935');  // Mossy olive marsh hummock islands
+    const colUescBase = hexToRgb('#59636e');   // Northern UESC Forward Base poured concrete tarmac
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -464,21 +473,24 @@ export class WorldMapRenderer {
             colMarsh.r * bw.marsh_lagoon +
             colAmber.r * bw.amber_canyon +
             colCryo.r * bw.cryo_timber +
-            colToxicMarsh.r * bw.toxic_marsh,
+            colToxicMarsh.r * bw.toxic_marsh +
+            colUescBase.r * bw.uesc_base,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
             colMarsh.g * bw.marsh_lagoon +
             colAmber.g * bw.amber_canyon +
             colCryo.g * bw.cryo_timber +
-            colToxicMarsh.g * bw.toxic_marsh,
+            colToxicMarsh.g * bw.toxic_marsh +
+            colUescBase.g * bw.uesc_base,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
             colMarsh.b * bw.marsh_lagoon +
             colAmber.b * bw.amber_canyon +
             colCryo.b * bw.cryo_timber +
-            colToxicMarsh.b * bw.toxic_marsh,
+            colToxicMarsh.b * bw.toxic_marsh +
+            colUescBase.b * bw.uesc_base,
         };
 
         if (bw.toxic_marsh > 0.15) {
@@ -698,6 +710,93 @@ export class WorldMapRenderer {
       ctx.fill();
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 2c. Northern UESC Sector 07 Forward Base (concrete compound outline, blast walls, containers & hero Spire)
+    {
+      const c = toPx(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z);
+      const hx = (UESC_BASE_HALF_X - 2) * scale;
+      const hz = (UESC_BASE_HALF_Z - 2) * scale;
+      const ch = UESC_BASE_CHAMFER * scale;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.fillStyle = 'rgba(66, 75, 86, 0.72)';
+      ctx.strokeStyle = 'rgba(242, 100, 25, 0.65)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-hx + ch, -hz);
+      ctx.lineTo(hx - ch, -hz);
+      ctx.lineTo(hx, -hz + ch);
+      ctx.lineTo(hx, hz - ch);
+      ctx.lineTo(hx - ch, hz);
+      ctx.lineTo(-hx + ch, hz);
+      ctx.lineTo(-hx, hz - ch);
+      ctx.lineTo(-hx, -hz + ch);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Perimeter blast walls
+      for (const uw of UESC_PERIMETER_WALLS) {
+        const wp = toPx(uw.x, uw.z);
+        ctx.save();
+        ctx.translate(wp.x, wp.y);
+        ctx.rotate(-uw.rotY);
+        ctx.fillStyle = uw.breached ? 'rgba(242, 100, 25, 0.75)' : 'rgba(24, 30, 38, 0.9)';
+        const lenPx = Math.max(2, uw.length * scale);
+        ctx.fillRect(-lenPx * 0.5, -0.9, lenPx, 1.8);
+        ctx.restore();
+      }
+
+      // Colorful UESC shipping containers
+      const cHex: Record<string, string> = {
+        orange: '#f26419',
+        teal: '#15bfa6',
+        white: '#e6eaee',
+        carbon: '#262e39',
+        cobalt: '#2554c7',
+        lime: '#a8d818',
+        crimson: '#d92b48',
+      };
+      for (const uc of UESC_CONTAINERS) {
+        if (uc.y > 0.5) continue;
+        const cp = toPx(uc.x, uc.z);
+        ctx.save();
+        ctx.translate(cp.x, cp.y);
+        ctx.rotate(-uc.rotY);
+        ctx.fillStyle = cHex[uc.color] ?? '#f26419';
+        const wPx = Math.max(1.6, uc.length * scale);
+        const hPx = Math.max(1.0, uc.width * scale);
+        ctx.fillRect(-wPx * 0.5, -hPx * 0.5, wPx, hPx);
+        ctx.restore();
+      }
+
+      // Hero UESC Structures & Spire marker
+      for (const us of UESC_STRUCTURES) {
+        const sp = toPx(us.x, us.z);
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        if (us.kind === 'uesc_tall_spire') {
+          ctx.fillStyle = 'rgba(242, 100, 25, 0.25)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#eceff2';
+          ctx.strokeStyle = '#f26419';
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
+          ctx.strokeRect(-3.4, -3.4, 6.8, 6.8);
+        } else {
+          ctx.rotate(-us.rotY);
+          ctx.fillStyle = us.kind === 'uesc_command_block' ? '#f26419' : '#1b222c';
+          ctx.strokeStyle = '#f26419';
+          ctx.lineWidth = 0.8;
+          ctx.fillRect(-3.0, -2.0, 6.0, 4.0);
+          ctx.strokeRect(-3.0, -2.0, 6.0, 4.0);
+        }
+        ctx.restore();
+      }
     }
 
     // 3. Major Derelict World Structures (Viaducts, Comms Arrays, Crash Hulls, Monolith Gates, Silos)
