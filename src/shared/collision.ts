@@ -11,6 +11,7 @@ import {
   WALL_HEIGHT,
 } from './structures';
 import { BuildingEntity, chunkPropKey, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
+import { DRN_COMPLEX_X, DRN_COMPLEX_Z, getUescDrnComplexLocalOBBs } from './uescDrnComplex';
 import { getUescSpireComplexLocalOBBs, SPIRE_COMPLEX_X, SPIRE_COMPLEX_Z } from './uescSpireComplex';
 import {
   CHUNK_SIZE,
@@ -411,13 +412,19 @@ function buildStaticOBBs(): OBBCollider[] {
       pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 11.8, 0, 1.5, 2.8, -1.0, 10.2);
       pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, -3.2, 4.4, 3.8, 1.9, 0, 2.5);
     } else if (us.kind === 'uesc_command_block') {
-      // 4 dark steel stilts (walk-under clearance!) + elevated Signal Orange command hull
-      for (const sx of [-6.4, 6.4]) {
-        for (const sz of [-4.4, 4.4]) {
-          pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, sx, sz, 1.05, 1.05, -1.0, 4.6);
-        }
+      // Full Eastern DRN STN / NuCaloric Elevated Catwalk & Lower-Yard Complex (stairs, catwalks, enterable upper & lower buildings!)
+      const drnBaseY = getTerrainHeight(DRN_COMPLEX_X, DRN_COMPLEX_Z);
+      for (const box of getUescDrnComplexLocalOBBs()) {
+        list.push({
+          cx: DRN_COMPLEX_X + box.lx,
+          cz: DRN_COMPLEX_Z + box.lz,
+          halfX: box.halfX,
+          halfZ: box.halfZ,
+          rotY: box.rotY ?? 0,
+          minY: drnBaseY + box.minY,
+          maxY: drnBaseY + box.maxY,
+        });
       }
-      pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, 0, 8.2, 6.2, 4.4, 12.6);
     } else if (us.kind === 'uesc_hangar_ruin') {
       // Enterable breached logistics bay: back wall, left/right side walls, and partial roof deck
       pushLocalOBB(us.x, us.z, us.rotY, us.scale, baseY, 0, -6.4, 9.2, 0.7, -0.5, 7.6);

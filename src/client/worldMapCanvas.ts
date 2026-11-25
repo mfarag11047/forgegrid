@@ -2,6 +2,12 @@ import { BUILDINGS } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TILE_SIZE, WorldState } from '../shared/types';
 import {
+  DRN_BUILDINGS,
+  DRN_CATWALK_DECKS,
+  DRN_COMPLEX_X,
+  DRN_COMPLEX_Z,
+} from '../shared/uescDrnComplex';
+import {
   SPIRE_ANNEX_BUILDINGS,
   SPIRE_COMPLEX_X,
   SPIRE_COMPLEX_Z,
@@ -799,6 +805,35 @@ export class WorldMapRenderer {
         ctx.rotate(-cw.rotY);
         ctx.fillStyle = '#dde4ec';
         ctx.fillRect(-(cw.length * scale) * 0.5, -0.7, cw.length * scale, 1.4);
+        ctx.restore();
+      }
+      // Eastern DRN STN / NuCaloric Elevated Catwalk Network & Lower Buildings
+      for (const b of DRN_BUILDINGS) {
+        const bp = toPx(DRN_COMPLEX_X + b.lx, DRN_COMPLEX_Z + b.lz);
+        ctx.save();
+        ctx.translate(bp.x, bp.y);
+        const wPx = Math.max(2.2, b.width * scale);
+        const dPx = Math.max(2.2, b.depth * scale);
+        ctx.fillStyle =
+          b.style === 'drn_orange' || b.style === 'annex_orange'
+            ? '#f26419'
+            : b.style === 'cobalt_nu'
+              ? '#2554c7'
+              : b.style === 'under_bay'
+                ? '#15bfa6'
+                : '#1c232d';
+        ctx.strokeStyle = '#eceff2';
+        ctx.lineWidth = 0.7;
+        ctx.fillRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
+        ctx.strokeRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
+        ctx.restore();
+      }
+      for (const d of DRN_CATWALK_DECKS) {
+        const dp = toPx(DRN_COMPLEX_X + d.lx, DRN_COMPLEX_Z + d.lz);
+        ctx.save();
+        ctx.translate(dp.x, dp.y);
+        ctx.fillStyle = 'rgba(242, 100, 25, 0.85)';
+        ctx.fillRect(-(d.width * scale) * 0.5, -(d.depth * scale) * 0.5, d.width * scale, d.depth * scale);
         ctx.restore();
       }
       for (const us of UESC_STRUCTURES) {

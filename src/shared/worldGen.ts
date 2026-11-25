@@ -468,14 +468,13 @@ export const UESC_STRUCTURES: UescStructureDef[] = [
   { id: 'uesc_hero_spire', kind: 'uesc_tall_spire', x: 0, z: -388, rotY: 0, scale: 1.0, code: 'B-07' },
   // Western damaged overhead gantry crane boom with sagging festoon cables & knocked-over orange monoliths
   { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -38, z: -334, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
-  // Eastern elevated Signal Orange command/hangar block on carbon stilts
-  { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 52, z: -344, rotY: -0.26, scale: 1.0, code: '2', damaged: true },
+  // Eastern elevated Signal Orange DRN STN / NuCaloric multi-level catwalk & lower-yard complex!
+  { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 62, z: -344, rotY: 0, scale: 1.0, code: '2', damaged: true },
   // Far-west breached UESC logistics bay with diagonal black/white stripe bulkhead & teal tarps
   { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -72, z: -386, rotY: 0.36, scale: 1.0, code: 'K-04', damaged: true },
   // Elevated orange utility conduit viaduct spans linking the outer yards into the Central Spire Complex
   { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -48, z: -362, rotY: 0.08, scale: 1.0, code: 'G' },
-  { id: 'uesc_conduit_e', kind: 'uesc_conduit_bridge', x: 48, z: -378, rotY: -0.06, scale: 1.0, code: 'A', damaged: true },
-  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 66, z: -412, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
+  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 76, z: -408, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
   // NuCaloric pressurized white cylindrical tank skids on elevated orange steel decks
   { id: 'uesc_tank_se', kind: 'uesc_tank_skid', x: 24, z: -304, rotY: -0.22, scale: 1.0, code: '751' },
   { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -54, z: -388, rotY: 0.78, scale: 0.95, code: '418' },
@@ -502,11 +501,11 @@ export const UESC_CONTAINERS: UescContainerDef[] = [
   { id: 'uc_se5', x: 68, z: -316, y: 0, rotY: 1.58, length: 6.4, width: 2.8, height: 2.85, color: 'crimson', code: 'R-05', subcode: 'ORDNANCE', tiltX: -0.1, damaged: true },
   { id: 'uc_se6', x: 16, z: -286, y: 0, rotY: 0.42, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-11', subcode: 'SUPPLY' },
 
-  // --- Central Corridor & Tactical Cover Containers (clear of the Central Spire Complex South Canyon!) ---
+  // --- Central Corridor & Tactical Cover Containers (clear of Spire Canyon & DRN Complex!) ---
   { id: 'uc_c1', x: -16, z: -340, y: 0, rotY: 1.52, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
   { id: 'uc_c2', x: 16, z: -330, y: 0, rotY: -1.42, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
-  { id: 'uc_c3', x: 24, z: -344, y: 0, rotY: 0.12, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
-  { id: 'uc_c4', x: 24, z: -344, y: 2.85, rotY: -0.02, length: 5.8, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
+  { id: 'uc_c3', x: 20, z: -344, y: 0, rotY: 0.12, length: 6.4, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
+  { id: 'uc_c4', x: 20, z: -344, y: 2.85, rotY: -0.02, length: 5.6, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
   { id: 'uc_c5', x: -8, z: -324, y: 0, rotY: 0.52, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'E-03', subcode: 'CELLS' },
 
   // --- Western Logistics Yard (flanking Gantry Boom & Breached Hangar) ---
@@ -517,13 +516,12 @@ export const UESC_CONTAINERS: UescContainerDef[] = [
   { id: 'uc_w5', x: -74, z: -358, y: 0, rotY: 1.54, length: 7.0, width: 2.9, height: 2.85, color: 'white', code: '204', subcode: 'NUCALORIC' },
   { id: 'uc_w6', x: -94, z: -396, y: 0, rotY: 1.48, length: 7.2, width: 2.9, height: 2.85, color: 'crimson', code: 'X-19', subcode: 'HAZARD' },
 
-  // --- Eastern Freight Yard (around & behind the Orange Command Block) ---
-  { id: 'uc_e1', x: 78, z: -346, y: 0, rotY: 1.56, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'E-21', subcode: 'DRN STN' },
-  { id: 'uc_e2', x: 78, z: -346, y: 2.85, rotY: 1.5, length: 6.4, width: 2.8, height: 2.75, color: 'teal', code: 'E-22', subcode: 'DRN STN' },
-  { id: 'uc_e3', x: 88, z: -362, y: 0, rotY: 1.56, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'B-18', subcode: 'TRAXUS' },
-  { id: 'uc_e4', x: 74, z: -378, y: 0, rotY: 0.1, length: 7.0, width: 2.9, height: 2.85, color: 'carbon', code: 'M-06', subcode: 'ARMOR' },
-  { id: 'uc_e5', x: 44, z: -392, y: 0, rotY: -0.22, length: 6.6, width: 2.8, height: 2.85, color: 'white', code: '752', subcode: 'TANKAGE' },
-  { id: 'uc_e6', x: 92, z: -392, y: 0, rotY: 1.25, length: 6.4, width: 2.8, height: 2.85, color: 'orange', code: 'D-09', subcode: 'CARGO', tiltX: 0.13, damaged: true },
+  // --- Eastern Perimeter Freight Row (outside the DRN STN / NuCaloric Elevated Complex) ---
+  { id: 'uc_e1', x: 96, z: -344, y: 0, rotY: 1.56, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'E-21', subcode: 'DRN STN' },
+  { id: 'uc_e2', x: 96, z: -344, y: 2.85, rotY: 1.5, length: 6.4, width: 2.8, height: 2.75, color: 'teal', code: 'E-22', subcode: 'DRN STN' },
+  { id: 'uc_e3', x: 98, z: -362, y: 0, rotY: 1.56, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'B-18', subcode: 'TRAXUS' },
+  { id: 'uc_e4', x: 96, z: -380, y: 0, rotY: 1.48, length: 7.0, width: 2.9, height: 2.85, color: 'carbon', code: 'M-06', subcode: 'ARMOR' },
+  { id: 'uc_e5', x: 92, z: -396, y: 0, rotY: 1.25, length: 6.4, width: 2.8, height: 2.85, color: 'orange', code: 'D-09', subcode: 'CARGO', tiltX: 0.13, damaged: true },
 
   // --- Northern Spire Apron (framing the tall central spire & northern ruined wall) ---
   { id: 'uc_n1', x: -34, z: -422, y: 0, rotY: 0.12, length: 7.4, width: 2.9, height: 2.85, color: 'carbon', code: 'S-01', subcode: 'SPIRE OPS' },
@@ -1513,6 +1511,7 @@ export function generateWorldEnemies(
     { x: -10, z: -318, label: 'UESC SOUTH YARD', troopers: 1, spiders: 2 },
     { x: -38, z: -326, label: 'UESC GANTRY YARD', troopers: 1, spiders: 1 },
     { x: 42, z: -326, label: 'UESC DRN COMMAND', troopers: 1, spiders: 2 },
+    { x: 64, z: -334, label: 'DRN LOWER DEPOT', troopers: 1, spiders: 1 },
     { x: -13, z: -386, label: 'SPIRE WEST CORRIDOR', troopers: 1, spiders: 1 },
     { x: 13, z: -386, label: 'SPIRE EAST CORRIDOR', troopers: 1, spiders: 1 },
     { x: 4, z: -370, label: 'SPIRE CABLE TRENCH', troopers: 1, spiders: 1 },
@@ -1620,9 +1619,15 @@ export function generateChunkContent(
   const outposts = MARATHON_OUTPOSTS.filter((op) => op.x >= minX && op.x < maxX && op.z >= minZ && op.z < maxZ);
   const structures = WORLD_STRUCTURES.filter((st) => st.x >= minX && st.x < maxX && st.z >= minZ && st.z < maxZ);
   const landmarks = WORLD_LANDMARKS.filter((lm) => lm.x >= minX && lm.x < maxX && lm.z >= minZ && lm.z < maxZ);
-  // Hero Tall UESC Spire is rendered as an extended-horizon landmark in WorldChunkStreamer so it stays visible from 500m+ away!
+  // Hero Tall UESC Spire & Eastern DRN STN Complex are rendered as extended-horizon landmarks in WorldChunkStreamer!
   const uescStructures = UESC_STRUCTURES.filter(
-    (us) => us.kind !== 'uesc_tall_spire' && us.x >= minX && us.x < maxX && us.z >= minZ && us.z < maxZ
+    (us) =>
+      us.kind !== 'uesc_tall_spire' &&
+      us.kind !== 'uesc_command_block' &&
+      us.x >= minX &&
+      us.x < maxX &&
+      us.z >= minZ &&
+      us.z < maxZ
   );
   const uescContainers = UESC_CONTAINERS.filter((uc) => uc.x >= minX && uc.x < maxX && uc.z >= minZ && uc.z < maxZ);
   const uescPerimeterWalls = UESC_PERIMETER_WALLS.filter(

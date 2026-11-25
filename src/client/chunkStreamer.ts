@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shared/poiLayout';
 import { ChunkPropKind, chunkPropKey, TILE_SIZE } from '../shared/types';
 import {
+  DRN_BUILDINGS,
+  DRN_CATWALK_DECKS,
+  DRN_COMPLEX_X,
+  DRN_COMPLEX_Z,
+  DRN_STAIR_FLIGHTS,
+  DRN_TEAL_PONTOONS,
+  DrnBuildingDef,
+  DrnCatwalkDeckDef,
+  DrnStairFlightDef,
+} from '../shared/uescDrnComplex';
+import {
   SPIRE_ANNEX_BUILDINGS,
   SPIRE_COMPLEX_X,
   SPIRE_COMPLEX_Z,
@@ -331,6 +342,7 @@ export class WorldChunkStreamer {
   private uescCrosshairMat: THREE.MeshStandardMaterial;
   private uescRedSmokeTex: THREE.CanvasTexture;
   private uescHeroGroup: THREE.Group | null = null;
+  private uescDrnGroup: THREE.Group | null = null;
   private uescTarmacGroup: THREE.Group | null = null;
   private uescBeaconMat: THREE.MeshStandardMaterial | null = null;
   private uescBeaconTime = 0;
@@ -697,10 +709,13 @@ export class WorldChunkStreamer {
     // 0. Seamless chunk-streamed terrain tiles (360° immediate preload <= 104m, fog-horizon stream out to 290m)
     this.updateTerrainChunks(px, pz, pcx, pcz, frustum);
 
-    // 0b. Extended-horizon Northern UESC Compound tarmac & ~62m Hero Spire visibility + aviation beacon pulse
+    // 0b. Extended-horizon Northern UESC Compound tarmac, ~66m Hero Spire & Eastern DRN STN Complex visibility
     const uescDist = Math.hypot(px - UESC_BASE_CENTER_X, pz - UESC_BASE_CENTER_Z);
     if (this.uescHeroGroup) {
       this.uescHeroGroup.visible = uescDist <= 580;
+    }
+    if (this.uescDrnGroup) {
+      this.uescDrnGroup.visible = uescDist <= 420;
     }
     if (this.uescTarmacGroup) {
       this.uescTarmacGroup.visible = uescDist <= 360;
@@ -934,6 +949,9 @@ export class WorldChunkStreamer {
     const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
     if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - SPIRE_COMPLEX_X, pz - SPIRE_COMPLEX_Z) <= maxRange + 68) {
       out.push(this.uescHeroGroup);
+    }
+    if (this.uescDrnGroup && this.uescDrnGroup.visible && Math.hypot(px - DRN_COMPLEX_X, pz - DRN_COMPLEX_Z) <= maxRange + 68) {
+      out.push(this.uescDrnGroup);
     }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
@@ -3264,6 +3282,11 @@ export class WorldChunkStreamer {
       this.scene.add(heroGroup);
       this.uescHeroGroup = heroGroup;
     }
+
+    // 3. Eastern DRN STN / NuCaloric Elevated Multi-Level Catwalk, Stairs & Lower-Yard Building Complex
+    const drnGroup = this.buildUescDrnComplex();
+    this.scene.add(drnGroup);
+    this.uescDrnGroup = drnGroup;
   }
 
   /**
@@ -4396,6 +4419,625 @@ export class WorldChunkStreamer {
     buildInst(shrubGeo, shrubMat, shrubMatrices, true, foliageShades);
     buildInst(this.bladeGeo, corridorGrassMat, grassMatrices, false);
     buildInst(flowerGeo, redFlowerMat, flowerMatrices, false);
+  }
+
+  /**
+   * Builds the Eastern DRN STN / NuCaloric Elevated Catwalk & Lower-Yard Complex (Reference Images 2 & 3):
+   * - Hero enterable elevated Signal-Orange '2 // DRN STN' main building (y = 6.0..14.4m) with interior consoles/lights
+   * - Connected stepped East Orange Annex ('1 // NuCaloric') with panoramic glass & thin orange rooftop antenna frame
+   * - Multi-level Signal-Orange catwalk spine, West Helipad with giant Bio-Teal pontoons, East catwalk & 5 climbable stair flights
+   * - Smaller lower buildings tucked beneath & flanking the catwalks: Cobalt-Blue 'NuCaloric' building, Matte-Black 'nU'
+   *   building, under-catwalk Bio-Teal tarp supply shelters, twin carbon '1'/'2' silo towers with arching teal cables,
+   *   and dense Acid-Lime + Chalk-White cargo crate clusters.
+   */
+  private buildUescDrnComplex(): THREE.Group {
+    const root = new THREE.Group();
+    const baseY = getTerrainHeight(DRN_COMPLEX_X, DRN_COMPLEX_Z);
+    root.position.set(DRN_COMPLEX_X, baseY, DRN_COMPLEX_Z);
+
+    const warmDoorGlowMat = new THREE.MeshStandardMaterial({
+      color: '#fff4c2',
+      emissive: '#f7d154',
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+    });
+    const tealGlowMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.bioTeal,
+      emissive: MARATHON_PALETTE.bioTeal,
+      emissiveIntensity: 1.05,
+      roughness: 0.28,
+    });
+    const darkFloorMat = new THREE.MeshStandardMaterial({
+      color: '#1b222c',
+      roughness: 0.78,
+      metalness: 0.25,
+    });
+    const orangeDeckMat = new THREE.MeshStandardMaterial({
+      color: '#ef5f17',
+      roughness: 0.56,
+      metalness: 0.22,
+    });
+    const tealTarpRoofMat = new THREE.MeshStandardMaterial({
+      color: '#19d4ba',
+      roughness: 0.45,
+      metalness: 0.12,
+    });
+    const helipadTex = createMarathonPanelTexture({
+      bg: '#ef5f17',
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: '#182028',
+      code: 'H',
+      subcode: 'DRN // PAD',
+      dotGrid: true,
+    });
+    const helipadMat = new THREE.MeshStandardMaterial({ map: helipadTex, roughness: 0.58, metalness: 0.2 });
+
+    // =========================================================================
+    // 1. MULTI-LEVEL SIGNAL-ORANGE CATWALK DECKS, GUARDRAILS & HELIPAD (Images 2 & 3!)
+    // =========================================================================
+    const addRailingSegment = (x1: number, z1: number, x2: number, z2: number, y: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.4) return;
+      const mx = (x1 + x2) * 0.5;
+      const mz = (z1 + z2) * 0.5;
+      const rotY = -Math.atan2(dz, dx);
+
+      for (const ry of [0.55, 1.05]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.07, 0.07), this.uescDarkSteelMat);
+        bar.position.set(mx, y + ry, mz);
+        bar.rotation.y = rotY;
+        root.add(bar);
+      }
+      const posts = Math.max(2, Math.round(len / 3.2) + 1);
+      for (let i = 0; i < posts; i++) {
+        const t = i / (posts - 1);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.08, 0.08), this.uescDarkSteelMat);
+        post.position.set(x1 + dx * t, y + 0.54, z1 + dz * t);
+        root.add(post);
+      }
+    };
+
+    const buildCatwalkDeck = (d: DrnCatwalkDeckDef) => {
+      const deckMat = d.isHelipad
+        ? [orangeDeckMat, orangeDeckMat, helipadMat, this.uescDarkSteelMat, orangeDeckMat, orangeDeckMat]
+        : orangeDeckMat;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(d.width, d.thickness, d.depth), deckMat);
+      slab.position.set(d.lx, d.y - d.thickness * 0.5, d.lz);
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      root.add(slab);
+
+      // Matte-carbon structural steel fascia trim hugging the lower edge of the orange catwalk
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(d.width + 0.14, 0.16, d.depth + 0.14),
+        this.uescDarkSteelMat
+      );
+      trim.position.set(d.lx, d.y - d.thickness + 0.06, d.lz);
+      root.add(trim);
+
+      // Steel support columns dropping down to concrete tarmac
+      if (d.hasPillars) {
+        const colCoords: Array<[number, number]> =
+          d.id === 'cw_main_spine'
+            ? [
+                [d.lx, d.lz - 16],
+                [d.lx, d.lz - 4],
+                [d.lx, d.lz + 10],
+                [d.lx, d.lz + 20],
+              ]
+            : d.id === 'cw_east_branch'
+              ? [
+                  [d.lx - 6, d.lz],
+                  [d.lx + 6, d.lz],
+                  [d.lx + 11.5, d.lz],
+                ]
+              : [
+                  [d.lx - d.width * 0.38, d.lz - d.depth * 0.34],
+                  [d.lx + d.width * 0.38, d.lz + d.depth * 0.34],
+                ];
+        for (const [cx, cz] of colCoords) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.68, d.y - d.thickness, 0.68), this.uescOrangeMat);
+          col.position.set(cx, (d.y - d.thickness) * 0.5, cz);
+          col.castShadow = true;
+          col.receiveShadow = true;
+          root.add(col);
+        }
+      }
+
+      // Guardrails along exposed edges (keeping branch junctions & stair tops cleanly open!)
+      const minX = d.lx - d.width * 0.5 + 0.1;
+      const maxX = d.lx + d.width * 0.5 - 0.1;
+      const minZ = d.lz - d.depth * 0.5 + 0.1;
+      const maxZ = d.lz + d.depth * 0.5 - 0.1;
+
+      if (d.id === 'cw_main_spine') {
+        // West rail split cleanly around West Branch (z: 3.2..6.8) and Black nU Bridge (z: -10.2..-5.8)
+        addRailingSegment(minX, minZ, minX, -10.3, d.y);
+        addRailingSegment(minX, -5.7, minX, 3.1, d.y);
+        addRailingSegment(minX, 6.9, minX, maxZ, d.y);
+        // East rail split cleanly around Stair Landing (z: 3.3..6.7) and East Branch (z: 8.3..11.7)
+        addRailingSegment(maxX, minZ, maxX, 3.2, d.y);
+        addRailingSegment(maxX, 6.8, maxX, 8.2, d.y);
+        addRailingSegment(maxX, 11.8, maxX, maxZ, d.y);
+      } else if (d.id === 'cw_drn_balcony_s') {
+        // South rail split cleanly around the Upper DRN Stair top opening (x: -6.1..-3.6)
+        addRailingSegment(-3.5, maxZ, maxX, maxZ, d.y);
+        addRailingSegment(maxX, minZ, maxX, maxZ, d.y);
+      } else {
+        if (d.rails.includes('north')) addRailingSegment(minX, minZ, maxX, minZ, d.y);
+        if (d.rails.includes('south')) addRailingSegment(minX, maxZ, maxX, maxZ, d.y);
+        if (d.rails.includes('west')) addRailingSegment(minX, minZ, minX, maxZ, d.y);
+        if (d.rails.includes('east')) addRailingSegment(maxX, minZ, maxX, maxZ, d.y);
+      }
+    };
+
+    for (const d of DRN_CATWALK_DECKS) {
+      buildCatwalkDeck(d);
+    }
+
+    // Thick draped black utility hoses looping along the underside & side edge of the Main Spine Catwalk (Images 2 & 3!)
+    for (const [z0, z1] of [
+      [-12, 0],
+      [6, 20],
+    ]) {
+      const cableCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-9.9, 3.2, z0),
+        new THREE.Vector3(-10.5, 2.25, (z0 + z1) * 0.5),
+        new THREE.Vector3(-9.9, 3.2, z1),
+      ]);
+      const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 12, 0.2, 6, false), this.uescBlackCableMat);
+      root.add(cable);
+    }
+
+    // =========================================================================
+    // 2. FIVE SMOOTH CLIMBABLE STAIR FLIGHTS WITH ORANGE STRINGERS & RAILS
+    // =========================================================================
+    const buildStairFlight = (st: DrnStairFlightDef) => {
+      const dx = st.endX - st.startX;
+      const dz = st.endZ - st.startZ;
+      const horizLen = Math.hypot(dx, dz);
+      const stepLen = horizLen / st.steps;
+      const stepRise = (st.topY - st.bottomY) / st.steps;
+      const isAlongX = Math.abs(dx) > Math.abs(dz);
+
+      // Matte-carbon individual treads (1:1 match with collision steps!)
+      for (let i = 0; i < st.steps; i++) {
+        const frac = (i + 0.5) / st.steps;
+        const sx = st.startX + dx * frac;
+        const sz = st.startZ + dz * frac;
+        const topY = st.bottomY + (i + 1) * stepRise;
+        const tread = new THREE.Mesh(
+          new THREE.BoxGeometry(isAlongX ? stepLen * 1.12 : st.width, 0.24, isAlongX ? st.width : stepLen * 1.12),
+          this.uescDarkSteelMat
+        );
+        tread.position.set(sx, topY - 0.12, sz);
+        tread.castShadow = true;
+        tread.receiveShadow = true;
+        root.add(tread);
+      }
+
+      // Twin angled Signal-Orange side stringer beams + dark steel stair handrails (Image 2 left-center!)
+      const totalRise = st.topY - st.bottomY;
+      const slopeLen = Math.hypot(horizLen, totalRise);
+      const pitch = Math.atan2(totalRise, horizLen);
+      const yaw = Math.atan2(dx, dz);
+      const perpX = -dz / horizLen;
+      const perpZ = dx / horizLen;
+
+      for (const side of [-1, 1]) {
+        const ox = side * (st.width * 0.5 + 0.12) * perpX;
+        const oz = side * (st.width * 0.5 + 0.12) * perpZ;
+        const mx = (st.startX + st.endX) * 0.5 + ox;
+        const mz = (st.startZ + st.endZ) * 0.5 + oz;
+        const my = (st.bottomY + st.topY) * 0.5;
+
+        const sg = new THREE.Group();
+        sg.position.set(mx, my, mz);
+        sg.rotation.y = yaw;
+        root.add(sg);
+
+        const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, slopeLen + 0.2), this.uescOrangeMat);
+        stringer.rotation.x = -pitch;
+        stringer.castShadow = true;
+        sg.add(stringer);
+
+        const handrail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, slopeLen + 0.2), this.uescOrangeMat);
+        handrail.position.y = 1.0;
+        handrail.rotation.x = -pitch;
+        sg.add(handrail);
+      }
+    };
+
+    for (const st of DRN_STAIR_FLIGHTS) {
+      buildStairFlight(st);
+    }
+
+    // =========================================================================
+    // 3. HERO ELEVATED DRN BUILDING, ANNEX & LOWER UNDER-CATWALK BUILDINGS
+    // =========================================================================
+    const wallT = 0.52;
+    const doorTopH = 3.25;
+
+    const buildDrnBuilding = (b: DrnBuildingDef) => {
+      const hx = b.width * 0.5;
+      const hz = b.depth * 0.5;
+
+      // Choose graphic Marathon facade material per building style
+      const stylePalette: Record<
+        DrnBuildingDef['style'],
+        { bg: string; fg: string; accent: string; stripes?: boolean; roofMat: THREE.Material }
+      > = {
+        drn_orange: {
+          bg: '#f26419',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: '#151a21',
+          stripes: true,
+          roofMat: this.uescDarkSteelMat,
+        },
+        annex_orange: {
+          bg: '#e85b14',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: '#151a21',
+          stripes: true,
+          roofMat: this.uescDarkSteelMat,
+        },
+        cobalt_nu: {
+          bg: '#2554c7',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: '#141a24',
+          roofMat: this.uescCobaltMat,
+        },
+        black_nu: {
+          bg: '#1c232d',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.bioTeal,
+          roofMat: this.uescDarkSteelMat,
+        },
+        under_bay: {
+          bg: '#222a34',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.bioTeal,
+          roofMat: b.floorY === 0 && b.height < 3.5 ? tealTarpRoofMat : this.uescDarkSteelMat,
+        },
+        black_tower: {
+          bg: '#1c232d',
+          fg: '#f26419',
+          accent: MARATHON_PALETTE.chalkWhite,
+          roofMat: this.uescDarkSteelMat,
+        },
+      };
+      const pal = stylePalette[b.style];
+      const wallTex = createMarathonPanelTexture({
+        bg: pal.bg,
+        fg: pal.fg,
+        accent: pal.accent,
+        code: b.code,
+        subcode: b.subcode,
+        stripes: pal.stripes,
+        dotGrid: b.style === 'drn_orange' || b.style === 'cobalt_nu',
+      });
+      const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.44, metalness: 0.24 });
+      const plainWallMat =
+        b.style === 'drn_orange' || b.style === 'annex_orange'
+          ? this.uescOrangeMat
+          : b.style === 'cobalt_nu'
+            ? this.uescCobaltMat
+            : this.uescDarkSteelMat;
+
+      if (!b.enterable) {
+        const block = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), wallMat);
+        block.position.set(b.lx, b.floorY + b.height * 0.5, b.lz);
+        block.castShadow = true;
+        block.receiveShadow = true;
+        root.add(block);
+        return;
+      }
+
+      // Floor slab + dark matte-carbon interior shell backdrop so open doorways read crisply from afar!
+      if (b.floorY > 0.1) {
+        const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(b.width, 0.55, b.depth), this.uescDarkSteelMat);
+        floorSlab.position.set(b.lx, b.floorY - 0.275, b.lz);
+        floorSlab.castShadow = true;
+        floorSlab.receiveShadow = true;
+        root.add(floorSlab);
+      }
+      const intFloor = new THREE.Mesh(new THREE.PlaneGeometry(b.width - 0.8, b.depth - 0.8), darkFloorMat);
+      intFloor.rotation.x = -Math.PI / 2;
+      intFloor.position.set(b.lx, b.floorY + 0.04, b.lz);
+      intFloor.receiveShadow = true;
+      root.add(intFloor);
+
+      // Matte-carbon inner back-wall liner so looking through bright orange/blue doorways reveals a deep lit interior
+      const backLiner = new THREE.Mesh(
+        new THREE.PlaneGeometry(b.width - 1.1, b.height - 0.6),
+        this.slateInteriorMat
+      );
+      backLiner.position.set(b.lx, b.floorY + b.height * 0.5, b.lz - hz + wallT + 0.04);
+      root.add(backLiner);
+      const eastLiner = new THREE.Mesh(
+        new THREE.PlaneGeometry(b.depth - 1.1, b.height - 0.6),
+        this.slateInteriorMat
+      );
+      eastLiner.rotation.y = -Math.PI / 2;
+      eastLiner.position.set(b.lx + hx - wallT - 0.04, b.floorY + b.height * 0.5, b.lz);
+      root.add(eastLiner);
+
+      const ceilingLight = new THREE.Mesh(
+        new THREE.BoxGeometry(b.width * 0.52, 0.16, 0.52),
+        b.style === 'drn_orange' || b.style === 'annex_orange' ? warmDoorGlowMat : tealGlowMat
+      );
+      ceilingLight.position.set(b.lx, b.floorY + b.height - 0.58, b.lz);
+      root.add(ceilingLight);
+
+      // Walkable roof slab (Bio-Teal weather-tarp canopy on under-catwalk shelters!)
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(b.width + 0.18, 0.48, b.depth + 0.18), pal.roofMat);
+      roof.position.set(b.lx, b.floorY + b.height - 0.24, b.lz);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      root.add(roof);
+
+      // Split exterior walls around every wide enterable doorway (1:1 match with collision.ts!)
+      const addVisualWall = (
+        side: 'north' | 'south' | 'east' | 'west',
+        fixedCoord: number,
+        centerAlong: number,
+        halfSpan: number
+      ) => {
+        const sideDoors = b.doors
+          .filter((d) => d.side === side)
+          .map((d) => {
+            const hw = (d.width ?? 3.2) * 0.5;
+            const off = d.offset ?? 0;
+            return { min: off - hw, max: off + hw };
+          })
+          .sort((a, c) => a.min - c.min);
+
+        const isNS = side === 'north' || side === 'south';
+        let cursor = -halfSpan;
+        let segIdx = 0;
+        for (const dr of sideDoors) {
+          if (dr.min > cursor + 0.2) {
+            const segLen = dr.min - cursor;
+            const segMid = centerAlong + cursor + segLen * 0.5;
+            // Apply bold stencil branding to the widest hero panel only (keeps clean Marathon graphic balance!)
+            const segMat = segLen >= 4.2 && segIdx === 1 ? wallMat : sideDoors.length === 0 ? wallMat : plainWallMat;
+            const seg = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? segLen : wallT, b.height, isNS ? wallT : segLen),
+              segMat
+            );
+            seg.position.set(isNS ? segMid : fixedCoord, b.floorY + b.height * 0.5, isNS ? fixedCoord : segMid);
+            seg.castShadow = true;
+            seg.receiveShadow = true;
+            root.add(seg);
+            segIdx++;
+          }
+          // Glowing illuminated doorway jamb & header frame (Image 2 bright glowing doors on orange '2' wall!)
+          const dLen = dr.max - dr.min;
+          const dMid = centerAlong + (dr.min + dr.max) * 0.5;
+          const frameGlow = b.style === 'drn_orange' || b.style === 'annex_orange' ? warmDoorGlowMat : tealGlowMat;
+          const headerBar = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? dLen + 0.3 : wallT + 0.14, 0.22, isNS ? wallT + 0.14 : dLen + 0.3),
+            frameGlow
+          );
+          headerBar.position.set(isNS ? dMid : fixedCoord, b.floorY + doorTopH - 0.06, isNS ? fixedCoord : dMid);
+          root.add(headerBar);
+
+          // Dark matte-carbon doorway frame jamb posts for unmistakable enterable door contrast
+          for (const jSign of [-1, 1]) {
+            const jambCoord = dMid + jSign * (dLen * 0.5 + 0.04);
+            const jamb = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? 0.24 : wallT + 0.1, doorTopH, isNS ? wallT + 0.1 : 0.24),
+              this.uescDarkSteelMat
+            );
+            jamb.position.set(
+              isNS ? jambCoord : fixedCoord,
+              b.floorY + doorTopH * 0.5,
+              isNS ? fixedCoord : jambCoord
+            );
+            root.add(jamb);
+          }
+
+          if (b.height > doorTopH + 0.2) {
+            const lintelH = b.height - doorTopH;
+            const lintel = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? dLen + 0.16 : wallT, lintelH, isNS ? wallT : dLen + 0.16),
+              plainWallMat
+            );
+            lintel.position.set(isNS ? dMid : fixedCoord, b.floorY + doorTopH + lintelH * 0.5, isNS ? fixedCoord : dMid);
+            lintel.castShadow = true;
+            root.add(lintel);
+          }
+          cursor = Math.max(cursor, dr.max);
+        }
+        if (halfSpan > cursor + 0.2) {
+          const segLen = halfSpan - cursor;
+          const segMid = centerAlong + cursor + segLen * 0.5;
+          const segMat = sideDoors.length === 0 || segIdx === 0 ? wallMat : plainWallMat;
+          const seg = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? segLen : wallT, b.height, isNS ? wallT : segLen),
+            segMat
+          );
+          seg.position.set(isNS ? segMid : fixedCoord, b.floorY + b.height * 0.5, isNS ? fixedCoord : segMid);
+          seg.castShadow = true;
+          seg.receiveShadow = true;
+          root.add(seg);
+        }
+      };
+
+      addVisualWall('north', b.lz - hz + wallT * 0.5, b.lx, hx);
+      addVisualWall('south', b.lz + hz - wallT * 0.5, b.lx, hx);
+      addVisualWall('west', b.lx - hx + wallT * 0.5, b.lz, hz);
+      addVisualWall('east', b.lx + hx - wallT * 0.5, b.lz, hz);
+
+      // --- Hero Details & Interiors Per Building ---
+      if (b.id === 'drn_main_upper') {
+        // Chamfered matte-black underbelly hull skirting underneath the cantilevered orange block (Image 2!)
+        const underSkirt = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.85, 11.8), this.uescDarkSteelMat);
+        underSkirt.position.set(b.lx, b.floorY - 1.2, b.lz);
+        root.add(underSkirt);
+
+        // Tall Rooftop 'DRN STN' Dark-Carbon Radar / Billboard Tower (Image 2 top!)
+        const signTex = createMarathonPanelTexture({
+          bg: '#161d26',
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: MARATHON_PALETTE.acidLime,
+          code: 'DRN',
+          subcode: 'STN // 02',
+          dotGrid: true,
+        });
+        const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.44, metalness: 0.35 });
+        const billboard = new THREE.Mesh(new THREE.BoxGeometry(9.6, 6.2, 1.2), signMat);
+        billboard.position.set(b.lx - 1.5, b.floorY + b.height + 3.1, b.lz - 3.2);
+        billboard.castShadow = true;
+        root.add(billboard);
+        for (const fx of [-6.8, 3.8]) {
+          const fin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.6, 2.4), this.uescOrangeMat);
+          fin.position.set(b.lx + fx - 1.5, b.floorY + b.height + 3.2, b.lz - 3.2);
+          root.add(fin);
+        }
+
+        // Rich Enterable Command Interior (tactical holo-console table, 4 server racks & glowing monitors!)
+        const holoBase = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 2.2), this.uescDarkSteelMat);
+        holoBase.position.set(b.lx, b.floorY + 0.55, b.lz);
+        root.add(holoBase);
+        const holoTop = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.6), tealGlowMat);
+        holoTop.position.set(b.lx, b.floorY + 1.12, b.lz);
+        root.add(holoTop);
+
+        for (const rx of [-6.8, -4.4, 4.4, 6.8]) {
+          const rack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.8, 1.2), this.uescDarkSteelMat);
+          rack.position.set(b.lx + rx, b.floorY + 1.4, b.lz - 4.8);
+          root.add(rack);
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 0.08), this.limeMat);
+          led.position.set(b.lx + rx, b.floorY + 2.35, b.lz - 4.16);
+          root.add(led);
+        }
+      } else if (b.id === 'drn_east_annex') {
+        // Panoramic tinted upper observation window strip + thin orange rooftop aerial frame (Image 3 right!)
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.6, 0.24), this.glassMat);
+        winBand.position.set(b.lx, b.floorY + b.height - 1.7, b.lz + hz + 0.04);
+        root.add(winBand);
+
+        const roofY = b.floorY + b.height + 2.2;
+        for (const [ax, az, aw, ad] of [
+          [b.lx, b.lz - 4.8, 9.6, 0.14],
+          [b.lx, b.lz + 4.8, 9.6, 0.14],
+          [b.lx - 4.8, b.lz, 0.14, 9.6],
+          [b.lx + 4.8, b.lz, 0.14, 9.6],
+        ]) {
+          const frameBar = new THREE.Mesh(new THREE.BoxGeometry(aw, 0.14, ad), this.uescOrangeMat);
+          frameBar.position.set(ax, roofY, az);
+          root.add(frameBar);
+        }
+        for (const cx of [-4.6, 4.6]) {
+          for (const cz of [-4.6, 4.6]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.2, 0.14), this.uescOrangeMat);
+            post.position.set(b.lx + cx, roofY - 1.1, b.lz + cz);
+            root.add(post);
+          }
+        }
+      } else if (b.id === 'drn_cobalt_nu') {
+        // 4 Detailed Matte-Black Rooftop HVAC / Condenser Banks on the Cobalt Blue NuCaloric roof (Image 3 bottom-right!)
+        for (const rx of [-3.2, 3.2]) {
+          for (const rz of [-2.4, 2.4]) {
+            const hvac = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.95, 2.6), this.uescDarkSteelMat);
+            hvac.position.set(b.lx + rx, b.floorY + b.height + 0.45, b.lz + rz);
+            hvac.castShadow = true;
+            root.add(hvac);
+          }
+        }
+      } else if (b.id === 'drn_black_nu') {
+        // Chalk-white cargo crates resting on the flush y=3.6m rooftop deck (Image 2 left-center!)
+        for (const [cx, cz] of [
+          [-3.2, 0.6],
+          [-1.5, 0.8],
+        ]) {
+          const crate = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.15, 1.35), this.whiteMat);
+          crate.position.set(b.lx + cx, b.height + 0.58, b.lz + cz);
+          crate.castShadow = true;
+          root.add(crate);
+        }
+      }
+    };
+
+    for (const b of DRN_BUILDINGS) {
+      buildDrnBuilding(b);
+    }
+
+    // Support stilts under Elevated DRN West Side & East Annex (exact match with collision.ts!)
+    for (const [sx, sz, h] of [
+      [-2.8, -15.6, 5.8],
+      [-2.8, -4.6, 5.8],
+      [25.5, -13.5, 4.2],
+      [25.5, -2.5, 4.2],
+    ]) {
+      const stilt = new THREE.Mesh(new THREE.BoxGeometry(1.75, h, 1.75), this.uescDarkSteelMat);
+      stilt.position.set(sx, h * 0.5, sz);
+      stilt.castShadow = true;
+      stilt.receiveShadow = true;
+      root.add(stilt);
+    }
+
+    // =========================================================================
+    // 4. TWIN ARCHING BIO-TEAL CABLES, HELIPAD PONTOONS & LIME/WHITE CARGO CLUSTERS
+    // =========================================================================
+    // Arching Bio-Teal umbilical cables linking the twin matte-black '1' & '2' towers (Images 2 & 3!)
+    for (const zOff of [-1.2, 1.2]) {
+      const arcCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-11.5, 8.2, -22.5 + zOff),
+        new THREE.Vector3(-15.5, 10.6, -22.5 + zOff),
+        new THREE.Vector3(-19.5, 8.2, -22.5 + zOff),
+      ]);
+      const arc = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 14, 0.24, 7, false), this.tealMat);
+      arc.castShadow = true;
+      root.add(arc);
+    }
+
+    // 3 Giant Glossy Bio-Teal Pressurized Capsule Pontoons flanking the West Helipad (Image 3 far-left!)
+    const pontoonGeo = new THREE.CapsuleGeometry(1.6, 4.0, 8, 12);
+    for (const p of DRN_TEAL_PONTOONS) {
+      const pod = new THREE.Mesh(pontoonGeo, this.tealMat);
+      pod.rotation.z = Math.PI / 2;
+      pod.rotation.y = p.rotY;
+      pod.position.set(p.lx, 1.65, p.lz);
+      pod.castShadow = true;
+      pod.receiveShadow = true;
+      root.add(pod);
+      const strap = new THREE.Mesh(new THREE.CylinderGeometry(1.68, 1.68, 0.55, 12), this.uescDarkSteelMat);
+      strap.rotation.z = Math.PI / 2;
+      strap.position.set(p.lx, 1.65, p.lz);
+      root.add(strap);
+    }
+
+    // Dense Acid-Lime & Chalk-White Supply Crate Clusters tucked under the catwalks (Images 2 & 3 center!)
+    const crateClusters: Array<[number, number, number, 'lime' | 'white']> = [
+      [8.5, 0.65, 2.2, 'lime'],
+      [10.2, 0.65, 2.5, 'lime'],
+      [9.3, 1.9, 2.3, 'lime'],
+      [10.5, 0.65, 4.4, 'lime'],
+      [8.4, 0.65, 4.6, 'white'],
+      [6.2, 0.65, 11.4, 'white'],
+      [4.5, 0.65, 11.8, 'white'],
+      [5.4, 1.85, 11.6, 'lime'],
+      [-14.2, 0.65, 11.2, 'white'],
+      [-12.4, 0.65, 11.5, 'white'],
+      [-13.2, 1.85, 11.4, 'white'],
+    ];
+    for (const [cx, cy, cz, kind] of crateClusters) {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(1.45, 1.25, 1.45),
+        kind === 'lime' ? this.limeMat : this.whiteMat
+      );
+      box.position.set(cx, cy, cz);
+      box.rotation.y = (cx * 0.37 + cz * 0.19) % 0.6;
+      box.castShadow = true;
+      box.receiveShadow = true;
+      root.add(box);
+    }
+
+    return root;
   }
 
   /**

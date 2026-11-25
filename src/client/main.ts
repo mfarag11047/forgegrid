@@ -180,6 +180,15 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.yaw = 0.28;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.12 });
+} else if (searchParams.get('spawn') === 'uesc_drn') {
+  // Elevated view right on the Main Signal-Orange Catwalk Spine looking NE at the '2 // DRN STN' building, upper stairs, catwalks & lower buildings!
+  const sx = 54.0;
+  const sz = -325.0;
+  const sy = 3.6 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -0.34;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.04 });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
