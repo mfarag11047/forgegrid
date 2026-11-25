@@ -236,6 +236,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.22;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'blue_crater') {
+  // Standing right on the front lip of the elevated Eastern Cantilevered Shale Overhang (y=31m) looking 17m DOWN across the deep sunken Blue Crater Lake, wide pearl-pink sandy crescent beaches, emergent shoal & far shale bluffs (Image 2!)
+  const sx = -531;
+  const sz = -56;
+  const sy = 31.0 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 2.08;
+  controller.pitch = -0.26;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'blue_crater_coral') {
+  // Standing on the upper Eastern Dried-Coral Highland Shale Terrace (y=37.2m) bridging seamlessly from Cascade Maze Cliffs past colossal dried branching coral monoliths & bleached coral beds out toward Blue Crater Lake (Image 1!)
+  const sx = -492;
+  const sz = -48;
+  const sy = 37.2 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 1.72;
+  controller.pitch = -0.08;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

@@ -1086,6 +1086,7 @@ export class WorldRenderer {
   private static readonly ATMO_FOG_UESC_BASE = new THREE.Color('#6a818f');
   private static readonly ATMO_FOG_TITAN_FOREST = new THREE.Color('#73947d');
   private static readonly ATMO_FOG_SPIRE_CLIFFS = new THREE.Color('#8cb4cf');
+  private static readonly ATMO_FOG_BLUE_CRATER = new THREE.Color('#6a8bc4');
   private static readonly ATMO_FOG_CANOPY = new THREE.Color('#344842');
   private static readonly ATMO_SKY_OPEN = new THREE.Color('#b4cec8');
   private static readonly ATMO_SKY_CANOPY = new THREE.Color('#6a8c80');
@@ -1134,7 +1135,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.r * w.toxic_marsh +
         WorldRenderer.ATMO_FOG_UESC_BASE.r * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.r * w.titan_forest +
-        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.r * w.spire_cliffs,
+        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.r * w.spire_cliffs +
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.r * w.blue_crater,
       WorldRenderer.ATMO_FOG_MEADOW.g * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.g * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.g * w.cryo_timber +
@@ -1143,7 +1145,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.g * w.toxic_marsh +
         WorldRenderer.ATMO_FOG_UESC_BASE.g * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.g * w.titan_forest +
-        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.g * w.spire_cliffs,
+        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.g * w.spire_cliffs +
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.g * w.blue_crater,
       WorldRenderer.ATMO_FOG_MEADOW.b * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.b * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.b * w.cryo_timber +
@@ -1152,7 +1155,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_TOXIC_MARSH.b * w.toxic_marsh +
         WorldRenderer.ATMO_FOG_UESC_BASE.b * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.b * w.titan_forest +
-        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.b * w.spire_cliffs
+        WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.b * w.spire_cliffs +
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.b * w.blue_crater
     );
 
     const biomeFogDensity =
@@ -1164,10 +1168,11 @@ export class WorldRenderer {
       0.0185 * w.toxic_marsh +
       0.0056 * w.uesc_base +
       0.0108 * w.titan_forest +
-      0.0054 * w.spire_cliffs;
+      0.0054 * w.spire_cliffs +
+      0.0056 * w.blue_crater;
 
-    // Deepen fog tint & pull mist closer under dense forest / jungle canopy (softer sunlit filter in Titan Forest & bright alpine sky in Maze Cliffs!)
-    const canopyShadeMul = Math.max(0.15, 1 - w.titan_forest * 0.62 - w.spire_cliffs * 0.78);
+    // Deepen fog tint & pull mist closer under dense forest / jungle canopy (softer sunlit filter in Titan Forest, Maze Cliffs & Blue Crater!)
+    const canopyShadeMul = Math.max(0.15, 1 - w.titan_forest * 0.62 - w.spire_cliffs * 0.78 - w.blue_crater * 0.85);
     this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62 * canopyShadeMul);
     const targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;
 

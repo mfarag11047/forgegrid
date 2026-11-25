@@ -14,11 +14,16 @@ import {
   SPIRE_CORRIDOR_WALLS,
 } from '../shared/uescSpireComplex';
 import {
+  BLUE_CRATER_CENTER_X,
+  BLUE_CRATER_CENTER_Z,
+  BLUE_CRATER_WATER_Y,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
   CLIFF_WATERFALLS,
+  CRATER_SHALE_PLATFORMS,
   getBiomeAt,
   getBiomeWeights,
+  getBlueCraterLakeRadius,
   getTerrainHeight,
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
@@ -380,6 +385,10 @@ export class WorldMapRenderer {
     const colSpireCliff = hexToRgb('#474e47');  // Steep Maze Cliffs canyon walls
     const colSpireCharcoal = hexToRgb('#2e3338'); // Towering dark Western Waterfall massif
     const colSpireSand = hexToRgb('#c2b38f');   // Sandy deep canyon floor
+    const colCraterMoss = hexToRgb('#5577bd');  // Upper Blue Crater cobalt-blue dried seabed moss
+    const colCraterBeach = hexToRgb('#e2cac5'); // Crescent pale pink-cream lake beaches
+    const colCraterShale = hexToRgb('#4a5363'); // Raised dark slate-blue sedimentary shale rims
+    const colCraterWater = hexToRgb('#1f54bd'); // Deep sapphire Blue Crater Lake water
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -496,7 +505,8 @@ export class WorldMapRenderer {
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
-            colSpireLimestone.r * bw.spire_cliffs,
+            colSpireLimestone.r * bw.spire_cliffs +
+            colCraterMoss.r * bw.blue_crater,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
@@ -506,7 +516,8 @@ export class WorldMapRenderer {
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
-            colSpireLimestone.g * bw.spire_cliffs,
+            colSpireLimestone.g * bw.spire_cliffs +
+            colCraterMoss.g * bw.blue_crater,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
@@ -516,7 +527,8 @@ export class WorldMapRenderer {
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
-            colSpireLimestone.b * bw.spire_cliffs,
+            colSpireLimestone.b * bw.spire_cliffs +
+            colCraterMoss.b * bw.blue_crater,
         };
 
         if (bw.titan_forest > 0.2 && slope > 0.45) {
@@ -528,6 +540,15 @@ export class WorldMapRenderer {
             eCol = lerpRgb(eCol, darkW ? colSpireCharcoal : colSpireCliff, Math.min(0.92, (slope - 0.45) * 1.15) * bw.spire_cliffs);
           } else if (h < 2.8) {
             eCol = lerpRgb(eCol, colSpireSand, (1 - h / 2.8) * bw.spire_cliffs * 0.72);
+          }
+        }
+        if (bw.blue_crater > 0.15) {
+          if (h < BLUE_CRATER_WATER_Y - 0.1) {
+            eCol = lerpRgb(eCol, colCraterWater, bw.blue_crater * 0.92);
+          } else if (h < BLUE_CRATER_WATER_Y + 2.0 && slope < 0.38) {
+            eCol = lerpRgb(eCol, colCraterBeach, bw.blue_crater * 0.88);
+          } else if (slope > 0.38) {
+            eCol = lerpRgb(eCol, colCraterShale, Math.min(0.9, (slope - 0.38) * 1.2) * bw.blue_crater);
           }
         }
 
@@ -983,6 +1004,39 @@ export class WorldMapRenderer {
       ctx.lineWidth = 0.85;
       ctx.fillRect(-mw * 0.5, -md * 0.5, mw, md);
       ctx.strokeRect(-mw * 0.5, -md * 0.5, mw, md);
+      ctx.restore();
+    }
+
+    // 2f. Far-West Elevated Blue Crater Lake: Sapphire Lake Basin & Raised Cantilevered Shale Platforms
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const ang = (i / 48) * Math.PI * 2;
+      const r = getBlueCraterLakeRadius(ang);
+      const lp = toPx(BLUE_CRATER_CENTER_X + Math.cos(ang) * r, BLUE_CRATER_CENTER_Z + Math.sin(ang) * r);
+      if (i === 0) ctx.moveTo(lp.x, lp.y);
+      else ctx.lineTo(lp.x, lp.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(32, 92, 206, 0.72)';
+    ctx.strokeStyle = 'rgba(226, 202, 197, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    for (const sp of CRATER_SHALE_PLATFORMS) {
+      const pp = toPx(sp.x, sp.z);
+      ctx.save();
+      ctx.translate(pp.x, pp.y);
+      ctx.rotate(-sp.rotY);
+      ctx.fillStyle = 'rgba(92, 102, 118, 0.82)';
+      ctx.strokeStyle = 'rgba(176, 194, 214, 0.72)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(2.6, sp.rx * scale), Math.max(2.0, sp.rz * scale), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 

@@ -16,7 +16,8 @@ export type BiomeId =
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
-  | 'spire_cliffs';
+  | 'spire_cliffs'
+  | 'blue_crater';
 
 export interface BiomeWeights {
   starter_meadow: number;
@@ -28,6 +29,7 @@ export interface BiomeWeights {
   uesc_base: number;
   titan_forest: number;
   spire_cliffs: number;
+  blue_crater: number;
 }
 
 export interface MarshPoolDef {
@@ -68,6 +70,44 @@ export const TITAN_FOREST_RADIUS = 144;
 export const SPIRE_CLIFFS_CENTER_X = -375;
 export const SPIRE_CLIFFS_CENTER_Z = -35;
 export const SPIRE_CLIFFS_RADIUS = 162;
+
+// Far-West Elevated Blue Crater Lake (`blue_crater`) — sits directly behind Cascade Maze Cliffs' 38m Western Massif
+// toward the far western map edge: elevated 35–42m shale outcrops & dried ancient coral highlands plunging ~24m DOWN
+// into a deep sunken sapphire crater lake (water @ y=14.0m) with pale crescent sandy beaches!
+export const BLUE_CRATER_CENTER_X = -585;
+export const BLUE_CRATER_CENTER_Z = -35;
+export const BLUE_CRATER_RADIUS = 134;
+export const BLUE_CRATER_WATER_Y = 14.0;
+
+export interface CraterShalePlatformDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  /** Major horizontal slab radius along X (m) */
+  rx: number;
+  /** Minor horizontal slab radius along Z (m) */
+  rz: number;
+  /** Walkable top surface world elevation (m) */
+  topY: number;
+  /** Number of stacked flat sedimentary shale disc tiers (2 or 3) */
+  tiers: number;
+  /** Optional tall slender eroded mushroom-shale rock column beneath the cap (Image 1 skyline!) */
+  towerColumn?: boolean;
+}
+
+export interface CraterCoralMonolithDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  /** Overall scale multiplier (1.0 ≈ 11m tall gnarled dried coral tree!) */
+  scale: number;
+  /** Branching staghorn coral vs. tall ribbed organ-pipe / cactus-coral column */
+  style: 'staghorn' | 'pillar_cluster' | 'reef_arch';
+  /** Optional explicit base elevation (for corals perched directly on top of a raised shale platform!) */
+  baseYOverride?: number;
+}
 
 export interface CliffMonolithDef {
   id: string;
@@ -862,6 +902,88 @@ export function isPointInCliffPool(x: number, z: number, margin = 0): boolean {
   return false;
 }
 
+/** Organic shoreline radius (m) of the central Blue Crater Lake at polar angle `ang`. */
+export function getBlueCraterLakeRadius(ang: number): number {
+  return 49 + 6 * Math.sin(ang * 2 + 0.45) + 4 * Math.cos(ang * 3 - 0.75) + 2.5 * Math.sin(ang * 5 + 1.2);
+}
+
+/** Returns true if world (x, z) lies inside the submerged central Blue Crater Lake water basin. */
+export function isPointInBlueCraterLake(x: number, z: number, margin = 0): boolean {
+  const dx = x - BLUE_CRATER_CENTER_X;
+  const dz = z - BLUE_CRATER_CENTER_Z;
+  const distSq = dx * dx + dz * dz;
+  const maxR = 78 + margin;
+  if (distSq > maxR * maxR) return false;
+  const dist = Math.sqrt(distSq);
+  const lakeR = getBlueCraterLakeRadius(Math.atan2(dz, dx)) + margin;
+  // Keep emergent circular crater shoal island at (-569, -23) dry land!
+  if (Math.hypot(x - (BLUE_CRATER_CENTER_X + 16), z - (BLUE_CRATER_CENTER_Z + 12)) < 11.5 - margin) {
+    return false;
+  }
+  return dist < lakeR;
+}
+
+/**
+ * 19 Raised Cantilevered Sedimentary Shale Platforms & Eroded Mushroom-Shale Skyline Towers
+ * ringing the deep sunken Blue Crater Lake (water @ 14m) and seamlessly connecting into the
+ * ~38m Western Cliff Massif of Cascade Maze Cliffs (Images 1 & 2!).
+ */
+export const CRATER_SHALE_PLATFORMS: CraterShalePlatformDef[] = [
+  // Hero Eastern & Northeastern cantilevered shale overlooks jutting out from the Cliffs highland over the sunken lake (Image 2 left!)
+  { id: 'csp_e_overlook', x: -522, z: -64, rotY: 0.45, rx: 16.5, rz: 11.5, topY: 31.0, tiers: 3 },
+  { id: 'csp_e_cantilever', x: -514, z: -28, rotY: 0.12, rx: 15.5, rz: 10.5, topY: 28.5, tiers: 3 },
+  { id: 'csp_se_ledge', x: -528, z: 10, rotY: -0.42, rx: 15.0, rz: 10.8, topY: 26.8, tiers: 2 },
+  // Upper Eastern Dried-Coral Highland Shale Shelves bridging seamlessly to the 38m Cliffs plateau (Image 1 foreground!)
+  { id: 'csp_high_e1', x: -494, z: -56, rotY: 0.62, rx: 14.5, rz: 10.0, topY: 37.2, tiers: 2 },
+  { id: 'csp_high_e2', x: -486, z: -12, rotY: 0.18, rx: 15.0, rz: 10.5, topY: 38.4, tiers: 2 },
+  { id: 'csp_high_se1', x: -502, z: 30, rotY: -0.35, rx: 14.0, rz: 9.8, topY: 35.8, tiers: 2 },
+  // Northern stepped shale shelves stepping down toward the pale sandy beach
+  { id: 'csp_n_low', x: -564, z: -98, rotY: 1.05, rx: 14.0, rz: 9.8, topY: 22.8, tiers: 2 },
+  { id: 'csp_n_high', x: -592, z: -116, rotY: 0.3, rx: 16.0, rz: 11.2, topY: 33.5, tiers: 3 },
+  { id: 'csp_nw_shelf', x: -638, z: -86, rotY: -0.58, rx: 16.5, rz: 11.0, topY: 32.0, tiers: 3 },
+  // Far Western towering stacked shale bluffs overhanging the deep sapphire lake (Image 2 right!)
+  { id: 'csp_w_high', x: -658, z: -42, rotY: -0.15, rx: 17.5, rz: 12.0, topY: 36.8, tiers: 3 },
+  { id: 'csp_w_mid', x: -646, z: -8, rotY: 0.25, rx: 14.0, rz: 9.5, topY: 25.5, tiers: 2 },
+  { id: 'csp_sw_bluff', x: -640, z: 24, rotY: 0.72, rx: 16.5, rz: 11.5, topY: 34.5, tiers: 3 },
+  // Southern terraced rim shelves
+  { id: 'csp_s_mid', x: -590, z: 38, rotY: 0.1, rx: 15.0, rz: 10.2, topY: 26.2, tiers: 2 },
+  { id: 'csp_s_high', x: -556, z: 48, rotY: -0.28, rx: 15.5, rz: 10.8, topY: 33.8, tiers: 3 },
+  // Iconic Eroded Mushroom-Shale Skyline Tables crowning the far rim & lake horizon (Image 1 background!)
+  { id: 'csp_tower_1', x: -628, z: -124, rotY: 0.4, rx: 12.0, rz: 9.2, topY: 43.0, tiers: 2, towerColumn: true },
+  { id: 'csp_tower_2', x: -676, z: -74, rotY: 1.1, rx: 13.0, rz: 10.0, topY: 45.5, tiers: 2, towerColumn: true },
+  { id: 'csp_tower_3', x: -668, z: 16, rotY: -0.5, rx: 12.5, rz: 9.6, topY: 44.0, tiers: 2, towerColumn: true },
+  { id: 'csp_tower_4', x: -540, z: 66, rotY: 0.85, rx: 11.8, rz: 9.0, topY: 41.5, tiers: 2, towerColumn: true },
+  { id: 'csp_tower_5', x: -620, z: -48, rotY: 0.2, rx: 7.2, rz: 5.8, topY: 22.8, tiers: 2, towerColumn: true },
+];
+
+/**
+ * 18 Colossal Fossilized / Dried Dark-Slate & Violet Branching Coral Monoliths (`8–18m` tall)
+ * crowning the elevated shale platforms & dried prehistoric seabed around Blue Crater Lake (Images 1 & 2!).
+ */
+export const CRATER_CORAL_MONOLITHS: CraterCoralMonolithDef[] = [
+  // Hero dried staghorn corals perched right on the Eastern/NE cantilevered shale overlooks (Image 1 & Image 2 left!)
+  { id: 'ccm_01', x: -526, z: -68, rotY: 0.4, scale: 1.05, style: 'staghorn', baseYOverride: 30.9 },
+  { id: 'ccm_02', x: -516, z: -60, rotY: 2.1, scale: 0.92, style: 'staghorn', baseYOverride: 30.9 },
+  { id: 'ccm_03', x: -518, z: -31, rotY: 1.2, scale: 1.15, style: 'staghorn', baseYOverride: 28.4 },
+  { id: 'ccm_04', x: -510, z: -24, rotY: 3.4, scale: 0.85, style: 'pillar_cluster', baseYOverride: 28.4 },
+  // Upper Eastern dried seabed ancient coral forest bridging from Cascade Maze Cliffs (Image 1 foreground!)
+  { id: 'ccm_05', x: -496, z: -54, rotY: 0.85, scale: 1.3, style: 'staghorn', baseYOverride: 37.1 },
+  { id: 'ccm_06', x: -484, z: -36, rotY: 2.6, scale: 1.18, style: 'pillar_cluster' },
+  { id: 'ccm_07', x: -504, z: -78, rotY: 4.1, scale: 1.22, style: 'staghorn' },
+  { id: 'ccm_08', x: -486, z: -10, rotY: 1.7, scale: 1.35, style: 'reef_arch', baseYOverride: 38.3 },
+  { id: 'ccm_09', x: -542, z: -92, rotY: 5.2, scale: 1.12, style: 'staghorn' },
+  { id: 'ccm_10', x: -590, z: -114, rotY: 0.6, scale: 1.22, style: 'staghorn', baseYOverride: 33.4 },
+  // West, NW & South upper crater rim dried reef giants
+  { id: 'ccm_11', x: -636, z: -84, rotY: 2.3, scale: 1.18, style: 'staghorn', baseYOverride: 31.9 },
+  { id: 'ccm_12', x: -656, z: -40, rotY: 3.8, scale: 1.32, style: 'staghorn', baseYOverride: 36.7 },
+  { id: 'ccm_13', x: -644, z: -6, rotY: 1.1, scale: 1.05, style: 'pillar_cluster', baseYOverride: 25.4 },
+  { id: 'ccm_14', x: -638, z: 22, rotY: 4.7, scale: 1.26, style: 'reef_arch', baseYOverride: 34.4 },
+  { id: 'ccm_15', x: -588, z: 36, rotY: 2.9, scale: 1.16, style: 'staghorn', baseYOverride: 26.1 },
+  { id: 'ccm_16', x: -528, z: 12, rotY: 0.3, scale: 1.2, style: 'staghorn', baseYOverride: 26.7 },
+  { id: 'ccm_17', x: -502, z: 32, rotY: 5.5, scale: 1.18, style: 'pillar_cluster', baseYOverride: 35.7 },
+  { id: 'ccm_18', x: -558, z: 46, rotY: 1.9, scale: 1.12, style: 'pillar_cluster', baseYOverride: 33.7 },
+];
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1034,8 +1156,32 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     spireCliffsW = (1 - smoothstep(effectiveR - 30, effectiveR + 12, cliffDist)) * outerW;
   }
 
-  const pocketOverlay = Math.min(1, toxicMarshW + uescBaseW + titanForestW + spireCliffsW);
-  const nonPocketOuter = outerW * (1 - pocketOverlay);
+  // Far-Southeast Blue Crater Lake (`blue_crater`): deep sapphire crater lake, sandy beaches,
+  // stepped sedimentary shale platforms & upper dried prehistoric coral seabed!
+  const bdx = x - BLUE_CRATER_CENTER_X;
+  const bdz = z - BLUE_CRATER_CENTER_Z;
+  const craterDist = Math.hypot(bdx, bdz);
+  let blueCraterW = 0;
+  if (craterDist < BLUE_CRATER_RADIUS + 42) {
+    const ang = Math.atan2(bdz, bdx);
+    const organicWarp =
+      12 * Math.sin(ang * 3 - 0.8) + 8 * Math.cos(ang * 4 + 0.5) + 4.5 * Math.sin(x * 0.023 + z * 0.021);
+    const effectiveR = BLUE_CRATER_RADIUS + organicWarp;
+    blueCraterW = (1 - smoothstep(effectiveR - 28, effectiveR + 12, craterDist)) * outerW;
+  }
+
+  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW;
+  let pocketScale = 1;
+  if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
+    // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
+    pocketScale = outerW / rawPocketSum;
+  }
+  const nToxic = toxicMarshW * pocketScale;
+  const nUesc = uescBaseW * pocketScale;
+  const nTitan = titanForestW * pocketScale;
+  const nCliffs = spireCliffsW * pocketScale;
+  const nCrater = blueCraterW * pocketScale;
+  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater));
 
   return {
     starter_meadow: starterW,
@@ -1043,10 +1189,11 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     marsh_lagoon: nonPocketOuter * eastT * northT,
     amber_canyon: nonPocketOuter * eastT * southT,
     cryo_timber: nonPocketOuter * westT * southT,
-    toxic_marsh: toxicMarshW,
-    uesc_base: uescBaseW,
-    titan_forest: titanForestW,
-    spire_cliffs: spireCliffsW,
+    toxic_marsh: nToxic,
+    uesc_base: nUesc,
+    titan_forest: nTitan,
+    spire_cliffs: nCliffs,
+    blue_crater: nCrater,
   };
 }
 
@@ -1065,6 +1212,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.spire_cliffs > max) {
     max = w.spire_cliffs;
     best = 'spire_cliffs';
+  }
+  if (w.blue_crater > max) {
+    max = w.blue_crater;
+    best = 'blue_crater';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -1371,13 +1522,55 @@ export function getTerrainHeight(x: number, z: number): number {
     // Crisp flat limestone tabletops with sheer stepped cliff risers between plateau heights!
     const steppedPlateau = (tierIndex + smoothstep(0.18, 0.82, tierFrac)) * stepH;
 
-    // Gentle outer edge taper so outer rim integrates cleanly with NW Basalt & SW Crimson Basin
-    const outerTaper = 1 - smoothstep(SPIRE_CLIFFS_RADIUS - 28, SPIRE_CLIFFS_RADIUS + 8, cDist);
+    // Gentle outer edge taper except on the Western Highland border (cdx < -70) where Cliffs flow seamlessly into Blue Crater's raised shale rim!
+    const westHighlandBridge = smoothstep(-72, -108, cdx) * (1 - smoothstep(85, 132, Math.abs(cdz)));
+    const outerTaper = Math.max(
+      westHighlandBridge,
+      1 - smoothstep(SPIRE_CLIFFS_RADIUS - 28, SPIRE_CLIFFS_RADIUS + 8, cDist)
+    );
     const plateauElev = Math.max(steppedPlateau, westMassif, northBluff, southBluff) * (0.28 + 0.72 * outerTaper);
 
     // Subtle sandy ripples & rocky gravel floor along the deep canyon floor (0.35..1.7m, depressed to 0.0 inside pools)
     const canyonFloor = (0.55 + 0.45 * Math.sin(cdx * 0.08) * Math.cos(cdz * 0.08)) * poolWall;
     spireCliffsHills = Math.max(canyonFloor + canyonMask * plateauElev, wfHeadwallH);
+  }
+
+  // Far-West Elevated Blue Crater Lake (`blue_crater`) sitting directly behind Cascade Maze Cliffs' 38m Western Massif:
+  // raised 35–42m shale highland rims & dried ancient coral terraces plunging ~24m DOWN into a deep sunken sapphire lake (water @ 14.0m)!
+  let blueCraterHills = 0;
+  if (bw.blue_crater > 0.001) {
+    const bdx = x - BLUE_CRATER_CENTER_X;
+    const bdz = z - BLUE_CRATER_CENTER_Z;
+    const r = Math.hypot(bdx, bdz);
+    const ang = Math.atan2(bdz, bdx);
+    const lakeR = getBlueCraterLakeRadius(ang);
+
+    // 1. Deep sunken crater lake bowl (water surface at BLUE_CRATER_WATER_Y = 14.0m, lakebed drops to 10.2m!)
+    const shoreT = smoothstep(lakeR - 14, lakeR + 4, r);
+    const lakeBed = BLUE_CRATER_WATER_Y - 3.8 + 4.0 * shoreT;
+
+    // Emergent circular crater shoal rock ring inside the lake around (+16, +12) (Image 2 mid-lake ring!)
+    const shoalD = Math.hypot(bdx - 16, bdz - 12);
+    const shoalRing =
+      BLUE_CRATER_WATER_Y -
+      3.8 +
+      (1 - smoothstep(9.5, 14.5, shoalD)) * (5.2 - 1.5 * (1 - smoothstep(3.0, 7.2, shoalD)));
+    const lakeWithShoal = Math.max(lakeBed, shoalRing);
+
+    // 2. Dramatic Raised Shale & Dried Coral Highland Rim (r > lakeR -> climbs 22–26m ABOVE the sunken lake!)
+    // Matches the ~38m Western Cliff Massif of `spire_cliffs` seamlessly on the East so the entire highland feels raised!
+    const rimDist = Math.max(0, r - lakeR);
+    // Sweeping wide pale sandy crescent beaches along the N/W/S shorelines before the steep shale rim climbs to 36–40m!
+    const beachWidthBonus = 7.0 * smoothstep(-0.2, 0.75, Math.sin(ang + 0.8)); // Extra-wide crescent sand beaches like Image 2!
+    const beachRise = smoothstep(lakeR - 4, lakeR + 12 + beachWidthBonus, r) * 1.85;
+    const highlandTarget = 22.0 + 2.8 * Math.cos(ang) + 2.0 * Math.sin(ang * 3 + 0.5);
+    const rawClimb = smoothstep(9 + beachWidthBonus, 40 + beachWidthBonus, rimDist) * highlandTarget;
+    const stepH = 6.2;
+    const tIdx = Math.floor(rawClimb / stepH);
+    const tFrac = (rawClimb - tIdx * stepH) / stepH;
+    const steppedClimb = (tIdx + smoothstep(0.16, 0.84, tFrac)) * stepH;
+
+    blueCraterHills = lakeWithShoal + beachRise + steppedClimb;
   }
 
   const biomeHills =
@@ -1388,14 +1581,17 @@ export function getTerrainHeight(x: number, z: number): number {
     cryoHills * bw.cryo_timber +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
-    spireCliffsHills * bw.spire_cliffs;
+    spireCliffsHills * bw.spire_cliffs +
+    blueCraterHills * bw.blue_crater;
 
   // Northern UESC Base sits on a graded, flat concrete compound pad (y = 0) with smooth outer slope transitions
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
   const hills = biomeHills * valleyFlatMask * uescPadFlatten;
 
   // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
-  const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS, WORLD_RIM_OUTER_RADIUS, distOrigin);
+  // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake; smoothly push outer rim beyond the crater's far edge
+  const craterRimClear = 1 - smoothstep(100, 145, Math.hypot(x - BLUE_CRATER_CENTER_X, z - BLUE_CRATER_CENTER_Z));
+  const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS + craterRimClear * 52, WORLD_RIM_OUTER_RADIUS + craterRimClear * 32, distOrigin);
   const ridgeNoise =
     0.68 +
     0.34 * Math.sin(Math.atan2(z, x) * 14 + distOrigin * 0.022) +
@@ -1530,6 +1726,7 @@ const MAX_CLEAR_ZONE_RADIUS = Math.max(
   ...TITAN_COLOSSUS_TREES.map((tc) => Math.hypot(tc.x, tc.z) + 9 * tc.scale + 4),
   ...CLIFF_MONOLITHS.map((cm) => Math.hypot(cm.x, cm.z) + Math.max(cm.width, cm.depth) + 4),
   ...CLIFF_WATERFALLS.map((wf) => Math.hypot(wf.poolX, wf.poolZ) + Math.max(wf.poolRx, wf.poolRz) + 8),
+  Math.hypot(BLUE_CRATER_CENTER_X, BLUE_CRATER_CENTER_Z) + BLUE_CRATER_RADIUS + 20,
   Math.hypot(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z) + UESC_BASE_RADIUS + 20
 );
 
@@ -1583,6 +1780,13 @@ export function isGameplayClearZone(
     if (Math.abs(x - cm.x) < r && Math.abs(z - cm.z) < r && Math.hypot(x - cm.x, z - cm.z) < r) return true;
   }
   if (isPointInCliffPool(x, z, Math.max(0, pad - 0.5))) return true;
+
+  // Blue Crater Lake water basin & fossilized coral monolith trunks
+  if (isPointInBlueCraterLake(x, z, Math.max(0, pad - 0.5))) return true;
+  for (const cc of CRATER_CORAL_MONOLITHS) {
+    const r = 3.2 * cc.scale + pad;
+    if (Math.abs(x - cc.x) < r && Math.abs(z - cc.z) < r && Math.hypot(x - cc.x, z - cc.z) < r) return true;
+  }
 
   // Ore deposits
   for (const n of oreNodes) {
@@ -2113,6 +2317,22 @@ export interface ChunkContent {
     rotY: number;
     kind: 'peach_lantern' | 'coral_agave';
   }>;
+  driedCorals: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    kind: 'bleached_fan' | 'dried_tube' | 'cup_coral';
+  }>;
+  craterUmbrellas: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    scale: number;
+    rotY: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -2156,6 +2376,8 @@ export function generateChunkContent(
   const giantFerns: ChunkContent['giantFerns'] = [];
   const bluePalms: ChunkContent['bluePalms'] = [];
   const cliffBlossoms: ChunkContent['cliffBlossoms'] = [];
+  const driedCorals: ChunkContent['driedCorals'] = [];
+  const craterUmbrellas: ChunkContent['craterUmbrellas'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -2202,6 +2424,8 @@ export function generateChunkContent(
       giantFerns,
       bluePalms,
       cliffBlossoms,
+      driedCorals,
+      craterUmbrellas,
       marshPools,
       toxicSpires,
       outposts,
@@ -2218,7 +2442,7 @@ export function generateChunkContent(
   const chunkBiome = getBiomeAt(centerX, centerZ);
 
   // --- 1. GPU-Instanced Dense Forest Canopy & Understory Trees (breaks long sightlines!) ---
-  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 && chunkBiome !== 'uesc_base') {
+  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 18 && chunkBiome !== 'uesc_base' && chunkBiome !== 'blue_crater') {
     const targetTrees =
       chunkBiome === 'titan_forest'
         ? 11
@@ -2521,6 +2745,45 @@ export function generateChunkContent(
     }
   }
 
+  // --- 3d. Far-Southeast Blue Crater Lake Prehistoric Dried Coral Beds & Shoreline Pinwheel Stalks (Images 1 & 2!) ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && chunkBiome === 'blue_crater') {
+    // Sun-bleached pale pink, bone-white & peach dried coral fans, cup corals & fossilized tube corals across the upper dried seabed!
+    for (let i = 0; i < 22; i++) {
+      const cx0 = minX + rand() * CHUNK_SIZE;
+      const cz0 = minZ + rand() * CHUNK_SIZE;
+      if (isPointInBlueCraterLake(cx0, cz0, 0.5)) continue;
+      if (getTerrainSlope(cx0, cz0) > 0.58) continue;
+      const cy0 = getTerrainHeight(cx0, cz0);
+      if (cy0 < BLUE_CRATER_WATER_Y + 0.65) continue; // Keep dry & upper terraces encrusted with ancient ocean coral!
+      const roll = rand();
+      driedCorals.push({
+        x: cx0,
+        y: cy0,
+        z: cz0,
+        scale: 0.75 + rand() * 1.15,
+        rotY: rand() * Math.PI * 2,
+        kind: roll < 0.44 ? 'bleached_fan' : roll < 0.76 ? 'cup_coral' : 'dried_tube',
+      });
+    }
+
+    // Iconic Pink-and-White Radial Starburst Umbrella Stalks rising out of the shallow sandy shoreline & damp flats (Image 2!)
+    for (let i = 0; i < 9; i++) {
+      const ux = minX + rand() * CHUNK_SIZE;
+      const uz = minZ + rand() * CHUNK_SIZE;
+      if (getTerrainSlope(ux, uz) > 0.44) continue;
+      const uy = getTerrainHeight(ux, uz);
+      if (uy < BLUE_CRATER_WATER_Y - 1.1 || uy > BLUE_CRATER_WATER_Y + 4.8) continue;
+      craterUmbrellas.push({
+        x: ux,
+        y: uy,
+        z: uz,
+        height: 2.8 + rand() * 3.6,
+        scale: 0.8 + rand() * 0.65,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+  }
+
   // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
@@ -2574,9 +2837,10 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > (chunkBiome === 'spire_cliffs' ? 44 : chunkBiome === 'titan_forest' ? 28 : 15)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs') && getTerrainSlope(gx, gz) > 0.52) continue;
+    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' ? 28 : 15)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
+    if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(gx, gz, 1.5) || gy < BLUE_CRATER_WATER_Y + 1.4)) continue;
     grass.push({
       x: gx,
       y: gy,
@@ -2616,12 +2880,17 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' ? 44 : chunkBiome === 'titan_forest' ? 28 : 14)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' ? 28 : 14)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
+    if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(fx, fz, 1.5) || fy < BLUE_CRATER_WATER_Y + 1.2)) continue;
     const fb = getBiomeAt(fx, fz);
     const tint =
-      fb === 'titan_forest'
+      fb === 'blue_crater'
+        ? rand() < 0.58
+          ? 4 // cobalt-blue prehistoric seabed fern (Image 1 blue moss floor!)
+          : 5 // pale lavender-violet seabed tuft
+        : fb === 'titan_forest'
         ? rand() < 0.45
           ? 0 // rich emerald fern
           : rand() < 0.76
@@ -2719,6 +2988,8 @@ export function generateChunkContent(
     giantFerns,
     bluePalms,
     cliffBlossoms,
+    driedCorals,
+    craterUmbrellas,
     marshPools,
     toxicSpires,
     outposts,

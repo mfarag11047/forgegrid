@@ -21,15 +21,21 @@ import {
   SpireWallSegmentDef,
 } from '../shared/uescSpireComplex';
 import {
+  BLUE_CRATER_CENTER_X,
+  BLUE_CRATER_CENTER_Z,
+  BLUE_CRATER_WATER_Y,
   CHUNK_SIZE,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
   CLIFF_WATERFALLS,
   CliffMonolithDef,
+  CRATER_CORAL_MONOLITHS,
+  CRATER_SHALE_PLATFORMS,
   createSeededRandom,
   generateChunkContent,
   getBiomeAt,
   getBiomeWeights,
+  getBlueCraterLakeRadius,
   getChunkPropMaxHp,
   getTerrainHeight,
   isChunkBoulderMineable,
@@ -294,6 +300,10 @@ export class WorldChunkStreamer {
   private readonly colSpireCliffCharcoal = new THREE.Color('#383e43');
   private readonly colSpireSand = new THREE.Color('#d8c9a5');
   private readonly colSpireMoss = new THREE.Color('#74a852');
+  private readonly colCraterBlueMoss = new THREE.Color('#5a7cc2');
+  private readonly colCraterBeachSand = new THREE.Color('#e3ccc7');
+  private readonly colCraterLakeBed = new THREE.Color('#1d3a82');
+  private readonly colCraterShaleCliff = new THREE.Color('#4d5666');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -355,6 +365,17 @@ export class WorldChunkStreamer {
     baseScale: number;
   }> = [];
   private cliffAnimTime = 0;
+  // Far-Southeast Blue Crater Lake shared dried coral & shoreline pinwheel flora
+  private driedFanCoralGeo: THREE.BufferGeometry;
+  private driedCupCoralGeo: THREE.BufferGeometry;
+  private driedTubeCoralGeo: THREE.BufferGeometry;
+  private craterUmbrellaGeo: THREE.BufferGeometry;
+  private driedFanCoralMat: THREE.MeshStandardMaterial;
+  private driedCupCoralMat: THREE.MeshStandardMaterial;
+  private driedTubeCoralMat: THREE.MeshStandardMaterial;
+  private craterUmbrellaMat: THREE.MeshStandardMaterial;
+  private blueCraterGroup: THREE.Group | null = null;
+  private blueCraterWaterTex: THREE.CanvasTexture | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1004,6 +1025,99 @@ export class WorldChunkStreamer {
     this.initUescCompoundHorizonAssets();
     this.initTitanForestColossi();
     this.initSpireCliffsFeatures();
+
+    // Far-Southeast Blue Crater Lake Exotic Dried Coral & Shoreline Umbrella Geometries (Images 1 & 2!)
+    // 1) Sun-bleached pale-pink branching sea-fan coral clusters (Image 1 foreground!)
+    const fanParts: THREE.BufferGeometry[] = [];
+    for (let b = 0; b < 7; b++) {
+      const a = (b / 7) * Math.PI * 2 + 0.2;
+      const h = 1.05 + (b % 3) * 0.48;
+      const arm = new THREE.CylinderGeometry(0.06, 0.14, h, 5);
+      arm.translate(0, h * 0.5, 0);
+      arm.rotateZ(0.32 + (b % 2) * 0.24);
+      arm.rotateY(a);
+      fanParts.push(arm);
+      const fork = new THREE.CylinderGeometry(0.04, 0.08, h * 0.55, 5);
+      fork.translate(0, h * 0.28, 0);
+      fork.rotateZ(-0.38);
+      fork.translate(Math.sin(0.38) * h * 0.55, h * 0.52, 0);
+      fork.rotateY(a);
+      fanParts.push(fork);
+    }
+    this.driedFanCoralGeo = mergeStaticGeos(fanParts);
+    for (const p of fanParts) p.dispose();
+    this.driedFanCoralMat = new THREE.MeshStandardMaterial({
+      color: '#ebc2c0',
+      emissive: '#4d2e36',
+      emissiveIntensity: 0.16,
+      roughness: 0.78,
+    });
+
+    // 2) Fluted pale-peach / bone-cream dried giant cup-coral & rosette bowl reefs (Image 1 center!)
+    const cupParts: THREE.BufferGeometry[] = [];
+    for (let c = 0; c < 3; c++) {
+      const rTop = c === 0 ? 1.15 : 0.72 + c * 0.12;
+      const cup = new THREE.CylinderGeometry(rTop, rTop * 0.42, c === 0 ? 1.1 : 0.78, 9, 1, true);
+      cup.translate(c === 0 ? 0 : Math.cos(c * 2.2) * 0.85, c === 0 ? 0.55 : 0.38, c === 0 ? 0 : Math.sin(c * 2.2) * 0.85);
+      cupParts.push(cup);
+    }
+    const cupBase = new THREE.DodecahedronGeometry(0.85, 0);
+    cupBase.scale(1.3, 0.52, 1.3);
+    cupBase.translate(0, 0.22, 0);
+    cupParts.push(cupBase);
+    this.driedCupCoralGeo = mergeStaticGeos(cupParts);
+    for (const p of cupParts) p.dispose();
+    this.driedCupCoralMat = new THREE.MeshStandardMaterial({
+      color: '#eed6c6',
+      emissive: '#423029',
+      emissiveIntensity: 0.14,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+
+    // 3) Chalky bone-white / lavender-rose fossilized organ-pipe tube coral clusters
+    const tubeParts: THREE.BufferGeometry[] = [];
+    for (let t = 0; t < 6; t++) {
+      const a = (t / 6) * Math.PI * 2;
+      const rad = t === 0 ? 0 : 0.34 + (t % 2) * 0.14;
+      const h = 0.85 + (t % 3) * 0.55;
+      const pipe = new THREE.CylinderGeometry(0.11, 0.15, h, 6);
+      pipe.translate(Math.cos(a) * rad, h * 0.5, Math.sin(a) * rad);
+      tubeParts.push(pipe);
+    }
+    this.driedTubeCoralGeo = mergeStaticGeos(tubeParts);
+    for (const p of tubeParts) p.dispose();
+    this.driedTubeCoralMat = new THREE.MeshStandardMaterial({
+      color: '#d8c2ca',
+      roughness: 0.8,
+    });
+
+    // 4) Iconic Shoreline Pink-and-White Radial Pinwheel Umbrella Stalk (Image 2 sandy shore!)
+    const umbParts: THREE.BufferGeometry[] = [];
+    const umbStem = new THREE.CylinderGeometry(0.08, 0.13, 1.0, 6);
+    umbStem.translate(0, 0.5, 0);
+    umbParts.push(umbStem);
+    const umbHub = new THREE.CylinderGeometry(0.32, 0.2, 0.14, 8);
+    umbHub.translate(0, 1.0, 0);
+    umbParts.push(umbHub);
+    for (let s = 0; s < 10; s++) {
+      const a = (s / 10) * Math.PI * 2;
+      const spoke = new THREE.BoxGeometry(1.45, 0.08, 0.14);
+      spoke.translate(0.76, 1.02, 0);
+      spoke.rotateZ(0.06);
+      spoke.rotateY(a);
+      umbParts.push(spoke);
+    }
+    this.craterUmbrellaGeo = mergeStaticGeos(umbParts);
+    for (const p of umbParts) p.dispose();
+    this.craterUmbrellaMat = new THREE.MeshStandardMaterial({
+      color: '#f2b8c6',
+      emissive: '#a83e5d',
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
+    });
+
+    this.initBlueCraterFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1073,6 +1187,15 @@ export class WorldChunkStreamer {
         }
       }
     }
+    if (this.blueCraterGroup) {
+      const craterDist = Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z);
+      const visible = craterDist <= 580;
+      this.blueCraterGroup.visible = visible;
+      if (visible && this.blueCraterWaterTex) {
+        this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.014) % 1;
+        this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.01) % 1;
+      }
+    }
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
     const toLoad: Array<{ cx: number; cz: number; dist: number; inView: boolean }> = [];
@@ -1091,7 +1214,7 @@ export class WorldChunkStreamer {
 
         this.scratchBox.set(
           this.scratchMin.set(cx * CHUNK_SIZE - 8, -4, cz * CHUNK_SIZE - 8),
-          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 8, 44, (cz + 1) * CHUNK_SIZE + 8)
+          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 8, 68, (cz + 1) * CHUNK_SIZE + 8)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
 
@@ -1315,6 +1438,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.spireCliffsGroup);
     }
+    if (
+      this.blueCraterGroup &&
+      this.blueCraterGroup.visible &&
+      Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z) <= maxRange + 195
+    ) {
+      out.push(this.blueCraterGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1461,7 +1591,8 @@ export class WorldChunkStreamer {
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
-          this.colSpireLimestone.r * bw.spire_cliffs,
+          this.colSpireLimestone.r * bw.spire_cliffs +
+          this.colCraterBlueMoss.r * bw.blue_crater,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
@@ -1470,7 +1601,8 @@ export class WorldChunkStreamer {
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
-          this.colSpireLimestone.g * bw.spire_cliffs,
+          this.colSpireLimestone.g * bw.spire_cliffs +
+          this.colCraterBlueMoss.g * bw.blue_crater,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
@@ -1479,7 +1611,8 @@ export class WorldChunkStreamer {
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
-          this.colSpireLimestone.b * bw.spire_cliffs
+          this.colSpireLimestone.b * bw.spire_cliffs +
+          this.colCraterBlueMoss.b * bw.blue_crater
       );
 
       // Ancient Titan Forest: dark mossy granite cliff risers framing bright emerald grassy tabletops (Image 4!)
@@ -1511,6 +1644,26 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Far-Southeast Blue Crater Lake: deep sapphire lakebed, warm pale-pink crescent beaches,
+      // cobalt-blue ancient dried seabed moss & dark weathered shale rims (Images 1 & 2!)
+      if (bw.blue_crater > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (wy < BLUE_CRATER_WATER_Y - 0.18) {
+          // Deep indigo-sapphire submerged lakebed
+          const bedT = Math.min(1, (BLUE_CRATER_WATER_Y - wy) / 2.2) * bw.blue_crater;
+          tmp.lerp(this.colCraterLakeBed, bedT);
+        } else if (wy < BLUE_CRATER_WATER_Y + 3.2 && slopeMag < 0.72) {
+          // Sweeping pearl-pink & cream sandy beaches ringing the crater lake shoreline (Image 2!)
+          const beachBand = 1 - Math.abs(wy - (BLUE_CRATER_WATER_Y + 1.05)) / 2.25;
+          const sandT = Math.max(0, Math.min(1, beachBand)) * bw.blue_crater * 0.96;
+          tmp.lerp(this.colCraterBeachSand, sandT);
+        } else if (slopeMag > 0.36) {
+          // Stepped dark slate-blue sedimentary shale risers
+          const shaleT = Math.min(0.95, (slopeMag - 0.36) * 1.25) * bw.blue_crater;
+          tmp.lerp(this.colCraterShaleCliff, shaleT);
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1527,7 +1680,7 @@ export class WorldChunkStreamer {
         tmp.lerp(colValleyLush, valleyGreenT);
       }
 
-      const mtnTintScale = 1 - bw.spire_cliffs * 0.85;
+      const mtnTintScale = Math.max(0, 1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78);
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
       } else if (wy >= 20 && wy < 42) {
@@ -2058,6 +2211,62 @@ export class WorldChunkStreamer {
         detailGroup.add(aInst);
         disposables.push(aInst);
       }
+    }
+
+    // --- Far-Southeast Blue Crater Lake: GPU-Instanced Sun-Bleached Dried Coral Beds (Image 1!) ---
+    if (content.driedCorals.length > 0) {
+      const fans = content.driedCorals.filter((c) => c.kind === 'bleached_fan');
+      const cups = content.driedCorals.filter((c) => c.kind === 'cup_coral');
+      const tubes = content.driedCorals.filter((c) => c.kind === 'dried_tube');
+      const addCoralBatch = (
+        items: typeof content.driedCorals,
+        geo: THREE.BufferGeometry,
+        mat: THREE.MeshStandardMaterial
+      ) => {
+        if (items.length === 0) return;
+        const inst = new THREE.InstancedMesh(geo, mat, items.length);
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          this.dummy.position.set(item.x, item.y - 0.06, item.z);
+          this.dummy.rotation.set(0, item.rotY, 0);
+          this.dummy.scale.setScalar(item.scale);
+          this.dummy.updateMatrix();
+          inst.setMatrixAt(i, this.dummy.matrix);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        inst.frustumCulled = false;
+        macroGroup.add(inst);
+        disposables.push(inst);
+      };
+      addCoralBatch(fans, this.driedFanCoralGeo, this.driedFanCoralMat);
+      addCoralBatch(cups, this.driedCupCoralGeo, this.driedCupCoralMat);
+      addCoralBatch(tubes, this.driedTubeCoralGeo, this.driedTubeCoralMat);
+    }
+
+    // --- Far-Southeast Blue Crater Lake: Pink-and-White Shoreline Pinwheel Umbrella Stalks (Image 2!) ---
+    if (content.craterUmbrellas.length > 0) {
+      const uInst = new THREE.InstancedMesh(
+        this.craterUmbrellaGeo,
+        this.craterUmbrellaMat,
+        content.craterUmbrellas.length
+      );
+      for (let i = 0; i < content.craterUmbrellas.length; i++) {
+        const u = content.craterUmbrellas[i];
+        this.dummy.position.set(u.x, u.y - 0.1, u.z);
+        this.dummy.rotation.set(0, u.rotY, 0);
+        this.dummy.scale.set(u.scale, u.height, u.scale);
+        this.dummy.updateMatrix();
+        uInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      uInst.instanceMatrix.needsUpdate = true;
+      uInst.computeBoundingSphere();
+      uInst.castShadow = true;
+      uInst.frustumCulled = false;
+      macroGroup.add(uInst);
+      disposables.push(uInst);
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -6877,5 +7086,265 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.spireCliffsGroup = group;
+  }
+
+  /** Subtle shimmering sapphire lake surface texture for the central Blue Crater Lake. */
+  private createBlueCraterWaterTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#2059c2';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rand = createSeededRandom(8231);
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const w = 14 + rand() * 34;
+      const h = 3 + rand() * 6;
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(130, 190, 255, 0.22)' : 'rgba(14, 42, 118, 0.24)';
+      ctx.fillRect(x, y, w, h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(9, 9);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the Far-Southeast Blue Crater Lake (`blue_crater`):
+   * - Vast deep sapphire-cobalt reflective crater lake water plane contoured seamlessly to the shoreline
+   * - 19 Raised Cantilevered Dark-Slate Sedimentary Shale Platforms & Eroded Mushroom-Shale Skyline Towers (Images 1 & 2!)
+   * - 18 Colossal Fossilized / Dried Dark-Purple & Charcoal Branching Coral Monoliths (`8–18m` tall) across the upper ancient seabed (Image 1!)
+   */
+  private initBlueCraterFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(9147);
+
+    // 1. Vast Organic Deep Sapphire-Cobalt Crater Lake Water Surface (y = BLUE_CRATER_WATER_Y = 2.4m!)
+    this.blueCraterWaterTex = this.createBlueCraterWaterTexture();
+    const lakeShape = new THREE.Shape();
+    const lakeSegs = 64;
+    for (let i = 0; i <= lakeSegs; i++) {
+      const ang = (i / lakeSegs) * Math.PI * 2;
+      const r = getBlueCraterLakeRadius(ang) + 9.5; // Tuck cleanly beneath gentle sandy beaches with zero edge seams!
+      const lx = Math.cos(ang) * r;
+      const lz = Math.sin(ang) * r;
+      if (i === 0) lakeShape.moveTo(lx, -lz);
+      else lakeShape.lineTo(lx, -lz);
+    }
+    const lakeGeo = new THREE.ShapeGeometry(lakeShape, 1);
+    lakeGeo.rotateX(-Math.PI * 0.5);
+    const lakeMat = new THREE.MeshStandardMaterial({
+      map: this.blueCraterWaterTex,
+      color: '#2560cc',
+      emissive: '#10317a',
+      emissiveIntensity: 0.34,
+      roughness: 0.14,
+      metalness: 0.38,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
+    lakeMesh.position.set(BLUE_CRATER_CENTER_X, BLUE_CRATER_WATER_Y, BLUE_CRATER_CENTER_Z);
+    lakeMesh.receiveShadow = true;
+    group.add(lakeMesh);
+
+    // Subtle white-blue lapping foam ring framing the emergent circular crater shoal islet at (+21, +15) (Image 2!)
+    const shoalFoamMat = new THREE.MeshStandardMaterial({
+      color: '#cfe2ff',
+      emissive: '#6898e6',
+      emissiveIntensity: 0.3,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.55,
+    });
+    const shoalFoam = new THREE.Mesh(new THREE.RingGeometry(10.5, 12.6, 24), shoalFoamMat);
+    shoalFoam.rotation.x = -Math.PI * 0.5;
+    shoalFoam.position.set(BLUE_CRATER_CENTER_X + 16, BLUE_CRATER_WATER_Y + 0.06, BLUE_CRATER_CENTER_Z + 12);
+    group.add(shoalFoam);
+
+    // 2. 19 Raised Cantilevered Sedimentary Shale Platforms & Mushroom-Shale Skyline Towers (Images 1 & 2!)
+    const shaleTopMat = new THREE.MeshStandardMaterial({ color: '#69727f', roughness: 0.88, metalness: 0.06 });
+    const shaleDarkMat = new THREE.MeshStandardMaterial({ color: '#3f4754', roughness: 0.92, metalness: 0.08 });
+    const shaleMidMat = new THREE.MeshStandardMaterial({ color: '#535c6b', roughness: 0.9, metalness: 0.06 });
+    const lichenMat = new THREE.MeshStandardMaterial({ color: '#97aba1', roughness: 0.92 });
+    const bleachedAccentMat = new THREE.MeshStandardMaterial({ color: '#e3c0c4', roughness: 0.82 });
+
+    for (const sp of CRATER_SHALE_PLATFORMS) {
+      const plat = new THREE.Group();
+      plat.position.set(sp.x, sp.topY, sp.z);
+      plat.rotation.y = sp.rotY;
+      group.add(plat);
+
+      const baseGroundY = getTerrainHeight(sp.x, sp.z);
+
+      // Stacked flat sedimentary shale rock discs (wide overhanging top shelf + recessed lower shale ledges!)
+      for (let t = 0; t < sp.tiers; t++) {
+        const frac = 1 - t * 0.18;
+        const slabH = t === 0 ? 1.55 : 1.75;
+        const slabGeo = new THREE.CylinderGeometry(
+          1.0 * frac,
+          0.88 * frac,
+          slabH,
+          9
+        );
+        const slab = new THREE.Mesh(slabGeo, t === 0 ? shaleTopMat : t === 1 ? shaleMidMat : shaleDarkMat);
+        slab.scale.set(sp.rx, 1, sp.rz);
+        slab.position.set(
+          t === 0 ? 0 : (rand() - 0.5) * sp.rx * 0.22,
+          -slabH * 0.5 - t * 1.45,
+          t === 0 ? 0 : (rand() - 0.5) * sp.rz * 0.22
+        );
+        slab.rotation.y = t * 0.35;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        plat.add(slab);
+      }
+
+      // Eroded sedimentary column pedestal anchoring the cantilevered shale shelf cleanly down into the ground/lakebed!
+      const dropH = Math.max(4.5, sp.topY - baseGroundY + 4.0);
+      const pedTopR = sp.towerColumn ? 0.32 : 0.62;
+      const pedBotR = sp.towerColumn ? 0.44 : 0.78;
+      const pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(pedTopR, pedBotR, dropH, 8),
+        shaleDarkMat
+      );
+      pedestal.scale.set(sp.rx, 1, sp.rz);
+      pedestal.position.y = -sp.tiers * 1.35 - dropH * 0.5 + 1.2;
+      pedestal.castShadow = true;
+      pedestal.receiveShadow = true;
+      plat.add(pedestal);
+
+      // Crusty pale sage-grey lichen patches & small bleached coral crumbs scattered across the flat shale tabletop (Image 1 foreground!)
+      const lichenCount = sp.towerColumn ? 3 : 6;
+      for (let l = 0; l < lichenCount; l++) {
+        const la = rand() * Math.PI * 2;
+        const lr = 0.2 + rand() * 0.58;
+        const patch = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.0 + rand() * 1.6, 1.1 + rand() * 1.6, 0.08, 7),
+          l === 0 ? bleachedAccentMat : lichenMat
+        );
+        patch.scale.set(1.3, 1, 0.78);
+        patch.position.set(Math.cos(la) * sp.rx * lr, 0.03, Math.sin(la) * sp.rz * lr);
+        patch.rotation.y = rand() * Math.PI;
+        plat.add(patch);
+      }
+    }
+
+    // 3. 18 Colossal Fossilized / Dried Dark-Purple & Charcoal Branching Coral Monoliths (8–18m tall — Images 1 & 2!)
+    const coralDarkMat = new THREE.MeshStandardMaterial({ color: '#2b2d3b', roughness: 0.88, metalness: 0.06 });
+    const coralPlumMat = new THREE.MeshStandardMaterial({ color: '#453b54', roughness: 0.86, metalness: 0.05 });
+    const coralTealEncrustMat = new THREE.MeshStandardMaterial({
+      color: '#349ea6',
+      emissive: '#134e59',
+      emissiveIntensity: 0.26,
+      roughness: 0.7,
+    });
+    const coralPinkTipMat = new THREE.MeshStandardMaterial({ color: '#b57b8e', roughness: 0.82 });
+
+    for (const cc of CRATER_CORAL_MONOLITHS) {
+      const coral = new THREE.Group();
+      const baseY = cc.baseYOverride ?? getTerrainHeight(cc.x, cc.z);
+      coral.position.set(cc.x, baseY - 0.35, cc.z);
+      coral.rotation.y = cc.rotY;
+      coral.scale.setScalar(cc.scale);
+      group.add(coral);
+
+      if (cc.style === 'staghorn') {
+        // Towering gnarled branching prehistoric staghorn coral tree (Image 1 center & Image 2 left shelf!)
+        const trunkPts = [
+          new THREE.Vector3(0, -1.0, 0),
+          new THREE.Vector3(0.35, 3.2, 0.15),
+          new THREE.Vector3(-0.25, 7.2, -0.2),
+          new THREE.Vector3(0.2, 11.4, 0.1),
+        ];
+        const trunk = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trunkPts), 8, 0.72, 6, false),
+          coralDarkMat
+        );
+        trunk.castShadow = true;
+        trunk.receiveShadow = true;
+        coral.add(trunk);
+
+        // 6 Thick Sweeping Knobby Staghorn Branches radiating upward & outward
+        for (let b = 0; b < 6; b++) {
+          const ba = (b / 6) * Math.PI * 2 + (b % 2) * 0.28;
+          const dirX = Math.cos(ba);
+          const dirZ = Math.sin(ba);
+          const startY = 2.2 + (b % 4) * 1.9;
+          const reach = 2.8 + (b % 3) * 1.15;
+          const topY = startY + 3.2 + (b % 2) * 1.8;
+          const bPts = [
+            new THREE.Vector3(dirX * 0.35, startY, dirZ * 0.35),
+            new THREE.Vector3(dirX * (reach * 0.65), startY + 1.4, dirZ * (reach * 0.65)),
+            new THREE.Vector3(dirX * reach, topY, dirZ * reach),
+          ];
+          const limb = new THREE.Mesh(
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bPts), 6, 0.44 - (b % 2) * 0.08, 6, false),
+            b % 2 === 0 ? coralDarkMat : coralPlumMat
+          );
+          limb.castShadow = true;
+          coral.add(limb);
+
+          // Chalky faded rose-pink dried coral cap nodule at each branch tip
+          const tip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), coralPinkTipMat);
+          tip.position.set(dirX * reach, topY + 0.12, dirZ * reach);
+          coral.add(tip);
+        }
+      } else if (cc.style === 'pillar_cluster') {
+        // Tall vertical organ-pipe / cactus-coral stalks encrusted with dried turquoise sea-mineral veins (Image 1 right!)
+        const count = 4;
+        for (let p = 0; p < count; p++) {
+          const pa = (p / count) * Math.PI * 2 + 0.4;
+          const dist = p === 0 ? 0 : 1.05 + (p % 2) * 0.45;
+          const h = p === 0 ? 11.2 : 6.4 + (p % 3) * 2.1;
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, h, 7), coralDarkMat);
+          stalk.position.set(Math.cos(pa) * dist, h * 0.5 - 0.6, Math.sin(pa) * dist);
+          stalk.rotation.z = p === 0 ? 0.04 : (p % 2 === 0 ? 0.12 : -0.1);
+          stalk.castShadow = true;
+          coral.add(stalk);
+
+          // Dried turquoise polyp nodules clinging vertically along the fossilized stalk
+          for (let n = 0; n < 4; n++) {
+            const nod = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), coralTealEncrustMat);
+            const na = pa + n * 1.4;
+            nod.position.set(
+              Math.cos(pa) * dist + Math.cos(na) * 0.52,
+              1.6 + n * (h * 0.2),
+              Math.sin(pa) * dist + Math.sin(na) * 0.52
+            );
+            coral.add(nod);
+          }
+        }
+      } else {
+        // Sweeping bleached ancient reef rib arch rising from the upper dried seabed
+        const archPts = [
+          new THREE.Vector3(-4.2, -0.8, 0),
+          new THREE.Vector3(-2.6, 5.4, 0.4),
+          new THREE.Vector3(0.0, 8.2, 0.0),
+          new THREE.Vector3(2.8, 5.2, -0.3),
+          new THREE.Vector3(4.2, -0.8, 0),
+        ];
+        const arch = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPts), 12, 0.65, 6, false),
+          coralPlumMat
+        );
+        arch.castShadow = true;
+        coral.add(arch);
+        for (let k = -2; k <= 2; k++) {
+          const spur = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.4, 5), coralDarkMat);
+          spur.position.set(k * 1.3, 6.2 + (2 - Math.abs(k)) * 1.2, 0);
+          spur.rotation.z = -k * 0.22;
+          coral.add(spur);
+        }
+      }
+    }
+
+    this.scene.add(group);
+    this.blueCraterGroup = group;
   }
 }

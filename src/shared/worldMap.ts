@@ -1,5 +1,7 @@
 import {
   BiomeId,
+  BLUE_CRATER_CENTER_X,
+  BLUE_CRATER_CENTER_Z,
   getBiomeAt,
   SPIRE_CLIFFS_CENTER_X,
   SPIRE_CLIFFS_CENTER_Z,
@@ -112,12 +114,21 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: SPIRE_CLIFFS_CENTER_X,
     anchorZ: SPIRE_CLIFFS_CENTER_Z,
   },
+  blue_crater: {
+    id: 'blue_crater',
+    name: 'Blue Crater Lake',
+    shortName: 'BLUE CRATER',
+    color: '#3f6ec9',
+    anchorX: BLUE_CRATER_CENTER_X,
+    anchorZ: BLUE_CRATER_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
   'starter_meadow',
   'titan_forest',
   'spire_cliffs',
+  'blue_crater',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',

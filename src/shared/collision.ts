@@ -17,6 +17,8 @@ import {
   CHUNK_SIZE,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
+  CRATER_CORAL_MONOLITHS,
+  CRATER_SHALE_PLATFORMS,
   generateChunkContent,
   getTerrainHeight,
   isChunkBoulderMineable,
@@ -397,6 +399,36 @@ function buildStaticOBBs(): OBBCollider[] {
       minY: cb.deckY - cb.thickness,
       maxY: cb.deckY,
     });
+  }
+
+  // 7d. Far-Southeast Blue Crater Lake Walkable Cantilevered Shale Platforms & Giant Dried Coral Monoliths!
+  for (const sp of CRATER_SHALE_PLATFORMS) {
+    // Walkable flat upper sedimentary shale disc + lower support pedestal/column
+    list.push({
+      cx: sp.x,
+      cz: sp.z,
+      halfX: sp.rx * 0.88,
+      halfZ: sp.rz * 0.88,
+      rotY: sp.rotY,
+      minY: sp.topY - (sp.towerColumn ? 2.4 : 4.2),
+      maxY: sp.topY,
+    });
+    if (sp.towerColumn) {
+      const baseY = getTerrainHeight(sp.x, sp.z);
+      list.push({
+        cx: sp.x,
+        cz: sp.z,
+        halfX: sp.rx * 0.34,
+        halfZ: sp.rz * 0.34,
+        rotY: sp.rotY,
+        minY: baseY - 3.0,
+        maxY: sp.topY - 2.0,
+      });
+    }
+  }
+  for (const cc of CRATER_CORAL_MONOLITHS) {
+    const baseY = cc.baseYOverride ?? getTerrainHeight(cc.x, cc.z);
+    pushLocalOBB(cc.x, cc.z, cc.rotY, cc.scale, baseY, 0, 0, 2.2, 2.2, -1.5, 11.5);
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures
