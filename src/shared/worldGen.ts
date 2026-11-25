@@ -1783,6 +1783,14 @@ export interface ChunkContent {
     rotY: number;
     tint: number;
   }>;
+  giantFerns: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    tint: number;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -1823,6 +1831,7 @@ export function generateChunkContent(
   const coralClusters: ChunkContent['coralClusters'] = [];
   const blueShrooms: ChunkContent['blueShrooms'] = [];
   const violetPlants: ChunkContent['violetPlants'] = [];
+  const giantFerns: ChunkContent['giantFerns'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -1866,6 +1875,7 @@ export function generateChunkContent(
       coralClusters,
       blueShrooms,
       violetPlants,
+      giantFerns,
       marshPools,
       toxicSpires,
       outposts,
@@ -2116,6 +2126,24 @@ export function generateChunkContent(
         tint: rand() < 0.55 ? 0 : rand() < 0.85 ? 1 : 2, // 0: deep indigo-violet, 1: royal plum, 2: orchid-magenta tipped
       });
     }
+
+    // Gigantically Proportioned Sweeping Alien Titan Ferns (8–14.5m tall towering arching fronds — valley floor & mid ledges!)
+    for (let i = 0; i < 4; i++) {
+      const fx = minX + rand() * CHUNK_SIZE;
+      const fz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(fx, fz, oreNodes, 2.2) || getTerrainSlope(fx, fz) > 0.56) continue;
+      const fy = getTerrainHeight(fx, fz);
+      if (fy > 18.5) continue;
+      const roll = rand();
+      giantFerns.push({
+        x: fx,
+        y: fy,
+        z: fz,
+        scale: 1.05 + rand() * 0.65,
+        rotY: rand() * Math.PI * 2,
+        tint: roll < 0.42 ? 0 : roll < 0.7 ? 1 : roll < 0.86 ? 2 : 3, // 0: deep indigo-violet, 1: royal plum, 2: crimson-rose, 3: lush jungle emerald
+      });
+    }
   }
 
   // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
@@ -2310,6 +2338,7 @@ export function generateChunkContent(
     coralClusters,
     blueShrooms,
     violetPlants,
+    giantFerns,
     marshPools,
     toxicSpires,
     outposts,

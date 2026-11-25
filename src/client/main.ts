@@ -199,9 +199,9 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.04 });
 } else if (searchParams.get('spawn') === 'titan_forest') {
-  // Open sunlit mossy glade inside the Ancient Titan Forest looking SE/S at colossal Titan Trees, glowing blue mushrooms, giant violet plants, pink blossoms & outer cliffs!
-  const sx = -18;
-  const sz = 188;
+  // Open sunlit mossy glade inside the Ancient Titan Forest looking SE/S at colossal Titan Trees, glowing blue mushrooms, giant arching Titan ferns, pink blossoms & outer cliffs!
+  const sx = -14.5;
+  const sz = 191.5;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = Math.PI + 0.25;

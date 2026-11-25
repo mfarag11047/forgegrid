@@ -129,6 +129,13 @@ const VIOLET_PLANT_TINT_PALETTE = [
   new THREE.Color('#7d3e8f'), // 2: Orchid-magenta understory megaplant
 ];
 
+const GIANT_FERN_TINT_PALETTE = [
+  new THREE.Color('#38205c'), // 0: Deep indigo-violet giant Titan fern (reference centerpiece!)
+  new THREE.Color('#5c2a75'), // 1: Royal plum-violet giant fern
+  new THREE.Color('#963a5c'), // 2: Sunlit crimson-rose ledge giant fern (upper-left reference!)
+  new THREE.Color('#275c38'), // 3: Deep emerald giant jungle fern
+];
+
 const BAMBOO_TINT_PALETTE = [
   new THREE.Color('#7d3228'), // 0: Burnt rust crimson bamboo
   new THREE.Color('#4d2621'), // 1: Deep umber bamboo culms
@@ -303,10 +310,14 @@ export class WorldChunkStreamer {
   private coralGeo: THREE.BufferGeometry;
   private shroomStemGeo: THREE.BufferGeometry;
   private shroomCapGeo: THREE.BufferGeometry;
+  private shroomGillGeo: THREE.BufferGeometry;
   private violetPlantGeo: THREE.BufferGeometry;
+  private giantFernGeo: THREE.BufferGeometry;
   private shroomStemMat: THREE.MeshStandardMaterial;
   private shroomCapMat: THREE.MeshStandardMaterial;
+  private shroomGillMat: THREE.MeshStandardMaterial;
   private violetPlantMat: THREE.MeshStandardMaterial;
+  private giantFernMat: THREE.MeshStandardMaterial;
   private titanColossiGroup: THREE.Group | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
@@ -727,6 +738,24 @@ export class WorldChunkStreamer {
     this.shroomCapGeo = mergeStaticGeos(capParts);
     for (const p of capParts) p.dispose();
 
+    // Solid sculpted underside gill plate + protruding radial gill ribs so caps are 100% opaque & detailed from below!
+    const gillParts: THREE.BufferGeometry[] = [];
+    const underDisc = new THREE.ConeGeometry(0.88, 0.28, 12, 1, false);
+    underDisc.translate(0, 0.22, 0);
+    gillParts.push(underDisc);
+    const stemCollar = new THREE.CylinderGeometry(0.22, 0.13, 0.11, 8);
+    stemCollar.translate(0, 0.03, 0);
+    gillParts.push(stemCollar);
+    for (let g = 0; g < 16; g++) {
+      const ga = (g / 16) * Math.PI * 2;
+      const rib = new THREE.BoxGeometry(0.80, 0.09, 0.035);
+      rib.translate(0.42, 0.035, 0);
+      rib.rotateY(ga);
+      gillParts.push(rib);
+    }
+    this.shroomGillGeo = mergeStaticGeos(gillParts);
+    for (const p of gillParts) p.dispose();
+
     this.shroomStemMat = new THREE.MeshStandardMaterial({
       color: '#cfd8f5',
       emissive: '#4d65b8',
@@ -739,6 +768,14 @@ export class WorldChunkStreamer {
       emissiveIntensity: 0.62,
       roughness: 0.32,
       metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    this.shroomGillMat = new THREE.MeshStandardMaterial({
+      color: '#6b88eb',
+      emissive: '#3550cc',
+      emissiveIntensity: 0.48,
+      roughness: 0.45,
+      side: THREE.DoubleSide,
     });
 
     // 2) Giant Broad-Leafed Deep-Violet / Indigo Alien Megaplant (4.5–9m tall radiating paddle-leaf palm!)
@@ -778,6 +815,72 @@ export class WorldChunkStreamer {
       metalness: 0.06,
       emissive: '#1e0d33',
       emissiveIntensity: 0.22,
+    });
+
+    // 3) Gigantically Proportioned Towering Alien Titan Fern (8–15m tall lush sweeping multi-frond arches!)
+    const gfParts: THREE.BufferGeometry[] = [];
+    const frondCount = 7;
+    for (let f = 0; f < frondCount; f++) {
+      const ang = (f / frondCount) * Math.PI * 2 + (f % 2) * 0.18;
+      const dirX = Math.cos(ang);
+      const dirZ = Math.sin(ang);
+      const perpX = -dirZ;
+      const perpZ = dirX;
+      const tall = 6.4 + (f % 3) * 1.7;
+      const reach = 4.8 + (f % 2) * 1.45;
+
+      // Sweeping curved frond spine rising high then arching gracefully outward so players can walk beneath!
+      const spinePts = [
+        new THREE.Vector3(dirX * 0.22, 0.0, dirZ * 0.22),
+        new THREE.Vector3(dirX * (reach * 0.26), tall * 0.54, dirZ * (reach * 0.26)),
+        new THREE.Vector3(dirX * (reach * 0.66), tall * 0.96, dirZ * (reach * 0.66)),
+        new THREE.Vector3(dirX * reach, tall * 0.84, dirZ * reach),
+      ];
+      const spineCurve = new THREE.CatmullRomCurve3(spinePts);
+      const rachis = new THREE.TubeGeometry(spineCurve, 8, 0.15, 5, false);
+      gfParts.push(rachis);
+
+      // 7 pairs of huge, lush, overlapping broad paddle-pinnae along both flanks of each towering arching frond!
+      for (let p = 0; p < 7; p++) {
+        const t = 0.20 + p * 0.125;
+        const pt = spineCurve.getPoint(t);
+        const taper = 1.0 - Math.abs(t - 0.52) * 0.72;
+        const bladeLen = (2.05 + (f % 2) * 0.30) * taper;
+        const bladeWid = 0.90 * taper;
+
+        for (const side of [-1, 1]) {
+          const pinna = new THREE.SphereGeometry(1, 5, 4);
+          pinna.scale(bladeLen, 0.11, bladeWid);
+          const leafYaw = -ang + side * (Math.PI * 0.38);
+          pinna.rotateZ(0.32 - t * 0.56);
+          pinna.rotateY(leafYaw);
+          pinna.translate(
+            pt.x + perpX * side * (bladeLen * 0.58) + dirX * 0.22,
+            pt.y + 0.08,
+            pt.z + perpZ * side * (bladeLen * 0.58) + dirZ * 0.22
+          );
+          gfParts.push(pinna);
+        }
+      }
+      // Broad terminal tip frond at the arching apex
+      const tipPt = spineCurve.getPoint(0.98);
+      const tipLeaf = new THREE.SphereGeometry(1, 5, 4);
+      tipLeaf.scale(1.45, 0.11, 0.72);
+      tipLeaf.rotateZ(-0.28);
+      tipLeaf.rotateY(-ang);
+      tipLeaf.translate(tipPt.x + dirX * 0.82, tipPt.y - 0.12, tipPt.z + dirZ * 0.82);
+      gfParts.push(tipLeaf);
+    }
+    this.giantFernGeo = mergeStaticGeos(gfParts);
+    for (const p of gfParts) p.dispose();
+
+    this.giantFernMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.52,
+      metalness: 0.06,
+      emissive: '#1a0c2e',
+      emissiveIntensity: 0.2,
+      side: THREE.DoubleSide,
     });
 
     this.initUescCompoundHorizonAssets();
@@ -1626,10 +1729,11 @@ export class WorldChunkStreamer {
       disposables.push(crInst);
     }
 
-    // --- Ancient Titan Forest: GPU-Instanced Bioluminescent Blue Giant Mushrooms (Image 2 & 3!) ---
+    // --- Ancient Titan Forest: GPU-Instanced Bioluminescent Blue Giant Mushrooms (Solid Gilled Undersides!) ---
     if (content.blueShrooms.length > 0) {
       const stemInst = new THREE.InstancedMesh(this.shroomStemGeo, this.shroomStemMat, content.blueShrooms.length);
       const capInst = new THREE.InstancedMesh(this.shroomCapGeo, this.shroomCapMat, content.blueShrooms.length);
+      const gillInst = new THREE.InstancedMesh(this.shroomGillGeo, this.shroomGillMat, content.blueShrooms.length);
       for (let i = 0; i < content.blueShrooms.length; i++) {
         const sh = content.blueShrooms[i];
         this.dummy.position.set(sh.x, sh.y - 0.08, sh.z);
@@ -1638,7 +1742,7 @@ export class WorldChunkStreamer {
         this.dummy.updateMatrix();
         stemInst.setMatrixAt(i, this.dummy.matrix);
 
-        // Place fluted glowing cap cleanly at top of tilted stalk
+        // Place fluted glowing cap + solid sculpted underside gills cleanly at top of tilted stalk
         const topX = sh.x + Math.sin(sh.leanZ) * -sh.height * 0.95;
         const topZ = sh.z + Math.sin(sh.leanX) * sh.height * 0.95;
         const topY = sh.y + sh.height * Math.cos(Math.hypot(sh.leanX, sh.leanZ)) - 0.14;
@@ -1647,6 +1751,7 @@ export class WorldChunkStreamer {
         this.dummy.scale.setScalar(sh.capScale);
         this.dummy.updateMatrix();
         capInst.setMatrixAt(i, this.dummy.matrix);
+        gillInst.setMatrixAt(i, this.dummy.matrix);
       }
       stemInst.instanceMatrix.needsUpdate = true;
       stemInst.computeBoundingSphere();
@@ -1655,12 +1760,16 @@ export class WorldChunkStreamer {
       capInst.computeBoundingSphere();
       capInst.castShadow = true;
       capInst.frustumCulled = false;
+      gillInst.instanceMatrix.needsUpdate = true;
+      gillInst.computeBoundingSphere();
+      gillInst.frustumCulled = false;
       macroGroup.add(stemInst);
       macroGroup.add(capInst);
-      disposables.push(stemInst, capInst);
+      macroGroup.add(gillInst);
+      disposables.push(stemInst, capInst, gillInst);
     }
 
-    // --- Ancient Titan Forest: GPU-Instanced Giant Deep-Violet Broad-Leafed Alien Megaplants (Image 3!) ---
+    // --- Ancient Titan Forest: GPU-Instanced Giant Deep-Violet Broad-Leafed Alien Megaplants ---
     if (content.violetPlants.length > 0) {
       const vpInst = new THREE.InstancedMesh(this.violetPlantGeo, this.violetPlantMat, content.violetPlants.length);
       for (let i = 0; i < content.violetPlants.length; i++) {
@@ -1680,6 +1789,28 @@ export class WorldChunkStreamer {
       vpInst.frustumCulled = false;
       macroGroup.add(vpInst);
       disposables.push(vpInst);
+    }
+
+    // --- Ancient Titan Forest: GPU-Instanced Gigantically Proportioned Sweeping Alien Titan Ferns (8–14.5m tall!) ---
+    if (content.giantFerns.length > 0) {
+      const gfInst = new THREE.InstancedMesh(this.giantFernGeo, this.giantFernMat, content.giantFerns.length);
+      for (let i = 0; i < content.giantFerns.length; i++) {
+        const gf = content.giantFerns[i];
+        this.dummy.position.set(gf.x, gf.y - 0.18, gf.z);
+        this.dummy.rotation.set(0, gf.rotY, 0);
+        this.dummy.scale.setScalar(gf.scale);
+        this.dummy.updateMatrix();
+        gfInst.setMatrixAt(i, this.dummy.matrix);
+        gfInst.setColorAt(i, GIANT_FERN_TINT_PALETTE[gf.tint % GIANT_FERN_TINT_PALETTE.length]);
+      }
+      gfInst.instanceMatrix.needsUpdate = true;
+      if (gfInst.instanceColor) gfInst.instanceColor.needsUpdate = true;
+      gfInst.computeBoundingSphere();
+      gfInst.castShadow = true;
+      gfInst.receiveShadow = true;
+      gfInst.frustumCulled = false;
+      macroGroup.add(gfInst);
+      disposables.push(gfInst);
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
