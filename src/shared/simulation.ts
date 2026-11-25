@@ -13,6 +13,11 @@ import {
   HAND_EQUIPMENT_SLOT_COUNT,
 } from './equipment';
 import {
+  PLAYER_EYE_HEIGHT,
+  raycastCombatObstacles,
+  resolveEnemyMovement,
+} from './collision';
+import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
@@ -2200,9 +2205,19 @@ export class FactorySimulation {
         const nx = e.x + (mx / len) * step;
         const nz = e.z + (mz / len) * step;
         if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
-          e.x = nx;
-          e.z = nz;
-          e.y = getTerrainHeight(nx, nz);
+          const resolved = resolveEnemyMovement(
+            this.state,
+            e.x,
+            e.z,
+            nx,
+            nz,
+            e.y,
+            isTrooper ? 0.46 : 0.42,
+            isTrooper ? 1.85 : 0.95
+          );
+          e.x = resolved.x;
+          e.z = resolved.z;
+          e.y = resolved.y;
         }
       };
 
@@ -2233,13 +2248,40 @@ export class FactorySimulation {
         }
       }
 
+      // Line-of-sight check for visual perception (opaque architectural blocks, buildings, POI walls & terrain block vision;
+      // transparent glass windows allow vision while still blocking bullets!)
+      const enemyEyeY = e.y + (isTrooper ? 1.55 : 0.62);
+      const inDetectBubble = bestDist <= detectRange && playerDistFromHome <= zoneAggroRadius;
+      const canSeePlayer =
+        inDetectBubble &&
+        (raycastCombatObstacles(
+          this.state,
+          e.x,
+          enemyEyeY,
+          e.z,
+          target.x,
+          target.y - 0.12,
+          target.z,
+          { ignoreGlass: true }
+        ) === null ||
+          raycastCombatObstacles(
+            this.state,
+            e.x,
+            enemyEyeY,
+            e.z,
+            target.x,
+            target.y - 0.45,
+            target.z,
+            { ignoreGlass: true }
+          ) === null);
+
       // 3-Stage Marathon Perception Score (0..0.5 Neutral White -> 0.5..0.99 Suspicious Yellow -> 1.0 Combat Red + Flare)
-      if (bestDist <= detectRange && playerDistFromHome <= zoneAggroRadius) {
+      if (canSeePlayer) {
         const closeness = 1 - bestDist / detectRange;
         const gainRate = (isTrooper ? 0.55 : 0.72) + closeness * 1.45;
         e.perception = Math.min(1, e.perception + gainRate * dt);
       } else {
-        e.perception = Math.max(0, e.perception - 0.55 * dt);
+        e.perception = Math.max(0, e.perception - (inDetectBubble ? 0.45 : 0.55) * dt);
       }
 
       if (e.perception >= 1) {
@@ -2309,20 +2351,68 @@ export class FactorySimulation {
             moveWithinZone(rx, rz, 2.35);
           }
 
-          // Fire crimson plasma rifle burst every 1.35s when within 24m
+          // Fire crimson plasma rifle burst every 1.35s when within 24m AND unblocked by architectural builds/buildings/terrain
           if (bestDist <= 24 && e.attackCooldown <= 0) {
-            e.attackCooldown = 1.35;
-            e.attackAnim = 0.28;
-            e.lastShotTick = this.state.tick;
-            const spread = bestDist > 16 ? 0.55 : 0.22;
-            const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
-            const frac = hash - Math.floor(hash);
-            e.lastShotTargetX = target.x + (frac - 0.5) * spread;
-            e.lastShotTargetY = target.y - 0.2;
-            e.lastShotTargetZ = target.z + (0.5 - frac) * spread;
+            const torsoBlocked = raycastCombatObstacles(
+              this.state,
+              e.x,
+              enemyEyeY,
+              e.z,
+              target.x,
+              target.y - 0.28,
+              target.z,
+              { ignoreGlass: false }
+            );
+            const headBlocked =
+              torsoBlocked !== null
+                ? raycastCombatObstacles(
+                    this.state,
+                    e.x,
+                    enemyEyeY,
+                    e.z,
+                    target.x,
+                    target.y - 0.06,
+                    target.z,
+                    { ignoreGlass: false }
+                  )
+                : null;
 
-            if (bestDist <= 18 || frac > 0.28) {
-              this.damagePlayer(target, 12);
+            if (torsoBlocked === null || headBlocked === null) {
+              e.attackCooldown = 1.35;
+              e.attackAnim = 0.28;
+              e.lastShotTick = this.state.tick;
+              const spread = bestDist > 16 ? 0.55 : 0.22;
+              const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
+              const frac = hash - Math.floor(hash);
+              const aimY = torsoBlocked === null ? target.y - 0.22 : target.y - 0.06;
+              const shotX = target.x + (frac - 0.5) * spread;
+              const shotY = aimY;
+              const shotZ = target.z + (0.5 - frac) * spread;
+
+              // Final ballistic occlusion check on the actual spread trajectory so cover catches stray bolts too!
+              const shotBlocked = raycastCombatObstacles(
+                this.state,
+                e.x,
+                enemyEyeY,
+                e.z,
+                shotX,
+                shotY,
+                shotZ,
+                { ignoreGlass: false }
+              );
+
+              if (shotBlocked) {
+                e.lastShotTargetX = shotBlocked.x;
+                e.lastShotTargetY = shotBlocked.y;
+                e.lastShotTargetZ = shotBlocked.z;
+              } else {
+                e.lastShotTargetX = shotX;
+                e.lastShotTargetY = shotY;
+                e.lastShotTargetZ = shotZ;
+                if (bestDist <= 18 || frac > 0.28) {
+                  this.damagePlayer(target, 12);
+                }
+              }
             }
           }
         } else {
@@ -2330,7 +2420,22 @@ export class FactorySimulation {
           if (bestDist > 2.15) {
             moveWithinZone(dxToPlayer, dzToPlayer, 6.2);
           }
-          if (bestDist <= 2.75 && e.attackCooldown <= 0) {
+          const playerFeetY = target.y - PLAYER_EYE_HEIGHT;
+          if (
+            bestDist <= 2.75 &&
+            Math.abs(playerFeetY - e.y) <= 2.1 &&
+            e.attackCooldown <= 0 &&
+            raycastCombatObstacles(
+              this.state,
+              e.x,
+              enemyEyeY,
+              e.z,
+              target.x,
+              target.y - 0.45,
+              target.z,
+              { ignoreGlass: false }
+            ) === null
+          ) {
             e.attackCooldown = 1.05;
             e.attackAnim = 0.32;
             this.damagePlayer(target, 8);

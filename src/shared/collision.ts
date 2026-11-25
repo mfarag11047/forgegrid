@@ -1032,3 +1032,504 @@ export function resolvePlayerCollisions(
     onGround,
   };
 }
+
+export interface CombatRayHit {
+  /** Normalized distance along segment A -> B (`0..1`). */
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  kind: 'structure' | 'building' | 'poi' | 'terrain';
+}
+
+function intersectSegmentOBB(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  obb: OBBCollider,
+  padXZ = 0
+): number | null {
+  const c = Math.cos(obb.rotY);
+  const s = Math.sin(obb.rotY);
+  const oDx = ax - obb.cx;
+  const oDz = az - obb.cz;
+  const ox = oDx * c - oDz * s;
+  const oz = oDx * s + oDz * c;
+
+  const wdx = bx - ax;
+  const wdy = by - ay;
+  const wdz = bz - az;
+  const dx = wdx * c - wdz * s;
+  const dz = wdx * s + wdz * c;
+
+  const hx = obb.halfX + padXZ;
+  const hz = obb.halfZ + padXZ;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < -hx || ox > hx) return null;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (-hx - ox) * inv;
+    let t2 = (hx - ox) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  if (Math.abs(wdy) < 1e-8) {
+    if (ay < obb.minY || ay > obb.maxY) return null;
+  } else {
+    const inv = 1 / wdy;
+    let t1 = (obb.minY - ay) * inv;
+    let t2 = (obb.maxY - ay) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < -hz || oz > hz) return null;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (-hz - oz) * inv;
+    let t2 = (hz - oz) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  return tMin >= 0 && tMin <= 1 ? tMin : null;
+}
+
+/** Exact segment intersection against a sloped architectural Ramp wedge. */
+function intersectSegmentRamp(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  ramp: StructureEntity
+): number | null {
+  const cx = ramp.gx * TILE_SIZE;
+  const cz = ramp.gz * TILE_SIZE;
+  const baseY = ramp.level * FLOOR_HEIGHT;
+  const half = TILE_SIZE * 0.5 + 0.02;
+
+  const wdx = bx - ax;
+  const wdy = by - ay;
+  const wdz = bz - az;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(wdx) < 1e-8) {
+    if (ax < cx - half || ax > cx + half) return null;
+  } else {
+    const inv = 1 / wdx;
+    let t1 = (cx - half - ax) * inv;
+    let t2 = (cx + half - ax) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  if (Math.abs(wdy) < 1e-8) {
+    if (ay < baseY || ay > baseY + FLOOR_HEIGHT) return null;
+  } else {
+    const inv = 1 / wdy;
+    let t1 = (baseY - ay) * inv;
+    let t2 = (baseY + FLOOR_HEIGHT - ay) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  if (Math.abs(wdz) < 1e-8) {
+    if (az < cz - half || az > cz + half) return null;
+  } else {
+    const inv = 1 / wdz;
+    let t1 = (cz - half - az) * inv;
+    let t2 = (cz + half - az) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  // Inside the tile AABB, the top ramp surface y = rampSurfaceY(x, z) is linear in t:
+  // test f(t) = y(t) - rampSurfaceY(x(t), z(t)) <= 0 over [tMin, tMax].
+  const x0 = ax + wdx * tMin;
+  const y0 = ay + wdy * tMin;
+  const z0 = az + wdz * tMin;
+  const f0 = y0 - getRampSurfaceYAtPoint(ramp, x0, z0);
+  if (f0 <= 0.02) return tMin;
+
+  const x1 = ax + wdx * tMax;
+  const y1 = ay + wdy * tMax;
+  const z1 = az + wdz * tMax;
+  const f1 = y1 - getRampSurfaceYAtPoint(ramp, x1, z1);
+  if (f1 <= 0.02) {
+    const denom = f0 - f1;
+    if (Math.abs(denom) < 1e-8) return tMin;
+    const u = Math.max(0, Math.min(1, f0 / denom));
+    return tMin + (tMax - tMin) * u;
+  }
+
+  return null;
+}
+
+/**
+ * Headless 3D line-of-sight & ballistic occlusion check between world points `A` and `B`.
+ * Blocks shots & enemy vision against player-built Architectural Blocks (Foundations, Glass Foundations,
+ * Walls, Window Walls, Ramps, Ramp Walls), Factory Buildings, Marathon POI Buildings/Walls, and Terrain Hills.
+ * Pass `ignoreGlass: true` for visual perception so enemies can see through glass windows without shooting through them.
+ */
+export function raycastCombatObstacles(
+  state: WorldState,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  options?: { ignoreGlass?: boolean }
+): CombatRayHit | null {
+  const ignoreGlass = options?.ignoreGlass ?? false;
+  const segMinX = Math.min(ax, bx) - 1.5;
+  const segMaxX = Math.max(ax, bx) + 1.5;
+  const segMinZ = Math.min(az, bz) - 1.5;
+  const segMaxZ = Math.max(az, bz) + 1.5;
+  const segMinY = Math.min(ay, by) - 0.5;
+  const segMaxY = Math.max(ay, by) + 0.5;
+
+  let bestT = Infinity;
+  let bestKind: CombatRayHit['kind'] | null = null;
+
+  const recordHit = (t: number | null, kind: CombatRayHit['kind']) => {
+    if (t !== null && t < bestT) {
+      bestT = t;
+      bestKind = kind;
+    }
+  };
+
+  // 1. Player-built Architectural Structures (Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls)
+  for (const s of Object.values(state.structures)) {
+    if (ignoreGlass && (s.type === 'window_wall' || s.type === 'glass_foundation')) {
+      continue;
+    }
+    const sx = s.gx * TILE_SIZE;
+    const sz = s.gz * TILE_SIZE;
+    if (sx < segMinX - 1.2 || sx > segMaxX + 1.2 || sz < segMinZ - 1.2 || sz > segMaxZ + 1.2) {
+      continue;
+    }
+    const minY = s.level * FLOOR_HEIGHT;
+    const maxY = minY + (s.type === 'wall' || s.type === 'window_wall' ? WALL_HEIGHT : FLOOR_HEIGHT);
+    if (maxY < segMinY || minY > segMaxY) continue;
+
+    if (s.type === 'foundation' || s.type === 'glass_foundation') {
+      recordHit(
+        intersectSegmentOBB(
+          ax,
+          ay,
+          az,
+          bx,
+          by,
+          bz,
+          { cx: sx, cz: sz, halfX: TILE_SIZE * 0.5, halfZ: TILE_SIZE * 0.5, rotY: 0, minY, maxY },
+          0.02
+        ),
+        'structure'
+      );
+    } else if (s.type === 'ramp') {
+      recordHit(intersectSegmentRamp(ax, ay, az, bx, by, bz, s), 'structure');
+    } else {
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      recordHit(
+        intersectSegmentOBB(
+          ax,
+          ay,
+          az,
+          bx,
+          by,
+          bz,
+          {
+            cx: sx + dx * edgeOffset,
+            cz: sz + dz * edgeOffset,
+            halfX: TILE_SIZE * 0.5,
+            halfZ: 0.14,
+            rotY: -s.dir * (Math.PI / 2),
+            minY,
+            maxY,
+          },
+          0.02
+        ),
+        'structure'
+      );
+    }
+  }
+
+  // 2. Player-built Factory Buildings (Storage Crates, Smelters, Constructors, Burners, etc.)
+  for (const b of Object.values(state.buildings)) {
+    const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE * 0.65 + 1.2;
+    if (
+      center.cx + maxSpan < segMinX ||
+      center.cx - maxSpan > segMaxX ||
+      center.cz + maxSpan < segMinZ ||
+      center.cz - maxSpan > segMaxZ
+    ) {
+      continue;
+    }
+    const trav = BUILDING_TRAVERSAL[b.type];
+    if (trav) {
+      const originX = b.gx * TILE_SIZE;
+      const originZ = b.gz * TILE_SIZE;
+      const rotY = -b.dir * (Math.PI / 2);
+      const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+      for (const box of trav.colliders) {
+        const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
+        recordHit(
+          intersectSegmentOBB(ax, ay, az, bx, by, bz, {
+            cx: wp.x,
+            cz: wp.z,
+            halfX: box.halfX,
+            halfZ: box.halfZ,
+            rotY,
+            minY: baseY + box.minY,
+            maxY: baseY + box.maxY,
+          }),
+          'building'
+        );
+      }
+    } else {
+      recordHit(intersectSegmentOBB(ax, ay, az, bx, by, bz, getBuildingCollider(b, state)), 'building');
+    }
+  }
+
+  // 3. Static Marathon POI Buildings & World Obstacles
+  const players = Object.values(state.players);
+  for (const sb of STATIC_OBB_COLLIDERS) {
+    const r = Math.hypot(sb.halfX, sb.halfZ);
+    if (sb.cx + r < segMinX || sb.cx - r > segMaxX || sb.cz + r < segMinZ || sb.cz - r > segMaxZ) {
+      continue;
+    }
+    if (sb.maxY < segMinY || sb.minY > segMaxY) continue;
+    if (sb.isSlidingDoor) {
+      let doorOpen = false;
+      for (const p of players) {
+        if (Math.hypot(sb.cx - p.x, sb.cz - p.z) < POI_DOOR_TRIGGER_RADIUS) {
+          doorOpen = true;
+          break;
+        }
+      }
+      if (doorOpen) continue;
+    }
+    recordHit(intersectSegmentOBB(ax, ay, az, bx, by, bz, sb), 'poi');
+  }
+
+  // 4. Natural Terrain Hills (sample along segment up to current closest obstacle hit)
+  const segLen = Math.hypot(bx - ax, by - ay, bz - az);
+  if (segLen > 1.2) {
+    const maxSampleT = Math.min(1, bestT);
+    const steps = Math.max(2, Math.ceil((segLen * maxSampleT) / 0.85));
+    for (let i = 1; i < steps; i++) {
+      const t = (i / steps) * maxSampleT;
+      if (t * segLen < 0.45 || (1 - t) * segLen < 0.45) continue;
+      const sx = ax + (bx - ax) * t;
+      const sy = ay + (by - ay) * t;
+      const sz = az + (bz - az) * t;
+      if (getTerrainHeight(sx, sz) > sy + 0.12) {
+        recordHit(t, 'terrain');
+        break;
+      }
+    }
+  }
+
+  if (bestKind === null || !Number.isFinite(bestT)) return null;
+  return {
+    t: bestT,
+    x: ax + (bx - ax) * bestT,
+    y: ay + (by - ay) * bestT,
+    z: az + (bz - az) * bestT,
+    kind: bestKind,
+  };
+}
+
+/**
+ * Resolves enemy horizontal movement against player-built Architectural Structures, Factory Buildings,
+ * and Marathon POI obstacles so AI combatants slide along walls instead of walking through builds.
+ */
+export function resolveEnemyMovement(
+  state: WorldState,
+  prevX: number,
+  prevZ: number,
+  nextX: number,
+  nextZ: number,
+  feetY: number,
+  radius = 0.48,
+  height = 1.8
+): { x: number; y: number; z: number } {
+  let px = nextX;
+  let pz = nextZ;
+
+  const obbs: OBBCollider[] = [];
+  const nearbyRamps: StructureEntity[] = [];
+
+  for (const s of Object.values(state.structures)) {
+    const sx = s.gx * TILE_SIZE;
+    const sz = s.gz * TILE_SIZE;
+    if (Math.abs(sx - px) > 3.6 || Math.abs(sz - pz) > 3.6) continue;
+    const minY = s.level * FLOOR_HEIGHT;
+    if (s.type === 'foundation' || s.type === 'glass_foundation') {
+      obbs.push({
+        cx: sx,
+        cz: sz,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: TILE_SIZE * 0.5,
+        rotY: 0,
+        minY,
+        maxY: minY + FLOOR_HEIGHT,
+      });
+    } else if (s.type === 'ramp') {
+      nearbyRamps.push(s);
+    } else {
+      const { dx, dz } = dirDelta(s.dir);
+      const edgeOffset = TILE_SIZE * 0.5 - 0.12;
+      obbs.push({
+        cx: sx + dx * edgeOffset,
+        cz: sz + dz * edgeOffset,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: 0.14,
+        rotY: -s.dir * (Math.PI / 2),
+        minY,
+        maxY: minY + (s.type === 'ramp_wall' ? FLOOR_HEIGHT : WALL_HEIGHT),
+      });
+    }
+  }
+
+  for (const b of Object.values(state.buildings)) {
+    const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE + 2.2;
+    if (Math.abs(center.cx - px) <= maxSpan && Math.abs(center.cz - pz) <= maxSpan) {
+      const trav = BUILDING_TRAVERSAL[b.type];
+      if (trav) {
+        const originX = b.gx * TILE_SIZE;
+        const originZ = b.gz * TILE_SIZE;
+        const rotY = -b.dir * (Math.PI / 2);
+        const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+        for (const box of trav.colliders) {
+          const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
+          obbs.push({
+            cx: wp.x,
+            cz: wp.z,
+            halfX: box.halfX,
+            halfZ: box.halfZ,
+            rotY,
+            minY: baseY + box.minY,
+            maxY: baseY + box.maxY,
+          });
+        }
+      } else {
+        obbs.push(getBuildingCollider(b, state));
+      }
+    }
+  }
+
+  for (const sb of STATIC_OBB_COLLIDERS) {
+    if (sb.isSlidingDoor) continue;
+    const maxR = Math.hypot(sb.halfX, sb.halfZ) + 1.8;
+    if (Math.abs(sb.cx - px) <= maxR && Math.abs(sb.cz - pz) <= maxR) {
+      obbs.push(sb);
+    }
+  }
+
+  // Anti-tunneling guard for thin architectural walls: if direct step crosses a solid OBB,
+  // clamp back to the pre-crossing side before smooth push-out so fast enemies never jump through thin walls!
+  const midY = feetY + Math.min(0.65, height * 0.5);
+  let earliestBlockT = Infinity;
+  for (const obb of obbs) {
+    if (feetY >= obb.maxY - 0.55 || feetY + height <= obb.minY) continue;
+    const hitT = intersectSegmentOBB(prevX, midY, prevZ, px, midY, pz, obb, 0.02);
+    if (hitT !== null && hitT < earliestBlockT) {
+      earliestBlockT = hitT;
+    }
+  }
+  if (Number.isFinite(earliestBlockT)) {
+    const safeT = Math.max(0, earliestBlockT - 0.05);
+    px = prevX + (px - prevX) * safeT;
+    pz = prevZ + (pz - prevZ) * safeT;
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const obb of obbs) {
+      if (feetY >= obb.maxY - 0.55 || feetY + height <= obb.minY) continue;
+      const pushed = pushCircleOutOfOBB(px, pz, radius, obb);
+      px = pushed.x;
+      pz = pushed.z;
+    }
+  }
+
+  // Keep enemy grounded on terrain or walkable foundation/ramp surfaces within gentle step height
+  let supportY = getTerrainHeight(px, pz);
+  for (const obb of obbs) {
+    if (isCircleOverOBB(px, pz, radius * 0.85, obb) && feetY >= obb.maxY - 0.55 && obb.maxY <= feetY + 0.6) {
+      supportY = Math.max(supportY, obb.maxY);
+    }
+  }
+  for (const ramp of nearbyRamps) {
+    const rx = ramp.gx * TILE_SIZE;
+    const rz = ramp.gz * TILE_SIZE;
+    if (Math.abs(px - rx) <= TILE_SIZE * 0.5 + 0.2 && Math.abs(pz - rz) <= TILE_SIZE * 0.5 + 0.2) {
+      const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
+      if (feetY >= rampY - 0.65 && rampY <= feetY + 0.65) {
+        supportY = Math.max(supportY, rampY);
+      }
+    }
+  }
+
+  // Safety guard: never teleport wildly if wedged between two blocks
+  if (!Number.isFinite(px) || !Number.isFinite(pz) || Math.hypot(px - prevX, pz - prevZ) > 3.5) {
+    return { x: prevX, y: feetY, z: prevZ };
+  }
+
+  return { x: px, y: supportY, z: pz };
+}
