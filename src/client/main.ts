@@ -307,6 +307,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.02;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'coral_oil') {
+  // Dry golden sandy oil beach summit on Spire Coral Coast (`ci_01`) framing all 4 tightly clustered foreground Crude Oil fissures + the 5th across the sandbar!
+  const sx = 366;
+  const sz = -359;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.78;
+  controller.pitch = -0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'rocky_oil') {
+  // Sunlit pale-sand bank in Southeast Rocky Desert framing the secondary Pure Crude Oil seepage fissure beside the cobalt palms & stream!
+  const sx = 286;
+  const sz = 406;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.24;
+  controller.pitch = -0.1;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dune_forest') {
   // Unobstructed elevated rocky terrace overlook (h≈15.5m) looking ESE down into the luminous pale-cream braided sandy wash, fractured grey limestone crag (dfo_1), stepped sage cliff ledges & glowing apricot-orange + emerald trees!
   const sx = 152;

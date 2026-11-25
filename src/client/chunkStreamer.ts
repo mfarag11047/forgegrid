@@ -348,7 +348,8 @@ export class WorldChunkStreamer {
   private readonly colLakeForestSand = new THREE.Color('#e3d4b4');
   private readonly colLakeForestCliff = new THREE.Color('#666c63');
   private readonly colLakeForestBed = new THREE.Color('#345e49');
-  private readonly colCoastSand = new THREE.Color().setRGB(1.9, 1.62, 1.08);
+  // Linear-compensated through #475938 naturalTerrainTex so Coral Coast beaches glow luminous warm golden sand!
+  private readonly colCoastSand = new THREE.Color().setRGB(6.1, 2.85, 3.85);
   private readonly colCoastGrass = new THREE.Color('#64b852');
   private readonly colCoastReefBed = new THREE.Color('#3098cf');
   private readonly colCoastCliff = new THREE.Color('#667568');

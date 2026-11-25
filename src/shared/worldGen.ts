@@ -2101,8 +2101,10 @@ export function getTerrainHeight(x: number, z: number): number {
       }
     }
 
-    // Ensure every frontier resource deposit sits on a cleanly buildable flat clearing (never on a steep terrace riser)
-    for (const np of WORLD_ORE_NODE_WORLD_COORDS) {
+    // Ensure every frontier resource deposit sits on a cleanly buildable flat clearing (never on a steep terrace riser).
+    // Coastal sand islets & flat desert plains (`WORLD_ORE_NODE_FLAT_PADS` excludes them) already have gentle natural terrain
+    // and must NOT be dragged down to y = 0 (which would flood islands below CORAL_COAST_WATER_Y = 0.65m!).
+    for (const np of WORLD_ORE_NODE_FLAT_PADS) {
       const dx = x - np.x;
       const dz = z - np.z;
       if (dx > -13 && dx < 13 && dz > -13 && dz < 13) {
@@ -2644,12 +2646,16 @@ export function getWorldOreNodes(): Array<{
     { gx: 76, gz: 84, resource: 'ore_brimstone', purity: 'pure' },
     { gx: -78, gz: 86, resource: 'ore_brimstone', purity: 'pure' },
 
-    // --- Layer 4 Synthetic Crude Oil Seepage Fields (105m–235m: NE Marsh Lagoons & Outer Mires) ---
-    { gx: 58, gz: -64, resource: 'fld_crude', purity: 'normal' },
-    { gx: 84, gz: -62, resource: 'fld_crude', purity: 'pure' },
-    { gx: 90, gz: -90, resource: 'fld_crude', purity: 'pure' },
-    { gx: -78, gz: 44, resource: 'fld_crude', purity: 'pure' },
-    { gx: 46, gz: 96, resource: 'fld_crude', purity: 'normal' },
+    // --- Layer 4 Synthetic Crude Oil Seepage Fields ---
+    // Primary Golden-Sand Oil Cluster: 5 nodes tightly grouped in the golden sand of Spire Coral Coast (`coral_coast`, ci_01 + adjacent ci_02 sandbar)
+    { gx: 185, gz: -179, resource: 'fld_crude', purity: 'pure' },
+    { gx: 191, gz: -180, resource: 'fld_crude', purity: 'pure' },
+    { gx: 196, gz: -177, resource: 'fld_crude', purity: 'normal' },
+    { gx: 189, gz: -175, resource: 'fld_crude', purity: 'normal' },
+    { gx: 206, gz: -169, resource: 'fld_crude', purity: 'pure' },
+    // Secondary Desert Oil Deposits: 2 nodes in the flat pale sand of Southeast Rocky Desert (`rocky_desert`)
+    { gx: 152, gz: 200, resource: 'fld_crude', purity: 'pure' },
+    { gx: 184, gz: 198, resource: 'fld_crude', purity: 'normal' },
 
     // --- Layer 5 High-Altitude / Canyon Cetinite Ore Nodes (130m–245m) ---
     { gx: 78, gz: 24, resource: 'ore_cetinite', purity: 'normal' },
@@ -2676,21 +2682,30 @@ export function getWorldOreNodes(): Array<{
   ];
 }
 
-const WORLD_ORE_NODE_WORLD_COORDS: Array<{ x: number; z: number }> = getWorldOreNodes().map((n) => ({
-  x: n.gx * TILE_SIZE,
-  z: n.gz * TILE_SIZE,
-}));
+const WORLD_ORE_NODE_WORLD_COORDS: Array<{ x: number; z: number; resource: ResourceNode['resource'] }> =
+  getWorldOreNodes().map((n) => ({
+    x: n.gx * TILE_SIZE,
+    z: n.gz * TILE_SIZE,
+    resource: n.resource,
+  }));
+
+// Nodes placed on naturally flat coastal sand islets or desert sand plains (e.g. Coral Coast & Rocky Desert crude oil)
+// keep their natural dry sand elevation instead of being pulled down to y = 0 by padBlend!
+const WORLD_ORE_NODE_FLAT_PADS: Array<{ x: number; z: number }> = WORLD_ORE_NODE_WORLD_COORDS.filter(
+  (n) => n.resource !== 'fld_crude'
+);
 
 // Auto-computed outer bounding radii for O(1) short-circuiting of pad/marsh/clear-zone loops across the 1.5 km basin
 const MAX_PAD_FEATURE_RADIUS = Math.max(
   ...MARATHON_OUTPOSTS.map((op) => Math.hypot(op.x, op.z) + 30),
   ...WORLD_STRUCTURES.map((st) => Math.hypot(st.x, st.z) + 26),
-  ...WORLD_ORE_NODE_WORLD_COORDS.map((np) => Math.hypot(np.x, np.z) + 15)
+  ...WORLD_ORE_NODE_FLAT_PADS.map((np) => Math.hypot(np.x, np.z) + 15)
 );
 const MAX_MARSH_FEATURE_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, p.z) + Math.max(p.rx, p.rz) + 2));
 const MAX_MARSH_PAD_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, p.z) + Math.max(p.rx, p.rz) + 12));
 const MAX_CLEAR_ZONE_RADIUS = Math.max(
   MAX_PAD_FEATURE_RADIUS,
+  ...WORLD_ORE_NODE_WORLD_COORDS.map((np) => Math.hypot(np.x, np.z) + 15),
   ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4),
   ...TOXIC_SPIRES.map((sp) => Math.hypot(sp.x, sp.z) + 6 * sp.scale + 4),
   ...TITAN_COLOSSUS_TREES.map((tc) => Math.hypot(tc.x, tc.z) + 9 * tc.scale + 4),
