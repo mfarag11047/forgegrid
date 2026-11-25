@@ -66,6 +66,17 @@ import {
 import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
+import { getBiomeAt, getTerrainHeight } from '../shared/worldGen';
+import {
+  BIOME_MAP_META,
+  BIOME_ORDER,
+  formatCompassBearing,
+  MapWaypoint,
+  WorldMapTracker,
+} from '../shared/worldMap';
+import { MapHoverInfo, MapLayerVisibility, WorldMapRenderer } from './worldMapCanvas';
+
+export type RunnerHubTab = 'inventory' | 'map';
 
 export type HandItemId =
   | 'chisel'
@@ -258,6 +269,26 @@ export class GameUI {
   private inspectorBody = document.getElementById('inspector-body')!;
 
   private craftModal = document.getElementById('craft-modal')!;
+  private hubTabInventoryBtn = document.getElementById('btn-hub-tab-inventory') as HTMLButtonElement;
+  private hubTabMapBtn = document.getElementById('btn-hub-tab-map') as HTMLButtonElement;
+  private hubMapExploredBadgeEl = document.getElementById('hub-map-explored-badge')!;
+  private hubViewInventoryEl = document.getElementById('hub-view-inventory')!;
+  private hubViewMapEl = document.getElementById('hub-view-map')!;
+  private mapCanvasEl = document.getElementById('tactical-map-canvas') as HTMLCanvasElement;
+  private mapHudBiomeEl = document.getElementById('map-hud-biome')!;
+  private mapHudCoordsEl = document.getElementById('map-hud-coords')!;
+  private mapHudExploredEl = document.getElementById('map-hud-explored')!;
+  private mapHoverTooltipEl = document.getElementById('map-hover-tooltip')!;
+  private mapScannedCountEl = document.getElementById('map-scanned-count')!;
+  private mapWaypointCardEl = document.getElementById('map-waypoint-card')!;
+  private mapScannedListEl = document.getElementById('map-scanned-list')!;
+  private mapBiomesLegendEl = document.getElementById('map-biomes-legend')!;
+  private mapLayerTogglesEl = document.getElementById('map-layer-toggles')!;
+  private compassWaypointLayerEl = document.getElementById('compass-waypoint-layer')!;
+  private compassWaypointEl: HTMLDivElement | null = null;
+  private compassWaypointDistEl: HTMLSpanElement | null = null;
+  private mapRenderer!: WorldMapRenderer;
+
   private inventoryListEl = document.getElementById('inventory-list')!;
   private invSlotCountEl = document.getElementById('inv-slot-count')!;
   private equipShortcutsGridEl = document.getElementById('equip-shortcuts-grid')!;
@@ -288,6 +319,8 @@ export class GameUI {
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
   private craftOpen = false;
+  /** Remembers whichever terminal view ('inventory' | 'map') the player was on last across toggles */
+  private activeHubTab: RunnerHubTab = 'inventory';
   private directoryOpen = false;
   private buildOpen = false;
   private buildCategory: 'all' | BuildingCategory = 'all';
@@ -298,6 +331,11 @@ export class GameUI {
   private lastInspectorSig = '';
   private lastCraftInvSig = '';
   private lastDirectorySig = '';
+  private lastMapSidebarSig = '';
+  private lastPlayerX = 0;
+  private lastPlayerZ = 0;
+  private lastPlayerYaw = 0;
+  private mapCenteredOnce = false;
   private lastSpikeAmmoCount = -1;
   private lastSpikeMagCount = -1;
   private lastPulseAmmoCount = -1;
@@ -318,6 +356,7 @@ export class GameUI {
 
   constructor(
     private transport: GameTransport,
+    private worldMap: WorldMapTracker,
     private onSelectTool: (tool: ToolSelection) => void,
     private onSelectHandItem: (item: HandItemId) => void,
     private onExitBuildMode: () => void,
@@ -329,6 +368,33 @@ export class GameUI {
     document.getElementById('inspector-close')!.addEventListener('click', () => this.closeModals());
     document.getElementById('craft-close')!.addEventListener('click', () => this.closeModals());
     document.getElementById('directory-close')!.addEventListener('click', () => this.closeModals());
+
+    this.hubTabInventoryBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('inventory', this.transport.getWorldState());
+    });
+    this.hubTabMapBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('map', this.transport.getWorldState());
+    });
+
+    this.mapRenderer = new WorldMapRenderer(
+      this.mapCanvasEl,
+      this.worldMap,
+      (info) => this.renderMapTooltip(info),
+      (wp) => this.onMapWaypointChanged(wp)
+    );
+
+    document.getElementById('map-btn-zoom-in')!.addEventListener('click', () => {
+      this.mapRenderer.zoomBy(1.3);
+    });
+    document.getElementById('map-btn-zoom-out')!.addEventListener('click', () => {
+      this.mapRenderer.zoomBy(1 / 1.3);
+    });
+    document.getElementById('map-btn-center')!.addEventListener('click', () => {
+      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 1.8));
+    });
+    document.getElementById('map-btn-reset')!.addEventListener('click', () => {
+      this.mapRenderer.resetView();
+    });
 
     document.getElementById('btn-switch-directory')!.addEventListener('click', () => {
       this.toggleDirectoryModal(this.transport.getWorldState());
@@ -358,6 +424,7 @@ export class GameUI {
     });
 
     this.initCompassTicks();
+    this.renderMapLayerToggles();
     this.setInputMode('kbm');
   }
 
@@ -422,10 +489,14 @@ export class GameUI {
   }
 
   /**
-   * Updates the top directional compass tape & live Telemetry Scanner resource pings at 60 FPS.
+   * Updates the top directional compass tape, live Telemetry Scanner pings & Tactical Map Waypoint at 60 FPS.
    * `yaw = 0` faces North (-Z); turning right decreases `yaw` toward East (+X = 90°).
    */
   public updateCompass(playerX: number, playerZ: number, yaw: number, nowSec: number): void {
+    this.lastPlayerX = playerX;
+    this.lastPlayerZ = playerZ;
+    this.lastPlayerYaw = yaw;
+
     const pxPerDeg = 3.2;
     const headingDeg = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
     const headingInt = Math.round(headingDeg) % 360;
@@ -495,6 +566,53 @@ export class GameUI {
       }
     }
 
+    // 2b. Update active Tactical Map Waypoint pin on the compass
+    const wp = this.worldMap.getWaypoint();
+    let wpAligned: { wp: MapWaypoint; dist: number } | null = null;
+    if (wp) {
+      const dx = wp.wx - playerX;
+      const dz = wp.wz - playerZ;
+      const distExact = Math.hypot(dx, dz);
+      if (distExact < 7.0 && !this.craftOpen) {
+        this.worldMap.setWaypoint(null);
+        this.lastMapSidebarSig = '';
+        this.showToast(`◎ Arrived at waypoint: ${wp.label}`);
+      } else {
+        if (!this.compassWaypointEl) {
+          const el = document.createElement('div');
+          el.className = 'compass-waypoint-pin';
+          el.innerHTML = `<div class="compass-waypoint-diamond"></div><span class="compass-waypoint-dist">0m</span>`;
+          this.compassWaypointDistEl = el.querySelector<HTMLSpanElement>('.compass-waypoint-dist')!;
+          this.compassWaypointLayerEl.appendChild(el);
+          this.compassWaypointEl = el;
+        }
+        const dist = Math.round(distExact);
+        const bearingDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+        const delta = ((bearingDeg - headingDeg + 540) % 360) - 180;
+        const absDelta = Math.abs(delta);
+        const clampLimit = 66;
+        const offAxis = absDelta > clampLimit;
+        const clampedDelta = Math.max(-clampLimit, Math.min(clampLimit, delta));
+        const aligned = absDelta <= 8.0;
+
+        this.compassWaypointEl.style.transform = `translate(calc(-50% + ${(clampedDelta * pxPerDeg).toFixed(1)}px), -50%)`;
+        this.compassWaypointEl.classList.toggle('off-axis', offAxis);
+        this.compassWaypointEl.classList.toggle('aligned', aligned);
+        const distLabel = offAxis ? (delta < 0 ? `◂${dist}m` : `${dist}m▸`) : `${dist}m`;
+        if (this.compassWaypointDistEl && this.compassWaypointDistEl.textContent !== distLabel) {
+          this.compassWaypointDistEl.textContent = distLabel;
+        }
+        if (aligned) {
+          wpAligned = { wp, dist };
+        }
+      }
+    }
+    if (!this.worldMap.getWaypoint() && this.compassWaypointEl) {
+      this.compassWaypointEl.remove();
+      this.compassWaypointEl = null;
+      this.compassWaypointDistEl = null;
+    }
+
     // 3. Render facing-alignment callout right beneath the compass needle
     let nextLockHtml = '';
     let isLocked = false;
@@ -502,6 +620,12 @@ export class GameUI {
       isLocked = true;
       const p = bestAligned.ping;
       nextLockHtml = `<img src="${getItemIcon(p.resource)}" alt="${p.name}" /><span>◎ ${p.name} — ${bestAligned.dist}m (${p.purity.toUpperCase()})</span>`;
+    } else if (wpAligned) {
+      isLocked = true;
+      const iconHtml = wpAligned.wp.resource
+        ? `<img src="${getItemIcon(wpAligned.wp.resource)}" alt="${wpAligned.wp.label}" />`
+        : '';
+      nextLockHtml = `${iconHtml}<span>◎ PIN: ${wpAligned.wp.label} — ${wpAligned.dist}m</span>`;
     } else if (this.scanSweepRadiusM !== null) {
       const rInt = Math.round(this.scanSweepRadiusM);
       nextLockHtml = `<span>◎ TELEMETRY SWEEP — ${rInt}m • ${this.scanSweepRevealed} DEPOSIT${this.scanSweepRevealed === 1 ? '' : 'S'} DETECTED</span>`;
@@ -527,6 +651,14 @@ export class GameUI {
 
   public isBuildCatalogOpen(): boolean {
     return this.buildOpen;
+  }
+
+  public isCraftModalOpen(): boolean {
+    return this.craftOpen;
+  }
+
+  public getActiveHubTab(): RunnerHubTab {
+    return this.activeHubTab;
   }
 
   public getActiveModalElement(): HTMLElement | null {
@@ -562,6 +694,10 @@ export class GameUI {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Category &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
+      } else if (this.craftOpen) {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Inventory ↔ Map &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
       } else if (this.isAnyModalOpen()) {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Click Slot / Craft &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
@@ -569,12 +705,12 @@ export class GameUI {
       } else {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-btn xb-b">B</span> Swap Weapon ↔ Build &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Cycle Bar &nbsp; <span class="xb-shoulder">D-Left</span> Weapons &nbsp; <span class="xb-shoulder">D-Right</span> Build &nbsp; <span class="xb-shoulder">D-Dn</span> Dismantle &nbsp; <span class="xb-shoulder">R3</span> Scan</div>
-          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate / Reload &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate / Reload &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory / Map</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory &nbsp; <kbd>C</kbd> Directory</div>
+        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory / Map &nbsp; <kbd>C</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate / Reload &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
@@ -682,10 +818,256 @@ export class GameUI {
       this.directoryModal.classList.add('hidden');
       this.craftOpen = true;
       this.lastCraftInvSig = '';
+      this.lastMapSidebarSig = '';
       this.craftModal.classList.remove('hidden');
+      this.applyHubTab(state);
       this.renderControlsHelp();
       this.onModalChange(true);
+    }
+  }
+
+  /** Switches between Inventory & Tactical Map inside the unified Runner Terminal modal (remembered across toggles). */
+  public setRunnerHubTab(tab: RunnerHubTab, state: WorldState): void {
+    if (this.activeHubTab === tab && this.craftOpen) return;
+    this.activeHubTab = tab;
+    this.lastCraftInvSig = '';
+    this.lastMapSidebarSig = '';
+    if (this.craftOpen) {
+      this.applyHubTab(state);
+    }
+  }
+
+  public cycleRunnerHubTab(state: WorldState): void {
+    if (!this.craftOpen) return;
+    this.setRunnerHubTab(this.activeHubTab === 'inventory' ? 'map' : 'inventory', state);
+  }
+
+  private applyHubTab(state: WorldState): void {
+    const isMap = this.activeHubTab === 'map';
+    this.hubTabInventoryBtn.classList.toggle('active', !isMap);
+    this.hubTabInventoryBtn.setAttribute('aria-selected', String(!isMap));
+    this.hubTabMapBtn.classList.toggle('active', isMap);
+    this.hubTabMapBtn.setAttribute('aria-selected', String(isMap));
+
+    this.hubViewInventoryEl.classList.toggle('hidden', isMap);
+    this.hubViewMapEl.classList.toggle('hidden', !isMap);
+    this.mapHoverTooltipEl.classList.add('hidden');
+
+    const pct = Math.round(this.worldMap.getExploredRatio() * 100);
+    this.hubMapExploredBadgeEl.textContent = `${pct}%`;
+
+    if (isMap) {
+      if (!this.mapCenteredOnce) {
+        this.mapCenteredOnce = true;
+        this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, 1.35);
+      }
+      this.renderMapSidebar();
+      this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);
+    } else {
       this.renderCraftModal(state);
+    }
+  }
+
+  /** Renders live 60 FPS Tactical Map canvas, scan wave animations, and Runner telemetry strip while map view is open. */
+  public updateMapLive(
+    state: WorldState,
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    nowSec: number
+  ): void {
+    this.lastPlayerX = playerX;
+    this.lastPlayerZ = playerZ;
+    this.lastPlayerYaw = playerYaw;
+    if (!this.craftOpen || this.activeHubTab !== 'map') return;
+
+    this.mapRenderer.render(state, playerX, playerZ, playerYaw, nowSec);
+
+    const biome = getBiomeAt(playerX, playerZ);
+    const elev = getTerrainHeight(playerX, playerZ);
+    const pct = Math.round(this.worldMap.getExploredRatio() * 100);
+    this.hubMapExploredBadgeEl.textContent = `${pct}%`;
+    this.mapHudBiomeEl.textContent = BIOME_MAP_META[biome].name.toUpperCase();
+    this.mapHudCoordsEl.textContent = `X ${Math.round(playerX)} • Z ${Math.round(playerZ)} • ELEV ${elev.toFixed(0)}m`;
+    this.mapHudExploredEl.textContent = `RECON ${pct}%`;
+  }
+
+  private onMapWaypointChanged(wp: MapWaypoint | null): void {
+    this.lastMapSidebarSig = '';
+    this.renderMapSidebar();
+    if (wp) {
+      const dist = Math.round(Math.hypot(wp.wx - this.lastPlayerX, wp.wz - this.lastPlayerZ));
+      const { cardinal } = formatCompassBearing(wp.wx - this.lastPlayerX, wp.wz - this.lastPlayerZ);
+      this.showToast(`◎ Waypoint set: ${wp.label} (${dist}m ${cardinal})`);
+    } else {
+      this.showToast('Waypoint cleared');
+    }
+  }
+
+  private renderMapTooltip(info: MapHoverInfo | null): void {
+    if (!info || !this.craftOpen || this.activeHubTab !== 'map') {
+      this.mapHoverTooltipEl.classList.add('hidden');
+      return;
+    }
+
+    this.mapHoverTooltipEl.classList.remove('hidden');
+    this.mapHoverTooltipEl.style.borderLeftColor = info.accentColor;
+
+    const iconHtml = info.iconUrl ? `<img src="${info.iconUrl}" alt="" />` : '';
+    this.mapHoverTooltipEl.innerHTML = `
+      <div class="map-tip-head">${iconHtml}<span class="map-tip-title">${info.title}</span></div>
+      <div class="map-tip-sub">${info.subtitle}</div>
+      <div class="map-tip-detail">${info.detail}</div>
+    `;
+
+    const wrapRect = this.mapCanvasEl.getBoundingClientRect();
+    const tipW = 240;
+    const tipH = 74;
+    let left = info.screenX + 16;
+    let top = info.screenY - 12;
+    if (left + tipW > wrapRect.width - 8) left = Math.max(8, info.screenX - tipW - 14);
+    if (top + tipH > wrapRect.height - 8) top = Math.max(8, wrapRect.height - tipH - 8);
+    if (top < 8) top = 8;
+
+    this.mapHoverTooltipEl.style.left = `${Math.round(left)}px`;
+    this.mapHoverTooltipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  private renderMapLayerToggles(): void {
+    const defs: Array<{ key: keyof MapLayerVisibility; label: string }> = [
+      { key: 'resources', label: 'Resources' },
+      { key: 'factory', label: 'Factory' },
+      { key: 'outposts', label: 'Outposts' },
+      { key: 'contours', label: 'Contours' },
+    ];
+    this.mapLayerTogglesEl.innerHTML = '';
+    for (const def of defs) {
+      const btn = document.createElement('button');
+      const active = this.mapRenderer.layers[def.key];
+      btn.className = `map-layer-btn${active ? ' active' : ''}`;
+      btn.textContent = `${active ? '● ' : '○ '}${def.label}`;
+      btn.addEventListener('click', () => {
+        this.mapRenderer.layers[def.key] = !this.mapRenderer.layers[def.key];
+        this.renderMapLayerToggles();
+        this.updateMapLive(
+          this.transport.getWorldState(),
+          this.lastPlayerX,
+          this.lastPlayerZ,
+          this.lastPlayerYaw,
+          performance.now() / 1000
+        );
+      });
+      this.mapLayerTogglesEl.appendChild(btn);
+    }
+  }
+
+  private renderMapSidebar(): void {
+    const scanned = this.worldMap.getScannedNodes();
+    const wp = this.worldMap.getWaypoint();
+    const discoveredBiomes = this.worldMap.getDiscoveredBiomes();
+    const pxGrid = Math.round(this.lastPlayerX / 4);
+    const pzGrid = Math.round(this.lastPlayerZ / 4);
+    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}`;
+    if (sig === this.lastMapSidebarSig) return;
+    this.lastMapSidebarSig = sig;
+
+    const pct = Math.round(this.worldMap.getExploredRatio() * 100);
+    this.hubMapExploredBadgeEl.textContent = `${pct}%`;
+    this.mapScannedCountEl.textContent = `${scanned.length} NODE${scanned.length === 1 ? '' : 'S'}`;
+
+    // 1. Waypoint Card
+    if (wp) {
+      const dx = wp.wx - this.lastPlayerX;
+      const dz = wp.wz - this.lastPlayerZ;
+      const dist = Math.round(Math.hypot(dx, dz));
+      const { cardinal } = formatCompassBearing(dx, dz);
+      this.mapWaypointCardEl.className = 'map-waypoint-card active';
+      this.mapWaypointCardEl.innerHTML = `
+        <div class="map-wp-row">
+          <span class="map-wp-title">◎ ${wp.label}</span>
+          <button id="map-clear-wp-btn" class="btn secondary btn-compact">Clear</button>
+        </div>
+        <div class="map-wp-sub">${dist}m ${cardinal} • X ${Math.round(wp.wx)}, Z ${Math.round(wp.wz)} (Tracked on Compass)</div>
+      `;
+      this.mapWaypointCardEl.querySelector('#map-clear-wp-btn')?.addEventListener('click', () => {
+        this.worldMap.setWaypoint(null);
+        this.onMapWaypointChanged(null);
+      });
+    } else {
+      this.mapWaypointCardEl.className = 'map-waypoint-card';
+      this.mapWaypointCardEl.innerHTML = `
+        <div class="map-wp-row"><strong>NO ACTIVE WAYPOINT</strong></div>
+        <div class="map-wp-sub">Click any scanned node or terrain point on the map to pin it to your compass.</div>
+      `;
+    }
+
+    // 2. Scanned Resource Deposits List (sorted closest first)
+    this.mapScannedListEl.innerHTML = '';
+    if (scanned.length === 0) {
+      this.mapScannedListEl.innerHTML = `
+        <div class="map-scanned-empty">
+          No resource deposits plotted yet.<br/>
+          Press <strong>[V]</strong> (or fire Telemetry Scanner) to pulse-scan nearby deposits onto the map.
+        </div>
+      `;
+    } else {
+      const sorted = [...scanned]
+        .map((node) => {
+          const dx = node.wx - this.lastPlayerX;
+          const dz = node.wz - this.lastPlayerZ;
+          const dist = Math.hypot(dx, dz);
+          const { cardinal } = formatCompassBearing(dx, dz);
+          return { node, dist, cardinal };
+        })
+        .sort((a, b) => a.dist - b.dist);
+
+      for (const { node, dist, cardinal } of sorted) {
+        const isPinned =
+          wp !== null && Math.abs(wp.wx - node.wx) < 0.5 && Math.abs(wp.wz - node.wz) < 0.5;
+        const row = document.createElement('button');
+        row.className = `map-scanned-row${isPinned ? ' pinned' : ''}`;
+        row.style.borderLeftColor = node.purity === 'pure' ? '#b8e617' : node.color;
+        const purityCls = `map-purity-${node.purity}`;
+        row.innerHTML = `
+          <img src="${getItemIcon(node.resource)}" alt="${node.name}" />
+          <div class="map-scanned-info">
+            <div class="map-scanned-name">${node.name}</div>
+            <div class="map-scanned-meta">
+              <span class="${purityCls}">${node.purity.toUpperCase()}</span>
+              <span>X ${Math.round(node.wx)}, Z ${Math.round(node.wz)}</span>
+            </div>
+          </div>
+          <span class="map-scanned-dist">${Math.round(dist)}m ${cardinal}</span>
+        `;
+        row.addEventListener('click', () => {
+          const nextWp: MapWaypoint = {
+            wx: node.wx,
+            wz: node.wz,
+            label: node.name,
+            color: node.purity === 'pure' ? '#b8e617' : node.color,
+            resource: node.resource,
+            purity: node.purity,
+          };
+          this.worldMap.setWaypoint(nextWp);
+          this.mapRenderer.centerOn(node.wx, node.wz, Math.max(this.mapRenderer.zoom, 1.85));
+          this.onMapWaypointChanged(nextWp);
+        });
+        this.mapScannedListEl.appendChild(row);
+      }
+    }
+
+    // 3. Discovered Biomes Legend (undiscovered sectors remain classified)
+    this.mapBiomesLegendEl.innerHTML = '';
+    for (const biomeId of BIOME_ORDER) {
+      const discovered = this.worldMap.isBiomeDiscovered(biomeId);
+      const meta = BIOME_MAP_META[biomeId];
+      const item = document.createElement('div');
+      item.className = `map-biome-item${discovered ? '' : ' locked'}`;
+      item.innerHTML = `
+        <span class="map-biome-swatch" style="background:${meta.color}"></span>
+        <span>${discovered ? meta.name : '??? // UNEXPLORED SECTOR'}</span>
+      `;
+      this.mapBiomesLegendEl.appendChild(item);
     }
   }
 
@@ -1127,7 +1509,13 @@ export class GameUI {
     if (this.inspectedTile) {
       this.renderInspector(state);
     } else if (this.craftOpen) {
-      this.renderCraftModal(state);
+      if (this.activeHubTab === 'map') {
+        this.renderMapSidebar();
+      } else {
+        const pct = Math.round(this.worldMap.getExploredRatio() * 100);
+        this.hubMapExploredBadgeEl.textContent = `${pct}%`;
+        this.renderCraftModal(state);
+      }
     } else if (this.directoryOpen) {
       this.renderDirectoryModal(state);
     } else if (this.buildOpen) {

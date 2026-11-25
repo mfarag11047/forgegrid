@@ -1137,14 +1137,100 @@ kbd {
   overflow: hidden;
 }
 
+/* Unified Runner Terminal Shell (Inventory & Gear + Tactical World Map) */
+.runner-hub-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(1060px, 95vw);
+  height: min(780px, 90vh);
+  max-height: 90vh;
+}
+
+.runner-hub-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(16, 20, 27, 0.96);
+  border: 1px solid rgba(236, 239, 242, 0.28);
+  border-top: 3px solid #b8e617;
+  border-radius: 2px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.runner-hub-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(236, 239, 242, 0.2);
+  color: #9aa7b8;
+  padding: 7px 14px;
+  border-radius: 2px;
+  cursor: pointer;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.hub-tab:hover {
+  background: rgba(184, 230, 23, 0.12);
+  color: #eceff2;
+  border-color: rgba(184, 230, 23, 0.45);
+}
+
+.hub-tab.active {
+  background: rgba(184, 230, 23, 0.18);
+  color: #f4f7fa;
+  border-color: #b8e617;
+  box-shadow: inset 0 -2px 0 #b8e617;
+}
+
+.hub-tab-code {
+  color: #b8e617;
+  font-size: 10px;
+  opacity: 0.9;
+}
+
+.hub-tab-badge {
+  font-size: 10px;
+  color: #15d4b6;
+  background: rgba(21, 212, 182, 0.14);
+  border: 1px solid rgba(21, 212, 182, 0.4);
+  padding: 1px 6px;
+  border-radius: 2px;
+}
+
+.runner-hub-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Two-Panel Inventory + Character Body Equipment Layout */
 .inv-char-shell {
   display: grid;
-  grid-template-columns: 500px 440px;
+  grid-template-columns: 1fr 440px;
   gap: 14px;
-  width: min(954px, 95vw);
-  height: min(740px, 88vh);
-  max-height: 88vh;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.inv-char-shell.hidden {
+  display: none;
 }
 
 .inv-char-shell .modal-card {
@@ -1154,6 +1240,458 @@ kbd {
   max-height: 100%;
   overflow: hidden;
   padding: 16px 18px;
+}
+
+/* Interactive Tactical World Map Layout */
+.tactical-map-shell {
+  display: grid;
+  grid-template-columns: 1fr 296px;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.tactical-map-shell.hidden {
+  display: none;
+}
+
+.tactical-map-shell .modal-card {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.map-viewport-card {
+  display: flex;
+  flex-direction: column;
+  padding: 10px !important;
+}
+
+.map-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #0d1118;
+  border: 1px solid rgba(236, 239, 242, 0.22);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+#tactical-map-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.map-hud-strip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.map-hud-pill {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #dce4ec;
+  background: rgba(13, 17, 24, 0.86);
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  padding: 3px 8px;
+  border-radius: 2px;
+}
+
+.map-hud-pill.accent {
+  border-left: 3px solid #b8e617;
+  color: #f1f5f9;
+}
+
+.map-hud-pill.teal {
+  color: #15d4b6;
+  border-color: rgba(21, 212, 182, 0.45);
+}
+
+.map-controls-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 5px;
+}
+
+.map-ctrl-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  background: rgba(16, 21, 29, 0.9);
+  border: 1px solid rgba(236, 239, 242, 0.28);
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.map-ctrl-btn.wide {
+  font-size: 10.5px;
+  text-transform: uppercase;
+}
+
+.map-ctrl-btn:hover {
+  background: rgba(184, 230, 23, 0.2);
+  border-color: #b8e617;
+  color: #b8e617;
+}
+
+.map-hover-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+  min-width: 190px;
+  max-width: 255px;
+  background: rgba(14, 18, 26, 0.95);
+  border: 1px solid rgba(236, 239, 242, 0.34);
+  border-left: 3px solid #b8e617;
+  border-radius: 2px;
+  padding: 7px 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65);
+  font-family: Consolas, monospace;
+}
+
+.map-hover-tooltip.hidden {
+  display: none;
+}
+
+.map-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+}
+
+.map-tip-head img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.map-tip-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-transform: uppercase;
+}
+
+.map-tip-sub {
+  font-size: 10.5px;
+  color: #15d4b6;
+  margin-bottom: 2px;
+}
+
+.map-tip-detail {
+  font-size: 10px;
+  color: #9aa7b8;
+}
+
+.map-viewport-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: #9aa7b8;
+  padding: 2px 2px 0;
+}
+
+.map-viewport-footer strong {
+  color: #dce4ec;
+}
+
+.map-topo-note {
+  color: #79a7bc;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.map-sidebar-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.map-sidebar-head {
+  padding-bottom: 8px;
+}
+
+.map-waypoint-card {
+  background: rgba(15, 20, 28, 0.9);
+  border: 1px solid rgba(236, 239, 242, 0.18);
+  border-left: 3px solid #64748b;
+  border-radius: 2px;
+  padding: 8px 10px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #9aa7b8;
+  flex-shrink: 0;
+}
+
+.map-waypoint-card.active {
+  border-left-color: #b8e617;
+  border-color: rgba(184, 230, 23, 0.35);
+  color: #eceff2;
+}
+
+.map-wp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-wp-title {
+  font-weight: 700;
+  color: #b8e617;
+  font-size: 11.5px;
+  text-transform: uppercase;
+}
+
+.map-wp-sub {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.map-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #b7c2ce;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgba(236, 239, 242, 0.14);
+  padding-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.map-section-hint {
+  font-size: 9.5px;
+  color: #15d4b6;
+}
+
+.map-scanned-list {
+  flex: 1;
+  min-height: 110px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 3px;
+}
+
+.map-scanned-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #7c8a9b;
+  background: rgba(13, 17, 24, 0.6);
+  border: 1px dashed rgba(236, 239, 242, 0.16);
+  border-radius: 2px;
+  line-height: 1.5;
+}
+
+.map-scanned-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: rgba(18, 24, 33, 0.9);
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-left: 3px solid #38bdf8;
+  border-radius: 2px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.map-scanned-row:hover {
+  background: rgba(184, 230, 23, 0.12);
+  border-color: rgba(184, 230, 23, 0.5);
+}
+
+.map-scanned-row.pinned {
+  background: rgba(184, 230, 23, 0.16);
+  border-color: #b8e617;
+}
+
+.map-scanned-row img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.map-scanned-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.map-scanned-name {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-scanned-meta {
+  font-size: 10px;
+  color: #9aa7b8;
+  display: flex;
+  gap: 6px;
+}
+
+.map-purity-pure {
+  color: #b8e617;
+  font-weight: 700;
+}
+
+.map-purity-normal {
+  color: #38bdf8;
+}
+
+.map-purity-impure {
+  color: #94a3b8;
+}
+
+.map-scanned-dist {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #15d4b6;
+  white-space: nowrap;
+}
+
+.map-biomes-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.map-biome-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: #dce4ec;
+}
+
+.map-biome-item.locked {
+  color: #64748b;
+}
+
+.map-biome-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.map-biome-item.locked .map-biome-swatch {
+  background: #1d2633 !important;
+  border-style: dashed;
+  border-color: rgba(130, 178, 198, 0.45);
+}
+
+.map-layer-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.map-layer-btn {
+  padding: 5px 7px;
+  background: rgba(15, 20, 28, 0.85);
+  border: 1px solid rgba(236, 239, 242, 0.2);
+  color: #7c8a9b;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.map-layer-btn.active {
+  background: rgba(21, 212, 182, 0.16);
+  border-color: rgba(21, 212, 182, 0.65);
+  color: #e6fffa;
+}
+
+/* Compass Waypoint Marker Pin (set from Tactical World Map) */
+.compass-waypoint-pin {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.compass-waypoint-diamond {
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+  background: rgba(184, 230, 23, 0.28);
+  border: 2px solid #b8e617;
+  box-shadow: 0 0 8px rgba(184, 230, 23, 0.75);
+}
+
+.compass-waypoint-pin.aligned .compass-waypoint-diamond {
+  background: #b8e617;
+  box-shadow: 0 0 14px #b8e617;
+}
+
+.compass-waypoint-pin.off-axis {
+  opacity: 0.72;
+}
+
+.compass-waypoint-dist {
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: #b8e617;
+  background: rgba(13, 17, 24, 0.88);
+  padding: 0 4px;
+  border-radius: 2px;
+  white-space: nowrap;
 }
 
 .panel-title-wrap {
@@ -1454,9 +1992,9 @@ kbd {
 }
 
 @media (max-width: 980px) {
-  .inv-char-shell {
+  .inv-char-shell,
+  .tactical-map-shell {
     grid-template-columns: 1fr;
-    height: 92vh;
     overflow-y: auto;
   }
 }

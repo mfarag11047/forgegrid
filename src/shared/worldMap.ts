@@ -1,0 +1,335 @@
+import { BiomeId, getBiomeAt, WORLD_PLAYABLE_RADIUS } from './worldGen';
+
+/**
+ * Headless Tactical World Map state:
+ * - Soft-edged Fog of War exploration grid across the 680m Tau Ceti IV basin
+ * - Biome discovery tracking (unlocks biome names & regional detail as player explores)
+ * - Pulse-scanned resource node markers (persist on map & animate during active scan pulses)
+ * - Optional player navigation waypoint synced with the HUD directional compass
+ *
+ * Strictly zero Three.js or DOM dependencies so headless tests can verify all logic directly.
+ */
+
+export const MAP_HALF_SPAN = 340; // covers [-340m, +340m] in X and Z (encloses 324m playable basin + outer rim)
+export const MAP_WORLD_SPAN = MAP_HALF_SPAN * 2;
+export const FOG_GRID_SIZE = 136; // 5m per fog cell (136 x 136 = 18,496 bytes)
+export const FOG_CELL_SIZE = MAP_WORLD_SPAN / FOG_GRID_SIZE; // 5.0m
+
+export const EXPLORE_CORE_RADIUS = 44; // Full 100% clarity radius around the Runner
+export const EXPLORE_FADE_RADIUS = 62; // Outer soft feather falloff radius for organic fog edges
+
+export interface BiomeMapMeta {
+  id: BiomeId;
+  name: string;
+  shortName: string;
+  color: string;
+  anchorX: number;
+  anchorZ: number;
+}
+
+export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
+  starter_meadow: {
+    id: 'starter_meadow',
+    name: 'Titan Forest Valley',
+    shortName: 'TITAN VALLEY',
+    color: '#8fb877',
+    anchorX: 0,
+    anchorZ: 18,
+  },
+  basalt_ridge: {
+    id: 'basalt_ridge',
+    name: 'Obsidian Basalt Ridge',
+    shortName: 'BASALT RIDGE',
+    color: '#5f6b78',
+    anchorX: -145,
+    anchorZ: -135,
+  },
+  marsh_lagoon: {
+    id: 'marsh_lagoon',
+    name: 'Spire Coast Lagoons',
+    shortName: 'SPIRE LAGOONS',
+    color: '#5ea89b',
+    anchorX: 145,
+    anchorZ: -125,
+  },
+  amber_canyon: {
+    id: 'amber_canyon',
+    name: 'Amber Spire Canyon',
+    shortName: 'AMBER CANYON',
+    color: '#d48b55',
+    anchorX: 145,
+    anchorZ: 135,
+  },
+  cryo_timber: {
+    id: 'cryo_timber',
+    name: 'Crimson Bamboo Basin',
+    shortName: 'CRIMSON BASIN',
+    color: '#b06d72',
+    anchorX: -145,
+    anchorZ: 135,
+  },
+};
+
+export const BIOME_ORDER: BiomeId[] = [
+  'starter_meadow',
+  'basalt_ridge',
+  'marsh_lagoon',
+  'amber_canyon',
+  'cryo_timber',
+];
+
+export interface ScannedMapNode {
+  id: string;
+  resource: string;
+  name: string;
+  purity: 'impure' | 'normal' | 'pure';
+  color: string;
+  wx: number;
+  wz: number;
+  lastScannedAtSec: number;
+  scanCount: number;
+}
+
+export interface MapScanWaveState {
+  originX: number;
+  originZ: number;
+  currentRadius: number;
+  maxRadius: number;
+  active: boolean;
+  completedAtSec: number | null;
+}
+
+export interface MapWaypoint {
+  wx: number;
+  wz: number;
+  label: string;
+  color: string;
+  resource?: string;
+  purity?: 'impure' | 'normal' | 'pure';
+}
+
+export function worldToFogCell(wx: number, wz: number): { cx: number; cz: number } {
+  const cx = Math.floor((wx + MAP_HALF_SPAN) / FOG_CELL_SIZE);
+  const cz = Math.floor((wz + MAP_HALF_SPAN) / FOG_CELL_SIZE);
+  return { cx, cz };
+}
+
+export function fogCellCenterToWorld(cx: number, cz: number): { wx: number; wz: number } {
+  return {
+    wx: -MAP_HALF_SPAN + (cx + 0.5) * FOG_CELL_SIZE,
+    wz: -MAP_HALF_SPAN + (cz + 0.5) * FOG_CELL_SIZE,
+  };
+}
+
+export function formatCompassBearing(dx: number, dz: number): { deg: number; cardinal: string } {
+  const deg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const cardinal = dirs[Math.round(deg / 45) % 8];
+  return { deg, cardinal };
+}
+
+export class WorldMapTracker {
+  /** Soft-feathered 0..255 reveal mask for each 5m x 5m fog cell */
+  public readonly fogGrid = new Uint8Array(FOG_GRID_SIZE * FOG_GRID_SIZE);
+  public fogVersion = 0;
+
+  private readonly playableCellCount: number;
+  private exploredPlayableCells = 0;
+  private readonly discoveredBiomes = new Set<BiomeId>();
+  private readonly scannedNodes = new Map<string, ScannedMapNode>();
+  private scanWave: MapScanWaveState | null = null;
+  private waypoint: MapWaypoint | null = null;
+
+  private lastRevealX = Number.NaN;
+  private lastRevealZ = Number.NaN;
+
+  constructor() {
+    let playable = 0;
+    const playableR = WORLD_PLAYABLE_RADIUS - 14; // interior navigable basin (~310m radius)
+    for (let cz = 0; cz < FOG_GRID_SIZE; cz++) {
+      for (let cx = 0; cx < FOG_GRID_SIZE; cx++) {
+        const { wx, wz } = fogCellCenterToWorld(cx, cz);
+        if (Math.hypot(wx, wz) <= playableR) playable++;
+      }
+    }
+    this.playableCellCount = Math.max(1, playable);
+  }
+
+  /**
+   * Reveals fog-of-war around world position `(wx, wz)` with a smooth feathered edge.
+   * Skips redundant full stamps if the player moved less than `minStepM` since the last reveal.
+   * Returns `true` if any fog cells increased in visibility.
+   */
+  public revealAround(
+    wx: number,
+    wz: number,
+    coreRadius = EXPLORE_CORE_RADIUS,
+    fadeRadius = EXPLORE_FADE_RADIUS,
+    minStepM = 2.0
+  ): boolean {
+    if (
+      !Number.isNaN(this.lastRevealX) &&
+      minStepM > 0 &&
+      Math.hypot(wx - this.lastRevealX, wz - this.lastRevealZ) < minStepM
+    ) {
+      return false;
+    }
+    this.lastRevealX = wx;
+    this.lastRevealZ = wz;
+
+    const minCx = Math.max(0, Math.floor((wx - fadeRadius + MAP_HALF_SPAN) / FOG_CELL_SIZE));
+    const maxCx = Math.min(FOG_GRID_SIZE - 1, Math.floor((wx + fadeRadius + MAP_HALF_SPAN) / FOG_CELL_SIZE));
+    const minCz = Math.max(0, Math.floor((wz - fadeRadius + MAP_HALF_SPAN) / FOG_CELL_SIZE));
+    const maxCz = Math.min(FOG_GRID_SIZE - 1, Math.floor((wz + fadeRadius + MAP_HALF_SPAN) / FOG_CELL_SIZE));
+
+    const playableR = WORLD_PLAYABLE_RADIUS - 14;
+    const featherSpan = Math.max(0.001, fadeRadius - coreRadius);
+    let changed = false;
+
+    // Discover the biome the player is standing in (plus immediate sightline edge)
+    this.discoveredBiomes.add(getBiomeAt(wx, wz));
+
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const cellZ = -MAP_HALF_SPAN + (cz + 0.5) * FOG_CELL_SIZE;
+      const dz = cellZ - wz;
+      const rowOffset = cz * FOG_GRID_SIZE;
+
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const cellX = -MAP_HALF_SPAN + (cx + 0.5) * FOG_CELL_SIZE;
+        const dx = cellX - wx;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= fadeRadius) continue;
+
+        let alpha = 1;
+        if (dist > coreRadius) {
+          const t = (dist - coreRadius) / featherSpan;
+          // Smoothstep falloff for soft organic fog edge
+          alpha = 1 - t * t * (3 - 2 * t);
+        }
+        const nextVal = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+        const idx = rowOffset + cx;
+        const prevVal = this.fogGrid[idx];
+        if (nextVal > prevVal) {
+          this.fogGrid[idx] = nextVal;
+          changed = true;
+          // Count cell once it crosses the 35% explored visibility threshold
+          if (prevVal < 90 && nextVal >= 90) {
+            if (Math.hypot(cellX, cellZ) <= playableR) {
+              this.exploredPlayableCells++;
+            }
+            if (dist <= coreRadius * 0.92) {
+              this.discoveredBiomes.add(getBiomeAt(cellX, cellZ));
+            }
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      this.fogVersion++;
+    }
+    return changed;
+  }
+
+  /** Bilinear-interpolated visibility in `[0, 1]` at world coordinate `(wx, wz)`. */
+  public getVisibilityAt(wx: number, wz: number): number {
+    const fx = (wx + MAP_HALF_SPAN) / FOG_CELL_SIZE - 0.5;
+    const fz = (wz + MAP_HALF_SPAN) / FOG_CELL_SIZE - 0.5;
+    const x0 = Math.floor(fx);
+    const z0 = Math.floor(fz);
+    const tx = fx - x0;
+    const tz = fz - z0;
+
+    const sample = (cx: number, cz: number): number => {
+      if (cx < 0 || cz < 0 || cx >= FOG_GRID_SIZE || cz >= FOG_GRID_SIZE) return 0;
+      return this.fogGrid[cz * FOG_GRID_SIZE + cx] / 255;
+    };
+
+    const v00 = sample(x0, z0);
+    const v10 = sample(x0 + 1, z0);
+    const v01 = sample(x0, z0 + 1);
+    const v11 = sample(x0 + 1, z0 + 1);
+
+    const vx0 = v00 + (v10 - v00) * tx;
+    const vx1 = v01 + (v11 - v01) * tx;
+    return vx0 + (vx1 - vx0) * tz;
+  }
+
+  public isExplored(wx: number, wz: number, threshold = 0.3): boolean {
+    return this.getVisibilityAt(wx, wz) >= threshold;
+  }
+
+  public getExploredRatio(): number {
+    return Math.max(0, Math.min(1, this.exploredPlayableCells / this.playableCellCount));
+  }
+
+  public isBiomeDiscovered(biome: BiomeId): boolean {
+    return this.discoveredBiomes.has(biome);
+  }
+
+  public getDiscoveredBiomes(): BiomeId[] {
+    return BIOME_ORDER.filter((b) => this.discoveredBiomes.has(b));
+  }
+
+  /** Registers or refreshes a resource node revealed by a Telemetry Scanner pulse wave. */
+  public recordScannedNode(node: {
+    id: string;
+    resource: string;
+    name: string;
+    purity: 'impure' | 'normal' | 'pure';
+    color: string;
+    wx: number;
+    wz: number;
+    scannedAtSec: number;
+  }): ScannedMapNode {
+    const existing = this.scannedNodes.get(node.id);
+    if (existing) {
+      existing.lastScannedAtSec = Math.max(existing.lastScannedAtSec, node.scannedAtSec);
+      existing.scanCount += 1;
+      existing.color = node.color;
+      existing.name = node.name;
+      return existing;
+    }
+    const created: ScannedMapNode = {
+      id: node.id,
+      resource: node.resource,
+      name: node.name,
+      purity: node.purity,
+      color: node.color,
+      wx: node.wx,
+      wz: node.wz,
+      lastScannedAtSec: node.scannedAtSec,
+      scanCount: 1,
+    };
+    this.scannedNodes.set(node.id, created);
+    return created;
+  }
+
+  public getScannedNodes(): ScannedMapNode[] {
+    return Array.from(this.scannedNodes.values());
+  }
+
+  public hasScannedNode(id: string): boolean {
+    return this.scannedNodes.has(id);
+  }
+
+  public getScannedNodeCount(): number {
+    return this.scannedNodes.size;
+  }
+
+  public updateScanWave(wave: MapScanWaveState | null): void {
+    this.scanWave = wave;
+  }
+
+  public getScanWave(): MapScanWaveState | null {
+    return this.scanWave;
+  }
+
+  public setWaypoint(wp: MapWaypoint | null): void {
+    this.waypoint = wp;
+  }
+
+  public getWaypoint(): MapWaypoint | null {
+    return this.waypoint;
+  }
+}

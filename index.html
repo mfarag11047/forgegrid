@@ -35,6 +35,7 @@
           <div class="compass-viewport">
             <div id="compass-ticks" class="compass-layer"></div>
             <div id="compass-pings" class="compass-layer"></div>
+            <div id="compass-waypoint-layer" class="compass-layer"></div>
           </div>
         </div>
         <div id="compass-lock-callout" class="compass-lock-callout hidden"></div>
@@ -124,110 +125,193 @@
       </div>
     </div>
 
-    <!-- Inventory & Runner Body Equipment Modal ([Tab] / [I]) -->
+    <!-- Unified Runner Terminal Modal: Inventory & Character + Tactical World Map ([Tab] / [I]) -->
     <div id="craft-modal" class="modal hidden">
-      <div class="inv-char-shell">
-        <!-- Left Panel: Inventory (Equipment Shortcuts + All Items Grid + Sort) -->
-        <div class="modal-card inv-panel">
-          <div class="modal-header">
-            <div class="panel-title-wrap">
-              <h2>// INVENTORY</h2>
-              <span id="inv-slot-count" class="badge">0 / 0</span>
-            </div>
-            <button id="btn-switch-directory" class="btn secondary btn-compact" title="Open Item & Recipe Directory [C]">
-              Directory [C]
+      <div class="runner-hub-shell">
+        <!-- Top Switcher Bar (remembers last active view when toggled via [Tab] / [I]) -->
+        <div class="runner-hub-topbar">
+          <div class="runner-hub-tabs" role="tablist" aria-label="Runner Terminal Views">
+            <button id="btn-hub-tab-inventory" class="hub-tab active" role="tab" aria-selected="true">
+              <span class="hub-tab-code">01</span>
+              <span>INVENTORY &amp; GEAR</span>
+            </button>
+            <button id="btn-hub-tab-map" class="hub-tab" role="tab" aria-selected="false">
+              <span class="hub-tab-code">02</span>
+              <span>TACTICAL MAP</span>
+              <span id="hub-map-explored-badge" class="hub-tab-badge">0%</span>
             </button>
           </div>
-
-          <div class="inv-section-label">Equipment Shortcuts:</div>
-          <div id="equip-shortcuts-grid" class="inv-grid cols-6 equip-shortcuts-row"></div>
-
-          <div class="inv-section-label">All Items:</div>
-          <div id="inventory-list" class="inv-grid cols-6 inv-main-grid"></div>
-
-          <div class="inv-footer-bar">
-            <button id="btn-sort-inventory" class="btn secondary btn-sort">⇅ Sort</button>
-            <span class="inv-footer-hint">Click any gear icon to equip / swap</span>
+          <div class="runner-hub-actions">
+            <button id="btn-switch-directory" class="btn secondary btn-compact" title="Open Item &amp; Recipe Directory [C]">
+              Directory [C]
+            </button>
+            <button id="craft-close" class="icon-btn" title="Close [Tab / Esc]">&times;</button>
           </div>
         </div>
 
-        <!-- Right Panel: Character Body Equipment Slots (HEAD / BODY / HANDS / BACK / LEGS) -->
-        <div class="modal-card char-panel">
-          <div class="modal-header">
-            <h2>// CHARACTER</h2>
-            <button id="craft-close" class="icon-btn">&times;</button>
-          </div>
-
-          <div class="character-stage">
-            <!-- Tactical Tau Ceti Runner Humanoid Silhouette -->
-            <svg class="character-silhouette" viewBox="0 0 240 420" aria-hidden="true">
-              <defs>
-                <linearGradient id="runnerSilGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#8b95a3" stop-opacity="0.72" />
-                  <stop offset="55%" stop-color="#6b7584" stop-opacity="0.62" />
-                  <stop offset="100%" stop-color="#4e5866" stop-opacity="0.52" />
-                </linearGradient>
-              </defs>
-              <!-- Helmet & Antenna -->
-              <path
-                fill="url(#runnerSilGrad)"
-                d="M126 16 L130 6 L133 7 L130 18
-                   C142 21 151 31 151 45 C151 56 146 65 138 70 L138 77
-                   L162 84 C174 88 182 99 185 113 L194 166 L201 207
-                   C202 214 198 221 193 224 L188 229 L183 221 L184 210
-                   L173 168 L167 132 L163 176 L167 216
-                   L176 286 L185 362 L195 375 C199 380 198 388 190 390
-                   L168 391 C160 391 156 385 156 378 L153 356 L140 286
-                   L129 238 L121 238 L112 288 L100 358 L98 378
-                   C97 385 93 391 85 391 L62 390 C54 388 53 380 57 375
-                   L68 362 L75 286 L83 216 L87 176 L83 132
-                   L77 168 L66 210 L67 221 L62 229 L57 224
-                   C52 221 48 214 49 207 L56 166 L65 113
-                   C68 99 76 88 88 84 L112 77 L112 70
-                   C104 65 99 56 99 45 C99 30 110 18 125 16 Z"
-              />
-              <!-- Subtle Tech Visor & Chest Harness Lines -->
-              <path
-                fill="none"
-                stroke="#14181f"
-                stroke-width="2"
-                stroke-opacity="0.45"
-                d="M107 43 Q125 48 143 43 M96 95 L154 95 M106 95 L112 168 M144 95 L138 168 M92 178 L158 178"
-              />
-            </svg>
-
-            <!-- HEAD Slot (Top-Left) -->
-            <div class="equip-zone equip-zone-head">
-              <div class="equip-zone-label">HEAD</div>
-              <div id="equip-slot-head" class="equip-single-slot"></div>
+        <!-- View 1: Inventory & Runner Body Equipment -->
+        <div id="hub-view-inventory" class="inv-char-shell">
+          <!-- Left Panel: Inventory (Equipment Shortcuts + All Items Grid + Sort) -->
+          <div class="modal-card inv-panel">
+            <div class="modal-header">
+              <div class="panel-title-wrap">
+                <h2>// INVENTORY</h2>
+                <span id="inv-slot-count" class="badge">0 / 0</span>
+              </div>
             </div>
 
-            <!-- BODY Slot (Top-Right) -->
-            <div class="equip-zone equip-zone-body">
-              <div class="equip-zone-label">BODY</div>
-              <div id="equip-slot-body" class="equip-single-slot"></div>
-            </div>
+            <div class="inv-section-label">Equipment Shortcuts:</div>
+            <div id="equip-shortcuts-grid" class="inv-grid cols-6 equip-shortcuts-row"></div>
 
-            <!-- HANDS Multi-Slot Cluster (Middle-Left, 3x2) -->
-            <div class="equip-zone equip-zone-hands">
-              <div class="equip-zone-label">HANDS</div>
-              <div id="equip-slot-hands" class="equip-hands-grid"></div>
-            </div>
+            <div class="inv-section-label">All Items:</div>
+            <div id="inventory-list" class="inv-grid cols-6 inv-main-grid"></div>
 
-            <!-- BACK Slot (Middle-Right) -->
-            <div class="equip-zone equip-zone-back">
-              <div class="equip-zone-label">BACK</div>
-              <div id="equip-slot-back" class="equip-single-slot"></div>
-            </div>
-
-            <!-- LEGS Slot (Bottom-Left) -->
-            <div class="equip-zone equip-zone-legs">
-              <div class="equip-zone-label">LEGS</div>
-              <div id="equip-slot-legs" class="equip-single-slot"></div>
+            <div class="inv-footer-bar">
+              <button id="btn-sort-inventory" class="btn secondary btn-sort">⇅ Sort</button>
+              <span class="inv-footer-hint">Click any gear icon to equip / swap</span>
             </div>
           </div>
 
-          <div id="char-stats-bar" class="char-stats-bar"></div>
+          <!-- Right Panel: Character Body Equipment Slots (HEAD / BODY / HANDS / BACK / LEGS) -->
+          <div class="modal-card char-panel">
+            <div class="modal-header">
+              <h2>// CHARACTER</h2>
+            </div>
+
+            <div class="character-stage">
+              <!-- Tactical Tau Ceti Runner Humanoid Silhouette -->
+              <svg class="character-silhouette" viewBox="0 0 240 420" aria-hidden="true">
+                <defs>
+                  <linearGradient id="runnerSilGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#8b95a3" stop-opacity="0.72" />
+                    <stop offset="55%" stop-color="#6b7584" stop-opacity="0.62" />
+                    <stop offset="100%" stop-color="#4e5866" stop-opacity="0.52" />
+                  </linearGradient>
+                </defs>
+                <!-- Helmet & Antenna -->
+                <path
+                  fill="url(#runnerSilGrad)"
+                  d="M126 16 L130 6 L133 7 L130 18
+                     C142 21 151 31 151 45 C151 56 146 65 138 70 L138 77
+                     L162 84 C174 88 182 99 185 113 L194 166 L201 207
+                     C202 214 198 221 193 224 L188 229 L183 221 L184 210
+                     L173 168 L167 132 L163 176 L167 216
+                     L176 286 L185 362 L195 375 C199 380 198 388 190 390
+                     L168 391 C160 391 156 385 156 378 L153 356 L140 286
+                     L129 238 L121 238 L112 288 L100 358 L98 378
+                     C97 385 93 391 85 391 L62 390 C54 388 53 380 57 375
+                     L68 362 L75 286 L83 216 L87 176 L83 132
+                     L77 168 L66 210 L67 221 L62 229 L57 224
+                     C52 221 48 214 49 207 L56 166 L65 113
+                     C68 99 76 88 88 84 L112 77 L112 70
+                     C104 65 99 56 99 45 C99 30 110 18 125 16 Z"
+                />
+                <!-- Subtle Tech Visor & Chest Harness Lines -->
+                <path
+                  fill="none"
+                  stroke="#14181f"
+                  stroke-width="2"
+                  stroke-opacity="0.45"
+                  d="M107 43 Q125 48 143 43 M96 95 L154 95 M106 95 L112 168 M144 95 L138 168 M92 178 L158 178"
+                />
+              </svg>
+
+              <!-- HEAD Slot (Top-Left) -->
+              <div class="equip-zone equip-zone-head">
+                <div class="equip-zone-label">HEAD</div>
+                <div id="equip-slot-head" class="equip-single-slot"></div>
+              </div>
+
+              <!-- BODY Slot (Top-Right) -->
+              <div class="equip-zone equip-zone-body">
+                <div class="equip-zone-label">BODY</div>
+                <div id="equip-slot-body" class="equip-single-slot"></div>
+              </div>
+
+              <!-- HANDS Multi-Slot Cluster (Middle-Left, 3x2) -->
+              <div class="equip-zone equip-zone-hands">
+                <div class="equip-zone-label">HANDS</div>
+                <div id="equip-slot-hands" class="equip-hands-grid"></div>
+              </div>
+
+              <!-- BACK Slot (Middle-Right) -->
+              <div class="equip-zone equip-zone-back">
+                <div class="equip-zone-label">BACK</div>
+                <div id="equip-slot-back" class="equip-single-slot"></div>
+              </div>
+
+              <!-- LEGS Slot (Bottom-Left) -->
+              <div class="equip-zone equip-zone-legs">
+                <div class="equip-zone-label">LEGS</div>
+                <div id="equip-slot-legs" class="equip-single-slot"></div>
+              </div>
+            </div>
+
+            <div id="char-stats-bar" class="char-stats-bar"></div>
+          </div>
+        </div>
+
+        <!-- View 2: Interactive Tau Ceti IV Tactical World Map -->
+        <div id="hub-view-map" class="tactical-map-shell hidden">
+          <!-- Main Map Canvas Viewport -->
+          <div class="modal-card map-viewport-card">
+            <div class="map-canvas-wrap">
+              <canvas id="tactical-map-canvas"></canvas>
+
+              <!-- Top-Left Live Telemetry Strip -->
+              <div class="map-hud-strip">
+                <span id="map-hud-biome" class="map-hud-pill accent">TITAN FOREST VALLEY</span>
+                <span id="map-hud-coords" class="map-hud-pill">X 0 • Z 0 • ELEV 0m</span>
+                <span id="map-hud-explored" class="map-hud-pill teal">RECON 0%</span>
+              </div>
+
+              <!-- Top-Right Zoom & Center Controls -->
+              <div class="map-controls-bar">
+                <button id="map-btn-zoom-in" class="map-ctrl-btn" title="Zoom In">+</button>
+                <button id="map-btn-zoom-out" class="map-ctrl-btn" title="Zoom Out">&minus;</button>
+                <button id="map-btn-center" class="map-ctrl-btn wide" title="Center on Runner">◎ Center</button>
+                <button id="map-btn-reset" class="map-ctrl-btn wide" title="Full Basin View">Full</button>
+              </div>
+
+              <!-- Floating Cursor Hover Tooltip -->
+              <div id="map-hover-tooltip" class="map-hover-tooltip hidden"></div>
+            </div>
+
+            <div class="map-viewport-footer">
+              <span><strong>DRAG</strong> Pan &nbsp;•&nbsp; <strong>SCROLL</strong> Zoom &nbsp;•&nbsp; <strong>CLICK</strong> Set Compass Pin &nbsp;•&nbsp; <strong>RMB</strong> Clear Pin</span>
+              <span class="map-topo-note">UNEXPLORED = ORBITAL TOPOGRAPHY</span>
+            </div>
+          </div>
+
+          <!-- Right Tactical Cartography Sidebar -->
+          <div class="modal-card map-sidebar-card">
+            <div class="modal-header map-sidebar-head">
+              <h2>// TELEMETRY</h2>
+              <span id="map-scanned-count" class="badge">0 NODES</span>
+            </div>
+
+            <!-- Active Waypoint Tracker -->
+            <div id="map-waypoint-card" class="map-waypoint-card"></div>
+
+            <!-- Pulse-Scanned Resource Nodes List -->
+            <div class="map-section-head">
+              <span>SCANNED DEPOSITS</span>
+              <span class="map-section-hint">PULSE [V] TO SCAN</span>
+            </div>
+            <div id="map-scanned-list" class="map-scanned-list"></div>
+
+            <!-- Discovered Biomes Legend -->
+            <div class="map-section-head">
+              <span>BIOME SECTORS</span>
+            </div>
+            <div id="map-biomes-legend" class="map-biomes-legend"></div>
+
+            <!-- Map Layer Toggles -->
+            <div class="map-section-head">
+              <span>MAP LAYERS</span>
+            </div>
+            <div id="map-layer-toggles" class="map-layer-toggles"></div>
+          </div>
         </div>
       </div>
     </div>

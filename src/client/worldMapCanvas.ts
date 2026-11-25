@@ -1,0 +1,1536 @@
+import { BUILDINGS } from '../shared/recipes';
+import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
+import { TILE_SIZE, WorldState } from '../shared/types';
+import {
+  getBiomeAt,
+  getBiomeWeights,
+  getTerrainHeight,
+  MARATHON_OUTPOSTS,
+  MARSH_POOLS,
+  OutpostDef,
+  WORLD_LANDMARKS,
+  WORLD_PLAYABLE_RADIUS,
+  WORLD_STRUCTURES,
+} from '../shared/worldGen';
+import {
+  BIOME_MAP_META,
+  BIOME_ORDER,
+  FOG_GRID_SIZE,
+  formatCompassBearing,
+  MAP_HALF_SPAN,
+  MAP_WORLD_SPAN,
+  MapWaypoint,
+  ScannedMapNode,
+  WorldMapTracker,
+} from '../shared/worldMap';
+import { getItemIcon } from './itemIcons';
+
+const BAKE_SIZE = 512;
+
+export interface MapLayerVisibility {
+  resources: boolean;
+  factory: boolean;
+  outposts: boolean;
+  contours: boolean;
+}
+
+export interface MapHoverInfo {
+  screenX: number;
+  screenY: number;
+  wx: number;
+  wz: number;
+  elevation: number;
+  explored: boolean;
+  biomeName: string;
+  title: string;
+  subtitle: string;
+  detail: string;
+  accentColor: string;
+  iconUrl?: string;
+  distanceM: number;
+  cardinal: string;
+  kind: 'node' | 'outpost' | 'waypoint' | 'terrain';
+}
+
+interface RGB {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function hexToRgb(hex: string): RGB {
+  const n = parseInt(hex.replace('#', ''), 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function lerpRgb(a: RGB, b: RGB, t: number): RGB {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+  };
+}
+
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+const ACCENT_HEX: Record<OutpostDef['accent'] | 'magenta', string> = {
+  crimson: '#e62e4d',
+  acidLime: '#b8e617',
+  bioTeal: '#15d4b6',
+  magenta: '#d946ef',
+};
+
+/**
+ * Interactive 2D Marathon-styled Tactical World Map Canvas Renderer:
+ * - Lazily bakes two 512x512 offscreen cartography maps:
+ *   1) Unexplored Topographic Relief (general elevation contours & ridges visible everywhere)
+ *   2) Explored Biome & Detail Cartography (biome colors, lagoons, cliffs, landmarks & derelict structures)
+ * - Soft-feathered Fog-of-War compositing (re-composited only when fogVersion advances)
+ * - Live crisp 60fps vector overlay: player arrow & FOV cone, factory structures/machines/wires/ziplines,
+ *   revealed outposts, biome names, pulse-scanned resource nodes, active scan wave & compass waypoints.
+ */
+export class WorldMapRenderer {
+  private baked = false;
+  private unexploredCanvas!: HTMLCanvasElement;
+  private exploredCanvas!: HTMLCanvasElement;
+  private exploredNoContourCanvas!: HTMLCanvasElement;
+  private unexploredNoContourCanvas!: HTMLCanvasElement;
+  private fogMaskCanvas!: HTMLCanvasElement;
+  private fogMaskCtx!: CanvasRenderingContext2D;
+  private scratchExploredCanvas!: HTMLCanvasElement;
+  private scratchExploredCtx!: CanvasRenderingContext2D;
+  private compositeCanvas!: HTMLCanvasElement;
+  private compositeCtx!: CanvasRenderingContext2D;
+
+  private lastFogVersion = -1;
+  private lastContoursLayer = true;
+
+  // Camera state in world coordinates (center of viewport) + zoom multiplier (1.0 = full map fits)
+  public centerX = 0;
+  public centerZ = 0;
+  public zoom = 1.25;
+  public readonly minZoom = 1.0;
+  public readonly maxZoom = 5.5;
+
+  public layers: MapLayerVisibility = {
+    resources: true,
+    factory: true,
+    outposts: true,
+    contours: true,
+  };
+
+  // Drag / pointer interaction state
+  private isDragging = false;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragOriginCenterX = 0;
+  private dragOriginCenterZ = 0;
+  private dragMovedPx = 0;
+
+  private lastPlayerX = 0;
+  private lastPlayerZ = 0;
+  private lastPlayerYaw = 0;
+  private lastWorldState: WorldState | null = null;
+  private lastNowSec = 0;
+
+  // Cached HTMLImageElements for resource node icons
+  private iconCache = new Map<string, HTMLImageElement>();
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private tracker: WorldMapTracker,
+    private onHoverChange: (info: MapHoverInfo | null) => void,
+    private onWaypointChange: (wp: MapWaypoint | null) => void
+  ) {
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const before = this.screenToWorld(sx, sy, rect.width, rect.height);
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * factor));
+      const after = this.screenToWorld(sx, sy, rect.width, rect.height);
+      this.centerX += before.wx - after.wx;
+      this.centerZ += before.wz - after.wz;
+      this.clampCamera();
+      this.redrawImmediate();
+    }, { passive: false });
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 2) {
+        e.preventDefault();
+        if (this.tracker.getWaypoint()) {
+          this.tracker.setWaypoint(null);
+          this.onWaypointChange(null);
+          this.redrawImmediate();
+        }
+        return;
+      }
+      if (e.button !== 0) return;
+      this.isDragging = true;
+      this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
+      this.dragOriginCenterX = this.centerX;
+      this.dragOriginCenterZ = this.centerZ;
+      this.dragMovedPx = 0;
+      this.canvas.style.cursor = 'grabbing';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (this.isDragging) {
+        const dx = e.clientX - this.dragStartX;
+        const dy = e.clientY - this.dragStartY;
+        this.dragMovedPx = Math.max(this.dragMovedPx, Math.hypot(dx, dy));
+        const pxPerMeter = this.getPixelsPerMeter(rect.width, rect.height);
+        this.centerX = this.dragOriginCenterX - dx / pxPerMeter;
+        this.centerZ = this.dragOriginCenterZ - dy / pxPerMeter;
+        this.clampCamera();
+        this.redrawImmediate();
+        return;
+      }
+
+      if (e.target !== this.canvas) {
+        this.onHoverChange(null);
+        return;
+      }
+
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+        const hover = this.hitTest(sx, sy, rect.width, rect.height);
+        this.onHoverChange(hover);
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (!this.isDragging || e.button !== 0) return;
+      this.isDragging = false;
+      this.canvas.style.cursor = 'crosshair';
+
+      if (this.dragMovedPx < 6) {
+        const rect = this.canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+          this.handleMapClick(sx, sy, rect.width, rect.height);
+        }
+      }
+    });
+
+    this.canvas.addEventListener('mouseleave', () => {
+      if (!this.isDragging) {
+        this.onHoverChange(null);
+      }
+    });
+
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  public setZoom(nextZoom: number): void {
+    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, nextZoom));
+    this.clampCamera();
+    this.redrawImmediate();
+  }
+
+  public zoomBy(factor: number): void {
+    this.setZoom(this.zoom * factor);
+  }
+
+  public centerOn(wx: number, wz: number, targetZoom?: number): void {
+    this.centerX = wx;
+    this.centerZ = wz;
+    if (targetZoom !== undefined) {
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, targetZoom));
+    }
+    this.clampCamera();
+    this.redrawImmediate();
+  }
+
+  public resetView(): void {
+    this.centerX = 0;
+    this.centerZ = 0;
+    this.zoom = 1.0;
+    this.clampCamera();
+    this.redrawImmediate();
+  }
+
+  private clampCamera(): void {
+    const maxOffset = MAP_HALF_SPAN * (1 - 0.5 / this.zoom);
+    this.centerX = Math.max(-maxOffset, Math.min(maxOffset, this.centerX));
+    this.centerZ = Math.max(-maxOffset, Math.min(maxOffset, this.centerZ));
+  }
+
+  private getPixelsPerMeter(viewW: number, viewH: number): number {
+    const baseSize = Math.min(viewW, viewH);
+    return (baseSize * this.zoom) / MAP_WORLD_SPAN;
+  }
+
+  public worldToScreen(wx: number, wz: number, viewW: number, viewH: number): { sx: number; sy: number } {
+    const ppm = this.getPixelsPerMeter(viewW, viewH);
+    return {
+      sx: viewW * 0.5 + (wx - this.centerX) * ppm,
+      sy: viewH * 0.5 + (wz - this.centerZ) * ppm,
+    };
+  }
+
+  public screenToWorld(sx: number, sy: number, viewW: number, viewH: number): { wx: number; wz: number } {
+    const ppm = this.getPixelsPerMeter(viewW, viewH);
+    return {
+      wx: this.centerX + (sx - viewW * 0.5) / ppm,
+      wz: this.centerZ + (sy - viewH * 0.5) / ppm,
+    };
+  }
+
+  /** Lazily generates both 512x512 offscreen terrain base textures once (~25ms). */
+  private ensureBaked(): void {
+    if (this.baked) return;
+    this.baked = true;
+
+    this.unexploredCanvas = document.createElement('canvas');
+    this.unexploredCanvas.width = BAKE_SIZE;
+    this.unexploredCanvas.height = BAKE_SIZE;
+
+    this.unexploredNoContourCanvas = document.createElement('canvas');
+    this.unexploredNoContourCanvas.width = BAKE_SIZE;
+    this.unexploredNoContourCanvas.height = BAKE_SIZE;
+
+    this.exploredCanvas = document.createElement('canvas');
+    this.exploredCanvas.width = BAKE_SIZE;
+    this.exploredCanvas.height = BAKE_SIZE;
+
+    this.exploredNoContourCanvas = document.createElement('canvas');
+    this.exploredNoContourCanvas.width = BAKE_SIZE;
+    this.exploredNoContourCanvas.height = BAKE_SIZE;
+
+    this.fogMaskCanvas = document.createElement('canvas');
+    this.fogMaskCanvas.width = FOG_GRID_SIZE;
+    this.fogMaskCanvas.height = FOG_GRID_SIZE;
+    this.fogMaskCtx = this.fogMaskCanvas.getContext('2d')!;
+
+    this.scratchExploredCanvas = document.createElement('canvas');
+    this.scratchExploredCanvas.width = BAKE_SIZE;
+    this.scratchExploredCanvas.height = BAKE_SIZE;
+    this.scratchExploredCtx = this.scratchExploredCanvas.getContext('2d')!;
+
+    this.compositeCanvas = document.createElement('canvas');
+    this.compositeCanvas.width = BAKE_SIZE;
+    this.compositeCanvas.height = BAKE_SIZE;
+    this.compositeCtx = this.compositeCanvas.getContext('2d')!;
+
+    // Heightfield grid for clean contour + hillshade computation
+    const heights = new Float32Array(BAKE_SIZE * BAKE_SIZE);
+    const step = MAP_WORLD_SPAN / BAKE_SIZE;
+
+    for (let py = 0; py < BAKE_SIZE; py++) {
+      const wz = -MAP_HALF_SPAN + (py + 0.5) * step;
+      const row = py * BAKE_SIZE;
+      for (let px = 0; px < BAKE_SIZE; px++) {
+        const wx = -MAP_HALF_SPAN + (px + 0.5) * step;
+        heights[row + px] = getTerrainHeight(wx, wz);
+      }
+    }
+
+    // Palette matching chunkStreamer.ts 3D world biomes
+    const colStarter = hexToRgb('#8bb673');    // Titan Forest Valley mossy emerald
+    const colBasalt = hexToRgb('#596470');     // NW Obsidian Basalt Ridge
+    const colMarsh = hexToRgb('#71ae9e');      // NE Spire Coast sandy-teal
+    const colAmber = hexToRgb('#d48952');      // SE Amber Spire Canyon ochre
+    const colCryo = hexToRgb('#a66c71');       // SW Crimson Bamboo Jungle warm crimson-loam
+    const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
+    const colHill = hexToRgb('#7f8a72');
+    const colMountain = hexToRgb('#4f5c66');
+    const colPeak = hexToRgb('#9aa9b2');
+
+    // Unexplored topographic monochrome tactical slate ramp
+    const fogLow = hexToRgb('#121821');
+    const fogMid = hexToRgb('#1d2734');
+    const fogHigh = hexToRgb('#2d3b4d');
+    const fogPeak = hexToRgb('#45586d');
+
+    const unexpCtx = this.unexploredCanvas.getContext('2d')!;
+    const unexpNoCtx = this.unexploredNoContourCanvas.getContext('2d')!;
+    const expCtx = this.exploredCanvas.getContext('2d')!;
+    const expNoCtx = this.exploredNoContourCanvas.getContext('2d')!;
+
+    const unexpImg = unexpCtx.createImageData(BAKE_SIZE, BAKE_SIZE);
+    const unexpNoImg = unexpNoCtx.createImageData(BAKE_SIZE, BAKE_SIZE);
+    const expImg = expCtx.createImageData(BAKE_SIZE, BAKE_SIZE);
+    const expNoImg = expNoCtx.createImageData(BAKE_SIZE, BAKE_SIZE);
+
+    const uData = unexpImg.data;
+    const uNoData = unexpNoImg.data;
+    const eData = expImg.data;
+    const eNoData = expNoImg.data;
+
+    for (let py = 0; py < BAKE_SIZE; py++) {
+      const wz = -MAP_HALF_SPAN + (py + 0.5) * step;
+      const py0 = Math.max(0, py - 1);
+      const py1 = Math.min(BAKE_SIZE - 1, py + 1);
+      const row = py * BAKE_SIZE;
+
+      for (let px = 0; px < BAKE_SIZE; px++) {
+        const wx = -MAP_HALF_SPAN + (px + 0.5) * step;
+        const px0 = Math.max(0, px - 1);
+        const px1 = Math.min(BAKE_SIZE - 1, px + 1);
+
+        const h = heights[row + px];
+        const hL = heights[row + px0];
+        const hR = heights[row + px1];
+        const hU = heights[py0 * BAKE_SIZE + px];
+        const hD = heights[py1 * BAKE_SIZE + px];
+
+        const dhdx = (hR - hL) / (2 * step);
+        const dhdz = (hD - hU) / (2 * step);
+        const slope = Math.hypot(dhdx, dhdz);
+
+        // Directional NW sun hillshade (-0.65, 0.85, -0.55)
+        const nx = -dhdx;
+        const ny = 1.0;
+        const nz = -dhdz;
+        const invLen = 1 / Math.hypot(nx, ny, nz);
+        const dot = (nx * -0.58 + ny * 0.72 + nz * -0.52) * invLen;
+        const shade = Math.max(0.68, Math.min(1.26, 0.58 + dot * 0.62));
+
+        // Topographic contour crossing test (robust across steep & gentle slopes)
+        const minorInterval = 3.0;
+        const majorInterval = 9.0;
+        const bC = Math.floor(h / minorInterval);
+        const bR = Math.floor(hR / minorInterval);
+        const bD = Math.floor(hD / minorInterval);
+        const isMinorContour = h > 0.35 && (bC !== bR || bC !== bD);
+
+        const mC = Math.floor(h / majorInterval);
+        const mR = Math.floor(hR / majorInterval);
+        const mD = Math.floor(hD / majorInterval);
+        const isMajorContour = h > 0.35 && (mC !== mR || mC !== mD);
+
+        // --- 1. Unexplored General Topography Layer ---
+        let uCol: RGB;
+        if (h < 10) {
+          uCol = lerpRgb(fogLow, fogMid, h / 10);
+        } else if (h < 28) {
+          uCol = lerpRgb(fogMid, fogHigh, (h - 10) / 18);
+        } else {
+          uCol = lerpRgb(fogHigh, fogPeak, Math.min(1, (h - 28) / 38));
+        }
+
+        const uShade = 0.82 + (shade - 0.68) * 0.52;
+        let ur = uCol.r * uShade;
+        let ug = uCol.g * uShade;
+        let ub = uCol.b * uShade;
+
+        // Subtle orbital scanline hatching on unexplored fog
+        if ((px + py) % 8 === 0) {
+          ur *= 0.94;
+          ug *= 0.96;
+          ub *= 0.99;
+        }
+
+        const off = (row + px) * 4;
+        uNoData[off] = clampByte(ur);
+        uNoData[off + 1] = clampByte(ug);
+        uNoData[off + 2] = clampByte(ub);
+        uNoData[off + 3] = 255;
+
+        if (isMajorContour) {
+          ur = ur * 0.52 + 124 * 0.48;
+          ug = ug * 0.52 + 178 * 0.48;
+          ub = ub * 0.52 + 196 * 0.48;
+        } else if (isMinorContour) {
+          ur = ur * 0.78 + 98 * 0.22;
+          ug = ug * 0.78 + 144 * 0.22;
+          ub = ub * 0.78 + 162 * 0.22;
+        }
+
+        uData[off] = clampByte(ur);
+        uData[off + 1] = clampByte(ug);
+        uData[off + 2] = clampByte(ub);
+        uData[off + 3] = 255;
+
+        // --- 2. Explored Full-Detail Biome Layer ---
+        const bw = getBiomeWeights(wx, wz);
+        let eCol: RGB = {
+          r:
+            colStarter.r * bw.starter_meadow +
+            colBasalt.r * bw.basalt_ridge +
+            colMarsh.r * bw.marsh_lagoon +
+            colAmber.r * bw.amber_canyon +
+            colCryo.r * bw.cryo_timber,
+          g:
+            colStarter.g * bw.starter_meadow +
+            colBasalt.g * bw.basalt_ridge +
+            colMarsh.g * bw.marsh_lagoon +
+            colAmber.g * bw.amber_canyon +
+            colCryo.g * bw.cryo_timber,
+          b:
+            colStarter.b * bw.starter_meadow +
+            colBasalt.b * bw.basalt_ridge +
+            colMarsh.b * bw.marsh_lagoon +
+            colAmber.b * bw.amber_canyon +
+            colCryo.b * bw.cryo_timber,
+        };
+
+        if (h < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
+          const valleyGreenT = (1 - h / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
+          eCol = lerpRgb(eCol, colValleyLush, valleyGreenT);
+        }
+
+        if (h >= 8 && h < 20) {
+          eCol = lerpRgb(eCol, colHill, ((h - 8) / 12) * 0.42);
+        } else if (h >= 20 && h < 42) {
+          eCol = lerpRgb(eCol, colMountain, (h - 20) / 22);
+        } else if (h >= 42) {
+          eCol = lerpRgb(colMountain, colPeak, Math.min(1, (h - 42) / 26));
+        }
+
+        // Subtle natural ground stipple variation so flat valley floors look textured
+        const grain = 0.96 + 0.08 * Math.sin(wx * 0.37 + Math.cos(wz * 0.41) * 2.1);
+        let er = eCol.r * shade * grain;
+        let eg = eCol.g * shade * grain;
+        let eb = eCol.b * shade * grain;
+
+        // Steep cliff darkening for clear readable ledges
+        if (slope > 0.48) {
+          const cliffT = Math.min(0.32, (slope - 0.48) * 0.45);
+          er *= 1 - cliffT;
+          eg *= 1 - cliffT;
+          eb *= 1 - cliffT;
+        }
+
+        eNoData[off] = clampByte(er);
+        eNoData[off + 1] = clampByte(eg);
+        eNoData[off + 2] = clampByte(eb);
+        eNoData[off + 3] = 255;
+
+        if (isMajorContour) {
+          er *= 0.68;
+          eg *= 0.72;
+          eb *= 0.74;
+        } else if (isMinorContour) {
+          er *= 0.87;
+          eg *= 0.89;
+          eb *= 0.9;
+        }
+
+        eData[off] = clampByte(er);
+        eData[off + 1] = clampByte(eg);
+        eData[off + 2] = clampByte(eb);
+        eData[off + 3] = 255;
+      }
+    }
+
+    unexpCtx.putImageData(unexpImg, 0, 0);
+    unexpNoCtx.putImageData(unexpNoImg, 0, 0);
+    expCtx.putImageData(expImg, 0, 0);
+    expNoCtx.putImageData(expNoImg, 0, 0);
+
+    // Paint subtle playable boundary ring on both unexplored canvases
+    for (const ctx of [unexpCtx, unexpNoCtx]) {
+      this.paintBoundaryRing(ctx, 'rgba(138, 178, 198, 0.28)');
+    }
+
+    // Paint high-detail explored features (Marsh Pools, Landmarks, Derelict Structures) onto both explored canvases
+    for (const ctx of [expCtx, expNoCtx]) {
+      this.paintExploredCartographyDetails(ctx);
+      this.paintBoundaryRing(ctx, 'rgba(184, 230, 23, 0.36)');
+    }
+  }
+
+  private paintBoundaryRing(ctx: CanvasRenderingContext2D, stroke: string): void {
+    const cx = BAKE_SIZE * 0.5;
+    const cy = BAKE_SIZE * 0.5;
+    const rPx = (WORLD_PLAYABLE_RADIUS / MAP_WORLD_SPAN) * BAKE_SIZE;
+    ctx.save();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private paintExploredCartographyDetails(ctx: CanvasRenderingContext2D): void {
+    const toPx = (wx: number, wz: number) => ({
+      x: ((wx + MAP_HALF_SPAN) / MAP_WORLD_SPAN) * BAKE_SIZE,
+      y: ((wz + MAP_HALF_SPAN) / MAP_WORLD_SPAN) * BAKE_SIZE,
+    });
+    const scale = BAKE_SIZE / MAP_WORLD_SPAN;
+
+    // 1. Marsh Lagoon & Oasis Water Pools (crisp bio-teal bathymetry)
+    for (const pool of MARSH_POOLS) {
+      const p = toPx(pool.x, pool.z);
+      const rx = pool.rx * scale;
+      const rz = pool.rz * scale;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(pool.rot);
+
+      // Outer damp shoreline halo
+      ctx.fillStyle = 'rgba(42, 92, 88, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx + 1.8, rz + 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main shallow turquoise lagoon fill
+      ctx.fillStyle = '#268996';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, rz, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Deeper center bathymetry
+      ctx.fillStyle = '#186475';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 0.62, rz * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Luminous bio-teal shoreline edge
+      ctx.strokeStyle = 'rgba(130, 232, 224, 0.65)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, rz, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Natural Landmarks (Titan mega-trees, tiered spires, mesas, arches, crystal spires, coral shelves)
+    for (const lm of WORLD_LANDMARKS) {
+      const p = toPx(lm.x, lm.z);
+      const r = Math.max(2.4, 4.2 * lm.scale * scale);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      if (lm.kind === 'titan_tree') {
+        ctx.fillStyle = 'rgba(26, 66, 30, 0.72)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(116, 174, 82, 0.65)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      } else if (lm.kind === 'tiered_spire' || lm.kind === 'mesa_butte') {
+        ctx.fillStyle = lm.kind === 'mesa_butte' ? 'rgba(176, 102, 52, 0.8)' : 'rgba(64, 78, 86, 0.78)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(236, 239, 242, 0.42)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      } else if (lm.kind === 'crystal_spire') {
+        ctx.fillStyle = 'rgba(56, 218, 240, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.78, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.78, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else if (lm.kind === 'coral_reef_shelf') {
+        ctx.fillStyle = 'rgba(148, 84, 188, 0.76)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'crimson_cairn_grove') {
+        ctx.fillStyle = 'rgba(176, 54, 74, 0.74)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'basalt_columns') {
+        ctx.fillStyle = 'rgba(42, 48, 56, 0.82)';
+        ctx.fillRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
+      } else if (lm.kind === 'rock_arch') {
+        ctx.rotate(lm.rotY);
+        ctx.strokeStyle = 'rgba(230, 210, 178, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.2, 0);
+        ctx.lineTo(r * 1.2, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Major Derelict World Structures (Viaducts, Comms Arrays, Crash Hulls, Monolith Gates, Silos)
+    for (const st of WORLD_STRUCTURES) {
+      const p = toPx(st.x, st.z);
+      const accent = ACCENT_HEX[st.accent];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(st.rotY);
+      ctx.fillStyle = 'rgba(20, 24, 31, 0.82)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 0.9;
+      if (st.kind === 'crash_hull') {
+        ctx.fillRect(-4.5, -2.0, 9.0, 4.0);
+        ctx.strokeRect(-4.5, -2.0, 9.0, 4.0);
+      } else if (st.kind === 'monolith_gate') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
+        ctx.strokeRect(-2.8, -2.8, 5.6, 5.6);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Recomposites the Unexplored Topography + Explored Biome layers through the soft Fog-of-War mask. */
+  private ensureComposite(): void {
+    this.ensureBaked();
+    if (
+      this.lastFogVersion === this.tracker.fogVersion &&
+      this.lastContoursLayer === this.layers.contours
+    ) {
+      return;
+    }
+    this.lastFogVersion = this.tracker.fogVersion;
+    this.lastContoursLayer = this.layers.contours;
+
+    // 1. Update 136x136 fog alpha mask
+    const maskImg = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
+    const md = maskImg.data;
+    const fg = this.tracker.fogGrid;
+    for (let i = 0; i < fg.length; i++) {
+      const o = i * 4;
+      md[o] = 255;
+      md[o + 1] = 255;
+      md[o + 2] = 255;
+      md[o + 3] = fg[i];
+    }
+    this.fogMaskCtx.putImageData(maskImg, 0, 0);
+
+    // 2. Mask explored biome map with bilinearly smoothed fog alpha
+    const sCtx = this.scratchExploredCtx;
+    sCtx.globalCompositeOperation = 'source-over';
+    sCtx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.drawImage(
+      this.layers.contours ? this.exploredCanvas : this.exploredNoContourCanvas,
+      0,
+      0
+    );
+    sCtx.globalCompositeOperation = 'destination-in';
+    sCtx.drawImage(this.fogMaskCanvas, 0, 0, BAKE_SIZE, BAKE_SIZE);
+    sCtx.globalCompositeOperation = 'source-over';
+
+    // 3. Draw unexplored general topography base, then composite revealed biomes on top
+    const cCtx = this.compositeCtx;
+    cCtx.globalCompositeOperation = 'source-over';
+    cCtx.drawImage(
+      this.layers.contours ? this.unexploredCanvas : this.unexploredNoContourCanvas,
+      0,
+      0
+    );
+    cCtx.drawImage(this.scratchExploredCanvas, 0, 0);
+
+    // 4. Paint a subtle tactical recon frontier ring along the fog boundary
+    const frontierImg = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
+    const fd = frontierImg.data;
+    for (let i = 0; i < fg.length; i++) {
+      const v = fg[i];
+      if (v > 32 && v < 195) {
+        const edgeStrength = 1 - Math.abs(v - 114) / 82;
+        const o = i * 4;
+        fd[o] = 21;   // Bio-Teal recon frontier tint
+        fd[o + 1] = 212;
+        fd[o + 2] = 182;
+        fd[o + 3] = clampByte(edgeStrength * 72);
+      }
+    }
+    this.fogMaskCtx.putImageData(frontierImg, 0, 0);
+    cCtx.save();
+    cCtx.imageSmoothingEnabled = true;
+    cCtx.drawImage(this.fogMaskCanvas, 0, 0, BAKE_SIZE, BAKE_SIZE);
+    cCtx.restore();
+  }
+
+  private getCachedIcon(resourceId: string): HTMLImageElement {
+    let img = this.iconCache.get(resourceId);
+    if (!img) {
+      img = new Image();
+      img.src = getItemIcon(resourceId);
+      this.iconCache.set(resourceId, img);
+    }
+    return img;
+  }
+
+  private redrawImmediate(): void {
+    if (!this.lastWorldState) return;
+    this.render(
+      this.lastWorldState,
+      this.lastPlayerX,
+      this.lastPlayerZ,
+      this.lastPlayerYaw,
+      performance.now() / 1000
+    );
+  }
+
+  /** Renders the full tactical map into the viewport canvas. */
+  public render(
+    state: WorldState,
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    nowSec: number
+  ): void {
+    this.lastWorldState = state;
+    this.lastPlayerX = playerX;
+    this.lastPlayerZ = playerZ;
+    this.lastPlayerYaw = playerYaw;
+    this.lastNowSec = nowSec;
+
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 4 || rect.height <= 4) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    this.ensureComposite();
+
+    const ctx = this.canvas.getContext('2d')!;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const viewW = rect.width;
+    const viewH = rect.height;
+    const ppm = this.getPixelsPerMeter(viewW, viewH);
+
+    // 0. Background tactical void
+    ctx.fillStyle = '#0d1118';
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // 1. Draw composited Topography + Fog-of-War + Explored Biomes
+    const topLeft = this.worldToScreen(-MAP_HALF_SPAN, -MAP_HALF_SPAN, viewW, viewH);
+    const mapPxSize = MAP_WORLD_SPAN * ppm;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.compositeCanvas, topLeft.sx, topLeft.sy, mapPxSize, mapPxSize);
+
+    // 2. Subtle tactical 50m coordinate grid overlay
+    this.drawCoordinateGrid(ctx, viewW, viewH, ppm);
+
+    // 3. Discovered Biome Region Labels (fade in cleanly once explored!)
+    this.drawBiomeLabels(ctx, viewW, viewH);
+
+    // 4. Player Factory Infrastructure (structures, machines, belts, power lines, ziplines)
+    if (this.layers.factory) {
+      this.drawFactoryOverlay(ctx, state, viewW, viewH, ppm);
+    }
+
+    // 5. Explored Marathon Corporate Outposts
+    if (this.layers.outposts) {
+      this.drawOutpostsOverlay(ctx, viewW, viewH);
+    }
+
+    // 6. Active Expanding Telemetry Pulse Scan Wave
+    this.drawScanWaveOverlay(ctx, viewW, viewH, ppm, nowSec);
+
+    // 7. Pulse-Scanned Resource Nodes (ALWAYS visible once scanned, even over unexplored topo!)
+    if (this.layers.resources) {
+      this.drawScannedNodesOverlay(ctx, viewW, viewH, nowSec);
+    }
+
+    // 8. Active Tactical Waypoint + dashed heading vector from Runner
+    this.drawWaypointOverlay(ctx, playerX, playerZ, viewW, viewH, nowSec);
+
+    // 9. Runner Position Marker + Forward View Cone
+    this.drawRunnerMarker(ctx, playerX, playerZ, playerYaw, viewW, viewH);
+
+    // 10. Dynamic scale bar & N-up indicator drawn cleanly on canvas corners
+    this.drawScaleBar(ctx, viewW, viewH, ppm);
+
+    ctx.restore();
+  }
+
+  private drawCoordinateGrid(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    ppm: number
+  ): void {
+    const gridStepM = this.zoom >= 2.4 ? 25 : 50;
+    const minWorld = this.screenToWorld(0, 0, viewW, viewH);
+    const maxWorld = this.screenToWorld(viewW, viewH, viewW, viewH);
+    const startX = Math.max(-MAP_HALF_SPAN, Math.floor(minWorld.wx / gridStepM) * gridStepM);
+    const endX = Math.min(MAP_HALF_SPAN, Math.ceil(maxWorld.wx / gridStepM) * gridStepM);
+    const startZ = Math.max(-MAP_HALF_SPAN, Math.floor(minWorld.wz / gridStepM) * gridStepM);
+    const endZ = Math.min(MAP_HALF_SPAN, Math.ceil(maxWorld.wz / gridStepM) * gridStepM);
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(210, 228, 240, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let wx = startX; wx <= endX; wx += gridStepM) {
+      const { sx } = this.worldToScreen(wx, 0, viewW, viewH);
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, viewH);
+    }
+    for (let wz = startZ; wz <= endZ; wz += gridStepM) {
+      const { sy } = this.worldToScreen(0, wz, viewW, viewH);
+      ctx.moveTo(0, sy);
+      ctx.lineTo(viewW, sy);
+    }
+    ctx.stroke();
+
+    // Subtle origin crosshair at (0,0)
+    const origin = this.worldToScreen(0, 0, viewW, viewH);
+    if (origin.sx > -20 && origin.sx < viewW + 20 && origin.sy > -20 && origin.sy < viewH + 20) {
+      ctx.strokeStyle = 'rgba(184, 230, 23, 0.25)';
+      ctx.beginPath();
+      ctx.moveTo(origin.sx - 6, origin.sy);
+      ctx.lineTo(origin.sx + 6, origin.sy);
+      ctx.moveTo(origin.sx, origin.sy - 6);
+      ctx.lineTo(origin.sx, origin.sy + 6);
+      ctx.stroke();
+    }
+
+    // Cardinal direction labels along edges
+    if (ppm > 0) {
+      ctx.font = '700 10px Consolas, monospace';
+      ctx.fillStyle = 'rgba(184, 230, 23, 0.72)';
+      ctx.textAlign = 'center';
+      ctx.fillText('N', viewW * 0.5, 14);
+      ctx.fillStyle = 'rgba(200, 214, 228, 0.52)';
+      ctx.fillText('S', viewW * 0.5, viewH - 6);
+      ctx.textAlign = 'left';
+      ctx.fillText('W', 8, viewH * 0.5 + 3);
+      ctx.textAlign = 'right';
+      ctx.fillText('E', viewW - 8, viewH * 0.5 + 3);
+    }
+    ctx.restore();
+  }
+
+  private drawBiomeLabels(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    ctx.save();
+    ctx.font = '700 10px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const biomeId of BIOME_ORDER) {
+      if (!this.tracker.isBiomeDiscovered(biomeId)) continue;
+      const meta = BIOME_MAP_META[biomeId];
+      const pos = this.worldToScreen(meta.anchorX, meta.anchorZ, viewW, viewH);
+      if (pos.sx < -80 || pos.sx > viewW + 80 || pos.sy < -30 || pos.sy > viewH + 30) continue;
+
+      const text = meta.shortName;
+      const w = ctx.measureText(text).width + 14;
+      ctx.fillStyle = 'rgba(13, 18, 25, 0.68)';
+      ctx.strokeStyle = `${meta.color}88`;
+      ctx.lineWidth = 1;
+      ctx.fillRect(pos.sx - w * 0.5, pos.sy - 9, w, 18);
+      ctx.strokeRect(pos.sx - w * 0.5, pos.sy - 9, w, 18);
+
+      ctx.fillStyle = '#e8eef5';
+      ctx.fillText(text, pos.sx, pos.sy + 0.5);
+    }
+    ctx.restore();
+  }
+
+  private drawFactoryOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    viewW: number,
+    viewH: number,
+    ppm: number
+  ): void {
+    ctx.save();
+
+    // 1. Architectural Structures (4m x 4m footprints)
+    const structSizePx = Math.max(2.5, STRUCTURE_SIZE * ppm);
+    for (const st of Object.values(state.structures)) {
+      const center = getStructureWorldCenter(st.gx, st.gz);
+      const p = this.worldToScreen(center.cx, center.cz, viewW, viewH);
+      if (p.sx < -20 || p.sx > viewW + 20 || p.sy < -20 || p.sy > viewH + 20) continue;
+
+      if (st.slot === 'floor') {
+        ctx.fillStyle =
+          st.type === 'glass_foundation'
+            ? 'rgba(56, 189, 248, 0.32)'
+            : st.type === 'ramp'
+              ? 'rgba(148, 163, 184, 0.42)'
+              : 'rgba(100, 116, 139, 0.45)';
+        ctx.fillRect(p.sx - structSizePx * 0.5, p.sy - structSizePx * 0.5, structSizePx, structSizePx);
+        if (structSizePx >= 6) {
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(p.sx - structSizePx * 0.5, p.sy - structSizePx * 0.5, structSizePx, structSizePx);
+        }
+      } else {
+        ctx.strokeStyle =
+          st.type === 'blast_door'
+            ? '#f97316'
+            : st.type === 'armored_fence'
+              ? '#22d3ee'
+              : '#dce4ec';
+        ctx.lineWidth = Math.max(1.2, structSizePx * 0.14);
+        const h = structSizePx * 0.5;
+        ctx.beginPath();
+        if (st.dir === 0) {
+          ctx.moveTo(p.sx - h, p.sy - h);
+          ctx.lineTo(p.sx + h, p.sy - h);
+        } else if (st.dir === 1) {
+          ctx.moveTo(p.sx + h, p.sy - h);
+          ctx.lineTo(p.sx + h, p.sy + h);
+        } else if (st.dir === 2) {
+          ctx.moveTo(p.sx - h, p.sy + h);
+          ctx.lineTo(p.sx + h, p.sy + h);
+        } else {
+          ctx.moveTo(p.sx - h, p.sy - h);
+          ctx.lineTo(p.sx - h, p.sy + h);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // 2. Power Lines (glowing Acid-Lime network cables)
+    ctx.strokeStyle = 'rgba(184, 230, 23, 0.65)';
+    ctx.lineWidth = Math.max(1, Math.min(2, ppm * 0.45));
+    ctx.beginPath();
+    for (const line of state.powerLines) {
+      const a = state.buildings[line.fromKey];
+      const b = state.buildings[line.toKey];
+      if (!a || !b) continue;
+      const pa = this.worldToScreen(a.gx * TILE_SIZE, a.gz * TILE_SIZE, viewW, viewH);
+      const pb = this.worldToScreen(b.gx * TILE_SIZE, b.gz * TILE_SIZE, viewW, viewH);
+      ctx.moveTo(pa.sx, pa.sy);
+      ctx.lineTo(pb.sx, pb.sy);
+    }
+    ctx.stroke();
+
+    // 3. Ziplines (bright tactical cyan traversal lines)
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+    ctx.lineWidth = Math.max(1.2, Math.min(2.4, ppm * 0.5));
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    for (const z of state.ziplines) {
+      const pa = this.worldToScreen(z.startX, z.startZ, viewW, viewH);
+      const pb = this.worldToScreen(z.endX, z.endZ, viewW, viewH);
+      ctx.moveTo(pa.sx, pa.sy);
+      ctx.lineTo(pb.sx, pb.sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4. Factory Machines, Belts, Pipes & Storage
+    const tilePx = Math.max(2.2, TILE_SIZE * ppm);
+    for (const b of Object.values(state.buildings)) {
+      const p = this.worldToScreen(b.gx * TILE_SIZE, b.gz * TILE_SIZE, viewW, viewH);
+      if (p.sx < -16 || p.sx > viewW + 16 || p.sy < -16 || p.sy > viewH + 16) continue;
+
+      const def = BUILDINGS[b.type];
+      const cat = def?.category;
+      let fill = '#e2e8f0';
+      let size = tilePx * 1.15;
+
+      if (b.type.startsWith('belt') || b.type === 'pipe' || b.type === 'splitter' || b.type === 'merger') {
+        fill = b.type === 'pipe' ? '#38bdf8' : '#94a3b8';
+        size = Math.max(1.8, tilePx * 0.72);
+      } else if (cat === 'power') {
+        fill = '#b8e617';
+        size = Math.max(3, tilePx * 1.25);
+      } else if (cat === 'extraction') {
+        fill = '#f97316';
+        size = Math.max(3.5, tilePx * 1.45);
+      } else if (cat === 'special') {
+        fill = '#e62e4d';
+        size = Math.max(4.5, tilePx * 1.8);
+      } else if (cat === 'storage') {
+        fill = '#f8fafc';
+        size = Math.max(3.2, tilePx * 1.3);
+      } else {
+        fill = '#15d4b6';
+        size = Math.max(3.5, tilePx * 1.45);
+      }
+
+      ctx.fillStyle = fill;
+      ctx.fillRect(p.sx - size * 0.5, p.sy - size * 0.5, size, size);
+      if (size >= 5) {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(p.sx - size * 0.5, p.sy - size * 0.5, size, size);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawOutpostsOverlay(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    ctx.save();
+    ctx.font = '700 9px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const op of MARATHON_OUTPOSTS) {
+      if (!this.tracker.isExplored(op.x, op.z, 0.25)) continue;
+      const p = this.worldToScreen(op.x, op.z, viewW, viewH);
+      if (p.sx < -30 || p.sx > viewW + 30 || p.sy < -30 || p.sy > viewH + 30) continue;
+
+      const accent = ACCENT_HEX[op.accent];
+      // Outpost bunker square
+      ctx.fillStyle = 'rgba(16, 20, 28, 0.9)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(p.sx - 7, p.sy - 7, 14, 14);
+      ctx.strokeRect(p.sx - 7, p.sy - 7, 14, 14);
+
+      // Inner accent corner dot
+      ctx.fillStyle = accent;
+      ctx.fillRect(p.sx - 2, p.sy - 2, 4, 4);
+
+      // Callsign pill below outpost
+      ctx.fillStyle = 'rgba(13, 18, 26, 0.86)';
+      ctx.fillRect(p.sx - 14, p.sy + 9, 28, 12);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillText(op.code, p.sx, p.sy + 15.5);
+    }
+    ctx.restore();
+  }
+
+  private drawScanWaveOverlay(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    ppm: number,
+    nowSec: number
+  ): void {
+    const wave = this.tracker.getScanWave();
+    if (!wave) return;
+
+    let alpha = 0.78;
+    if (!wave.active && wave.completedAtSec !== null) {
+      const elapsed = nowSec - wave.completedAtSec;
+      if (elapsed > 3.5) return;
+      alpha = Math.max(0, 1 - elapsed / 3.5) * 0.45;
+    }
+
+    const origin = this.worldToScreen(wave.originX, wave.originZ, viewW, viewH);
+    const radiusPx = wave.currentRadius * ppm;
+    if (radiusPx < 2) return;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      origin.sx,
+      origin.sy,
+      Math.max(0, radiusPx - 26),
+      origin.sx,
+      origin.sy,
+      radiusPx
+    );
+    grad.addColorStop(0, 'rgba(21, 212, 182, 0)');
+    grad.addColorStop(0.75, `rgba(21, 212, 182, ${(alpha * 0.18).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(184, 230, 23, ${(alpha * 0.55).toFixed(3)})`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(origin.sx, origin.sy, radiusPx, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(34, 211, 238, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(origin.sx, origin.sy, radiusPx, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawScannedNodesOverlay(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    nowSec: number
+  ): void {
+    const nodes = this.tracker.getScannedNodes();
+    if (nodes.length === 0) return;
+
+    ctx.save();
+    for (const node of nodes) {
+      const p = this.worldToScreen(node.wx, node.wz, viewW, viewH);
+      if (p.sx < -28 || p.sx > viewW + 28 || p.sy < -28 || p.sy > viewH + 28) continue;
+
+      const age = Math.max(0, nowSec - node.lastScannedAtSec);
+      const isFresh = age < 45;
+
+      // Animated sonar pulse ripple for freshly scanned nodes
+      if (isFresh) {
+        const phase = ((nowSec * 1.15 + node.wx * 0.03) % 1);
+        const rippleR = 9 + phase * 15;
+        const rippleAlpha = (1 - phase) * 0.72;
+        ctx.strokeStyle = node.color;
+        ctx.globalAlpha = rippleAlpha;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, rippleR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Outer hexagonal tactical beacon frame
+      const r = isFresh ? 10.5 : 8.5;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const ang = (Math.PI / 3) * i - Math.PI / 6;
+        const hx = p.sx + Math.cos(ang) * r;
+        const hy = p.sy + Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(13, 18, 25, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = node.purity === 'pure' ? '#b8e617' : node.color;
+      ctx.lineWidth = node.purity === 'pure' ? 2.0 : 1.5;
+      ctx.stroke();
+
+      // Item icon inside hex beacon (fallback to crisp colored dot while image loads)
+      const img = this.getCachedIcon(node.resource);
+      if (img.complete && img.naturalWidth > 0) {
+        const iconSize = isFresh ? 13 : 11;
+        ctx.drawImage(img, p.sx - iconSize * 0.5, p.sy - iconSize * 0.5, iconSize, iconSize);
+      } else {
+        ctx.fillStyle = node.color;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Purity pip in top-right of badge
+      if (node.purity === 'pure') {
+        ctx.fillStyle = '#b8e617';
+        ctx.beginPath();
+        ctx.arc(p.sx + r * 0.7, p.sy - r * 0.7, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Compact name label when zoomed in or freshly scanned
+      if (this.zoom >= 1.85 || (isFresh && age < 22)) {
+        const label = node.name.replace(/\s+(Ore|Vein|Deposit)$/i, '').toUpperCase();
+        ctx.font = '700 8.5px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const tw = ctx.measureText(label).width + 8;
+        ctx.fillStyle = 'rgba(12, 16, 22, 0.84)';
+        ctx.fillRect(p.sx - tw * 0.5, p.sy + r + 2, tw, 12);
+        ctx.fillStyle = '#eef2f6';
+        ctx.fillText(label, p.sx, p.sy + r + 4);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawWaypointOverlay(
+    ctx: CanvasRenderingContext2D,
+    playerX: number,
+    playerZ: number,
+    viewW: number,
+    viewH: number,
+    nowSec: number
+  ): void {
+    const wp = this.tracker.getWaypoint();
+    if (!wp) return;
+
+    const pPlayer = this.worldToScreen(playerX, playerZ, viewW, viewH);
+    const pWp = this.worldToScreen(wp.wx, wp.wz, viewW, viewH);
+    const dist = Math.round(Math.hypot(wp.wx - playerX, wp.wz - playerZ));
+    const { cardinal } = formatCompassBearing(wp.wx - playerX, wp.wz - playerZ);
+
+    ctx.save();
+    // Dashed navigation bearing line from Runner to Waypoint
+    ctx.strokeStyle = 'rgba(184, 230, 23, 0.75)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(pPlayer.sx, pPlayer.sy);
+    ctx.lineTo(pWp.sx, pWp.sy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Pulsing target reticle diamond around waypoint
+    const pulse = 1 + 0.18 * Math.sin(nowSec * 5.0);
+    const r = 13 * pulse;
+    ctx.strokeStyle = '#b8e617';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pWp.sx, pWp.sy - r);
+    ctx.lineTo(pWp.sx + r, pWp.sy);
+    ctx.lineTo(pWp.sx, pWp.sy + r);
+    ctx.lineTo(pWp.sx - r, pWp.sy);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Label pill above waypoint
+    const text = `◎ ${wp.label.toUpperCase()} • ${dist}m ${cardinal}`;
+    ctx.font = '700 9.5px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const tw = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(14, 19, 27, 0.92)';
+    ctx.strokeStyle = '#b8e617';
+    ctx.lineWidth = 1;
+    ctx.fillRect(pWp.sx - tw * 0.5, pWp.sy - r - 18, tw, 15);
+    ctx.strokeRect(pWp.sx - tw * 0.5, pWp.sy - r - 18, tw, 15);
+    ctx.fillStyle = '#b8e617';
+    ctx.fillText(text, pWp.sx, pWp.sy - r - 6);
+    ctx.restore();
+  }
+
+  private drawRunnerMarker(
+    ctx: CanvasRenderingContext2D,
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    viewW: number,
+    viewH: number
+  ): void {
+    const p = this.worldToScreen(playerX, playerZ, viewW, viewH);
+    // yaw = 0 faces North (-Z = up on map); turning right decreases yaw toward East (+X = right)
+    const headingRad = -playerYaw;
+
+    ctx.save();
+    ctx.translate(p.sx, p.sy);
+    ctx.rotate(headingRad);
+
+    // Subtle forward FOV cone
+    const coneLen = 34;
+    const halfFov = 0.44;
+    const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, coneLen);
+    coneGrad.addColorStop(0, 'rgba(184, 230, 23, 0.34)');
+    coneGrad.addColorStop(1, 'rgba(184, 230, 23, 0)');
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, coneLen, -Math.PI * 0.5 - halfFov, -Math.PI * 0.5 + halfFov);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp tactical Runner chevron arrow
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(7, 7);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-7, 7);
+    ctx.closePath();
+    ctx.fillStyle = '#b8e617';
+    ctx.fill();
+    ctx.strokeStyle = '#0d1118';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawScaleBar(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    ppm: number
+  ): void {
+    // Pick a clean round scale length (25m, 50m, 100m, or 150m) that spans ~60..120px
+    const candidates = [25, 50, 100, 150];
+    let meters = 100;
+    for (const c of candidates) {
+      if (c * ppm >= 52 && c * ppm <= 130) {
+        meters = c;
+        break;
+      }
+    }
+    const barPx = meters * ppm;
+    const x = 16;
+    const y = viewH - 18;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(12, 16, 22, 0.78)';
+    ctx.fillRect(x - 6, y - 16, barPx + 14, 22);
+    ctx.strokeStyle = '#b8e617';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + barPx, y);
+    ctx.lineTo(x + barPx, y - 4);
+    ctx.stroke();
+
+    ctx.font = '700 9.5px Consolas, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`${meters}m`, x + 2, y - 4);
+    ctx.restore();
+  }
+
+  private hitTest(sx: number, sy: number, viewW: number, viewH: number): MapHoverInfo {
+    const { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
+    const elev = getTerrainHeight(wx, wz);
+    const explored = this.tracker.isExplored(wx, wz, 0.25);
+    const biomeId = getBiomeAt(wx, wz);
+    const biomeName = explored ? BIOME_MAP_META[biomeId].name : 'Unexplored Sector';
+
+    // 1. Check pulse-scanned resource nodes first (priority hit target!)
+    if (this.layers.resources) {
+      let bestNode: ScannedMapNode | null = null;
+      let bestDistPx = 15;
+      for (const node of this.tracker.getScannedNodes()) {
+        const p = this.worldToScreen(node.wx, node.wz, viewW, viewH);
+        const d = Math.hypot(p.sx - sx, p.sy - sy);
+        if (d < bestDistPx) {
+          bestDistPx = d;
+          bestNode = node;
+        }
+      }
+      if (bestNode) {
+        const dx = bestNode.wx - this.lastPlayerX;
+        const dz = bestNode.wz - this.lastPlayerZ;
+        const distanceM = Math.round(Math.hypot(dx, dz));
+        const { cardinal } = formatCompassBearing(dx, dz);
+        return {
+          screenX: sx,
+          screenY: sy,
+          wx: bestNode.wx,
+          wz: bestNode.wz,
+          elevation: getTerrainHeight(bestNode.wx, bestNode.wz),
+          explored: this.tracker.isExplored(bestNode.wx, bestNode.wz, 0.25),
+          biomeName: this.tracker.isExplored(bestNode.wx, bestNode.wz, 0.25)
+            ? BIOME_MAP_META[getBiomeAt(bestNode.wx, bestNode.wz)].name
+            : 'Unexplored Sector',
+          title: bestNode.name,
+          subtitle: `${bestNode.purity.toUpperCase()} DEPOSIT • ${distanceM}m ${cardinal}`,
+          detail: 'Click to set compass waypoint',
+          accentColor: bestNode.purity === 'pure' ? '#b8e617' : bestNode.color,
+          iconUrl: getItemIcon(bestNode.resource),
+          distanceM,
+          cardinal,
+          kind: 'node',
+        };
+      }
+    }
+
+    // 2. Check revealed Marathon Outposts
+    if (this.layers.outposts) {
+      let bestOp: OutpostDef | null = null;
+      let bestDistPx = 14;
+      for (const op of MARATHON_OUTPOSTS) {
+        if (!this.tracker.isExplored(op.x, op.z, 0.25)) continue;
+        const p = this.worldToScreen(op.x, op.z, viewW, viewH);
+        const d = Math.hypot(p.sx - sx, p.sy - sy);
+        if (d < bestDistPx) {
+          bestDistPx = d;
+          bestOp = op;
+        }
+      }
+      if (bestOp) {
+        const dx = bestOp.x - this.lastPlayerX;
+        const dz = bestOp.z - this.lastPlayerZ;
+        const distanceM = Math.round(Math.hypot(dx, dz));
+        const { cardinal } = formatCompassBearing(dx, dz);
+        return {
+          screenX: sx,
+          screenY: sy,
+          wx: bestOp.x,
+          wz: bestOp.z,
+          elevation: getTerrainHeight(bestOp.x, bestOp.z),
+          explored: true,
+          biomeName: BIOME_MAP_META[getBiomeAt(bestOp.x, bestOp.z)].name,
+          title: `OUTPOST ${bestOp.code}`,
+          subtitle: `${bestOp.subcode} • ${distanceM}m ${cardinal}`,
+          detail: 'Click to set compass waypoint',
+          accentColor: ACCENT_HEX[bestOp.accent],
+          distanceM,
+          cardinal,
+          kind: 'outpost',
+        };
+      }
+    }
+
+    // 3. Generic terrain hover
+    const dx = wx - this.lastPlayerX;
+    const dz = wz - this.lastPlayerZ;
+    const distanceM = Math.round(Math.hypot(dx, dz));
+    const { cardinal } = formatCompassBearing(dx, dz);
+    return {
+      screenX: sx,
+      screenY: sy,
+      wx,
+      wz,
+      elevation: elev,
+      explored,
+      biomeName,
+      title: explored ? biomeName : 'FOG OF WAR // TOPOGRAPHY ONLY',
+      subtitle: `X ${Math.round(wx)} • Z ${Math.round(wz)} • ELEV ${elev.toFixed(1)}m`,
+      detail: `${distanceM}m ${cardinal} — Click to drop nav pin`,
+      accentColor: explored ? BIOME_MAP_META[biomeId].color : '#64748b',
+      distanceM,
+      cardinal,
+      kind: 'terrain',
+    };
+  }
+
+  private handleMapClick(sx: number, sy: number, viewW: number, viewH: number): void {
+    const hover = this.hitTest(sx, sy, viewW, viewH);
+
+    // If clicking right on an existing waypoint, toggle it off
+    const curWp = this.tracker.getWaypoint();
+    if (curWp) {
+      const pWp = this.worldToScreen(curWp.wx, curWp.wz, viewW, viewH);
+      if (Math.hypot(pWp.sx - sx, pWp.sy - sy) < 13 && hover.kind === 'terrain') {
+        this.tracker.setWaypoint(null);
+        this.onWaypointChange(null);
+        this.redrawImmediate();
+        return;
+      }
+    }
+
+    if (hover.kind === 'node') {
+      // Find exact node record
+      const hitNode = this.tracker.getScannedNodes().find(
+        (n) => Math.abs(n.wx - hover.wx) < 0.5 && Math.abs(n.wz - hover.wz) < 0.5
+      );
+      const wp: MapWaypoint = {
+        wx: hover.wx,
+        wz: hover.wz,
+        label: hitNode ? hitNode.name : hover.title,
+        color: hover.accentColor,
+        resource: hitNode?.resource,
+        purity: hitNode?.purity,
+      };
+      this.tracker.setWaypoint(wp);
+      this.onWaypointChange(wp);
+    } else if (hover.kind === 'outpost') {
+      const wp: MapWaypoint = {
+        wx: hover.wx,
+        wz: hover.wz,
+        label: hover.title,
+        color: hover.accentColor,
+      };
+      this.tracker.setWaypoint(wp);
+      this.onWaypointChange(wp);
+    } else {
+      const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, hover.wx));
+      const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, hover.wz));
+      const wp: MapWaypoint = {
+        wx: clampedX,
+        wz: clampedZ,
+        label: `NAV (${Math.round(clampedX)}, ${Math.round(clampedZ)})`,
+        color: '#b8e617',
+      };
+      this.tracker.setWaypoint(wp);
+      this.onWaypointChange(wp);
+    }
+
+    this.redrawImmediate();
+  }
+}

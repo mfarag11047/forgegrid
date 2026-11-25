@@ -44,6 +44,7 @@ import { PLAYER_EYE_HEIGHT } from '../shared/collision';
 import { LocalTransport } from '../shared/transport';
 import { Dir, dirDelta, SPIKE_GUN_MAX_AMMO, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
+import { WorldMapTracker } from '../shared/worldMap';
 import {
   findNearestZipline,
   getZiplineCableEndpoints,
@@ -140,10 +141,12 @@ function bootGame(): void {
 
 // Boot decoupled local simulation through the network-ready transport interface
 const transport = new LocalTransport('player_local', 'Pioneer');
+const worldMap = new WorldMapTracker();
 const renderer = new WorldRenderer(canvas);
 const controller = new FirstPersonController(canvas, renderer.camera);
 const inputManager = new InputDeviceManager();
 const virtualCursor = new VirtualGamepadCursor();
+worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
 let activeTool: ToolSelection = 'interact';
 let activeHandItem: HandItemId = 'chisel';
@@ -323,6 +326,7 @@ function toggleBuildCatalog(): void {
 
 const ui = new GameUI(
   transport,
+  worldMap,
   (tool) => selectTool(tool),
   (item) => selectHandItem(item),
   () => exitBuildMode(),
@@ -520,8 +524,40 @@ function performScannerPing(state: WorldState): void {
   }
 
   const pickedById = new Map(picked.map((p) => [p.id, p]));
+  // Plot all deposits within 230m PLUS every distinct-material compass pick out to 360m onto the Tactical Map
+  const MAP_SCAN_ALL_RADIUS = 230;
+  const mapTargets = sorted.filter((n) => n.dist <= MAP_SCAN_ALL_RADIUS || pickedById.has(n.id));
+  const mapPlottedIds = new Set<string>();
+  let mapPlotCount = 0;
+  const plotMapNodesUpTo = (radiusM: number) => {
+    const nowSec = performance.now() / 1000;
+    for (const item of mapTargets) {
+      if (item.dist > radiusM || mapPlottedIds.has(item.id)) continue;
+      mapPlottedIds.add(item.id);
+      mapPlotCount++;
+      worldMap.recordScannedNode({
+        id: item.id,
+        resource: item.resource,
+        name: item.name,
+        purity: item.purity,
+        color: item.color,
+        wx: item.wx,
+        wz: item.wz,
+        scannedAtSec: nowSec,
+      });
+    }
+  };
+
   ui.clearScannerPings();
   ui.setScanSweepStatus(0, 0);
+  worldMap.updateScanWave({
+    originX: px,
+    originZ: pz,
+    currentRadius: 0,
+    maxRadius: SCAN_MAX_RADIUS,
+    active: true,
+    completedAtSec: null,
+  });
   ui.showToast('TELEMETRY PULSE EMITTED — Sweeping terrain for deposits...');
 
   // Launch expanding circular 3D scan wave from the Telemetry Scanner; reveal each deposit ONLY when the wave hits it!
@@ -541,6 +577,20 @@ function performScannerPing(state: WorldState): void {
       const info = pickedById.get(t.id);
       if (!info) return;
       const revealNowSec = performance.now() / 1000;
+      if (!mapPlottedIds.has(info.id)) {
+        mapPlottedIds.add(info.id);
+        mapPlotCount++;
+        worldMap.recordScannedNode({
+          id: info.id,
+          resource: info.resource,
+          name: info.name,
+          purity: info.purity,
+          color: info.color,
+          wx: info.wx,
+          wz: info.wz,
+          scannedAtSec: revealNowSec,
+        });
+      }
       ui.addScannerPing({
         id: info.id,
         resource: info.resource,
@@ -559,17 +609,35 @@ function performScannerPing(state: WorldState): void {
     },
     onProgress: (radiusM, revealedCount) => {
       ui.setScanSweepStatus(radiusM, revealedCount);
+      worldMap.updateScanWave({
+        originX: px,
+        originZ: pz,
+        currentRadius: radiusM,
+        maxRadius: SCAN_MAX_RADIUS,
+        active: true,
+        completedAtSec: null,
+      });
+      plotMapNodesUpTo(radiusM);
     },
     onComplete: (revealedCount) => {
+      plotMapNodesUpTo(SCAN_MAX_RADIUS);
+      worldMap.updateScanWave({
+        originX: px,
+        originZ: pz,
+        currentRadius: SCAN_MAX_RADIUS,
+        maxRadius: SCAN_MAX_RADIUS,
+        active: false,
+        completedAtSec: performance.now() / 1000,
+      });
       ui.setScanSweepStatus(null, revealedCount);
-      if (revealedCount === 0) {
+      if (revealedCount === 0 && mapPlotCount === 0) {
         ui.showToast('Scanner: No deposits detected within 360m sweep');
       } else {
         const topSummary = revealedSummary
           .slice(0, 3)
           .map((n) => `${n.name} (${Math.round(n.dist)}m ${n.compass})`)
           .join(' • ');
-        ui.showToast(`SWEEP COMPLETE (${revealedCount} DEPOSITS): ${topSummary}`);
+        ui.showToast(`SWEEP COMPLETE (${mapPlotCount} PLOTTED ON MAP): ${topSummary}`);
       }
     },
   });
@@ -1770,6 +1838,8 @@ function frame(now: number): void {
       ui.cycleBuildCategory(-1, transport.getWorldState());
     } else if (ui.isBuildCatalogOpen() && gp.tabNextPressed) {
       ui.cycleBuildCategory(1, transport.getWorldState());
+    } else if (ui.isCraftModalOpen() && (gp.tabPrevPressed || gp.tabNextPressed)) {
+      ui.cycleRunnerHubTab(transport.getWorldState());
     } else if (inputManager.mode === 'gamepad') {
       if (!virtualCursor.isVisible()) {
         virtualCursor.showCentered(ui.getActiveModalElement());
@@ -2737,8 +2807,10 @@ function frame(now: number): void {
   );
   renderer.render();
 
-  // 6. Update top-center directional compass & Telemetry Scanner pings at full 60 FPS
+  // 6. Update fog-of-war exploration, directional compass & live Tactical Map canvas at 60 FPS
+  worldMap.revealAround(controller.position.x, controller.position.z);
   ui.updateCompass(controller.position.x, controller.position.z, controller.yaw, now / 1000);
+  ui.updateMapLive(state, controller.position.x, controller.position.z, controller.yaw, now / 1000);
 
   // 7. Refresh numeric HUD stats at ~10 Hz
   hudTimer += dt;
