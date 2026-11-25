@@ -20,6 +20,9 @@ import {
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
   CLIFF_WATERFALLS,
+  COAST_SEA_STACKS,
+  COAST_WATERFALL_ARCH,
+  CORAL_COAST_WATER_Y,
   CRATER_SHALE_PLATFORMS,
   getBiomeAt,
   getBiomeWeights,
@@ -401,6 +404,9 @@ export class WorldMapRenderer {
     const colLakeSand = hexToRgb('#e2d3b2');    // Pale sandy Lake Forest beaches
     const colLakeWater = hexToRgb('#4f8266');   // Glassy jade-emerald valley lake
     const colLakeCliff = hexToRgb('#636a60');   // Flanking mossy grey limestone cliffs
+    const colCoastOcean = hexToRgb('#34b4b0');  // Open NE turquoise coral ocean
+    const colCoastSand = hexToRgb('#eed8b0');   // Golden sandy archipelago spits
+    const colCoastGrass = hexToRgb('#59a34c');  // Tropical island emerald canopies
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -516,6 +522,7 @@ export class WorldMapRenderer {
             colCryo.r * bw.cryo_timber +
             colRedForest.r * bw.red_forest +
             colLakeGrass.r * bw.lake_forest +
+            colCoastGrass.r * bw.coral_coast +
             colToxicMarsh.r * bw.toxic_marsh +
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
@@ -529,6 +536,7 @@ export class WorldMapRenderer {
             colCryo.g * bw.cryo_timber +
             colRedForest.g * bw.red_forest +
             colLakeGrass.g * bw.lake_forest +
+            colCoastGrass.g * bw.coral_coast +
             colToxicMarsh.g * bw.toxic_marsh +
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
@@ -542,6 +550,7 @@ export class WorldMapRenderer {
             colCryo.b * bw.cryo_timber +
             colRedForest.b * bw.red_forest +
             colLakeGrass.b * bw.lake_forest +
+            colCoastGrass.b * bw.coral_coast +
             colToxicMarsh.b * bw.toxic_marsh +
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
@@ -559,6 +568,13 @@ export class WorldMapRenderer {
             eCol = lerpRgb(eCol, colLakeSand, bw.lake_forest * 0.88);
           } else if (slope > 0.4) {
             eCol = lerpRgb(eCol, colLakeCliff, Math.min(0.9, (slope - 0.4) * 1.15) * bw.lake_forest);
+          }
+        }
+        if (bw.coral_coast > 0.15) {
+          if (h < CORAL_COAST_WATER_Y) {
+            eCol = lerpRgb(eCol, colCoastOcean, bw.coral_coast * 0.94);
+          } else if (h < CORAL_COAST_WATER_Y + 1.6 && slope < 0.48) {
+            eCol = lerpRgb(eCol, colCoastSand, bw.coral_coast * 0.9);
           }
         }
 
@@ -1127,6 +1143,33 @@ export class WorldMapRenderer {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+
+    // 2i. Northeast Spire Coral Coast Waterfall Stone Arch & Mossy Sea-Stacks
+    {
+      const ap = toPx(COAST_WATERFALL_ARCH.x, COAST_WATERFALL_ARCH.z);
+      ctx.save();
+      ctx.translate(ap.x, ap.y);
+      ctx.rotate(-COAST_WATERFALL_ARCH.rotY);
+      ctx.fillStyle = 'rgba(92, 166, 75, 0.85)';
+      ctx.strokeStyle = 'rgba(225, 250, 255, 0.92)';
+      ctx.lineWidth = 1.2;
+      const aw = Math.max(7.5, COAST_WATERFALL_ARCH.archSpan * scale);
+      ctx.fillRect(-aw * 0.5, -2.8, aw, 5.6);
+      ctx.strokeRect(-aw * 0.5, -2.8, aw, 5.6);
+      ctx.restore();
+    }
+    for (const ss of COAST_SEA_STACKS) {
+      const sp = toPx(ss.x, ss.z);
+      ctx.save();
+      ctx.fillStyle = ss.hasCoralShelf ? 'rgba(156, 90, 122, 0.86)' : 'rgba(88, 108, 92, 0.86)';
+      ctx.strokeStyle = 'rgba(180, 240, 236, 0.72)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, Math.max(2.2, ss.rx * 0.65 * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 3. Major Derelict World Structures (Viaducts, Comms Arrays, Crash Hulls, Monolith Gates, Silos)
     for (const st of WORLD_STRUCTURES) {

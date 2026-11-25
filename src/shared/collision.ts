@@ -17,6 +17,8 @@ import {
   CHUNK_SIZE,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
+  COAST_SEA_STACKS,
+  COAST_WATERFALL_ARCH,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   generateChunkContent,
@@ -471,6 +473,29 @@ function buildStaticOBBs(): OBBCollider[] {
       minY: -2.0,
       maxY: 8.5,
     });
+  }
+
+  // 7g. Northeast Spire Coral Coast Sea-Stacks & Colossal Waterfall Stone Arch Twin Pillars
+  for (const ss of COAST_SEA_STACKS) {
+    const baseY = getTerrainHeight(ss.x, ss.z);
+    list.push({
+      cx: ss.x,
+      cz: ss.z,
+      halfX: ss.rx * 0.85,
+      halfZ: ss.rz * 0.85,
+      rotY: ss.rotY,
+      minY: baseY - 3.0,
+      maxY: baseY + ss.height,
+    });
+  }
+  {
+    const a = COAST_WATERFALL_ARCH;
+    const baseY = getTerrainHeight(a.x, a.z);
+    // Twin massive mossy rock cliff pillars flanking the 42m arch waterfall
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, -a.archSpan * 0.52, 0, 7.2, 8.2, -3.0, a.archHeight);
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, a.archSpan * 0.52, 0, 7.2, 8.2, -3.0, a.archHeight);
+    // Walkable upper mossy stone arch bridge spanning across the top of the waterfall!
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, 0, 0, a.archSpan * 0.65, 5.2, a.archHeight - 5.5, a.archHeight + 1.2);
   }
 
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures

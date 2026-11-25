@@ -287,6 +287,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = -0.16;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'coral_coast') {
+  // High unobstructed summit of southern coastal headland (ci_head_s, y≈16m) framing the FULL 42m Mossy Waterfall Stone Arch (left), bright golden sandy blue-palm islands & turquoise reef channels (center), mossy coral sea-stacks & endless NE ocean (right)!
+  const sx = 414;
+  const sz = -278;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.54;
+  controller.pitch = -0.09;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'coral_ocean') {
+  // Outer golden sandy palm cay facing straight NE out across the endless turquoise ocean & distant volcanic horizon peaks past the map edge!
+  const sx = 534;
+  const sz = -416;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -Math.PI * 0.25;
+  controller.pitch = 0.02;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

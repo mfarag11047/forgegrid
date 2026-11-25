@@ -15,6 +15,7 @@ export type BiomeId =
   | 'cryo_timber'
   | 'red_forest'
   | 'lake_forest'
+  | 'coral_coast'
   | 'toxic_marsh'
   | 'uesc_base'
   | 'titan_forest'
@@ -29,6 +30,7 @@ export interface BiomeWeights {
   cryo_timber: number;
   red_forest: number;
   lake_forest: number;
+  coral_coast: number;
   toxic_marsh: number;
   uesc_base: number;
   titan_forest: number;
@@ -99,6 +101,48 @@ export const LAKE_FOREST_CENTER_X = -155;
 export const LAKE_FOREST_CENTER_Z = 485;
 export const LAKE_FOREST_RADIUS = 158;
 export const LAKE_FOREST_WATER_Y = 2.0;
+
+// Northeast Tropical Coral Archipelago Coastline (`coral_coast`) — opens the NE outer mountain rim
+// into an endless turquoise ocean extending far past the map boundary! Features sandy blue-palm islands,
+// shallow cobalt-veined coral channels, mossy coastal sea-stacks & a colossal mossy waterfall stone arch!
+export const CORAL_COAST_CENTER_X = 435;
+export const CORAL_COAST_CENTER_Z = -395;
+export const CORAL_COAST_RADIUS = 250;
+export const CORAL_COAST_WATER_Y = 0.65;
+
+export interface CoastIslandDef {
+  id: string;
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  rotY: number;
+  /** Peak elevation above seabed (m); low sandy palm islets (~2.2–4.2m) vs elevated headland terraces (~12–18m) */
+  peakY: number;
+  kind: 'sand_islet' | 'jungle_cay' | 'cliff_headland';
+}
+
+export interface CoastSeaStackDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Optional pink/plum flat mushroom-coral shelf growing out of the sea-stack flank */
+  hasCoralShelf?: boolean;
+}
+
+export const COAST_WATERFALL_ARCH = {
+  x: 332,
+  z: -312,
+  /** Facing Northeast (+X, -Z) so the roaring arch waterfall pours directly into the turquoise sandy archipelago! */
+  rotY: Math.PI * 0.75,
+  archHeight: 42.0,
+  archSpan: 24.0,
+  waterfallWidth: 9.8,
+} as const;
 
 export interface LakeArchRibDef {
   id: string;
@@ -1191,6 +1235,65 @@ export const LAKE_CLIFF_PILLARS: LakeCliffPillarDef[] = [
   { id: 'lcp_8', x: -106, z: 518, rotY: -0.3, rx: 5.8, rz: 5.2, height: 14.5 },
 ];
 
+/**
+ * 13 Golden-Sand Tropical Islands, Emerald Jungle Cays & Terraced Coastal Headlands
+ * forming the Northeast Spire Coral Coast archipelago leading straight out into the open ocean!
+ */
+export const COAST_ISLANDS: CoastIslandDef[] = [
+  // Hero foreground & mid-archipelago golden sandy spits + lush emerald palm cays (Reference Image!)
+  { id: 'ci_01', x: 382, z: -358, rx: 32, rz: 19, rotY: 0.42, peakY: 2.8, kind: 'sand_islet' },
+  { id: 'ci_02', x: 432, z: -332, rx: 36, rz: 24, rotY: -0.35, peakY: 3.6, kind: 'jungle_cay' },
+  { id: 'ci_03', x: 422, z: -404, rx: 40, rz: 24, rotY: 0.25, peakY: 3.4, kind: 'jungle_cay' },
+  { id: 'ci_04', x: 486, z: -368, rx: 34, rz: 20, rotY: -0.52, peakY: 2.9, kind: 'sand_islet' },
+  { id: 'ci_05', x: 360, z: -436, rx: 34, rz: 22, rotY: 0.65, peakY: 3.5, kind: 'jungle_cay' },
+  { id: 'ci_06', x: 468, z: -454, rx: 38, rz: 22, rotY: -0.18, peakY: 3.2, kind: 'sand_islet' },
+  { id: 'ci_07', x: 534, z: -416, rx: 36, rz: 21, rotY: 0.35, peakY: 2.6, kind: 'sand_islet' },
+  { id: 'ci_08', x: 520, z: -492, rx: 30, rz: 18, rotY: -0.4, peakY: 2.4, kind: 'sand_islet' },
+  { id: 'ci_09', x: 424, z: -502, rx: 34, rz: 22, rotY: 0.5, peakY: 3.4, kind: 'jungle_cay' },
+  { id: 'ci_10', x: 568, z: -478, rx: 28, rz: 17, rotY: 0.15, peakY: 2.2, kind: 'sand_islet' },
+  // Inland & flanking stepped green-topped coastal cliff headlands framing the bay & Waterfall Arch!
+  { id: 'ci_head_w', x: 308, z: -386, rx: 42, rz: 28, rotY: 0.35, peakY: 16.5, kind: 'cliff_headland' },
+  { id: 'ci_head_s', x: 416, z: -268, rx: 44, rz: 26, rotY: -0.4, peakY: 14.8, kind: 'cliff_headland' },
+  { id: 'ci_head_n', x: 356, z: -512, rx: 46, rz: 28, rotY: 0.25, peakY: 17.2, kind: 'cliff_headland' },
+];
+
+/**
+ * 10 Mossy Coastal Sea-Stacks & Stacked Coral-Ledge Rock Spires rising dramatically out of the
+ * turquoise shallows & sandy spits (Reference Image right-midground & left coral ledge!).
+ */
+export const COAST_SEA_STACKS: CoastSeaStackDef[] = [
+  { id: 'css_01', x: 396, z: -322, rotY: 0.4, rx: 5.8, rz: 5.2, height: 15.5, hasCoralShelf: true },
+  { id: 'css_02', x: 454, z: -384, rotY: 1.2, rx: 6.4, rz: 5.6, height: 22.0, hasCoralShelf: true },
+  { id: 'css_03', x: 382, z: -406, rotY: -0.6, rx: 5.4, rz: 4.8, height: 18.0 },
+  { id: 'css_04', x: 498, z: -432, rotY: 0.85, rx: 6.8, rz: 5.8, height: 24.0, hasCoralShelf: true },
+  { id: 'css_05', x: 446, z: -480, rotY: 2.1, rx: 6.0, rz: 5.4, height: 19.5 },
+  { id: 'css_06', x: 548, z: -382, rotY: -0.9, rx: 6.6, rz: 5.6, height: 21.0, hasCoralShelf: true },
+  { id: 'css_07', x: 344, z: -474, rotY: 0.3, rx: 7.2, rz: 6.2, height: 26.0 },
+  { id: 'css_08', x: 584, z: -446, rotY: 1.5, rx: 7.5, rz: 6.4, height: 25.0 },
+  { id: 'css_09', x: 516, z: -536, rotY: -0.4, rx: 7.0, rz: 6.0, height: 23.0, hasCoralShelf: true },
+  { id: 'css_10', x: 462, z: -292, rotY: 0.7, rx: 6.2, rz: 5.4, height: 17.5 },
+];
+
+/** Angular mask (0..1) opening the far NE mountain rim smoothly into an endless turquoise ocean past r = 750m. */
+export function getNeOceanCorridorMask(x: number, z: number): number {
+  const distOrigin = Math.hypot(x, z);
+  if (distOrigin < 330) return 0;
+  const ang = Math.atan2(z, x); // NE = -PI/4 ≈ -0.785
+  let diff = ang - -Math.PI * 0.25;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const angMask = 1 - smoothstep(0.36, 0.56, Math.abs(diff));
+  const radMask = smoothstep(350, 440, distOrigin);
+  return angMask * radMask;
+}
+
+/** Returns true if world (x, z) is submerged beneath the Northeast Coral Coast turquoise ocean. */
+export function isPointInCoralCoastWater(x: number, z: number, margin = 0): boolean {
+  if (x < 170 || z > -130) return false;
+  if (getBiomeWeights(x, z).coral_coast < 0.25) return false;
+  return getTerrainHeight(x, z) < CORAL_COAST_WATER_Y + margin;
+}
+
 export interface ToxicGasExposure {
   inGas: boolean;
   triggered: boolean;
@@ -1404,7 +1507,23 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     lakeForestW = (1 - smoothstep(effectiveR - 34, effectiveR + 14, lakeDist)) * outerW;
   }
 
-  const rawPocketSum = toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW;
+  // Northeast Tropical Coral Archipelago Coastline (`coral_coast`): sandy blue-palm islands, shallow coral sea & open NE ocean!
+  const kdx = x - CORAL_COAST_CENTER_X;
+  const kdz = z - CORAL_COAST_CENTER_Z;
+  const coastDist = Math.hypot(kdx, kdz);
+  let coralCoastW = 0;
+  const neCorridor = getNeOceanCorridorMask(x, z);
+  if (coastDist < CORAL_COAST_RADIUS + 48 || neCorridor > 0.01) {
+    const ang = Math.atan2(kdz, kdx);
+    const organicWarp =
+      14 * Math.sin(ang * 3 + 0.6) + 9 * Math.cos(ang * 5 - 0.5) + 5 * Math.sin(x * 0.019 - z * 0.021);
+    const effectiveR = CORAL_COAST_RADIUS + organicWarp;
+    const pocketW = 1 - smoothstep(effectiveR - 36, effectiveR + 14, coastDist);
+    coralCoastW = Math.max(pocketW, neCorridor) * outerW;
+  }
+
+  const rawPocketSum =
+    toxicMarshW + uescBaseW + titanForestW + spireCliffsW + blueCraterW + redForestW + lakeForestW + coralCoastW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -1417,7 +1536,11 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const nCrater = blueCraterW * pocketScale;
   const nRedForest = redForestW * pocketScale;
   const nLakeForest = lakeForestW * pocketScale;
-  const nonPocketOuter = Math.max(0, outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest));
+  const nCoralCoast = coralCoastW * pocketScale;
+  const nonPocketOuter = Math.max(
+    0,
+    outerW - (nToxic + nUesc + nTitan + nCliffs + nCrater + nRedForest + nLakeForest + nCoralCoast)
+  );
 
   return {
     starter_meadow: starterW,
@@ -1427,6 +1550,7 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     cryo_timber: nonPocketOuter * westT * southT,
     red_forest: nRedForest,
     lake_forest: nLakeForest,
+    coral_coast: nCoralCoast,
     toxic_marsh: nToxic,
     uesc_base: nUesc,
     titan_forest: nTitan,
@@ -1462,6 +1586,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.lake_forest > max) {
     max = w.lake_forest;
     best = 'lake_forest';
+  }
+  if (w.coral_coast > max) {
+    max = w.coral_coast;
+    best = 'coral_coast';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -1720,6 +1848,52 @@ export function getTerrainHeight(x: number, z: number): number {
     lakeForestHills = basinY + shoreGentle + steppedCliff + southOverlook;
   }
 
+  // Northeast Tropical Coral Archipelago Coastline (`coral_coast`):
+  // shallow crystal-turquoise seabed sloping down past r = 750m into endless ocean, punctuated by
+  // golden sandy palm islands, lush emerald cays & inland stepped mossy cliff headlands!
+  let coralCoastHills = 0;
+  if (bw.coral_coast > 0.001) {
+    // Shallow undulating turquoise coral reef floor (-1.3..+0.05m, deepening smoothly further NE toward open ocean!)
+    const seaDepth = -0.95 - smoothstep(560, 740, distOrigin) * 1.65;
+    const reefRipple = 0.35 * Math.sin(x * 0.052 + z * 0.044) * Math.cos(x * 0.036 - z * 0.048);
+    let h = seaDepth + reefRipple;
+
+    // Gentle inland coastal shelf rise on the SW side facing spawn (r < 420m) so players walk smoothly onto the beaches!
+    const inlandShore = (1 - smoothstep(370, 445, distOrigin)) * 3.4;
+    h = Math.max(h, seaDepth + inlandShore);
+
+    // Sculpt each golden sandy island, emerald jungle cay & stepped coastal cliff headland cleanly out of the sea!
+    for (const isl of COAST_ISLANDS) {
+      const dx = x - isl.x;
+      const dz = z - isl.z;
+      const maxR = Math.max(isl.rx, isl.rz) + 12;
+      if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+      const c = Math.cos(isl.rotY);
+      const s = Math.sin(isl.rotY);
+      const lx = (dx * c - dz * s) / isl.rx;
+      const lz = (dx * s + dz * c) / isl.rz;
+      const ang = Math.atan2(lz, lx);
+      const wobble = 0.14 * Math.sin(ang * 3 + isl.x * 0.05) + 0.08 * Math.cos(ang * 5 - isl.z * 0.04);
+      const ed = Math.hypot(lx, lz) + wobble;
+      if (ed < 1.25) {
+        if (isl.kind === 'cliff_headland') {
+          const rise = 1 - smoothstep(0.45, 1.15, ed);
+          const rawH = rise * isl.peakY;
+          const stepH = 5.4;
+          const tIdx = Math.floor(rawH / stepH);
+          const tFrac = (rawH - tIdx * stepH) / stepH;
+          const stepped = (tIdx + smoothstep(0.18, 0.82, tFrac)) * stepH;
+          if (stepped > h) h = stepped;
+        } else {
+          // Gentle golden-sand beach dome rising smoothly above CORAL_COAST_WATER_Y (0.65m)
+          const dome = (1 - smoothstep(0.25, 1.12, ed)) * (isl.peakY + 1.0) - 1.0;
+          if (dome > h) h = dome;
+        }
+      }
+    }
+    coralCoastHills = h;
+  }
+
   // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
   const toxicWave =
     Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
@@ -1893,6 +2067,7 @@ export function getTerrainHeight(x: number, z: number): number {
     cryoHills * bw.cryo_timber +
     redForestHills * bw.red_forest +
     lakeForestHills * bw.lake_forest +
+    coralCoastHills * bw.coral_coast +
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
@@ -1923,7 +2098,9 @@ export function getTerrainHeight(x: number, z: number): number {
     0.68 +
     0.34 * Math.sin(Math.atan2(z, x) * 14 + distOrigin * 0.022) +
     0.26 * Math.cos(x * 0.028) * Math.sin(z * 0.028);
-  const mountains = rimT * rimT * 74 * Math.max(0.35, ridgeNoise);
+  // Open the far Northeast mountain rim cleanly into the endless turquoise ocean of Spire Coral Coast!
+  const neOpenSea = getNeOceanCorridorMask(x, z);
+  const mountains = rimT * rimT * 74 * Math.max(0.35, ridgeNoise) * (1 - neOpenSea);
 
   return hills + mountains;
 }
@@ -2128,6 +2305,14 @@ export function isGameplayClearZone(
     const r = Math.max(lp.rx, lp.rz) * 0.9 + pad;
     if (Math.abs(x - lp.x) < r && Math.abs(z - lp.z) < r && Math.hypot(x - lp.x, z - lp.z) < r) return true;
   }
+
+  // Northeast Spire Coral Coast ocean water, sea-stacks & waterfall arch core
+  if (isPointInCoralCoastWater(x, z, Math.max(0, pad - 0.5))) return true;
+  for (const ss of COAST_SEA_STACKS) {
+    const r = Math.max(ss.rx, ss.rz) * 0.95 + pad;
+    if (Math.abs(x - ss.x) < r && Math.abs(z - ss.z) < r && Math.hypot(x - ss.x, z - ss.z) < r) return true;
+  }
+  if (Math.hypot(x - COAST_WATERFALL_ARCH.x, z - COAST_WATERFALL_ARCH.z) < 22 + pad) return true;
 
   // Ore deposits
   for (const n of oreNodes) {
@@ -2927,6 +3112,13 @@ export function generateChunkContent(
           height = 10.5 + rand() * 8.5;
           crownScale = 0.92 + rand() * 0.48;
         }
+      } else if (b === 'coral_coast') {
+        // Northeast Spire Coral Coast: lush bright tropical emerald island jungle canopies on higher island centers & coastal cliff tops!
+        if (ty < CORAL_COAST_WATER_Y + 1.55) continue; // Keep golden sandy beach spits open for blue starburst palms!
+        style = 'umbrella';
+        tint = rand() < 0.55 ? 1 : rand() < 0.88 ? 2 : 0; // Vibrant tropical emerald & sunlit lime canopies
+        height = ty > 7 ? 7.0 + rand() * 5.5 : 6.0 + rand() * 5.0;
+        crownScale = 1.05 + rand() * 0.52;
       } else if (b === 'basalt_ridge') {
         // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
         style = 'pine';
@@ -3241,7 +3433,46 @@ export function generateChunkContent(
     }
   }
 
-  // --- 4. Dense Shoreline Reeds Around Marsh Pools ---
+  // --- 3g. Northeast Spire Coral Coast: Electric-Blue Starburst Palms on Sandy Beaches & Magenta Coral Clusters in Shallows! ---
+  if (centerDist < WORLD_PLAYABLE_RADIUS - 12 && chunkBiome === 'coral_coast') {
+    // Tall slender electric-blue/cyan starburst palms dotting every golden sandy island spit & beach rim (Reference Image!)
+    for (let i = 0; i < 12; i++) {
+      const px = minX + rand() * CHUNK_SIZE;
+      const pz = minZ + rand() * CHUNK_SIZE;
+      if (getTerrainSlope(px, pz) > 0.42) continue;
+      const py = getTerrainHeight(px, pz);
+      if (py < CORAL_COAST_WATER_Y + 0.15 || py > CORAL_COAST_WATER_Y + 3.4) continue;
+      if (Math.hypot(px - COAST_WATERFALL_ARCH.x, pz - COAST_WATERFALL_ARCH.z) < 20) continue;
+      bluePalms.push({
+        x: px,
+        y: py,
+        z: pz,
+        height: 4.5 + rand() * 4.5,
+        crownScale: 0.95 + rand() * 0.55,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.18,
+        leanZ: (rand() - 0.5) * 0.18,
+      });
+    }
+
+    // Magenta-plum & violet alien coral clusters emerging from the shallow turquoise reef channels & beaches!
+    for (let i = 0; i < 10; i++) {
+      const rx = minX + rand() * CHUNK_SIZE;
+      const rz = minZ + rand() * CHUNK_SIZE;
+      const ry = getTerrainHeight(rx, rz);
+      if (ry < CORAL_COAST_WATER_Y - 0.9 || ry > CORAL_COAST_WATER_Y + 1.8) continue;
+      coralClusters.push({
+        x: rx,
+        y: ry,
+        z: rz,
+        scale: 0.85 + rand() * 1.15,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.18,
+        leanZ: (rand() - 0.5) * 0.18,
+        tint: rand() < 0.55 ? 1 : 0, // Magenta-plum & orchid-violet coral
+      });
+    }
+  }
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
       const a = rand() * Math.PI * 2;
@@ -3299,6 +3530,7 @@ export function generateChunkContent(
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
+    if (chunkBiome === 'coral_coast' && gy < CORAL_COAST_WATER_Y + 1.35) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(gx, gz, 1.5) || gy < BLUE_CRATER_WATER_Y + 1.4)) continue;
     grass.push({
       x: gx,
@@ -3344,6 +3576,7 @@ export function generateChunkContent(
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(fx, fz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(fx, fz, 1.2) || fy < LAKE_FOREST_WATER_Y + 0.8)) continue;
+    if (chunkBiome === 'coral_coast' && fy < CORAL_COAST_WATER_Y + 1.25) continue;
     if (chunkBiome === 'blue_crater' && (isPointInBlueCraterLake(fx, fz, 1.5) || fy < BLUE_CRATER_WATER_Y + 1.2)) continue;
     const fb = getBiomeAt(fx, fz);
     const tint =

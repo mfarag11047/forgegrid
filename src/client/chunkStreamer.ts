@@ -29,6 +29,11 @@ import {
   CLIFF_MONOLITHS,
   CLIFF_WATERFALLS,
   CliffMonolithDef,
+  COAST_SEA_STACKS,
+  COAST_WATERFALL_ARCH,
+  CORAL_COAST_CENTER_X,
+  CORAL_COAST_CENTER_Z,
+  CORAL_COAST_WATER_Y,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   createSeededRandom,
@@ -325,6 +330,10 @@ export class WorldChunkStreamer {
   private readonly colLakeForestSand = new THREE.Color('#e3d4b4');
   private readonly colLakeForestCliff = new THREE.Color('#666c63');
   private readonly colLakeForestBed = new THREE.Color('#345e49');
+  private readonly colCoastSand = new THREE.Color().setRGB(1.9, 1.62, 1.08);
+  private readonly colCoastGrass = new THREE.Color('#64b852');
+  private readonly colCoastReefBed = new THREE.Color('#3098cf');
+  private readonly colCoastCliff = new THREE.Color('#667568');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -404,6 +413,8 @@ export class WorldChunkStreamer {
   private redRiverTex: THREE.CanvasTexture | null = null;
   private lakeForestGroup: THREE.Group | null = null;
   private lakeForestWaterTex: THREE.CanvasTexture | null = null;
+  private coralCoastGroup: THREE.Group | null = null;
+  private coralCoastWaterTex: THREE.CanvasTexture | null = null;
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -1170,6 +1181,7 @@ export class WorldChunkStreamer {
 
     this.initRedBiomesFeatures();
     this.initLakeForestFeatures();
+    this.initCoralCoastFeatures();
   }
 
   public getFrustum(camera: THREE.PerspectiveCamera): THREE.Frustum {
@@ -1268,6 +1280,25 @@ export class WorldChunkStreamer {
         }
         if (this.cliffWaterfallTex && Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 560) {
           // Keep shared waterfall cascade texture scrolling smoothly when viewing Lake Forest's cliff waterfalls!
+          this.cliffAnimTime += dt;
+          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+        }
+      }
+    }
+    if (this.coralCoastGroup) {
+      const ccDist = Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z);
+      const visible = ccDist <= 820;
+      this.coralCoastGroup.visible = visible;
+      if (visible) {
+        if (this.coralCoastWaterTex) {
+          this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.012) % 1;
+          this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.012) % 1;
+        }
+        if (
+          this.cliffWaterfallTex &&
+          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 560 &&
+          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 600
+        ) {
           this.cliffAnimTime += dt;
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
         }
@@ -1536,6 +1567,13 @@ export class WorldChunkStreamer {
     ) {
       out.push(this.lakeForestGroup);
     }
+    if (
+      this.coralCoastGroup &&
+      this.coralCoastGroup.visible &&
+      Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z) <= maxRange + 280
+    ) {
+      out.push(this.coralCoastGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -1681,6 +1719,7 @@ export class WorldChunkStreamer {
           colCryo.r * bw.cryo_timber +
           this.colRedForestFloor.r * bw.red_forest +
           this.colLakeForestGrass.r * bw.lake_forest +
+          this.colCoastGrass.r * bw.coral_coast +
           colToxicMarsh.r * bw.toxic_marsh +
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
@@ -1693,6 +1732,7 @@ export class WorldChunkStreamer {
           colCryo.g * bw.cryo_timber +
           this.colRedForestFloor.g * bw.red_forest +
           this.colLakeForestGrass.g * bw.lake_forest +
+          this.colCoastGrass.g * bw.coral_coast +
           colToxicMarsh.g * bw.toxic_marsh +
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
@@ -1705,6 +1745,7 @@ export class WorldChunkStreamer {
           colCryo.b * bw.cryo_timber +
           this.colRedForestFloor.b * bw.red_forest +
           this.colLakeForestGrass.b * bw.lake_forest +
+          this.colCoastGrass.b * bw.coral_coast +
           colToxicMarsh.b * bw.toxic_marsh +
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
@@ -1789,6 +1830,21 @@ export class WorldChunkStreamer {
         }
       }
 
+      // Northeast Spire Coral Coast: shimmering cobalt-turquoise reef seabed, bright golden sandy beaches, emerald island interiors & mossy headland cliffs!
+      if (bw.coral_coast > 0.12) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (wy < CORAL_COAST_WATER_Y - 0.18) {
+          const reefT = Math.min(1, (CORAL_COAST_WATER_Y - wy) / 1.4) * bw.coral_coast;
+          tmp.lerp(this.colCoastReefBed, reefT);
+        } else if (wy < CORAL_COAST_WATER_Y + 3.25 && slopeMag < 0.55) {
+          const sandFade = Math.max(0, Math.min(1, (CORAL_COAST_WATER_Y + 3.25 - wy) / 1.15));
+          tmp.lerp(this.colCoastSand, sandFade * bw.coral_coast * 0.98);
+        } else if (slopeMag > 0.38) {
+          const cliffT = Math.min(0.92, (slopeMag - 0.38) * 1.15) * bw.coral_coast;
+          tmp.lerp(this.colCoastCliff, cliffT);
+        }
+      }
+
       // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
       if (bw.toxic_marsh > 0.15) {
         if (wy < 0.58) {
@@ -1807,7 +1863,12 @@ export class WorldChunkStreamer {
 
       const mtnTintScale = Math.max(
         0,
-        1 - bw.spire_cliffs * 0.85 - bw.blue_crater * 0.78 - bw.red_forest * 0.72 - bw.lake_forest * 0.78
+        1 -
+          bw.spire_cliffs * 0.85 -
+          bw.blue_crater * 0.78 -
+          bw.red_forest * 0.72 -
+          bw.lake_forest * 0.78 -
+          bw.coral_coast * 0.82
       );
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
@@ -7915,5 +7976,280 @@ export class WorldChunkStreamer {
 
     this.scene.add(group);
     this.lakeForestGroup = group;
+  }
+
+  /** Sparkling turquoise-aqua tropical ocean & reef channel texture for Spire Coral Coast. */
+  private createCoralCoastWaterTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#42bcb8';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rand = createSeededRandom(4917);
+    // Shimmering white-aqua tropical waves & vivid azure-cobalt reef veins (Reference Image!)
+    for (let i = 0; i < 160; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const w = 14 + rand() * 38;
+      const h = 4 + rand() * 8;
+      const roll = rand();
+      ctx.fillStyle =
+        roll < 0.42
+          ? 'rgba(205, 248, 245, 0.28)'
+          : roll < 0.76
+            ? 'rgba(42, 132, 212, 0.26)'
+            : 'rgba(28, 168, 160, 0.24)';
+      ctx.fillRect(x, y, w, h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(36, 36);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the Northeast Tropical Coral Archipelago Coastline (`coral_coast`):
+   * 1) Endless sparkling turquoise ocean plane extending smoothly past the NE map boundary out to r = 2,600m!
+   * 2) 7 Hazy Distant Horizon Volcanic Sea-Mountain Peaks floating on the open NE ocean beyond the boundary!
+   * 3) Colossal ~42m Mossy Stone Waterfall Arch Cliff pouring a roaring white-water cascade straight through its center arch!
+   * 4) 10 Mossy Coastal Sea-Stacks with overhanging magenta-plum mushroom coral shelves (Reference Image!)
+   */
+  private initCoralCoastFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(8823);
+
+    // 1. Endless Sparkling Turquoise Tropical Ocean Plane extending far past the NE map edge (r = 255m -> 2,600m!)
+    this.coralCoastWaterTex = this.createCoralCoastWaterTexture();
+    const oceanShape = new THREE.Shape();
+    const angMin = -1.44; // NNE headland
+    const angMax = -0.14; // ENE headland
+    const innerR = 290;
+    const outerR = 2600; // Continues visually past the playable boundary all the way to the misty sea horizon!
+    const arcSegs = 28;
+    for (let i = 0; i <= arcSegs; i++) {
+      const a = angMin + (i / arcSegs) * (angMax - angMin);
+      const wx = Math.cos(a) * innerR;
+      const wz = Math.sin(a) * innerR;
+      if (i === 0) oceanShape.moveTo(wx, -wz);
+      else oceanShape.lineTo(wx, -wz);
+    }
+    for (let i = arcSegs; i >= 0; i--) {
+      const a = angMin + (i / arcSegs) * (angMax - angMin);
+      const wx = Math.cos(a) * outerR;
+      const wz = Math.sin(a) * outerR;
+      oceanShape.lineTo(wx, -wz);
+    }
+    oceanShape.closePath();
+
+    const oceanGeo = new THREE.ShapeGeometry(oceanShape, 1);
+    oceanGeo.rotateX(-Math.PI * 0.5);
+    const oceanMat = new THREE.MeshStandardMaterial({
+      map: this.coralCoastWaterTex,
+      color: '#46c4be',
+      emissive: '#17666b',
+      emissiveIntensity: 0.3,
+      roughness: 0.14,
+      metalness: 0.34,
+      transparent: true,
+      opacity: 0.84,
+    });
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    oceanMesh.position.y = CORAL_COAST_WATER_Y;
+    oceanMesh.receiveShadow = true;
+    group.add(oceanMesh);
+
+    // 2. 7 Hazy Distant Volcanic Sea-Mountain Peaks rising out of the endless NE ocean beyond r = 920m!
+    const horizonPeakMat = new THREE.MeshStandardMaterial({
+      color: '#6e8c96',
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+    const horizonPeaks: Array<{ ang: number; dist: number; r: number; h: number }> = [
+      { ang: -1.16, dist: 1020, r: 95, h: 165 },
+      { ang: -1.04, dist: 1120, r: 85, h: 140 },
+      { ang: -0.92, dist: 1180, r: 105, h: 180 },
+      { ang: -0.78, dist: 1260, r: 90, h: 135 },
+      { ang: -0.62, dist: 1140, r: 110, h: 170 },
+      { ang: -0.46, dist: 1060, r: 88, h: 145 },
+      { ang: -0.32, dist: 980, r: 96, h: 155 },
+    ];
+    for (const pk of horizonPeaks) {
+      const px = Math.cos(pk.ang) * pk.dist;
+      const pz = Math.sin(pk.ang) * pk.dist;
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(pk.r, pk.h, 7), horizonPeakMat);
+      peak.position.set(px, pk.h * 0.44 - 4, pz);
+      peak.rotation.y = rand() * Math.PI;
+      group.add(peak);
+    }
+
+    // 3. Colossal 42m Mossy Stone Waterfall Arch Cliff (Hero Landmark — Reference Image upper-left!)
+    const cliffStoneMat = new THREE.MeshStandardMaterial({ color: '#5d695f', roughness: 0.9, metalness: 0.04 });
+    const cliffDarkMat = new THREE.MeshStandardMaterial({ color: '#455048', roughness: 0.92, metalness: 0.05 });
+    const mossCapMat = new THREE.MeshStandardMaterial({ color: '#5ca64b', roughness: 0.86 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#398c3e', roughness: 0.84 });
+    const plumCoralMat = new THREE.MeshStandardMaterial({ color: '#9c5a7a', roughness: 0.78 });
+
+    {
+      const a = COAST_WATERFALL_ARCH;
+      const archGroup = new THREE.Group();
+      const baseY = Math.max(0, getTerrainHeight(a.x, a.z));
+      archGroup.position.set(a.x, baseY, a.z);
+      archGroup.rotation.y = a.rotY;
+      group.add(archGroup);
+
+      // Massive Twin Terraced Mossy Rock Pillars flanking the 42m waterfall opening
+      for (const side of [-1, 1]) {
+        const px = side * (a.archSpan * 0.52);
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(13.5, a.archHeight + 4, 14.5), cliffStoneMat);
+        pillar.position.set(px, a.archHeight * 0.5 - 2, 0);
+        pillar.castShadow = true;
+        pillar.receiveShadow = true;
+        archGroup.add(pillar);
+
+        // 4 Stepped grassy rock terrace shelves wrapping outward around each tower with miniature cliff trees!
+        for (let s = 0; s < 4; s++) {
+          const sy = 7 + s * 8.5;
+          const shelfW = 16.5 - s * 1.4;
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(shelfW, 2.8, 16.5 - s * 1.2), s % 2 === 0 ? cliffDarkMat : cliffStoneMat);
+          shelf.position.set(px + side * (2.6 - s * 0.4), sy, (s % 2 === 0 ? 1.5 : -1.0));
+          shelf.castShadow = true;
+          shelf.receiveShadow = true;
+          archGroup.add(shelf);
+
+          const grassTop = new THREE.Mesh(new THREE.BoxGeometry(shelfW * 0.96, 0.7, 15.8 - s * 1.2), mossCapMat);
+          grassTop.position.set(px + side * (2.6 - s * 0.4), sy + 1.55, (s % 2 === 0 ? 1.5 : -1.0));
+          archGroup.add(grassTop);
+
+          // Lush green tropical canopy puff perched on each cliff shelf
+          const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2, 1), canopyMat);
+          puff.scale.set(1.4, 0.55, 1.3);
+          puff.position.set(px + side * (4.5 - s * 0.3), sy + 3.8, 5.2);
+          puff.castShadow = true;
+          archGroup.add(puff);
+        }
+      }
+
+      // Colossal Curved Mossy Stone Arch Span bridging across the top (y = 37..43m)
+      const bridgeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-a.archSpan * 0.55, a.archHeight - 3.5, 0),
+        new THREE.Vector3(-a.archSpan * 0.22, a.archHeight + 0.8, 0),
+        new THREE.Vector3(0, a.archHeight + 1.6, 0),
+        new THREE.Vector3(a.archSpan * 0.22, a.archHeight + 0.8, 0),
+        new THREE.Vector3(a.archSpan * 0.55, a.archHeight - 3.5, 0),
+      ]);
+      const archBeam = new THREE.Mesh(new THREE.TubeGeometry(bridgeCurve, 14, 3.8, 7, false), cliffStoneMat);
+      archBeam.scale.set(1, 0.85, 1.35);
+      archBeam.castShadow = true;
+      archBeam.receiveShadow = true;
+      archGroup.add(archBeam);
+
+      const archMoss = new THREE.Mesh(new THREE.BoxGeometry(a.archSpan * 1.15, 1.4, 8.8), mossCapMat);
+      archMoss.position.set(0, a.archHeight + 2.1, 0);
+      archGroup.add(archMoss);
+
+      // Graceful Slender Sweeping Stone Vine-Arch curving off the left cliff shoulder (Reference Image far-left!)
+      const sideArchCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-a.archSpan * 0.58, 30, 2),
+        new THREE.Vector3(-a.archSpan * 1.15, 38, 6),
+        new THREE.Vector3(-a.archSpan * 1.55, 22, 10),
+        new THREE.Vector3(-a.archSpan * 1.72, 2, 12),
+      ]);
+      const sideArch = new THREE.Mesh(new THREE.TubeGeometry(sideArchCurve, 16, 1.05, 6, false), cliffDarkMat);
+      sideArch.castShadow = true;
+      archGroup.add(sideArch);
+
+      // Roaring 40m Tall Animated White-Water Waterfall plunging straight through the stone arch!
+      if (!this.cliffWaterfallTex) {
+        this.cliffWaterfallTex = this.createWaterfallTexture();
+      }
+      const wfMat = new THREE.MeshStandardMaterial({
+        map: this.cliffWaterfallTex,
+        color: '#f4feff',
+        emissive: '#8fe0ee',
+        emissiveIntensity: 0.36,
+        roughness: 0.2,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const foamMat = new THREE.MeshStandardMaterial({
+        color: '#f4feff',
+        emissive: '#b5ecf5',
+        emissiveIntensity: 0.38,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.82,
+      });
+
+      const dropH = a.archHeight - 2.0;
+      const wfMain = new THREE.Mesh(new THREE.PlaneGeometry(a.waterfallWidth, dropH, 4, 12), wfMat);
+      wfMain.position.set(0, dropH * 0.5 + 1.0, 2.2);
+      wfMain.rotation.x = -0.06;
+      archGroup.add(wfMain);
+
+      // Secondary slender waterfall tumbling down the left flanking cliff ledge
+      const wfSide = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 19, 2, 6), wfMat);
+      wfSide.position.set(-a.archSpan * 0.95, 10.5, 9.5);
+      wfSide.rotation.x = -0.1;
+      archGroup.add(wfSide);
+
+      // Plunge pool splash foam collar at the base of the arch waterfall
+      const baseFoam = new THREE.Mesh(new THREE.TorusGeometry(a.waterfallWidth * 0.65, 1.5, 6, 12), foamMat);
+      baseFoam.rotation.x = Math.PI * 0.5;
+      baseFoam.scale.set(1.25, 0.7, 1.0);
+      baseFoam.position.set(0, CORAL_COAST_WATER_Y + 0.35, 5.0);
+      archGroup.add(baseFoam);
+    }
+
+    // 4. 10 Mossy Coastal Sea-Stacks with Magenta-Plum Flat Mushroom Coral Shelves (Reference Image!)
+    for (const ss of COAST_SEA_STACKS) {
+      const stack = new THREE.Group();
+      const baseY = Math.min(0, getTerrainHeight(ss.x, ss.z));
+      stack.position.set(ss.x, baseY, ss.z);
+      stack.rotation.y = ss.rotY;
+      group.add(stack);
+
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(ss.rx * 0.78, ss.rx * 1.08, ss.height + 3.0, 7),
+        cliffStoneMat
+      );
+      core.scale.set(1, 1, ss.rz / ss.rx);
+      core.position.y = ss.height * 0.5 - 1.5;
+      core.castShadow = true;
+      core.receiveShadow = true;
+      stack.add(core);
+
+      // Emerald mossy crown & tropical bushes perched atop the sea-stack!
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(ss.rx * 0.84, ss.rx * 0.76, 1.4, 7),
+        mossCapMat
+      );
+      cap.scale.set(1, 1, ss.rz / ss.rx);
+      cap.position.y = ss.height - 0.5;
+      stack.add(cap);
+
+      const topBush = new THREE.Mesh(new THREE.DodecahedronGeometry(ss.rx * 0.55, 1), canopyMat);
+      topBush.scale.set(1.2, 0.68, 1.15);
+      topBush.position.set(0, ss.height + 1.2, 0);
+      stack.add(topBush);
+
+      // Overhanging flat magenta-plum mushroom coral disc shelf jutting from the sea-stack flank (Reference Image bottom-left!)
+      if (ss.hasCoralShelf) {
+        const shelfH = ss.height * (0.42 + rand() * 0.22);
+        const coralDisc = new THREE.Mesh(new THREE.CylinderGeometry(ss.rx * 1.45, ss.rx * 0.42, 1.35, 10), plumCoralMat);
+        coralDisc.position.set(ss.rx * 0.45, shelfH, 0);
+        coralDisc.rotation.z = -0.08;
+        coralDisc.castShadow = true;
+        stack.add(coralDisc);
+      }
+    }
+
+    this.scene.add(group);
+    this.coralCoastGroup = group;
   }
 }

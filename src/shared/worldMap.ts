@@ -2,6 +2,8 @@ import {
   BiomeId,
   BLUE_CRATER_CENTER_X,
   BLUE_CRATER_CENTER_Z,
+  CORAL_COAST_CENTER_X,
+  CORAL_COAST_CENTER_Z,
   getBiomeAt,
   LAKE_FOREST_CENTER_X,
   LAKE_FOREST_CENTER_Z,
@@ -142,6 +144,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: BLUE_CRATER_CENTER_X,
     anchorZ: BLUE_CRATER_CENTER_Z,
   },
+  coral_coast: {
+    id: 'coral_coast',
+    name: 'Spire Coral Coast',
+    shortName: 'CORAL COAST',
+    color: '#2eb8b0',
+    anchorX: CORAL_COAST_CENTER_X,
+    anchorZ: CORAL_COAST_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
@@ -149,6 +159,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'titan_forest',
   'spire_cliffs',
   'blue_crater',
+  'coral_coast',
   'uesc_base',
   'toxic_marsh',
   'basalt_ridge',
