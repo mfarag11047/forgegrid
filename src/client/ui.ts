@@ -66,7 +66,7 @@ import {
 import { StreamingStats } from './chunkStreamer';
 import { InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
-import { getBiomeAt, getTerrainHeight } from '../shared/worldGen';
+import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
 import {
   BIOME_MAP_META,
   BIOME_ORDER,
@@ -250,6 +250,7 @@ export class GameUI {
   private controlsHelpEl = document.getElementById('controls-help')!;
   private inputBadgeEl = document.getElementById('input-mode-badge')!;
   private toastEl = document.getElementById('toast')!;
+  private statGasEl = document.getElementById('stat-gas')!;
   private statRadEl = document.getElementById('stat-rad')!;
   private statOrbitalEl = document.getElementById('stat-orbital')!;
   private statPowerEl = document.getElementById('stat-power')!;
@@ -313,8 +314,10 @@ export class GameUI {
   private jetpackFuelEl = document.getElementById('jp-hud-fuel')!;
   private damageVignetteEl = document.getElementById('damage-vignette')!;
   private healVignetteEl = document.getElementById('heal-vignette')!;
+  private gasVignetteEl = document.getElementById('gas-vignette')!;
   private damageFlashTimer: number | null = null;
   private healFlashTimer: number | null = null;
+  private wasInToxicGas = false;
 
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
@@ -1461,6 +1464,37 @@ export class GameUI {
       this.statRadEl.classList.remove('hidden');
     } else {
       this.statRadEl.classList.add('hidden');
+    }
+
+    // Live Blighted Gas Marsh Toxic Spire exposure detector & corrosive screen vignette
+    if (localPlayer) {
+      const gas = getToxicGasExposureAt(localPlayer.x, localPlayer.z);
+      const masked =
+        localPlayer.equipment?.head === 'eq_gasmask' || localPlayer.equipment?.body === 'eq_hazmat';
+      if (gas.inGas) {
+        this.statGasEl.classList.remove('hidden');
+        if (masked) {
+          this.statGasEl.textContent = '☣ TOXIC GAS (FILTERED)';
+          this.statGasEl.style.background = '#173026';
+          this.statGasEl.style.color = '#15d4b6';
+          this.statGasEl.style.borderColor = '#15d4b6';
+          this.gasVignetteEl.style.opacity = String((gas.intensity * 0.16).toFixed(2));
+        } else {
+          this.statGasEl.textContent = '☣ TOXIC GAS — EQUIP GAS MASK [TAB]';
+          this.statGasEl.style.background = '#3b2414';
+          this.statGasEl.style.color = '#d9f99d';
+          this.statGasEl.style.borderColor = '#a3e635';
+          this.gasVignetteEl.style.opacity = String((0.35 + gas.intensity * 0.55).toFixed(2));
+          if (!this.wasInToxicGas) {
+            this.showToast('☣ TOXIC SPIRE GAS! Retreat or equip Gas Mask [Tab]');
+          }
+        }
+        this.wasInToxicGas = true;
+      } else {
+        this.statGasEl.classList.add('hidden');
+        this.gasVignetteEl.style.opacity = '0';
+        this.wasInToxicGas = false;
+      }
     }
 
     this.statPowerEl.textContent = anyOverload

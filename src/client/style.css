@@ -500,6 +500,16 @@ html, body {
   transition: opacity 0.06s ease-in;
 }
 
+#gas-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  background: radial-gradient(circle at center, rgba(163, 230, 53, 0) 44%, rgba(154, 214, 42, 0.52) 100%);
+  transition: opacity 0.25s ease-out;
+}
+
 /* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
 #jetpack-hud {
   position: absolute;

@@ -8,6 +8,7 @@ import {
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
   OutpostDef,
+  TOXIC_SPIRES,
   WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
   WORLD_STRUCTURES,
@@ -347,6 +348,9 @@ export class WorldMapRenderer {
     const colMarsh = hexToRgb('#71ae9e');      // NE Spire Coast sandy-teal
     const colAmber = hexToRgb('#d48952');      // SE Amber Spire Canyon ochre
     const colCryo = hexToRgb('#a66c71');       // SW Crimson Bamboo Jungle warm crimson-loam
+    const colToxicMarsh = hexToRgb('#7a6d54'); // Mid-Map Blighted Gas Marsh peat mudflat
+    const colToxicMud = hexToRgb('#6c2f26');   // Rust-crimson iron-oxide marsh banks
+    const colToxicMoss = hexToRgb('#4a6935');  // Mossy olive marsh hummock islands
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -459,20 +463,31 @@ export class WorldMapRenderer {
             colBasalt.r * bw.basalt_ridge +
             colMarsh.r * bw.marsh_lagoon +
             colAmber.r * bw.amber_canyon +
-            colCryo.r * bw.cryo_timber,
+            colCryo.r * bw.cryo_timber +
+            colToxicMarsh.r * bw.toxic_marsh,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
             colMarsh.g * bw.marsh_lagoon +
             colAmber.g * bw.amber_canyon +
-            colCryo.g * bw.cryo_timber,
+            colCryo.g * bw.cryo_timber +
+            colToxicMarsh.g * bw.toxic_marsh,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
             colMarsh.b * bw.marsh_lagoon +
             colAmber.b * bw.amber_canyon +
-            colCryo.b * bw.cryo_timber,
+            colCryo.b * bw.cryo_timber +
+            colToxicMarsh.b * bw.toxic_marsh,
         };
+
+        if (bw.toxic_marsh > 0.15) {
+          if (h < 0.58) {
+            eCol = lerpRgb(eCol, colToxicMud, (1 - h / 0.58) * bw.toxic_marsh * 0.78);
+          } else if (h > 0.72) {
+            eCol = lerpRgb(eCol, colToxicMoss, Math.min(1, (h - 0.72) / 0.9) * bw.toxic_marsh * 0.62);
+          }
+        }
 
         if (h < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
           const valleyGreenT = (1 - h / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
@@ -560,35 +575,36 @@ export class WorldMapRenderer {
     });
     const scale = BAKE_SIZE / MAP_WORLD_SPAN;
 
-    // 1. Marsh Lagoon & Oasis Water Pools (crisp bio-teal bathymetry)
+    // 1. Marsh Lagoon & Blighted Swamp Water Pools
     for (const pool of MARSH_POOLS) {
       const p = toPx(pool.x, pool.z);
       const rx = pool.rx * scale;
       const rz = pool.rz * scale;
+      const isToxic = pool.variant === 'toxic_marsh';
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(pool.rot);
 
-      // Outer damp shoreline halo
-      ctx.fillStyle = 'rgba(42, 92, 88, 0.45)';
+      // Outer damp shoreline halo (rust-crimson mud bank in Blighted Gas Marsh)
+      ctx.fillStyle = isToxic ? 'rgba(116, 44, 34, 0.78)' : 'rgba(42, 92, 88, 0.45)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, rx + 1.8, rz + 1.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, rx + (isToxic ? 2.4 : 1.8), rz + (isToxic ? 2.4 : 1.8), 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Main shallow turquoise lagoon fill
-      ctx.fillStyle = '#268996';
+      // Main shallow water fill
+      ctx.fillStyle = isToxic ? '#1c3038' : '#268996';
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, rz, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Deeper center bathymetry
-      ctx.fillStyle = '#186475';
+      ctx.fillStyle = isToxic ? '#111e25' : '#186475';
       ctx.beginPath();
       ctx.ellipse(0, 0, rx * 0.62, rz * 0.62, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Luminous bio-teal shoreline edge
-      ctx.strokeStyle = 'rgba(130, 232, 224, 0.65)';
+      // Shoreline edge accent
+      ctx.strokeStyle = isToxic ? 'rgba(148, 62, 48, 0.72)' : 'rgba(130, 232, 224, 0.65)';
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, rz, 0, 0, Math.PI * 2);
@@ -648,7 +664,39 @@ export class WorldMapRenderer {
         ctx.moveTo(-r * 1.2, 0);
         ctx.lineTo(r * 1.2, 0);
         ctx.stroke();
+      } else if (lm.kind === 'swamp_pod_tree') {
+        ctx.fillStyle = 'rgba(24, 38, 48, 0.88)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(94, 194, 207, 0.8)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // 2b. Blighted Gas Marsh Toxic Gas Spires (soft chartreuse gas halo + stone vent pip)
+    for (const sp of TOXIC_SPIRES) {
+      const p = toPx(sp.x, sp.z);
+      const gasR = Math.max(3.5, sp.gasRadius * scale);
+      ctx.save();
+      const grad = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, gasR);
+      grad.addColorStop(0, 'rgba(196, 238, 62, 0.72)');
+      grad.addColorStop(0.55, 'rgba(154, 204, 36, 0.34)');
+      grad.addColorStop(1, 'rgba(130, 178, 26, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, gasR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#cfd4bf';
+      ctx.strokeStyle = '#364522';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 

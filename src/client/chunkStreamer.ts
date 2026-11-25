@@ -12,6 +12,7 @@ import {
   isChunkBoulderMineable,
   NaturalLandmarkDef,
   OutpostDef,
+  ToxicSpireDef,
   WorldStructureDef,
 } from '../shared/worldGen';
 import {
@@ -75,6 +76,7 @@ const CANOPY_TINT_PALETTE = [
   new THREE.Color('#f092a8'), // 7: Pale sakura rose canopy
   new THREE.Color('#1d3a2c'), // 8: Dark alpine pine
   new THREE.Color('#294f47'), // 9: Blue-spruce / coastal cypress
+  new THREE.Color('#6f7d55'), // 10: Pale swamp moss draped on dead snags
 ];
 
 const FERN_TINT_PALETTE = [
@@ -125,6 +127,28 @@ interface CanopyPoint {
   propKey?: string;
 }
 
+interface AnimatedToxicSpire {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  scale: number;
+  triggerRadius: number;
+  gasRadius: number;
+  ventGlowMat: THREE.MeshStandardMaterial;
+  puffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    angle: number;
+    radialFrac: number;
+    phase: number;
+    speed: number;
+    baseScale: number;
+    riseH: number;
+  }>;
+  eruptAmount: number;
+  animTime: number;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -136,12 +160,13 @@ interface LoadedChunk {
   macroGroup: THREE.Group;
   detailGroup: THREE.Group;
   doors: AnimatedPoiDoor[];
+  toxicSpires: AnimatedToxicSpire[];
   harvestableMeshes: THREE.InstancedMesh[];
   ziplineSurfaces: THREE.Object3D[];
   propInstances: Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>;
   appliedDestroyed: Set<string>;
   canopyPoints: CanopyPoint[];
-  disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh>;
+  disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh | THREE.Material>;
 }
 
 interface LoadedTerrainChunk {
@@ -185,6 +210,9 @@ export class WorldChunkStreamer {
   private readonly colAmber = new THREE.Color('#d89460');
   private readonly colValleyLush = new THREE.Color('#88ab72');
   private readonly colCryo = new THREE.Color('#b09686');
+  private readonly colToxicMarsh = new THREE.Color('#7f7158');
+  private readonly colToxicMud = new THREE.Color('#6b2e26');
+  private readonly colToxicMoss = new THREE.Color('#476533');
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -199,13 +227,15 @@ export class WorldChunkStreamer {
   private rockMat: THREE.MeshStandardMaterial;
   private mossCapGeo: THREE.BufferGeometry;
   private mossCapMat: THREE.MeshStandardMaterial;
-  // Shared GPU-instanced dense forest, crimson bamboo & alien coral pools
+  // Shared GPU-instanced dense forest, crimson bamboo, swamp dead snags & alien coral pools
   private umbrellaTrunkGeo: THREE.BufferGeometry;
   private umbrellaCrownGeo: THREE.BufferGeometry;
   private pineTrunkGeo: THREE.BufferGeometry;
   private pineCrownGeo: THREE.BufferGeometry;
   private crimsonTrunkGeo: THREE.BufferGeometry;
   private crimsonCrownGeo: THREE.BufferGeometry;
+  private deadSnagTrunkGeo: THREE.BufferGeometry;
+  private deadSnagCrownGeo: THREE.BufferGeometry;
   private bambooGeo: THREE.BufferGeometry;
   private coralGeo: THREE.BufferGeometry;
   private barkDarkMat: THREE.MeshStandardMaterial;
@@ -219,8 +249,16 @@ export class WorldChunkStreamer {
   private vineMat: THREE.MeshStandardMaterial;
   private bankGeo: THREE.BufferGeometry;
   private bankMat: THREE.MeshStandardMaterial;
+  private swampBankMat: THREE.MeshStandardMaterial;
   private waterGeo: THREE.BufferGeometry;
   private waterMat: THREE.MeshStandardMaterial;
+  private swampWaterMat: THREE.MeshStandardMaterial;
+  private toxicSpireRockMat: THREE.MeshStandardMaterial;
+  private toxicSpireBaseMat: THREE.MeshStandardMaterial;
+  private toxicSpirePoreMat: THREE.MeshStandardMaterial;
+  private toxicGasCloudTex: THREE.CanvasTexture;
+  private swampPodSacMat: THREE.MeshStandardMaterial;
+  private swampPodVeinMat: THREE.MeshStandardMaterial;
   private lilyPadGeo: THREE.BufferGeometry;
   private lilyMat: THREE.MeshStandardMaterial;
   private lotusGeo: THREE.BufferGeometry;
@@ -353,6 +391,33 @@ export class WorldChunkStreamer {
     this.crimsonCrownGeo = mergeStaticGeos(cCrownParts);
     for (const p of cCrownParts) p.dispose();
 
+    // 4) Gnarled Bare Dead Swamp Snag (crooked forked deadwood branches + hanging pale swamp lichen)
+    const snagParts: THREE.BufferGeometry[] = [];
+    const snagStem = new THREE.CylinderGeometry(0.11, 0.34, 1.0, 6);
+    snagStem.translate(0, 0.5, 0);
+    snagParts.push(snagStem);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.35;
+      const limb = new THREE.CylinderGeometry(0.03, 0.095, 0.56, 5);
+      limb.rotateZ(0.72 + (i % 2) * 0.25);
+      limb.rotateY(a);
+      limb.translate(Math.cos(a) * 0.24, 0.62 + (i % 2) * 0.16, -Math.sin(a) * 0.24);
+      snagParts.push(limb);
+    }
+    this.deadSnagTrunkGeo = mergeStaticGeos(snagParts);
+    for (const p of snagParts) p.dispose();
+
+    const snagMossParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.2;
+      const drape = new THREE.ConeGeometry(0.45, 1.15, 5);
+      drape.rotateX(Math.PI);
+      drape.translate(Math.cos(a) * 0.95, -0.25, Math.sin(a) * 0.95);
+      snagMossParts.push(drape);
+    }
+    this.deadSnagCrownGeo = mergeStaticGeos(snagMossParts);
+    for (const p of snagMossParts) p.dispose();
+
     // Dense Bamboo Reed Stalk Cluster (7 slender tall vertical culms + upper leaf tufts -> 1 draw call!)
     const bmParts: THREE.BufferGeometry[] = [];
     const bmOffsets: Array<[number, number, number, number, number]> = [
@@ -427,6 +492,7 @@ export class WorldChunkStreamer {
     this.bankGeo = new THREE.CircleGeometry(1, 18);
     this.bankGeo.rotateX(-Math.PI / 2);
     this.bankMat = new THREE.MeshStandardMaterial({ color: '#313325', roughness: 0.96 });
+    this.swampBankMat = new THREE.MeshStandardMaterial({ color: '#6b2c23', roughness: 0.94, metalness: 0.04 });
 
     this.waterGeo = new THREE.CircleGeometry(1, 18);
     this.waterGeo.rotateX(-Math.PI / 2);
@@ -436,6 +502,40 @@ export class WorldChunkStreamer {
       metalness: 0.62,
       transparent: true,
       opacity: 0.92,
+    });
+    this.swampWaterMat = new THREE.MeshStandardMaterial({
+      color: '#192930',
+      roughness: 0.1,
+      metalness: 0.44,
+      transparent: true,
+      opacity: 0.94,
+    });
+
+    this.toxicSpireRockMat = new THREE.MeshStandardMaterial({
+      color: '#9aa08c',
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+    this.toxicSpireBaseMat = new THREE.MeshStandardMaterial({
+      color: '#6d725e',
+      roughness: 0.95,
+      metalness: 0.04,
+    });
+    this.toxicSpirePoreMat = new THREE.MeshStandardMaterial({
+      color: '#202918',
+      roughness: 0.98,
+    });
+    this.toxicGasCloudTex = this.createToxicGasCloudTexture();
+    this.swampPodSacMat = new THREE.MeshStandardMaterial({
+      color: '#1c2a34',
+      roughness: 0.42,
+      metalness: 0.22,
+    });
+    this.swampPodVeinMat = new THREE.MeshStandardMaterial({
+      color: '#6ad1de',
+      emissive: '#38a3b8',
+      emissiveIntensity: 0.72,
+      roughness: 0.25,
     });
 
     this.lilyPadGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.025, 8, 1, false, 0, Math.PI * 1.82);
@@ -612,6 +712,46 @@ export class WorldChunkStreamer {
           door.holoMesh.rotation.y += dt * 0.9;
         }
       }
+
+      // Animate proximity-triggered Toxic Gas Spires (idle wisps -> thick billowing yellow-green corrosive gas clouds)
+      for (const spire of chunk.toxicSpires) {
+        const spDist = Math.hypot(spire.worldX - px, spire.worldZ - pz);
+        const targetErupt = spDist <= spire.triggerRadius ? 1 : 0;
+        const rate = targetErupt > spire.eruptAmount ? 2.4 : 1.05;
+        spire.eruptAmount += (targetErupt - spire.eruptAmount) * Math.min(1, dt * rate);
+        if (Math.abs(spire.eruptAmount - targetErupt) < 0.005) spire.eruptAmount = targetErupt;
+        spire.animTime += dt * (0.45 + spire.eruptAmount * 0.95);
+
+        spire.ventGlowMat.emissiveIntensity = 0.28 + spire.eruptAmount * 1.45;
+
+        if (!inView && spire.eruptAmount < 0.02) continue;
+
+        const e = spire.eruptAmount;
+        const spreadMax = spire.gasRadius * 0.72;
+        for (const puff of spire.puffs) {
+          const cycle = (spire.animTime * puff.speed + puff.phase) % 1;
+          const swirlAngle = puff.angle + cycle * (1.2 + e * 1.4) + Math.sin(spire.animTime + puff.phase * 6) * 0.28;
+
+          // Idle: narrow pale wisps hovering near vents; Erupting: thick billowing cloud blanketing the marsh!
+          const radius = (0.65 + cycle * 1.15) * (1 - e) + (1.2 + cycle * spreadMax * puff.radialFrac) * e;
+          const heightY =
+            (2.2 + cycle * 3.6) * spire.scale * (1 - e) +
+            (0.9 + cycle * puff.riseH + Math.sin(cycle * Math.PI) * 1.1) * e;
+
+          puff.sprite.position.set(
+            spire.worldX + Math.cos(swirlAngle) * radius,
+            spire.worldY + heightY,
+            spire.worldZ + Math.sin(swirlAngle) * radius
+          );
+
+          const scaleMul = (0.38 + cycle * 0.34) * (1 - e) + (0.72 + Math.sin(cycle * Math.PI) * 0.78) * e;
+          const s = puff.baseScale * scaleMul;
+          puff.sprite.scale.set(s, s * 0.78, 1);
+
+          const envelope = Math.sin(cycle * Math.PI);
+          puff.mat.opacity = envelope * (0.16 * (1 - e) + 0.56 * e);
+        }
+      }
     }
 
     this.stats.loadedChunks = this.chunks.size;
@@ -765,6 +905,9 @@ export class WorldChunkStreamer {
     const colAmber = this.colAmber;
     const colValleyLush = this.colValleyLush;
     const colCryo = this.colCryo;
+    const colToxicMarsh = this.colToxicMarsh;
+    const colToxicMud = this.colToxicMud;
+    const colToxicMoss = this.colToxicMoss;
     const colHill = this.colHill;
     const colMountain = this.colMountain;
     const colPeak = this.colPeak;
@@ -820,18 +963,32 @@ export class WorldChunkStreamer {
           colBasalt.r * bw.basalt_ridge +
           colMarsh.r * bw.marsh_lagoon +
           colAmber.r * bw.amber_canyon +
-          colCryo.r * bw.cryo_timber,
+          colCryo.r * bw.cryo_timber +
+          colToxicMarsh.r * bw.toxic_marsh,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
           colAmber.g * bw.amber_canyon +
-          colCryo.g * bw.cryo_timber,
+          colCryo.g * bw.cryo_timber +
+          colToxicMarsh.g * bw.toxic_marsh,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
           colAmber.b * bw.amber_canyon +
-          colCryo.b * bw.cryo_timber
+          colCryo.b * bw.cryo_timber +
+          colToxicMarsh.b * bw.toxic_marsh
       );
+
+      // Blighted Gas Marsh: rust-crimson iron-oxide shoreline mudflats & lush mossy olive hummocks
+      if (bw.toxic_marsh > 0.15) {
+        if (wy < 0.58) {
+          const mudT = (1 - wy / 0.58) * bw.toxic_marsh * 0.78;
+          tmp.lerp(colToxicMud, mudT);
+        } else if (wy > 0.72) {
+          const mossT = Math.min(1, (wy - 0.72) / 0.9) * bw.toxic_marsh * 0.62;
+          tmp.lerp(colToxicMoss, mossT);
+        }
+      }
 
       if (wy < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
         const valleyGreenT = (1 - wy / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
@@ -929,7 +1086,7 @@ export class WorldChunkStreamer {
     const detailGroup = new THREE.Group();
     root.add(macroGroup);
     root.add(detailGroup);
-    const disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh> = [];
+    const disposables: Array<THREE.BufferGeometry | THREE.InstancedMesh | THREE.Material> = [];
     const harvestableMeshes: THREE.InstancedMesh[] = [];
     const ziplineSurfaces: THREE.Object3D[] = [];
     const propInstances = new Map<string, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
@@ -1053,6 +1210,7 @@ export class WorldChunkStreamer {
       const umbrellaList = indexedTrees.filter((e) => e.t.style === 'umbrella');
       const pineList = indexedTrees.filter((e) => e.t.style === 'pine');
       const crimsonList = indexedTrees.filter((e) => e.t.style === 'crimson');
+      const snagList = indexedTrees.filter((e) => e.t.style === 'dead_snag');
 
       const spawnTreeBatch = (
         list: typeof indexedTrees,
@@ -1130,6 +1288,7 @@ export class WorldChunkStreamer {
       spawnTreeBatch(umbrellaList, this.umbrellaTrunkGeo, this.umbrellaCrownGeo, this.barkDarkMat, 0.84, 'Canopy Tree');
       spawnTreeBatch(pineList, this.pineTrunkGeo, this.pineCrownGeo, this.barkDarkMat, 0.68, 'Alpine Pine');
       spawnTreeBatch(crimsonList, this.crimsonTrunkGeo, this.crimsonCrownGeo, this.barkPaleMat, 0.88, 'Crimson Tree');
+      spawnTreeBatch(snagList, this.deadSnagTrunkGeo, this.deadSnagCrownGeo, this.barkDarkMat, 0.72, 'Marsh Snag');
     }
 
     // --- Macro/Detail LOD: Dense Vertical Crimson Bamboo Stalk Thickets (ALL destructible!) ---
@@ -1299,21 +1458,22 @@ export class WorldChunkStreamer {
 
       for (const p of content.marshPools) {
         const y = getTerrainHeight(p.x, p.z);
-        const bank = new THREE.Mesh(this.bankGeo, this.bankMat);
+        const isToxicSwamp = p.variant === 'toxic_marsh';
+        const bank = new THREE.Mesh(this.bankGeo, isToxicSwamp ? this.swampBankMat : this.bankMat);
         bank.rotation.y = -p.rot;
-        bank.scale.set(p.rx + 0.9, 1, p.rz + 0.9);
+        bank.scale.set(p.rx + (isToxicSwamp ? 2.1 : 0.9), 1, p.rz + (isToxicSwamp ? 2.1 : 0.9));
         bank.position.set(p.x, y + 0.012, p.z);
         bank.receiveShadow = true;
         macroGroup.add(bank);
 
-        const water = new THREE.Mesh(this.waterGeo, this.waterMat);
+        const water = new THREE.Mesh(this.waterGeo, isToxicSwamp ? this.swampWaterMat : this.waterMat);
         water.rotation.y = -p.rot;
         water.scale.set(p.rx, 1, p.rz);
         water.position.set(p.x, y + 0.024, p.z);
         water.receiveShadow = true;
         macroGroup.add(water);
 
-        const padCount = Math.round(p.rx * p.rz * 0.72);
+        const padCount = Math.round(p.rx * p.rz * (isToxicSwamp ? 0.24 : 0.72));
         for (let i = 0; i < padCount; i++) {
           const a = rand() * Math.PI * 2;
           const r = Math.sqrt(rand()) * 0.84;
@@ -1336,7 +1496,7 @@ export class WorldChunkStreamer {
           this.dummy.updateMatrix();
           padMatrices.push(this.dummy.matrix.clone());
 
-          if (rand() < 0.14) {
+          if (!isToxicSwamp && rand() < 0.14) {
             this.dummy.position.set(wx, y + 0.11, wz);
             this.dummy.rotation.set(0, rand() * Math.PI * 2, 0);
             this.dummy.scale.set(1, 1, 1);
@@ -1382,12 +1542,22 @@ export class WorldChunkStreamer {
       ziplineSurfaces.push(macro);
     }
 
-    // --- Unique Natural Environmental Geometry (Stone Arches, Basalt Columns, Crystal Spires, Sandstone Mesas) ---
+    // --- Unique Natural Environmental Geometry (Stone Arches, Basalt Columns, Crystal Spires, Sandstone Mesas, Pod Trees) ---
     for (const lm of content.landmarks) {
       const { macro, detail } = this.buildNaturalLandmark(lm);
       macroGroup.add(macro);
       detailGroup.add(detail);
       ziplineSurfaces.push(macro);
+    }
+
+    // --- Blighted Gas Marsh Toxic Gas Spires (pitted bulbous chimneys + proximity billowing toxic gas clouds) ---
+    const toxicSpires: AnimatedToxicSpire[] = [];
+    for (const sp of content.toxicSpires) {
+      const { group, anim, mats } = this.buildToxicSpire(sp);
+      macroGroup.add(group);
+      ziplineSurfaces.push(group);
+      toxicSpires.push(anim);
+      for (const m of mats) disposables.push(m);
     }
 
     const minX = cx * CHUNK_SIZE - 12;
@@ -1408,6 +1578,7 @@ export class WorldChunkStreamer {
       macroGroup,
       detailGroup,
       doors,
+      toxicSpires,
       harvestableMeshes,
       ziplineSurfaces,
       propInstances,
@@ -2549,8 +2720,204 @@ export class WorldChunkStreamer {
       giantCrown.scale.setScalar(2.25);
       giantCrown.castShadow = true;
       macro.add(giantCrown);
+    } else if (lm.kind === 'swamp_pod_tree') {
+      // Towering Blighted Marsh Bulbous Pod Tree (splayed mangrove stilt-roots + dark ribbed spore sac with cyan veins!)
+      const rootBark = this.barkDarkMat;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.25;
+        const stilt = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 6.2, 6), rootBark);
+        stilt.position.set(Math.cos(a) * 1.85, 2.3, Math.sin(a) * 1.85);
+        stilt.rotation.z = -Math.cos(a) * 0.44;
+        stilt.rotation.x = Math.sin(a) * 0.44;
+        stilt.castShadow = true;
+        stilt.receiveShadow = true;
+        macro.add(stilt);
+      }
+
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.85, 13.8, 8), rootBark);
+      stem.position.y = 7.4;
+      stem.castShadow = true;
+      stem.receiveShadow = true;
+      macro.add(stem);
+
+      // Giant bulbous ovoid dark obsidian-slate spore pod crowning the stilt trunk
+      const pod = new THREE.Mesh(new THREE.DodecahedronGeometry(3.35, 1), this.swampPodSacMat);
+      pod.scale.set(0.95, 1.24, 0.95);
+      pod.position.y = 16.4;
+      pod.castShadow = true;
+      macro.add(pod);
+
+      // Pale bio-cyan fissure veins glowing across the pod shell
+      for (let i = 0; i < 4; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(2.95, 0.09, 6, 16), this.swampPodVeinMat);
+        ring.position.y = 16.4;
+        ring.rotation.set(0.35 + i * 0.65, i * 0.95, 0.25);
+        macro.add(ring);
+      }
+
+      // Dark woody tendrils clutching the underside of the pod
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const tendril = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.22, 3.8, 5), rootBark);
+        tendril.position.set(Math.cos(a) * 1.45, 13.8, Math.sin(a) * 1.45);
+        tendril.rotation.z = -Math.cos(a) * 0.55;
+        tendril.rotation.x = Math.sin(a) * 0.55;
+        macro.add(tendril);
+      }
     }
 
     return { macro, detail };
+  }
+
+  /** Creates a soft multi-lobe radial toxic chartreuse gas puff sprite texture (allocated once). */
+  private createToxicGasCloudTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+
+    const lobes: Array<[number, number, number, string]> = [
+      [64, 64, 56, 'rgba(182, 224, 46, 0.68)'],
+      [48, 54, 38, 'rgba(204, 236, 62, 0.52)'],
+      [80, 58, 36, 'rgba(154, 198, 34, 0.48)'],
+      [62, 78, 36, 'rgba(138, 184, 30, 0.42)'],
+    ];
+    for (const [cx, cy, r, col] of lobes) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      g.addColorStop(0, col);
+      g.addColorStop(0.55, 'rgba(156, 202, 36, 0.24)');
+      g.addColorStop(1, 'rgba(130, 174, 26, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /**
+   * Builds a pale pitted bulbous Toxic Gas Spire chimney with proximity-triggered billowing yellow-green gas clouds.
+   */
+  private buildToxicSpire(sp: ToxicSpireDef): {
+    group: THREE.Group;
+    anim: AnimatedToxicSpire;
+    mats: THREE.Material[];
+  } {
+    const group = new THREE.Group();
+    const y = getTerrainHeight(sp.x, sp.z);
+    const spireBody = new THREE.Group();
+    spireBody.position.set(sp.x, y, sp.z);
+    spireBody.rotation.y = sp.rotY;
+    spireBody.scale.setScalar(sp.scale);
+    group.add(spireBody);
+
+    const ventGlowMat = new THREE.MeshStandardMaterial({
+      color: '#c8f038',
+      emissive: '#a8de22',
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    });
+    const mats: THREE.Material[] = [ventGlowMat];
+
+    // 1. Broad perforated bulbous stone skirt at base
+    const baseLobe = new THREE.Mesh(new THREE.DodecahedronGeometry(1.92, 1), this.toxicSpireBaseMat);
+    baseLobe.scale.set(1.06, 0.86, 1.02);
+    baseLobe.position.y = 1.1;
+    baseLobe.castShadow = true;
+    baseLobe.receiveShadow = true;
+    spireBody.add(baseLobe);
+
+    // 2. Stacked knobby pale-limestone chimney lobes tapering upward (matches photo silhouette!)
+    const lobes: Array<[number, number, number, number, number]> = [
+      [0.08, 2.45, -0.06, 1.38, 1.05],
+      [-0.08, 3.78, 0.06, 1.04, 1.08],
+      [0.05, 4.92, -0.04, 0.78, 1.06],
+      [0.0, 5.82, 0.0, 0.56, 1.18],
+    ];
+    for (const [lx, ly, lz, lr, sy] of lobes) {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(lr, 1), this.toxicSpireRockMat);
+      m.position.set(lx, ly, lz);
+      m.scale.set(1, sy, 1);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      spireBody.add(m);
+    }
+
+    // 3. Dark recessed gas vent pores & inner acid-yellow glowing nozzles studded around base & neck
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + (i % 2) * 0.25;
+      const tier = i < 5 ? 0 : 1;
+      const r = tier === 0 ? 1.72 : 1.02;
+      const py = tier === 0 ? 1.15 + (i % 2) * 0.45 : 3.35 + (i % 3) * 0.55;
+
+      const pore = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.35, 7), this.toxicSpirePoreMat);
+      pore.position.set(Math.cos(a) * r, py, Math.sin(a) * r);
+      pore.rotation.z = -Math.cos(a) * 1.15;
+      pore.rotation.x = Math.sin(a) * 1.15;
+      spireBody.add(pore);
+
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 5), ventGlowMat);
+      core.position.set(Math.cos(a) * (r - 0.08), py, Math.sin(a) * (r - 0.08));
+      spireBody.add(core);
+    }
+
+    // Crown vent nozzle at spire peak
+    const topVent = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.28, 7), this.toxicSpirePoreMat);
+    topVent.position.y = 6.38;
+    spireBody.add(topVent);
+    const topGlow = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 5), ventGlowMat);
+    topGlow.position.y = 6.32;
+    spireBody.add(topGlow);
+
+    // 4. 12 Layered Billowing Toxic Yellow-Green Gas Cloud Sprites (world-positioned in macroGroup)
+    const puffs: AnimatedToxicSpire['puffs'] = [];
+    const puffCount = 12;
+    for (let i = 0; i < puffCount; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.toxicGasCloudTex,
+        color: i % 3 === 0 ? '#d8f54c' : '#a8d428',
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false,
+      });
+      mats.push(mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(sp.x, y + 2.5, sp.z);
+      sprite.scale.set(2.4, 2.0, 1);
+      group.add(sprite);
+
+      puffs.push({
+        sprite,
+        mat,
+        angle: (i / puffCount) * Math.PI * 2 + (i % 3) * 0.4,
+        radialFrac: 0.42 + ((i * 37) % 100) / 145,
+        phase: i / puffCount,
+        speed: 0.24 + (i % 4) * 0.055,
+        baseScale: (5.8 + (i % 4) * 1.45) * sp.scale,
+        riseH: 2.2 + (i % 4) * 1.35,
+      });
+    }
+
+    return {
+      group,
+      mats,
+      anim: {
+        worldX: sp.x,
+        worldY: y,
+        worldZ: sp.z,
+        scale: sp.scale,
+        triggerRadius: sp.triggerRadius,
+        gasRadius: sp.gasRadius,
+        ventGlowMat,
+        puffs,
+        eruptAmount: 0,
+        animTime: (sp.x * 0.13 + sp.z * 0.17) % 10,
+      },
+    };
   }
 }

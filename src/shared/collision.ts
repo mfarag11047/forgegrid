@@ -17,6 +17,7 @@ import {
   getTerrainHeight,
   isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
+  TOXIC_SPIRES,
   WORLD_LANDMARKS,
   WORLD_PLAYABLE_RADIUS,
   WORLD_STRUCTURES,
@@ -343,7 +344,18 @@ function buildStaticOBBs(): OBBCollider[] {
       // Zen stacked river-stone cairn in center + towering stilt-rooted crimson giant beside it
       pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 2.2, 2.2, -1.0, 4.6);
       pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, -4.6, -1.2, 2.1, 2.1, -1.0, 18.5);
+    } else if (lm.kind === 'swamp_pod_tree') {
+      // Towering Blighted Marsh stilt-root trunk supporting the high bulbous spore sac
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 2.1, 2.1, -1.0, 4.0);
+      pushLocalOBB(lm.x, lm.z, lm.rotY, lm.scale, baseY, 0, 0, 1.35, 1.35, 3.8, 17.0);
     }
+  }
+
+  // 7. Blighted Gas Marsh Toxic Gas Spires (solid bulbous porous stone chimneys)
+  for (const sp of TOXIC_SPIRES) {
+    const baseY = getTerrainHeight(sp.x, sp.z);
+    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.85, 1.85, -1.0, 2.4);
+    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.15, 1.15, 2.2, 6.2);
   }
 
   return list;

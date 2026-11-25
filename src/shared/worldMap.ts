@@ -1,4 +1,10 @@
-import { BiomeId, getBiomeAt, WORLD_PLAYABLE_RADIUS } from './worldGen';
+import {
+  BiomeId,
+  getBiomeAt,
+  TOXIC_MARSH_CENTER_X,
+  TOXIC_MARSH_CENTER_Z,
+  WORLD_PLAYABLE_RADIUS,
+} from './worldGen';
 
 /**
  * Headless Tactical World Map state:
@@ -68,10 +74,19 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: -320,
     anchorZ: 300,
   },
+  toxic_marsh: {
+    id: 'toxic_marsh',
+    name: 'Blighted Gas Marsh',
+    shortName: 'BLIGHTED MARSH',
+    color: '#7a8f44',
+    anchorX: TOXIC_MARSH_CENTER_X,
+    anchorZ: TOXIC_MARSH_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
   'starter_meadow',
+  'toxic_marsh',
   'basalt_ridge',
   'marsh_lagoon',
   'amber_canyon',

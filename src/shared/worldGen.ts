@@ -7,7 +7,13 @@ export const WORLD_RIM_OUTER_RADIUS = 790; // Outer mountain peak crest radius f
 export const WORLD_CHUNK_PROP_MAX_RADIUS = 780; // Max chunk radius for streamed trees, grass, ferns & rim boulders
 export const ENEMY_SPAWN_SAFE_RADIUS = 76; // Peaceful starter valley radius (zero hostile spawns inside 76m!)
 
-export type BiomeId = 'starter_meadow' | 'basalt_ridge' | 'marsh_lagoon' | 'amber_canyon' | 'cryo_timber';
+export type BiomeId =
+  | 'starter_meadow'
+  | 'basalt_ridge'
+  | 'marsh_lagoon'
+  | 'amber_canyon'
+  | 'cryo_timber'
+  | 'toxic_marsh';
 
 export interface BiomeWeights {
   starter_meadow: number;
@@ -15,6 +21,7 @@ export interface BiomeWeights {
   marsh_lagoon: number;
   amber_canyon: number;
   cryo_timber: number;
+  toxic_marsh: number;
 }
 
 export interface MarshPoolDef {
@@ -23,7 +30,26 @@ export interface MarshPoolDef {
   rx: number;
   rz: number;
   rot: number;
+  variant?: 'lagoon' | 'toxic_marsh';
 }
+
+export interface ToxicSpireDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  /** Distance (m) at which approaching player triggers thick toxic gas eruption */
+  triggerRadius: number;
+  /** Radius (m) of the damaging toxic gas cloud around the spire */
+  gasRadius: number;
+  /** Corrosive gas damage per second while unmasked inside gasRadius */
+  damagePerSec: number;
+}
+
+export const TOXIC_MARSH_CENTER_X = 340;
+export const TOXIC_MARSH_CENTER_Z = 60;
+export const TOXIC_MARSH_RADIUS = 148;
 
 export interface OutpostDef {
   id: string;
@@ -63,7 +89,8 @@ export type NaturalLandmarkKind =
   | 'titan_tree'
   | 'tiered_spire'
   | 'coral_reef_shelf'
-  | 'crimson_cairn_grove';
+  | 'crimson_cairn_grove'
+  | 'swamp_pod_tree';
 
 export interface NaturalLandmarkDef {
   id: string;
@@ -322,9 +349,97 @@ export const WORLD_LANDMARKS: NaturalLandmarkDef[] = [
   { id: 'lm_mesa_3', kind: 'mesa_butte', x: 204, z: 96, rotY: -0.6, scale: 1.35 },
   { id: 'lm_mesa_4', kind: 'mesa_butte', x: 136, z: 196, rotY: 2.0, scale: 1.25 },
   { id: 'lm_mesa_5', kind: 'mesa_butte', x: 54, z: 162, rotY: -1.3, scale: 1.1 },
+
+  // --- Blighted Gas Marsh Towering Bulbous Pod Trees (Stilt-Root Dark Spore-Sac Giants) ---
+  { id: 'lm_swamp_pod_1', kind: 'swamp_pod_tree', x: 256, z: 18, rotY: 0.4, scale: 1.12 },
+  { id: 'lm_swamp_pod_2', kind: 'swamp_pod_tree', x: 294, z: 132, rotY: 1.8, scale: 1.22 },
+  { id: 'lm_swamp_pod_3', kind: 'swamp_pod_tree', x: 332, z: -26, rotY: 2.9, scale: 1.18 },
+  { id: 'lm_swamp_pod_4', kind: 'swamp_pod_tree', x: 382, z: 14, rotY: 0.7, scale: 1.28 },
+  { id: 'lm_swamp_pod_5', kind: 'swamp_pod_tree', x: 422, z: 82, rotY: 4.1, scale: 1.15 },
+  { id: 'lm_swamp_pod_6', kind: 'swamp_pod_tree', x: 368, z: 148, rotY: 5.0, scale: 1.2 },
+  { id: 'lm_swamp_pod_7', kind: 'swamp_pod_tree', x: 274, z: -42, rotY: 1.2, scale: 1.08 },
+  { id: 'lm_swamp_pod_8', kind: 'swamp_pod_tree', x: 438, z: 18, rotY: 3.4, scale: 1.16 },
 ];
 
-/** Reflective shallow alien marsh pools across spawn and expanded NE Wetland Lagoons & frontier basins. */
+/**
+ * 16 Pitted Stone Toxic Gas Spires scattered across the mid-map Blighted Gas Marsh biome.
+ * Approaching within `triggerRadius` erupts dense yellow-green corrosive gas clouds (`gasRadius`)
+ * that deal `damagePerSec` unless filtered by an equipped Gas Mask (`eq_gasmask`) or Hazard Suit.
+ */
+export const TOXIC_SPIRES: ToxicSpireDef[] = [
+  // Western marsh approach (first spires encountered heading East from spawn)
+  { id: 'spire_marsh_01', x: 248, z: 54, rotY: 0.4, scale: 1.05, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_02', x: 268, z: 96, rotY: 1.9, scale: 1.18, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_03', x: 278, z: 6, rotY: 2.7, scale: 0.96, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_04', x: 292, z: 58, rotY: 4.2, scale: 1.24, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 9 },
+  // Central toxic marsh heart (clustered among dark mirror pools & mudbanks)
+  { id: 'spire_marsh_05', x: 318, z: 24, rotY: 0.8, scale: 1.12, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_06', x: 326, z: 86, rotY: 3.5, scale: 1.32, triggerRadius: 18, gasRadius: 14.5, damagePerSec: 10 },
+  { id: 'spire_marsh_07', x: 344, z: 52, rotY: 1.3, scale: 1.26, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10 },
+  { id: 'spire_marsh_08', x: 356, z: 112, rotY: 5.1, scale: 1.04, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_09', x: 362, z: -12, rotY: 2.1, scale: 1.15, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_10', x: 378, z: 68, rotY: 0.2, scale: 1.28, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10 },
+  // Outer eastern & southern marsh flats
+  { id: 'spire_marsh_11', x: 398, z: 32, rotY: 3.9, scale: 1.08, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_12', x: 412, z: 104, rotY: 1.6, scale: 1.22, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_13', x: 432, z: 58, rotY: 4.8, scale: 1.14, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_14', x: 314, z: 146, rotY: 2.4, scale: 1.02, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_15', x: 302, z: -36, rotY: 5.6, scale: 1.1, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  { id: 'spire_marsh_16', x: 394, z: -28, rotY: 0.9, scale: 1.06, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+];
+
+export interface ToxicGasExposure {
+  inGas: boolean;
+  triggered: boolean;
+  /** 0..1 gas density intensity (strongest near spire core) */
+  intensity: number;
+  damagePerSec: number;
+  nearestSpire: ToxicSpireDef | null;
+  dist: number;
+}
+
+/** Fast O(1)-guarded proximity check for Blighted Gas Marsh toxic spires. */
+export function getToxicGasExposureAt(x: number, z: number): ToxicGasExposure {
+  const dxCenter = x - TOXIC_MARSH_CENTER_X;
+  const dzCenter = z - TOXIC_MARSH_CENTER_Z;
+  if (dxCenter * dxCenter + dzCenter * dzCenter > (TOXIC_MARSH_RADIUS + 42) * (TOXIC_MARSH_RADIUS + 42)) {
+    return { inGas: false, triggered: false, intensity: 0, damagePerSec: 0, nearestSpire: null, dist: Infinity };
+  }
+
+  let nearest: ToxicSpireDef | null = null;
+  let bestDist = Infinity;
+  let triggered = false;
+  let maxIntensity = 0;
+  let maxDamage = 0;
+
+  for (const sp of TOXIC_SPIRES) {
+    const d = Math.hypot(x - sp.x, z - sp.z);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = sp;
+    }
+    if (d <= sp.triggerRadius) {
+      triggered = true;
+    }
+    if (d <= sp.gasRadius) {
+      const t = Math.max(0, Math.min(1, 1 - d / sp.gasRadius));
+      const inten = Math.min(1, 0.35 + t * 0.85);
+      if (inten > maxIntensity) maxIntensity = inten;
+      if (sp.damagePerSec > maxDamage) maxDamage = sp.damagePerSec;
+    }
+  }
+
+  return {
+    inGas: maxDamage > 0,
+    triggered,
+    intensity: maxIntensity,
+    damagePerSec: maxDamage,
+    nearestSpire: nearest,
+    dist: bestDist,
+  };
+}
+
+/** Reflective shallow alien marsh pools across spawn, NE Wetland Lagoons, frontier basins & Blighted Gas Marsh. */
 export const MARSH_POOLS: MarshPoolDef[] = [
   // Starter clearing pools (kept accessible for early Coolant Water)
   { x: 18.5, z: -2.0, rx: 6.4, rz: 4.8, rot: 0.35 },
@@ -347,6 +462,20 @@ export const MARSH_POOLS: MarshPoolDef[] = [
   { x: 84, z: 126, rx: 10.5, rz: 7.0, rot: 0.5 },
   { x: -34, z: 118, rx: 11.5, rz: 7.2, rot: -0.15 },
   { x: -134, z: -158, rx: 10.0, rz: 6.8, rot: 0.48 },
+
+  // Mid-Map Blighted Gas Marsh — sprawling dark reflective swamp waters & rust-crimson mudflats
+  { x: 258, z: 44, rx: 18.0, rz: 12.5, rot: 0.22, variant: 'toxic_marsh' },
+  { x: 286, z: 84, rx: 20.5, rz: 13.0, rot: -0.35, variant: 'toxic_marsh' },
+  { x: 294, z: 20, rx: 17.5, rz: 11.5, rot: 0.48, variant: 'toxic_marsh' },
+  { x: 324, z: 54, rx: 22.0, rz: 14.5, rot: 0.15, variant: 'toxic_marsh' },
+  { x: 342, z: 102, rx: 19.5, rz: 12.5, rot: -0.28, variant: 'toxic_marsh' },
+  { x: 356, z: 16, rx: 18.5, rz: 12.0, rot: 0.36, variant: 'toxic_marsh' },
+  { x: 374, z: 58, rx: 21.0, rz: 13.5, rot: -0.18, variant: 'toxic_marsh' },
+  { x: 392, z: 106, rx: 17.0, rz: 11.5, rot: 0.42, variant: 'toxic_marsh' },
+  { x: 416, z: 44, rx: 19.0, rz: 12.5, rot: -0.4, variant: 'toxic_marsh' },
+  { x: 318, z: -18, rx: 16.5, rz: 10.8, rot: 0.3, variant: 'toxic_marsh' },
+  { x: 378, z: -20, rx: 15.5, rz: 10.2, rot: -0.25, variant: 'toxic_marsh' },
+  { x: 342, z: 148, rx: 16.0, rz: 10.5, rot: 0.12, variant: 'toxic_marsh' },
 ];
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -364,8 +493,9 @@ export function createSeededRandom(seed: number): () => number {
 }
 
 /**
- * Smooth continuous biome weights across the doubled Tau Ceti IV map:
+ * Smooth continuous biome weights across the 1.5 km Tau Ceti IV map:
  * - Center (r < 68m): Starter Meadow
+ * - Mid-East Basin (~(340, 60), r ~148m): Blighted Gas Marsh (toxic spires & dark reflective swamp pools)
  * - NW (x < 0, z < 0): Obsidian Basalt Ridge
  * - NE (x >= 0, z < 0): Bio-Teal Marsh Lagoons
  * - SE (x >= 0, z >= 0): Amber Canyon Badlands
@@ -382,12 +512,28 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const westT = 1 - eastT;
   const northT = 1 - southT;
 
+  // Organically contoured mid-map Blighted Gas Marsh basin centered at (340, 60)
+  const mdx = x - TOXIC_MARSH_CENTER_X;
+  const mdz = z - TOXIC_MARSH_CENTER_Z;
+  const marshDist = Math.hypot(mdx, mdz);
+  let toxicMarshW = 0;
+  if (marshDist < TOXIC_MARSH_RADIUS + 42) {
+    const ang = Math.atan2(mdz, mdx);
+    const organicWarp =
+      14 * Math.sin(ang * 3 + 0.6) + 9 * Math.cos(ang * 5 - 1.1) + 5 * Math.sin(x * 0.025 - z * 0.021);
+    const effectiveR = TOXIC_MARSH_RADIUS + organicWarp;
+    toxicMarshW = (1 - smoothstep(effectiveR - 34, effectiveR + 10, marshDist)) * outerW;
+  }
+
+  const nonToxicOuter = outerW * (1 - toxicMarshW);
+
   return {
     starter_meadow: starterW,
-    basalt_ridge: outerW * westT * northT,
-    marsh_lagoon: outerW * eastT * northT,
-    amber_canyon: outerW * eastT * southT,
-    cryo_timber: outerW * westT * southT,
+    basalt_ridge: nonToxicOuter * westT * northT,
+    marsh_lagoon: nonToxicOuter * eastT * northT,
+    amber_canyon: nonToxicOuter * eastT * southT,
+    cryo_timber: nonToxicOuter * westT * southT,
+    toxic_marsh: toxicMarshW,
   };
 }
 
@@ -395,6 +541,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   const w = getBiomeWeights(x, z);
   let best: BiomeId = 'starter_meadow';
   let max = w.starter_meadow;
+  if (w.toxic_marsh > max) {
+    max = w.toxic_marsh;
+    best = 'toxic_marsh';
+  }
   if (w.basalt_ridge > max) {
     max = w.basalt_ridge;
     best = 'basalt_ridge';
@@ -540,12 +690,18 @@ export function getTerrainHeight(x: number, z: number): number {
   ) * (0.25 + 0.75 * valleyCorridorMask);
   const cryoHills = Math.floor(cryoRaw / 2.6) * 2.6 + smoothstep(0.12, 0.88, (cryoRaw % 2.6) / 2.6) * 2.6;
 
+  // Mid-Map Blighted Gas Marsh: low wet swamp flats with gentle mossy hummock islands (0..1.65m)
+  const toxicWave =
+    Math.sin(x * 0.042 + 0.8) * Math.cos(z * 0.038 - 0.5) + 0.45 * Math.sin((x - z) * 0.029);
+  const toxicMarshHills = Math.max(0, (toxicWave + 0.12) * 1.15);
+
   const biomeHills =
     meadowHills * bw.starter_meadow +
     basaltTerrace * bw.basalt_ridge +
     marshHills * bw.marsh_lagoon +
     canyonBench * bw.amber_canyon +
-    cryoHills * bw.cryo_timber;
+    cryoHills * bw.cryo_timber +
+    toxicMarshHills * bw.toxic_marsh;
 
   const hills = biomeHills * valleyFlatMask;
 
@@ -680,10 +836,11 @@ const MAX_MARSH_FEATURE_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p
 const MAX_MARSH_PAD_RADIUS = Math.max(...MARSH_POOLS.map((p) => Math.hypot(p.x, p.z) + Math.max(p.rx, p.rz) + 12));
 const MAX_CLEAR_ZONE_RADIUS = Math.max(
   MAX_PAD_FEATURE_RADIUS,
-  ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4)
+  ...WORLD_LANDMARKS.map((lm) => Math.hypot(lm.x, lm.z) + 10 * lm.scale + 4),
+  ...TOXIC_SPIRES.map((sp) => Math.hypot(sp.x, sp.z) + 6 * sp.scale + 4)
 );
 
-/** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes). */
+/** Checks if a world coordinate should remain clear of tall trees/boulders (starter pad, outposts, structures, landmarks, ore nodes, toxic spires). */
 export function isGameplayClearZone(
   x: number,
   z: number,
@@ -710,6 +867,12 @@ export function isGameplayClearZone(
   for (const lm of WORLD_LANDMARKS) {
     const r = 8.5 * lm.scale + pad;
     if (Math.abs(x - lm.x) < r && Math.abs(z - lm.z) < r && Math.hypot(x - lm.x, z - lm.z) < r) return true;
+  }
+
+  // Toxic gas spires in the Blighted Gas Marsh
+  for (const sp of TOXIC_SPIRES) {
+    const r = 4.4 * sp.scale + pad;
+    if (Math.abs(x - sp.x) < r && Math.abs(z - sp.z) < r && Math.hypot(x - sp.x, z - sp.z) < r) return true;
   }
 
   // Ore deposits
@@ -1138,7 +1301,7 @@ export interface ChunkContent {
     height: number;
     crownScale: number;
     rotY: number;
-    style: 'umbrella' | 'pine' | 'crimson';
+    style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag';
     tint: number;
   }>;
   bambooClusters: Array<{
@@ -1161,6 +1324,7 @@ export interface ChunkContent {
     tint: number;
   }>;
   marshPools: MarshPoolDef[];
+  toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
   structures: WorldStructureDef[];
   landmarks: NaturalLandmarkDef[];
@@ -1193,8 +1357,9 @@ export function generateChunkContent(
   const bambooClusters: ChunkContent['bambooClusters'] = [];
   const coralClusters: ChunkContent['coralClusters'] = [];
 
-  // Assign marsh pools, outposts, man-made structures & natural landmarks whose center falls inside this chunk
+  // Assign marsh pools, toxic spires, outposts, man-made structures & natural landmarks whose center falls inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
+  const toxicSpires = TOXIC_SPIRES.filter((sp) => sp.x >= minX && sp.x < maxX && sp.z >= minZ && sp.z < maxZ);
   const outposts = MARATHON_OUTPOSTS.filter((op) => op.x >= minX && op.x < maxX && op.z >= minZ && op.z < maxZ);
   const structures = WORLD_STRUCTURES.filter((st) => st.x >= minX && st.x < maxX && st.z >= minZ && st.z < maxZ);
   const landmarks = WORLD_LANDMARKS.filter((lm) => lm.x >= minX && lm.x < maxX && lm.z >= minZ && lm.z < maxZ);
@@ -1213,6 +1378,7 @@ export function generateChunkContent(
       bambooClusters,
       coralClusters,
       marshPools,
+      toxicSpires,
       outposts,
       structures,
       landmarks,
@@ -1230,9 +1396,11 @@ export function generateChunkContent(
           ? 16
           : chunkBiome === 'basalt_ridge'
             ? 14
-            : chunkBiome === 'amber_canyon'
-              ? 12
-              : 10; // marsh_lagoon
+            : chunkBiome === 'toxic_marsh'
+              ? 13
+              : chunkBiome === 'amber_canyon'
+                ? 12
+                : 10; // marsh_lagoon
 
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
@@ -1249,7 +1417,7 @@ export function generateChunkContent(
       if (b === 'amber_canyon' && ty > 5.0 && rand() > 0.28) continue;
       if (b === 'basalt_ridge' && ty > 6.5 && rand() > 0.34) continue;
 
-      let style: 'umbrella' | 'pine' | 'crimson' = 'umbrella';
+      let style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag' = 'umbrella';
       let tint = 0;
       let height = 9.0 + rand() * 8.5;
       let crownScale = 1.0 + rand() * 0.65;
@@ -1293,6 +1461,19 @@ export function generateChunkContent(
         tint = ty < 4.5 ? (roll < 0.45 ? 1 : roll < 0.8 ? 2 : 3) : 2;
         height = ty < 4.5 ? 8.5 + rand() * 7.5 : 6.2 + rand() * 4.5;
         crownScale = 0.9 + rand() * 0.55;
+      } else if (b === 'toxic_marsh') {
+        // Blighted Gas Marsh: mix of gnarled bare dead swamp snags & spreading olive-green flat marsh canopies!
+        if (rand() < 0.42) {
+          style = 'dead_snag';
+          tint = 10; // Pale lichen/moss on gnarled dead swamp snags
+          height = 5.4 + rand() * 5.2;
+          crownScale = 0.85 + rand() * 0.5;
+        } else {
+          style = 'umbrella';
+          tint = rand() < 0.58 ? 0 : 1; // Deep swamp emerald & olive canopies
+          height = 6.5 + rand() * 5.8;
+          crownScale = 1.05 + rand() * 0.55;
+        }
       } else {
         // NE Spire Coast Lagoons: coastal umbrella canopies & dark cypress
         style = rand() < 0.35 ? 'pine' : 'umbrella';
@@ -1394,13 +1575,15 @@ export function generateChunkContent(
   const baseGrass =
     chunkBiome === 'starter_meadow'
       ? 86
-      : chunkBiome === 'marsh_lagoon'
-        ? 78
-        : chunkBiome === 'cryo_timber'
-          ? 74
-          : chunkBiome === 'amber_canyon'
-            ? 42
-            : 46;
+      : chunkBiome === 'toxic_marsh'
+        ? 82
+        : chunkBiome === 'marsh_lagoon'
+          ? 78
+          : chunkBiome === 'cryo_timber'
+            ? 74
+            : chunkBiome === 'amber_canyon'
+              ? 42
+              : 46;
   const grassCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseGrass : 18;
   for (let i = 0; i < grassCount; i++) {
     const gx = minX + rand() * CHUNK_SIZE;
@@ -1422,15 +1605,17 @@ export function generateChunkContent(
 
   // --- 6. Dense Multi-Frond Woodland Ferns & Forest Understory ---
   const baseFerns =
-    chunkBiome === 'starter_meadow'
-      ? 28
-      : chunkBiome === 'cryo_timber'
-        ? 26
-        : chunkBiome === 'marsh_lagoon'
-          ? 22
-          : chunkBiome === 'basalt_ridge'
-            ? 18
-            : 14;
+    chunkBiome === 'toxic_marsh'
+      ? 34
+      : chunkBiome === 'starter_meadow'
+        ? 28
+        : chunkBiome === 'cryo_timber'
+          ? 26
+          : chunkBiome === 'marsh_lagoon'
+            ? 22
+            : chunkBiome === 'basalt_ridge'
+              ? 18
+              : 14;
   const fernCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
@@ -1450,7 +1635,7 @@ export function generateChunkContent(
             ? fy < 4.5
               ? 0
               : 3 // arid golden scrub
-            : 0; // lush emerald forest fern
+            : 0; // lush emerald/swamp marsh fern
     ferns.push({
       x: fx,
       y: fy,
@@ -1485,10 +1670,12 @@ export function generateChunkContent(
     chunkBiome === 'starter_meadow' ||
     chunkBiome === 'cryo_timber' ||
     chunkBiome === 'basalt_ridge' ||
-    chunkBiome === 'marsh_lagoon'
+    chunkBiome === 'marsh_lagoon' ||
+    chunkBiome === 'toxic_marsh'
   ) {
-    // Low mossy forest floor rock outcrops for organic ground layering (like Images 1 & 2!)
-    const outcropCount = chunkBiome === 'starter_meadow' || chunkBiome === 'cryo_timber' ? 3 : 2;
+    // Low mossy forest floor rock outcrops for organic ground layering
+    const outcropCount =
+      chunkBiome === 'starter_meadow' || chunkBiome === 'cryo_timber' || chunkBiome === 'toxic_marsh' ? 3 : 2;
     for (let i = 0; i < outcropCount; i++) {
       const rx = minX + rand() * CHUNK_SIZE;
       const rz = minZ + rand() * CHUNK_SIZE;
@@ -1519,6 +1706,7 @@ export function generateChunkContent(
     bambooClusters,
     coralClusters,
     marshPools,
+    toxicSpires,
     outposts,
     structures,
     landmarks,

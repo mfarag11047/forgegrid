@@ -146,6 +146,15 @@ const renderer = new WorldRenderer(canvas);
 const controller = new FirstPersonController(canvas, renderer.camera);
 const inputManager = new InputDeviceManager();
 const virtualCursor = new VirtualGamepadCursor();
+if (searchParams.get('spawn') === 'toxic_marsh') {
+  const sx = 308;
+  const sz = 62;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -Math.PI * 0.46;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
+}
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
 let activeTool: ToolSelection = 'interact';

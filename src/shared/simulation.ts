@@ -95,6 +95,7 @@ import {
   generateWorldFlora,
   getTerrainHeight,
   getTerrainSlope,
+  getToxicGasExposureAt,
   getWorldOreNodes,
   isChunkBoulderMineable,
   isPointInMarsh,
@@ -2175,6 +2176,17 @@ export class FactorySimulation {
   private tickEnemies(dt: number): void {
     const players = Object.values(this.state.players);
     if (players.length === 0) return;
+
+    // Environmental toxic gas hazard from Blighted Gas Marsh spires (filtered by equipped Gas Mask or Hazard Suit)
+    for (const p of players) {
+      const gas = getToxicGasExposureAt(p.x, p.z);
+      if (gas.inGas) {
+        const gasProtected = p.equipment?.head === 'eq_gasmask' || p.equipment?.body === 'eq_hazmat';
+        if (!gasProtected) {
+          this.damagePlayer(p, gas.damagePerSec * dt);
+        }
+      }
+    }
 
     // Capped out-of-combat natural Runner Shell regeneration (starts 6s after last damage;
     // recovers at most +20 HP above the post-damage floor so Bio-Patch Kits are required for full health!)
