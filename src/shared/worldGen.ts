@@ -53,13 +53,65 @@ export const TOXIC_MARSH_CENTER_X = 340;
 export const TOXIC_MARSH_CENTER_Z = 60;
 export const TOXIC_MARSH_RADIUS = 148;
 
-// Northern mid-map UESC Sector 07 Derelict Forward Base (directly north / upwards from spawn)
-export const UESC_BASE_CENTER_X = 0;
-export const UESC_BASE_CENTER_Z = -375;
-export const UESC_BASE_HALF_X = 118;
-export const UESC_BASE_HALF_Z = 104;
-export const UESC_BASE_CHAMFER = 26;
-export const UESC_BASE_RADIUS = 152;
+// Northern mid-map UESC Sector 07 Derelict Forward Base — compact asymmetric jagged concrete compound
+export const UESC_BASE_CENTER_X = 6;
+export const UESC_BASE_CENTER_Z = -362;
+export const UESC_BASE_HALF_X = 96;
+export const UESC_BASE_HALF_Z = 72;
+export const UESC_BASE_CHAMFER = 18;
+export const UESC_BASE_RADIUS = 118;
+
+/**
+ * Asymmetric 16-vertex fractured compound concrete footprint (world X, Z in counter-clockwise order).
+ * Hugs the Central Spire Complex, Eastern DRN STN Complex, Western Gantry/Hangar, and Southern Loading Finger,
+ * carving out deep ruined notches and allowing natural rocky basalt terrain & pines to encroach around the edges.
+ */
+export const UESC_CONCRETE_POLYGON: ReadonlyArray<readonly [number, number]> = [
+  [-22, -296], // South loading finger SW corner
+  [28, -296],  // South loading finger SE corner
+  [38, -312],  // SE blasted crater inner notch
+  [56, -306],  // DRN south stair apron
+  [92, -310],  // DRN Cobalt NuCaloric SE corner
+  [94, -364],  // DRN East Annex NE corner
+  [74, -376],  // NE carved natural bay notch
+  [54, -378],  // NE inner corner behind DRN
+  [34, -418],  // Spire NE annex rear corner
+  [6, -424],   // North Spire broken concrete tongue
+  [-10, -416], // North rear ruined notch
+  [-34, -420], // Spire NW annex rear corner
+  [-46, -402], // NW inset shoulder
+  [-74, -398], // Breached Hangar NW corner
+  [-76, -362], // Western crane bay edge
+  [-56, -342], // SW blasted crater inner notch
+  [-52, -318], // SW loading apron corner
+  [-30, -312], // SW approach shoulder
+];
+
+export interface UescCargoLiftPoleDef {
+  id: string;
+  x: number;
+  z: number;
+  /** Direction the heavy overhead cantilevered crane rail points (radians, +X at 0) */
+  rotY: number;
+  height: number;
+  armLength: number;
+  /** Damaged/bent crane arm pitched steeply downward onto debris */
+  damaged?: boolean;
+  /** Suspended cargo container dangling from hoist cables beneath the overhead rail */
+  suspendedContainer?: { color: UescContainerColor; code: string };
+}
+
+export interface UescBrokenRampDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  width: number;
+  length: number;
+  /** Visual stripe / stencil variant matching Image 1 broken slab tongues */
+  style: 'striped' | 'chevron' | 'cracked';
+  label?: string;
+}
 
 export type UescContainerColor = 'orange' | 'teal' | 'white' | 'carbon' | 'cobalt' | 'lime' | 'crimson';
 
@@ -467,98 +519,112 @@ export const UESC_STRUCTURES: UescStructureDef[] = [
   // Hero central ~66m canted brutalist UESC Spire + interconnected overgrown corridor/annex complex!
   { id: 'uesc_hero_spire', kind: 'uesc_tall_spire', x: 0, z: -388, rotY: 0, scale: 1.0, code: 'B-07' },
   // Western damaged overhead gantry crane boom with sagging festoon cables & knocked-over orange monoliths
-  { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -38, z: -334, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
+  { id: 'uesc_gantry_west', kind: 'uesc_gantry_boom', x: -36, z: -336, rotY: 0.24, scale: 1.0, code: '371', damaged: true },
   // Eastern elevated Signal Orange DRN STN / NuCaloric multi-level catwalk & lower-yard complex!
   { id: 'uesc_cmd_east', kind: 'uesc_command_block', x: 62, z: -344, rotY: 0, scale: 1.0, code: '2', damaged: true },
   // Far-west breached UESC logistics bay with diagonal black/white stripe bulkhead & teal tarps
-  { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -72, z: -386, rotY: 0.36, scale: 1.0, code: 'K-04', damaged: true },
-  // Elevated orange utility conduit viaduct spans linking the outer yards into the Central Spire Complex
-  { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -48, z: -362, rotY: 0.08, scale: 1.0, code: 'G' },
-  { id: 'uesc_conduit_ne', kind: 'uesc_conduit_bridge', x: 76, z: -408, rotY: Math.PI * 0.48, scale: 0.95, code: 'D' },
+  { id: 'uesc_hangar_nw', kind: 'uesc_hangar_ruin', x: -60, z: -380, rotY: 0.34, scale: 1.0, code: 'K-04', damaged: true },
+  // Elevated orange utility conduit viaduct linking the West Crane Bay into the Central Spire Complex
+  { id: 'uesc_conduit_w', kind: 'uesc_conduit_bridge', x: -44, z: -360, rotY: 0.08, scale: 1.0, code: 'G' },
   // NuCaloric pressurized white cylindrical tank skids on elevated orange steel decks
-  { id: 'uesc_tank_se', kind: 'uesc_tank_skid', x: 24, z: -304, rotY: -0.22, scale: 1.0, code: '751' },
-  { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -54, z: -388, rotY: 0.78, scale: 0.95, code: '418' },
+  { id: 'uesc_tank_se', kind: 'uesc_tank_skid', x: 18, z: -312, rotY: -0.22, scale: 1.0, code: '751' },
+  { id: 'uesc_tank_w', kind: 'uesc_tank_skid', x: -44, z: -392, rotY: 0.72, scale: 0.92, code: '418' },
 ];
 
 /**
- * Colorful Marathon-palette UESC shipping containers & cargo modules arrayed across the concrete yard.
- * Mix of intact stacked rows for tactical FPS cover and tilted/damaged units from the partial destruction.
+ * Colorful Marathon-palette UESC shipping containers & cargo modules tightly packed inside the
+ * compact jagged compound footprint (plus 2 wrecked units tumbled off the broken slab edges into dirt).
  */
 export const UESC_CONTAINERS: UescContainerDef[] = [
-  // --- Southern Approach Staging Yard (framing the breached south main gate) ---
-  { id: 'uc_s1', x: -24, z: -292, y: 0, rotY: 0.04, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'C-14', subcode: 'UESC FREIGHT' },
-  { id: 'uc_s2', x: -24, z: -292, y: 2.85, rotY: -0.08, length: 6.4, width: 2.8, height: 2.75, color: 'white', code: '157', subcode: 'NUCALORIC' },
-  { id: 'uc_s3', x: -34, z: -296, y: 0, rotY: 0.14, length: 6.8, width: 2.8, height: 2.85, color: 'teal', code: 'N-09', subcode: 'CRYO' },
-  { id: 'uc_s4', x: -16, z: -308, y: 0, rotY: -0.32, length: 6.2, width: 2.8, height: 2.85, color: 'carbon', code: 'U-88', subcode: 'ARMORY', tiltZ: 0.12, damaged: true },
-  { id: 'uc_s5', x: -46, z: -308, y: 0, rotY: 1.48, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'T-22', subcode: 'TRAXUS' },
-  { id: 'uc_s6', x: -46, z: -308, y: 2.85, rotY: 1.54, length: 6.0, width: 2.8, height: 2.75, color: 'orange', code: '371', subcode: 'HEAVY' },
+  // --- Southern Loading Bay Staging Yard (beneath the paired grey cargo-lift columns!) ---
+  { id: 'uc_s1', x: -16, z: -306, y: 0, rotY: 0.04, length: 6.8, width: 2.8, height: 2.85, color: 'orange', code: 'C-14', subcode: 'UESC FREIGHT' },
+  { id: 'uc_s2', x: -16, z: -306, y: 2.85, rotY: -0.06, length: 6.0, width: 2.75, height: 2.7, color: 'white', code: '157', subcode: 'NUCALORIC' },
+  { id: 'uc_s3', x: -15, z: -318, y: 0, rotY: -0.22, length: 6.2, width: 2.8, height: 2.85, color: 'carbon', code: 'U-88', subcode: 'ARMORY', tiltZ: 0.12, damaged: true },
+  { id: 'uc_s4', x: -34, z: -320, y: 0, rotY: 0.14, length: 6.6, width: 2.8, height: 2.85, color: 'teal', code: 'N-09', subcode: 'CRYO' },
+  { id: 'uc_s5', x: -44, z: -324, y: 0, rotY: 1.48, length: 6.8, width: 2.85, height: 2.85, color: 'cobalt', code: 'T-22', subcode: 'TRAXUS' },
+  { id: 'uc_s6', x: -44, z: -324, y: 2.85, rotY: 1.54, length: 5.8, width: 2.75, height: 2.7, color: 'orange', code: '371', subcode: 'HEAVY' },
 
-  // --- South-East Yard (around the foreground Tank Skid & east approach) ---
-  { id: 'uc_se1', x: 36, z: -290, y: 0, rotY: -0.05, length: 7.4, width: 2.9, height: 2.85, color: 'teal', code: 'H-04', subcode: 'HYDRO' },
-  { id: 'uc_se2', x: 46, z: -294, y: 0, rotY: -0.05, length: 7.2, width: 2.9, height: 2.85, color: 'orange', code: 'M-19', subcode: 'UESC' },
-  { id: 'uc_se3', x: 46, z: -294, y: 2.85, rotY: 0.06, length: 6.4, width: 2.8, height: 2.75, color: 'cobalt', code: 'B-02', subcode: 'LOGISTICS' },
-  { id: 'uc_se4', x: 64, z: -302, y: 0, rotY: 1.45, length: 7.6, width: 2.9, height: 2.85, color: 'carbon', code: 'S-77', subcode: 'SEC OPS' },
-  { id: 'uc_se5', x: 68, z: -316, y: 0, rotY: 1.58, length: 6.4, width: 2.8, height: 2.85, color: 'crimson', code: 'R-05', subcode: 'ORDNANCE', tiltX: -0.1, damaged: true },
-  { id: 'uc_se6', x: 16, z: -286, y: 0, rotY: 0.42, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-11', subcode: 'SUPPLY' },
+  // --- South-East Approach Yard (framing the 751 Tank Skid & DRN South Stairs) ---
+  { id: 'uc_se1', x: 26, z: -302, y: 0, rotY: -0.08, length: 6.6, width: 2.8, height: 2.85, color: 'teal', code: 'H-04', subcode: 'HYDRO' },
+  { id: 'uc_se2', x: 46, z: -314, y: 0, rotY: -0.1, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: 'M-19', subcode: 'UESC' },
+  { id: 'uc_se3', x: 46, z: -314, y: 2.85, rotY: 0.04, length: 5.8, width: 2.75, height: 2.7, color: 'cobalt', code: 'B-02', subcode: 'LOGISTICS' },
+  { id: 'uc_se4', x: 12, z: -302, y: 0, rotY: 0.42, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'L-11', subcode: 'SUPPLY' },
 
-  // --- Central Corridor & Tactical Cover Containers (clear of Spire Canyon & DRN Complex!) ---
-  { id: 'uc_c1', x: -16, z: -340, y: 0, rotY: 1.52, length: 6.6, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
-  { id: 'uc_c2', x: 16, z: -330, y: 0, rotY: -1.42, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
-  { id: 'uc_c3', x: 20, z: -344, y: 0, rotY: 0.12, length: 6.4, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
-  { id: 'uc_c4', x: 20, z: -344, y: 2.85, rotY: -0.02, length: 5.6, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
-  { id: 'uc_c5', x: -8, z: -324, y: 0, rotY: 0.52, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'E-03', subcode: 'CELLS' },
+  // --- Central Loading Corridor & Cover ---
+  { id: 'uc_c1', x: -15, z: -340, y: 0, rotY: 1.52, length: 6.4, width: 2.8, height: 2.85, color: 'orange', code: '07', subcode: 'SECTOR' },
+  { id: 'uc_c2', x: 15, z: -332, y: 0, rotY: -1.42, length: 6.2, width: 2.8, height: 2.85, color: 'white', code: '531', subcode: 'MED/BIO' },
+  { id: 'uc_c3', x: 20, z: -344, y: 0, rotY: 0.12, length: 6.2, width: 2.8, height: 2.85, color: 'teal', code: 'C-35', subcode: 'COOLANT' },
+  { id: 'uc_c4', x: 20, z: -344, y: 2.85, rotY: -0.02, length: 5.4, width: 2.7, height: 2.65, color: 'orange', code: 'A-12', subcode: 'UESC' },
+  { id: 'uc_c5', x: -6, z: -324, y: 0, rotY: 0.52, length: 3.4, width: 2.4, height: 2.35, color: 'lime', code: 'E-03', subcode: 'CELLS' },
 
-  // --- Western Logistics Yard (flanking Gantry Boom & Breached Hangar) ---
-  { id: 'uc_w1', x: -64, z: -326, y: 0, rotY: 0.08, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'W-01', subcode: 'CRANE' },
-  { id: 'uc_w2', x: -64, z: -326, y: 2.85, rotY: 0.14, length: 6.2, width: 2.8, height: 2.75, color: 'carbon', code: 'K-90', subcode: 'UESC' },
-  { id: 'uc_w3', x: -78, z: -334, y: 0, rotY: 0.28, length: 7.0, width: 2.9, height: 2.85, color: 'cobalt', code: 'F-44', subcode: 'FREIGHT', tiltZ: -0.14, damaged: true },
-  { id: 'uc_w4', x: -84, z: -356, y: 0, rotY: 1.54, length: 7.4, width: 2.9, height: 2.85, color: 'teal', code: 'T-08', subcode: 'SLURRY' },
-  { id: 'uc_w5', x: -74, z: -358, y: 0, rotY: 1.54, length: 7.0, width: 2.9, height: 2.85, color: 'white', code: '204', subcode: 'NUCALORIC' },
-  { id: 'uc_w6', x: -94, z: -396, y: 0, rotY: 1.48, length: 7.2, width: 2.9, height: 2.85, color: 'crimson', code: 'X-19', subcode: 'HAZARD' },
+  // --- Western Crane Yard (under & beside the towering Grey Cargo-Lift Columns!) ---
+  { id: 'uc_w1', x: -62, z: -356, y: 0, rotY: 0.12, length: 6.8, width: 2.85, height: 2.85, color: 'orange', code: 'W-01', subcode: 'CRANE' },
+  { id: 'uc_w2', x: -62, z: -356, y: 2.85, rotY: 0.18, length: 5.8, width: 2.75, height: 2.7, color: 'carbon', code: 'K-90', subcode: 'UESC' },
+  { id: 'uc_w3', x: -68, z: -366, y: 0, rotY: 0.34, length: 6.4, width: 2.8, height: 2.85, color: 'cobalt', code: 'F-44', subcode: 'FREIGHT', tiltZ: -0.15, damaged: true },
+  { id: 'uc_w4', x: -34, z: -382, y: 0, rotY: 1.5, length: 6.4, width: 2.8, height: 2.85, color: 'white', code: '204', subcode: 'NUCALORIC' },
 
-  // --- Eastern Perimeter Freight Row (outside the DRN STN / NuCaloric Elevated Complex) ---
-  { id: 'uc_e1', x: 96, z: -344, y: 0, rotY: 1.56, length: 7.4, width: 2.9, height: 2.85, color: 'orange', code: 'E-21', subcode: 'DRN STN' },
-  { id: 'uc_e2', x: 96, z: -344, y: 2.85, rotY: 1.5, length: 6.4, width: 2.8, height: 2.75, color: 'teal', code: 'E-22', subcode: 'DRN STN' },
-  { id: 'uc_e3', x: 98, z: -362, y: 0, rotY: 1.56, length: 7.2, width: 2.9, height: 2.85, color: 'cobalt', code: 'B-18', subcode: 'TRAXUS' },
-  { id: 'uc_e4', x: 96, z: -380, y: 0, rotY: 1.48, length: 7.0, width: 2.9, height: 2.85, color: 'carbon', code: 'M-06', subcode: 'ARMOR' },
-  { id: 'uc_e5', x: 92, z: -396, y: 0, rotY: 1.25, length: 6.4, width: 2.8, height: 2.85, color: 'orange', code: 'D-09', subcode: 'CARGO', tiltX: 0.13, damaged: true },
+  // --- Northern & Eastern Tight Perimeter Stacks ---
+  { id: 'uc_n1', x: -24, z: -414, y: 0, rotY: 0.1, length: 6.6, width: 2.8, height: 2.85, color: 'carbon', code: 'S-01', subcode: 'SPIRE OPS' },
+  { id: 'uc_n2', x: 24, z: -414, y: 0, rotY: -0.14, length: 6.6, width: 2.8, height: 2.85, color: 'teal', code: 'S-05', subcode: 'TELEMETRY' },
+  { id: 'uc_n3', x: 2, z: -418, y: 0, rotY: 0.25, length: 3.6, width: 2.4, height: 2.35, color: 'lime', code: 'L-07', subcode: 'BEACON' },
 
-  // --- Northern Spire Apron (framing the tall central spire & northern ruined wall) ---
-  { id: 'uc_n1', x: -34, z: -422, y: 0, rotY: 0.12, length: 7.4, width: 2.9, height: 2.85, color: 'carbon', code: 'S-01', subcode: 'SPIRE OPS' },
-  { id: 'uc_n2', x: -34, z: -422, y: 2.85, rotY: 0.05, length: 6.2, width: 2.8, height: 2.75, color: 'orange', code: 'S-02', subcode: 'SPIRE OPS' },
-  { id: 'uc_n3', x: 36, z: -426, y: 0, rotY: -0.18, length: 7.2, width: 2.9, height: 2.85, color: 'teal', code: 'S-05', subcode: 'TELEMETRY' },
-  { id: 'uc_n4', x: 48, z: -434, y: 0, rotY: -0.42, length: 6.4, width: 2.8, height: 2.85, color: 'cobalt', code: 'S-08', subcode: 'RESERVE', tiltZ: 0.11, damaged: true },
-  { id: 'uc_n5', x: -64, z: -436, y: 0, rotY: 0.55, length: 7.0, width: 2.9, height: 2.85, color: 'orange', code: 'N-14', subcode: 'UESC' },
-  { id: 'uc_n6', x: -16, z: -446, y: 0, rotY: 0.02, length: 7.2, width: 2.9, height: 2.85, color: 'white', code: '099', subcode: 'CORE' },
-  { id: 'uc_n7', x: 18, z: -448, y: 0, rotY: -0.06, length: 6.8, width: 2.9, height: 2.85, color: 'crimson', code: 'Q-77', subcode: 'SECURE' },
-  { id: 'uc_n8', x: 2, z: -454, y: 0, rotY: 0.34, length: 3.6, width: 2.4, height: 2.4, color: 'lime', code: 'L-07', subcode: 'BEACON' },
+  // --- Wrecked Containers Tumbled Off the Ruined Concrete Edges Into Surrounding Mud/Dirt (Image 1!) ---
+  { id: 'uc_wreck_sw', x: -42, z: -302, y: 0, rotY: 0.65, length: 6.2, width: 2.8, height: 2.85, color: 'crimson', code: 'R-05', subcode: 'DERELICT', tiltX: 0.18, tiltZ: -0.16, damaged: true },
+  { id: 'uc_wreck_se', x: 42, z: -296, y: 0, rotY: -0.78, length: 6.0, width: 2.8, height: 2.85, color: 'carbon', code: 'S-77', subcode: 'WRECK', tiltX: -0.14, tiltZ: 0.2, damaged: true },
 ];
 
 /**
- * Segmented heavy carbon-concrete compound perimeter blast walls encircling the UESC base,
- * with wide breached entrance gaps and several blasted/tilted wall sections.
+ * Surviving breached brutalist blast-wall fragments hugging key edges of the shrunken asymmetric compound
+ * (replacing the old uniform square perimeter box so the ruined concrete edges feel organic & shattered).
  */
 export const UESC_PERIMETER_WALLS: UescPerimeterWallDef[] = [
-  // Southern frontage (wide central breach x ∈ [-18, +18] welcoming player from spawn!)
-  { id: 'uw_s1', x: -42, z: -272, rotY: 0, length: 42, height: 4.4 },
-  { id: 'uw_s2', x: -86, z: -274, rotY: 0.12, length: 32, height: 4.4, breached: true },
-  { id: 'uw_s3', x: 42, z: -272, rotY: 0, length: 42, height: 4.4 },
-  { id: 'uw_s4', x: 86, z: -274, rotY: -0.1, length: 32, height: 4.4 },
+  // Breached concrete wall stubs flanking the Southern Loading Finger & SW corner
+  { id: 'uw_sw1', x: -38, z: -314, rotY: 0.14, length: 18, height: 3.8, breached: true },
+  { id: 'uw_w1', x: -74, z: -378, rotY: Math.PI / 2 - 0.08, length: 24, height: 4.0, breached: true },
+  // Rear northern broken retaining blast walls behind Spire Annexes
+  { id: 'uw_n1', x: -24, z: -420, rotY: 0.06, length: 20, height: 3.8 },
+  { id: 'uw_n2', x: 24, z: -419, rotY: -0.1, length: 18, height: 3.8, breached: true },
+  // Eastern surviving retaining wall fragment behind DRN STN
+  { id: 'uw_e1', x: 93, z: -336, rotY: Math.PI / 2, length: 26, height: 4.0 },
+];
 
-  // Northern perimeter (behind the Tall Spire)
-  { id: 'uw_n1', x: -66, z: -474, rotY: 0, length: 48, height: 4.6 },
-  { id: 'uw_n2', x: -12, z: -475, rotY: -0.08, length: 34, height: 4.6, breached: true },
-  { id: 'uw_n3', x: 54, z: -474, rotY: 0, length: 56, height: 4.6 },
+/**
+ * Towering Matte-Grey Cantilevered Cargo-Lift Column Poles / Overhead Hoist Rails (Image 2 & Image 1 right!).
+ * Arranged in rhythmic loading-bay rows framing sightlines up toward the Central Spire, including a mid-air
+ * suspended cargo container and damaged/bent crane arms.
+ */
+export const UESC_CARGO_LIFT_POLES: UescCargoLiftPoleDef[] = [
+  // Southern Loading Bay Colonnade (framing the main entry finger looking North toward the Spire!)
+  { id: 'clp_s_w1', x: -20, z: -302, rotY: 0, height: 9.8, armLength: 10.5 },
+  { id: 'clp_s_w2', x: -20, z: -315, rotY: 0, height: 9.8, armLength: 10.5, suspendedContainer: { color: 'orange', code: 'C-88' } },
+  { id: 'clp_s_w3', x: -20, z: -328, rotY: 0, height: 9.8, armLength: 10.5 },
+  { id: 'clp_s_e1', x: 22, z: -304, rotY: Math.PI, height: 9.8, armLength: 10.5 },
+  { id: 'clp_s_e2', x: 22, z: -324, rotY: Math.PI, height: 9.8, armLength: 10.5 },
 
-  // Western perimeter (with mid-wall breach)
-  { id: 'uw_w1', x: -112, z: -318, rotY: Math.PI / 2, length: 48, height: 4.4 },
-  { id: 'uw_w2', x: -113, z: -378, rotY: Math.PI / 2 + 0.14, length: 32, height: 4.4, breached: true },
-  { id: 'uw_w3', x: -112, z: -434, rotY: Math.PI / 2, length: 48, height: 4.4 },
+  // Western Freight Crane Colonnade (looking ENE up through twin grey arms straight at the Central Spire — Image 2!)
+  { id: 'clp_w_1', x: -50, z: -374, rotY: 0.25, height: 10.6, armLength: 12.2 },
+  { id: 'clp_w_2', x: -46, z: -362, rotY: 0.25, height: 10.6, armLength: 12.2 },
+  { id: 'clp_w_3', x: -42, z: -350, rotY: 0.25, height: 10.6, armLength: 12.2, suspendedContainer: { color: 'teal', code: 'H-19' } },
+  // Damaged/bent grey lift column leaning sharply onto the shattered western apron edge (Image 1 right!)
+  { id: 'clp_w_dmg', x: -68, z: -362, rotY: -0.35, height: 9.2, armLength: 11.4, damaged: true },
+  { id: 'clp_sw_dmg', x: -48, z: -324, rotY: -0.6, height: 9.0, armLength: 10.4, damaged: true },
 
-  // Eastern perimeter (with mid-wall breach)
-  { id: 'uw_e1', x: 112, z: -318, rotY: Math.PI / 2, length: 48, height: 4.4 },
-  { id: 'uw_e2', x: 113, z: -380, rotY: Math.PI / 2 - 0.12, length: 30, height: 4.4, breached: true },
-  { id: 'uw_e3', x: 112, z: -434, rotY: Math.PI / 2, length: 48, height: 4.4 },
+  // Northern Ruined Apron Transfer Hoists overhanging the jagged northern drop-off
+  { id: 'clp_n_w', x: -28, z: -414, rotY: -Math.PI * 0.42, height: 10.0, armLength: 11.0 },
+  { id: 'clp_n_e', x: 28, z: -412, rotY: -Math.PI * 0.58, height: 10.0, armLength: 11.0, damaged: true },
+];
+
+/**
+ * Fractured, tilted concrete approach ramps & snapped slab tongues jutting from the destroyed
+ * compound edges down into the dark muddy earth (Image 1 bottom-left & bottom-right!).
+ */
+export const UESC_BROKEN_RAMPS: UescBrokenRampDef[] = [
+  { id: 'ubr_south_main', x: 2, z: -291, rotY: 0, width: 16.5, length: 12.0, style: 'striped', label: 'S-07' },
+  { id: 'ubr_sw_pier', x: -34, z: -308, rotY: 0.62, width: 11.5, length: 12.5, style: 'cracked', label: 'W-2' },
+  { id: 'ubr_se_chevron', x: 40, z: -305, rotY: -0.52, width: 10.5, length: 11.0, style: 'chevron', label: 'E-4' },
+  { id: 'ubr_west_edge', x: -79, z: -374, rotY: Math.PI * 0.52, width: 12.0, length: 10.5, style: 'cracked' },
+  { id: 'ubr_north_tongue', x: -2, z: -425, rotY: Math.PI + 0.14, width: 13.0, length: 11.0, style: 'striped', label: 'N-01' },
+  { id: 'ubr_ne_bay', x: 66, z: -380, rotY: Math.PI - 0.45, width: 10.5, length: 10.0, style: 'chevron' },
 ];
 
 /** Twin vertical red distress smoke plumes rising from damaged UESC compound deck vents (Image 3). */
@@ -704,18 +770,12 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     toxicMarshW = (1 - smoothstep(effectiveR - 34, effectiveR + 10, marshDist)) * outerW;
   }
 
-  // Northern UESC Forward Base (`uesc_base`): chamfered industrial compound pad centered at (0, -375)
-  const udx = Math.abs(x - UESC_BASE_CENTER_X);
-  const udz = Math.abs(z - UESC_BASE_CENTER_Z);
+  // Northern UESC Forward Base (`uesc_base`): compact asymmetric fractured industrial compound polygon
   let uescBaseW = 0;
-  if (udx < UESC_BASE_HALF_X + 36 && udz < UESC_BASE_HALF_Z + 36) {
-    // Signed distance to a chamfered rectangular industrial pad + slight damaged-edge jitter
-    const edgeWarp = 4.5 * Math.sin(x * 0.055 + z * 0.042) + 2.8 * Math.cos(x * 0.09 - z * 0.075);
-    const sx = udx - UESC_BASE_HALF_X;
-    const sz = udz - UESC_BASE_HALF_Z;
-    const diag = (udx + udz - (UESC_BASE_HALF_X + UESC_BASE_HALF_Z - UESC_BASE_CHAMFER)) * 0.7071;
-    const sdf = Math.max(sx, sz, diag) + edgeWarp;
-    uescBaseW = (1 - smoothstep(-10, 22, sdf)) * outerW;
+  if (x >= -114 && x <= 132 && z >= -462 && z <= -258) {
+    const polySdf = getUescConcreteSdf(x, z);
+    const edgeWarp = 3.2 * Math.sin(x * 0.065 + z * 0.052) + 2.0 * Math.cos(x * 0.11 - z * 0.09);
+    uescBaseW = (1 - smoothstep(-6, 18, polySdf + edgeWarp)) * outerW;
   }
 
   const pocketOverlay = Math.min(1, toxicMarshW + uescBaseW);
@@ -762,14 +822,46 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   return best;
 }
 
-/** Returns true if `(x, z)` lies on the poured concrete compound tarmac of the Northern UESC Base. */
+/**
+ * Exact signed distance (m) to the asymmetric 18-vertex fractured UESC concrete compound polygon.
+ * Negative inside the concrete apron, 0 on the broken edge, positive outside. O(1) AABB guarded.
+ */
+export function getUescConcreteSdf(x: number, z: number): number {
+  if (x < -118 || x > 136 || z < -466 || z > -254) return 100;
+  const poly = UESC_CONCRETE_POLYGON;
+  const n = poly.length;
+  let inside = false;
+  let minDistSq = Infinity;
+
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = poly[i][0];
+    const zi = poly[i][1];
+    const xj = poly[j][0];
+    const zj = poly[j][1];
+
+    // Raycast parity test
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-9) + xi) {
+      inside = !inside;
+    }
+
+    // Distance to polygon edge segment
+    const ex = xj - xi;
+    const ez = zj - zi;
+    const lenSq = ex * ex + ez * ez;
+    const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((x - xi) * ex + (z - zi) * ez) / lenSq)) : 0;
+    const dx = x - (xi + ex * t);
+    const dz = z - (zi + ez * t);
+    const dSq = dx * dx + dz * dz;
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+
+  const dist = Math.sqrt(minDistSq);
+  return inside ? -dist : dist;
+}
+
+/** Returns true if `(x, z)` lies inside the shrunken asymmetric poured concrete compound apron. */
 export function isPointInUescConcrete(x: number, z: number, margin = 0): boolean {
-  const udx = Math.abs(x - UESC_BASE_CENTER_X);
-  const udz = Math.abs(z - UESC_BASE_CENTER_Z);
-  const hx = UESC_BASE_HALF_X + margin;
-  const hz = UESC_BASE_HALF_Z + margin;
-  if (udx > hx || udz > hz) return false;
-  return udx + udz <= hx + hz - UESC_BASE_CHAMFER;
+  return getUescConcreteSdf(x, z) <= margin;
 }
 
 export function isPointInMarsh(x: number, z: number, margin = 0): boolean {
@@ -1583,6 +1675,7 @@ export interface ChunkContent {
   uescStructures: UescStructureDef[];
   uescContainers: UescContainerDef[];
   uescPerimeterWalls: UescPerimeterWallDef[];
+  uescCargoLiftPoles: UescCargoLiftPoleDef[];
   uescSmokeFlares: UescSmokeFlareDef[];
 }
 
@@ -1633,6 +1726,9 @@ export function generateChunkContent(
   const uescPerimeterWalls = UESC_PERIMETER_WALLS.filter(
     (uw) => uw.x >= minX && uw.x < maxX && uw.z >= minZ && uw.z < maxZ
   );
+  const uescCargoLiftPoles = UESC_CARGO_LIFT_POLES.filter(
+    (cp) => cp.x >= minX && cp.x < maxX && cp.z >= minZ && cp.z < maxZ
+  );
   const uescSmokeFlares = UESC_SMOKE_FLARES.filter(
     (uf) => uf.x >= minX && uf.x < maxX && uf.z >= minZ && uf.z < maxZ
   );
@@ -1658,6 +1754,7 @@ export function generateChunkContent(
       uescStructures,
       uescContainers,
       uescPerimeterWalls,
+      uescCargoLiftPoles,
       uescSmokeFlares,
     };
   }
@@ -2003,6 +2100,7 @@ export function generateChunkContent(
     uescStructures,
     uescContainers,
     uescPerimeterWalls,
+    uescCargoLiftPoles,
     uescSmokeFlares,
   };
 }

@@ -34,10 +34,11 @@ import {
   ToxicSpireDef,
   UESC_BASE_CENTER_X,
   UESC_BASE_CENTER_Z,
-  UESC_BASE_CHAMFER,
-  UESC_BASE_HALF_X,
-  UESC_BASE_HALF_Z,
+  UESC_BROKEN_RAMPS,
+  UESC_CONCRETE_POLYGON,
   UESC_STRUCTURES,
+  UescBrokenRampDef,
+  UescCargoLiftPoleDef,
   UescContainerColor,
   UescContainerDef,
   UescPerimeterWallDef,
@@ -1713,6 +1714,12 @@ export class WorldChunkStreamer {
       ziplineSurfaces.push(mesh);
     }
 
+    for (const cp of content.uescCargoLiftPoles) {
+      const mesh = this.buildUescCargoLiftPole(cp);
+      macroGroup.add(mesh);
+      ziplineSurfaces.push(mesh);
+    }
+
     const smokeFlares: AnimatedSmokeFlare[] = [];
     for (const uf of content.uescSmokeFlares) {
       const { group, anim, mats } = this.buildUescSmokeFlare(uf);
@@ -3193,46 +3200,177 @@ export class WorldChunkStreamer {
 
   /**
    * Builds the persistent extended-horizon assets of the Northern UESC Sector 07 Compound:
-   * 1) Poured chamfered industrial concrete tarmac apron with painted tactical lane lines & bays
-   * 2) The iconic ~62m Hero Tall UESC Spire visible on the northern skyline from 500m+ away
+   * 1) Compact asymmetric 18-vertex fractured industrial concrete apron with broken edge lips,
+   *    exposed rebar, slanted broken approach ramps (Image 1) & tumbled Bio-Teal perimeter pontoons
+   * 2) The iconic ~66m Hero Tall UESC Spire + Interconnected Overgrown Corridor & Annex Complex
+   * 3) Eastern DRN STN / NuCaloric Elevated Multi-Level Catwalk, Stairs & Lower-Yard Complex
    */
   private initUescCompoundHorizonAssets(): void {
-    // 1. Chamfered Concrete Compound Tarmac Apron (strictly flush at y = 0.032 over the flat y = 0 graded pad)
+    // 1. Compact Asymmetric Fractured Concrete Compound Apron (exact match with UESC_CONCRETE_POLYGON!)
     const tarmacGroup = new THREE.Group();
-    const hx = UESC_BASE_HALF_X - 2;
-    const hz = UESC_BASE_HALF_Z - 2;
-    const ch = UESC_BASE_CHAMFER;
+    const poly = UESC_CONCRETE_POLYGON;
     const shape = new THREE.Shape();
-    shape.moveTo(-hx + ch, -hz);
-    shape.lineTo(hx - ch, -hz);
-    shape.lineTo(hx, -hz + ch);
-    shape.lineTo(hx, hz - ch);
-    shape.lineTo(hx - ch, hz);
-    shape.lineTo(-hx + ch, hz);
-    shape.lineTo(-hx, hz - ch);
-    shape.lineTo(-hx, -hz + ch);
+    for (let i = 0; i < poly.length; i++) {
+      // Negate Z before rotateX(-PI/2) so (x, -z, 0) maps cleanly to world (x, 0, z)
+      const wx = poly[i][0];
+      const wz = poly[i][1];
+      if (i === 0) shape.moveTo(wx, -wz);
+      else shape.lineTo(wx, -wz);
+    }
     shape.closePath();
 
     const slabGeo = new THREE.ShapeGeometry(shape);
     slabGeo.rotateX(-Math.PI / 2);
-    // Assign clean world-scale UVs (1 tile = 16m x 16m concrete slab grid)
     const posAttr = slabGeo.attributes.position as THREE.BufferAttribute;
     const uvAttr = slabGeo.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
-      uvAttr.setXY(i, posAttr.getX(i) / 16, posAttr.getZ(i) / 16);
+      uvAttr.setXY(i, posAttr.getX(i) / 14, posAttr.getZ(i) / 14);
     }
 
     const tarmacMat = new THREE.MeshStandardMaterial({
       map: this.createUescTarmacTexture(),
       roughness: 0.86,
       metalness: 0.08,
+      side: THREE.DoubleSide,
     });
     const slabMesh = new THREE.Mesh(slabGeo, tarmacMat);
-    slabMesh.position.set(UESC_BASE_CENTER_X, 0.034, UESC_BASE_CENTER_Z);
+    slabMesh.position.y = 0.036;
     slabMesh.receiveShadow = true;
     tarmacGroup.add(slabMesh);
 
-    // Crisp Marathon painted white tactical lane markings along the central approach corridor & Spire plaza
+    // Destroyed Concrete Edge Curbs, Sheared Triangular Slab Shards & Exposed Bent Rebar Rods (Image 1!)
+    const rand = createSeededRandom(90817);
+    const brokenEdgeMat = new THREE.MeshStandardMaterial({ color: '#454e58', roughness: 0.92, metalness: 0.1 });
+    const rebarMat = new THREE.MeshStandardMaterial({ color: '#262d36', roughness: 0.55, metalness: 0.65 });
+    const darkMudMat = new THREE.MeshStandardMaterial({ color: '#24292e', roughness: 0.72, metalness: 0.18 });
+
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const segLen = Math.hypot(dx, dz);
+      const midX = (a[0] + b[0]) * 0.5;
+      const midZ = (a[1] + b[1]) * 0.5;
+      const rotY = -Math.atan2(dz, dx);
+
+      // Stepped dark concrete retaining edge lip (leaves natural fractured gaps on odd edges!)
+      const curb = new THREE.Mesh(
+        new THREE.BoxGeometry(segLen * (i % 3 === 1 ? 0.74 : 0.96), 0.34, 0.85),
+        this.uescDarkSteelMat
+      );
+      curb.position.set(midX, 0.04, midZ);
+      curb.rotation.y = rotY;
+      curb.receiveShadow = true;
+      tarmacGroup.add(curb);
+
+      // Outward normal for broken concrete shards & exposed rebar rods spilling off the ruined edge
+      const nx = dz / segLen;
+      const nz = -dx / segLen;
+      const shards = Math.max(1, Math.floor(segLen / 14));
+      for (let s = 0; s < shards; s++) {
+        const frac = (s + 0.3 + rand() * 0.4) / shards;
+        const sx = a[0] + dx * frac + nx * (0.6 + rand() * 1.6);
+        const sz = a[1] + dz * frac + nz * (0.6 + rand() * 1.6);
+        const sw = 1.6 + rand() * 3.2;
+        const sd = 1.2 + rand() * 2.4;
+        const shard = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.24, sd), brokenEdgeMat);
+        shard.position.set(sx, -0.02 + (rand() - 0.5) * 0.14, sz);
+        shard.rotation.set((rand() - 0.5) * 0.28, rotY + (rand() - 0.5) * 0.65, (rand() - 0.5) * 0.22);
+        shard.castShadow = true;
+        shard.receiveShadow = true;
+        tarmacGroup.add(shard);
+
+        // Exposed steel rebar rods jutting out of fractured concrete slab edge
+        if (rand() < 0.65) {
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8 + rand() * 1.4, 5), rebarMat);
+          rod.position.set(sx - nx * 0.5, 0.08, sz - nz * 0.5);
+          rod.rotation.set(Math.PI / 2 + (rand() - 0.5) * 0.3, rotY + (rand() - 0.5) * 0.4, 0);
+          tarmacGroup.add(rod);
+        }
+      }
+    }
+
+    // 6 Fractured Slanted Concrete Approach Ramps / Snapped Pier Slabs jutting into the mud (Image 1!)
+    const limeChevronTex = createHazardChevronTexture(MARATHON_PALETTE.acidLime, '#1b222a');
+    limeChevronTex.repeat.set(2, 3);
+    const limeChevronMat = new THREE.MeshStandardMaterial({ map: limeChevronTex, roughness: 0.72 });
+
+    const buildBrokenRamp = (r: UescBrokenRampDef) => {
+      const rg = new THREE.Group();
+      const ry = getTerrainHeight(r.x, r.z);
+      rg.position.set(r.x, Math.min(0.06, ry * 0.5), r.z);
+      rg.rotation.y = r.rotY;
+      tarmacGroup.add(rg);
+
+      const deckMat =
+        r.style === 'striped'
+          ? this.uescStripeMat
+          : r.style === 'chevron'
+            ? limeChevronMat
+            : brokenEdgeMat;
+
+      // Main slanted broken concrete deck tongue tilting slightly down into outer earth
+      const rampSlab = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.34, r.length), brokenEdgeMat);
+      rampSlab.rotation.x = 0.065;
+      rampSlab.position.set(0, -0.18, 0);
+      rampSlab.castShadow = true;
+      rampSlab.receiveShadow = true;
+      rg.add(rampSlab);
+
+      // Graphic painted lane stripe / chevron overlay band across the upper half of the broken ramp
+      const stripePatch = new THREE.Mesh(
+        new THREE.PlaneGeometry(r.width * 0.52, r.length * 0.58),
+        deckMat
+      );
+      stripePatch.rotation.x = -Math.PI / 2 + 0.065;
+      stripePatch.position.set(r.width * 0.14, 0.04, -r.length * 0.12);
+      rg.add(stripePatch);
+
+      // Side dark retaining curbing along one intact edge
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.52, r.length * 0.85), this.uescDarkSteelMat);
+      rail.rotation.x = 0.065;
+      rail.position.set(-r.width * 0.48, 0.05, -r.length * 0.05);
+      rg.add(rail);
+
+      // Dark mud/water crater stain pooled right below the snapped tip of the ramp
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(r.width * 0.55, 12), darkMudMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(0, 0.02, r.length * 0.52);
+      rg.add(puddle);
+    };
+    for (const r of UESC_BROKEN_RAMPS) {
+      buildBrokenRamp(r);
+    }
+
+    // Washed-Up / Tumbled Bio-Teal Buoyant Pontoons & Salvage Debris strewn outside the destroyed concrete edges (Image 1!)
+    const debrisPodGeo = new THREE.CapsuleGeometry(0.85, 2.2, 6, 10);
+    const perimeterDebrisPods: Array<[number, number, number]> = [
+      [-28, -298, 0.42],
+      [-23, -291, -0.35],
+      [-44, -310, 1.1],
+      [-49, -304, 0.72],
+      [34, -298, -0.58],
+      [44, -300, 0.25],
+      [50, -302, 0.95],
+      [-79, -366, 1.4],
+      [-80, -384, 0.85],
+      [-16, -424, -0.2],
+      [16, -425, 0.48],
+      [78, -379, -0.7],
+      [97, -322, 1.3],
+    ];
+    for (const [px, pz, ry] of perimeterDebrisPods) {
+      const py = getTerrainHeight(px, pz);
+      const pod = new THREE.Mesh(debrisPodGeo, this.tealMat);
+      pod.position.set(px, py + 0.62, pz);
+      pod.rotation.set(0.18, ry, Math.PI / 2 + (ry % 0.25));
+      pod.castShadow = true;
+      pod.receiveShadow = true;
+      tarmacGroup.add(pod);
+    }
+
+    // Crisp Marathon painted white tactical lane markings along the shrunken Southern Loading Finger
     const paintWhiteMat = new THREE.MeshStandardMaterial({
       color: '#cfd6de',
       roughness: 0.82,
@@ -3244,31 +3382,17 @@ export class WorldChunkStreamer {
       metalness: 0.08,
     });
     for (const lx of [-8.5, 8.5]) {
-      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 82), paintWhiteMat);
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 56), paintWhiteMat);
       lane.rotation.x = -Math.PI / 2;
-      lane.position.set(lx, 0.052, -314);
+      lane.position.set(lx, 0.052, -325);
       lane.receiveShadow = true;
       tarmacGroup.add(lane);
     }
-    // Dashed center convoy line through South Main Gate straight to the mouth of the South Cable-Trench Canyon
-    for (let z = -274; z >= -352; z -= 10) {
+    for (let z = -298; z >= -352; z -= 10) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 4.6), paintOrangeMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(0, 0.054, z);
       tarmacGroup.add(dash);
-    }
-    // Painted orange hazard threshold bar across breached South Main Gate
-    const gateBar = new THREE.Mesh(new THREE.PlaneGeometry(34, 2.2), this.hazardMat);
-    gateBar.rotation.x = -Math.PI / 2;
-    gateBar.position.set(0, 0.055, -272);
-    tarmacGroup.add(gateBar);
-
-    // Cross-yard east-west service roadway markings
-    for (const lz of [-314, -352]) {
-      const crossLine = new THREE.Mesh(new THREE.PlaneGeometry(184, 0.34), paintWhiteMat);
-      crossLine.rotation.x = -Math.PI / 2;
-      crossLine.position.set(0, 0.051, lz);
-      tarmacGroup.add(crossLine);
     }
 
     this.scene.add(tarmacGroup);
@@ -3418,6 +3542,22 @@ export class WorldChunkStreamer {
     const sideGirderR = sideGirderL.clone();
     sideGirderR.position.x = 2.2;
     mastGroup.add(sideGirderR);
+
+    // Iconic Cobalt-Blue & Acid-Lime thick power conduits curving up the Spire's western shaft (Image 2 center!)
+    const spireBlueCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-4.6, 5.5, 1.8),
+      new THREE.Vector3(-3.4, 14.0, 2.5),
+      new THREE.Vector3(-2.6, 24.5, 2.2),
+      new THREE.Vector3(-2.4, 34.0, 1.4),
+    ]);
+    const spireLimeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-4.1, 5.2, 2.2),
+      new THREE.Vector3(-2.9, 13.8, 2.8),
+      new THREE.Vector3(-2.1, 24.2, 2.5),
+      new THREE.Vector3(-1.9, 32.0, 1.7),
+    ]);
+    mastGroup.add(new THREE.Mesh(new THREE.TubeGeometry(spireBlueCurve, 18, 0.34, 7, false), this.uescCobaltMat));
+    mastGroup.add(new THREE.Mesh(new THREE.TubeGeometry(spireLimeCurve, 18, 0.24, 7, false), this.limeMat));
 
     // Bold black horizontal stencil cross-arms ("B" / "↑" industrial signage — Image 2!)
     const crossArmTex = createMarathonPanelTexture({
@@ -5451,6 +5591,142 @@ export class WorldChunkStreamer {
       rib.position.set(rx, uw.height * 0.4, 0);
       rib.castShadow = true;
       group.add(rib);
+    }
+
+    return group;
+  }
+
+  /**
+   * Builds a towering Matte-Grey Cantilevered Cargo-Lift Column Pole & Overhead Crane Rail Boom (Image 2 & Image 1 right!):
+   * - Heavy chamfered gunmetal-grey vertical column with stepped shoulder collars & recessed mechanical bolt slots
+   * - Long twin-flange cantilevered overhead crane rail beam with underside trolley track & end-stop bumper
+   * - Supports bent/collapsed damage state OR a mid-air suspended Marathon shipping container hanging on hoist cables
+   */
+  private buildUescCargoLiftPole(cp: UescCargoLiftPoleDef): THREE.Group {
+    const group = new THREE.Group();
+    const baseY = getTerrainHeight(cp.x, cp.z);
+    group.position.set(cp.x, baseY, cp.z);
+    group.rotation.y = cp.rotY;
+
+    const greyPoleMat = new THREE.MeshStandardMaterial({ color: '#586472', roughness: 0.56, metalness: 0.42 });
+    const greyDarkMat = new THREE.MeshStandardMaterial({ color: '#333d48', roughness: 0.62, metalness: 0.48 });
+
+    // 1. Heavy Concrete & Carbon Anchor Plinth Base
+    const footing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, 2.6), greyDarkMat);
+    footing.position.y = 0.6;
+    footing.castShadow = true;
+    footing.receiveShadow = true;
+    group.add(footing);
+
+    // 2. Towering Stepped Matte-Grey Vertical Cargo-Lift Column Shaft
+    const lowerShaft = new THREE.Mesh(new THREE.BoxGeometry(1.75, cp.height * 0.55, 1.9), greyPoleMat);
+    lowerShaft.position.y = cp.height * 0.275 + 0.8;
+    lowerShaft.castShadow = true;
+    lowerShaft.receiveShadow = true;
+    group.add(lowerShaft);
+
+    // Mid-shaft stepped mechanical collar + crisp dark recessed slot windows (Image 2 signature!)
+    const midCollar = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.9, 2.25), greyDarkMat);
+    midCollar.position.y = cp.height * 0.56;
+    group.add(midCollar);
+
+    const upperShaft = new THREE.Mesh(new THREE.BoxGeometry(1.45, cp.height * 0.48, 1.65), greyPoleMat);
+    upperShaft.position.y = cp.height * 0.78;
+    upperShaft.castShadow = true;
+    group.add(upperShaft);
+
+    // Recessed dark mechanical bolt slots on shaft faces
+    for (const sy of [cp.height * 0.35, cp.height * 0.75]) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.65, 0.48), this.uescDarkSteelMat);
+      slot.position.set(0, sy, 0);
+      group.add(slot);
+    }
+
+    // 3. Heavy Cantilevered Overhead Cargo-Lift Rail Boom (tilted steeply downward if damaged!)
+    const armPivot = new THREE.Group();
+    armPivot.position.set(0, cp.height, 0);
+    if (cp.damaged) {
+      armPivot.rotation.z = -0.34;
+      armPivot.rotation.x = 0.09;
+    } else {
+      armPivot.rotation.z = 0.04; // subtle upward cantilever rake like Image 2!
+    }
+    group.add(armPivot);
+
+    // Heavy twin-flange matte-grey overhead crane girder extending from x = -1.8 to +armLength
+    const totalArm = cp.armLength + 2.2;
+    const armCenterX = cp.armLength * 0.5 - 0.9;
+    const topGirder = new THREE.Mesh(new THREE.BoxGeometry(totalArm, 1.15, 1.25), greyPoleMat);
+    topGirder.position.set(armCenterX, 0.45, 0);
+    topGirder.castShadow = true;
+    topGirder.receiveShadow = true;
+    armPivot.add(topGirder);
+
+    const bottomTrack = new THREE.Mesh(new THREE.BoxGeometry(totalArm - 0.4, 0.42, 1.55), greyDarkMat);
+    bottomTrack.position.set(armCenterX, -0.25, 0);
+    armPivot.add(bottomTrack);
+
+    // Side dark recessed technical cutouts & end-stop bumper cap along the crane rail (Image 2!)
+    for (const bx of [cp.armLength * 0.25, cp.armLength * 0.68]) {
+      const cutout = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 1.32), this.uescDarkSteelMat);
+      cutout.position.set(bx, 0.45, 0);
+      armPivot.add(cutout);
+    }
+    const endStop = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.55, 1.65), this.uescDarkSteelMat);
+    endStop.position.set(cp.armLength + 0.2, 0.3, 0);
+    armPivot.add(endStop);
+    const tipAccent = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.85, 1.7), this.uescOrangeMat);
+    tipAccent.position.set(cp.armLength + 0.45, 0.3, 0);
+    armPivot.add(tipAccent);
+
+    // Diagonal under-boom steel knee-gusset bracing the cantilever into the column
+    const gusset = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.8, 0.95), greyDarkMat);
+    gusset.position.set(1.55, -1.65, 0);
+    gusset.rotation.z = -0.72;
+    armPivot.add(gusset);
+
+    // Hoist trolley carriage + steel cables (or dangling mid-air suspended Marathon shipping container!)
+    const hoistX = cp.armLength * 0.62;
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.65, 1.8), this.uescDarkSteelMat);
+    trolley.position.set(hoistX, -0.65, 0);
+    armPivot.add(trolley);
+
+    if (cp.suspendedContainer && !cp.damaged) {
+      // 4 Taut Steel Hoist Cables suspending a colorful shipping container mid-air!
+      const dropH = cp.height - 7.1;
+      for (const cx of [-1.1, 1.1]) {
+        for (const cz of [-2.4, 2.4]) {
+          const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, dropH, 5), this.uescBlackCableMat);
+          cable.position.set(hoistX + cx * 0.75, -0.8 - dropH * 0.5, cz * 0.85);
+          armPivot.add(cable);
+        }
+      }
+      // Mid-air suspended container (slightly canted for kinetic weight!)
+      const susp = this.buildUescContainer({
+        id: `${cp.id}_susp`,
+        x: 0,
+        z: 0,
+        y: 0,
+        rotY: Math.PI / 2,
+        length: 6.0,
+        width: 2.75,
+        height: 2.75,
+        color: cp.suspendedContainer.color,
+        code: cp.suspendedContainer.code,
+        subcode: 'HOIST',
+      });
+      susp.position.set(hoistX, 4.45, 0);
+      susp.rotation.z = 0.06;
+      group.add(susp);
+    } else {
+      // Empty heavy steel hoist cable + twin cargo hook block hanging below the trolley
+      const chainLen = cp.damaged ? 3.8 : 3.2;
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, chainLen, 5), this.uescBlackCableMat);
+      chain.position.set(hoistX, -0.8 - chainLen * 0.5, 0);
+      armPivot.add(chain);
+      const hookBlock = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 0.7), this.uescOrangeMat);
+      hookBlock.position.set(hoistX, -0.9 - chainLen, 0);
+      armPivot.add(hookBlock);
     }
 
     return group;

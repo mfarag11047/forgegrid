@@ -20,6 +20,7 @@ import {
   isChunkBoulderMineable,
   MARATHON_OUTPOSTS,
   TOXIC_SPIRES,
+  UESC_CARGO_LIFT_POLES,
   UESC_CONTAINERS,
   UESC_PERIMETER_WALLS,
   UESC_STRUCTURES,
@@ -388,6 +389,32 @@ function buildStaticOBBs(): OBBCollider[] {
       minY: baseY - 0.5,
       maxY: baseY + uw.height,
     });
+  }
+
+  for (const cp of UESC_CARGO_LIFT_POLES) {
+    const baseY = getTerrainHeight(cp.x, cp.z);
+    // Solid heavy matte-grey vertical column pylon
+    pushLocalOBB(cp.x, cp.z, cp.rotY, 1.0, baseY, 0, 0, 1.15, 1.15, -0.5, cp.height + 1.2);
+    // Elevated overhead cantilevered rail beam (clear walk-under height underneath intact cranes!)
+    if (!cp.damaged) {
+      pushLocalOBB(
+        cp.x,
+        cp.z,
+        cp.rotY,
+        1.0,
+        baseY,
+        cp.armLength * 0.48,
+        0,
+        cp.armLength * 0.52,
+        0.95,
+        cp.height - 0.6,
+        cp.height + 1.3
+      );
+      if (cp.suspendedContainer) {
+        // Mid-air suspended container dangling beneath hoist cables (walkable underneath!)
+        pushLocalOBB(cp.x, cp.z, cp.rotY, 1.0, baseY, cp.armLength * 0.62, 0, 1.5, 3.1, 4.4, 7.2);
+      }
+    }
   }
 
   for (const us of UESC_STRUCTURES) {

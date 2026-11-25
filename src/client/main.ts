@@ -155,13 +155,22 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
 } else if (searchParams.get('spawn') === 'uesc_base') {
-  const sx = 0;
-  const sz = -275;
+  const sx = 2;
+  const sz = -286;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
+} else if (searchParams.get('spawn') === 'uesc_cranes') {
+  // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables (Image 2!)
+  const sx = -51.5;
+  const sz = -364.5;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.25;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.28 });
 } else if (searchParams.get('spawn') === 'uesc_spire') {
   // Close-up inside the South Cable-Trench Canyon looking north straight into the S-03 clamp & Central Spire Complex!
   const sx = 4.2;

@@ -21,11 +21,9 @@ import {
   MARSH_POOLS,
   OutpostDef,
   TOXIC_SPIRES,
-  UESC_BASE_CENTER_X,
-  UESC_BASE_CENTER_Z,
-  UESC_BASE_CHAMFER,
-  UESC_BASE_HALF_X,
-  UESC_BASE_HALF_Z,
+  UESC_BROKEN_RAMPS,
+  UESC_CARGO_LIFT_POLES,
+  UESC_CONCRETE_POLYGON,
   UESC_CONTAINERS,
   UESC_PERIMETER_WALLS,
   UESC_STRUCTURES,
@@ -724,30 +722,55 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
-    // 2c. Northern UESC Sector 07 Forward Base (concrete compound outline, blast walls, containers & hero Spire)
+    // 2c. Northern UESC Sector 07 Forward Base (compact asymmetric fractured concrete apron, ramps, lift poles & complexes)
     {
-      const c = toPx(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z);
-      const hx = (UESC_BASE_HALF_X - 2) * scale;
-      const hz = (UESC_BASE_HALF_Z - 2) * scale;
-      const ch = UESC_BASE_CHAMFER * scale;
       ctx.save();
-      ctx.translate(c.x, c.y);
-      ctx.fillStyle = 'rgba(66, 75, 86, 0.72)';
-      ctx.strokeStyle = 'rgba(242, 100, 25, 0.65)';
-      ctx.lineWidth = 1.1;
+      ctx.fillStyle = 'rgba(66, 75, 86, 0.78)';
+      ctx.strokeStyle = 'rgba(242, 100, 25, 0.72)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(-hx + ch, -hz);
-      ctx.lineTo(hx - ch, -hz);
-      ctx.lineTo(hx, -hz + ch);
-      ctx.lineTo(hx, hz - ch);
-      ctx.lineTo(hx - ch, hz);
-      ctx.lineTo(-hx + ch, hz);
-      ctx.lineTo(-hx, hz - ch);
-      ctx.lineTo(-hx, -hz + ch);
+      for (let i = 0; i < UESC_CONCRETE_POLYGON.length; i++) {
+        const pt = toPx(UESC_CONCRETE_POLYGON[i][0], UESC_CONCRETE_POLYGON[i][1]);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.restore();
+
+      // Broken tilted concrete approach ramps jutting from the destroyed compound edges
+      for (const r of UESC_BROKEN_RAMPS) {
+        const rp = toPx(r.x, r.z);
+        ctx.save();
+        ctx.translate(rp.x, rp.y);
+        ctx.rotate(-r.rotY);
+        ctx.fillStyle = 'rgba(92, 102, 114, 0.85)';
+        ctx.strokeStyle = r.style === 'chevron' ? '#b8e617' : 'rgba(236, 239, 242, 0.55)';
+        ctx.lineWidth = 0.7;
+        const wPx = Math.max(2, r.width * scale);
+        const lPx = Math.max(2, r.length * scale);
+        ctx.fillRect(-wPx * 0.5, -lPx * 0.5, wPx, lPx);
+        ctx.strokeRect(-wPx * 0.5, -lPx * 0.5, wPx, lPx);
+        ctx.restore();
+      }
+
+      // Towering Matte-Grey Cargo-Lift Column Poles
+      for (const cp of UESC_CARGO_LIFT_POLES) {
+        const p = toPx(cp.x, cp.z);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(-cp.rotY);
+        ctx.fillStyle = '#9aa4ae';
+        ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
+        ctx.strokeStyle = cp.damaged ? '#f26419' : '#cfd7df';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(cp.armLength * scale, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Perimeter blast walls
       for (const uw of UESC_PERIMETER_WALLS) {
