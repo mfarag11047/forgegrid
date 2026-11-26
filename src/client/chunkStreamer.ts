@@ -1041,7 +1041,8 @@ export class WorldChunkStreamer {
       transparent: true,
       opacity: 0.86,
     });
-    const solarTex = createSolarCellTexture();
+    const solarTex = createSolarCellTexture().clone();
+    solarTex.needsUpdate = true;
     solarTex.repeat.set(2, 1);
     this.solarPanelMat = new THREE.MeshStandardMaterial({ map: solarTex, roughness: 0.25, metalness: 0.55 });
     this.scorchedHullMat = new THREE.MeshStandardMaterial({ color: '#39414a', roughness: 0.72, metalness: 0.42 });

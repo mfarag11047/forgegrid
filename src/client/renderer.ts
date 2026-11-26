@@ -102,6 +102,7 @@ import {
   createPlanetTexture,
   createRoundedBoxGeometry,
   createSolarCellTexture,
+  createSolarGlassOverlayTexture,
   createWindowWallGlassTexture,
   createWindowWallPlaqueTexture,
   MARATHON_PALETTE,
@@ -11740,39 +11741,97 @@ export class WorldRenderer {
         group.add(cable);
       }
 
-      // 4. Crisp Tilted Dark Cobalt-Blue Photovoltaic Panel Frame with Acid-Lime Corner Brackets (animPart! ~3.5m tall!)
+      // 4. Crisp Tilted Full-Face Photovoltaic Cassette under Real Layered Transparent Tempered Glass (animPart! ~3.5m tall!)
       const panelPivot = new THREE.Group();
       panelPivot.position.set(1.0, 2.52, 0.96);
       panelPivot.rotation.x = 0.48; // Sleek ~27.5° tilt catching Tau Ceti sunlight
 
       const pW = 3.86;
       const pD = 2.58;
-      // Sleek matte-carbon structural perimeter chassis
-      addBox(pW, 0.14, pD, 0, 0, 0, carbonMat, panelPivot);
-      // Dark cobalt-blue inner trim bezel
-      addBox(pW - 0.14, 0.16, pD - 0.14, 0, 0.01, 0, glossyCobaltMat, panelPivot);
+      const frameRim = 0.095;
+      // Solid matte-carbon backing tray (top surface recessed at y = +0.045m so silicon cells & glass have true physical depth!)
+      addBox(pW, 0.1, pD, 0, -0.005, 0, carbonMat, panelPivot);
 
-      // Glossy monocrystalline sapphire-blue solar wafer face
+      // Raised outer perimeter cassette frame rails (matte-carbon outer wall + cobalt inner lip rising to y = +0.118m!)
+      addBox(pW, 0.14, frameRim, 0, 0.048, -pD / 2 + frameRim / 2, carbonMat, panelPivot);
+      addBox(pW, 0.14, frameRim, 0, 0.048, pD / 2 - frameRim / 2, carbonMat, panelPivot);
+      addBox(frameRim, 0.14, pD - frameRim * 2, -pW / 2 + frameRim / 2, 0.048, 0, carbonMat, panelPivot);
+      addBox(frameRim, 0.14, pD - frameRim * 2, pW / 2 - frameRim / 2, 0.048, 0, carbonMat, panelPivot);
+
+      // Subtle inner cobalt-blue accent trim along the top rim of the cassette bezel
+      const trimW = 0.032;
+      addBox(pW - frameRim * 1.4, 0.025, trimW, 0, 0.118, -pD / 2 + frameRim, glossyCobaltMat, panelPivot);
+      addBox(pW - frameRim * 1.4, 0.025, trimW, 0, 0.118, pD / 2 - frameRim, glossyCobaltMat, panelPivot);
+      addBox(trimW, 0.025, pD - frameRim * 1.4, -pW / 2 + frameRim, 0.118, 0, glossyCobaltMat, panelPivot);
+      addBox(trimW, 0.025, pD - frameRim * 1.4, pW / 2 - frameRim, 0.118, 0, glossyCobaltMat, panelPivot);
+
+      // Full-width recessed monocrystalline silicon wafer bed covering 100% of the inner upward-facing plate!
+      const cellW = pW - frameRim * 2 - 0.02;
+      const cellD = pD - frameRim * 2 - 0.02;
       const solarTex = createSolarCellTexture();
-      const glassFace = new THREE.Mesh(
-        new THREE.PlaneGeometry(pW - 0.28, pD - 0.28),
+      const solarCellBed = new THREE.Mesh(
+        new THREE.PlaneGeometry(cellW, cellD),
         new THREE.MeshStandardMaterial({
           map: solarTex,
-          emissive: '#0c4a6e',
-          emissiveIntensity: 0.3,
-          roughness: 0.14,
-          metalness: 0.48,
+          emissive: '#082c4e',
+          emissiveIntensity: 0.24,
+          roughness: 0.16,
+          metalness: 0.62,
         })
       );
-      glassFace.rotation.x = -Math.PI / 2;
-      glassFace.position.y = 0.095;
-      panelPivot.add(glassFace);
+      solarCellBed.rotation.x = -Math.PI / 2;
+      solarCellBed.position.y = 0.056;
+      solarCellBed.receiveShadow = true;
+      panelPivot.add(solarCellBed);
 
-      // Clean Acid-Lime L-shaped corner bumper brackets on all 4 corners of the solar wing (Page 20 signature!)
+      // 3 crisp recessed dark-aluminum sub-module divider mullions sitting right over the silicon bed (under the glass!)
+      for (const mx of [-cellW * 0.25, 0, cellW * 0.25]) {
+        addBox(0.028, 0.022, cellD, mx, 0.068, 0, gunmetalMat, panelPivot);
+      }
+      addBox(cellW, 0.018, 0.024, 0, 0.066, 0, gunmetalMat, panelPivot);
+
+      // Real physical transparent tempered-glass top pane suspended 4.6cm above the recessed solar wafers!
+      // Catches live Tau Ceti sky/sun/IBL reflections + optical clearcoat sheen so it reads as true layered glass
+      const glassOverlayTex = createSolarGlassOverlayTexture();
+      const temperedGlassMat = new THREE.MeshPhysicalMaterial({
+        color: '#e0f4ff',
+        map: glassOverlayTex,
+        transparent: true,
+        opacity: 0.9,
+        roughness: 0.03,
+        metalness: 0.12,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        reflectivity: 1.0,
+        ior: 1.52,
+        envMapIntensity: 2.6,
+        depthWrite: false,
+      });
+      const glassPane = new THREE.Mesh(new THREE.PlaneGeometry(cellW + 0.01, cellD + 0.01), temperedGlassMat);
+      glassPane.rotation.x = -Math.PI / 2;
+      glassPane.position.y = 0.104;
+      panelPivot.add(glassPane);
+
+      // Subtle glossy clearcoat bevel-edge rim catching sunlight around the physical glass sheet
+      const glassEdgeMat = new THREE.MeshPhysicalMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.05,
+        metalness: 0.2,
+        clearcoat: 1.0,
+      });
+      const glassEdgeBarH = 0.014;
+      addBox(cellW, glassEdgeBarH, 0.016, 0, 0.102, -cellD / 2, glassEdgeMat, panelPivot);
+      addBox(cellW, glassEdgeBarH, 0.016, 0, 0.102, cellD / 2, glassEdgeMat, panelPivot);
+      addBox(0.016, glassEdgeBarH, cellD, -cellW / 2, 0.102, 0, glassEdgeMat, panelPivot);
+      addBox(0.016, glassEdgeBarH, cellD, cellW / 2, 0.102, 0, glassEdgeMat, panelPivot);
+
+      // Clean Acid-Lime L-shaped corner bumper brackets on all 4 corners of the solar wing
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          addBox(0.42, 0.19, 0.16, sx * (pW / 2 - 0.14), 0.015, sz * (pD / 2 - 0.02), glossyLimeMat, panelPivot);
-          addBox(0.16, 0.19, 0.42, sx * (pW / 2 - 0.02), 0.015, sz * (pD / 2 - 0.14), glossyLimeMat, panelPivot);
+          addBox(0.42, 0.2, 0.16, sx * (pW / 2 - 0.14), 0.032, sz * (pD / 2 - 0.02), glossyLimeMat, panelPivot);
+          addBox(0.16, 0.2, 0.42, sx * (pW / 2 - 0.02), 0.032, sz * (pD / 2 - 0.14), glossyLimeMat, panelPivot);
         }
       }
 

@@ -1653,95 +1653,207 @@ export function createBeltPortBadgeTexture(kind: 'in' | 'out'): THREE.CanvasText
  * Crisp monocrystalline photovoltaic cell array texture for Solar Array SP-12:
  * deep iridescent cobalt-sapphire wafers, fine silver collector busbars, diagonal glass sheen, and Marathon code.
  */
+/**
+ * Generates a high-detail monocrystalline silicon photovoltaic wafer array texture (`1024 x 768`):
+ * deep iridescent sapphire-cobalt wafers with authentic chamfered octagonal diamond corner cutouts,
+ * fine silver collector busbars, per-wafer crystal orientation sheen, and recessed sub-panel seams.
+ * Designed to sit beneath a physical transparent tempered-glass top pane.
+ */
 export function createSolarCellTexture(): THREE.CanvasTexture {
-  const key = 'marathon_solar_cells';
+  const key = 'marathon_solar_cells_v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const size = 512;
+  const W = 1024;
+  const H = 768;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  // Matte carbon outer bezel
-  ctx.fillStyle = MARATHON_PALETTE.carbon;
-  ctx.fillRect(0, 0, size, size);
+  // Dark metallic-slate backsheet peeking cleanly through wafer corner diamonds & micro-gaps
+  ctx.fillStyle = '#0d1522';
+  ctx.fillRect(0, 0, W, H);
 
-  const pad = 18;
-  const inner = size - pad * 2;
-  const grad = ctx.createLinearGradient(pad, pad, size - pad, size - pad);
-  grad.addColorStop(0, '#0c2347');
-  grad.addColorStop(0.45, '#133a75');
-  grad.addColorStop(1, '#0a1d3b');
-  ctx.fillStyle = grad;
-  ctx.fillRect(pad, pad, inner, inner);
+  const padX = 20;
+  const padY = 18;
+  const innerW = W - padX * 2;
+  const innerH = H - padY * 2;
 
-  // 4 x 6 monocrystalline silicon cell grid with chamfered silver junctions
-  const cols = 4;
-  const rows = 6;
-  const cellW = inner / cols;
-  const cellH = inner / rows;
+  // 8 x 5 monocrystalline silicon wafers across the full wide-aspect wing
+  const cols = 8;
+  const rows = 5;
+  const cellW = innerW / cols;
+  const cellH = innerH / rows;
+  const gap = 4.5;
+  const chamf = 13;
+
+  // Subtle deterministic wafer crystal sheen variation (so adjacent silicon crystals catch light differently)
+  const cellShades = [
+    ['#0b2247', '#133a75'],
+    ['#0d2852', '#174485'],
+    ['#0a1f40', '#113469'],
+    ['#0e2c57', '#15437d'],
+  ];
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const x = pad + c * cellW;
-      const y = pad + r * cellH;
-      // Subtle per-cell specular tint variation
-      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(56, 189, 248, 0.08)' : 'rgba(21, 212, 182, 0.05)';
-      ctx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
+      const x = padX + c * cellW + gap * 0.5;
+      const y = padY + r * cellH + gap * 0.5;
+      const w = cellW - gap;
+      const h = cellH - gap;
 
-      // Fine horizontal micro-conductor fingers
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.18)';
-      for (let f = 1; f <= 3; f++) {
-        ctx.fillRect(x + 5, y + (cellH * f) / 4, cellW - 10, 1.5);
+      // Octagonal chamfered monocrystalline wafer path (signature diamond corner cutouts!)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x + chamf, y);
+      ctx.lineTo(x + w - chamf, y);
+      ctx.lineTo(x + w, y + chamf);
+      ctx.lineTo(x + w, y + h - chamf);
+      ctx.lineTo(x + w - chamf, y + h);
+      ctx.lineTo(x + chamf, y + h);
+      ctx.lineTo(x, y + h - chamf);
+      ctx.lineTo(x, y + chamf);
+      ctx.closePath();
+
+      const shade = cellShades[(r * 3 + c * 5) % cellShades.length];
+      const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+      grad.addColorStop(0, shade[0]);
+      grad.addColorStop(0.52, shade[1]);
+      grad.addColorStop(1, shade[0]);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.clip();
+
+      // Subtle iridescent crystal micro-grain across wafer face
+      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(56, 189, 248, 0.06)' : 'rgba(21, 212, 182, 0.045)';
+      ctx.fillRect(x, y, w, h);
+
+      // Razor-fine horizontal silver collector fingers (authentic dense PV micro-lines)
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.14)';
+      for (let f = 1; f < 10; f++) {
+        ctx.fillRect(x + 2, y + (h * f) / 10, w - 4, 1);
       }
 
-      // Twin vertical silver busbars per wafer
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
-      ctx.fillRect(x + cellW * 0.28, y + 2, 2, cellH - 4);
-      ctx.fillRect(x + cellW * 0.72, y + 2, 2, cellH - 4);
+      // Twin fine metallic silver busbars running vertically through each silicon wafer
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.44)';
+      ctx.fillRect(x + w * 0.27, y, 2, h);
+      ctx.fillRect(x + w * 0.73, y, 2, h);
+
+      // Crisp micro-bevel inner rim highlight on each silicon cell
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
-  // Crisp grid divider seams
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 3;
-  for (let c = 0; c <= cols; c++) {
-    const x = pad + c * cellW;
-    ctx.beginPath();
-    ctx.moveTo(x, pad);
-    ctx.lineTo(x, size - pad);
-    ctx.stroke();
-  }
-  for (let r = 0; r <= rows; r++) {
-    const y = pad + r * cellH;
-    ctx.beginPath();
-    ctx.moveTo(pad, y);
-    ctx.lineTo(size - pad, y);
-    ctx.stroke();
+  // Subtle metallic silver solder-tab dots inside the diamond corner junctions between wafers
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
+  for (let r = 1; r < rows; r++) {
+    for (let c = 1; c < cols; c++) {
+      const jx = padX + c * cellW;
+      const jy = padY + r * cellH;
+      ctx.beginPath();
+      ctx.moveTo(jx, jy - 5);
+      ctx.lineTo(jx + 5, jy);
+      ctx.lineTo(jx, jy + 5);
+      ctx.lineTo(jx - 5, jy);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
-  // Subtle diagonal glass highlight streak
-  ctx.fillStyle = 'rgba(224, 242, 254, 0.1)';
-  ctx.beginPath();
-  ctx.moveTo(pad, pad + 110);
-  ctx.lineTo(pad + 160, pad);
-  ctx.lineTo(pad + 260, pad);
-  ctx.lineTo(pad, pad + 210);
-  ctx.closePath();
-  ctx.fill();
+  // Recessed dark-carbon perimeter gasket border + subtle Marathon technical code
+  ctx.strokeStyle = '#1b2330';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, W - 20, H - 20);
 
-  // Marathon technical badge in bottom-right corner
-  ctx.fillStyle = MARATHON_PALETTE.carbon;
-  ctx.fillRect(size - 156, size - 46, 134, 26);
+  ctx.fillStyle = 'rgba(15, 23, 36, 0.88)';
+  ctx.fillRect(W - 224, H - 44, 200, 26);
   ctx.fillStyle = MARATHON_PALETTE.bioTeal;
   ctx.font = '700 16px Consolas, "Courier New", monospace';
-  ctx.fillText('SP-12 // 12MW', size - 148, size - 28);
+  ctx.fillText('SP-12 // 12MW PV', W - 212, H - 25);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates a transparent tempered-glass surface overlay texture for the Solar Array (`SP-12`):
+ * crystal-clear center with subtle anti-reflective edge bevel highlights, soft diagonal sky-sheen
+ * bands, and ultra-fine Marathon corner calibration marks so the physical glass pane reads clearly
+ * above the recessed monocrystalline silicon cells.
+ */
+export function createSolarGlassOverlayTexture(): THREE.CanvasTexture {
+  const key = 'marathon_solar_glass_overlay_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 768;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Ultra-subtle cool tempered-glass surface tint across the pane
+  const baseGrad = ctx.createLinearGradient(0, 0, W, H);
+  baseGrad.addColorStop(0, 'rgba(210, 240, 255, 0.14)');
+  baseGrad.addColorStop(0.35, 'rgba(186, 230, 253, 0.04)');
+  baseGrad.addColorStop(0.65, 'rgba(186, 230, 253, 0.03)');
+  baseGrad.addColorStop(1, 'rgba(165, 243, 252, 0.12)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Soft diagonal optical glass reflection sweeps across the tempered glass sheet
+  const drawGlint = (x0: number, w0: number, alpha: number) => {
+    const g = ctx.createLinearGradient(x0, 0, x0 + w0, H * 0.45);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.5, `rgba(224,244,255,${alpha})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(x0, 0);
+    ctx.lineTo(x0 + w0, 0);
+    ctx.lineTo(x0 + w0 - H * 0.55, H);
+    ctx.lineTo(x0 - H * 0.55, H);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawGlint(260, 220, 0.2);
+  drawGlint(540, 95, 0.13);
+  drawGlint(910, 180, 0.16);
+
+  // Crisp luminous chamfered glass edge bevel catching light around the entire tempered pane perimeter
+  ctx.strokeStyle = 'rgba(224, 244, 255, 0.48)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, W - 10, H - 10);
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+
+  // Fine frosted corner optical registration crosshairs etched into the glass
+  ctx.fillStyle = 'rgba(236, 249, 255, 0.55)';
+  const drawTick = (cx: number, cy: number) => {
+    ctx.fillRect(cx - 10, cy - 1.5, 20, 3);
+    ctx.fillRect(cx - 1.5, cy - 10, 3, 20);
+  };
+  drawTick(40, 40);
+  drawTick(W - 40, 40);
+  drawTick(40, H - 40);
+  drawTick(W - 40, H - 40);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
   textureCache.set(key, tex);
   return tex;
 }
