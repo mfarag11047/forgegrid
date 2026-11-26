@@ -253,6 +253,8 @@ export class GameUI {
   private statGasEl = document.getElementById('stat-gas')!;
   private statRadEl = document.getElementById('stat-rad')!;
   private statOrbitalEl = document.getElementById('stat-orbital')!;
+  private lastRocketLaunchSeq = 0;
+  private lastRocketPhase: string = 'docked';
   private statPowerEl = document.getElementById('stat-power')!;
   private statChunksEl = document.getElementById('stat-chunks')!;
   private statTickEl = document.getElementById('stat-tick')!;
@@ -1593,7 +1595,35 @@ export class GameUI {
     this.statPowerEl.className = `power-stat${anyOverload || (totalDemand > 0 && totalCap === 0) ? ' warn' : ''}`;
 
     const activePhase = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
-    if (state.progression.charterCompleted) {
+    const rocket = state.progression.orbitalRocket;
+    if (rocket) {
+      if (rocket.launchSeq > this.lastRocketLaunchSeq) {
+        this.lastRocketLaunchSeq = rocket.launchSeq;
+        this.showToast(
+          `🚀 DCON-P${rocket.launchedPhase} ROCKET LAUNCHING TO ORBIT — RETURNING IN ~30s`
+        );
+      } else if (rocket.phase === 'descending' && this.lastRocketPhase !== 'descending') {
+        this.showToast(`🔥 DCON ROCKET DROPPING FROM ORBIT — RETRO-BURN LANDING ON PAD`);
+      } else if (rocket.phase === 'docked' && this.lastRocketPhase === 'touchdown') {
+        this.showToast(`✓ DCON ROCKET LANDED & LOCKED — READY FOR NEXT PAYLOAD`);
+      }
+      this.lastRocketPhase = rocket.phase;
+    }
+
+    if (rocket && rocket.phase !== 'docked') {
+      const eta = Math.max(1, Math.ceil(rocket.returnEtaSec));
+      if (rocket.phase === 'ignition') {
+        this.statOrbitalEl.textContent = `🚀 DCON-P${rocket.launchedPhase} IGNITION`;
+      } else if (rocket.phase === 'ascending') {
+        this.statOrbitalEl.textContent = `🚀 DCON-P${rocket.launchedPhase} LIFTOFF`;
+      } else if (rocket.phase === 'in_orbit') {
+        this.statOrbitalEl.textContent = `🛰 ROCKET IN ORBIT • ${eta}s`;
+      } else if (rocket.phase === 'descending') {
+        this.statOrbitalEl.textContent = `🔥 ROCKET LANDING • ${eta}s`;
+      } else {
+        this.statOrbitalEl.textContent = `✓ DCON CLAMP LOCK`;
+      }
+    } else if (state.progression.charterCompleted) {
       this.statOrbitalEl.textContent = '★ CHARTER LAUNCHED';
     } else if (activePhase) {
       const doneCount = activePhase.requirements.reduce(
@@ -1895,7 +1925,18 @@ export class GameUI {
       fuelActive: b.fuelBurnRemaining > 0,
       powerLines: isPowerPoleType(b.type) ? state.powerLines.length : 0,
       overclockCores: b.overclockCores,
-      progression: b.type === 'orbital_uplink' || b.type === 'sink' || b.type === 'telemetry_lab' ? state.progression : null,
+      progression:
+        b.type === 'orbital_uplink'
+          ? {
+              orbitalPhase: state.progression.orbitalPhase,
+              phaseSubmitted: state.progression.phaseSubmitted,
+              charterCompleted: state.progression.charterCompleted,
+              rocketPhase: state.progression.orbitalRocket?.phase ?? 'docked',
+              rocketEta: Math.ceil(state.progression.orbitalRocket?.returnEtaSec ?? 0),
+            }
+          : b.type === 'sink' || b.type === 'telemetry_lab'
+            ? state.progression
+            : null,
       playerInv: player?.inventory ?? {},
     });
 
@@ -3474,6 +3515,9 @@ export class GameUI {
     const prog = state.progression;
     const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === prog.orbitalPhase);
     const player = state.players[this.transport.localPlayerId];
+    const rocket = prog.orbitalRocket;
+    const rocketDocked = !rocket || rocket.phase === 'docked';
+    const rocketEta = Math.max(1, Math.ceil(rocket?.returnEtaSec ?? 0));
 
     const banner = document.createElement('div');
     banner.className = 'power-banner powered';
@@ -3487,11 +3531,35 @@ export class GameUI {
     `;
     parent.appendChild(banner);
 
-    if (phaseDef) {
+    // Live Marathon Orbital Rocket Telemetry Banner
+    const rocketBanner = document.createElement('div');
+    rocketBanner.className = `power-banner ${rocketDocked ? 'powered' : 'overloaded'}`;
+    rocketBanner.style.marginTop = '6px';
+    const rocketStatusLabel =
+      !rocket || rocket.phase === 'docked'
+        ? '🚀 DCON-01 ROCKET: DOCKED & ARMED ON PAD'
+        : rocket.phase === 'ignition'
+          ? `🔥 DCON-P${rocket.launchedPhase} IGNITION — CLAMPS RETRACTING`
+          : rocket.phase === 'ascending'
+            ? `🚀 DCON-P${rocket.launchedPhase} ASCENDING TO ORBIT`
+            : rocket.phase === 'in_orbit'
+              ? `🛰 PAYLOAD TRANSIT IN ORBIT — RETURNING IN ${rocketEta}s`
+              : rocket.phase === 'descending'
+                ? `🔥 RETRO-BURN DESCENT — LANDING IN ${rocketEta}s`
+                : '✓ TOUCHDOWN CONFIRMED — LOCKING GANTRY CLAMPS';
+    rocketBanner.innerHTML = `
+      <span>${rocketStatusLabel}</span>
+      <span>${rocketDocked ? 'READY FOR PAYLOAD' : 'PAD LOCKED'}</span>
+    `;
+    parent.appendChild(rocketBanner);
+
+    if (phaseDef && !prog.charterCompleted) {
       const meta = document.createElement('p');
       meta.className = 'recipe-meta';
       meta.style.marginBottom = '10px';
-      meta.textContent = `Milestone Track: ${phaseDef.unlocksDescription}. Belt parts into the rear intake or deliver directly from inventory below.`;
+      meta.textContent = rocketDocked
+        ? `Milestone Track: ${phaseDef.unlocksDescription}. Belt parts into the rear intake or deliver directly below — once complete, the DCON rocket blasts into orbit and returns ~30s later.`
+        : `Rocket currently delivering DCON-P${rocket.launchedPhase} payload. Belts & manual loading resume automatically once the rocket lands back on the stand.`;
       parent.appendChild(meta);
 
       const reqHeader = document.createElement('div');
@@ -3523,9 +3591,10 @@ export class GameUI {
 
         const btn = document.createElement('button');
         btn.className = 'btn';
-        btn.textContent = delivered >= target ? 'Done' : 'Deliver';
-        btn.disabled = remaining <= 0 || have <= 0;
+        btn.textContent = !rocketDocked ? 'In Flight' : delivered >= target ? 'Done' : 'Deliver';
+        btn.disabled = !rocketDocked || remaining <= 0 || have <= 0;
         btn.addEventListener('click', () => {
+          const beforeSeq = this.transport.getWorldState().progression.orbitalRocket?.launchSeq ?? 0;
           const res = this.transport.sendCommand({
             type: 'SUBMIT_ORBITAL_PART',
             playerId: this.transport.localPlayerId,
@@ -3533,8 +3602,15 @@ export class GameUI {
             amount: Math.min(have, remaining),
           });
           if (res.message) this.showToast(res.message);
+          const afterState = this.transport.getWorldState();
+          const afterSeq = afterState.progression.orbitalRocket?.launchSeq ?? 0;
+          if (afterSeq > beforeSeq) {
+            this.lastRocketLaunchSeq = afterSeq;
+            this.closeModals();
+            return;
+          }
           this.lastInspectorSig = '';
-          this.renderInspector(this.transport.getWorldState());
+          this.renderInspector(afterState);
         });
         row.appendChild(btn);
         parent.appendChild(row);
@@ -3548,8 +3624,8 @@ export class GameUI {
     parent.appendChild(roadLabel);
 
     for (const ph of ORBITAL_DCON_PHASES) {
-      const done = ph.phase < prog.orbitalPhase;
-      const active = ph.phase === prog.orbitalPhase;
+      const done = prog.charterCompleted || ph.phase < prog.orbitalPhase;
+      const active = !prog.charterCompleted && ph.phase === prog.orbitalPhase;
       const line = document.createElement('div');
       line.className = 'recipe-meta';
       line.style.marginBottom = '4px';

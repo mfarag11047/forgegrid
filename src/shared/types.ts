@@ -360,9 +360,41 @@ export interface PlayerState {
   equipment: PlayerEquipment;
 }
 
+export type OrbitalRocketFlightPhase =
+  | 'docked'
+  | 'ignition'
+  | 'ascending'
+  | 'in_orbit'
+  | 'descending'
+  | 'touchdown';
+
+export const ORBITAL_ROCKET_TIMING = {
+  IGNITION_SEC: 2.8,
+  ASCENT_SEC: 8.2,
+  ORBIT_WAIT_SEC: 22.0,
+  DESCENT_SEC: 8.5,
+  TOUCHDOWN_SEC: 2.5,
+} as const;
+
+export interface OrbitalRocketState {
+  phase: OrbitalRocketFlightPhase;
+  /** Seconds elapsed inside the current flight phase */
+  phaseTimer: number;
+  /** Total seconds elapsed since launch was triggered */
+  missionElapsed: number;
+  /** Seconds remaining until the rocket lands back on the DCON stand (0 when docked/touchdown) */
+  returnEtaSec: number;
+  /** Which DCON phase (1..5) this launch is delivering */
+  launchedPhase: 1 | 2 | 3 | 4 | 5;
+  /** Monotonically increasing launch sequence counter */
+  launchSeq: number;
+}
+
 export interface ProgressionState {
   orbitalPhase: 1 | 2 | 3 | 4 | 5;
   phaseSubmitted: Record<string, number>;
+  /** Live state of the Marathon Orbital DCON delivery rocket */
+  orbitalRocket: OrbitalRocketState;
   unlockedMilestones: string[];
   unlockedResearch: string[];
   sinkPoints: number;

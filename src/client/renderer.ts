@@ -50,6 +50,7 @@ import {
   FloraEntity,
   FloraKind,
   ItemId,
+  ORBITAL_ROCKET_TIMING,
   ResourceNode,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
@@ -95,6 +96,8 @@ import {
   createMarathonColumnTexture,
   createMarathonDeckTexture,
   createMarathonPanelTexture,
+  createMarathonRocketFairingTexture,
+  createMarathonRocketHullTexture,
   createNaturalTerrainTexture,
   createPlanetTexture,
   createRoundedBoxGeometry,
@@ -1523,8 +1526,10 @@ export class WorldRenderer {
       }
 
       // Distance + frustum visibility culling for buildings so distant factories cost 0 GPU draw calls
+      // Keep Orbital DCON visible from across the basin (especially when the rocket is launching/landing!)
       const bDist = Math.hypot(bwx - this.camera.position.x, bwz - this.camera.position.z);
-      const bVis = bDist <= 225;
+      const bVisRange = b.type === 'orbital_uplink' ? 920 : 225;
+      const bVis = bDist <= bVisRange;
       entry.group.visible = bVis;
       if (!bVis) continue;
 
@@ -1605,8 +1610,24 @@ export class WorldRenderer {
           mat.emissive.set(ddColor);
           mat.color.set(ddColor);
         } else if (b.type === 'orbital_uplink') {
-          mat.emissive.set(MARATHON_PALETTE.bioTeal);
-          mat.color.set(MARATHON_PALETTE.bioTeal);
+          const rPhase = state.progression.orbitalRocket?.phase ?? 'docked';
+          const blink = Math.sin(timeSec * 10) > 0;
+          const dconColor =
+            rPhase === 'ignition' || rPhase === 'ascending'
+              ? blink
+                ? '#ff7b29'
+                : MARATHON_PALETTE.crimson
+              : rPhase === 'in_orbit'
+                ? '#f59e0b'
+                : rPhase === 'descending'
+                  ? blink
+                    ? MARATHON_PALETTE.acidLime
+                    : '#ff9e2c'
+                  : rPhase === 'touchdown'
+                    ? MARATHON_PALETTE.acidLime
+                    : MARATHON_PALETTE.bioTeal;
+          mat.emissive.set(dconColor);
+          mat.color.set(dconColor);
         } else if (b.type === 'shell_armory') {
           mat.emissive.set('#d946ef');
           mat.color.set('#d946ef');
@@ -1685,7 +1706,169 @@ export class WorldRenderer {
         } else if (b.type === 'fuel_generator') {
           entry.animPart.rotation.z = timeSec * 11.5;
         } else if (b.type === 'orbital_uplink') {
-          entry.animPart.rotation.y = timeSec * 0.9;
+          const rocketState = state.progression.orbitalRocket;
+          const rPhase = rocketState?.phase ?? 'docked';
+          const ringSpeed =
+            rPhase === 'ignition' || rPhase === 'ascending' || rPhase === 'descending'
+              ? 3.2
+              : rPhase === 'in_orbit'
+                ? 1.8
+                : 0.85;
+          entry.animPart.rotation.y = timeSec * ringSpeed;
+
+          const rig = entry.group.userData.orbitalRocketRig as
+            | {
+                rocketGroup: THREE.Group;
+                baseX: number;
+                baseZ: number;
+                clampPivots: THREE.Group[];
+                landingLegPivots: THREE.Group[];
+                plumeGroup: THREE.Group;
+                plumeInner: THREE.Mesh;
+                plumeOuter: THREE.Mesh;
+                plumeHalo: THREE.Mesh;
+                engineGlowMat: THREE.MeshStandardMaterial;
+                noseBeaconMat: THREE.MeshStandardMaterial;
+                thrustLight: THREE.PointLight;
+                blastCloudGroup: THREE.Group;
+                blastPuffs: Array<{ mesh: THREE.Mesh; angle: number; baseR: number; phase: number }>;
+                blastDiscMat: THREE.MeshBasicMaterial;
+                skyBeam: THREE.Mesh;
+                skyBeamMat: THREE.MeshBasicMaterial;
+              }
+            | undefined;
+
+          if (rig) {
+            const smooth = (edge0: number, edge1: number, x: number): number => {
+              const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
+              return t * t * (3 - 2 * t);
+            };
+
+            let rocketVisible = true;
+            let rocketY = 0;
+            let jitterAmp = 0;
+            let clampOpen = 0;
+            let legFold = 0;
+            let thrust = 0;
+            let steamStrength = 0;
+            let beamOpacity = 0.14;
+            let beamScaleXZ = 0.72;
+            let beamColor: string = MARATHON_PALETTE.bioTeal;
+
+            const pt = rocketState?.phaseTimer ?? 0;
+
+            if (rPhase === 'ignition') {
+              const p = Math.min(1, pt / ORBITAL_ROCKET_TIMING.IGNITION_SEC);
+              clampOpen = smooth(0.0, 0.52, p);
+              thrust = smooth(0.22, 1.0, p);
+              jitterAmp = thrust * 0.065;
+              steamStrength = smooth(0.2, 0.9, p);
+              beamOpacity = 0.22 + thrust * 0.28;
+              beamScaleXZ = 0.9 + thrust * 0.55;
+              beamColor = '#ff9e2c';
+            } else if (rPhase === 'ascending') {
+              const p = Math.min(1, pt / ORBITAL_ROCKET_TIMING.ASCENT_SEC);
+              clampOpen = 1;
+              thrust = 1.0;
+              rocketY = 920 * Math.pow(p, 2.75);
+              legFold = smooth(0.18, 0.44, p);
+              jitterAmp = Math.max(0, 1 - rocketY / 45) * 0.055;
+              steamStrength = Math.max(0, 1 - rocketY / 72);
+              beamOpacity = Math.max(0.08, 0.46 * (1 - p * 0.75));
+              beamScaleXZ = 1.25 - p * 0.45;
+              beamColor = '#ff9e2c';
+            } else if (rPhase === 'in_orbit') {
+              rocketVisible = false;
+              clampOpen = 1;
+              legFold = 1;
+              thrust = 0;
+              steamStrength = 0;
+              beamOpacity = 0.18 + Math.sin(timeSec * 3.4) * 0.08;
+              beamScaleXZ = 0.85;
+              beamColor = MARATHON_PALETTE.acidLime;
+            } else if (rPhase === 'descending') {
+              const p = Math.min(1, pt / ORBITAL_ROCKET_TIMING.DESCENT_SEC);
+              clampOpen = 1;
+              rocketY = 920 * Math.pow(1 - p, 2.65);
+              // SpaceX/Marathon retro-propulsive suicide burn kicking in around ~240m altitude
+              thrust = smooth(0.3, 0.54, p) * (1 - 0.14 * smooth(0.92, 1.0, p));
+              legFold = 1 - smooth(0.62, 0.88, p);
+              jitterAmp = rocketY < 32 ? (1 - rocketY / 32) * 0.045 * thrust : 0;
+              steamStrength = rocketY < 62 ? (1 - rocketY / 62) * thrust : 0;
+              beamOpacity = 0.26 + Math.sin(timeSec * 6.0) * 0.09;
+              beamScaleXZ = 1.15;
+              beamColor = MARATHON_PALETTE.acidLime;
+            } else if (rPhase === 'touchdown') {
+              const p = Math.min(1, pt / ORBITAL_ROCKET_TIMING.TOUCHDOWN_SEC);
+              rocketY = 0;
+              legFold = 0;
+              thrust = Math.max(0, 1 - p * 3.4);
+              steamStrength = Math.max(0, (1 - p) * 0.92);
+              clampOpen = 1 - smooth(0.24, 0.86, p);
+              beamOpacity = 0.22 - p * 0.08;
+              beamScaleXZ = 0.85;
+              beamColor = MARATHON_PALETTE.bioTeal;
+            }
+
+            rig.rocketGroup.visible = rocketVisible;
+            if (rocketVisible) {
+              const jx = jitterAmp > 0 ? Math.sin(timeSec * 63) * jitterAmp : 0;
+              const jz = jitterAmp > 0 ? Math.cos(timeSec * 57) * jitterAmp : 0;
+              const jy = jitterAmp > 0 ? Math.sin(timeSec * 71) * jitterAmp * 0.35 : 0;
+              rig.rocketGroup.position.set(rig.baseX + jx, rocketY + jy, rig.baseZ + jz);
+            }
+
+            // Articulated gantry clamp arms retracting for flight & locking back on touchdown
+            for (const cp of rig.clampPivots) {
+              cp.rotation.x = clampOpen * 1.15;
+            }
+
+            // Deployable tripod landing legs folding flush during ascent & snapping down for landing
+            for (const lp of rig.landingLegPivots) {
+              lp.rotation.x = -legFold * 2.64;
+            }
+
+            // Engine bells glow & multi-layered fiery exhaust plume
+            rig.engineGlowMat.emissiveIntensity = 0.16 + thrust * 4.4;
+            rig.noseBeaconMat.emissiveIntensity = 1.1 + Math.sin(timeSec * (thrust > 0.1 ? 14 : 4.2)) * 0.65;
+            rig.plumeGroup.visible = rocketVisible && thrust > 0.02;
+            if (rig.plumeGroup.visible) {
+              const flicker = 0.9 + Math.sin(timeSec * 48) * 0.12 + Math.cos(timeSec * 31) * 0.06;
+              const altBoost = rPhase === 'ascending' ? 1.18 : rPhase === 'descending' ? 0.92 : 0.68;
+              const sy = Math.max(0.2, thrust * altBoost * flicker);
+              const sxz = 0.72 + thrust * 0.42;
+              rig.plumeInner.scale.set(sxz * 0.92, sy * 1.05, sxz * 0.92);
+              rig.plumeOuter.scale.set(sxz * 1.08, sy * 1.12, sxz * 1.08);
+              rig.plumeHalo.scale.set(sxz * 1.25, sy * 1.0, sxz * 1.25);
+              rig.plumeGroup.rotation.y = timeSec * 12;
+            }
+
+            // Fiery PointLight illuminating launch pad, gantry & surrounding factory during burn
+            rig.thrustLight.intensity = rocketVisible && thrust > 0.02
+              ? thrust * (22 + Math.sin(timeSec * 41) * 4)
+              : 0;
+
+            // Pad blast-deflector steam & smoke billows expanding radially across the launch deck
+            rig.blastCloudGroup.visible = steamStrength > 0.02;
+            if (rig.blastCloudGroup.visible) {
+              rig.blastDiscMat.opacity = steamStrength * 0.55;
+              for (const puff of rig.blastPuffs) {
+                const cycle = (timeSec * 1.35 + puff.phase) % 1;
+                const rad = puff.baseR + cycle * 4.8 * (0.55 + steamStrength * 0.6);
+                const rise = cycle * 2.1 + Math.sin(cycle * Math.PI) * 0.75;
+                const scale = (0.65 + cycle * 1.75) * (0.5 + steamStrength * 0.65);
+                puff.mesh.position.set(Math.cos(puff.angle) * rad, rise, Math.sin(puff.angle) * rad);
+                puff.mesh.scale.setScalar(scale);
+                const pm = puff.mesh.material as THREE.MeshBasicMaterial;
+                pm.opacity = Math.sin(cycle * Math.PI) * steamStrength * 0.52;
+              }
+            }
+
+            // Orbital guidance beam responding to mission state
+            rig.skyBeamMat.opacity = beamOpacity;
+            rig.skyBeamMat.color.set(beamColor);
+            rig.skyBeam.scale.set(beamScaleXZ, 1, beamScaleXZ);
+          }
         } else if (b.type === 'sink') {
           entry.animPart.rotation.x = timeSec * 8.0;
         } else if (b.type === 'shell_armory' || b.type === 'telemetry_lab') {
@@ -11582,8 +11765,9 @@ export class WorldRenderer {
 
       // --- 3. THREE TALL TAPERED MATTE-CARBON LAUNCH-GUIDE PYLONS (120° TRIAD, y = 2.7..14.8m) ---
       const pylonRadius = 2.75;
+      const clampPivots: THREE.Group[] = [];
       for (let pi = 0; pi < 3; pi++) {
-        // Place pylons at 0° (front-right), 120°, 240° so the sleek orbital capsule is cleanly framed from front & back!
+        // Place pylons at 60°, 180°, 300° so the Marathon rocket & its 3 delta fins (0°, 120°, 240°) have wide open corridors!
         const ang = Math.PI / 3 + pi * ((Math.PI * 2) / 3);
         const pGroup = new THREE.Group();
         pGroup.position.set(capCenterX, deckH, capCenterZ);
@@ -11609,21 +11793,39 @@ export class WorldRenderer {
         upperSpine.castShadow = true;
         pGroup.add(upperSpine);
 
-        // Brushed-steel magnetic launch guide rail facing inward toward the orbital drop-capsule
+        // Brushed-steel magnetic launch guide rail facing inward toward the rocket
         const guideRail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 10.8, 0.24), chromeMat);
         guideRail.position.set(0, 6.4, pylonRadius - 0.85);
         pGroup.add(guideRail);
 
-        // Upper & lower crimson/gunmetal hydraulic clamp arms gripping the drop-capsule
-        for (const clampY of [2.95, 7.85]) {
-          const clampArm = new THREE.Mesh(createRoundedBoxGeometry(0.58, 0.48, 1.05, 0.08, 2), gunmetalMat);
-          clampArm.position.set(0, clampY, pylonRadius - 0.95);
-          pGroup.add(clampArm);
+        // Articulated hydraulic umbilical/retention clamp arms that swing UP & OUTWARD before liftoff!
+        for (const clampY of [3.15, 8.15]) {
+          const clampAnchor = new THREE.Group();
+          clampAnchor.userData.dynamic = true;
+          clampAnchor.position.set(0, clampY, pylonRadius - 0.82);
+          const clampPivot = new THREE.Group();
+          const armBeam = new THREE.Mesh(createRoundedBoxGeometry(0.44, 0.34, 0.62, 0.06, 2), gunmetalMat);
+          armBeam.position.set(0, 0, -0.26);
+          armBeam.castShadow = true;
+          clampPivot.add(armBeam);
+          const clampPad = new THREE.Mesh(createRoundedBoxGeometry(0.56, 0.44, 0.18, 0.04, 2), glossyCrimsonMat);
+          clampPad.position.set(0, 0, -0.54);
+          clampPivot.add(clampPad);
+          const clampCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.32), glossyLimeMat);
+          clampCap.position.set(0, 0.2, -0.26);
+          clampPivot.add(clampCap);
+          clampAnchor.add(clampPivot);
+          pGroup.add(clampAnchor);
+          clampPivots.push(clampPivot);
         }
-        // Crimson warning collar accent near top of each launch pylon
+
+        // Crimson warning collar accent & outer crown outrigger strut tying pylon top to the overhead launch ring
         const tipBand = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.34, 0.96), glossyCrimsonMat);
         tipBand.position.set(0, 11.45, pylonRadius - 0.52);
         pGroup.add(tipBand);
+        const crownStrut = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.28, 0.55), glossyWhiteMat);
+        crownStrut.position.set(0, 11.72, pylonRadius - 0.16);
+        pGroup.add(crownStrut);
 
         // Thick black umbilical cable looping from launch deck into pylon pedestal
         const umbCurve = new THREE.CatmullRomCurve3([
@@ -11637,97 +11839,553 @@ export class WorldRenderer {
         group.add(pGroup);
       }
 
-      // --- 4. SLEEK BUBBLY BIO-TEAL & CHALK-WHITE ORBITAL CARGO DROP-CAPSULE (y = 3.3..14.6m) ---
-      // Smooth sculpted aerodynamic LatheGeometry rocket-capsule body
-      const capProfile: THREE.Vector2[] = [
-        new THREE.Vector2(1.45, 3.35),
-        new THREE.Vector2(1.98, 4.15),
-        new THREE.Vector2(2.12, 5.4),
-        new THREE.Vector2(2.14, 8.8),
-        new THREE.Vector2(1.96, 10.6),
-        new THREE.Vector2(1.42, 12.4),
-        new THREE.Vector2(0.74, 13.7),
-        new THREE.Vector2(0.36, 14.35),
-        new THREE.Vector2(0.05, 14.48),
-      ];
-      const capsuleHull = new THREE.Mesh(new THREE.LatheGeometry(capProfile, 32), glossyTealMat);
-      capsuleHull.position.set(capCenterX, 0, capCenterZ);
-      capsuleHull.castShadow = true;
-      capsuleHull.receiveShadow = true;
-      group.add(capsuleHull);
+      // Open overhead gantry launch-collar halo (inner radius 2.54m clears the rocket's 2.34m swept delta fins!)
+      const gantryCrownY = deckH + 11.72; // y = 14.40m
+      const gantryCollar = new THREE.Mesh(new THREE.TorusGeometry(2.68, 0.14, 10, 42), carbonMat);
+      gantryCollar.rotation.x = Math.PI / 2;
+      gantryCollar.position.set(capCenterX, gantryCrownY, capCenterZ);
+      gantryCollar.castShadow = true;
+      group.add(gantryCollar);
+      const gantryGlowCollar = new THREE.Mesh(new THREE.TorusGeometry(2.54, 0.045, 8, 42), tealGlowMat);
+      gantryGlowCollar.rotation.x = Math.PI / 2;
+      gantryGlowCollar.position.set(capCenterX, gantryCrownY, capCenterZ);
+      group.add(gantryGlowCollar);
 
-      // Lower matte-carbon & crimson thruster bell skirt underneath capsule (y = 2.95..3.65m)
-      const thrusterBell = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.88, 0.72, 24), darkSteelMat);
-      thrusterBell.position.set(capCenterX, 3.22, capCenterZ);
-      thrusterBell.castShadow = true;
-      group.add(thrusterBell);
-      const thrusterTrim = new THREE.Mesh(new THREE.TorusGeometry(1.96, 0.11, 10, 28), glossyCrimsonMat);
-      thrusterTrim.rotation.x = Math.PI / 2;
-      thrusterTrim.position.set(capCenterX, 3.92, capCenterZ);
-      group.add(thrusterTrim);
-
-      // 3 Sleek Chalk-White curved vertical cargo fairing bays wrapping the capsule equator (offset 60° from pylons!)
-      for (let fi = 0; fi < 3; fi++) {
-        const fAng = fi * ((Math.PI * 2) / 3);
-        const fairing = new THREE.Mesh(
-          new THREE.CylinderGeometry(2.19, 2.19, 4.4, 16, 1, false, fAng - 0.42, 0.84),
-          glossyWhiteMat
-        );
-        fairing.position.set(capCenterX, 7.15, capCenterZ);
-        fairing.castShadow = true;
-        group.add(fairing);
-      }
-
-      // Dark machined structural equatorial separation rings on the capsule
-      for (const ry of [4.95, 9.35, 11.45]) {
-        const rRad = ry > 10 ? 1.72 : 2.18;
-        const sepRing = new THREE.Mesh(new THREE.TorusGeometry(rRad, 0.085, 10, 32), darkSteelMat);
-        sepRing.rotation.x = Math.PI / 2;
-        sepRing.position.set(capCenterX, ry, capCenterZ);
-        group.add(sepRing);
-      }
-
-      // --- 5. GLOWING VERTICAL SKY-TETHER BEACON EMITTER (16.2m SPIRE + ORBITAL BEAM + SPINNING RING) ---
-      const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.56, 1.75, 16), glossyTealMat);
-      spireBase.position.set(capCenterX, 15.15, capCenterZ);
-      spireBase.castShadow = true;
-      group.add(spireBase);
-
-      const emitterCore = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.72, 14), tealGlowMat);
-      emitterCore.position.set(capCenterX, 16.05, capCenterZ);
-      group.add(emitterCore);
-
-      // Rotating orbital telemetry dish/ring collar (`animPart`, spins cleanly around Y!)
+      // Rotating outer orbital telemetry scanner ring around the gantry crown (`animPart`, stays on pad!)
       const orbitalRingGroup = new THREE.Group();
-      orbitalRingGroup.position.set(capCenterX, 14.75, capCenterZ);
-      const outerHalo = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.08, 10, 28), glossyWhiteMat);
+      orbitalRingGroup.userData.dynamic = true;
+      orbitalRingGroup.position.set(capCenterX, gantryCrownY + 0.22, capCenterZ);
+      const outerHalo = new THREE.Mesh(new THREE.TorusGeometry(2.86, 0.065, 10, 42), glossyWhiteMat);
       outerHalo.rotation.x = Math.PI / 2;
       orbitalRingGroup.add(outerHalo);
-      const glowHalo = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.055, 8, 24), tealGlowMat);
-      glowHalo.rotation.x = Math.PI / 2;
-      orbitalRingGroup.add(glowHalo);
       for (let ti = 0; ti < 3; ti++) {
         const a = (ti / 3) * Math.PI * 2;
-        const vane = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.75), glossyLimeMat);
-        vane.position.set(Math.sin(a) * 1.15, 0, Math.cos(a) * 1.15);
+        const vane = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.52), glossyLimeMat);
+        vane.position.set(Math.sin(a) * 2.98, 0, Math.cos(a) * 2.98);
         vane.rotation.y = a;
         orbitalRingGroup.add(vane);
       }
       group.add(orbitalRingGroup);
       animPart = orbitalRingGroup;
 
-      // Translucent luminous Bio-Teal Sky-Tether Beam soaring 60m straight into orbit!
-      const skyBeam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.42, 60, 14, 1, true),
+      // --- 4. FUTURISTIC MARATHON-THEMED ORBITAL CHARTER ROCKET (`rocketGroup`, lifts off & returns!) ---
+      const rocketGroup = new THREE.Group();
+      rocketGroup.userData.dynamic = true;
+      rocketGroup.position.set(capCenterX, 0, capCenterZ);
+
+      // Static rocket fuselage sub-group (merged via optimizeStaticGroup so the detailed multi-stage rocket stays low-DC!)
+      const rocketHullGroup = new THREE.Group();
+
+      const rocketHullTex = createMarathonRocketHullTexture();
+      rocketHullTex.repeat.set(1.5, 1);
+      const rocketHullMat = new THREE.MeshStandardMaterial({
+        map: rocketHullTex,
+        roughness: 0.24,
+        metalness: 0.16,
+      });
+
+      const rocketFairingTex = createMarathonRocketFairingTexture();
+      rocketFairingTex.repeat.set(1.5, 1);
+      const rocketFairingMat = new THREE.MeshStandardMaterial({
+        map: rocketFairingTex,
+        roughness: 0.22,
+        metalness: 0.14,
+      });
+
+      const obsidianVisorMat = new THREE.MeshStandardMaterial({
+        color: '#070b11',
+        roughness: 0.08,
+        metalness: 0.88,
+      });
+
+      const engineGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ffd27d',
+        emissive: '#ff6a00',
+        emissiveIntensity: 0.16,
+        roughness: 0.2,
+        metalness: 0.2,
+      });
+
+      const noseBeaconMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 1.4,
+        roughness: 0.15,
+      });
+
+      // 4a. Aft Thrust Structure, Cryogenic Plumbings & Quad Vector Engine Cluster (y = 3.05..5.10m)
+      const aftSkirt = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.24, 1.32, 18), carbonMat);
+      aftSkirt.position.set(0, 4.42, 0);
+      aftSkirt.castShadow = true;
+      aftSkirt.receiveShadow = true;
+      rocketHullGroup.add(aftSkirt);
+
+      const aftPlate = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.18, 0.26, 18), darkSteelMat);
+      aftPlate.position.set(0, 3.68, 0);
+      rocketHullGroup.add(aftPlate);
+
+      const aftTrimRing = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.075, 10, 28), glossyCrimsonMat);
+      aftTrimRing.rotation.x = Math.PI / 2;
+      aftTrimRing.position.set(0, 5.05, 0);
+      rocketHullGroup.add(aftTrimRing);
+
+      // Central Aerospike/Main Bell Thruster + 3 Outer Gimbaled Vector Engine Bells
+      const mainBell = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.56, 0.78, 20, 1, true), gunmetalMat);
+      mainBell.position.set(0, 3.3, 0);
+      mainBell.castShadow = true;
+      rocketHullGroup.add(mainBell);
+      const mainBellLip = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.045, 8, 20), chromeMat);
+      mainBellLip.rotation.x = Math.PI / 2;
+      mainBellLip.position.set(0, 2.94, 0);
+      rocketHullGroup.add(mainBellLip);
+      const mainThroat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.48, 0.54, 16), engineGlowMat);
+      mainThroat.position.set(0, 3.34, 0);
+      rocketHullGroup.add(mainThroat);
+
+      for (let ei = 0; ei < 3; ei++) {
+        const ea = Math.PI / 3 + ei * ((Math.PI * 2) / 3);
+        const ex = Math.sin(ea) * 0.78;
+        const ez = Math.cos(ea) * 0.78;
+        const subBell = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.36, 0.64, 14, 1, true), gunmetalMat);
+        subBell.position.set(ex, 3.36, ez);
+        subBell.castShadow = true;
+        rocketHullGroup.add(subBell);
+        const subLip = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.032, 8, 16), chromeMat);
+        subLip.rotation.x = Math.PI / 2;
+        subLip.position.set(ex, 3.06, ez);
+        rocketHullGroup.add(subLip);
+        const subThroat = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 0.44, 12), engineGlowMat);
+        subThroat.position.set(ex, 3.4, ez);
+        rocketHullGroup.add(subThroat);
+
+        // Spherical graphite COPV helium tank + twin Signal Orange cryogenic LOX feed pipes on aft bay
+        const copv = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), darkSteelMat);
+        copv.position.set(Math.sin(ea) * 1.24, 4.18, Math.cos(ea) * 1.24);
+        rocketHullGroup.add(copv);
+        const loxPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.35, 8), orangeBodyMat);
+        loxPipe.position.set(Math.sin(ea + 0.24) * 1.34, 4.46, Math.cos(ea + 0.24) * 1.34);
+        rocketHullGroup.add(loxPipe);
+      }
+
+      // 4b. First-Stage Core Booster Fuselage with Marathon Swiss-Brutalist Livery (y = 5.05..10.45m)
+      const boosterCore = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.42, 5.4, 24), rocketHullMat);
+      boosterCore.position.set(0, 7.75, 0);
+      boosterCore.castShadow = true;
+      boosterCore.receiveShadow = true;
+      rocketHullGroup.add(boosterCore);
+
+      // 3 Swept Delta Aero-Stabilizer Fins + Longitudinal Carbon Avionics Spines (0°, 120°, 240° — dead-center between pylons!)
+      const finShape = new THREE.Shape();
+      finShape.moveTo(0, 0);
+      finShape.lineTo(1.04, 0.16);
+      finShape.lineTo(0.92, 1.32);
+      finShape.lineTo(0.06, 3.45);
+      finShape.lineTo(0, 3.45);
+      finShape.closePath();
+      const finGeo = new THREE.ExtrudeGeometry(finShape, {
+        depth: 0.16,
+        bevelEnabled: true,
+        bevelThickness: 0.035,
+        bevelSize: 0.03,
+        bevelSegments: 2,
+      });
+      finGeo.translate(0, 0, -0.08);
+
+      const leadEdgeShape = new THREE.Shape();
+      leadEdgeShape.moveTo(0.86, 1.22);
+      leadEdgeShape.lineTo(1.04, 0.16);
+      leadEdgeShape.lineTo(1.08, 0.24);
+      leadEdgeShape.lineTo(0.98, 1.38);
+      leadEdgeShape.lineTo(0.12, 3.48);
+      leadEdgeShape.lineTo(0.02, 3.42);
+      leadEdgeShape.closePath();
+      const leadEdgeGeo = new THREE.ExtrudeGeometry(leadEdgeShape, {
+        depth: 0.19,
+        bevelEnabled: false,
+      });
+      leadEdgeGeo.translate(0, 0, -0.095);
+
+      for (let fi = 0; fi < 3; fi++) {
+        const fa = fi * ((Math.PI * 2) / 3);
+        const finRoot = new THREE.Group();
+        finRoot.rotation.y = fa;
+
+        // Raised matte-carbon longitudinal avionics raceway spine + luminous Bio-Teal telemetry strip
+        const spine = new THREE.Mesh(createRoundedBoxGeometry(0.28, 5.28, 0.22, 0.04, 2), carbonMat);
+        spine.position.set(0, 7.72, 1.41);
+        spine.castShadow = true;
+        finRoot.add(spine);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.85, 0.06), tealGlowMat);
+        strip.position.set(0, 7.8, 1.52);
+        finRoot.add(strip);
+
+        // Aggressive swept futuristic delta wing pointing radially outward along +Z
+        const finWrap = new THREE.Group();
+        finWrap.position.set(0, 4.92, 1.3);
+        finWrap.rotation.y = -Math.PI / 2;
+        const finMesh = new THREE.Mesh(finGeo, carbonMat);
+        finMesh.castShadow = true;
+        finMesh.receiveShadow = true;
+        finWrap.add(finMesh);
+        const leadMesh = new THREE.Mesh(leadEdgeGeo, glossyCrimsonMat);
+        finWrap.add(leadMesh);
+        // White aero tip plate + Acid-Lime wingtip strobe
+        const tipPlate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.16, 0.28), glossyWhiteMat);
+        tipPlate.position.set(1.0, 0.74, 0);
+        tipPlate.rotation.z = 0.09;
+        finWrap.add(tipPlate);
+        const wingStrobe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.12), noseBeaconMat);
+        wingStrobe.position.set(1.06, 1.24, 0);
+        finWrap.add(wingStrobe);
+
+        finRoot.add(finWrap);
+        rocketHullGroup.add(finRoot);
+      }
+
+      // 4c. Interstage Truss Ring, Titanium Waffle Grid-Fins & RCS Thruster Pods (y = 10.45..11.65m)
+      const interstage = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.36, 1.2, 20), darkSteelMat);
+      interstage.position.set(0, 11.05, 0);
+      interstage.castShadow = true;
+      rocketHullGroup.add(interstage);
+
+      const interstageLimeRing = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.065, 8, 28), glossyLimeMat);
+      interstageLimeRing.rotation.x = Math.PI / 2;
+      interstageLimeRing.position.set(0, 10.52, 0);
+      rocketHullGroup.add(interstageLimeRing);
+
+      const interstageTopRing = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.075, 8, 28), chromeMat);
+      interstageTopRing.rotation.x = Math.PI / 2;
+      interstageTopRing.position.set(0, 11.62, 0);
+      rocketHullGroup.add(interstageTopRing);
+
+      for (let gi = 0; gi < 3; gi++) {
+        const ga = gi * ((Math.PI * 2) / 3);
+        const gfGroup = new THREE.Group();
+        gfGroup.position.set(0, 11.12, 0);
+        gfGroup.rotation.y = ga;
+
+        // Titanium waffle grid-fin frame + internal cross-bars (reusable orbital booster signature!)
+        const gfStem = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8), chromeMat);
+        gfStem.rotation.x = Math.PI / 2;
+        gfStem.position.set(0, 0, 1.4);
+        gfGroup.add(gfStem);
+        const gfFrameTop = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.08), glossyLimeMat);
+        gfFrameTop.position.set(0, 0.22, 1.82);
+        gfGroup.add(gfFrameTop);
+        const gfFrameBot = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.08), carbonMat);
+        gfFrameBot.position.set(0, -0.22, 1.82);
+        gfGroup.add(gfFrameBot);
+        for (const gx of [-0.3, -0.1, 0.1, 0.3]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.46, 0.38), gunmetalMat);
+          bar.position.set(gx, 0, 1.72);
+          gfGroup.add(bar);
+        }
+        const gfOuter = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.46, 0.06), carbonMat);
+        gfOuter.position.set(0, 0, 1.92);
+        gfGroup.add(gfOuter);
+
+        // Cold-gas RCS thruster pod offset 60° from grid-fins
+        const rcsPod = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.46, 0.28, 0.05, 2), glossyWhiteMat);
+        rcsPod.position.set(Math.sin(Math.PI / 3) * 1.36, 0.12, Math.cos(Math.PI / 3) * 1.36);
+        rcsPod.rotation.y = Math.PI / 3;
+        gfGroup.add(rcsPod);
+
+        rocketHullGroup.add(gfGroup);
+      }
+
+      // 4d. Stage 2 Sculpted Payload Fairing & Marathon Avionics Shroud (y = 11.65..17.55m)
+      const fairingSkirt = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.3, 0.62, 24), carbonMat);
+      fairingSkirt.position.set(0, 11.96, 0);
+      fairingSkirt.castShadow = true;
+      rocketHullGroup.add(fairingSkirt);
+
+      const fairingBarrel = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.48, 2.25, 24), rocketFairingMat);
+      fairingBarrel.position.set(0, 13.38, 0);
+      fairingBarrel.castShadow = true;
+      fairingBarrel.receiveShadow = true;
+      rocketHullGroup.add(fairingBarrel);
+
+      // Sleek tapered aerodynamic ogive nosecone
+      const noseProfile: THREE.Vector2[] = [
+        new THREE.Vector2(1.48, 14.48),
+        new THREE.Vector2(1.42, 14.95),
+        new THREE.Vector2(1.18, 15.62),
+        new THREE.Vector2(0.84, 16.32),
+        new THREE.Vector2(0.46, 16.95),
+        new THREE.Vector2(0.22, 17.42),
+        new THREE.Vector2(0.02, 17.55),
+      ];
+      const noseCone = new THREE.Mesh(new THREE.LatheGeometry(noseProfile, 24), glossyWhiteMat);
+      noseCone.castShadow = true;
+      noseCone.receiveShadow = true;
+      rocketHullGroup.add(noseCone);
+
+      // Matte-carbon & crimson aerodynamic nose cap + 3 wrap-around Obsidian Avionics Visor Slits!
+      const noseCap = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.05, 18), carbonMat);
+      noseCap.position.set(0, 17.42, 0);
+      noseCap.castShadow = true;
+      rocketHullGroup.add(noseCap);
+      const noseCrimsonRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.06, 8, 24), glossyCrimsonMat);
+      noseCrimsonRing.rotation.x = Math.PI / 2;
+      noseCrimsonRing.position.set(0, 16.82, 0);
+      rocketHullGroup.add(noseCrimsonRing);
+
+      for (let vi = 0; vi < 3; vi++) {
+        const va = vi * ((Math.PI * 2) / 3);
+        const visorGroup = new THREE.Group();
+        visorGroup.rotation.y = va;
+
+        // Tinted obsidian sensor slit & Bio-Teal holographic telemetry optic bar
+        const visorFrame = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.44, 1.5, 0.56, 10, 1, false, -0.44, 0.88),
+          obsidianVisorMat
+        );
+        visorFrame.position.set(0, 14.72, 0);
+        visorGroup.add(visorFrame);
+        const visorOptic = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.47, 1.51, 0.12, 10, 1, false, -0.34, 0.68),
+          tealGlowMat
+        );
+        visorOptic.position.set(0, 14.72, 0);
+        visorGroup.add(visorOptic);
+
+        // Vertical carbon fairing latch rib
+        const latchRib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.38, 0.16), carbonMat);
+        latchRib.position.set(0, 13.38, 1.48);
+        visorGroup.add(latchRib);
+        const latchClamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.2), orangeBodyMat);
+        latchClamp.position.set(0, 12.6, 1.5);
+        visorGroup.add(latchClamp);
+
+        rocketHullGroup.add(visorGroup);
+      }
+
+      // 4e. Machined Chrome Orbital Telemetry Pitot Spire & Pulsing Acid-Lime Beacon (y = 17.9..19.15m)
+      const pitotBase = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.45, 12), chromeMat);
+      pitotBase.position.set(0, 18.02, 0);
+      rocketHullGroup.add(pitotBase);
+      const pitotNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.085, 0.88, 10), chromeMat);
+      pitotNeedle.position.set(0, 18.62, 0);
+      rocketHullGroup.add(pitotNeedle);
+      const pitotRing = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.028, 6, 16), glossyCrimsonMat);
+      pitotRing.rotation.x = Math.PI / 2;
+      pitotRing.position.set(0, 18.35, 0);
+      rocketHullGroup.add(pitotRing);
+      const noseBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), noseBeaconMat);
+      noseBeacon.position.set(0, 19.1, 0);
+      rocketHullGroup.add(noseBeacon);
+
+      // Batch static rocket hull geometry by material (keeps the entire multi-stage rocket ultra-light on draw calls!)
+      optimizeStaticGroup(rocketHullGroup, false);
+      rocketGroup.add(rocketHullGroup);
+
+      // 4f. 3 Deployable Articulated Hydraulic Landing Legs (0°, 120°, 240° — fold flush upward in flight!)
+      const landingLegPivots: THREE.Group[] = [];
+      for (let li = 0; li < 3; li++) {
+        const la = li * ((Math.PI * 2) / 3);
+        const legAnchor = new THREE.Group();
+        legAnchor.position.set(Math.sin(la) * 1.42, 4.95, Math.cos(la) * 1.42);
+        legAnchor.rotation.y = la;
+
+        const legPivot = new THREE.Group();
+        // Primary sloped A-frame carbon/white landing strut reaching down to y = 2.93m (r = 2.38m)
+        const mainStrut = new THREE.Mesh(createRoundedBoxGeometry(0.28, 2.2, 0.24, 0.04, 2), carbonMat);
+        mainStrut.position.set(0, -0.96, 0.48);
+        mainStrut.rotation.x = -0.46;
+        mainStrut.castShadow = true;
+        legPivot.add(mainStrut);
+
+        const whiteArmor = new THREE.Mesh(createRoundedBoxGeometry(0.32, 1.05, 0.16, 0.04, 2), glossyWhiteMat);
+        whiteArmor.position.set(0, -0.62, 0.39);
+        whiteArmor.rotation.x = -0.46;
+        legPivot.add(whiteArmor);
+
+        const pistonStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.38, 8), chromeMat);
+        pistonStrut.position.set(0, -1.24, 0.3);
+        pistonStrut.rotation.x = -0.78;
+        legPivot.add(pistonStrut);
+
+        const kneeJoint = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.26), orangeBodyMat);
+        kneeJoint.position.set(0, -1.04, 0.52);
+        legPivot.add(kneeJoint);
+
+        // Broad chamfered carbon footpad resting cleanly on the launch deck blast ring
+        const footPad = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.14, 0.82, 0.04, 2), darkSteelMat);
+        footPad.position.set(0, -1.96, 0.96);
+        footPad.castShadow = true;
+        legPivot.add(footPad);
+        const footStripe = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.18), glossyLimeMat);
+        footStripe.position.set(0, -1.89, 1.24);
+        legPivot.add(footStripe);
+
+        legAnchor.add(legPivot);
+        rocketGroup.add(legAnchor);
+        landingLegPivots.push(legPivot);
+      }
+
+      // 4g. Multi-Layered Fiery Mach-Diamond Exhaust Plume & Dynamic Thrust Light (child of rocketGroup!)
+      const plumeGroup = new THREE.Group();
+      plumeGroup.position.set(0, 3.05, 0);
+      plumeGroup.visible = false;
+
+      const plumeInnerGeo = new THREE.ConeGeometry(0.92, 10.5, 16, 1, true);
+      plumeInnerGeo.rotateX(Math.PI);
+      plumeInnerGeo.translate(0, -5.25, 0);
+      const plumeInner = new THREE.Mesh(
+        plumeInnerGeo,
         new THREE.MeshBasicMaterial({
-          color: MARATHON_PALETTE.bioTeal,
+          color: '#fff7d6',
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
           depthWrite: false,
         })
       );
-      skyBeam.position.set(capCenterX, 46.0, capCenterZ);
+      plumeGroup.add(plumeInner);
+
+      const plumeOuterGeo = new THREE.ConeGeometry(1.55, 17.5, 18, 1, true);
+      plumeOuterGeo.rotateX(Math.PI);
+      plumeOuterGeo.translate(0, -8.75, 0);
+      const plumeOuter = new THREE.Mesh(
+        plumeOuterGeo,
+        new THREE.MeshBasicMaterial({
+          color: '#ff7b1c',
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      plumeGroup.add(plumeOuter);
+
+      const plumeHaloGeo = new THREE.ConeGeometry(2.25, 22.0, 18, 1, true);
+      plumeHaloGeo.rotateX(Math.PI);
+      plumeHaloGeo.translate(0, -11.0, 0);
+      const plumeHalo = new THREE.Mesh(
+        plumeHaloGeo,
+        new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.crimson,
+          transparent: true,
+          opacity: 0.34,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      plumeGroup.add(plumeHalo);
+
+      // Luminous Mach-diamond shock discs inside the exhaust jet
+      for (const [my, mr] of [
+        [-2.2, 0.76],
+        [-4.9, 0.58],
+        [-7.6, 0.4],
+      ]) {
+        const mach = new THREE.Mesh(
+          new THREE.SphereGeometry(mr, 10, 8),
+          new THREE.MeshBasicMaterial({
+            color: '#fffbeb',
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        mach.scale.set(1, 1.65, 1);
+        mach.position.set(0, my, 0);
+        plumeGroup.add(mach);
+      }
+      rocketGroup.add(plumeGroup);
+
+      // Fiery exhaust PointLight moving with the rocket to illuminate the pad & factory during burn
+      const thrustLight = new THREE.PointLight('#ff8a2b', 0, 75, 1.5);
+      thrustLight.position.set(0, 1.6, 0);
+      rocketGroup.add(thrustLight);
+
+      // Disable frustum culling on rocket meshes so you can watch it soar 900m straight into orbit!
+      rocketGroup.traverse((child) => {
+        child.frustumCulled = false;
+      });
+      group.add(rocketGroup);
+
+      // --- 5. PAD BLAST-DEFLECTOR STEAM CLOUD & ORBITAL GUIDANCE BEAM ---
+      const blastCloudGroup = new THREE.Group();
+      blastCloudGroup.userData.dynamic = true;
+      blastCloudGroup.position.set(capCenterX, deckH + 0.34, capCenterZ);
+      blastCloudGroup.visible = false;
+
+      const blastDiscMat = new THREE.MeshBasicMaterial({
+        color: '#ff9e2c',
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const blastDisc = new THREE.Mesh(new THREE.CircleGeometry(4.4, 24), blastDiscMat);
+      blastDisc.rotation.x = -Math.PI / 2;
+      blastDisc.position.y = 0.04;
+      blastCloudGroup.add(blastDisc);
+
+      const blastPuffs: Array<{ mesh: THREE.Mesh; angle: number; baseR: number; phase: number }> = [];
+      const puffGeo = new THREE.DodecahedronGeometry(1.25, 1);
+      for (let pi = 0; pi < 10; pi++) {
+        const angle = (pi / 10) * Math.PI * 2 + (pi % 2) * 0.2;
+        const puffMat = new THREE.MeshBasicMaterial({
+          color: pi % 3 === 0 ? '#ffd7a8' : '#e2e8f0',
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const puffMesh = new THREE.Mesh(puffGeo, puffMat);
+        puffMesh.frustumCulled = false;
+        blastCloudGroup.add(puffMesh);
+        blastPuffs.push({
+          mesh: puffMesh,
+          angle,
+          baseR: 1.55 + (pi % 3) * 0.45,
+          phase: pi / 10,
+        });
+      }
+      blastCloudGroup.traverse((child) => {
+        child.frustumCulled = false;
+      });
+      group.add(blastCloudGroup);
+
+      // Translucent luminous Orbital Guidance Beam soaring into orbit (dynamically tinted by mission phase!)
+      const skyBeamMat = new THREE.MeshBasicMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      });
+      const skyBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.38, 120, 14, 1, true), skyBeamMat);
+      skyBeam.userData.dynamic = true;
+      skyBeam.frustumCulled = false;
+      skyBeam.position.set(capCenterX, 74.5, capCenterZ);
       group.add(skyBeam);
+
+      // Expose full animated rig to syncState()
+      group.userData.orbitalRocketRig = {
+        rocketGroup,
+        baseX: capCenterX,
+        baseZ: capCenterZ,
+        clampPivots,
+        landingLegPivots,
+        plumeGroup,
+        plumeInner,
+        plumeOuter,
+        plumeHalo,
+        engineGlowMat,
+        noseBeaconMat,
+        thrustLight,
+        blastCloudGroup,
+        blastPuffs,
+        blastDiscMat,
+        skyBeam,
+        skyBeamMat,
+      };
 
       // --- 6. UPPER REAR-DECK ORANGE CARGO HOPPERS (standardized ground belt mouthpieces mounted via BUILDING_PORTS) ---
       for (const inX of [4.0, 6.0]) {
@@ -17535,7 +18193,7 @@ export class WorldRenderer {
       fuel_generator: { azimuthDeg: 148, elev: 0.34, zoom: 1.72, lookY: 0.98 },
       fission_reactor: { azimuthDeg: 148, elev: 0.42, zoom: 1.56 },
       // Charter & Special Terminals
-      orbital_uplink: { azimuthDeg: 148, elev: 0.42, zoom: 1.58, lookY: 0.96, maxBoxY: 17.5 },
+      orbital_uplink: { azimuthDeg: 148, elev: 0.38, zoom: 1.54, lookY: 0.96, maxBoxY: 19.6 },
       sink: { azimuthDeg: 146, elev: 0.48, zoom: 1.54 },
       shell_armory: { azimuthDeg: 152, elev: 0.34, zoom: 1.5 },
       telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },

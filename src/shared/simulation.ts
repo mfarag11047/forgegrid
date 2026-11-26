@@ -79,6 +79,7 @@ import {
   ItemId,
   ItemStack,
   MachineCategory,
+  ORBITAL_ROCKET_TIMING,
   PlayerState,
   PowerStatus,
   SPIKE_GUN_MAX_AMMO,
@@ -209,6 +210,14 @@ export class FactorySimulation {
       progression: {
         orbitalPhase: 1,
         phaseSubmitted: {},
+        orbitalRocket: {
+          phase: 'docked',
+          phaseTimer: 0,
+          missionElapsed: 0,
+          returnEtaSec: 0,
+          launchedPhase: 1,
+          launchSeq: 0,
+        },
         unlockedMilestones: [],
         unlockedResearch: [],
         sinkPoints: 0,
@@ -1545,6 +1554,20 @@ export class FactorySimulation {
       case 'SUBMIT_ORBITAL_PART': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if (this.state.progression.charterCompleted) {
+          return { ok: false, message: 'All Orbital DCON Phases already completed' };
+        }
+        const rocket = this.state.progression.orbitalRocket;
+        if (rocket && rocket.phase !== 'docked') {
+          const eta = Math.max(1, Math.ceil(rocket.returnEtaSec));
+          return {
+            ok: false,
+            message:
+              rocket.phase === 'touchdown'
+                ? 'DCON rocket locking clamps — standby for reload'
+                : `DCON rocket in flight — returning to pad in ${eta}s`,
+          };
+        }
         const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === this.state.progression.orbitalPhase);
         if (!phaseDef) return { ok: false, message: 'All Orbital DCON Phases already completed' };
         const req = phaseDef.requirements.find((r) => r.itemId === cmd.itemId);
@@ -2104,6 +2127,72 @@ export class FactorySimulation {
 
     // 6. Step airborne thrown Cluster Charges & expire transient explosion events
     this.tickClusterCharges(dt);
+
+    // 7. Advance Orbital DCON rocket launch, orbital transit & retro-landing sequence
+    this.tickOrbitalRocket(dt);
+  }
+
+  private triggerOrbitalRocketLaunch(launchedPhase: 1 | 2 | 3 | 4 | 5): void {
+    const totalFlightSec =
+      ORBITAL_ROCKET_TIMING.IGNITION_SEC +
+      ORBITAL_ROCKET_TIMING.ASCENT_SEC +
+      ORBITAL_ROCKET_TIMING.ORBIT_WAIT_SEC +
+      ORBITAL_ROCKET_TIMING.DESCENT_SEC;
+    const prevSeq = this.state.progression.orbitalRocket?.launchSeq ?? 0;
+    this.state.progression.orbitalRocket = {
+      phase: 'ignition',
+      phaseTimer: 0,
+      missionElapsed: 0,
+      returnEtaSec: totalFlightSec,
+      launchedPhase,
+      launchSeq: prevSeq + 1,
+    };
+  }
+
+  private tickOrbitalRocket(dt: number): void {
+    const r = this.state.progression.orbitalRocket;
+    if (!r || r.phase === 'docked') return;
+
+    r.phaseTimer += dt;
+    r.missionElapsed += dt;
+
+    const totalTouchdownAt =
+      ORBITAL_ROCKET_TIMING.IGNITION_SEC +
+      ORBITAL_ROCKET_TIMING.ASCENT_SEC +
+      ORBITAL_ROCKET_TIMING.ORBIT_WAIT_SEC +
+      ORBITAL_ROCKET_TIMING.DESCENT_SEC;
+
+    if (r.phase === 'ignition') {
+      if (r.phaseTimer >= ORBITAL_ROCKET_TIMING.IGNITION_SEC) {
+        r.phase = 'ascending';
+        r.phaseTimer -= ORBITAL_ROCKET_TIMING.IGNITION_SEC;
+      }
+    } else if (r.phase === 'ascending') {
+      if (r.phaseTimer >= ORBITAL_ROCKET_TIMING.ASCENT_SEC) {
+        r.phase = 'in_orbit';
+        r.phaseTimer -= ORBITAL_ROCKET_TIMING.ASCENT_SEC;
+      }
+    } else if (r.phase === 'in_orbit') {
+      if (r.phaseTimer >= ORBITAL_ROCKET_TIMING.ORBIT_WAIT_SEC) {
+        r.phase = 'descending';
+        r.phaseTimer -= ORBITAL_ROCKET_TIMING.ORBIT_WAIT_SEC;
+      }
+    } else if (r.phase === 'descending') {
+      if (r.phaseTimer >= ORBITAL_ROCKET_TIMING.DESCENT_SEC) {
+        r.phase = 'touchdown';
+        r.phaseTimer -= ORBITAL_ROCKET_TIMING.DESCENT_SEC;
+      }
+    } else if (r.phase === 'touchdown') {
+      if (r.phaseTimer >= ORBITAL_ROCKET_TIMING.TOUCHDOWN_SEC) {
+        r.phase = 'docked';
+        r.phaseTimer = 0;
+        r.missionElapsed = 0;
+        r.returnEtaSec = 0;
+        return;
+      }
+    }
+
+    r.returnEtaSec = r.phase === 'touchdown' ? 0 : Math.max(0, totalTouchdownAt - r.missionElapsed);
   }
 
   private tickClusterCharges(dt: number): void {
@@ -3224,6 +3313,10 @@ export class FactorySimulation {
     }
 
     if (target.type === 'orbital_uplink') {
+      if (this.state.progression.charterCompleted) return false;
+      if (this.state.progression.orbitalRocket && this.state.progression.orbitalRocket.phase !== 'docked') {
+        return false;
+      }
       const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === this.state.progression.orbitalPhase);
       if (!phaseDef) return false;
       const req = phaseDef.requirements.find((r) => r.itemId === item);
@@ -3267,14 +3360,15 @@ export class FactorySimulation {
       (r) => (this.state.progression.phaseSubmitted[r.itemId] ?? 0) >= getScaledPhaseTarget(r.fullCharterCount)
     );
     if (phaseDone) {
-      if (this.state.progression.orbitalPhase < 5) {
-        const completed = this.state.progression.orbitalPhase;
+      const completed = this.state.progression.orbitalPhase;
+      this.triggerOrbitalRocketLaunch(completed);
+      if (completed < 5) {
         this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
         this.state.progression.phaseSubmitted = {};
-        return `Orbital Phase ${completed} Completed! Advanced to Phase ${completed + 1}`;
+        return `🚀 DCON-P${completed} LAUNCHING TO ORBIT! Rocket returning in ~30s (Phase ${completed + 1} queued)`;
       } else if (!this.state.progression.charterCompleted) {
         this.state.progression.charterCompleted = true;
-        return `★ ORBITAL PHASE 5 LAUNCHED — TAU CETI CHARTER COMPLETE! ★`;
+        return `★ ORBITAL PHASE 5 ROCKET LAUNCHING — TAU CETI CHARTER COMPLETE! ★`;
       }
     }
     return null;
