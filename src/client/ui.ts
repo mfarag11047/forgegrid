@@ -67,6 +67,7 @@ import { StreamingStats } from './chunkStreamer';
 import { GamepadFrameState, InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
+import { computePlayerRadiationExposure, getPlayerRadiationShield } from '../shared/radiation';
 import {
   BIOME_MAP_META,
   BIOME_ORDER,
@@ -319,9 +320,11 @@ export class GameUI {
   private damageVignetteEl = document.getElementById('damage-vignette')!;
   private healVignetteEl = document.getElementById('heal-vignette')!;
   private gasVignetteEl = document.getElementById('gas-vignette')!;
+  private radVignetteEl = document.getElementById('rad-vignette')!;
   private damageFlashTimer: number | null = null;
   private healFlashTimer: number | null = null;
   private wasInToxicGas = false;
+  private wasInRadiation = false;
 
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
@@ -1519,43 +1522,44 @@ export class GameUI {
       this.playerHpFillEl.className = `hp-hud-fill${hpPct <= 30 ? ' low' : hpPct <= 60 ? ' mid' : ''}`;
       this.playerHpHudEl.classList.toggle('low', hpPct <= 30);
     }
-    let radActive = false;
     if (localPlayer) {
-      for (const [itemId, count] of Object.entries(localPlayer.inventory)) {
-        const lvl = ITEMS[itemId]?.radiationLevel;
-        if ((count ?? 0) > 0 && lvl && lvl !== 'NONE') {
-          radActive = true;
-          break;
-        }
-      }
-      if (!radActive) {
-        for (const n of Object.values(state.nodes)) {
-          if (ITEMS[n.resource]?.radiationLevel && ITEMS[n.resource]?.radiationLevel !== 'NONE') {
-            if (Math.hypot(localPlayer.x - n.gx * TILE_SIZE, localPlayer.z - n.gz * TILE_SIZE) <= 8.5) {
-              radActive = true;
-              break;
-            }
+      const rad = computePlayerRadiationExposure(state, localPlayer);
+      if (rad.inRadiation) {
+        this.statRadEl.classList.remove('hidden');
+        if (rad.shield.fullySealed) {
+          this.statRadEl.textContent = `☢ RAD • ${rad.sourceLabel} (SUIT+HELMET SEALED)`;
+          this.statRadEl.style.background = '#173026';
+          this.statRadEl.style.color = '#15d4b6';
+          this.statRadEl.style.borderColor = '#15d4b6';
+          this.radVignetteEl.style.opacity = String((rad.intensity * 0.12).toFixed(2));
+        } else {
+          const dpsStr = rad.effectiveDamagePerSec.toFixed(1);
+          const missingGear = !rad.shield.hasSuit && !rad.shield.hasHelmet
+            ? 'EQUIP HAZARD SUIT + HELMET [TAB]'
+            : !rad.shield.hasHelmet
+              ? '65% SHIELD • EQUIP HELMET [TAB]'
+              : '25% SHIELD • EQUIP HAZARD SUIT [TAB]';
+          this.statRadEl.textContent = `☢ RAD -${dpsStr} HP/S (${rad.sourceLabel}) • ${missingGear}`;
+          this.statRadEl.style.background = '#3f1d24';
+          this.statRadEl.style.color = '#facc15';
+          this.statRadEl.style.borderColor = '#e62e4d';
+          const pulse = 0.85 + Math.sin(performance.now() * 0.008) * 0.15;
+          const vigStrength = (0.28 + rad.intensity * 0.6) * (1 - rad.shield.shieldFraction * 0.45) * pulse;
+          this.radVignetteEl.style.opacity = String(Math.min(0.9, vigStrength).toFixed(2));
+          if (!this.wasInRadiation) {
+            this.showToast(`☢ IONIZING RADIATION (${rad.sourceLabel})! Equip Hazard Suit + Helmet [Tab]`);
           }
         }
+        this.wasInRadiation = true;
+      } else {
+        this.statRadEl.classList.add('hidden');
+        this.radVignetteEl.style.opacity = '0';
+        this.wasInRadiation = false;
       }
-      if (!radActive) {
-        for (const b of buildings) {
-          if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0) {
-            if (Math.hypot(localPlayer.x - b.gx * TILE_SIZE, localPlayer.z - b.gz * TILE_SIZE) <= 10) {
-              radActive = true;
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (radActive) {
-      const hasSuit =
-        localPlayer?.equipment?.body === 'eq_hazmat' || (localPlayer?.inventory.eq_hazmat ?? 0) > 0;
-      this.statRadEl.textContent = hasSuit ? '☢ RAD (SUIT SHIELDED)' : '☢ RAD ZONE (CRAFT HAZARD SUIT)';
-      this.statRadEl.classList.remove('hidden');
     } else {
       this.statRadEl.classList.add('hidden');
+      this.radVignetteEl.style.opacity = '0';
+      this.wasInRadiation = false;
     }
 
     // Live Blighted Gas Marsh Toxic Spire exposure detector & corrosive screen vignette
@@ -3424,12 +3428,19 @@ export class GameUI {
     }
 
     // 5. Compact Runner Shell Loadout Telemetry Strip
-    const radShield = eq.body === 'eq_hazmat';
+    const radShield = getPlayerRadiationShield(player);
+    const radSealText = radShield.fullySealed
+      ? '100% SEALED'
+      : radShield.hasSuit
+        ? '65% (NEED HEAD)'
+        : radShield.hasHelmet
+          ? '25% (NEED SUIT)'
+          : 'NONE';
     const backRig = eq.back ? ITEMS[eq.back]?.name ?? eq.back : 'NONE';
     const legRig = eq.legs ? ITEMS[eq.legs]?.name ?? eq.legs : 'STD';
     this.charStatsBarEl.innerHTML = `
       <span class="char-stat-pill">HP <strong>${Math.ceil(player.hp)}/${player.maxHp}</strong></span>
-      <span class="char-stat-pill${radShield ? '' : ' inactive'}">RAD SHIELD <strong>${radShield ? 'ACTIVE' : 'OFF'}</strong></span>
+      <span class="char-stat-pill${radShield.fullySealed ? '' : ' inactive'}">RAD SEAL <strong>${radSealText}</strong></span>
       <span class="char-stat-pill${eq.back ? '' : ' inactive'}">RIG <strong>${backRig}</strong></span>
       <span class="char-stat-pill${eq.legs ? '' : ' inactive'}">LEGS <strong>${legRig}</strong></span>
     `;

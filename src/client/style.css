@@ -510,6 +510,18 @@ html, body {
   transition: opacity 0.25s ease-out;
 }
 
+#rad-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  background:
+    radial-gradient(circle at center, rgba(250, 204, 21, 0) 42%, rgba(245, 158, 11, 0.36) 78%, rgba(184, 230, 23, 0.52) 100%),
+    repeating-linear-gradient(0deg, rgba(250, 204, 21, 0.04) 0px, rgba(250, 204, 21, 0.04) 1px, transparent 1px, transparent 4px);
+  transition: opacity 0.2s ease-out;
+}
+
 /* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
 #jetpack-hud {
   position: absolute;

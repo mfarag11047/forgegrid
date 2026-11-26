@@ -17,6 +17,7 @@ import {
   raycastCombatObstacles,
   resolveEnemyMovement,
 } from './collision';
+import { computePlayerRadiationExposure } from './radiation';
 import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
@@ -313,7 +314,6 @@ export class FactorySimulation {
         'ore_quartz',
         'ore_brimstone',
         'ore_cetinite',
-        'ore_isotope',
         'ore_anomaly',
         'ingot_ferrite',
         'ingot_cuprite',
@@ -356,7 +356,6 @@ export class FactorySimulation {
         'elec_super_res',
         'elec_nq_core',
         'part_sing_cell',
-        'nuc_iso_rod',
       ]);
     }
 
@@ -2277,7 +2276,7 @@ export class FactorySimulation {
     const players = Object.values(this.state.players);
     if (players.length === 0) return;
 
-    // Environmental toxic gas hazard from Blighted Gas Marsh spires (filtered by equipped Gas Mask or Hazard Suit)
+    // Environmental toxic gas & ionizing radiation hazards (isotope ore nodes, carried cargo, machines & reactors)
     for (const p of players) {
       const gas = getToxicGasExposureAt(p.x, p.z);
       if (gas.inGas) {
@@ -2285,6 +2284,11 @@ export class FactorySimulation {
         if (!gasProtected) {
           this.damagePlayer(p, gas.damagePerSec * dt);
         }
+      }
+
+      const rad = computePlayerRadiationExposure(this.state, p);
+      if (rad.inRadiation && rad.effectiveDamagePerSec > 0) {
+        this.damagePlayer(p, rad.effectiveDamagePerSec * dt);
       }
     }
 

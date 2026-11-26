@@ -13,8 +13,8 @@ export const EQUIPMENT_SLOT_LABELS: Record<EquipmentSlotType, string> = {
 };
 
 export const EQUIPMENT_SLOT_HINTS: Record<EquipmentSlotType, string> = {
-  head: 'Gas Mask / Optics',
-  body: 'Hazard Suit / Armor',
+  head: 'Gas Mask / Hazard Helmet (seals Radiation with Suit)',
+  body: 'Hazard Suit / Armor (seals Radiation with Helmet)',
   back: 'Glide / Thruster / Hover Rig',
   legs: 'Kinetic Striders',
   hands: 'Handheld Tools & Weapons',

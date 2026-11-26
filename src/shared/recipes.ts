@@ -1221,7 +1221,8 @@ export const PLAYTEST_CRAFTING_COMPONENT_IDS: ItemId[] = ALL_TAU_CETI_ITEMS.filt
     item.form === 'SOLID' &&
     item.category !== 'equipment' &&
     item.category !== 'ammo' &&
-    item.category !== 'currency'
+    item.category !== 'currency' &&
+    (!item.radiationLevel || item.radiationLevel === 'NONE')
 ).map((item) => item.id);
 
 /** Expanded playtesting player inventory slot count (fits 1 full stack of every crafting component + spare slots). */

@@ -1379,6 +1379,31 @@ export class WorldRenderer {
             }
           }
         }
+        // Animate eerie pulsing radioactive shimmer aura & rising ionizing motes over Isotope Ore deposits
+        const radAura = mesh.userData.radAura as
+          | {
+              phase: number;
+              domeMat: THREE.MeshBasicMaterial;
+              ringMesh: THREE.Mesh;
+              ringMat: THREE.MeshBasicMaterial;
+              motes: Array<{ mesh: THREE.Mesh; angle: number; radius: number; speed: number; offset: number }>;
+            }
+          | undefined;
+        if (mesh.visible && radAura) {
+          const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.1 + radAura.phase);
+          radAura.domeMat.opacity = 0.07 + pulse * 0.08;
+          const rCycle = (timeSec * 0.38 + radAura.phase * 0.15) % 1;
+          radAura.ringMesh.scale.setScalar(0.65 + rCycle * 2.15);
+          radAura.ringMat.opacity = Math.sin(rCycle * Math.PI) * 0.34;
+          for (const m of radAura.motes) {
+            const t = (timeSec * m.speed + m.offset) % 1;
+            const ang = m.angle + timeSec * 0.45;
+            const rad = m.radius * (0.85 + 0.25 * Math.sin(t * Math.PI));
+            m.mesh.position.set(Math.cos(ang) * rad, 0.22 + t * 2.45, Math.sin(ang) * rad);
+            const s = Math.sin(t * Math.PI) * 0.95;
+            m.mesh.scale.setScalar(Math.max(0.01, s));
+          }
+        }
       }
     }
 
@@ -5654,6 +5679,66 @@ export class WorldRenderer {
     signPlate.rotation.y = -0.35;
     signPlate.castShadow = true;
     group.add(signPlate);
+
+    // 7. Ionizing Radiation Shimmer Dome, Pulse Ring & Rising Lime-Amber Motes on Radioactive Isotope Ore Deposits
+    if (node.resource === 'ore_isotope') {
+      const auraDomeMat = new THREE.MeshBasicMaterial({
+        color: '#b8e617',
+        transparent: true,
+        opacity: 0.11,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const auraDome = new THREE.Mesh(
+        new THREE.SphereGeometry(2.35, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        auraDomeMat
+      );
+      auraDome.position.y = 0.04;
+      group.add(auraDome);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#a3e635',
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.12, 24), ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.16;
+      group.add(ringMesh);
+
+      const moteGeo = new THREE.OctahedronGeometry(0.055, 0);
+      const moteMat = new THREE.MeshBasicMaterial({
+        color: '#d9f99d',
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const motes: Array<{ mesh: THREE.Mesh; angle: number; radius: number; speed: number; offset: number }> = [];
+      for (let mi = 0; mi < 10; mi++) {
+        const mm = new THREE.Mesh(moteGeo, moteMat);
+        group.add(mm);
+        motes.push({
+          mesh: mm,
+          angle: (mi / 10) * Math.PI * 2,
+          radius: 0.45 + (mi % 4) * 0.42,
+          speed: 0.28 + (mi % 3) * 0.1,
+          offset: mi / 10,
+        });
+      }
+
+      group.userData.radAura = {
+        phase: (baseSeed % 628) / 100,
+        domeMat: auraDomeMat,
+        ringMesh,
+        ringMat,
+        motes,
+      };
+    }
 
     return group;
   }

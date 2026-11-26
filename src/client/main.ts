@@ -355,6 +355,16 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
       });
     }
   }
+} else if (searchParams.get('spawn') === 'isotope') {
+  // Stands ~8m SE of the Pure Isotope Ore deposit at (-192, -184) facing straight NW at the glowing radioactive deposit!
+  const sx = -186.0;
+  const sz = -178.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.78;
+  controller.pitch = -0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'coral_ocean') {
   // Outer golden sandy palm cay facing straight NE out across the endless turquoise ocean & distant volcanic horizon peaks past the map edge!
   const sx = 534;
