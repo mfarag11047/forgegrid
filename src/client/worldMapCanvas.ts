@@ -23,6 +23,8 @@ import {
   COAST_SEA_STACKS,
   COAST_WATERFALL_ARCH,
   CORAL_COAST_WATER_Y,
+  SPIRE_COAST_ARCHES,
+  SPIRE_COAST_PILLARS,
   CRATER_SHALE_PLATFORMS,
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
@@ -1309,13 +1311,38 @@ export class WorldMapRenderer {
     for (const ss of COAST_SEA_STACKS) {
       const sp = toPx(ss.x, ss.z);
       ctx.save();
-      ctx.fillStyle = ss.hasCoralShelf ? 'rgba(156, 90, 122, 0.86)' : 'rgba(88, 108, 92, 0.86)';
+      ctx.fillStyle = 'rgba(84, 118, 86, 0.88)';
       ctx.strokeStyle = 'rgba(180, 240, 236, 0.72)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, Math.max(2.2, ss.rx * 0.65 * scale), 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    }
+    for (const sp of SPIRE_COAST_PILLARS) {
+      const pp = toPx(sp.x, sp.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(72, 108, 76, 0.9)';
+      ctx.strokeStyle = 'rgba(156, 214, 146, 0.78)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, Math.max(2.6, sp.rx * 0.72 * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const sa of SPIRE_COAST_ARCHES) {
+      const ap = toPx(sa.x, sa.z);
+      ctx.save();
+      ctx.translate(ap.x, ap.y);
+      ctx.rotate(-sa.rotY);
+      ctx.fillStyle = 'rgba(82, 148, 74, 0.88)';
+      ctx.strokeStyle = sa.hasWaterfall ? 'rgba(225, 250, 255, 0.92)' : 'rgba(176, 218, 168, 0.88)';
+      ctx.lineWidth = 1.1;
+      const aw = Math.max(6.8, sa.archSpan * scale);
+      ctx.fillRect(-aw * 0.5, -2.5, aw, 5.0);
+      ctx.strokeRect(-aw * 0.5, -2.5, aw, 5.0);
       ctx.restore();
     }
 

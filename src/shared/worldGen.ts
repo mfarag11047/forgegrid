@@ -191,8 +191,41 @@ export interface CoastSeaStackDef {
   rx: number;
   rz: number;
   height: number;
-  /** Optional pink/plum flat mushroom-coral shelf growing out of the sea-stack flank */
-  hasCoralShelf?: boolean;
+  /** Flared anvil sea-stack silhouette vs. multi-tiered terraced coastal rock spire */
+  style?: 'anvil' | 'terraced';
+}
+
+export interface SpireCoastPillarDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Sculpted Satisfactory Spire Coast silhouettes matching reference images */
+  style: 'anvil_stack' | 'terraced_spire' | 'twin_crag' | 'mushroom_bluff';
+}
+
+export interface SpireCoastArchDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  archHeight: number;
+  archSpan: number;
+  hasWaterfall?: boolean;
+  waterfallWidth?: number;
+}
+
+export interface SpireCoastRibDef {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  peakY: number;
+  radius: number;
 }
 
 export const COAST_WATERFALL_ARCH = {
@@ -200,10 +233,77 @@ export const COAST_WATERFALL_ARCH = {
   z: -312,
   /** Facing Northeast (+X, -Z) so the roaring arch waterfall pours directly into the turquoise sandy archipelago! */
   rotY: Math.PI * 0.75,
-  archHeight: 42.0,
-  archSpan: 24.0,
-  waterfallWidth: 9.8,
+  archHeight: 50.0,
+  archSpan: 26.0,
+  waterfallWidth: 10.6,
 } as const;
+
+export const SPIRE_COAST_RIM_CENTER_X = 365;
+export const SPIRE_COAST_RIM_CENTER_Z = -315;
+
+/**
+ * Custom coastal surround polygon wrapping the West (NW arm east of UESC Base) and South/Southeast
+ * flanks of the Coral Coast out to the eastern rim — sculpted into dramatic terraced rock spires,
+ * mossy sea-stack bluffs, natural stone arches & sweeping overhead stone ribs!
+ */
+export const COAST_SPIRE_RIM_POLYGON: ReadonlyArray<readonly [number, number]> = [
+  [128, -658], // North tip of NW Spire Arm touching northern mountain rim
+  [192, -636], // NE shoulder of NW arm overlooking Coral Coast north bay
+  [208, -520], // West shoreline of Coral Coast
+  [254, -395], // Inner coastal bend toward Waterfall Arch
+  [330, -308], // Behind Grand Waterfall Arch (332, -312)
+  [436, -268], // South shore behind ci_head_s (cleanly south of all 5 Coral Coast crude oil nodes!)
+  [560, -242], // SE bay coastal cliffline
+  [684, -196], // Far-east coast meeting outer eastern mountain rim
+  [688, -42],  // Eastern rim southern flank
+  [646, 10],   // SE rounded corner cleanly north of Rocky Desert
+  [524, 12],   // Southern wing belly
+  [420, -30],  // Cleanly north-east of Blighted Toxic Marsh pools
+  [332, -118], // Inner SE coastal bluff edge
+  [238, -238], // Elbow turning west cleanly north of central-NE marsh pools
+  [102, -248], // SW foot of NW Spire Arm
+  [88, -365],  // West edge running north just east of UESC Sector 07 Base
+  [96, -535],  // Upper west edge
+  [110, -630], // Back to northern tip
+];
+
+/**
+ * Fast O(1)-AABB-guarded signed distance to COAST_SPIRE_RIM_POLYGON:
+ * negative inside the Spire Coast rock-spire surround, positive outside.
+ */
+export function getCoastSpireRimSdf(x: number, z: number): number {
+  if (x < 45 || x > 730 || z < -700 || z > 55) return 999;
+  const poly = COAST_SPIRE_RIM_POLYGON;
+  const n = poly.length;
+  let inside = false;
+  let minDistSq = Infinity;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = poly[i][0];
+    const az = poly[i][1];
+    const bx = poly[j][0];
+    const bz = poly[j][1];
+    if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) {
+      inside = !inside;
+    }
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  const d = Math.sqrt(minDistSq);
+  return inside ? -d : d;
+}
+
+/** Smooth 0..1 mask inside the Spire Coast rock-spire surround surrounding Coral Coast. */
+export function getCoastSpireRimMask(x: number, z: number): number {
+  const sdf = getCoastSpireRimSdf(x, z);
+  if (sdf > 28) return 0;
+  return 1 - smoothstep(-16, 22, sdf);
+}
 
 // Inland-NE Dune Forest (`dune_forest`) — fills the corridor between Spire Coral Coast (East/NE) and UESC Base (West):
 // wind-swept pale cream sand dunes touching the Coral Coast transitioning smoothly inland into stepped grey
@@ -787,13 +887,6 @@ export const WORLD_LANDMARKS: NaturalLandmarkDef[] = [
   // SW Valley-Rim Titan Spires (mossy spire shelves with crown trees overlooking Crimson Bamboo Valley)
   { id: 'lm_spire_sw1', kind: 'tiered_spire', x: -54, z: 92, rotY: 1.5, scale: 1.18 },
   { id: 'lm_spire_sw2', kind: 'tiered_spire', x: -136, z: 162, rotY: 3.2, scale: 1.28 },
-
-  // --- NE Spire Coast Cantilevered Coral Reef Shelves (Alien Violet/Indigo Coral Outcrops) ---
-  { id: 'lm_coral_1', kind: 'coral_reef_shelf', x: 78, z: -62, rotY: 0.4, scale: 1.05 },
-  { id: 'lm_coral_2', kind: 'coral_reef_shelf', x: 102, z: -86, rotY: 2.1, scale: 1.15 },
-  { id: 'lm_coral_3', kind: 'coral_reef_shelf', x: 150, z: -112, rotY: 3.7, scale: 1.2 },
-  { id: 'lm_coral_4', kind: 'coral_reef_shelf', x: 162, z: -62, rotY: 5.0, scale: 1.1 },
-  { id: 'lm_coral_5', kind: 'coral_reef_shelf', x: 122, z: -152, rotY: 1.3, scale: 1.15 },
 
   // --- SW Crimson Bamboo Forest Zen Cairn Groves (Stilt-Root Giants + Stacked Stone Cairns) ---
   { id: 'lm_cairn_1', kind: 'crimson_cairn_grove', x: -78, z: 36, rotY: 0.6, scale: 1.05 },
@@ -1385,20 +1478,90 @@ export const COAST_ISLANDS: CoastIslandDef[] = [
 ];
 
 /**
- * 10 Mossy Coastal Sea-Stacks & Stacked Coral-Ledge Rock Spires rising dramatically out of the
- * turquoise shallows & sandy spits (Reference Image right-midground & left coral ledge!).
+ * 10 Mossy Coastal Sea-Stacks & Flared Anvil Rock Spires rising dramatically out of the
+ * turquoise Coral Coast shallows & sandy spits (zero alien coral — pure mossy slate spires & emerald tree crowns!).
  */
 export const COAST_SEA_STACKS: CoastSeaStackDef[] = [
-  { id: 'css_01', x: 396, z: -322, rotY: 0.4, rx: 5.8, rz: 5.2, height: 15.5, hasCoralShelf: true },
-  { id: 'css_02', x: 454, z: -384, rotY: 1.2, rx: 6.4, rz: 5.6, height: 22.0, hasCoralShelf: true },
-  { id: 'css_03', x: 382, z: -406, rotY: -0.6, rx: 5.4, rz: 4.8, height: 18.0 },
-  { id: 'css_04', x: 498, z: -432, rotY: 0.85, rx: 6.8, rz: 5.8, height: 24.0, hasCoralShelf: true },
-  { id: 'css_05', x: 446, z: -480, rotY: 2.1, rx: 6.0, rz: 5.4, height: 19.5 },
-  { id: 'css_06', x: 548, z: -382, rotY: -0.9, rx: 6.6, rz: 5.6, height: 21.0, hasCoralShelf: true },
-  { id: 'css_07', x: 344, z: -474, rotY: 0.3, rx: 7.2, rz: 6.2, height: 26.0 },
-  { id: 'css_08', x: 584, z: -446, rotY: 1.5, rx: 7.5, rz: 6.4, height: 25.0 },
-  { id: 'css_09', x: 516, z: -536, rotY: -0.4, rx: 7.0, rz: 6.0, height: 23.0, hasCoralShelf: true },
-  { id: 'css_10', x: 462, z: -292, rotY: 0.7, rx: 6.2, rz: 5.4, height: 17.5 },
+  { id: 'css_01', x: 396, z: -322, rotY: 0.4, rx: 5.8, rz: 5.2, height: 17.5, style: 'anvil' },
+  { id: 'css_02', x: 454, z: -384, rotY: 1.2, rx: 6.4, rz: 5.6, height: 24.0, style: 'terraced' },
+  { id: 'css_03', x: 382, z: -406, rotY: -0.6, rx: 5.4, rz: 4.8, height: 19.5, style: 'anvil' },
+  { id: 'css_04', x: 498, z: -432, rotY: 0.85, rx: 6.8, rz: 5.8, height: 26.0, style: 'terraced' },
+  { id: 'css_05', x: 446, z: -480, rotY: 2.1, rx: 6.0, rz: 5.4, height: 21.5, style: 'anvil' },
+  { id: 'css_06', x: 548, z: -382, rotY: -0.9, rx: 6.6, rz: 5.6, height: 23.0, style: 'anvil' },
+  { id: 'css_07', x: 344, z: -474, rotY: 0.3, rx: 7.2, rz: 6.2, height: 28.0, style: 'terraced' },
+  { id: 'css_08', x: 584, z: -446, rotY: 1.5, rx: 7.5, rz: 6.4, height: 27.0, style: 'anvil' },
+  { id: 'css_09', x: 516, z: -536, rotY: -0.4, rx: 7.0, rz: 6.0, height: 25.0, style: 'terraced' },
+  { id: 'css_10', x: 462, z: -292, rotY: 0.7, rx: 6.2, rz: 5.4, height: 19.0, style: 'anvil' },
+];
+
+/**
+ * 30 Sculpted Spire Coast Rock Spires, Flared Anvil Sea-Stacks, Terraced Coastal Monoliths & Mushroom Bluffs
+ * filling the entire NW Arm (east of UESC Base) and sweeping SE Coastal Wing surrounding Coral Coast!
+ */
+export const SPIRE_COAST_PILLARS: SpireCoastPillarDef[] = [
+  // --- North-West Spire Arm (x ≈ 105..230, z ≈ -635..-260) ---
+  { id: 'scp_nw_01', x: 144, z: -618, rotY: 0.35, rx: 9.5, rz: 8.2, height: 44.0, style: 'terraced_spire' },
+  { id: 'scp_nw_02', x: 186, z: -586, rotY: 1.4, rx: 8.2, rz: 7.4, height: 34.0, style: 'anvil_stack' },
+  { id: 'scp_nw_03', x: 118, z: -556, rotY: -0.5, rx: 10.2, rz: 8.8, height: 40.0, style: 'twin_crag' },
+  { id: 'scp_nw_04', x: 168, z: -532, rotY: 0.9, rx: 8.6, rz: 7.6, height: 36.0, style: 'mushroom_bluff' },
+  { id: 'scp_nw_05', x: 116, z: -468, rotY: 2.2, rx: 9.8, rz: 8.4, height: 46.0, style: 'terraced_spire' },
+  { id: 'scp_nw_06', x: 196, z: -446, rotY: -0.8, rx: 8.0, rz: 7.0, height: 30.0, style: 'anvil_stack' },
+  { id: 'scp_nw_07', x: 136, z: -404, rotY: 0.55, rx: 9.4, rz: 8.2, height: 42.0, style: 'twin_crag' },
+  { id: 'scp_nw_08', x: 184, z: -378, rotY: 1.85, rx: 8.8, rz: 7.6, height: 32.0, style: 'mushroom_bluff' },
+  { id: 'scp_nw_09', x: 224, z: -362, rotY: -0.35, rx: 8.4, rz: 7.2, height: 36.0, style: 'terraced_spire' },
+  { id: 'scp_nw_10', x: 122, z: -332, rotY: 0.72, rx: 9.2, rz: 8.0, height: 38.0, style: 'terraced_spire' },
+  { id: 'scp_nw_11', x: 172, z: -292, rotY: 2.4, rx: 8.4, rz: 7.4, height: 29.0, style: 'anvil_stack' },
+  { id: 'scp_nw_12', x: 126, z: -268, rotY: -1.1, rx: 8.8, rz: 7.8, height: 33.0, style: 'twin_crag' },
+
+  // --- Central Coastal Bend & Waterfall Arch Flanks (x ≈ 240..395, z ≈ -310..-175) ---
+  { id: 'scp_mid_01', x: 262, z: -318, rotY: 0.48, rx: 9.6, rz: 8.4, height: 42.0, style: 'terraced_spire' },
+  { id: 'scp_mid_02', x: 294, z: -272, rotY: -0.65, rx: 8.8, rz: 7.6, height: 35.0, style: 'anvil_stack' },
+  { id: 'scp_mid_03', x: 358, z: -252, rotY: 1.25, rx: 9.4, rz: 8.2, height: 40.0, style: 'terraced_spire' },
+  { id: 'scp_mid_04', x: 314, z: -214, rotY: 2.05, rx: 8.6, rz: 7.5, height: 31.0, style: 'mushroom_bluff' },
+  { id: 'scp_mid_05', x: 384, z: -206, rotY: -0.4, rx: 9.8, rz: 8.4, height: 44.0, style: 'twin_crag' },
+
+  // --- Sweeping South-East Spire Wing out to Eastern Rim (x ≈ 410..672, z ≈ -245..-12) ---
+  { id: 'scp_se_01', x: 432, z: -234, rotY: 0.8, rx: 9.2, rz: 8.0, height: 38.0, style: 'terraced_spire' },
+  { id: 'scp_se_02', x: 468, z: -188, rotY: -1.2, rx: 8.4, rz: 7.2, height: 30.0, style: 'anvil_stack' },
+  { id: 'scp_se_03', x: 408, z: -146, rotY: 0.35, rx: 9.6, rz: 8.4, height: 36.0, style: 'mushroom_bluff' },
+  { id: 'scp_se_04', x: 454, z: -112, rotY: 1.75, rx: 10.0, rz: 8.8, height: 46.0, style: 'terraced_spire' },
+  { id: 'scp_se_05', x: 504, z: -218, rotY: -0.55, rx: 8.8, rz: 7.6, height: 34.0, style: 'anvil_stack' },
+  { id: 'scp_se_06', x: 516, z: -102, rotY: 0.95, rx: 9.8, rz: 8.6, height: 42.0, style: 'twin_crag' },
+  { id: 'scp_se_07', x: 486, z: -48, rotY: 2.3, rx: 9.4, rz: 8.2, height: 37.0, style: 'terraced_spire' },
+  { id: 'scp_se_08', x: 564, z: -196, rotY: -0.9, rx: 9.2, rz: 8.0, height: 40.0, style: 'terraced_spire' },
+  { id: 'scp_se_09', x: 572, z: -124, rotY: 0.42, rx: 8.6, rz: 7.4, height: 32.0, style: 'anvil_stack' },
+  { id: 'scp_se_10', x: 556, z: -38, rotY: 1.55, rx: 10.2, rz: 9.0, height: 45.0, style: 'terraced_spire' },
+  { id: 'scp_se_11', x: 626, z: -168, rotY: -0.3, rx: 9.6, rz: 8.4, height: 39.0, style: 'mushroom_bluff' },
+  { id: 'scp_se_12', x: 648, z: -122, rotY: 1.15, rx: 10.4, rz: 9.0, height: 48.0, style: 'terraced_spire' },
+  { id: 'scp_se_13', x: 618, z: -24, rotY: 2.1, rx: 9.4, rz: 8.2, height: 38.0, style: 'twin_crag' },
+];
+
+/**
+ * 3 Monumental Natural Mossy Coastal Stone Arches framing the Spire Coast NW Arm & SE Wing
+ * (complementing the 50m Hero COAST_WATERFALL_ARCH at (332, -312)!).
+ */
+export const SPIRE_COAST_ARCHES: SpireCoastArchDef[] = [
+  // NW Spire Arm roaring 44m Waterfall Arch framing the northern coastal canyon
+  { id: 'sca_nw', x: 158, z: -486, rotY: 0.55, archHeight: 44.0, archSpan: 24.0, hasWaterfall: true, waterfallWidth: 8.8 },
+  // SE Spire Wing coastal sea-arch overlooking the turquoise Coral Coast bay (Reference Image 3 mid-horizon arch!)
+  { id: 'sca_se', x: 522, z: -162, rotY: 0.42, archHeight: 38.0, archSpan: 24.0, hasWaterfall: false },
+  // Far-East Spire Canyon natural stone arch near eastern rim
+  { id: 'sca_east', x: 628, z: -74, rotY: -0.68, archHeight: 35.0, archSpan: 22.0, hasWaterfall: false },
+];
+
+/**
+ * 8 Graceful Sweeping Slender Stone Rib-Arches looping overhead between the Spire Coast monoliths
+ * (iconic Satisfactory Spire Coast silhouette from Reference Images 2 & 3!).
+ */
+export const SPIRE_COAST_RIBS: SpireCoastRibDef[] = [
+  { id: 'scr_01', x1: 144, z1: -618, x2: 186, z2: -586, peakY: 56, radius: 1.15 },
+  { id: 'scr_02', x1: 116, z1: -468, x2: 196, z2: -446, peakY: 54, radius: 1.2 },
+  { id: 'scr_03', x1: 136, z1: -404, x2: 224, z2: -362, peakY: 52, radius: 1.15 },
+  { id: 'scr_04', x1: 262, z1: -318, x2: 332, z2: -312, peakY: 58, radius: 1.25 },
+  { id: 'scr_05', x1: 358, z1: -252, x2: 432, z2: -234, peakY: 50, radius: 1.15 },
+  { id: 'scr_06', x1: 454, z1: -112, x2: 516, z2: -102, peakY: 54, radius: 1.2 },
+  { id: 'scr_07', x1: 504, z1: -218, x2: 564, z2: -196, peakY: 48, radius: 1.1 },
+  { id: 'scr_08', x1: 556, z1: -38, x2: 648, z2: -122, peakY: 58, radius: 1.25 },
 ];
 
 /** Angular mask (0..1) opening the far NE mountain rim smoothly into an endless turquoise ocean past r = 750m. */
@@ -2583,6 +2746,27 @@ export function getTerrainHeight(x: number, z: number): number {
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
   let hills = biomeHills * valleyFlatMask * uescPadFlatten;
 
+  // Sculpt the Spire Coast Rock-Spire Surround (`COAST_SPIRE_RIM_POLYGON`) wrapping the West & South-East flanks
+  // of Coral Coast into dramatic stepped mossy coastal cliff mesas separated by winding walkable sandy/lagoon corridors!
+  const spireRimMask = getCoastSpireRimMask(x, z);
+  if (spireRimMask > 0.005) {
+    // Multi-lobe stepped coastal rock bluffs (14–28m mesas) carved by winding ground-level passes (~1.8–3.6m)!
+    const lobeA = Math.sin(x * 0.032 + 0.5) * Math.cos(z * 0.029 - 0.7);
+    const lobeB = Math.cos((x + z) * 0.024 + 1.1) * Math.sin((x - z) * 0.021 - 0.4);
+    const rawBluff = smoothstep(0.06, 0.54, 0.52 + 0.42 * lobeA + 0.32 * lobeB);
+    const bluffH = rawBluff * 24.0;
+    const stepH = 6.0;
+    const tIdx = Math.floor(bluffH / stepH);
+    const tFrac = (bluffH - tIdx * stepH) / stepH;
+    const steppedBluff = 2.0 + (tIdx + smoothstep(0.18, 0.82, tFrac)) * stepH;
+    // Keep a walkable coastal basin around the Waterfall Arch plunge pool (332, -312) and NW Arch pool (158, -486)
+    const archClearA = smoothstep(14, 34, Math.hypot(x - COAST_WATERFALL_ARCH.x, z - COAST_WATERFALL_ARCH.z));
+    const archClearB = smoothstep(14, 34, Math.hypot(x - 158, z + 486));
+    const targetSpireH = 1.6 + (steppedBluff - 1.6) * archClearA * archClearB;
+    const blend = spireRimMask * uescPadFlatten * (1 - Math.min(1, bw.toxic_marsh * 1.2));
+    hills = hills * (1 - blend) + Math.max(hills, targetSpireH) * blend;
+  }
+
   // Carve the lowland winding Crimson River through flat Red Bamboo Fields (`cryo_timber`),
   // staying strictly off the elevated ~52m Red Forest escarpment!
   if (bw.cryo_timber > 0.12 && bw.red_forest < 0.35) {
@@ -3740,13 +3924,14 @@ export function generateChunkContent(
           height = 10.5 + rand() * 8.5;
           crownScale = 0.92 + rand() * 0.48;
         }
-      } else if (b === 'coral_coast') {
-        // Northeast Spire Coral Coast: lush bright tropical emerald island jungle canopies on higher island centers & coastal cliff tops!
-        if (ty < CORAL_COAST_WATER_Y + 1.55) continue; // Keep golden sandy beach spits open for blue starburst palms!
+      } else if (b === 'coral_coast' || getCoastSpireRimMask(tx, tz) > 0.35) {
+        // Northeast Spire Coral Coast & Spire Coast Rock-Spire Surround: lush bright tropical emerald canopy trees
+        // crowning higher island centers & elevated mossy coastal spire terraces!
+        if (b === 'coral_coast' && ty < CORAL_COAST_WATER_Y + 1.55) continue;
         style = 'umbrella';
         tint = rand() < 0.55 ? 1 : rand() < 0.88 ? 2 : 0; // Vibrant tropical emerald & sunlit lime canopies
-        height = ty > 7 ? 7.0 + rand() * 5.5 : 6.0 + rand() * 5.0;
-        crownScale = 1.05 + rand() * 0.52;
+        height = ty > 7 ? 7.2 + rand() * 5.8 : 6.0 + rand() * 5.0;
+        crownScale = 1.05 + rand() * 0.55;
       } else if (b === 'dune_forest') {
         // Inland-NE Sunlit Dune Forest (Reference Image!):
         // Completely open coastal sand dunes (inlandT < 0.24), sparse wind-swept trees in transition (0.24..0.45),
@@ -3854,27 +4039,7 @@ export function generateChunkContent(
     }
   }
 
-  // --- 3. Alien Branching Violet/Indigo Coral Clusters (NE Spire Coast Lagoons — Image 3 left!) ---
-  if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 && chunkBiome === 'marsh_lagoon') {
-    for (let i = 0; i < 14; i++) {
-      const rx = minX + rand() * CHUNK_SIZE;
-      const rz = minZ + rand() * CHUNK_SIZE;
-      if (Math.hypot(rx, rz) > WORLD_BASIN_INTERIOR_RADIUS + 8) continue;
-      if (isGameplayClearZone(rx, rz, oreNodes, 1.1)) continue;
-      if (getTerrainSlope(rx, rz) > 0.62) continue;
-      const ry = getTerrainHeight(rx, rz);
-      coralClusters.push({
-        x: rx,
-        y: ry,
-        z: rz,
-        scale: 0.8 + rand() * 1.15,
-        rotY: rand() * Math.PI * 2,
-        leanX: (rand() - 0.5) * 0.25,
-        leanZ: (rand() - 0.5) * 0.25,
-        tint: rand() < 0.55 ? 0 : rand() < 0.85 ? 1 : 2, // 0: indigo-violet, 1: orchid-magenta, 2: coastal cyan-purple
-      });
-    }
-  }
+  // --- 3. (Alien violet/magenta coral clusters removed from NE Spire Coast / Coral Coast per user request) ---
 
   // --- 3b. Ancient Titan Forest Exotic Mega-Flora: Bioluminescent Blue Giant Mushrooms & Giant Deep-Violet Broad-Leafed Plants (Images 2 & 3!) ---
   if (centerDist < WORLD_BASIN_INTERIOR_RADIUS + 12 && chunkBiome === 'titan_forest') {
@@ -4084,15 +4249,20 @@ export function generateChunkContent(
     }
   }
 
-  // --- 3g. Northeast Spire Coral Coast: Electric-Blue Starburst Palms on Sandy Beaches & Magenta Coral Clusters in Shallows! ---
-  if (centerDist < WORLD_PLAYABLE_RADIUS - 12 && chunkBiome === 'coral_coast') {
-    // Tall slender electric-blue/cyan starburst palms dotting every golden sandy island spit & beach rim (Reference Image!)
-    for (let i = 0; i < 12; i++) {
+  // --- 3g. Northeast Spire Coral Coast & Spire Rim: Electric-Blue Starburst Palms on Sandy Beaches & Low Coastal Passes (zero alien coral!) ---
+  if (
+    centerDist < WORLD_PLAYABLE_RADIUS - 12 &&
+    (chunkBiome === 'coral_coast' || getCoastSpireRimMask(minX + CHUNK_SIZE * 0.5, minZ + CHUNK_SIZE * 0.5) > 0.3)
+  ) {
+    // Tall slender electric-blue/cyan starburst palms dotting every golden sandy island spit, beach rim & coastal pass!
+    const palmCount = chunkBiome === 'coral_coast' ? 12 : 7;
+    for (let i = 0; i < palmCount; i++) {
       const px = minX + rand() * CHUNK_SIZE;
       const pz = minZ + rand() * CHUNK_SIZE;
       if (getTerrainSlope(px, pz) > 0.42) continue;
       const py = getTerrainHeight(px, pz);
-      if (py < CORAL_COAST_WATER_Y + 0.15 || py > CORAL_COAST_WATER_Y + 3.4) continue;
+      const maxPalmY = chunkBiome === 'coral_coast' ? CORAL_COAST_WATER_Y + 3.4 : 6.2;
+      if (py < CORAL_COAST_WATER_Y + 0.15 || py > maxPalmY) continue;
       if (Math.hypot(px - COAST_WATERFALL_ARCH.x, pz - COAST_WATERFALL_ARCH.z) < 20) continue;
       bluePalms.push({
         x: px,
@@ -4103,24 +4273,6 @@ export function generateChunkContent(
         rotY: rand() * Math.PI * 2,
         leanX: (rand() - 0.5) * 0.18,
         leanZ: (rand() - 0.5) * 0.18,
-      });
-    }
-
-    // Magenta-plum & violet alien coral clusters emerging from the shallow turquoise reef channels & beaches!
-    for (let i = 0; i < 10; i++) {
-      const rx = minX + rand() * CHUNK_SIZE;
-      const rz = minZ + rand() * CHUNK_SIZE;
-      const ry = getTerrainHeight(rx, rz);
-      if (ry < CORAL_COAST_WATER_Y - 0.9 || ry > CORAL_COAST_WATER_Y + 1.8) continue;
-      coralClusters.push({
-        x: rx,
-        y: ry,
-        z: rz,
-        scale: 0.85 + rand() * 1.15,
-        rotY: rand() * Math.PI * 2,
-        leanX: (rand() - 0.5) * 0.18,
-        leanZ: (rand() - 0.5) * 0.18,
-        tint: rand() < 0.55 ? 1 : 0, // Magenta-plum & orchid-violet coral
       });
     }
   }

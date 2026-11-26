@@ -19,6 +19,8 @@ import {
   CLIFF_MONOLITHS,
   COAST_SEA_STACKS,
   COAST_WATERFALL_ARCH,
+  SPIRE_COAST_ARCHES,
+  SPIRE_COAST_PILLARS,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   DESERT_MESA_ARCHES,
@@ -479,7 +481,7 @@ function buildStaticOBBs(): OBBCollider[] {
     });
   }
 
-  // 7g. Northeast Spire Coral Coast Sea-Stacks & Colossal Waterfall Stone Arch Twin Pillars
+  // 7g. Northeast Spire Coral Coast Sea-Stacks, Colossal Waterfall Stone Arch & Surrounding Spire Coast Pillars/Arches
   for (const ss of COAST_SEA_STACKS) {
     const baseY = getTerrainHeight(ss.x, ss.z);
     list.push({
@@ -495,11 +497,42 @@ function buildStaticOBBs(): OBBCollider[] {
   {
     const a = COAST_WATERFALL_ARCH;
     const baseY = getTerrainHeight(a.x, a.z);
-    // Twin massive mossy rock cliff pillars flanking the 42m arch waterfall
-    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, -a.archSpan * 0.52, 0, 7.2, 8.2, -3.0, a.archHeight);
-    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, a.archSpan * 0.52, 0, 7.2, 8.2, -3.0, a.archHeight);
+    // Twin massive mossy rock cliff pillars flanking the 50m arch waterfall
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, -a.archSpan * 0.52, 0, 7.6, 8.6, -3.0, a.archHeight);
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, a.archSpan * 0.52, 0, 7.6, 8.6, -3.0, a.archHeight);
     // Walkable upper mossy stone arch bridge spanning across the top of the waterfall!
-    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, 0, 0, a.archSpan * 0.65, 5.2, a.archHeight - 5.5, a.archHeight + 1.2);
+    pushLocalOBB(a.x, a.z, a.rotY, 1.0, baseY, 0, 0, a.archSpan * 0.65, 5.4, a.archHeight - 5.5, a.archHeight + 1.4);
+  }
+  for (const sp of SPIRE_COAST_PILLARS) {
+    const baseY = getTerrainHeight(sp.x, sp.z);
+    const coreScale = sp.style === 'anvil_stack' ? 0.68 : 0.84;
+    list.push({
+      cx: sp.x,
+      cz: sp.z,
+      halfX: sp.rx * coreScale,
+      halfZ: sp.rz * coreScale,
+      rotY: sp.rotY,
+      minY: baseY - 4.0,
+      maxY: baseY + sp.height,
+    });
+    if (sp.style === 'anvil_stack') {
+      // Walkable wide flared mossy tabletop crown atop the anvil sea-stack!
+      list.push({
+        cx: sp.x,
+        cz: sp.z,
+        halfX: sp.rx * 1.15,
+        halfZ: sp.rz * 1.15,
+        rotY: sp.rotY,
+        minY: baseY + sp.height - 5.5,
+        maxY: baseY + sp.height + 0.5,
+      });
+    }
+  }
+  for (const sa of SPIRE_COAST_ARCHES) {
+    const baseY = getTerrainHeight(sa.x, sa.z);
+    pushLocalOBB(sa.x, sa.z, sa.rotY, 1.0, baseY, -sa.archSpan * 0.52, 0, 6.8, 7.6, -4.0, sa.archHeight);
+    pushLocalOBB(sa.x, sa.z, sa.rotY, 1.0, baseY, sa.archSpan * 0.52, 0, 6.8, 7.6, -4.0, sa.archHeight);
+    pushLocalOBB(sa.x, sa.z, sa.rotY, 1.0, baseY, 0, 0, sa.archSpan * 0.62, 4.8, sa.archHeight - 5.0, sa.archHeight + 1.2);
   }
 
   // 7h. Inland-NE Sunlit Dune Forest Fractured Limestone Cliff Crags & Wind-Carved Dune Rocks

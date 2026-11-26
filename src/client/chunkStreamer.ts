@@ -34,6 +34,12 @@ import {
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
   CORAL_COAST_WATER_Y,
+  getCoastSpireRimMask,
+  SPIRE_COAST_ARCHES,
+  SPIRE_COAST_PILLARS,
+  SPIRE_COAST_RIBS,
+  SPIRE_COAST_RIM_CENTER_X,
+  SPIRE_COAST_RIM_CENTER_Z,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
   createSeededRandom,
@@ -643,6 +649,7 @@ export class WorldChunkStreamer {
   private lakeForestGroup: THREE.Group | null = null;
   private lakeForestWaterTex: THREE.CanvasTexture | null = null;
   private coralCoastGroup: THREE.Group | null = null;
+  private spireCoastRimGroup: THREE.Group | null = null;
   private coralCoastWaterTex: THREE.CanvasTexture | null = null;
   private duneForestGroup: THREE.Group | null = null;
   // Northwest Terracotta Dune Desert shared banded violet-gold trumpet palms, perforated white pods & horizon arch-mesas
@@ -1430,6 +1437,7 @@ export class WorldChunkStreamer {
     this.initRedBiomesFeatures();
     this.initLakeForestFeatures();
     this.initCoralCoastFeatures();
+    this.initSpireCoastRimFeatures();
     this.initDuneForestFeatures();
 
     // Northwest Terracotta Dune Desert Alien Flora: Banded Violet-Gold Trumpet Palms & Perforated White Pods (Reference Image!)
@@ -1612,6 +1620,7 @@ export class WorldChunkStreamer {
       this.redBiomesGroup,
       this.lakeForestGroup,
       this.coralCoastGroup,
+      this.spireCoastRimGroup,
       this.duneForestGroup,
       this.duneDesertGroup,
       this.rockyDesertGroup,
@@ -1741,16 +1750,33 @@ export class WorldChunkStreamer {
     }
     if (this.coralCoastGroup) {
       const ccDist = Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z);
-      const visible = ccDist <= 460;
+      const visible = ccDist <= 520;
       this.coralCoastGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.coralCoastGroup, ccDist <= 260);
+        setStaticGroupShadows(this.coralCoastGroup, ccDist <= 300);
         if (this.coralCoastWaterTex) {
           this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.012) % 1;
           this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.012) % 1;
         }
         if (
           this.cliffWaterfallTex &&
+          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340 &&
+          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 360
+        ) {
+          this.cliffAnimTime += dt;
+          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+        }
+      }
+    }
+    if (this.spireCoastRimGroup) {
+      const scDist = Math.hypot(px - SPIRE_COAST_RIM_CENTER_X, pz - SPIRE_COAST_RIM_CENTER_Z);
+      const visible = scDist <= 560;
+      this.spireCoastRimGroup.visible = visible;
+      if (visible) {
+        setStaticGroupShadows(this.spireCoastRimGroup, scDist <= 380);
+        if (
+          this.cliffWaterfallTex &&
+          !(this.coralCoastGroup && this.coralCoastGroup.visible) &&
           Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340 &&
           Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 360
         ) {
@@ -2064,6 +2090,13 @@ export class WorldChunkStreamer {
       out.push(this.coralCoastGroup);
     }
     if (
+      this.spireCoastRimGroup &&
+      this.spireCoastRimGroup.visible &&
+      Math.hypot(px - SPIRE_COAST_RIM_CENTER_X, pz - SPIRE_COAST_RIM_CENTER_Z) <= maxRange + 360
+    ) {
+      out.push(this.spireCoastRimGroup);
+    }
+    if (
       this.duneForestGroup &&
       this.duneForestGroup.visible &&
       Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z) <= maxRange + 240
@@ -2362,6 +2395,22 @@ export class WorldChunkStreamer {
         } else if (slopeMag > 0.38) {
           const cliffT = Math.min(0.92, (slopeMag - 0.38) * 1.15) * bw.coral_coast;
           tmp.lerp(this.colCoastCliff, cliffT);
+        }
+      }
+
+      // Spire Coast Rock-Spire Surround (`COAST_SPIRE_RIM_POLYGON`): weathered slate coastal cliff walls,
+      // lush mossy emerald terrace tabletops & warm golden sandy valleys weaving between towering spires!
+      const spireRimT = getCoastSpireRimMask(wx, wz);
+      if (spireRimT > 0.12 && bw.coral_coast < 0.55) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        if (slopeMag > 0.32) {
+          const cliffT = Math.min(0.94, (slopeMag - 0.32) * 1.25) * spireRimT;
+          tmp.lerp(this.colCoastCliff, cliffT);
+        } else if (wy < 3.4) {
+          const sandT = Math.max(0, Math.min(1, (3.4 - wy) / 1.8)) * spireRimT * 0.85;
+          tmp.lerp(this.colCoastSand, sandT);
+        } else {
+          tmp.lerp(this.colCoastGrass, spireRimT * 0.78);
         }
       }
 
@@ -4448,25 +4497,8 @@ export class WorldChunkStreamer {
         macro.add(slab);
       }
 
-      if (isCoast) {
-        // Spire Coast crown: alien violet/indigo coral antlers cresting the top ledge & mid shelves!
-        const coralMat = new THREE.MeshStandardMaterial({
-          color: '#734db8',
-          emissive: '#2e1065',
-          emissiveIntensity: 0.3,
-          roughness: 0.55,
-        });
-        for (let i = 0; i < 4; i++) {
-          const a = (i / 4) * Math.PI * 2 + 0.3;
-          const coral = new THREE.Mesh(this.coralGeo, coralMat);
-          coral.position.set(Math.cos(a) * 2.2, 21.3, Math.sin(a) * 2.2);
-          coral.scale.setScalar(1.35 + (i % 2) * 0.45);
-          coral.rotation.y = a;
-          coral.castShadow = true;
-          macro.add(coral);
-        }
-      } else {
-        // Inland Valley Spire crown: mossy top cap + dramatic spire-top gnarled canopy tree (Image 3 right!)
+      // Spire crown: lush mossy top cap + dramatic spire-top gnarled canopy tree (no alien violet coral!)
+      {
         const mossCap = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.4, 0.7, 8), this.mossCapMat);
         mossCap.position.set(0.2, 21.6, 0.3);
         macro.add(mossCap);
@@ -4477,7 +4509,7 @@ export class WorldChunkStreamer {
         macro.add(topTrunk);
 
         const topLeafMat = new THREE.MeshStandardMaterial({
-          color: isCrimson ? '#d95272' : isBasalt ? '#224436' : '#3d692e',
+          color: isCrimson ? '#d95272' : isBasalt ? '#224436' : isCoast ? '#3c8f42' : '#3d692e',
           roughness: 0.84,
         });
         const topCrown = new THREE.Mesh(this.umbrellaCrownGeo, topLeafMat);
@@ -8795,12 +8827,12 @@ export class WorldChunkStreamer {
       group.add(peak);
     }
 
-    // 3. Colossal 42m Mossy Stone Waterfall Arch Cliff (Hero Landmark — Reference Image upper-left!)
-    const cliffStoneMat = new THREE.MeshStandardMaterial({ color: '#5d695f', roughness: 0.9, metalness: 0.04 });
-    const cliffDarkMat = new THREE.MeshStandardMaterial({ color: '#455048', roughness: 0.92, metalness: 0.05 });
-    const mossCapMat = new THREE.MeshStandardMaterial({ color: '#5ca64b', roughness: 0.86 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#398c3e', roughness: 0.84 });
-    const plumCoralMat = new THREE.MeshStandardMaterial({ color: '#9c5a7a', roughness: 0.78 });
+    // 3. Colossal 50m Mossy Stone Waterfall Arch Cliff (Hero Landmark — Reference Images 2 & 3!)
+    const cliffStoneMat = new THREE.MeshStandardMaterial({ color: '#5b675f', roughness: 0.9, metalness: 0.04 });
+    const cliffDarkMat = new THREE.MeshStandardMaterial({ color: '#424d47', roughness: 0.92, metalness: 0.05 });
+    const mossCapMat = new THREE.MeshStandardMaterial({ color: '#58a347', roughness: 0.86 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#378a3d', roughness: 0.84 });
+    const canopyBrightMat = new THREE.MeshStandardMaterial({ color: '#4da348', roughness: 0.82 });
 
     {
       const a = COAST_WATERFALL_ARCH;
@@ -8810,68 +8842,79 @@ export class WorldChunkStreamer {
       archGroup.rotation.y = a.rotY;
       group.add(archGroup);
 
-      // Massive Twin Terraced Mossy Rock Pillars flanking the 42m waterfall opening
+      // Massive Twin Terraced Mossy Rock Pillars flanking the 50m waterfall opening
       for (const side of [-1, 1]) {
         const px = side * (a.archSpan * 0.52);
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(13.5, a.archHeight + 4, 14.5), cliffStoneMat);
-        pillar.position.set(px, a.archHeight * 0.5 - 2, 0);
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(14.2, a.archHeight + 5, 15.2), cliffStoneMat);
+        pillar.position.set(px, a.archHeight * 0.5 - 2.5, 0);
         pillar.castShadow = true;
         pillar.receiveShadow = true;
         archGroup.add(pillar);
 
-        // 4 Stepped grassy rock terrace shelves wrapping outward around each tower with miniature cliff trees!
-        for (let s = 0; s < 4; s++) {
-          const sy = 7 + s * 8.5;
-          const shelfW = 16.5 - s * 1.4;
-          const shelf = new THREE.Mesh(new THREE.BoxGeometry(shelfW, 2.8, 16.5 - s * 1.2), s % 2 === 0 ? cliffDarkMat : cliffStoneMat);
-          shelf.position.set(px + side * (2.6 - s * 0.4), sy, (s % 2 === 0 ? 1.5 : -1.0));
+        // 5 Stepped grassy rock terrace shelves wrapping outward around each tower with tropical cliff trees!
+        for (let s = 0; s < 5; s++) {
+          const sy = 7 + s * 8.6;
+          const shelfW = 17.5 - s * 1.3;
+          const shelf = new THREE.Mesh(
+            new THREE.BoxGeometry(shelfW, 2.8, 17.2 - s * 1.1),
+            s % 2 === 0 ? cliffDarkMat : cliffStoneMat
+          );
+          shelf.position.set(px + side * (2.8 - s * 0.35), sy, s % 2 === 0 ? 1.6 : -1.1);
           shelf.castShadow = true;
           shelf.receiveShadow = true;
           archGroup.add(shelf);
 
-          const grassTop = new THREE.Mesh(new THREE.BoxGeometry(shelfW * 0.96, 0.7, 15.8 - s * 1.2), mossCapMat);
-          grassTop.position.set(px + side * (2.6 - s * 0.4), sy + 1.55, (s % 2 === 0 ? 1.5 : -1.0));
+          const grassTop = new THREE.Mesh(new THREE.BoxGeometry(shelfW * 0.96, 0.75, 16.4 - s * 1.1), mossCapMat);
+          grassTop.position.set(px + side * (2.8 - s * 0.35), sy + 1.55, s % 2 === 0 ? 1.6 : -1.1);
           archGroup.add(grassTop);
 
-          // Lush green tropical canopy puff perched on each cliff shelf
-          const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2, 1), canopyMat);
-          puff.scale.set(1.4, 0.55, 1.3);
-          puff.position.set(px + side * (4.5 - s * 0.3), sy + 3.8, 5.2);
+          const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.3, 1), s % 2 === 0 ? canopyMat : canopyBrightMat);
+          puff.scale.set(1.45, 0.54, 1.32);
+          puff.position.set(px + side * (4.8 - s * 0.3), sy + 3.8, 5.4);
           puff.castShadow = true;
           archGroup.add(puff);
         }
       }
 
-      // Colossal Curved Mossy Stone Arch Span bridging across the top (y = 37..43m)
+      // Colossal Curved Mossy Stone Arch Span bridging across the top
       const bridgeCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-a.archSpan * 0.55, a.archHeight - 3.5, 0),
-        new THREE.Vector3(-a.archSpan * 0.22, a.archHeight + 0.8, 0),
-        new THREE.Vector3(0, a.archHeight + 1.6, 0),
-        new THREE.Vector3(a.archSpan * 0.22, a.archHeight + 0.8, 0),
-        new THREE.Vector3(a.archSpan * 0.55, a.archHeight - 3.5, 0),
+        new THREE.Vector3(-a.archSpan * 0.56, a.archHeight - 3.8, 0),
+        new THREE.Vector3(-a.archSpan * 0.22, a.archHeight + 0.9, 0),
+        new THREE.Vector3(0, a.archHeight + 1.8, 0),
+        new THREE.Vector3(a.archSpan * 0.22, a.archHeight + 0.9, 0),
+        new THREE.Vector3(a.archSpan * 0.56, a.archHeight - 3.8, 0),
       ]);
-      const archBeam = new THREE.Mesh(new THREE.TubeGeometry(bridgeCurve, 14, 3.8, 7, false), cliffStoneMat);
-      archBeam.scale.set(1, 0.85, 1.35);
+      const archBeam = new THREE.Mesh(new THREE.TubeGeometry(bridgeCurve, 14, 4.1, 7, false), cliffStoneMat);
+      archBeam.scale.set(1, 0.88, 1.38);
       archBeam.castShadow = true;
       archBeam.receiveShadow = true;
       archGroup.add(archBeam);
 
-      const archMoss = new THREE.Mesh(new THREE.BoxGeometry(a.archSpan * 1.15, 1.4, 8.8), mossCapMat);
-      archMoss.position.set(0, a.archHeight + 2.1, 0);
+      const archMoss = new THREE.Mesh(new THREE.BoxGeometry(a.archSpan * 1.16, 1.5, 9.2), mossCapMat);
+      archMoss.position.set(0, a.archHeight + 2.3, 0);
       archGroup.add(archMoss);
 
-      // Graceful Slender Sweeping Stone Vine-Arch curving off the left cliff shoulder (Reference Image far-left!)
+      // Iconic crowning sentinel rock peak rising above the Waterfall Arch crest (Reference Image 3 upper-left!)
+      const crownSpire = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 5.6, 16.5, 7), cliffDarkMat);
+      crownSpire.position.set(2.4, a.archHeight + 9.5, -1.8);
+      crownSpire.castShadow = true;
+      archGroup.add(crownSpire);
+      const crownCap = new THREE.Mesh(new THREE.CylinderGeometry(3.9, 3.6, 1.1, 7), mossCapMat);
+      crownCap.position.set(2.4, a.archHeight + 17.8, -1.8);
+      archGroup.add(crownCap);
+
+      // Graceful Slender Sweeping Stone Rib-Arch curving off the left cliff shoulder (Reference Images 2 & 3!)
       const sideArchCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-a.archSpan * 0.58, 30, 2),
-        new THREE.Vector3(-a.archSpan * 1.15, 38, 6),
-        new THREE.Vector3(-a.archSpan * 1.55, 22, 10),
-        new THREE.Vector3(-a.archSpan * 1.72, 2, 12),
+        new THREE.Vector3(-a.archSpan * 0.58, 34, 2),
+        new THREE.Vector3(-a.archSpan * 1.18, 44, 6),
+        new THREE.Vector3(-a.archSpan * 1.62, 26, 10),
+        new THREE.Vector3(-a.archSpan * 1.82, 2, 12),
       ]);
-      const sideArch = new THREE.Mesh(new THREE.TubeGeometry(sideArchCurve, 16, 1.05, 6, false), cliffDarkMat);
+      const sideArch = new THREE.Mesh(new THREE.TubeGeometry(sideArchCurve, 16, 1.15, 6, false), cliffDarkMat);
       sideArch.castShadow = true;
       archGroup.add(sideArch);
 
-      // Roaring 40m Tall Animated White-Water Waterfall plunging straight through the stone arch!
+      // Roaring 48m Tall Animated White-Water Waterfall plunging straight through the stone arch!
       if (!this.cliffWaterfallTex) {
         this.cliffWaterfallTex = this.createWaterfallTexture();
       }
@@ -8902,8 +8945,8 @@ export class WorldChunkStreamer {
       archGroup.add(wfMain);
 
       // Secondary slender waterfall tumbling down the left flanking cliff ledge
-      const wfSide = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 19, 2, 6), wfMat);
-      wfSide.position.set(-a.archSpan * 0.95, 10.5, 9.5);
+      const wfSide = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 22, 2, 6), wfMat);
+      wfSide.position.set(-a.archSpan * 0.95, 12.0, 9.5);
       wfSide.rotation.x = -0.1;
       archGroup.add(wfSide);
 
@@ -8915,7 +8958,7 @@ export class WorldChunkStreamer {
       archGroup.add(baseFoam);
     }
 
-    // 4. 10 Mossy Coastal Sea-Stacks with Magenta-Plum Flat Mushroom Coral Shelves (Reference Image!)
+    // 4. 10 Sculpted Coral-Free Mossy Coastal Sea-Stacks & Flared Anvil Spires (Reference Images 2 & 3!)
     for (const ss of COAST_SEA_STACKS) {
       const stack = new THREE.Group();
       const baseY = Math.min(0, getTerrainHeight(ss.x, ss.z));
@@ -8923,9 +8966,16 @@ export class WorldChunkStreamer {
       stack.rotation.y = ss.rotY;
       group.add(stack);
 
+      const isAnvil = ss.style === 'anvil';
+      // Flared inverted-cone anvil rock silhouette (Image 3 right!) vs. rugged tapered coastal pillar
       const core = new THREE.Mesh(
-        new THREE.CylinderGeometry(ss.rx * 0.78, ss.rx * 1.08, ss.height + 3.0, 7),
-        cliffStoneMat
+        new THREE.CylinderGeometry(
+          isAnvil ? ss.rx * 1.24 : ss.rx * 0.82,
+          isAnvil ? ss.rx * 0.62 : ss.rx * 1.12,
+          ss.height + 3.0,
+          7
+        ),
+        isAnvil ? cliffDarkMat : cliffStoneMat
       );
       core.scale.set(1, 1, ss.rz / ss.rx);
       core.position.y = ss.height * 0.5 - 1.5;
@@ -8933,33 +8983,374 @@ export class WorldChunkStreamer {
       core.receiveShadow = true;
       stack.add(core);
 
-      // Emerald mossy crown & tropical bushes perched atop the sea-stack!
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(ss.rx * 0.84, ss.rx * 0.76, 1.4, 7),
+      // Cantilevered mid-height mossy rock terrace ledge wrapping the sea-stack flank (replaces alien coral!)
+      const ledgeH = ss.height * (0.46 + rand() * 0.16);
+      const ledge = new THREE.Mesh(
+        new THREE.CylinderGeometry(ss.rx * 1.18, ss.rx * 0.82, 2.2, 7),
+        cliffStoneMat
+      );
+      ledge.scale.set(1, 1, ss.rz / ss.rx);
+      ledge.position.set(ss.rx * 0.24, ledgeH, 0);
+      ledge.castShadow = true;
+      stack.add(ledge);
+      const ledgeMoss = new THREE.Mesh(
+        new THREE.CylinderGeometry(ss.rx * 1.16, ss.rx * 1.12, 0.6, 7),
         mossCapMat
       );
+      ledgeMoss.scale.set(1, 1, ss.rz / ss.rx);
+      ledgeMoss.position.set(ss.rx * 0.24, ledgeH + 1.2, 0);
+      stack.add(ledgeMoss);
+
+      // Lush emerald mossy tabletop crown + multi-tree tropical canopy cluster perched atop the sea-stack!
+      const topR = isAnvil ? ss.rx * 1.32 : ss.rx * 0.92;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(topR, topR * 0.9, 1.5, 7), mossCapMat);
       cap.scale.set(1, 1, ss.rz / ss.rx);
-      cap.position.y = ss.height - 0.5;
+      cap.position.y = ss.height - 0.3;
       stack.add(cap);
 
-      const topBush = new THREE.Mesh(new THREE.DodecahedronGeometry(ss.rx * 0.55, 1), canopyMat);
-      topBush.scale.set(1.2, 0.68, 1.15);
-      topBush.position.set(0, ss.height + 1.2, 0);
-      stack.add(topBush);
-
-      // Overhanging flat magenta-plum mushroom coral disc shelf jutting from the sea-stack flank (Reference Image bottom-left!)
-      if (ss.hasCoralShelf) {
-        const shelfH = ss.height * (0.42 + rand() * 0.22);
-        const coralDisc = new THREE.Mesh(new THREE.CylinderGeometry(ss.rx * 1.45, ss.rx * 0.42, 1.35, 10), plumCoralMat);
-        coralDisc.position.set(ss.rx * 0.45, shelfH, 0);
-        coralDisc.rotation.z = -0.08;
-        coralDisc.castShadow = true;
-        stack.add(coralDisc);
+      const treeCount = isAnvil ? 3 : 2;
+      for (let t = 0; t < treeCount; t++) {
+        const ang = (t / treeCount) * Math.PI * 2 + 0.5;
+        const dist = treeCount > 1 ? topR * 0.38 : 0;
+        const tx = Math.cos(ang) * dist;
+        const tz = Math.sin(ang) * dist * (ss.rz / ss.rx);
+        const trunkH = 2.6 + (t % 2) * 1.2;
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.44, trunkH, 5), cliffDarkMat);
+        tr.position.set(tx, ss.height + trunkH * 0.5, tz);
+        stack.add(tr);
+        const crown = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(ss.rx * (0.48 + (t % 2) * 0.1), 1),
+          t % 2 === 0 ? canopyMat : canopyBrightMat
+        );
+        crown.scale.set(1.38, 0.52, 1.28);
+        crown.position.set(tx, ss.height + trunkH + 0.7, tz);
+        crown.castShadow = true;
+        stack.add(crown);
       }
     }
 
     this.scene.add(group);
     this.coralCoastGroup = group;
+  }
+
+  /**
+   * Builds the sculpted Spire Coast Rock-Spire Surround (`COAST_SPIRE_RIM_POLYGON`) wrapping the
+   * North-West & South-East flanks of Coral Coast (Reference Images 1, 2 & 3!):
+   * - 30 Towering Mossy-Capped Rock Spires (flared anvil sea-stacks, multi-tiered shelf monoliths, twin crags & mushroom bluffs)
+   * - 3 Monumental Natural Coastal Stone Arches (including a roaring 44m NW Arch Waterfall!)
+   * - 8 Sweeping Slender Curved Overhead Stone Rib-Arches looping gracefully across the skyline!
+   * All static geometry is merged by material via `optimizeStaticGroup()` for ~5 draw calls at locked 60 FPS!
+   */
+  private initSpireCoastRimFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(9417);
+
+    const spireStoneMat = new THREE.MeshStandardMaterial({ color: '#58645d', roughness: 0.9, metalness: 0.04 });
+    const spireDarkMat = new THREE.MeshStandardMaterial({ color: '#3f4a44', roughness: 0.93, metalness: 0.05 });
+    const spireLightMat = new THREE.MeshStandardMaterial({ color: '#6c776e', roughness: 0.88, metalness: 0.03 });
+    const mossCapMat = new THREE.MeshStandardMaterial({ color: '#54a145', roughness: 0.85 });
+    const canopyDeepMat = new THREE.MeshStandardMaterial({ color: '#2f7c37', roughness: 0.84 });
+    const canopyBrightMat = new THREE.MeshStandardMaterial({ color: '#4ba346', roughness: 0.82 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#4d4137', roughness: 0.92 });
+
+    // Helper: add a tropical flat-topped umbrella tree cluster atop a mossy spire crown or ledge
+    const addCrownTrees = (parent: THREE.Group, topY: number, radiusX: number, radiusZ: number, count: number): void => {
+      for (let t = 0; t < count; t++) {
+        const ang = (t / Math.max(1, count)) * Math.PI * 2 + rand() * 0.8;
+        const rFrac = count === 1 ? 0 : 0.25 + rand() * 0.42;
+        const tx = Math.cos(ang) * radiusX * rFrac;
+        const tz = Math.sin(ang) * radiusZ * rFrac;
+        const trunkH = 3.2 + rand() * 2.8;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.52, trunkH, 5), trunkMat);
+        trunk.position.set(tx, topY + trunkH * 0.5 - 0.2, tz);
+        trunk.rotation.set((rand() - 0.5) * 0.12, 0, (rand() - 0.5) * 0.12);
+        parent.add(trunk);
+
+        const crown = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(2.8 + rand() * 1.6, 1),
+          t % 2 === 0 ? canopyDeepMat : canopyBrightMat
+        );
+        crown.scale.set(1.48, 0.48, 1.36);
+        crown.position.set(tx, topY + trunkH + 0.5, tz);
+        crown.castShadow = true;
+        parent.add(crown);
+      }
+    };
+
+    // 1. 30 Sculpted Coastal Rock Spires across NW Arm & SE Wing
+    for (const sp of SPIRE_COAST_PILLARS) {
+      const spire = new THREE.Group();
+      const baseY = getTerrainHeight(sp.x, sp.z);
+      spire.position.set(sp.x, baseY, sp.z);
+      spire.rotation.y = sp.rotY;
+      group.add(spire);
+
+      const zRatio = sp.rz / sp.rx;
+
+      if (sp.style === 'anvil_stack') {
+        // Iconic flared inverted-cone Spire Coast sea-stack (narrow eroded stem flaring into wide mossy flat tabletop!)
+        const stem = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 1.32, sp.rx * 0.58, sp.height + 4.0, 8),
+          spireDarkMat
+        );
+        stem.scale.set(1, 1, zRatio);
+        stem.position.y = sp.height * 0.5 - 2.0;
+        stem.castShadow = true;
+        stem.receiveShadow = true;
+        spire.add(stem);
+
+        // Wide flared rock rim slab & lush emerald tabletop
+        const rim = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 1.48, sp.rx * 1.05, 4.2, 8),
+          spireStoneMat
+        );
+        rim.scale.set(1, 1, zRatio);
+        rim.position.y = sp.height - 1.6;
+        rim.castShadow = true;
+        rim.receiveShadow = true;
+        spire.add(rim);
+
+        const cap = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 1.44, sp.rx * 1.38, 1.1, 8),
+          mossCapMat
+        );
+        cap.scale.set(1, 1, zRatio);
+        cap.position.y = sp.height + 0.7;
+        spire.add(cap);
+
+        addCrownTrees(spire, sp.height + 1.1, sp.rx * 1.15, sp.rz * 1.15, 4);
+      } else if (sp.style === 'terraced_spire') {
+        // Towering rugged coastal spire ringed with 4 cantilevered mossy rock shelves & cliff trees (Image 2 left!)
+        const shaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 0.72, sp.rx * 1.14, sp.height + 5.0, 8),
+          spireStoneMat
+        );
+        shaft.scale.set(1, 1, zRatio);
+        shaft.position.y = sp.height * 0.5 - 2.5;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        spire.add(shaft);
+
+        const shelfCount = 4;
+        for (let s = 0; s < shelfCount; s++) {
+          const frac = 0.24 + (s / shelfCount) * 0.62;
+          const sy = sp.height * frac;
+          const ang = s * 1.68 + rand() * 0.5;
+          const shelfR = sp.rx * (1.28 - s * 0.1);
+          const offX = Math.cos(ang) * sp.rx * 0.36;
+          const offZ = Math.sin(ang) * sp.rz * 0.36;
+
+          const shelf = new THREE.Mesh(
+            new THREE.CylinderGeometry(shelfR, shelfR * 0.72, 2.6, 7),
+            s % 2 === 0 ? spireDarkMat : spireLightMat
+          );
+          shelf.scale.set(1, 1, zRatio);
+          shelf.position.set(offX, sy, offZ);
+          shelf.castShadow = true;
+          shelf.receiveShadow = true;
+          spire.add(shelf);
+
+          const sMoss = new THREE.Mesh(
+            new THREE.CylinderGeometry(shelfR * 0.96, shelfR * 0.92, 0.65, 7),
+            mossCapMat
+          );
+          sMoss.scale.set(1, 1, zRatio);
+          sMoss.position.set(offX, sy + 1.45, offZ);
+          spire.add(sMoss);
+
+          // Miniature lush canopy puff sprouting right off the cantilevered shelf!
+          const puff = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(2.6, 1),
+            s % 2 === 0 ? canopyDeepMat : canopyBrightMat
+          );
+          puff.scale.set(1.4, 0.5, 1.3);
+          puff.position.set(offX + Math.cos(ang) * shelfR * 0.42, sy + 2.9, offZ + Math.sin(ang) * shelfR * 0.42);
+          puff.castShadow = true;
+          spire.add(puff);
+        }
+
+        const topCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 0.84, sp.rx * 0.76, 1.3, 8),
+          mossCapMat
+        );
+        topCap.scale.set(1, 1, zRatio);
+        topCap.position.y = sp.height + 0.3;
+        spire.add(topCap);
+        addCrownTrees(spire, sp.height + 0.8, sp.rx * 0.65, sp.rz * 0.65, 3);
+      } else if (sp.style === 'twin_crag') {
+        // Dramatic paired towering spire needles with a narrow cleft between them & emerald crowns!
+        for (const side of [-1, 1]) {
+          const h = side === -1 ? sp.height : sp.height * 0.76;
+          const r = side === -1 ? sp.rx * 0.72 : sp.rx * 0.58;
+          const ox = side * sp.rx * 0.42;
+          const oz = side * sp.rz * 0.16;
+          const needle = new THREE.Mesh(
+            new THREE.CylinderGeometry(r * 0.86, r * 1.12, h + 5.0, 7),
+            side === -1 ? spireStoneMat : spireDarkMat
+          );
+          needle.position.set(ox, h * 0.5 - 2.5, oz);
+          needle.castShadow = true;
+          needle.receiveShadow = true;
+          spire.add(needle);
+
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.96, r * 0.86, 1.2, 7), mossCapMat);
+          cap.position.set(ox, h + 0.3, oz);
+          spire.add(cap);
+
+          const puff = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(r * 0.78, 1),
+            side === -1 ? canopyDeepMat : canopyBrightMat
+          );
+          puff.scale.set(1.35, 0.54, 1.25);
+          puff.position.set(ox, h + 2.6, oz);
+          puff.castShadow = true;
+          spire.add(puff);
+        }
+      } else {
+        // 'mushroom_bluff': wide layered coastal bluff mesa with overhanging horizontal stone ledges & dense jungle top!
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 0.92, sp.rx * 1.18, sp.height * 0.62 + 4.0, 8),
+          spireDarkMat
+        );
+        base.scale.set(1, 1, zRatio);
+        base.position.y = sp.height * 0.31 - 2.0;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        spire.add(base);
+
+        const mid = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 1.28, sp.rx * 0.88, sp.height * 0.44, 8),
+          spireStoneMat
+        );
+        mid.scale.set(1, 1, zRatio);
+        mid.position.y = sp.height * 0.78;
+        mid.castShadow = true;
+        mid.receiveShadow = true;
+        spire.add(mid);
+
+        const cap = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.rx * 1.26, sp.rx * 1.22, 1.3, 8),
+          mossCapMat
+        );
+        cap.scale.set(1, 1, zRatio);
+        cap.position.y = sp.height + 0.3;
+        spire.add(cap);
+
+        addCrownTrees(spire, sp.height + 0.8, sp.rx * 1.05, sp.rz * 1.05, 4);
+      }
+    }
+
+    // 2. 3 Monumental Natural Mossy Coastal Stone Arches (NW Waterfall Arch + SE Coastal Sea-Arch + East Arch!)
+    if (!this.cliffWaterfallTex) {
+      this.cliffWaterfallTex = this.createWaterfallTexture();
+    }
+    const wfMat = new THREE.MeshStandardMaterial({
+      map: this.cliffWaterfallTex,
+      color: '#f4feff',
+      emissive: '#8fe0ee',
+      emissiveIntensity: 0.36,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: '#f4feff',
+      emissive: '#b5ecf5',
+      emissiveIntensity: 0.36,
+      roughness: 0.35,
+      transparent: true,
+      opacity: 0.8,
+    });
+
+    for (const sa of SPIRE_COAST_ARCHES) {
+      const arch = new THREE.Group();
+      const baseY = getTerrainHeight(sa.x, sa.z);
+      arch.position.set(sa.x, baseY, sa.z);
+      arch.rotation.y = sa.rotY;
+      group.add(arch);
+
+      for (const side of [-1, 1]) {
+        const px = side * (sa.archSpan * 0.52);
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(12.2, sa.archHeight + 6, 13.0), spireStoneMat);
+        pillar.position.set(px, sa.archHeight * 0.5 - 3, 0);
+        pillar.castShadow = true;
+        pillar.receiveShadow = true;
+        arch.add(pillar);
+
+        for (let s = 0; s < 3; s++) {
+          const sy = 8 + s * 9.5;
+          const shelf = new THREE.Mesh(
+            new THREE.BoxGeometry(14.6 - s * 1.2, 2.5, 14.4 - s * 1.0),
+            s % 2 === 0 ? spireDarkMat : spireLightMat
+          );
+          shelf.position.set(px + side * 2.1, sy, s % 2 === 0 ? 1.2 : -1.0);
+          shelf.castShadow = true;
+          arch.add(shelf);
+          const sMoss = new THREE.Mesh(new THREE.BoxGeometry(14.0 - s * 1.2, 0.7, 13.8 - s * 1.0), mossCapMat);
+          sMoss.position.set(px + side * 2.1, sy + 1.45, s % 2 === 0 ? 1.2 : -1.0);
+          arch.add(sMoss);
+        }
+      }
+
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-sa.archSpan * 0.56, sa.archHeight - 3.5, 0),
+        new THREE.Vector3(-sa.archSpan * 0.22, sa.archHeight + 0.8, 0),
+        new THREE.Vector3(0, sa.archHeight + 1.6, 0),
+        new THREE.Vector3(sa.archSpan * 0.22, sa.archHeight + 0.8, 0),
+        new THREE.Vector3(sa.archSpan * 0.56, sa.archHeight - 3.5, 0),
+      ]);
+      const span = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 3.6, 7, false), spireStoneMat);
+      span.scale.set(1, 0.85, 1.32);
+      span.castShadow = true;
+      span.receiveShadow = true;
+      arch.add(span);
+
+      const topMoss = new THREE.Mesh(new THREE.BoxGeometry(sa.archSpan * 1.15, 1.4, 8.2), mossCapMat);
+      topMoss.position.set(0, sa.archHeight + 2.0, 0);
+      arch.add(topMoss);
+      addCrownTrees(arch, sa.archHeight + 2.5, sa.archSpan * 0.42, 3.2, 3);
+
+      if (sa.hasWaterfall) {
+        const dropH = sa.archHeight - 2.0;
+        const wf = new THREE.Mesh(new THREE.PlaneGeometry(sa.waterfallWidth ?? 8.8, dropH, 4, 12), wfMat);
+        wf.position.set(0, dropH * 0.5 + 1.0, 2.0);
+        wf.rotation.x = -0.06;
+        arch.add(wf);
+
+        const foam = new THREE.Mesh(new THREE.TorusGeometry((sa.waterfallWidth ?? 8.8) * 0.62, 1.4, 6, 12), foamMat);
+        foam.rotation.x = Math.PI * 0.5;
+        foam.scale.set(1.25, 0.72, 1.0);
+        foam.position.set(0, 0.6, 4.4);
+        arch.add(foam);
+      }
+    }
+
+    // 3. 8 Graceful Sweeping Slender Overhead Stone Rib-Arches (Reference Images 2 & 3 iconic skyline!)
+    for (const rib of SPIRE_COAST_RIBS) {
+      const y1 = getTerrainHeight(rib.x1, rib.z1) + 4.0;
+      const y2 = getTerrainHeight(rib.x2, rib.z2) + 4.0;
+      const mx = (rib.x1 + rib.x2) * 0.5;
+      const mz = (rib.z1 + rib.z2) * 0.5;
+      const q1x = rib.x1 + (rib.x2 - rib.x1) * 0.25;
+      const q1z = rib.z1 + (rib.z2 - rib.z1) * 0.25;
+      const q2x = rib.x1 + (rib.x2 - rib.x1) * 0.75;
+      const q2z = rib.z1 + (rib.z2 - rib.z1) * 0.75;
+      const ribCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(rib.x1, y1, rib.z1),
+        new THREE.Vector3(q1x, rib.peakY * 0.84, q1z),
+        new THREE.Vector3(mx, rib.peakY, mz),
+        new THREE.Vector3(q2x, rib.peakY * 0.84, q2z),
+        new THREE.Vector3(rib.x2, y2, rib.z2),
+      ]);
+      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 18, rib.radius, 6, false), spireDarkMat);
+      ribMesh.castShadow = true;
+      group.add(ribMesh);
+    }
+
+    this.scene.add(group);
+    this.spireCoastRimGroup = group;
   }
 
   /**

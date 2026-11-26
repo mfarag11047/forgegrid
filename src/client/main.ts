@@ -301,13 +301,35 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'coral_coast') {
-  // High unobstructed summit of southern coastal headland (ci_head_s, y≈16m) framing the FULL 42m Mossy Waterfall Stone Arch (left), bright golden sandy blue-palm islands & turquoise reef channels (center), mossy coral sea-stacks & endless NE ocean (right)!
+  // High unobstructed summit of southern coastal headland framing the FULL 50m Mossy Waterfall Stone Arch (left),
+  // coral-free golden sandy blue-palm islands & turquoise reef channels (center), flared anvil sea-stacks & surrounding rock spires!
   const sx = 414;
   const sz = -278;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.54;
-  controller.pitch = -0.09;
+  controller.pitch = -0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'spire_coast_se') {
+  // Elevated SE Spire Coast mossy bluff overlook gazing NW across the dramatic coastal rock spires, sweeping overhead stone rib-arches,
+  // coastal sea-arch, coral-free golden beaches & distant 50m Waterfall Stone Arch!
+  const sx = 548;
+  const sz = -104;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.72;
+  controller.pitch = 0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'spire_coast_nw') {
+  // NW Spire Coast rock-spire corridor gazing SE past the towering terraced spires, sweeping overhead stone ribs & 44m NW Arch Waterfall!
+  const sx = 148;
+  const sz = -418;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -0.25;
+  controller.pitch = 0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'coral_ocean') {
