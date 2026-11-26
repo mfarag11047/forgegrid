@@ -1299,23 +1299,29 @@ export class WorldRenderer {
         this.floraSphere.set(mesh.position, 3.6);
         mesh.visible = dist <= 165 && viewFrustum.intersectsSphere(this.floraSphere);
 
-        // Animate liquid seepage swell / surface ripples or gas vent mist rings inside ground fissures
+        // Animate liquid seepage swell / surface ripples, crude oil spurt geyser, or gas vent mist rings
         const fluidAnim = mesh.userData.fluidAnim as
           | {
               isGas: boolean;
+              isOil?: boolean;
               phase: number;
               liquidMesh: THREE.Mesh;
               liquidBaseY: number;
               liquidMat: THREE.MeshStandardMaterial;
               baseEmissive: number;
               ripples: THREE.Mesh[];
+              oilSpurtGroup?: THREE.Group;
+              oilCoreMesh?: THREE.Mesh;
+              oilSheathMesh?: THREE.Mesh;
+              oilCollarMesh?: THREE.Mesh;
+              oilDrops?: Array<{ mesh: THREE.Mesh; angle: number; speed: number; reach: number; peakH: number; offset: number }>;
             }
           | undefined;
         if (mesh.visible && fluidAnim) {
           fluidAnim.liquidMesh.position.y =
             fluidAnim.liquidBaseY + Math.sin(timeSec * 2.1 + fluidAnim.phase) * 0.011;
           fluidAnim.liquidMat.emissiveIntensity =
-            fluidAnim.baseEmissive + Math.sin(timeSec * 1.85 + fluidAnim.phase) * 0.14;
+            fluidAnim.baseEmissive + Math.sin(timeSec * 1.85 + fluidAnim.phase) * (fluidAnim.isOil ? 0.04 : 0.14);
 
           fluidAnim.ripples.forEach((rMesh, idx) => {
             const mat = rMesh.material as THREE.MeshBasicMaterial;
@@ -1324,6 +1330,11 @@ export class WorldRenderer {
               rMesh.position.y = 0.24 + t * 1.32;
               rMesh.scale.setScalar(0.5 + t * 1.35);
               mat.opacity = Math.sin(t * Math.PI) * 0.42;
+            } else if (fluidAnim.isOil) {
+              const t = (timeSec * 0.46 + fluidAnim.phase * 0.25 + idx / fluidAnim.ripples.length) % 1;
+              rMesh.position.y = 0.305 + fluidAnim.liquidMesh.position.y;
+              rMesh.scale.setScalar(0.55 + t * 1.85);
+              mat.opacity = (1 - t) * (1 - t) * 0.26;
             } else {
               const t = (timeSec * 0.4 + fluidAnim.phase * 0.25 + idx / fluidAnim.ripples.length) % 1;
               rMesh.position.y = 0.256 + fluidAnim.liquidMesh.position.y;
@@ -1331,6 +1342,41 @@ export class WorldRenderer {
               mat.opacity = (1 - t) * (1 - t) * 0.52;
             }
           });
+
+          // Animate pulsing crude oil geyser spurt & splashing droplets (hidden when capped by an extractor)
+          if (fluidAnim.oilSpurtGroup) {
+            const cappedByExtractor = Boolean(state.buildings[key]);
+            fluidAnim.oilSpurtGroup.visible = !cappedByExtractor;
+            if (!cappedByExtractor) {
+              const p = fluidAnim.phase;
+              const pulse1 = Math.sin(timeSec * 5.4 + p) * 0.11 + Math.sin(timeSec * 11.2 + p * 1.7) * 0.05;
+              const pulse2 = Math.cos(timeSec * 4.3 + p * 1.3) * 0.12;
+              if (fluidAnim.oilCoreMesh) {
+                fluidAnim.oilCoreMesh.scale.set(1.0 - pulse1 * 0.35, 0.96 + pulse1, 1.0 - pulse1 * 0.35);
+                fluidAnim.oilCoreMesh.rotation.y = timeSec * 1.45 + p;
+              }
+              if (fluidAnim.oilSheathMesh) {
+                fluidAnim.oilSheathMesh.scale.set(1.0 + pulse2 * 0.25, 0.92 + pulse2 * 1.15, 1.0 + pulse2 * 0.25);
+                fluidAnim.oilSheathMesh.rotation.y = -timeSec * 2.1 + p;
+              }
+              if (fluidAnim.oilCollarMesh) {
+                const cs = 0.96 + Math.sin(timeSec * 6.8 + p) * 0.09;
+                fluidAnim.oilCollarMesh.scale.set(cs, 0.9 + Math.cos(timeSec * 7.4 + p) * 0.14, cs);
+              }
+              if (fluidAnim.oilDrops) {
+                for (const d of fluidAnim.oilDrops) {
+                  const t = (timeSec * d.speed + d.offset) % 1;
+                  const arcY = 4 * t * (1 - t) * d.peakH;
+                  const rad = 0.08 + t * d.reach;
+                  d.mesh.position.set(Math.cos(d.angle) * rad, 0.06 + arcY, Math.sin(d.angle) * rad);
+                  const vy = 4 * (1 - 2 * t) * d.peakH;
+                  const stretch = 1.0 + Math.min(0.85, Math.abs(vy) * 0.22);
+                  const sizeFade = Math.sin(t * Math.PI);
+                  d.mesh.scale.set(sizeFade * 0.9, sizeFade * stretch, sizeFade * 0.9);
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -5307,12 +5353,12 @@ export class WorldRenderer {
         stainStrength: 0.8,
       },
       fld_crude: {
-        rockBase: '#1a1521',
-        oreColor: '#3b2f45',
-        metalness: 0.35,
-        roughness: 0.12,
-        emissive: '#581c87',
-        badge: '#a855f7',
+        rockBase: '#1a1b1e',
+        oreColor: '#121418',
+        metalness: 0.62,
+        roughness: 0.04,
+        emissive: '#0c1b1d',
+        badge: '#475569',
         label: 'OIL',
         darkSign: true,
       },
@@ -5612,6 +5658,474 @@ export class WorldRenderer {
   }
 
   /**
+   * Bespoke Satisfactory-inspired Crude Oil seepage node:
+   * - Slightly elevated ground-integrated rocky mound split radially by 6 deep angular cracks
+   *   conforming smoothly to the local terrain slope and biome sand/earth tint.
+   * - Deep, glossy jet-black crude oil pooled down inside the central crater & radial cracks.
+   * - Animated pulsing crude oil spurt geyser & splashing glistening oil droplets erupting
+   *   from the center (automatically suppressed when capped by an Oil Extractor).
+   */
+  private createCrudeOilNodeMesh(
+    node: ResourceNode,
+    prof: {
+      rockBase: string;
+      oreColor: string;
+      metalness: number;
+      roughness: number;
+      emissive: string;
+      badge: string;
+      label: string;
+      darkSign?: boolean;
+    }
+  ): THREE.Group {
+    const group = new THREE.Group();
+    const moundRoot = new THREE.Group();
+
+    const seed = Math.abs((node.gx * 73856093) ^ (node.gz * 19349663)) % 997;
+    const phase = (seed % 628) / 100;
+    const rotY = (seed % 360) * (Math.PI / 180);
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    moundRoot.rotation.y = rotY;
+    group.add(moundRoot);
+
+    const wx = node.gx * TILE_SIZE;
+    const wz = node.gz * TILE_SIZE;
+    const centerH = getTerrainHeight(wx, wz);
+    const biome = getBiomeAt(wx, wz);
+
+    // Sample exact local terrain slope under any rotated local (lx, lz) point so the mound integrates seamlessly
+    const terrainDelta = (lx: number, lz: number): number => {
+      const dwx = lx * cosR + lz * sinR;
+      const dwz = -lx * sinR + lz * cosR;
+      return getTerrainHeight(wx + dwx, wz + dwz) - centerH;
+    };
+
+    const smoothstep = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / Math.max(0.0001, e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    // Seeded deterministic PRNG for organic fracture angles & stone wedge variations
+    let s = (seed + 131) * 16807;
+    const rand = (): number => {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+
+    // 6 irregular radial fracture ray angles splitting the rocky mound into chunky angular slabs
+    const wedgeCount = 6;
+    const crackAngles: number[] = [];
+    for (let i = 0; i < wedgeCount; i++) {
+      const baseAng = (i / wedgeCount) * Math.PI * 2;
+      crackAngles.push(baseAng + (rand() - 0.5) * 0.26);
+    }
+
+    // Build 6 jagged radial crack segments radiating out from the central oil pit
+    const crackSegments: Array<[number, number, number, number, number, number]> = [];
+    for (let i = 0; i < wedgeCount; i++) {
+      const a0 = crackAngles[i];
+      const midR = 0.85 + rand() * 0.25;
+      const outerR = 1.65 + rand() * 0.45;
+      const bend = (rand() - 0.5) * 0.22;
+      const mx = Math.cos(a0) * midR;
+      const mz = Math.sin(a0) * midR;
+      const ox = Math.cos(a0 + bend) * outerR;
+      const oz = Math.sin(a0 + bend) * outerR;
+      crackSegments.push([0, 0, mx, mz, 0.24, 0.14]);
+      crackSegments.push([mx, mz, ox, oz, 0.14, 0.045]);
+    }
+
+    const getCrackFactor = (px: number, pz: number): number => {
+      let minFactor = Math.hypot(px, pz) / 0.46;
+      for (const [ax, az, bx, bz, wa, wb] of crackSegments) {
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz;
+        const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+        const cx = ax + dx * t;
+        const cz = az + dz * t;
+        const dist = Math.hypot(px - cx, pz - cz);
+        const halfW = wa + (wb - wa) * t;
+        const f = dist / halfW;
+        if (f < minFactor) minFactor = f;
+      }
+      return minFactor;
+    };
+
+    const getSkirtMoundOffset = (vx: number, vz: number): number => {
+      const r = Math.hypot(vx, vz);
+      const nr = Math.min(1, r / 2.65);
+      const bell = Math.pow(Math.max(0, 1 - nr * nr), 1.65);
+      const ang = Math.atan2(vz, vx);
+      const lump = 1 + 0.08 * Math.sin(ang * 3 + phase) + 0.05 * Math.cos(ang * 5 - phase * 1.2);
+      // Low ground-blending apron so the chunky fractured rock slabs rise cleanly out of it
+      return -0.03 + 0.19 * bell * lump;
+    };
+
+    // 1. Seamless Ground-Integrated Outer Mound Skirt (HDR vertex colors matched 1:1 to chunkStreamer biome ground!)
+    const isCoralSand = biome === 'coral_coast' || biome === 'dune_forest';
+    const isDesertSand = biome === 'dune_desert';
+    const isRockyDesert = biome === 'rocky_desert';
+    const colOuterGround = new THREE.Color();
+    if (isCoralSand) {
+      colOuterGround.setRGB(6.1, 2.85, 3.85);
+    } else if (isRockyDesert) {
+      colOuterGround.setRGB(6.4, 3.35, 6.55);
+    } else if (isDesertSand) {
+      colOuterGround.setRGB(7.2, 1.95, 1.65);
+    } else {
+      colOuterGround.set('#c6d2b8');
+    }
+    const colMidEarth = colOuterGround.clone().multiplyScalar(0.68);
+    const colOilStain = new THREE.Color('#202226');
+    const colTarWall = new THREE.Color('#07080a');
+    const tmpCol = new THREE.Color();
+
+    const skirtGeo = new THREE.PlaneGeometry(5.6, 5.6, 30, 30);
+    skirtGeo.rotateX(-Math.PI / 2);
+    const sPos = skirtGeo.attributes.position;
+    const sColors = new Float32Array(sPos.count * 3);
+
+    for (let i = 0; i < sPos.count; i++) {
+      const vx = sPos.getX(i);
+      const vz = sPos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      const td = terrainDelta(vx, vz);
+      const baseOff = getSkirtMoundOffset(vx, vz);
+      const cf = getCrackFactor(vx, vz);
+
+      let localY = baseOff;
+      if (cf < 1.15) {
+        const wallT = smoothstep(0.55, 1.15, cf);
+        const floorY = 0.02;
+        localY = floorY + (baseOff - floorY) * wallT;
+      }
+      // Smoothly taper outer rim directly into terrain with zero step or floating edge
+      const outerFade = smoothstep(2.0, 2.72, r);
+      const vy = td + localY * (1 - outerFade) - 0.03 * outerFade;
+      sPos.setY(i, vy);
+
+      if (cf < 1.05) {
+        tmpCol.copy(colTarWall);
+      } else if (cf < 1.45) {
+        tmpCol.copy(colOilStain).lerp(colMidEarth, smoothstep(1.05, 1.45, cf));
+      } else {
+        tmpCol.copy(colMidEarth).lerp(colOuterGround, smoothstep(1.15, 2.25, r));
+      }
+      sColors[i * 3] = tmpCol.r;
+      sColors[i * 3 + 1] = tmpCol.g;
+      sColors[i * 3 + 2] = tmpCol.b;
+    }
+    skirtGeo.setAttribute('color', new THREE.BufferAttribute(sColors, 3));
+    skirtGeo.computeVertexNormals();
+
+    const skirtMat = new THREE.MeshStandardMaterial({
+      map: createNaturalTerrainTexture(),
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.03,
+    });
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.receiveShadow = true;
+    moundRoot.add(skirtMesh);
+
+    // 2. Six Chunky Fractured Stone Mound Wedges Separated by Deep Cracks (Merged into 1 Static Group!)
+    const staticStoneGroup = new THREE.Group();
+    const isSandy = isCoralSand || isRockyDesert || isDesertSand;
+    const slabTex = createResourceSlabTexture({
+      key: isSandy ? 'crude_oil_sand_slab_v2' : 'crude_oil_loam_slab_v2',
+      stoneBase: isSandy ? '#b5ad9c' : '#96968e',
+      stoneLight: isSandy ? '#d8d0c0' : '#b8b8b0',
+      stoneDark: '#47433c',
+      mineralStain: '#1c1e22',
+      mineralAccent: '#090a0c',
+      stainStrength: 0.24,
+    });
+    const slabMat = new THREE.MeshStandardMaterial({
+      map: slabTex,
+      vertexColors: true,
+      roughness: 0.84,
+      metalness: 0.06,
+    });
+
+    const colStoneTop = new THREE.Color('#f4efe4');
+    const colStoneLipOil = new THREE.Color('#191b1f');
+    const colStoneOuterBlend = new THREE.Color(isCoralSand ? '#e5d4b0' : isRockyDesert ? '#dfd0b4' : '#c0c7b4');
+
+    for (let i = 0; i < wedgeCount; i++) {
+      const aStart = crackAngles[i];
+      const aEndRaw = crackAngles[(i + 1) % wedgeCount];
+      const aEnd = aEndRaw <= aStart ? aEndRaw + Math.PI * 2 : aEndRaw;
+      const span = aEnd - aStart;
+      // Wide, crisp jagged radial cracks separating every chunky stone wedge!
+      const halfCrackGap = 0.115 + rand() * 0.045;
+      const wa0 = aStart + halfCrackGap;
+      const wa1 = aEnd - halfCrackGap;
+      if (wa1 - wa0 < 0.22) continue;
+
+      const innerR = 0.42 + rand() * 0.14;
+      const midR = 1.32 + rand() * 0.24;
+      const outerR = 2.08 + rand() * 0.34;
+      const wedgeHeightBoost = (rand() - 0.45) * 0.16;
+
+      const shape = new THREE.Shape();
+      // Inner jagged fracture edge facing the central crude oil pit
+      const midAng = (wa0 + wa1) * 0.5;
+      const p0x = Math.cos(wa0) * innerR;
+      const p0z = Math.sin(wa0) * innerR;
+      const p1x = Math.cos(midAng) * (innerR + (rand() - 0.4) * 0.12);
+      const p1z = Math.sin(midAng) * (innerR + (rand() - 0.4) * 0.12);
+      const p2x = Math.cos(wa1) * innerR;
+      const p2z = Math.sin(wa1) * innerR;
+      // Outer faceted stone edge sloping into the surrounding sand/earth
+      const p3x = Math.cos(wa1 + 0.03) * midR;
+      const p3z = Math.sin(wa1 + 0.03) * midR;
+      const p4x = Math.cos(wa1 - span * 0.18) * outerR;
+      const p4z = Math.sin(wa1 - span * 0.18) * outerR;
+      const p5x = Math.cos(midAng) * (outerR + 0.16);
+      const p5z = Math.sin(midAng) * (outerR + 0.16);
+      const p6x = Math.cos(wa0 + span * 0.18) * outerR;
+      const p6z = Math.sin(wa0 + span * 0.18) * outerR;
+      const p7x = Math.cos(wa0 - 0.03) * midR;
+      const p7z = Math.sin(wa0 - 0.03) * midR;
+
+      shape.moveTo(p0x, -p0z);
+      shape.lineTo(p1x, -p1z);
+      shape.lineTo(p2x, -p2z);
+      shape.lineTo(p3x, -p3z);
+      shape.lineTo(p4x, -p4z);
+      shape.lineTo(p5x, -p5z);
+      shape.lineTo(p6x, -p6z);
+      shape.lineTo(p7x, -p7z);
+      shape.closePath();
+
+      const wGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: 0.9,
+        bevelEnabled: true,
+        bevelThickness: 0.075,
+        bevelSize: 0.06,
+        bevelSegments: 2,
+        curveSegments: 2,
+      });
+      wGeo.rotateX(-Math.PI / 2);
+
+      // Sculpt each wedge into a prominent sun-baked domed stone slab sloping seamlessly into the ground!
+      const pos = wGeo.attributes.position;
+      const uv = wGeo.attributes.uv;
+      const cols = new Float32Array(pos.count * 3);
+
+      for (let vi = 0; vi < pos.count; vi++) {
+        const vx = pos.getX(vi);
+        const origY = pos.getY(vi);
+        const vz = pos.getZ(vi);
+        const r = Math.hypot(vx, vz);
+        const td = terrainDelta(vx, vz);
+
+        const hFrac = Math.max(0, Math.min(1, (origY + 0.075) / 1.05));
+        // Prominent 0.74-0.90m cracked rock mound crown tapering gently all the way into the sand at r~2.35m
+        const radialSlope = Math.pow(Math.max(0, 1 - Math.max(0, r - 0.42) / 2.02), 1.02);
+        const microBump =
+          Math.sin(vx * 3.7 + phase) * 0.025 + Math.cos(vz * 4.1 - phase) * 0.02;
+        const crownY = td + (0.78 + wedgeHeightBoost) * radialSlope + microBump - 0.04 * (1 - radialSlope);
+        const baseY = td - 0.28;
+        const finalY = baseY + (crownY - baseY) * hFrac;
+        pos.setY(vi, finalY);
+
+        if (uv) {
+          uv.setXY(vi, vx * 0.36 + 0.5, vz * 0.36 + 0.5);
+        }
+
+        // Crisp sun-baked pale sandstone across top faces, wet glossy dark oil stain deep down inside the crack walls!
+        const wallDark = (1 - smoothstep(0.18, 0.72, hFrac)) * 0.72;
+        const innerOilLip = (1 - smoothstep(0.42, 0.82, r)) * (1 - hFrac * 0.65) * 0.65;
+        const outerSandBlend = smoothstep(1.65, 2.32, r) * 0.45;
+        tmpCol.copy(colStoneTop).lerp(colStoneOuterBlend, outerSandBlend);
+        tmpCol.lerp(colStoneLipOil, Math.min(0.86, Math.max(wallDark, innerOilLip)));
+        cols[vi * 3] = tmpCol.r;
+        cols[vi * 3 + 1] = tmpCol.g;
+        cols[vi * 3 + 2] = tmpCol.b;
+      }
+
+      wGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      wGeo.computeVertexNormals();
+
+      const wMesh = new THREE.Mesh(wGeo, slabMat);
+      wMesh.castShadow = true;
+      wMesh.receiveShadow = true;
+      staticStoneGroup.add(wMesh);
+    }
+
+    // Scattered half-buried weathered cobbles blending the outer stone mound seamlessly into surrounding sand/earth
+    const cobbleMat = new THREE.MeshStandardMaterial({
+      color: isSandy ? '#b2a896' : '#8a8c84',
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+    for (let ci = 0; ci < 8; ci++) {
+      const ca = (ci / 8) * Math.PI * 2 + rand() * 0.45;
+      const cr = 1.98 + rand() * 0.58;
+      const cx = Math.cos(ca) * cr;
+      const cz = Math.sin(ca) * cr;
+      const cobble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.15 + rand() * 0.13, 0), cobbleMat);
+      cobble.scale.set(1.25 + rand() * 0.4, 0.38 + rand() * 0.18, 0.95 + rand() * 0.35);
+      cobble.position.set(cx, terrainDelta(cx, cz) + 0.01, cz);
+      cobble.rotation.set(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4);
+      cobble.castShadow = true;
+      cobble.receiveShadow = true;
+      staticStoneGroup.add(cobble);
+    }
+
+    optimizeStaticGroup(staticStoneGroup, false);
+    moundRoot.add(staticStoneGroup);
+
+    // 3. Deep Jet-Black Glossy Crude Oil Pool Seated Down Inside the Central Fissure & Radial Cracks
+    const liquidGeo = new THREE.PlaneGeometry(4.0, 4.0, 26, 26);
+    liquidGeo.rotateX(-Math.PI / 2);
+    const lPos = liquidGeo.attributes.position;
+
+    for (let i = 0; i < lPos.count; i++) {
+      const vx = lPos.getX(i);
+      const vz = lPos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      const td = terrainDelta(vx, vz);
+      const cf = getCrackFactor(vx, vz);
+      if (cf < 1.55 && r < 2.0) {
+        // Sit visibly deep inside the fractured rock cracks (~0.45m below the elevated stone lips)
+        const poolY = td + 0.28 - smoothstep(0.65, 1.9, r) * 0.14;
+        lPos.setY(i, poolY);
+      } else {
+        lPos.setY(i, td - 0.18);
+      }
+    }
+    liquidGeo.computeVertexNormals();
+
+    const baseEmissive = 0.08;
+    const liquidMat = new THREE.MeshStandardMaterial({
+      color: '#030405',
+      emissive: '#061012',
+      emissiveIntensity: baseEmissive,
+      roughness: 0.03,
+      metalness: 0.72,
+    });
+    const liquidMesh = new THREE.Mesh(liquidGeo, liquidMat);
+    liquidMesh.receiveShadow = true;
+    moundRoot.add(liquidMesh);
+
+    // Subtle dark glossy surface ripples across the black crude oil pool
+    const ripples: THREE.Mesh[] = [];
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.09, 0.13, 20),
+        new THREE.MeshBasicMaterial({
+          color: '#223136',
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.295;
+      moundRoot.add(ring);
+      ripples.push(ring);
+    }
+
+    // 4. Little Animated Pulsing Jet-Black Crude Oil Spurt & Splashing Droplets Erupting Out of the Middle!
+    const oilSpurtGroup = new THREE.Group();
+    oilSpurtGroup.position.set(0, 0.27, 0);
+
+    // Glossy pitch-black crude oil with a subtle iridescent dark petrol-emerald sheen on the geyser crest
+    const spurtCoreMat = new THREE.MeshStandardMaterial({
+      color: '#030405',
+      emissive: '#08201a',
+      emissiveIntensity: 0.2,
+      roughness: 0.025,
+      metalness: 0.88,
+    });
+
+    const coreProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0.16, 0.0),
+      new THREE.Vector2(0.105, 0.14),
+      new THREE.Vector2(0.075, 0.34),
+      new THREE.Vector2(0.105, 0.56),
+      new THREE.Vector2(0.085, 0.74),
+      new THREE.Vector2(0.135, 0.92),
+      new THREE.Vector2(0.085, 1.04),
+      new THREE.Vector2(0.015, 1.12),
+    ];
+    const oilCoreMesh = new THREE.Mesh(new THREE.LatheGeometry(coreProfile, 14), spurtCoreMat);
+    oilCoreMesh.castShadow = true;
+    oilSpurtGroup.add(oilCoreMesh);
+
+    // Frothy bubbling obsidian oil swell collar right where the little spurt erupts from the fissure pool
+    const oilCollarMesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8), spurtCoreMat);
+    oilCollarMesh.scale.set(1.15, 0.36, 1.15);
+    oilCollarMesh.position.y = 0.03;
+    oilSpurtGroup.add(oilCollarMesh);
+
+    // 10 small glistening dark crude oil droplets arcing upward & splashing back into the dark cracks
+    const oilDrops: Array<{ mesh: THREE.Mesh; angle: number; speed: number; reach: number; peakH: number; offset: number }> = [];
+    const dropGeo = new THREE.SphereGeometry(0.044, 8, 6);
+    for (let di = 0; di < 10; di++) {
+      const dm = new THREE.Mesh(dropGeo, spurtCoreMat);
+      oilSpurtGroup.add(dm);
+      oilDrops.push({
+        mesh: dm,
+        angle: (di / 10) * Math.PI * 2 + (di % 3) * 0.28,
+        speed: 0.82 + (di % 4) * 0.15,
+        reach: 0.16 + (di % 3) * 0.13,
+        peakH: 0.68 + (di % 4) * 0.18,
+        offset: di / 10,
+      });
+    }
+    moundRoot.add(oilSpurtGroup);
+
+    // 5. Low-Profile Marathon Survey Stake (OIL + Purity) anchored cleanly on the outer rim
+    const stakeX = 2.02;
+    const stakeZ = 1.54;
+    const stakeGroundY = getTerrainHeight(wx + stakeX, wz + stakeZ) - centerH;
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.85, 6),
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, metalness: 0.6 })
+    );
+    pole.position.set(stakeX, stakeGroundY + 0.42, stakeZ);
+    group.add(pole);
+
+    const signTex = createMarathonPanelTexture({
+      bg: '#14171c',
+      fg: MARATHON_PALETTE.chalkWhite,
+      accent: MARATHON_PALETTE.acidLime,
+      code: prof.label,
+      subcode: node.purity.toUpperCase(),
+    });
+    const signPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.24, 0.04),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.42 })
+    );
+    signPlate.position.set(stakeX, stakeGroundY + 0.82, stakeZ);
+    signPlate.rotation.y = -0.35;
+    group.add(signPlate);
+
+    group.userData.fluidAnim = {
+      isGas: false,
+      isOil: true,
+      phase,
+      liquidMesh,
+      liquidBaseY: 0,
+      liquidMat,
+      baseEmissive,
+      ripples,
+      oilSpurtGroup,
+      oilCoreMesh,
+      oilCollarMesh,
+      oilDrops,
+    };
+
+    return group;
+  }
+
+  /**
    * Sculpted elevated earthen ground mound split open by a branching fissure crack
    * revealing the glossy colored liquid (Water, Synthetic Crude Oil, etc.) or pressurized gas beneath.
    */
@@ -5629,6 +6143,9 @@ export class WorldRenderer {
     },
     isGas: boolean
   ): THREE.Group {
+    if (node.resource === 'fld_crude') {
+      return this.createCrudeOilNodeMesh(node, prof);
+    }
     const group = new THREE.Group();
     const moundRoot = new THREE.Group();
 
