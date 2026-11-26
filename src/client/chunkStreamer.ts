@@ -7782,14 +7782,15 @@ export class WorldChunkStreamer {
       underCore.castShadow = true;
       bridge.add(underCore);
 
+      const haunchLen = Math.min(13.5, cb.length * 0.26);
       for (const endSign of [-1, 1]) {
-        // Tapered rocky arch brackets anchoring each bridge end deep into opposing canyon walls
+        // Tapered rocky arch brackets anchoring each bridge end deep into opposing sheer canyon walls
         const haunch = new THREE.Mesh(
-          new THREE.BoxGeometry(cb.length * 0.28, cb.thickness * 2.2, cb.width * 1.08),
+          new THREE.BoxGeometry(haunchLen, cb.thickness * 2.8, cb.width * 1.08),
           bridgeUnderMat
         );
-        haunch.position.set(endSign * cb.length * 0.38, -cb.thickness * 1.45, 0);
-        haunch.rotation.z = endSign * 0.26;
+        haunch.position.set(endSign * (cb.length * 0.5 - haunchLen * 0.42), -cb.thickness * 2.05, 0);
+        haunch.rotation.z = endSign * 0.24;
         haunch.castShadow = true;
         bridge.add(haunch);
       }

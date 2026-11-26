@@ -228,14 +228,14 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'spire_cliffs') {
-  // Standing directly atop the elevated walkable natural limestone canyon skybridge (cb_central_1, y=46.0m)
-  // overlooking the high-altitude Maze Canyon, monolithic pillars & sweeping 55–64m highland plateaus!
-  const sx = -348;
-  const sz = -36;
-  const sy = 46.0 + PLAYER_EYE_HEIGHT;
+  // Standing directly atop the elevated walkable natural limestone canyon skybridge (cb_central_1, y=63.85m)
+  // overlooking the high-altitude Maze Canyon, aligned stone skybridges, monolithic pillars & waterfalls!
+  const sx = -352;
+  const sz = -27;
+  const sy = 63.85 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 1.25;
-  controller.pitch = -0.06;
+  controller.yaw = 0.85;
+  controller.pitch = -0.1;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'cliff_waterfall') {

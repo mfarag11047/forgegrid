@@ -1024,10 +1024,10 @@ export const CLIFF_MONOLITHS: CliffMonolithDef[] = [
   { id: 'cm_front_2', x: -236, z: 74, rotY: -0.42, width: 11.2, depth: 9.8, height: 38, tone: 'olive_slate' },
   { id: 'cm_front_3', x: -206, z: 148, rotY: 0.85, width: 10.8, depth: 9.4, height: 34, tone: 'charcoal' },
   { id: 'cm_front_4', x: -188, z: 268, rotY: -0.65, width: 11.6, depth: 10.2, height: 40, tone: 'charcoal' },
-  // High-Altitude Maze Canyon interior monolith pillars (rising from the ~25m elevated canyon floor!)
-  { id: 'cm_hero_1', x: -363, z: -26, rotY: 0.22, width: 7.8, depth: 6.8, height: 36, tone: 'limestone' },
-  { id: 'cm_hero_2', x: -344, z: -49, rotY: 0.85, width: 7.2, depth: 6.4, height: 40, tone: 'olive_slate' },
-  { id: 'cm_hero_3', x: -378, z: -50, rotY: -0.45, width: 8.0, depth: 7.0, height: 42, tone: 'limestone' },
+  // High-Altitude Maze Canyon interior monolith pillars (rising from the ~25m elevated canyon floor, flanking the skybridges!)
+  { id: 'cm_hero_1', x: -365, z: -28, rotY: 0.22, width: 7.8, depth: 6.8, height: 36, tone: 'limestone' },
+  { id: 'cm_hero_2', x: -348, z: -50, rotY: 0.85, width: 7.2, depth: 6.4, height: 40, tone: 'olive_slate' },
+  { id: 'cm_hero_3', x: -396, z: -46, rotY: -0.45, width: 8.0, depth: 7.0, height: 42, tone: 'limestone' },
   { id: 'cm_hero_4', x: -332, z: -18, rotY: 1.25, width: 7.0, depth: 6.2, height: 34, tone: 'olive_slate' },
   // Highland Waterfall Amphitheater towering dark-charcoal flanking cliff bastions
   { id: 'cm_wf_north', x: -436, z: -42, rotY: 0.3, width: 11.5, depth: 10.0, height: 42, tone: 'charcoal' },
@@ -1042,20 +1042,20 @@ export const CLIFF_MONOLITHS: CliffMonolithDef[] = [
 ];
 
 /**
- * 5 Walkable Natural Weathered-Limestone Stone Canyon Skybridges spanning across the
- * elevated High-Altitude Maze Canyon chasms (44–50m above spawn sea level!).
+ * 5 Walkable Natural Weathered-Limestone Stone Canyon Skybridges anchored flush between opposing
+ * elevated Western Highland Maze Canyon rims (~62–64m plateaus spanning ~39m over the ~24.5m canyon floor!).
  */
 export const CLIFF_BRIDGES: CliffBridgeDef[] = [
-  // Hero central Maze Canyon natural stone skybridge spanning N-S across the elevated canyon!
-  { id: 'cb_central_1', x: -348, z: -38, rotY: Math.PI * 0.5 + 0.08, length: 34, width: 5.4, deckY: 46.0, thickness: 3.0 },
-  // Western gorge skybridge spanning N-S toward the elevated Grand West Waterfall Amphitheater
-  { id: 'cb_central_2', x: -392, z: -48, rotY: Math.PI * 0.5 - 0.14, length: 34, width: 5.0, deckY: 48.5, thickness: 3.0 },
-  // North Gorge natural stone span crossing E-W across Canyon B
-  { id: 'cb_north_1', x: -358, z: -76, rotY: 0.06, length: 34, width: 5.2, deckY: 47.0, thickness: 3.0 },
-  // South Canyon natural stone span crossing E-W across Canyon B
-  { id: 'cb_south_1', x: -352, z: 2, rotY: -0.1, length: 34, width: 5.2, deckY: 45.5, thickness: 3.0 },
-  // Eastern Highland canyon rim arch bridge
-  { id: 'cb_east_1', x: -318, z: -34, rotY: Math.PI * 0.5 - 0.06, length: 34, width: 5.4, deckY: 44.5, thickness: 2.8 },
+  // 1. Hero central Maze Canyon natural stone skybridge spanning diagonally SW (-368,-4) to NE (-336,-50) across the central chasm!
+  { id: 'cb_central_1', x: -352.0, z: -27.0, rotY: 0.963, length: 56.0, width: 5.6, deckY: 63.85, thickness: 3.4 },
+  // 2. Western Gorge skybridge spanning NNW (-389,-71) to SSE (-374,-2) overlooking the Grand West Waterfall Amphitheater
+  { id: 'cb_central_2', x: -381.5, z: -36.5, rotY: -1.3568, length: 70.6, width: 5.4, deckY: 63.0, thickness: 3.6 },
+  // 3. North Gorge natural stone span crossing E-W across Canyon B from (-389,-75) to (-345,-75) facing the North Gorge Waterfall
+  { id: 'cb_north_1', x: -367.0, z: -75.0, rotY: 0.0, length: 44.0, width: 5.2, deckY: 63.0, thickness: 3.2 },
+  // 4. South Canyon natural stone span crossing E-W across Canyon B from (-366,4) to (-319,4)
+  { id: 'cb_south_1', x: -342.5, z: 4.0, rotY: 0.0, length: 47.0, width: 5.2, deckY: 63.85, thickness: 3.2 },
+  // 5. Eastern Highland canyon rim skybridge crossing N-S across East Canyon A from (-320,-47) to (-320,2)
+  { id: 'cb_east_1', x: -320.0, z: -22.5, rotY: -Math.PI * 0.5, length: 49.0, width: 5.4, deckY: 63.85, thickness: 3.2 },
 ];
 
 /**
