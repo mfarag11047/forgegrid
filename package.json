@@ -7,6 +7,8 @@
     "dev": "vite --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5173",
+    "promote:stable": "node scripts/promote-stable.mjs",
+    "stable": "node scripts/serve-stable.mjs",
     "test:dag": "tsx scripts/test-dag.ts"
   },
   "dependencies": {

@@ -3495,6 +3495,16 @@ export class WorldChunkStreamer {
     });
   }
 
+  /** Unloads all streamed chunks so loading an older/newer save state cleanly restores exact tree/rock destruction. */
+  public resetAllChunks(): void {
+    for (const [key, chunk] of Array.from(this.chunks.entries())) {
+      this.unloadChunk(key, chunk);
+    }
+    this.stats.loadedChunks = 0;
+    this.stats.visibleChunks = 0;
+    this.stats.detailChunks = 0;
+  }
+
   private unloadChunk(key: string, chunk: LoadedChunk): void {
     this.scene.remove(chunk.root);
     for (const d of chunk.disposables) {

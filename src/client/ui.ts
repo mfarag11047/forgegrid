@@ -1,5 +1,6 @@
 import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { computeRatePerMin, FACTION_COLORS, ItemForm, MACHINE_PORT_LIMITS } from '../data/schema';
+import { AppChannel, formatPlaytime, SaveSlotMeta } from '../shared/saveState';
 import {
   BODY_EQUIPMENT_SLOTS,
   createDefaultPlayerEquipment,
@@ -77,7 +78,25 @@ import {
 } from '../shared/worldMap';
 import { MapHoverInfo, MapLayerVisibility, WorldMapRenderer } from './worldMapCanvas';
 
-export type RunnerHubTab = 'inventory' | 'map';
+export type RunnerHubTab = 'inventory' | 'map' | 'saves';
+
+export interface SaveUiBridge {
+  channel: AppChannel;
+  buildCommit: string;
+  buildTime: string;
+  getPlaytimeSec: () => number;
+  listSlots: () => SaveSlotMeta[];
+  getStorageBytes: () => number;
+  onQuickSave: () => void;
+  onQuickLoad: () => void;
+  onSaveNamed: (name: string) => void;
+  onOverwriteSlot: (slotId: string) => void;
+  onLoadSlot: (slotId: string) => void;
+  onExportSlot: (slotId: string) => void;
+  onDeleteSlot: (slotId: string) => void;
+  onImportFile: (file: File) => void;
+  onNewRun: (mode: 'survival' | 'sandbox') => void;
+}
 
 export type HandItemId =
   | 'chisel'
@@ -249,6 +268,7 @@ export class GameUI {
   private dismantleRingEl = document.getElementById('dismantle-ring')!;
   private dismantleRingFillEl = document.getElementById('dismantle-ring-fill') as unknown as SVGCircleElement;
   private controlsHelpEl = document.getElementById('controls-help')!;
+  private channelBadgeEl = document.getElementById('channel-badge')!;
   private inputBadgeEl = document.getElementById('input-mode-badge')!;
   private toastEl = document.getElementById('toast')!;
   private statGasEl = document.getElementById('stat-gas')!;
@@ -275,9 +295,20 @@ export class GameUI {
   private craftModal = document.getElementById('craft-modal')!;
   private hubTabInventoryBtn = document.getElementById('btn-hub-tab-inventory') as HTMLButtonElement;
   private hubTabMapBtn = document.getElementById('btn-hub-tab-map') as HTMLButtonElement;
+  private hubTabSavesBtn = document.getElementById('btn-hub-tab-saves') as HTMLButtonElement;
   private hubMapExploredBadgeEl = document.getElementById('hub-map-explored-badge')!;
+  private hubSavesCountBadgeEl = document.getElementById('hub-saves-count-badge')!;
   private hubViewInventoryEl = document.getElementById('hub-view-inventory')!;
   private hubViewMapEl = document.getElementById('hub-view-map')!;
+  private hubViewSavesEl = document.getElementById('hub-view-saves')!;
+  private savesChannelPillEl = document.getElementById('saves-channel-pill')!;
+  private savesStorageMetaEl = document.getElementById('saves-storage-meta')!;
+  private savesSlotNameInputEl = document.getElementById('input-save-slot-name') as HTMLInputElement;
+  private savesImportFileInputEl = document.getElementById('input-import-save-file') as HTMLInputElement;
+  private savesSlotListEl = document.getElementById('saves-slot-list')!;
+  private savesSessionSummaryEl = document.getElementById('saves-session-summary')!;
+  private savesChannelGuideEl = document.getElementById('saves-channel-guide')!;
+  private saveBridge: SaveUiBridge | null = null;
   private mapCanvasEl = document.getElementById('tactical-map-canvas') as HTMLCanvasElement;
   private mapHudBiomeEl = document.getElementById('map-hud-biome')!;
   private mapHudCoordsEl = document.getElementById('map-hud-coords')!;
@@ -384,6 +415,42 @@ export class GameUI {
     });
     this.hubTabMapBtn.addEventListener('click', () => {
       this.setRunnerHubTab('map', this.transport.getWorldState());
+    });
+    this.hubTabSavesBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('saves', this.transport.getWorldState());
+    });
+
+    document.getElementById('btn-save-quick')!.addEventListener('click', () => {
+      this.saveBridge?.onQuickSave();
+    });
+    document.getElementById('btn-load-quick')!.addEventListener('click', () => {
+      this.saveBridge?.onQuickLoad();
+    });
+    document.getElementById('btn-import-save')!.addEventListener('click', () => {
+      this.savesImportFileInputEl.value = '';
+      this.savesImportFileInputEl.click();
+    });
+    this.savesImportFileInputEl.addEventListener('change', () => {
+      const file = this.savesImportFileInputEl.files?.[0];
+      if (file) this.saveBridge?.onImportFile(file);
+    });
+    const submitNamedSave = () => {
+      const val = this.savesSlotNameInputEl.value.trim();
+      this.saveBridge?.onSaveNamed(val);
+      this.savesSlotNameInputEl.value = '';
+    };
+    document.getElementById('btn-create-named-save')!.addEventListener('click', submitNamedSave);
+    this.savesSlotNameInputEl.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitNamedSave();
+      }
+    });
+    document.getElementById('btn-new-survival-run')!.addEventListener('click', () => {
+      this.saveBridge?.onNewRun('survival');
+    });
+    document.getElementById('btn-new-sandbox-run')!.addEventListener('click', () => {
+      this.saveBridge?.onNewRun('sandbox');
     });
 
     this.mapRenderer = new WorldMapRenderer(
@@ -750,7 +817,53 @@ export class GameUI {
   }
 
   public isSearchFocused(): boolean {
-    return document.activeElement === this.buildSearchEl || document.activeElement === this.directorySearchEl;
+    return (
+      document.activeElement === this.buildSearchEl ||
+      document.activeElement === this.directorySearchEl ||
+      document.activeElement === this.savesSlotNameInputEl
+    );
+  }
+
+  public setSaveBridge(bridge: SaveUiBridge): void {
+    this.saveBridge = bridge;
+    this.updateChannelBadge(this.transport.getWorldState());
+    this.updateSavesCountBadge();
+  }
+
+  public updateChannelBadge(state: WorldState): void {
+    const channel = this.saveBridge?.channel ?? 'dev';
+    const mode = state.gameMode ?? (state.progression.sandboxUnlockAll ? 'sandbox' : 'survival');
+    const commit = this.saveBridge?.buildCommit ?? 'dev-live';
+    const label = `${channel === 'stable' ? 'STABLE' : 'DEV'} • ${mode === 'survival' ? 'SURVIVAL' : 'SANDBOX'}`;
+    this.channelBadgeEl.textContent = label;
+    this.channelBadgeEl.className = `badge channel-badge ${channel}`;
+    this.channelBadgeEl.title =
+      channel === 'stable'
+        ? `Frozen Stable Playtest Build (${commit}) — Saves isolated on :5174`
+        : `Live Dev Build (${commit}) — Immediate HMR updates on :5173`;
+    this.savesChannelPillEl.textContent = label;
+  }
+
+  public updateSavesCountBadge(): void {
+    const count = this.saveBridge ? this.saveBridge.listSlots().length : 0;
+    this.hubSavesCountBadgeEl.textContent = String(count);
+  }
+
+  public resetAfterWorldLoad(state: WorldState): void {
+    this.lastRocketLaunchSeq = state.progression.orbitalRocket?.launchSeq ?? 0;
+    this.lastRocketPhase = state.progression.orbitalRocket?.phase ?? 'docked';
+    this.lastCraftInvSig = '';
+    this.lastInspectorSig = '';
+    this.lastDirectorySig = '';
+    this.lastMapSidebarSig = '';
+    this.mapCenteredOnce = false;
+    this.wasInToxicGas = false;
+    this.wasInRadiation = false;
+    this.updateChannelBadge(state);
+    this.updateSavesCountBadge();
+    if (this.craftOpen && this.activeHubTab === 'saves') {
+      this.renderSavesPanel(state);
+    }
   }
 
   public setInputMode(mode: InputMode): void {
@@ -932,22 +1045,31 @@ export class GameUI {
 
   public cycleRunnerHubTab(state: WorldState): void {
     if (!this.craftOpen) return;
-    this.setRunnerHubTab(this.activeHubTab === 'inventory' ? 'map' : 'inventory', state);
+    const order: RunnerHubTab[] = ['inventory', 'map', 'saves'];
+    const idx = order.indexOf(this.activeHubTab);
+    this.setRunnerHubTab(order[(idx + 1) % order.length], state);
   }
 
   private applyHubTab(state: WorldState): void {
+    const isInv = this.activeHubTab === 'inventory';
     const isMap = this.activeHubTab === 'map';
-    this.hubTabInventoryBtn.classList.toggle('active', !isMap);
-    this.hubTabInventoryBtn.setAttribute('aria-selected', String(!isMap));
+    const isSaves = this.activeHubTab === 'saves';
+
+    this.hubTabInventoryBtn.classList.toggle('active', isInv);
+    this.hubTabInventoryBtn.setAttribute('aria-selected', String(isInv));
     this.hubTabMapBtn.classList.toggle('active', isMap);
     this.hubTabMapBtn.setAttribute('aria-selected', String(isMap));
+    this.hubTabSavesBtn.classList.toggle('active', isSaves);
+    this.hubTabSavesBtn.setAttribute('aria-selected', String(isSaves));
 
-    this.hubViewInventoryEl.classList.toggle('hidden', isMap);
+    this.hubViewInventoryEl.classList.toggle('hidden', !isInv);
     this.hubViewMapEl.classList.toggle('hidden', !isMap);
+    this.hubViewSavesEl.classList.toggle('hidden', !isSaves);
     this.mapHoverTooltipEl.classList.add('hidden');
 
     const pct = Math.round(this.worldMap.getExploredRatio() * 100);
     this.hubMapExploredBadgeEl.textContent = `${pct}%`;
+    this.updateSavesCountBadge();
 
     if (isMap) {
       if (!this.mapCenteredOnce) {
@@ -956,10 +1078,127 @@ export class GameUI {
       }
       this.renderMapSidebar();
       this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);
+    } else if (isSaves) {
+      this.renderSavesPanel(state);
     } else {
       this.renderCraftModal(state);
     }
     this.renderControlsHelp();
+  }
+
+  public renderSavesPanel(state: WorldState): void {
+    if (!this.saveBridge) return;
+    const bridge = this.saveBridge;
+    const slots = bridge.listSlots();
+    const kb = Math.round(bridge.getStorageBytes() / 1024);
+    const mode = state.gameMode ?? (state.progression.sandboxUnlockAll ? 'sandbox' : 'survival');
+
+    this.updateChannelBadge(state);
+    this.updateSavesCountBadge();
+    this.savesStorageMetaEl.textContent = `${slots.length} SLOT${slots.length === 1 ? '' : 'S'} • ${kb} KB`;
+
+    const commitDisplay = bridge.buildCommit || 'dev-live';
+    const buildTimeStr = bridge.buildTime
+      ? new Date(bridge.buildTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : 'Live HMR';
+
+    this.savesSessionSummaryEl.innerHTML = `
+      <div class="saves-kv">
+        <div class="saves-kv-label">Channel</div>
+        <div class="saves-kv-val" style="color:${bridge.channel === 'stable' ? '#b8e617' : '#f97316'}">${bridge.channel.toUpperCase()} (${bridge.channel === 'stable' ? ':5174' : ':5173'})</div>
+      </div>
+      <div class="saves-kv">
+        <div class="saves-kv-label">Active Run Mode</div>
+        <div class="saves-kv-val">${mode === 'survival' ? 'SURVIVAL (LIMITED)' : 'SANDBOX (DEV)'}</div>
+      </div>
+      <div class="saves-kv">
+        <div class="saves-kv-label">Build Snapshot</div>
+        <div class="saves-kv-val">${commitDisplay} • ${buildTimeStr}</div>
+      </div>
+      <div class="saves-kv">
+        <div class="saves-kv-label">Session Playtime</div>
+        <div class="saves-kv-val">${formatPlaytime(bridge.getPlaytimeSec())} • P${state.progression.orbitalPhase}</div>
+      </div>
+    `;
+
+    this.savesChannelGuideEl.innerHTML =
+      bridge.channel === 'stable'
+        ? `<strong>STABLE PLAYTEST (:5174)</strong><br/>Frozen Survival build with isolated save states &amp; 2-min auto-save. Your saves auto-resume on launch and auto-migrate when you push updates from Dev.<br/><br/>To pull latest Dev updates into Stable:<br/><code>npm.cmd run promote:stable</code>`
+        : `<strong>LIVE DEV SANDBOX (:5173)</strong><br/>Immediate HMR updates &amp; unlock-all Sandbox testing. Saves here are isolated from your Stable Survival runs.<br/><br/>When ready to push Dev updates to Stable (:5174):<br/><code>npm.cmd run promote:stable</code>`;
+
+    this.savesSlotListEl.innerHTML = '';
+    if (slots.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'saves-empty';
+      empty.textContent = 'No save states yet. Press [F6] for Quick Save or create a named slot above.';
+      this.savesSlotListEl.appendChild(empty);
+      return;
+    }
+
+    for (const slot of slots) {
+      const row = document.createElement('div');
+      row.className = `save-slot-row${slot.isAutoSave ? ' autosave' : slot.isQuickSave ? ' quicksave' : ''}`;
+
+      const info = document.createElement('div');
+      info.className = 'save-slot-info';
+
+      const savedDate = slot.savedAtIso
+        ? new Date(slot.savedAtIso).toLocaleString([], {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '—';
+
+      const pills: string[] = [];
+      if (slot.isAutoSave) pills.push('<span class="save-pill auto">AUTO</span>');
+      if (slot.isQuickSave) pills.push('<span class="save-pill auto">QUICK</span>');
+      pills.push(
+        `<span class="save-pill ${slot.gameMode}">${slot.gameMode === 'survival' ? 'SURVIVAL' : 'SANDBOX'}</span>`
+      );
+
+      info.innerHTML = `
+        <div class="save-slot-title-line">
+          <span class="save-slot-name"></span>
+          ${pills.join('')}
+        </div>
+        <div class="save-slot-stats">
+          DCON-P${slot.orbitalPhase} • ${slot.buildingCount} Bldgs • ${slot.exploredPct}% Recon • ${formatPlaytime(slot.playtimeSec)} • ${savedDate} • ${slot.buildCommit}
+        </div>
+      `;
+      info.querySelector('.save-slot-name')!.textContent = slot.name;
+
+      const actions = document.createElement('div');
+      actions.className = 'save-slot-actions';
+
+      const loadBtn = document.createElement('button');
+      loadBtn.className = 'btn primary';
+      loadBtn.textContent = 'Load';
+      loadBtn.addEventListener('click', () => bridge.onLoadSlot(slot.id));
+
+      const overwriteBtn = document.createElement('button');
+      overwriteBtn.className = 'btn secondary';
+      overwriteBtn.textContent = 'Save';
+      overwriteBtn.title = 'Overwrite this slot with current world state';
+      overwriteBtn.addEventListener('click', () => bridge.onOverwriteSlot(slot.id));
+
+      const exportBtn = document.createElement('button');
+      exportBtn.className = 'btn secondary';
+      exportBtn.textContent = 'JSON';
+      exportBtn.title = 'Download .forgegrid.json backup file';
+      exportBtn.addEventListener('click', () => bridge.onExportSlot(slot.id));
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn danger';
+      delBtn.textContent = 'Del';
+      delBtn.title = 'Delete this save slot';
+      delBtn.addEventListener('click', () => bridge.onDeleteSlot(slot.id));
+
+      actions.append(loadBtn, overwriteBtn, exportBtn, delBtn);
+      row.append(info, actions);
+      this.savesSlotListEl.appendChild(row);
+    }
   }
 
   /** Renders live 60 FPS Tactical Map canvas, scan wave animations, and Runner telemetry strip while map view is open. */

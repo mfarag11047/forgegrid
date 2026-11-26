@@ -3574,3 +3574,255 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
   outline-offset: 1px;
   box-shadow: 0 0 12px rgba(184, 230, 23, 0.45) !important;
 }
+
+/* Dual-Channel HUD Badge (DEV vs STABLE) */
+.brand .channel-badge.dev {
+  color: #f97316;
+  background: rgba(249, 115, 22, 0.16);
+  border: 1px solid rgba(249, 115, 22, 0.52);
+}
+
+.brand .channel-badge.stable {
+  color: #14181f;
+  background: #b8e617;
+  border: 1px solid #b8e617;
+  font-weight: 800;
+}
+
+/* Runner Terminal 03 SAVES View */
+.saves-hub-shell {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 14px;
+  height: calc(100% - 56px);
+  min-height: 0;
+}
+
+.saves-main-card,
+.saves-info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.saves-meta-text {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #9aa4ae;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.saves-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saves-create-row {
+  display: flex;
+  gap: 8px;
+}
+
+.saves-create-row input {
+  flex: 1;
+  background: #0d1117;
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  border-radius: 2px;
+  color: #eceff2;
+  padding: 8px 11px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  user-select: text;
+}
+
+.saves-create-row input:focus {
+  outline: none;
+  border-color: #b8e617;
+}
+
+.saves-slot-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.save-slot-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(13, 17, 23, 0.85);
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-left: 3px solid #15d4b6;
+  border-radius: 2px;
+}
+
+.save-slot-row.autosave {
+  border-left-color: #b8e617;
+}
+
+.save-slot-row.quicksave {
+  border-left-color: #f97316;
+}
+
+.save-slot-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.save-slot-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.save-slot-name {
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #eceff2;
+}
+
+.save-pill {
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 2px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.save-pill.survival {
+  background: rgba(184, 230, 23, 0.18);
+  color: #b8e617;
+  border: 1px solid rgba(184, 230, 23, 0.45);
+}
+
+.save-pill.sandbox {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fb923c;
+  border: 1px solid rgba(249, 115, 22, 0.45);
+}
+
+.save-pill.auto {
+  background: rgba(21, 212, 182, 0.18);
+  color: #15d4b6;
+  border: 1px solid rgba(21, 212, 182, 0.45);
+}
+
+.save-slot-stats {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #9aa4ae;
+}
+
+.save-slot-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.save-slot-actions .btn {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.save-slot-actions .btn.danger {
+  background: rgba(230, 46, 77, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(230, 46, 77, 0.55);
+}
+
+.save-slot-actions .btn.danger:hover {
+  background: #e62e4d;
+  color: #fff;
+}
+
+.saves-empty {
+  padding: 26px 16px;
+  text-align: center;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  color: #8b95a3;
+  border: 1px dashed rgba(236, 239, 242, 0.18);
+  border-radius: 2px;
+}
+
+.saves-session-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.saves-kv {
+  background: rgba(13, 17, 23, 0.85);
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  padding: 8px 10px;
+  border-radius: 2px;
+  font-family: Consolas, monospace;
+}
+
+.saves-kv-label {
+  font-size: 10px;
+  color: #8b95a3;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.saves-kv-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #eceff2;
+  margin-top: 2px;
+}
+
+.saves-section-title {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #b8e617;
+  margin-top: 2px;
+}
+
+.saves-new-run-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saves-channel-guide {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #b8c2cc;
+  background: rgba(13, 17, 23, 0.82);
+  border: 1px solid rgba(21, 212, 182, 0.25);
+  border-left: 3px solid #15d4b6;
+  padding: 10px 12px;
+  border-radius: 2px;
+}
+
+.saves-channel-guide code {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 6px;
+  background: #14181f;
+  border: 1px solid rgba(184, 230, 23, 0.4);
+  color: #b8e617;
+  border-radius: 2px;
+  user-select: text;
+}

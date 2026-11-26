@@ -457,4 +457,100 @@ export class WorldMapTracker {
   public getWaypoint(): MapWaypoint | null {
     return this.waypoint;
   }
+
+  /** Clears all exploration fog, discovered biomes, scanned nodes, and active waypoint (for New Game). */
+  public reset(): void {
+    this.fogGrid.fill(0);
+    this.exploredPlayableCells = 0;
+    this.discoveredBiomes.clear();
+    this.scannedNodes.clear();
+    this.scanWave = null;
+    this.waypoint = null;
+    this.lastRevealX = Number.NaN;
+    this.lastRevealZ = Number.NaN;
+    this.fogVersion++;
+  }
+
+  /** Serializes Fog of War (compact RLE), discovered biomes, scanned nodes, and waypoint for Save States. */
+  public exportSnapshot(): WorldMapSnapshot {
+    const fogRle: number[] = [];
+    const grid = this.fogGrid;
+    const len = grid.length;
+    let i = 0;
+    while (i < len) {
+      const val = grid[i];
+      let run = 1;
+      while (i + run < len && grid[i + run] === val) {
+        run++;
+      }
+      fogRle.push(run, val);
+      i += run;
+    }
+    return {
+      gridSize: FOG_GRID_SIZE,
+      fogRle,
+      discoveredBiomes: this.getDiscoveredBiomes(),
+      scannedNodes: this.getScannedNodes().map((n) => ({ ...n })),
+      waypoint: this.waypoint ? { ...this.waypoint } : null,
+    };
+  }
+
+  /** Restores Fog of War, discovered biomes, scanned nodes, and waypoint from a Save State snapshot. */
+  public importSnapshot(snap: WorldMapSnapshot | null | undefined): void {
+    this.reset();
+    if (!snap) return;
+
+    const grid = this.fogGrid;
+    const maxLen = grid.length;
+    if (Array.isArray(snap.fogRle) && snap.gridSize === FOG_GRID_SIZE) {
+      let cursor = 0;
+      for (let idx = 0; idx + 1 < snap.fogRle.length && cursor < maxLen; idx += 2) {
+        const count = Math.max(0, Math.floor(Number(snap.fogRle[idx]) || 0));
+        const val = Math.max(0, Math.min(255, Math.floor(Number(snap.fogRle[idx + 1]) || 0)));
+        const end = Math.min(maxLen, cursor + count);
+        grid.fill(val, cursor, end);
+        cursor = end;
+      }
+    }
+
+    // Recompute exploredPlayableCells cleanly from the restored fog grid
+    const playableR = WORLD_PLAYABLE_RADIUS - 14;
+    let explored = 0;
+    for (let cz = 0; cz < FOG_GRID_SIZE; cz++) {
+      const rowOffset = cz * FOG_GRID_SIZE;
+      for (let cx = 0; cx < FOG_GRID_SIZE; cx++) {
+        if (grid[rowOffset + cx] >= 90) {
+          const { wx, wz } = fogCellCenterToWorld(cx, cz);
+          if (Math.hypot(wx, wz) <= playableR) explored++;
+        }
+      }
+    }
+    this.exploredPlayableCells = explored;
+
+    if (Array.isArray(snap.discoveredBiomes)) {
+      for (const b of snap.discoveredBiomes) {
+        if (BIOME_MAP_META[b]) this.discoveredBiomes.add(b);
+      }
+    }
+    if (Array.isArray(snap.scannedNodes)) {
+      for (const n of snap.scannedNodes) {
+        if (n && typeof n.id === 'string') {
+          this.scannedNodes.set(n.id, { ...n });
+        }
+      }
+    }
+    if (snap.waypoint && Number.isFinite(snap.waypoint.wx) && Number.isFinite(snap.waypoint.wz)) {
+      this.waypoint = { ...snap.waypoint };
+    }
+    this.fogVersion++;
+  }
+}
+
+export interface WorldMapSnapshot {
+  gridSize: number;
+  /** Flat alternating [runLength, byteValue, ...] RLE array for the 200x200 fog grid */
+  fogRle: number[];
+  discoveredBiomes: BiomeId[];
+  scannedNodes: ScannedMapNode[];
+  waypoint: MapWaypoint | null;
 }

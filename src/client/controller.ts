@@ -204,6 +204,21 @@ export class FirstPersonController {
     }
   }
 
+  /** Teleports the Runner cleanly to a restored Save State pose, resetting velocity, ladders & ziplines. */
+  public resetPose(x: number, y: number, z: number, yaw: number, pitch: number): void {
+    this.position.set(x, y, z);
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.velocityY = 0;
+    this.onGround = false;
+    this.activeLadder = null;
+    this.ladderCooldown = 0;
+    this.activeZiplineId = null;
+    this.ziplineSpeed = 0;
+    this.jetpackState = createJetpackRuntimeState();
+    this.keys.clear();
+  }
+
   public update(
     dt: number,
     modalOpen: boolean,

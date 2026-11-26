@@ -1245,6 +1245,22 @@ export class WorldRenderer {
     this.playerFillLight.intensity = 1.35 + c * 0.4;
   }
 
+  /** Clears streamed chunks and transient explosion VFX before syncing a freshly loaded Save State. */
+  public resetForWorldReload(): void {
+    this.chunkStreamer.resetAllChunks();
+    this.seenExplosionIds.clear();
+    for (const ex of this.activeExplosions) {
+      this.scene.remove(ex.group);
+      ex.core.geometry.dispose();
+      ex.coreMat.dispose();
+      ex.fireball.geometry.dispose();
+      ex.fireballMat.dispose();
+      ex.shockRing.geometry.dispose();
+      ex.shockMat.dispose();
+    }
+    this.activeExplosions.length = 0;
+  }
+
   public sync(
     state: WorldState,
     localPlayerId: string,

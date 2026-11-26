@@ -421,7 +421,11 @@ export interface StructureEntity {
   doorOpen?: boolean;
 }
 
+export type GameMode = 'sandbox' | 'survival';
+
 export interface WorldState {
+  /** Whether this run started in Sandbox (Dev) or Survival (Stable progression) mode */
+  gameMode?: GameMode;
   tick: number;
   nextEntityId: number;
   nodes: Record<string, ResourceNode>; // keyed by tileKey(gx, gz)

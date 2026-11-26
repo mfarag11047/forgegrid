@@ -13,6 +13,7 @@
         <div class="brand">
           <span class="dot"></span>
           <strong>FORGEGRID</strong>
+          <span id="channel-badge" class="badge channel-badge dev">DEV • SANDBOX</span>
           <span class="badge">LOCAL SIM • 20Hz</span>
           <span id="input-mode-badge" class="badge input-badge kbm">KB/M</span>
         </div>
@@ -142,6 +143,11 @@
               <span class="hub-tab-code">02</span>
               <span>TACTICAL MAP</span>
               <span id="hub-map-explored-badge" class="hub-tab-badge">0%</span>
+            </button>
+            <button id="btn-hub-tab-saves" class="hub-tab" role="tab" aria-selected="false">
+              <span class="hub-tab-code">03</span>
+              <span>SAVES</span>
+              <span id="hub-saves-count-badge" class="hub-tab-badge">0</span>
             </button>
           </div>
           <div class="runner-hub-actions">
@@ -314,6 +320,54 @@
               <span>MAP LAYERS</span>
             </div>
             <div id="map-layer-toggles" class="map-layer-toggles"></div>
+          </div>
+        </div>
+
+        <!-- View 3: Save States & Channel Manager -->
+        <div id="hub-view-saves" class="saves-hub-shell hidden">
+          <div class="modal-card saves-main-card">
+            <div class="modal-header">
+              <div class="panel-title-wrap">
+                <h2>// SAVE STATES</h2>
+                <span id="saves-channel-pill" class="badge">DEV • SANDBOX</span>
+              </div>
+              <span id="saves-storage-meta" class="saves-meta-text">0 SLOTS</span>
+            </div>
+
+            <div class="saves-quick-bar">
+              <button id="btn-save-quick" class="btn primary">💾 Quick Save [F6]</button>
+              <button id="btn-load-quick" class="btn secondary">⟳ Quick Load [F9]</button>
+              <button id="btn-import-save" class="btn secondary">⬆ Import .JSON</button>
+              <input id="input-import-save-file" type="file" accept=".json,.forgegrid.json,application/json" class="hidden" />
+            </div>
+
+            <div class="saves-create-row">
+              <input id="input-save-slot-name" type="text" maxlength="48" placeholder="New save slot name (e.g. Phase 1 Starter Base)..." autocomplete="off" />
+              <button id="btn-create-named-save" class="btn primary">+ Save New Slot</button>
+            </div>
+
+            <div id="saves-slot-list" class="saves-slot-list"></div>
+          </div>
+
+          <div class="modal-card saves-info-card">
+            <div class="modal-header">
+              <h2>// BUILD &amp; RUN CONTROL</h2>
+            </div>
+
+            <div id="saves-session-summary" class="saves-session-summary"></div>
+
+            <div class="saves-section-title">START FRESH RUN</div>
+            <div class="saves-new-run-stack">
+              <button id="btn-new-survival-run" class="btn primary">
+                ▶ New Survival Run (Limited Start)
+              </button>
+              <button id="btn-new-sandbox-run" class="btn secondary">
+                ⚙ New Sandbox Run (Dev Unlock-All)
+              </button>
+            </div>
+
+            <div class="saves-section-title">DUAL-CHANNEL WORKFLOW</div>
+            <div id="saves-channel-guide" class="saves-channel-guide"></div>
           </div>
         </div>
       </div>

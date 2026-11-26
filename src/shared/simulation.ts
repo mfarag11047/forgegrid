@@ -77,6 +77,7 @@ import {
   Dir,
   dirDelta,
   GameCommand,
+  GameMode,
   ItemId,
   ItemStack,
   MachineCategory,
@@ -132,6 +133,11 @@ export function isMilestoneUnlocked(state: WorldState, milestoneId?: string): bo
   );
 }
 
+export interface FactorySimulationOptions {
+  initialState?: WorldState;
+  mode?: GameMode;
+}
+
 /**
  * Headless deterministic factory simulation with connected-component electrical power grids.
  * Runs identically inside a browser client (single-player prototype)
@@ -140,8 +146,28 @@ export function isMilestoneUnlocked(state: WorldState, milestoneId?: string): bo
 export class FactorySimulation {
   public state: WorldState;
 
-  constructor(initialState?: WorldState) {
-    this.state = initialState ?? this.createDefaultWorld();
+  constructor(initialOrOptions?: WorldState | FactorySimulationOptions) {
+    let initialState: WorldState | undefined;
+    let mode: GameMode = DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION ? 'sandbox' : 'survival';
+
+    if (initialOrOptions) {
+      if ('nodes' in initialOrOptions && 'buildings' in initialOrOptions) {
+        initialState = initialOrOptions;
+      } else {
+        const opts = initialOrOptions as FactorySimulationOptions;
+        initialState = opts.initialState;
+        if (opts.mode) mode = opts.mode;
+      }
+    }
+
+    this.state = initialState ?? this.createDefaultWorld(mode);
+    this.normalizeLoadedState();
+  }
+
+  private normalizeLoadedState(): void {
+    if (!this.state.gameMode) {
+      this.state.gameMode = this.state.progression?.sandboxUnlockAll ? 'sandbox' : 'survival';
+    }
     if (!Array.isArray(this.state.ziplines)) {
       this.state.ziplines = [];
     }
@@ -154,6 +180,26 @@ export class FactorySimulation {
     if (!this.state.chunkPropHp) {
       this.state.chunkPropHp = {};
     }
+    if (!this.state.structures) {
+      this.state.structures = {};
+    }
+    if (!this.state.progression.orbitalRocket) {
+      this.state.progression.orbitalRocket = {
+        phase: 'docked',
+        phaseTimer: 0,
+        missionElapsed: 0,
+        returnEtaSec: 0,
+        launchedPhase: this.state.progression.orbitalPhase,
+        launchSeq: 0,
+      };
+    }
+  }
+
+  /** Replaces the entire live simulation state with a validated/migrated Save State snapshot. */
+  public loadState(nextState: WorldState): void {
+    this.state = nextState;
+    this.normalizeLoadedState();
+    this.solvePowerGrids(0);
   }
 
   private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
@@ -193,8 +239,10 @@ export class FactorySimulation {
     };
   }
 
-  private createDefaultWorld(): WorldState {
+  private createDefaultWorld(mode: GameMode = 'sandbox'): WorldState {
+    const isSandbox = mode === 'sandbox';
     const state: WorldState = {
+      gameMode: mode,
       tick: 0,
       nextEntityId: 1,
       nodes: {},
@@ -224,7 +272,7 @@ export class FactorySimulation {
         sinkPoints: 0,
         scripEarned: 0,
         scripPrinted: 0,
-        sandboxUnlockAll: DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION,
+        sandboxUnlockAll: isSandbox ? DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION : false,
       },
     };
 
@@ -247,44 +295,48 @@ export class FactorySimulation {
       return ent;
     };
 
-    // Starter automation line (Project Tau Ceti Layer 0):
-    // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6) -> Belt (2,-6) -> Auto-Fabricator 2x3 (anchor 5,-6) -> Belt (6,-6) -> Crate 2x3 (anchor 9,-6)
-    addInitial('miner', -4, -6, 1);
-    addInitial('belt', -2, -6, 1);
-    addInitial('smelter', 1, -6, 1, 'rec_ingot_ferrite');
-    addInitial('belt', 2, -6, 1);
-    addInitial('constructor', 5, -6, 1, 'rec_part_deimos_plate');
-    addInitial('belt', 6, -6, 1);
-    addInitial('storage', 9, -6, 1);
+    // Sandbox (Dev) spawns a ready-to-inspect starter line, Monumental DCON pad, Cradle Lab & 3 Dev Supply Crates.
+    // Survival (Stable Save-State) drops the Runner into an untouched landing valley to build from scratch!
+    if (isSandbox) {
+      // Starter automation line (Project Tau Ceti Layer 0):
+      // Extractor Mk.1 3x3 (-4,-6) -> Belt (-2,-6) -> Thermal Kiln 2x3 (anchor 1,-6) -> Belt (2,-6) -> Auto-Fabricator 2x3 (anchor 5,-6) -> Belt (6,-6) -> Crate 2x3 (anchor 9,-6)
+      addInitial('miner', -4, -6, 1);
+      addInitial('belt', -2, -6, 1);
+      addInitial('smelter', 1, -6, 1, 'rec_ingot_ferrite');
+      addInitial('belt', 2, -6, 1);
+      addInitial('constructor', 5, -6, 1, 'rec_part_deimos_plate');
+      addInitial('belt', 6, -6, 1);
+      addInitial('storage', 9, -6, 1);
 
-    // Pre-wired starter Power Grid: Biomass Burner 2x2 (-4,-3) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
-    const burner = addInitial('biomass_burner', -4, -3, 1);
-    burner.fuelInventory.bio_raw = 25;
-    burner.fuelInventory.fuel_biocell = 10;
-    addInitial('power_pole', -2, -4, 0);
-    addInitial('power_pole', 3, -4, 0);
+      // Pre-wired starter Power Grid: Biomass Burner 2x2 (-4,-3) -> Pole (-2,-4) -> Pole (3,-4) powering Extractor, Kiln & Fabricator
+      const burner = addInitial('biomass_burner', -4, -3, 1);
+      burner.fuelInventory.bio_raw = 25;
+      burner.fuelInventory.fuel_biocell = 10;
+      addInitial('power_pole', -2, -4, 0);
+      addInitial('power_pole', 3, -4, 0);
 
-    const addWire = (ax: number, az: number, bx: number, bz: number) => {
-      state.powerLines.push({
-        id: `wire_${state.nextEntityId++}`,
-        fromKey: tileKey(ax, az),
-        toKey: tileKey(bx, bz),
-      });
-    };
+      const addWire = (ax: number, az: number, bx: number, bz: number) => {
+        state.powerLines.push({
+          id: `wire_${state.nextEntityId++}`,
+          fromKey: tileKey(ax, az),
+          toKey: tileKey(bx, bz),
+        });
+      };
 
-    addWire(-4, -3, -2, -4); // Burner -> Pole 1
-    addWire(-2, -4, -4, -6); // Pole 1 -> Miner
-    addWire(-2, -4, 1, -6);  // Pole 1 -> Thermal Kiln
-    addWire(-2, -4, 3, -4);  // Pole 1 -> Pole 2
-    addWire(3, -4, 5, -6);   // Pole 2 -> Fabricator
+      addWire(-4, -3, -2, -4); // Burner -> Pole 1
+      addWire(-2, -4, -4, -6); // Pole 1 -> Miner
+      addWire(-2, -4, 1, -6);  // Pole 1 -> Thermal Kiln
+      addWire(-2, -4, 3, -4);  // Pole 1 -> Pole 2
+      addWire(3, -4, 5, -6);   // Pole 2 -> Fabricator
 
-    // Pre-placed Monumental Orbital DCON Uplink (10x10 facing North so 4 Orange IN bays face the starter factory) & Cradle Telemetry Lab (3x2 facing South)
-    addInitial('orbital_uplink', 0, -18, 0);
-    addInitial('telemetry_lab', -3, -10, 2);
+      // Pre-placed Monumental Orbital DCON Uplink (10x10 facing North so 4 Orange IN bays face the starter factory) & Cradle Telemetry Lab (3x2 facing South)
+      addInitial('orbital_uplink', 0, -18, 0);
+      addInitial('telemetry_lab', -3, -10, 2);
+    }
 
-    // Playtesting Dev Supply Crates right in front of spawn (gated by UNLOCK_ALL_PROGRESSION)
+    // Playtesting Dev Supply Crates right in front of spawn (only in Sandbox mode when UNLOCK_ALL_PROGRESSION is true)
     // Stocked with every machine construction part & core/endgame crafting ingredient for instant testing.
-    if (DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
+    if (isSandbox && DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
       const stockCrate = (gx: number, gz: number, itemIds: ItemId[]) => {
         const crate = addInitial('storage', gx, gz, 0);
         let slotIdx = 0;
@@ -391,25 +443,37 @@ export class FactorySimulation {
     switch (cmd.type) {
       case 'JOIN_PLAYER': {
         if (!this.state.players[cmd.playerId]) {
-          const startingInventory: Partial<Record<ItemId, number>> = {
-            part_deimos_plate: 32,
-            part_deimos_rod: 24,
-            part_alt_wire: 40,
-            part_cond_cable: 12,
-            part_poly_conc: 20,
-            part_reinf_plate: 8,
-            bio_raw: 16,
-            bio_sparkleaf: 20,
-            ammo_kin_spike: 25,
-            ammo_pulse: 60,
-            eq_patch_kit: 5,
-            eq_drop_drill: 3,
-            ord_cluster: 8,
-          };
+          const isSurvival = this.state.gameMode === 'survival';
+          // Survival starts with a realistic, tightly limited drop-pod kit so the player must scan,
+          // hand-mine, harvest biomass, hand-craft early parts in [C], and build automation from scratch.
+          const startingInventory: Partial<Record<ItemId, number>> = isSurvival
+            ? {
+                part_deimos_plate: 8,
+                part_deimos_rod: 4,
+                part_alt_wire: 8,
+                bio_raw: 6,
+                eq_patch_kit: 2,
+                ammo_kin_spike: 8,
+              }
+            : {
+                part_deimos_plate: 32,
+                part_deimos_rod: 24,
+                part_alt_wire: 40,
+                part_cond_cable: 12,
+                part_poly_conc: 20,
+                part_reinf_plate: 8,
+                bio_raw: 16,
+                bio_sparkleaf: 20,
+                ammo_kin_spike: 25,
+                ammo_pulse: 60,
+                eq_patch_kit: 5,
+                eq_drop_drill: 3,
+                ord_cluster: 8,
+              };
 
-          // Playtesting mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
+          // Playtesting Sandbox mode: pre-fill the expanded player inventory with 1 full stack of every crafting component
           // plus 1 of each body/rig equipment piece so body slots & shortcuts are ready to test immediately
-          if (DEFAULT_FEATURE_FLAGS.UNLOCK_ALL_PROGRESSION) {
+          if (!isSurvival && this.state.progression.sandboxUnlockAll) {
             for (const id of PLAYTEST_CRAFTING_COMPONENT_IDS) {
               const def = ITEMS[id];
               if (def) {

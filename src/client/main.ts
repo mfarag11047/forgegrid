@@ -42,7 +42,8 @@ import {
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT } from '../shared/collision';
 import { LocalTransport } from '../shared/transport';
-import { Dir, dirDelta, SPIKE_GUN_MAX_AMMO, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
+import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
+import { Dir, dirDelta, GameMode, SPIKE_GUN_MAX_AMMO, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
 import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { WorldMapTracker } from '../shared/worldMap';
 import {
@@ -82,6 +83,14 @@ import {
   SPIKE_RELOAD_TWO_SEAT_T2,
 } from './viewmodel';
 import { VirtualGamepadCursor } from './virtualCursor';
+import {
+  APP_CHANNEL,
+  AUTOSAVE_SLOT_ID,
+  BUILD_COMMIT,
+  BUILD_TIME,
+  ClientSaveManager,
+  QUICKSAVE_SLOT_ID,
+} from './saveManager';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
@@ -139,8 +148,29 @@ function mountBuildingThumbGallery(targetCanvas: HTMLCanvasElement, filter: stri
 
 function bootGame(): void {
 
+// Resolve active build channel (Stable :5174 Survival vs Dev :5173 Sandbox)
+const urlChannelParam = searchParams.get('channel');
+const effectiveChannel: AppChannel =
+  urlChannelParam === 'stable' ? 'stable' : urlChannelParam === 'dev' ? 'dev' : APP_CHANNEL;
+const urlModeParam = searchParams.get('mode');
+const defaultGameMode: GameMode =
+  urlModeParam === 'survival'
+    ? 'survival'
+    : urlModeParam === 'sandbox'
+      ? 'sandbox'
+      : effectiveChannel === 'stable'
+        ? 'survival'
+        : 'sandbox';
+const saveManager = new ClientSaveManager(effectiveChannel);
+
+// Update browser tab title so Dev (:5173) and Stable (:5174) are unmistakable
+document.title =
+  effectiveChannel === 'stable'
+    ? 'ForgeGrid [STABLE • SURVIVAL]'
+    : 'ForgeGrid [DEV • SANDBOX]';
+
 // Boot decoupled local simulation through the network-ready transport interface
-const transport = new LocalTransport('player_local', 'Pioneer');
+const transport = new LocalTransport('player_local', 'Pioneer', { mode: defaultGameMode });
 const worldMap = new WorldMapTracker();
 const renderer = new WorldRenderer(canvas);
 const controller = new FirstPersonController(canvas, renderer.camera);
@@ -664,6 +694,267 @@ const ui = new GameUI(
 // Sync initial handheld weapon/utility state on launch
 renderer.viewmodel.setHandItem(activeHandItem, true);
 ui.renderHandEquipment(activeHandItem, activeTool);
+
+// ---- Save States, Auto-Save & Dual-Channel Run Lifecycle ----
+let sessionPlaytimeSec = 0;
+let autoSaveAccumSec = 0;
+const AUTO_SAVE_INTERVAL_SEC = 120;
+
+function syncPlayerPoseIntoState(): void {
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: controller.position.x,
+    y: controller.position.y,
+    z: controller.position.z,
+    yaw: controller.yaw,
+    pitch: controller.pitch,
+  });
+}
+
+function saveToSlot(opts: {
+  slotId: string;
+  slotName: string;
+  isAutoSave?: boolean;
+  isQuickSave?: boolean;
+  silent?: boolean;
+}): boolean {
+  syncPlayerPoseIntoState();
+  const envelope = createSaveEnvelope({
+    slotId: opts.slotId,
+    slotName: opts.slotName,
+    channel: effectiveChannel,
+    buildCommit: BUILD_COMMIT,
+    playtimeSec: sessionPlaytimeSec,
+    worldState: transport.getWorldState(),
+    worldMap,
+    activeHandItem,
+    isAutoSave: opts.isAutoSave,
+    isQuickSave: opts.isQuickSave,
+  });
+  const res = saveManager.saveSlot(envelope);
+  ui.updateSavesCountBadge();
+  if (ui.isCraftModalOpen()) {
+    ui.renderSavesPanel(transport.getWorldState());
+  }
+  if (!res.ok) {
+    ui.showToast(`⚠ Save failed: ${res.error}`);
+    return false;
+  }
+  if (!opts.silent) {
+    ui.showToast(`💾 Saved "${envelope.meta.name}" (P${envelope.meta.orbitalPhase} • ${envelope.meta.buildingCount} Bldgs)`);
+  }
+  return true;
+}
+
+function applyLoadedEnvelope(envelope: SaveStateEnvelope, opts?: { silent?: boolean; warnings?: string[] }): void {
+  transport.loadWorldState(envelope.worldState);
+  worldMap.importSnapshot(envelope.mapState);
+  renderer.resetForWorldReload();
+
+  const nextState = transport.getWorldState();
+  const lp = nextState.players[transport.localPlayerId];
+  const px = Number.isFinite(lp?.x) ? lp.x : 0;
+  const pz = Number.isFinite(lp?.z) ? lp.z : 6;
+  const minY = getTerrainHeight(px, pz) + PLAYER_EYE_HEIGHT;
+  const py = Number.isFinite(lp?.y) ? Math.max(minY, lp.y) : minY;
+  const yaw = Number.isFinite(lp?.yaw) ? lp.yaw : 0;
+  const pitch = Number.isFinite(lp?.pitch) ? lp.pitch : -0.15;
+
+  controller.resetPose(px, py, pz, yaw, pitch);
+  renderer.chunkStreamer.preloadTerrainAround(px, pz);
+  worldMap.revealAround(px, pz, undefined, undefined, 0);
+
+  // Cancel any in-flight drag or reload animations cleanly
+  beltDragStart = null;
+  pipeDragStart = null;
+  wireStartTile = null;
+  spikeReloadState = null;
+  exitBuildMode();
+
+  const savedHand = envelope.playerView?.activeHandItem as HandItemId | undefined;
+  if (savedHand && HAND_EQUIPMENT_BY_ID[savedHand]) {
+    activeHandItem = savedHand;
+    renderer.viewmodel.setHandItem(activeHandItem, true);
+    ui.renderHandEquipment(activeHandItem, activeTool);
+  }
+
+  sessionPlaytimeSec = envelope.meta.playtimeSec ?? 0;
+  autoSaveAccumSec = 0;
+
+  ui.closeModals();
+  ui.resetAfterWorldLoad(nextState);
+
+  if (!opts?.silent) {
+    const warnSuffix = opts?.warnings && opts.warnings.length > 0 ? ` (${opts.warnings[0]})` : '';
+    ui.showToast(
+      `✓ Loaded "${envelope.meta.name}" • ${formatPlaytime(sessionPlaytimeSec)}${warnSuffix}`
+    );
+  }
+}
+
+function loadFromSlot(slotId: string, silent = false): boolean {
+  const res = saveManager.loadSlot(slotId, transport.localPlayerId);
+  if (!res.ok) {
+    if (!silent) ui.showToast(`⚠ Load failed: ${res.error}`);
+    return false;
+  }
+  applyLoadedEnvelope(res.envelope, { silent, warnings: res.warnings });
+  return true;
+}
+
+function startFreshRun(mode: GameMode): void {
+  transport.resetWorld(mode, 'Pioneer');
+  worldMap.reset();
+  renderer.resetForWorldReload();
+
+  const nextState = transport.getWorldState();
+  const lp = nextState.players[transport.localPlayerId];
+  const sx = lp?.x ?? 0;
+  const sz = lp?.z ?? 6;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.resetPose(sx, sy, sz, 0, -0.15);
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: sx,
+    y: sy,
+    z: sz,
+    yaw: 0,
+    pitch: -0.15,
+  });
+  worldMap.revealAround(sx, sz, undefined, undefined, 0);
+
+  beltDragStart = null;
+  pipeDragStart = null;
+  wireStartTile = null;
+  spikeReloadState = null;
+  exitBuildMode();
+
+  activeHandItem = 'chisel';
+  renderer.viewmodel.setHandItem(activeHandItem, true);
+  ui.renderHandEquipment(activeHandItem, activeTool);
+
+  sessionPlaytimeSec = 0;
+  autoSaveAccumSec = 0;
+  ui.closeModals();
+  ui.resetAfterWorldLoad(nextState);
+  ui.showToast(
+    mode === 'survival'
+      ? '▶ Started New Survival Run — Scan [V], Mine Ore, Craft [C], Save [F6]'
+      : '⚙ Started New Sandbox Run — Full Playtest Kit Unlocked'
+  );
+}
+
+ui.setSaveBridge({
+  channel: effectiveChannel,
+  buildCommit: BUILD_COMMIT,
+  buildTime: BUILD_TIME,
+  getPlaytimeSec: () => sessionPlaytimeSec,
+  listSlots: () => saveManager.listSlots(),
+  getStorageBytes: () => saveManager.estimateStorageBytes(),
+  onQuickSave: () => {
+    saveToSlot({
+      slotId: QUICKSAVE_SLOT_ID,
+      slotName: 'Quick Save',
+      isQuickSave: true,
+    });
+  },
+  onQuickLoad: () => {
+    if (saveManager.hasSlot(QUICKSAVE_SLOT_ID)) {
+      loadFromSlot(QUICKSAVE_SLOT_ID);
+    } else {
+      const latest = saveManager.getMostRecentSlotMeta();
+      if (latest) {
+        loadFromSlot(latest.id);
+      } else {
+        ui.showToast('No Quick Save or Save Slot found yet — press [F6] to save');
+      }
+    }
+  },
+  onSaveNamed: (name) => {
+    const clean = name.trim() || `Save ${saveManager.listSlots().length + 1}`;
+    const slotId = `slot_${Date.now()}`;
+    saveToSlot({ slotId, slotName: clean });
+  },
+  onOverwriteSlot: (slotId) => {
+    const existing = saveManager.listSlots().find((s) => s.id === slotId);
+    saveToSlot({
+      slotId,
+      slotName: existing?.name ?? slotId,
+      isAutoSave: existing?.isAutoSave,
+      isQuickSave: existing?.isQuickSave,
+    });
+  },
+  onLoadSlot: (slotId) => {
+    loadFromSlot(slotId);
+  },
+  onExportSlot: (slotId) => {
+    if (saveManager.exportSlotToFile(slotId)) {
+      ui.showToast('⬇ Exported .forgegrid.json backup');
+    } else {
+      ui.showToast('⚠ Could not export save slot');
+    }
+  },
+  onDeleteSlot: (slotId) => {
+    saveManager.deleteSlot(slotId);
+    ui.updateSavesCountBadge();
+    ui.renderSavesPanel(transport.getWorldState());
+    ui.showToast('Deleted save slot');
+  },
+  onImportFile: (file) => {
+    file
+      .text()
+      .then((text) => {
+        const res = saveManager.parseImportedFileText(text, transport.localPlayerId);
+        if (!res.ok) {
+          ui.showToast(`⚠ Import failed: ${res.error}`);
+          return;
+        }
+        const importedSlotId = `import_${Date.now()}`;
+        res.envelope.meta.id = importedSlotId;
+        res.envelope.meta.channel = effectiveChannel;
+        res.envelope.meta.isAutoSave = false;
+        res.envelope.meta.isQuickSave = false;
+        saveManager.saveSlot(res.envelope);
+        applyLoadedEnvelope(res.envelope, { warnings: res.warnings });
+      })
+      .catch(() => {
+        ui.showToast('⚠ Could not read selected save file');
+      });
+  },
+  onNewRun: (mode) => {
+    startFreshRun(mode);
+  },
+});
+
+// Auto-resume most recent save on Stable (:5174) boot unless ?spawn=... or ?new=1 was explicitly requested
+if (effectiveChannel === 'stable' && !searchParams.get('spawn') && searchParams.get('new') !== '1') {
+  const latest = saveManager.getMostRecentSlotMeta();
+  if (latest) {
+    const loaded = loadFromSlot(latest.id, true);
+    if (loaded) {
+      ui.showToast(
+        `✓ RESUMED STABLE SAVE: "${latest.name}" (${formatPlaytime(latest.playtimeSec)} • P${latest.orbitalPhase})`
+      );
+    }
+  } else {
+    ui.showToast('▶ STABLE SURVIVAL RUN — Scan [V], Mine with Chisel, Craft [C], Save [F6] / [Tab]');
+  }
+}
+
+// Auto-save on tab close in Stable mode so a long run is never lost accidentally
+window.addEventListener('beforeunload', () => {
+  if (effectiveChannel === 'stable' && sessionPlaytimeSec >= 4) {
+    saveToSlot({
+      slotId: AUTOSAVE_SLOT_ID,
+      slotName: 'Auto-Save',
+      isAutoSave: true,
+      silent: true,
+    });
+  }
+});
 
 // Automatically switch HUD prompts, PointerLock, and virtual menu cursor between KB/M and Xbox controller
 inputManager.onModeChange((mode) => {
@@ -2003,8 +2294,33 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Allow typing freely inside the Build Catalog search input
+  // Allow typing freely inside Build Catalog, Directory, or Save Slot inputs
   if (ui.isSearchFocused()) return;
+
+  if (e.code === 'F6') {
+    e.preventDefault();
+    saveToSlot({
+      slotId: QUICKSAVE_SLOT_ID,
+      slotName: 'Quick Save',
+      isQuickSave: true,
+    });
+    return;
+  }
+
+  if (e.code === 'F9') {
+    e.preventDefault();
+    if (saveManager.hasSlot(QUICKSAVE_SLOT_ID)) {
+      loadFromSlot(QUICKSAVE_SLOT_ID);
+    } else {
+      const latest = saveManager.getMostRecentSlotMeta();
+      if (latest) {
+        loadFromSlot(latest.id);
+      } else {
+        ui.showToast('No Quick Save found — press [F6] to Quick Save');
+      }
+    }
+    return;
+  }
 
   if (e.code === 'KeyQ') {
     e.preventDefault();
@@ -3138,6 +3454,21 @@ function frame(now: number): void {
   worldMap.revealAround(controller.position.x, controller.position.z);
   ui.updateCompass(controller.position.x, controller.position.z, controller.yaw, now / 1000);
   ui.updateMapLive(state, controller.position.x, controller.position.z, controller.yaw, now / 1000);
+
+  // 6b. Track run playtime & trigger periodic Auto-Save (every 2 minutes in Stable / Survival)
+  sessionPlaytimeSec += dt;
+  if (effectiveChannel === 'stable' || state.gameMode === 'survival') {
+    autoSaveAccumSec += dt;
+    if (autoSaveAccumSec >= AUTO_SAVE_INTERVAL_SEC) {
+      autoSaveAccumSec = 0;
+      saveToSlot({
+        slotId: AUTOSAVE_SLOT_ID,
+        slotName: 'Auto-Save',
+        isAutoSave: true,
+        silent: false,
+      });
+    }
+  }
 
   // 7. Refresh numeric HUD stats at ~10 Hz
   hudTimer += dt;

@@ -1,5 +1,5 @@
 import { FactorySimulation } from './simulation';
-import { CommandResult, GameCommand, SIM_FIXED_DT, WorldState } from './types';
+import { CommandResult, GameCommand, GameMode, SIM_FIXED_DT, WorldState } from './types';
 
 /**
  * Network-agnostic transport boundary between Client UI/Renderer and Simulation.
@@ -13,17 +13,27 @@ export interface GameTransport {
   sendCommand(cmd: GameCommand): CommandResult;
   step(dt: number): void;
   getWorldState(): WorldState;
+  loadWorldState?(nextState: WorldState): void;
+  resetWorld?(mode: GameMode, playerName?: string): void;
 }
 
 export class LocalTransport implements GameTransport {
   public readonly localPlayerId: string;
+  private readonly defaultPlayerName: string;
   private sim: FactorySimulation;
   private accumulator = 0;
 
-  constructor(playerId = 'player_local', playerName = 'Pioneer') {
+  constructor(
+    playerId = 'player_local',
+    playerName = 'Pioneer',
+    options?: { mode?: GameMode; initialState?: WorldState }
+  ) {
     this.localPlayerId = playerId;
-    this.sim = new FactorySimulation();
-    this.sim.dispatch({ type: 'JOIN_PLAYER', playerId, name: playerName });
+    this.defaultPlayerName = playerName;
+    this.sim = new FactorySimulation(options);
+    if (!this.sim.state.players[playerId]) {
+      this.sim.dispatch({ type: 'JOIN_PLAYER', playerId, name: playerName });
+    }
   }
 
   public sendCommand(cmd: GameCommand): CommandResult {
@@ -42,5 +52,23 @@ export class LocalTransport implements GameTransport {
 
   public getWorldState(): WorldState {
     return this.sim.getSnapshot();
+  }
+
+  public loadWorldState(nextState: WorldState): void {
+    this.accumulator = 0;
+    this.sim.loadState(nextState);
+    if (!this.sim.state.players[this.localPlayerId]) {
+      this.sim.dispatch({
+        type: 'JOIN_PLAYER',
+        playerId: this.localPlayerId,
+        name: this.defaultPlayerName,
+      });
+    }
+  }
+
+  public resetWorld(mode: GameMode, playerName = this.defaultPlayerName): void {
+    this.accumulator = 0;
+    this.sim = new FactorySimulation({ mode });
+    this.sim.dispatch({ type: 'JOIN_PLAYER', playerId: this.localPlayerId, name: playerName });
   }
 }
