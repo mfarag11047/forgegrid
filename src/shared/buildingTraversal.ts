@@ -644,25 +644,25 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
   // CHARTER & SPECIAL TERMINALS
   // =========================================================================
   orbital_uplink: {
-    // DCON-01 Orbital DCON Uplink (6x6):
-    // - Exterior brushed-steel staircase mounted cleanly outside right flank (x=11.18, z=6.95 -> 4.60, y=0 -> 2.70m)
-    // - Flush top landing bridge (x=10.35..11.68, z=3.65..4.68) entering the open launch deck railing gate!
-    // - Huge walkable chevron launch deck (y=2.70m) wrapping all around the orbital cargo capsule!
+    // DCON-01 Monumental Orbital DCON Uplink (10x10 — 20m x 20m launch pad + 44m towering Marathon rocket & 2.5x gantry):
+    // - Exterior brushed-steel staircase mounted cleanly outside right flank (x=19.18, z=12.4 -> 9.4, y=0 -> 3.20m)
+    // - Flush top landing bridge (x=18.35..19.68, z=8.35..9.45) entering the open launch deck railing gate!
+    // - Expansive walkable chevron launch deck (y=3.20m) wrapping all around the colossal 2.5x rocket & gantry towers!
     colliders: [
-      boxFromBounds(-0.62, 10.65, -0.45, 10.85, 0, 2.7),
-      boxFromBounds(10.35, 11.68, 3.62, 4.7, 2.52, 2.7),
-      // Central orbital capsule + 3 launch-guide pylons (walk around them on the 2.70m launch deck!)
-      boxFromBounds(2.15, 7.85, 1.75, 7.35, 2.7, 16.2),
+      boxFromBounds(-0.65, 18.65, -0.45, 18.85, 0, 3.2),
+      boxFromBounds(18.35, 19.68, 8.32, 9.48, 3.0, 3.2),
+      // Central 2.5x Marathon rocket + 3 colossal launch-guide towers (walkable perimeter catwalk wraps all around on the 3.20m deck!)
+      boxFromBounds(2.15, 15.85, 1.55, 15.25, 3.2, 44.5),
     ],
     stairs: [
       {
         axis: 'z',
-        centerPerp: 11.18,
-        halfWidth: 0.52,
-        startCoord: 7.05,
-        endCoord: 4.55,
+        centerPerp: 19.18,
+        halfWidth: 0.56,
+        startCoord: 12.45,
+        endCoord: 9.35,
         bottomY: 0,
-        topY: 2.7,
+        topY: 3.2,
       },
     ],
   },

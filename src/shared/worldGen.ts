@@ -857,7 +857,7 @@ export const WORLD_LANDMARKS: NaturalLandmarkDef[] = [
   { id: 'lm_titan_spawn_w', kind: 'titan_tree', x: -26, z: 10, rotY: 2.6, scale: 1.0 },
   { id: 'lm_titan_spawn_e', kind: 'titan_tree', x: 25, z: 16, rotY: 0.9, scale: 1.05 },
   { id: 'lm_titan_spawn_s', kind: 'titan_tree', x: -4, z: 28, rotY: 3.8, scale: 1.15 },
-  { id: 'lm_titan_spawn_n', kind: 'titan_tree', x: 4, z: -38, rotY: 5.1, scale: 1.12 },
+  { id: 'lm_titan_spawn_n', kind: 'titan_tree', x: 28, z: -52, rotY: 5.1, scale: 1.12 },
   // Outer Titan Canopy Giants crowning elevated forest ridges & sunken valley overlooks
   { id: 'lm_titan_mid_nw', kind: 'titan_tree', x: -54, z: -14, rotY: 1.2, scale: 1.2 },
   { id: 'lm_titan_mid_s', kind: 'titan_tree', x: 36, z: 54, rotY: 2.4, scale: 1.18 },
@@ -2973,6 +2973,9 @@ export function isGameplayClearZone(
   if (Math.hypot(x, z) > MAX_CLEAR_ZONE_RADIUS + pad) return false;
   // Starter factory pad + burner/poles + spawn corridor
   if (x > -11.5 - pad && x < 16.5 + pad && z > -15.5 - pad && z < 8.5 + pad) return true;
+
+  // Monumental 20m x 20m Orbital DCON Launch Complex apron & NW viewing plaza (keep tall trees/boulders clear of pad, stairs & blast zone)
+  if (x > -14.5 - pad && x < 23.5 + pad && z > -56.5 - pad && z < -14.5 + pad) return true;
 
   // Northern UESC Forward Base poured concrete compound apron (suppress trees/boulders inside base)
   if (isPointInUescConcrete(x, z, Math.max(0, pad - 2))) return true;

@@ -333,19 +333,20 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dcon' || searchParams.get('spawn') === 'dcon_launch') {
-  // Unobstructed hero vantage NW of the Orbital DCON Uplink framing the full DCON-01 launch pad & towering futuristic Marathon rocket!
-  const sx = -7.5;
-  const sz = -36.5;
+  // Unobstructed hero vantage on the open NW viewing plaza (~34m from rocket center) framing the entire
+  // 20m x 20m DCON-01 launch pad, twin DCON-01 fascias, 3 colossal 2.5x gantry towers & towering 44m Marathon rocket!
+  const sx = -12.0;
+  const sz = -54.0;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = -2.24;
-  controller.pitch = 0.25;
+  controller.yaw = -2.56;
+  controller.pitch = 0.42;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   if (searchParams.get('spawn') === 'dcon_launch') {
     const p = transport.getWorldState().players[transport.localPlayerId];
     if (p) {
-      p.inventory.orb_hull_plate = (p.inventory.orb_hull_plate ?? 0) + 5;
+      p.inventory.orb_hull_plate = Math.max(p.inventory.orb_hull_plate ?? 0, 5);
       transport.sendCommand({
         type: 'SUBMIT_ORBITAL_PART',
         playerId: transport.localPlayerId,
