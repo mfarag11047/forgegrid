@@ -443,6 +443,17 @@ export class FactorySimulation {
             if (ITEMS.fuel_biocell) {
               startingInventory.fuel_biocell = 50;
             }
+            // Supply full Orbital DCON Phase 1 & Phase 2 charter materials so players can immediately test
+            // both the DCON-P1 (5x orb_hull_plate) and DCON-P2 (100x orb_hull_plate, 100x orb_exo_rig, 10x orb_wire_loom) rocket launches
+            if (ITEMS.orb_hull_plate) {
+              startingInventory.orb_hull_plate = 105;
+            }
+            if (ITEMS.orb_exo_rig) {
+              startingInventory.orb_exo_rig = 100;
+            }
+            if (ITEMS.orb_wire_loom) {
+              startingInventory.orb_wire_loom = Math.max(startingInventory.orb_wire_loom ?? 0, 10);
+            }
           }
 
           const initialSpikeReserve = startingInventory.ammo_kin_spike ?? 0;
