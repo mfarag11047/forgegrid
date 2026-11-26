@@ -19,8 +19,10 @@ export interface GamepadFrameState {
   cancelPressed: boolean; // B
   prevToolPressed: boolean; // LB
   nextToolPressed: boolean; // RB
-  tabPrevPressed: boolean; // LB (for modal category tabs)
-  tabNextPressed: boolean; // RB (for modal category tabs)
+  tabPrevPressed: boolean; // LB (for modal category tabs / map zoom out)
+  tabNextPressed: boolean; // RB (for modal category tabs / map zoom in)
+  lbHeld: boolean; // LB held down (continuous map zoom out)
+  rbHeld: boolean; // RB held down (continuous map zoom in)
   scanPressed: boolean; // R3 (Right Stick Click — Telemetry Compass Scan)
   buildTogglePressed: boolean; // View button
   dpadUpPressed: boolean; // D-Pad Up
@@ -150,6 +152,8 @@ export class InputDeviceManager {
     const cancelPressed = risingEdge(1);
     const rotatePressed = risingEdge(2);
     const inspectPressed = risingEdge(3);
+    const lbHeld = isDown(4);
+    const rbHeld = isDown(5);
     const lbPressed = risingEdge(4);
     const rbPressed = risingEdge(5);
     const dpadLeftPressed = risingEdge(14);
@@ -208,6 +212,8 @@ export class InputDeviceManager {
       nextToolPressed,
       tabPrevPressed: lbPressed,
       tabNextPressed: rbPressed,
+      lbHeld,
+      rbHeld,
       scanPressed,
       buildTogglePressed,
       dpadUpPressed,
@@ -263,6 +269,8 @@ export class InputDeviceManager {
       nextToolPressed: false,
       tabPrevPressed: false,
       tabNextPressed: false,
+      lbHeld: false,
+      rbHeld: false,
       scanPressed: false,
       buildTogglePressed: false,
       dpadUpPressed: false,

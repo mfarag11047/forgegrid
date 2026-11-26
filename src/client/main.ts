@@ -2091,13 +2091,19 @@ function frame(now: number): void {
       ui.cycleBuildCategory(-1, transport.getWorldState());
     } else if (ui.isBuildCatalogOpen() && gp.tabNextPressed) {
       ui.cycleBuildCategory(1, transport.getWorldState());
-    } else if (ui.isCraftModalOpen() && (gp.tabPrevPressed || gp.tabNextPressed)) {
+    } else if (ui.isCraftModalOpen() && !ui.isMapViewOpen() && (gp.tabPrevPressed || gp.tabNextPressed)) {
       ui.cycleRunnerHubTab(transport.getWorldState());
     } else if (inputManager.mode === 'gamepad') {
       if (!virtualCursor.isVisible()) {
         virtualCursor.showCentered(ui.getActiveModalElement());
       }
-      virtualCursor.update(dt, gp, ui.getActiveModalElement());
+      const prePos = virtualCursor.getPosition();
+      const skipRsScroll = ui.isCursorOverMapCanvas(prePos.x, prePos.y);
+      virtualCursor.update(dt, gp, ui.getActiveModalElement(), skipRsScroll);
+      if (ui.isMapViewOpen()) {
+        const curPos = virtualCursor.getPosition();
+        ui.handleGamepadMapControls(dt, gp, curPos.x, curPos.y, () => virtualCursor.pulseClick());
+      }
     }
   } else {
     if (gp.dpadUpPressed) {

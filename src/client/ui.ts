@@ -64,7 +64,7 @@ import {
   WorldState,
 } from '../shared/types';
 import { StreamingStats } from './chunkStreamer';
-import { InputMode } from './gamepad';
+import { GamepadFrameState, InputMode } from './gamepad';
 import { getItemIcon } from './itemIcons';
 import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
 import {
@@ -280,6 +280,8 @@ export class GameUI {
   private mapHudCoordsEl = document.getElementById('map-hud-coords')!;
   private mapHudExploredEl = document.getElementById('map-hud-explored')!;
   private mapHoverTooltipEl = document.getElementById('map-hover-tooltip')!;
+  private mapViewportHintEl = document.getElementById('map-viewport-hint');
+  private mapZoomHoldTimer = 0;
   private mapScannedCountEl = document.getElementById('map-scanned-count')!;
   private mapWaypointCardEl = document.getElementById('map-waypoint-card')!;
   private mapScannedListEl = document.getElementById('map-scanned-list')!;
@@ -660,6 +662,76 @@ export class GameUI {
     return this.craftOpen;
   }
 
+  public isMapViewOpen(): boolean {
+    return this.craftOpen && this.activeHubTab === 'map';
+  }
+
+  public isCursorOverMapCanvas(clientX: number, clientY: number): boolean {
+    return this.isMapViewOpen() && this.mapRenderer.isClientPointOverCanvas(clientX, clientY);
+  }
+
+  /**
+   * Handles Xbox / standard controller input while Tactical Map view is active:
+   * - RB: Zoom In (tap for crisp step or hold for smooth zoom toward cursor)
+   * - LB: Zoom Out (tap for crisp step or hold for smooth zoom)
+   * - X: Drop / toggle compass navigation pin at the virtual cursor's location on the map
+   * - Y: Center map on Runner
+   * - Right Stick: Smoothly pan the map while cursor is over the map viewport
+   */
+  public handleGamepadMapControls(
+    dt: number,
+    gp: GamepadFrameState,
+    cursorX: number,
+    cursorY: number,
+    pulseCursor: () => void
+  ): void {
+    if (!this.isMapViewOpen()) return;
+
+    // 1. Live hover tooltip tracking under the virtual gamepad cursor
+    const overCanvas = this.mapRenderer.updateHoverFromClientPos(cursorX, cursorY);
+
+    // 2. RB = Zoom In, LB = Zoom Out (supports both snappy single-tap and smooth continuous hold)
+    if (gp.tabNextPressed) {
+      this.mapZoomHoldTimer = 0;
+      this.mapRenderer.zoomAtClientPos(1.26, cursorX, cursorY);
+    } else if (gp.tabPrevPressed) {
+      this.mapZoomHoldTimer = 0;
+      this.mapRenderer.zoomAtClientPos(1 / 1.26, cursorX, cursorY);
+    } else if (gp.rbHeld && !gp.lbHeld) {
+      this.mapZoomHoldTimer += dt;
+      if (this.mapZoomHoldTimer >= 0.22) {
+        this.mapRenderer.zoomAtClientPos(Math.pow(2.4, dt), cursorX, cursorY);
+      }
+    } else if (gp.lbHeld && !gp.rbHeld) {
+      this.mapZoomHoldTimer += dt;
+      if (this.mapZoomHoldTimer >= 0.22) {
+        this.mapRenderer.zoomAtClientPos(Math.pow(1 / 2.4, dt), cursorX, cursorY);
+      }
+    } else {
+      this.mapZoomHoldTimer = 0;
+    }
+
+    // 3. X button = Drop or toggle compass pin at virtual cursor position on the map
+    if (gp.rotatePressed) {
+      if (this.mapRenderer.pinAtClientPos(cursorX, cursorY)) {
+        pulseCursor();
+        this.mapRenderer.updateHoverFromClientPos(cursorX, cursorY);
+      }
+    }
+
+    // 4. Y button = Recenter map on Runner
+    if (gp.inspectPressed) {
+      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 2.0));
+      pulseCursor();
+    }
+
+    // 5. Right Stick = Smooth pan when virtual cursor is over the map canvas
+    if (overCanvas && (Math.abs(gp.lookX) > 0.04 || Math.abs(gp.lookY) > 0.04)) {
+      const panSpeedPx = 560;
+      this.mapRenderer.panByScreenDelta(gp.lookX * panSpeedPx * dt, -gp.lookY * panSpeedPx * dt);
+    }
+  }
+
   public getActiveHubTab(): RunnerHubTab {
     return this.activeHubTab;
   }
@@ -692,10 +764,23 @@ export class GameUI {
   }
 
   private renderControlsHelp(): void {
+    if (this.mapViewportHintEl) {
+      if (this.inputMode === 'gamepad') {
+        this.mapViewportHintEl.innerHTML =
+          '<span class="xb-shoulder">LS</span> Cursor &nbsp;•&nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp;•&nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom &nbsp;•&nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp;•&nbsp; <span class="xb-btn xb-y">Y</span> Center';
+      } else {
+        this.mapViewportHintEl.innerHTML =
+          '<strong>DRAG</strong> Pan &nbsp;•&nbsp; <strong>SCROLL</strong> Zoom &nbsp;•&nbsp; <strong>CLICK</strong> Set Compass Pin &nbsp;•&nbsp; <strong>RMB</strong> Clear Pin';
+      }
+    }
     if (this.inputMode === 'gamepad') {
       if (this.buildOpen) {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Category &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
+      } else if (this.craftOpen && this.activeHubTab === 'map') {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom Out/In &nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp; <span class="xb-btn xb-y">Y</span> Center &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
       } else if (this.craftOpen) {
         this.controlsHelpEl.innerHTML = `
@@ -869,6 +954,7 @@ export class GameUI {
     } else {
       this.renderCraftModal(state);
     }
+    this.renderControlsHelp();
   }
 
   /** Renders live 60 FPS Tactical Map canvas, scan wave animations, and Runner telemetry strip while map view is open. */

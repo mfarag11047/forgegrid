@@ -293,6 +293,99 @@ export class WorldMapRenderer {
     this.setZoom(this.zoom * factor);
   }
 
+  public isClientPointOverCanvas(clientX: number, clientY: number): boolean {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    return (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }
+
+  /** Zooms smoothly anchored at a viewport client coordinate (used by controller RB/LB zoom toward virtual cursor). */
+  public zoomAtClientPos(factor: number, clientX?: number, clientY?: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (
+      clientX !== undefined &&
+      clientY !== undefined &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const before = this.screenToWorld(sx, sy, rect.width, rect.height);
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * factor));
+      const after = this.screenToWorld(sx, sy, rect.width, rect.height);
+      this.centerX += before.wx - after.wx;
+      this.centerZ += before.wz - after.wz;
+      this.clampCamera();
+      this.redrawImmediate();
+      return;
+    }
+    this.zoomBy(factor);
+  }
+
+  /** Pans the map camera smoothly by screen pixels (used by controller Right Stick pan). */
+  public panByScreenDelta(dxPx: number, dyPx: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const ppm = this.getPixelsPerMeter(rect.width, rect.height);
+    if (ppm <= 1e-6) return;
+    this.centerX += dxPx / ppm;
+    this.centerZ += dyPx / ppm;
+    this.clampCamera();
+    this.redrawImmediate();
+  }
+
+  /** Evaluates hover tooltip directly from a viewport client point (used by controller virtual cursor). */
+  public updateHoverFromClientPos(clientX: number, clientY: number): boolean {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      this.onHoverChange(null);
+      return false;
+    }
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) {
+      this.onHoverChange(null);
+      return false;
+    }
+    const under = document.elementFromPoint(clientX, clientY);
+    if (under && under !== this.canvas) {
+      this.onHoverChange(null);
+      return false;
+    }
+    const hover = this.hitTest(sx, sy, rect.width, rect.height);
+    this.onHoverChange(hover);
+    return true;
+  }
+
+  /** Pins (or toggles off) a compass waypoint at a viewport client point (used by controller X button). */
+  public pinAtClientPos(clientX: number, clientY: number): boolean {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) return false;
+    this.handleMapClick(sx, sy, rect.width, rect.height);
+    return true;
+  }
+
+  /** Clears the active compass waypoint if one is set. */
+  public clearWaypoint(): boolean {
+    if (!this.tracker.getWaypoint()) return false;
+    this.tracker.setWaypoint(null);
+    this.onWaypointChange(null);
+    this.redrawImmediate();
+    return true;
+  }
+
   public centerOn(wx: number, wz: number, targetZoom?: number): void {
     this.centerX = wx;
     this.centerZ = wz;

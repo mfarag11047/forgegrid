@@ -52,7 +52,21 @@ export class VirtualGamepadCursor {
     return this.visible;
   }
 
-  public update(dt: number, gp: GamepadFrameState, activeModalEl: HTMLElement | null): void {
+  public getPosition(): { x: number; y: number } {
+    return { x: this.x, y: this.y };
+  }
+
+  public pulseClick(): void {
+    this.clickPulseTimer = 0.16;
+    this.cursorEl.classList.add('clicking');
+  }
+
+  public update(
+    dt: number,
+    gp: GamepadFrameState,
+    activeModalEl: HTMLElement | null,
+    skipRightStickScroll = false
+  ): void {
     if (!this.visible) return;
 
     // 1. Left Stick free analog cursor glide with magnetic precision slowdown over clickable elements
@@ -76,8 +90,8 @@ export class VirtualGamepadCursor {
       else if (gp.dpadRightPressed) this.snapInDirection(activeModalEl, 1, 0);
     }
 
-    // 3. Right Stick smooth vertical scrolling inside scrollable modal panes
-    if (Math.abs(gp.lookY) > 0.05 && activeModalEl) {
+    // 3. Right Stick smooth vertical scrolling inside scrollable modal panes (skipped when panning map)
+    if (!skipRightStickScroll && Math.abs(gp.lookY) > 0.05 && activeModalEl) {
       const scrollTarget = this.findScrollContainer(activeModalEl);
       if (scrollTarget) {
         scrollTarget.scrollTop -= gp.lookY * 680 * dt;
