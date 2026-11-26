@@ -76,14 +76,18 @@ export const TITAN_FOREST_CENTER_X = -15;
 export const TITAN_FOREST_CENTER_Z = 225;
 export const TITAN_FOREST_RADIUS = 144;
 
-// Western Cascade Maze Cliffs (`spire_cliffs`) — Satisfactory Maze Canyons / Rocky Cliffs inspired:
-// soaring limestone & charcoal cliff faces, deep carved maze canyons, variable-height stepped plateaus,
-// monolithic rock pillars, walkable natural stone skybridges, multi-tier roaring waterfalls & blue starburst palms!
-export const SPIRE_CLIFFS_CENTER_X = -375;
+// Western Highland Cliffs (`spire_cliffs`) + Elevated Crimson Red Forest (`red_forest`) —
+// Satisfactory-inspired monumental ~50–66m Western Highland Escarpment towering sheer above spawn ground level!
+// Enclosed by WESTERN_HIGHLAND_POLYGON:
+// - Northern half (`spire_cliffs`): imposing sheer 52–65m Spawn-facing cliff wall, sweeping high-altitude rocky plateaus,
+//   selective high-elevation Maze Canyon sector (24–30m canyon floor, 45–49m skybridges) & roaring 54m escarpment waterfalls!
+// - Southern half (`red_forest`): elevated 50–66m crimson forest highland crowning the sheer cliff skyline with pink/red canopies,
+//   plus winding elevated interior valleys (28–38m) that dip gracefully without ever dropping to ground level!
+export const SPIRE_CLIFFS_CENTER_X = -355;
 export const SPIRE_CLIFFS_CENTER_Z = -35;
-export const SPIRE_CLIFFS_RADIUS = 162;
+export const SPIRE_CLIFFS_RADIUS = 195;
 
-// Far-West Elevated Blue Crater Lake (`blue_crater`) — sits directly behind Cascade Maze Cliffs' 38m Western Massif
+// Far-West Elevated Blue Crater Lake (`blue_crater`) — sits directly behind the Western Highland Cliffs massif
 // toward the far western map edge: elevated 35–42m shale outcrops & dried ancient coral highlands plunging ~24m DOWN
 // into a deep sunken sapphire crater lake (water @ y=14.0m) with pale crescent sandy beaches!
 export const BLUE_CRATER_CENTER_X = -585;
@@ -91,13 +95,64 @@ export const BLUE_CRATER_CENTER_Z = -35;
 export const BLUE_CRATER_RADIUS = 134;
 export const BLUE_CRATER_WATER_Y = 14.0;
 
-// Expanded Dual SW Red Biomes:
-// 1) Red Bamboo Fields (`cryo_timber` inner-SW): mostly flat crimson bamboo fields with scattered rock outcrops & winding Crimson River
-// 2) Red Forest (`red_forest` expanded outer-SW): tall dramatic rock cliffs & stepped plateaus with red trees & bushes up top and on the ground, fed by the same river!
-export const RED_FOREST_CENTER_X = -395;
-export const RED_FOREST_CENTER_Z = 345;
-export const RED_FOREST_RADIUS = 182;
+// Dual SW Red Biomes:
+// 1) Red Bamboo Fields (`cryo_timber` inner-SW): flat lowland crimson bamboo fields with winding Crimson River fed by a 52m Red Forest cliff waterfall!
+// 2) Elevated Crimson Red Forest (`red_forest` southern Western Highland): ~50–66m elevated cliff plateaus + 28–38m highland valleys!
+export const RED_FOREST_CENTER_X = -375;
+export const RED_FOREST_CENTER_Z = 365;
+export const RED_FOREST_RADIUS = 235;
 export const RED_RIVER_WATER_Y = 0.78;
+
+/**
+ * Closed polygon outlining the monumental Western Highland Escarpment (`spire_cliffs` North + elevated `red_forest` South),
+ * matching the exact red-outlined western highland footprint facing Spawn Valley and Red Bamboo Fields.
+ */
+export const WESTERN_HIGHLAND_POLYGON: ReadonlyArray<readonly [number, number]> = [
+  [-455, -182], // NW corner (bordering Dune Desert south & Blue Crater NE)
+  [-210, -182], // NE escarpment corner facing Spawn / Inner NW
+  [-248, -68],  // Sheer Spawn-facing east cliff wall (north escarpment waterfall)
+  [-264, 48],   // Mid-east cliff wall (stays cleanly west of JJ-02 at -222,36 & NAV -144,107)
+  [-242, 168],  // Transition into elevated Red Forest cliff wall (west of K09 at -192,152)
+  [-218, 290],  // High Red Forest cliff wall overlooking flat Red Bamboo Fields
+  [-202, 415],  // SE flank kissing Jade Lake Forest's western cliff wall
+  [-235, 565],  // Far-SE Red Forest highland curve
+  [-395, 610],  // Far-South elevated Red Forest rim
+  [-528, 495],  // Far-SW Red Forest outer rim
+  [-545, 340],  // West Red Forest flank
+  [-488, 175],  // Mid-west highland flank
+  [-468, 45],   // West Cliffs border seamlessly kissing Blue Crater Lake's raised eastern rim
+];
+
+/**
+ * Fast O(1)-AABB-guarded signed distance to WESTERN_HIGHLAND_POLYGON:
+ * negative inside the monumental Western Highland plateau, positive outside.
+ */
+export function getWesternHighlandSdf(x: number, z: number): number {
+  if (x < -595 || x > -160 || z < -230 || z > 655) return 999;
+  const poly = WESTERN_HIGHLAND_POLYGON;
+  const n = poly.length;
+  let inside = false;
+  let minDistSq = Infinity;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = poly[i][0];
+    const az = poly[i][1];
+    const bx = poly[j][0];
+    const bz = poly[j][1];
+    if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) {
+      inside = !inside;
+    }
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  const d = Math.sqrt(minDistSq);
+  return inside ? -d : d;
+}
 
 // Far-South-Southwest Lake Forest (`lake_forest`) — placed further out from spawn with edges touching BOTH
 // Crimson/Pink Red Forest (to the West) and Ancient Titan Forest (to the North-Northeast)!
@@ -959,124 +1014,125 @@ export const TITAN_COLOSSUS_TREES: TitanColossusTreeDef[] = [
 ];
 
 /**
- * 14 Towering Monolithic Limestone & Charcoal Cliff Pillars rising straight out of the
- * Western Cascade Maze Cliffs (`spire_cliffs`) canyon floors & stepped ledges (Image 1!).
+ * 16 Towering Monolithic Limestone, Olive-Slate & Dark-Charcoal Cliff Pillars:
+ * - 4 iconic standalone cliff-front crag pillars standing dramatically in front of the sheer ~55m Spawn-facing escarpment wall!
+ * - 12 high-altitude Maze Canyon & escarpment skyline monoliths rising out of the elevated Western Highland!
  */
 export const CLIFF_MONOLITHS: CliffMonolithDef[] = [
-  // Hero central maze canyon pillars (framing the iconic Image 1 vista!)
-  { id: 'cm_hero_1', x: -363, z: -26, rotY: 0.22, width: 7.4, depth: 6.4, height: 31, tone: 'limestone' },
-  { id: 'cm_hero_2', x: -344, z: -49, rotY: 0.85, width: 6.8, depth: 6.2, height: 37, tone: 'olive_slate' },
-  { id: 'cm_hero_3', x: -378, z: -50, rotY: -0.45, width: 7.6, depth: 6.8, height: 39, tone: 'limestone' },
-  { id: 'cm_hero_4', x: -332, z: -18, rotY: 1.25, width: 6.6, depth: 5.8, height: 28, tone: 'olive_slate' },
-  // Waterfall Amphitheater towering dark-charcoal flanking cliff bastions (Image 2!)
-  { id: 'cm_wf_north', x: -442, z: -40, rotY: 0.3, width: 11.5, depth: 10.0, height: 44, tone: 'charcoal' },
-  { id: 'cm_wf_south', x: -444, z: -1, rotY: -0.22, width: 12.0, depth: 10.5, height: 42, tone: 'charcoal' },
-  { id: 'cm_wf_outer', x: -414, z: -52, rotY: 0.65, width: 8.2, depth: 7.4, height: 36, tone: 'charcoal' },
-  // North Gorge monolithic spires
-  { id: 'cm_north_1', x: -354, z: -84, rotY: 0.4, width: 6.8, depth: 6.4, height: 34, tone: 'limestone' },
-  { id: 'cm_north_2', x: -386, z: -96, rotY: 1.1, width: 7.2, depth: 6.6, height: 36, tone: 'olive_slate' },
-  // South Canyon spires
-  { id: 'cm_south_1', x: -362, z: 12, rotY: -0.6, width: 7.0, depth: 6.2, height: 30, tone: 'limestone' },
-  { id: 'cm_south_2', x: -334, z: 24, rotY: 0.9, width: 6.8, depth: 6.0, height: 32, tone: 'olive_slate' },
-  { id: 'cm_south_3', x: -388, z: 36, rotY: 2.1, width: 8.0, depth: 7.2, height: 38, tone: 'charcoal' },
-  // Eastern Canyon Approach sentinel pillars welcoming players from the central basin
-  { id: 'cm_east_1', x: -304, z: -28, rotY: 0.35, width: 6.4, depth: 5.8, height: 25, tone: 'limestone' },
-  { id: 'cm_east_2', x: -292, z: -56, rotY: -0.8, width: 7.2, depth: 6.4, height: 27, tone: 'olive_slate' },
+  // 4 Hero Standalone Cliff-Front Monolith Crags jutting out in front of the sheer 55m Spawn-facing escarpment (Reference Image 2 right!)
+  { id: 'cm_front_1', x: -214, z: -32, rotY: 0.35, width: 10.5, depth: 9.2, height: 32, tone: 'charcoal' },
+  { id: 'cm_front_2', x: -236, z: 74, rotY: -0.42, width: 11.2, depth: 9.8, height: 38, tone: 'olive_slate' },
+  { id: 'cm_front_3', x: -206, z: 148, rotY: 0.85, width: 10.8, depth: 9.4, height: 34, tone: 'charcoal' },
+  { id: 'cm_front_4', x: -188, z: 268, rotY: -0.65, width: 11.6, depth: 10.2, height: 40, tone: 'charcoal' },
+  // High-Altitude Maze Canyon interior monolith pillars (rising from the ~25m elevated canyon floor!)
+  { id: 'cm_hero_1', x: -363, z: -26, rotY: 0.22, width: 7.8, depth: 6.8, height: 36, tone: 'limestone' },
+  { id: 'cm_hero_2', x: -344, z: -49, rotY: 0.85, width: 7.2, depth: 6.4, height: 40, tone: 'olive_slate' },
+  { id: 'cm_hero_3', x: -378, z: -50, rotY: -0.45, width: 8.0, depth: 7.0, height: 42, tone: 'limestone' },
+  { id: 'cm_hero_4', x: -332, z: -18, rotY: 1.25, width: 7.0, depth: 6.2, height: 34, tone: 'olive_slate' },
+  // Highland Waterfall Amphitheater towering dark-charcoal flanking cliff bastions
+  { id: 'cm_wf_north', x: -436, z: -42, rotY: 0.3, width: 11.5, depth: 10.0, height: 42, tone: 'charcoal' },
+  { id: 'cm_wf_south', x: -438, z: -2, rotY: -0.22, width: 12.0, depth: 10.5, height: 40, tone: 'charcoal' },
+  { id: 'cm_wf_outer', x: -408, z: -56, rotY: 0.65, width: 8.4, depth: 7.6, height: 36, tone: 'charcoal' },
+  // North & South Highland plateau sentinel crags
+  { id: 'cm_north_1', x: -354, z: -84, rotY: 0.4, width: 7.2, depth: 6.6, height: 36, tone: 'limestone' },
+  { id: 'cm_north_2', x: -386, z: -98, rotY: 1.1, width: 7.6, depth: 6.8, height: 38, tone: 'olive_slate' },
+  { id: 'cm_south_1', x: -362, z: 12, rotY: -0.6, width: 7.4, depth: 6.6, height: 34, tone: 'limestone' },
+  { id: 'cm_south_2', x: -312, z: 68, rotY: 0.9, width: 8.6, depth: 7.6, height: 22, tone: 'olive_slate' },
+  { id: 'cm_south_3', x: -392, z: 54, rotY: 2.1, width: 9.2, depth: 8.2, height: 24, tone: 'charcoal' },
 ];
 
 /**
- * 5 Walkable Natural Weathered-Limestone Stone Canyon Skybridges spanning across deep
- * chasms between variable-height stepped plateaus (Image 1 center natural stone bridge!).
+ * 5 Walkable Natural Weathered-Limestone Stone Canyon Skybridges spanning across the
+ * elevated High-Altitude Maze Canyon chasms (44–50m above spawn sea level!).
  */
 export const CLIFF_BRIDGES: CliffBridgeDef[] = [
-  // Hero central Maze Canyon natural stone skybridge spanning N-S across Canyon A!
-  { id: 'cb_central_1', x: -332, z: -38, rotY: Math.PI * 0.5 + 0.08, length: 34, width: 5.4, deckY: 13.5, thickness: 2.8 },
-  // Western gorge skybridge spanning N-S across Canyon A toward the Waterfall Amphitheater
-  { id: 'cb_central_2', x: -392, z: -48, rotY: Math.PI * 0.5 - 0.14, length: 34, width: 5.0, deckY: 16.5, thickness: 2.8 },
+  // Hero central Maze Canyon natural stone skybridge spanning N-S across the elevated canyon!
+  { id: 'cb_central_1', x: -348, z: -38, rotY: Math.PI * 0.5 + 0.08, length: 34, width: 5.4, deckY: 46.0, thickness: 3.0 },
+  // Western gorge skybridge spanning N-S toward the elevated Grand West Waterfall Amphitheater
+  { id: 'cb_central_2', x: -392, z: -48, rotY: Math.PI * 0.5 - 0.14, length: 34, width: 5.0, deckY: 48.5, thickness: 3.0 },
   // North Gorge natural stone span crossing E-W across Canyon B
-  { id: 'cb_north_1', x: -358, z: -76, rotY: 0.06, length: 34, width: 5.2, deckY: 15.0, thickness: 2.8 },
+  { id: 'cb_north_1', x: -358, z: -76, rotY: 0.06, length: 34, width: 5.2, deckY: 47.0, thickness: 3.0 },
   // South Canyon natural stone span crossing E-W across Canyon B
-  { id: 'cb_south_1', x: -346, z: 4, rotY: -0.1, length: 34, width: 5.2, deckY: 13.5, thickness: 2.8 },
-  // Eastern Entrance canyon arch bridge crossing N-S across Canyon A
-  { id: 'cb_east_1', x: -292, z: -32, rotY: Math.PI * 0.5 - 0.06, length: 34, width: 5.4, deckY: 11.8, thickness: 2.6 },
+  { id: 'cb_south_1', x: -352, z: 2, rotY: -0.1, length: 34, width: 5.2, deckY: 45.5, thickness: 3.0 },
+  // Eastern Highland canyon rim arch bridge
+  { id: 'cb_east_1', x: -318, z: -34, rotY: Math.PI * 0.5 - 0.06, length: 34, width: 5.4, deckY: 44.5, thickness: 2.8 },
 ];
 
 /**
- * 4 Roaring Multi-Tier Canyon Waterfalls pouring off high cliffs into reflective turquoise
- * canyon plunge pools — anchored by the 36m Grand West Cascade (Image 2 hero!).
+ * 4 Roaring Multi-Tier Waterfalls:
+ * - 2 MASSIVE ~52–54m Spawn-facing Escarpment Waterfalls plunging straight down the sheer Western Highland cliff wall into lowland plunge pools (Reference Images 2 & 3!)
+ * - 2 High-Altitude Maze Canyon Cascades pouring off the ~60m western highland massif into elevated 24.5m turquoise canyon pools!
  */
 export const CLIFF_WATERFALLS: CliffWaterfallDef[] = [
-  // 1. Hero Grand West Multi-Tier Waterfall pouring East off the ~37m dark-charcoal massif (Image 2!)
+  // 1. Hero 54m Spawn-Facing North Escarpment Waterfall pouring East off the sheer Western Highland cliff rim into a misty lowland pool (Reference Image 2 & 3!)
   {
-    id: 'wf_grand_west',
-    x: -454,
-    z: -21,
+    id: 'wf_escarpment_north',
+    x: -237,
+    z: -62,
     rotY: Math.PI * 0.5,
-    topY: 36.2,
-    midShelfY: 17.6,
+    topY: 53.5,
+    midShelfY: 27.5,
     bottomY: 0.55,
-    width: 18.0,
-    outReach: 11.5,
-    poolX: -427,
-    poolZ: -21,
-    poolRx: 17.5,
+    width: 17.5,
+    outReach: 16.0,
+    poolX: -212,
+    poolZ: -62,
+    poolRx: 17.0,
     poolRz: 14.5,
   },
-  // 2. Northern Canyon Gorge Two-Tier Waterfall pouring South into Plunge Pool 2
+  // 2. Hero 52m Red Forest Escarpment Waterfall plunging East off the elevated Red Forest rim directly into the lowland Red Bamboo Crimson River pool!
+  {
+    id: 'wf_escarpment_red',
+    x: -230,
+    z: 214,
+    rotY: Math.PI * 0.5,
+    topY: 52.0,
+    midShelfY: 26.5,
+    bottomY: 0.78,
+    width: 16.5,
+    outReach: 16.0,
+    poolX: -204,
+    poolZ: 214,
+    poolRx: 16.5,
+    poolRz: 14.0,
+  },
+  // 3. Elevated Grand West Multi-Tier Waterfall pouring East inside the High-Altitude Maze Canyon (60m -> 24.5m pool!)
+  {
+    id: 'wf_grand_west',
+    x: -438,
+    z: -21,
+    rotY: Math.PI * 0.5,
+    topY: 60.0,
+    midShelfY: 42.0,
+    bottomY: 24.5,
+    width: 17.0,
+    outReach: 11.5,
+    poolX: -412,
+    poolZ: -21,
+    poolRx: 16.0,
+    poolRz: 13.5,
+  },
+  // 4. Elevated Northern Gorge Waterfall pouring South inside the High-Altitude Maze Canyon (56m -> 24.5m pool!)
   {
     id: 'wf_north_gorge',
-    x: -371,
-    z: -138,
+    x: -368,
+    z: -118,
     rotY: 0,
-    topY: 28.5,
-    midShelfY: 14.2,
-    bottomY: 0.55,
+    topY: 56.0,
+    midShelfY: 40.0,
+    bottomY: 24.5,
     width: 13.0,
     outReach: 10.0,
-    poolX: -371,
-    poolZ: -114,
-    poolRx: 13.0,
-    poolRz: 10.0,
-  },
-  // 3. Southern Stepped Bluff Waterfall pouring North into Plunge Pool 3
-  {
-    id: 'wf_south_terrace',
-    x: -349,
-    z: 64,
-    rotY: Math.PI,
-    topY: 25.5,
-    midShelfY: 12.6,
-    bottomY: 0.55,
-    width: 12.5,
-    outReach: 9.5,
-    poolX: -349,
-    poolZ: 41,
+    poolX: -368,
+    poolZ: -95,
     poolRx: 12.5,
-    poolRz: 10.0,
-  },
-  // 4. Central Mesa Spillway Cascade pouring Southwest into the central canyon intersection
-  {
-    id: 'wf_central_spill',
-    x: -324,
-    z: -64,
-    rotY: -2.35,
-    topY: 21.5,
-    midShelfY: 10.8,
-    bottomY: 0.55,
-    width: 9.0,
-    outReach: 8.0,
-    poolX: -339,
-    poolZ: -49,
-    poolRx: 8.5,
-    poolRz: 7.2,
+    poolRz: 9.5,
   },
 ];
 
-/** Returns true if world (x, z) lies inside any Cascade Maze Cliffs waterfall plunge pool. */
+/** Returns true if world (x, z) lies inside any Western Highland waterfall plunge pool. */
 export function isPointInCliffPool(x: number, z: number, margin = 0): boolean {
-  const dxC = x - SPIRE_CLIFFS_CENTER_X;
-  const dzC = z - SPIRE_CLIFFS_CENTER_Z;
-  if (dxC * dxC + dzC * dzC > (SPIRE_CLIFFS_RADIUS + 20) * (SPIRE_CLIFFS_RADIUS + 20)) return false;
+  if (x < -460 || x > -170 || z < -150 || z > 250) return false;
   for (const wf of CLIFF_WATERFALLS) {
     const rx = Math.max(0.5, wf.poolRx + margin);
     const rz = Math.max(0.5, wf.poolRz + margin);
@@ -1170,27 +1226,21 @@ export const CRATER_CORAL_MONOLITHS: CraterCoralMonolithDef[] = [
 ];
 
 /**
- * Continuous winding Crimson River flowing through the flat Red Bamboo Fields (`cryo_timber`)
- * directly into the cliff-lined Crimson Red Forest (`red_forest`) and ending in a reflective basin!
+ * Winding Lowland Crimson River flowing across the flat Red Bamboo Fields (`cryo_timber`),
+ * fed directly by the roaring 52m Red Forest Escarpment Waterfall plunging off the elevated Red Forest plateau!
  */
 export const RED_FOREST_RIVER_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [-136, 108], // Headwater spring in northern Red Bamboo Fields
-  [-160, 136],
-  [-184, 168],
-  [-210, 194], // Heart of flat Red Bamboo Fields (Image 3!)
-  [-242, 214],
-  [-272, 242], // Flowing into Red Forest border
-  [-304, 276],
-  [-338, 304], // Entering tall Red Forest cliff valley
-  [-372, 336], // Center of Crimson Red Forest
-  [-408, 368],
-  [-446, 396],
-  [-484, 428], // Reflective Red Forest river terminus basin
+  [-206, 214], // Misty base plunge pool right beneath the 52m Red Forest escarpment waterfall!
+  [-192, 198],
+  [-176, 178],
+  [-160, 154], // Heart of flat Red Bamboo Fields (Image 3!)
+  [-146, 130],
+  [-130, 108], // Reflective Red Bamboo Fields spring pond
 ];
 
-/** Fast O(1)-AABB-guarded distance query to the winding Crimson River flowing from Red Bamboo Fields into Red Forest. */
+/** Fast O(1)-AABB-guarded distance query to the lowland Red Bamboo Fields Crimson River. */
 export function getRedRiverInfo(x: number, z: number): { dist: number; t: number; halfWidth: number } {
-  if (x > -104 || x < -524 || z < 76 || z > 468) {
+  if (x > -95 || x < -245 || z < 75 || z > 255) {
     return { dist: 999, t: 0, halfWidth: 7.5 };
   }
   let bestDistSq = Infinity;
@@ -1749,20 +1799,6 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     titanForestW = (1 - smoothstep(effectiveR - 32, effectiveR + 12, titanDist)) * outerW;
   }
 
-  // Western Cascade Maze Cliffs (`spire_cliffs`): towering limestone & charcoal cliffs, deep maze canyons,
-  // variable-height stepped plateaus & roaring multi-tier canyon waterfalls!
-  const cdx = x - SPIRE_CLIFFS_CENTER_X;
-  const cdz = z - SPIRE_CLIFFS_CENTER_Z;
-  const cliffDist = Math.hypot(cdx, cdz);
-  let spireCliffsW = 0;
-  if (cliffDist < SPIRE_CLIFFS_RADIUS + 44) {
-    const ang = Math.atan2(cdz, cdx);
-    const organicWarp =
-      14 * Math.sin(ang * 3 + 1.1) + 9 * Math.cos(ang * 5 - 0.7) + 5 * Math.sin(x * 0.021 - z * 0.023);
-    const effectiveR = SPIRE_CLIFFS_RADIUS + organicWarp;
-    spireCliffsW = (1 - smoothstep(effectiveR - 30, effectiveR + 12, cliffDist)) * outerW;
-  }
-
   // Far-West Elevated Blue Crater Lake (`blue_crater`): deep sapphire crater lake, sandy beaches,
   // stepped sedimentary shale platforms & upper dried prehistoric coral seabed!
   const bdx = x - BLUE_CRATER_CENTER_X;
@@ -1777,20 +1813,6 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     blueCraterW = (1 - smoothstep(effectiveR - 28, effectiveR + 12, craterDist)) * outerW;
   }
 
-  // Expanded Outer-SW Crimson Red Forest (`red_forest`): tall dramatic rock cliffs & stepped plateaus
-  // crowned with red trees & crimson bushes, fed continuously by the river flowing out of Red Bamboo Fields!
-  const rdx = x - RED_FOREST_CENTER_X;
-  const rdz = z - RED_FOREST_CENTER_Z;
-  const redDist = Math.hypot(rdx, rdz);
-  let redForestW = 0;
-  if (redDist < RED_FOREST_RADIUS + 46) {
-    const ang = Math.atan2(rdz, rdx);
-    const organicWarp =
-      16 * Math.sin(ang * 3 + 0.7) + 10 * Math.cos(ang * 5 - 0.9) + 5 * Math.sin(x * 0.02 - z * 0.022);
-    const effectiveR = RED_FOREST_RADIUS + organicWarp;
-    redForestW = (1 - smoothstep(effectiveR - 36, effectiveR + 14, redDist)) * outerW;
-  }
-
   // Far-SSW Jade Lake Forest (`lake_forest`): further out from spawn, edges touching BOTH Pink/Red Forest & Titan Forest!
   const ldx = x - LAKE_FOREST_CENTER_X;
   const ldz = z - LAKE_FOREST_CENTER_Z;
@@ -1802,6 +1824,29 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
       14 * Math.sin(ang * 3 - 0.4) + 9 * Math.cos(ang * 4 + 0.8) + 4.5 * Math.sin(x * 0.021 + z * 0.023);
     const effectiveR = LAKE_FOREST_RADIUS + organicWarp;
     lakeForestW = (1 - smoothstep(effectiveR - 34, effectiveR + 14, lakeDist)) * outerW;
+  }
+
+  // Monumental Western Highland Escarpment (`WESTERN_HIGHLAND_POLYGON`):
+  // Towering ~50–66m sheer rocky escarpment facing Spawn & Red Bamboo Fields!
+  // - Northern zone (`spire_cliffs`): substantial elevated rocky highlands + selective high-altitude Maze Canyon sector
+  // - Southern zone (`red_forest`): elevated ~50–66m Crimson Red Forest plateaus + ~28–38m elevated interior valleys!
+  let spireCliffsW = 0;
+  let redForestW = 0;
+  const whSdf = getWesternHighlandSdf(x, z);
+  if (whSdf < 48) {
+    const edgeWarp =
+      11.0 * Math.sin(z * 0.017 + 0.6) +
+      7.0 * Math.cos(x * 0.021 - z * 0.013) +
+      4.5 * Math.sin((x + z) * 0.028);
+    // Crisp sheer outer escarpment boundary (~24m transition -> ~55m sheer rock wall facing Spawn!)
+    const highlandW = (1 - smoothstep(-6, 20, whSdf + edgeWarp)) * outerW;
+    if (highlandW > 0.0005) {
+      // Organic internal border between Western Highland Cliffs (North) and Elevated Red Forest (South) around z ≈ 112
+      const zSplit = 112 + 24 * Math.sin(x * 0.017 + 0.45) + 12 * Math.cos(x * 0.031 - 0.5);
+      const redShare = smoothstep(zSplit - 28, zSplit + 28, z);
+      spireCliffsW = highlandW * (1 - redShare) * (1 - Math.min(1, blueCraterW * 0.96));
+      redForestW = highlandW * redShare * (1 - Math.min(1, lakeForestW * 0.96));
+    }
   }
 
   // Northeast Tropical Coral Archipelago Coastline (`coral_coast`): sandy blue-palm islands, shallow coral sea & open NE ocean!
@@ -2167,29 +2212,41 @@ export function getTerrainHeight(x: number, z: number): number {
   const bambooWave = Math.sin(x * 0.019 + 0.8) * Math.cos(z * 0.021 - 0.5) + 0.35 * Math.sin((x + z) * 0.014);
   const cryoHills = 2.4 + bambooWave * 0.85;
 
-  // Expanded Outer-SW Crimson Red Forest (`red_forest`): lush low forest floor along the winding river corridor,
-  // flanked by tall dramatic flat-topped rock cliffs & stepped plateaus (14–27m) crowned with red trees & crimson bushes!
+  // Elevated Outer-SW Crimson Red Forest (`red_forest`):
+  // Monumental ~50–66m highland plateaus crowning the sheer Spawn/Bamboo-facing escarpment cliff wall
+  // with pink & scarlet trees silhouetted against the sky (Reference Images 2 & 3!),
+  // carved by winding interior forested highland valleys that dip to ~28–38m (NEVER down to ground level!).
   let redForestHills = 0;
   if (bw.red_forest > 0.001) {
-    const rInfo = getRedRiverInfo(x, z);
-    // Keep wide navigable misty forest valley floor (22–34m from river spine) before cliffs soar upward!
-    const valleyWall = smoothstep(rInfo.halfWidth + 14, rInfo.halfWidth + 28, rInfo.dist);
-    const floorGentle = 2.3 + 0.8 * Math.sin(x * 0.028 + 0.4) * Math.cos(z * 0.026 - 0.7);
+    // 1. Broad elevated highland plateau tabletops (50m -> 58m -> 65m stepped crimson forest shelves!)
     const plateauWave =
-      14.5 +
-      8.5 * Math.sin(x * 0.023 + 0.6) * Math.cos(z * 0.022 - 0.4) +
-      6.5 * Math.cos((x - z) * 0.018 + 1.1) +
-      4.5 * Math.sin((x + z) * 0.025);
-    const stepH = 8.2;
-    const clampedP = Math.max(8.0, Math.min(27.0, plateauWave));
+      55.5 +
+      6.2 * Math.sin(x * 0.017 + 0.5) * Math.cos(z * 0.016 - 0.4) +
+      4.5 * Math.cos((x - z) * 0.014 + 1.0) +
+      3.0 * Math.sin((x + z) * 0.021);
+    const stepH = 7.4;
+    const clampedP = Math.max(48.0, Math.min(66.0, plateauWave));
     const tIdx = Math.floor(clampedP / stepH);
     const tFrac = (clampedP - tIdx * stepH) / stepH;
-    // Crisp flat-topped cliff tabletops so crimson trees & flowering bushes thrive up top and down on the ground!
-    const steppedPlateau = (tIdx + smoothstep(0.16, 0.84, tFrac)) * stepH;
-    // Carve occasional scenic forest passes through the plateaus so the player can traverse between lower groves & cliffs
-    const passMask = smoothstep(0.18, 0.44, Math.abs(Math.sin((x + z) * 0.016 + 0.5)));
-    const cliffBody = valleyWall * (0.28 + 0.72 * passMask) * steppedPlateau;
-    redForestHills = floorGentle + cliffBody;
+    const highlandTop = (tIdx + smoothstep(0.16, 0.84, tFrac)) * stepH;
+
+    // 2. Winding interior highland valleys (dipping smoothly down to ~28–36m, staying high above 0m spawn ground!)
+    // Keep the Spawn-facing eastern escarpment wall solid & high (`inlandMask`) so valleys lie inside the highland!
+    const whSdfRed = getWesternHighlandSdf(x, z);
+    const inlandMask = smoothstep(-14, -46, whSdfRed);
+    const zValA = 335 + 48 * Math.sin((x + 360) * 0.014) + 22 * Math.cos(x * 0.024);
+    const dValA = Math.abs(z - zValA);
+    const dipA = (1 - smoothstep(14, 48, dValA)) * 22.0;
+
+    const xValB = -392 + 42 * Math.sin((z - 220) * 0.013 + 0.8);
+    const dValB = Math.abs(x - xValB);
+    const dipB = (1 - smoothstep(12, 42, dValB)) * 18.0;
+
+    const valleyDip = Math.min(25.0, Math.max(dipA, dipB)) * inlandMask;
+    const gentleFloorRipple = 1.6 * Math.sin(x * 0.032 + 0.3) * Math.cos(z * 0.028 - 0.6);
+
+    // Guarantee Red Forest interior NEVER drops below ~28m highland valley floor!
+    redForestHills = Math.max(28.0, highlandTop - valleyDip + gentleFloorRipple);
   }
 
   // Far-SSW Jade Lake Forest (`lake_forest`): elongated sunken jade lake valley with pale sandy beach coves,
@@ -2385,94 +2442,86 @@ export function getTerrainHeight(x: number, z: number): number {
     titanForestHills = floorTerrace + cliffHeight;
   }
 
-  // Western Cascade Maze Cliffs (`spire_cliffs`): deep carved maze canyons, towering sheer rock walls,
-  // multi-level variable-height limestone plateaus (10m / 19m / 28m / 38m) & waterfall plunge basins!
+  // Reworked Western Highland Cliffs (`spire_cliffs`):
+  // Monumental ~50–65m sheer rocky highland escarpment towering above spawn ground level (Reference Images 2 & 3!):
+  // - Substantial sweeping elevated rocky plateaus across the eastern rim, northern massif & southern Red Forest bridge
+  // - Selective High-Altitude Maze Canyon sector in the NW/central interior (carved down to 24–30m — STILL high above spawn!)
+  //   bridged by 45–49m stone skybridges & crowned with monolith spires
+  // - Seamless transition westward into Blue Crater Lake's ~38–42m elevated rim!
   let spireCliffsHills = 0;
   if (bw.spire_cliffs > 0.001) {
     const cdx = x - SPIRE_CLIFFS_CENTER_X;
     const cdz = z - SPIRE_CLIFFS_CENTER_Z;
-    const cDist = Math.hypot(cdx, cdz);
 
-    // 1. Deep Intersecting Maze Canyon Network (carved down to sandy floor y ≈ 0.3–1.8m!)
-    // Main E-W gorge winding from Eastern entry right into the central crossroads & west waterfall basin
-    const zCanyonA = -10 + 18 * Math.sin(cdx * 0.026);
-    const distA = Math.abs(cdz - zCanyonA);
-    const wallA = smoothstep(11.5, 22.5, distA);
+    // 1. Substantial Base Highland Plateaus (48m / 56m / 64m stepped craggy limestone & charcoal tabletops!)
+    const rawPlateau =
+      54.5 +
+      6.8 * Math.sin(cdx * 0.021 + 0.7) +
+      5.8 * Math.cos(cdz * 0.023 - 0.5) +
+      4.2 * Math.sin((cdx - cdz) * 0.017 + 1.2) +
+      3.2 * Math.cos((cdx + cdz) * 0.015);
+    const stepH = 7.8;
+    const clampedRaw = Math.max(47.0, Math.min(65.0, rawPlateau));
+    const tierIndex = Math.floor(clampedRaw / stepH);
+    const tierFrac = (clampedRaw - tierIndex * stepH) / stepH;
+    const baseHighland = (tierIndex + smoothstep(0.16, 0.84, tierFrac)) * stepH;
 
-    // Cross N-S canyon connecting Northern Waterfall Pool (-371, -112) -> Center -> Southern Pool (-349, +39)
-    const xCanyonB = 18 + 16 * Math.sin(cdz * 0.028 + 0.45);
-    const distB = Math.abs(cdx - xCanyonB);
-    const wallB = smoothstep(10.5, 21.5, distB);
+    // 2. Selective High-Altitude Maze Canyon Sector (ONLY inside x ∈ [-438, -305], z ∈ [-118, +26]!)
+    // Keeps the entire eastern Spawn-facing rim, north plateau, and southern cliff bridge substantial & solid!
+    const mazeZoneX = (1 - smoothstep(-322, -296, x)) * smoothstep(-448, -424, x);
+    const mazeZoneZ = smoothstep(-128, -104, z) * (1 - smoothstep(14, 38, z));
+    const mazeZone = mazeZoneX * mazeZoneZ;
 
-    // Connecting passage from central canyon into Western Waterfall Amphitheater (-425, -21 -> cdx=-50, cdz=+14)
-    const distLinkW = Math.hypot((cdx + 20) * 0.45, cdz - 4);
-    const wallLinkW = smoothstep(12.5, 24.0, distLinkW);
+    let canyonCarve = 0; // 0 = full 54–64m highland plateau, 1 = carved down to 24.5m elevated canyon floor!
+    if (mazeZone > 0.005) {
+      // Main E-W high-altitude maze gorge
+      const zCanyonA = -38 + 16 * Math.sin((x + 365) * 0.028);
+      const wallA = smoothstep(11.0, 22.0, Math.abs(z - zCanyonA));
+      // Cross N-S canyon connecting Northern Gorge Waterfall -> Center -> Southern Arch
+      const xCanyonB = -358 + 15 * Math.sin((z + 35) * 0.028 + 0.45);
+      const wallB = smoothstep(10.5, 21.0, Math.abs(x - xCanyonB));
+      // Western Highland Waterfall Amphitheater around (-412, -21)
+      const wallLinkW = smoothstep(13.0, 25.0, Math.hypot((x + 402) * 0.55, z + 21));
 
-    // Carve flat reflective plunge pool basins right at the foot of all 4 waterfalls (staying strictly in front of each cliff lip!)
-    let poolWall = 1.0;
-    let wfHeadwallH = 0;
+      let innerPoolWall = 1.0;
+      for (const wf of CLIFF_WATERFALLS) {
+        if (wf.bottomY < 10) continue; // lowland escarpment pools handled cleanly outside the highland!
+        const pd = Math.hypot((x - wf.poolX) / (wf.poolRx + 2.5), (z - wf.poolZ) / (wf.poolRz + 2.5));
+        innerPoolWall = Math.min(innerPoolWall, smoothstep(0.84, 1.18, pd));
+      }
+      const canyonFloorMask = Math.min(wallA, wallB, wallLinkW, innerPoolWall);
+      canyonCarve = (1 - canyonFloorMask) * mazeZone;
+    }
+
+    // Elevated Maze Canyon floor sits at y ≈ 24.5..26.0m (STILL 24m above spawn ground level!)
+    const canyonFloorY = 24.4 + 0.65 * Math.sin(x * 0.07) * Math.cos(z * 0.07);
+    let h = baseHighland * (1 - canyonCarve) + canyonFloorY * canyonCarve;
+
+    // 3. Guarantee solid sheer cliff headwalls directly behind every waterfall lip so cascades never clip terrain!
     for (const wf of CLIFF_WATERFALLS) {
-      const pdx = (x - wf.poolX) / (wf.poolRx + 2.5);
-      const pdz = (z - wf.poolZ) / (wf.poolRz + 2.5);
-      const pd = Math.hypot(pdx, pdz);
-      const pw = smoothstep(0.84, 1.18, pd);
-      if (pw < poolWall) poolWall = pw;
-
-      // Guarantee every waterfall pours off a solid sheer cliff headwall rising cleanly to wf.topY right behind its crest lip!
       const dirX = Math.sin(wf.rotY);
       const dirZ = Math.cos(wf.rotY);
       const perpX = Math.cos(wf.rotY);
       const perpZ = -Math.sin(wf.rotY);
       const relX = x - wf.x;
       const relZ = z - wf.z;
-      const fwd = relX * dirX + relZ * dirZ; // >0 in front of waterfall lip (toward pool), <=0 behind lip (solid cliff!)
+      const fwd = relX * dirX + relZ * dirZ;
       const lat = Math.abs(relX * perpX + relZ * perpZ);
       const halfSpan = wf.width * 0.95 + 10;
-      if (fwd <= 2.2 && fwd >= -38 && lat <= halfSpan + 14) {
-        const backRamp = 1 - smoothstep(-3.0, 2.2, fwd); // Sheer cliff drop right behind lip so upper cascade never clips terrain!
-        const rearFade = smoothstep(-38, -22, fwd);
+      if (fwd <= 2.0 && fwd >= -36 && lat <= halfSpan + 14) {
+        const backRamp = 1 - smoothstep(-3.0, 2.0, fwd);
+        const rearFade = smoothstep(-36, -20, fwd);
         const sideFade = 1 - smoothstep(halfSpan - 2, halfSpan + 14, lat);
         const hw = backRamp * rearFade * sideFade * (wf.topY + 0.6);
-        if (hw > wfHeadwallH) wfHeadwallH = hw;
+        if (hw > h) h = hw;
       }
     }
 
-    // Combined canyon carve mask: 0 on deep canyon floor / pools, 1 on towering cliff plateaus
-    const canyonMask = Math.min(wallA, wallB, wallLinkW, poolWall);
+    // 4. Smooth westward transition onto Blue Crater Lake's raised ~39m eastern shale rim (x < -432, z ∈ [-145, +55])
+    const craterBridge = smoothstep(-432, -468, x) * (1 - smoothstep(75, 130, Math.abs(z + 35)));
+    h = h * (1 - craterBridge * 0.34) + 39.5 * (craterBridge * 0.34);
 
-    // 2. Variable-Height Stepped Plateau Tiers (Image 1 & Image 2!)
-    // Massive sheer 37-43m dark-charcoal cliff massif along the West behind the Grand Cascade (cdx < -64)
-    const westMassif = smoothstep(-62, -78, cdx) * (37.0 + 4.5 * Math.sin(cdz * 0.045));
-
-    // North & South waterfall headwall bluffs behind wf_north_gorge (cdz < -94) and wf_south_terrace (cdz > +90)
-    const northBluff = smoothstep(-88, -102, cdz) * (28.5 + 3.0 * Math.cos(cdx * 0.04));
-    const southBluff = smoothstep(84, 98, cdz) * (25.5 + 3.0 * Math.sin(cdx * 0.042));
-
-    // Multi-tier variable-height limestone terraces across the Maze Canyon interior (9m, 18m, 27m, 36m tiers!)
-    const rawPlateau =
-      15.5 +
-      10.5 * Math.sin(cdx * 0.027 + 0.8) +
-      9.2 * Math.cos(cdz * 0.029 - 0.5) +
-      6.2 * Math.sin((cdx - cdz) * 0.022 + 1.3) +
-      5.0 * Math.cos((cdx + cdz) * 0.019);
-    const stepH = 8.8;
-    const clampedRaw = Math.max(8.0, Math.min(37.0, rawPlateau));
-    const tierIndex = Math.floor(clampedRaw / stepH);
-    const tierFrac = (clampedRaw - tierIndex * stepH) / stepH;
-    // Crisp flat limestone tabletops with sheer stepped cliff risers between plateau heights!
-    const steppedPlateau = (tierIndex + smoothstep(0.18, 0.82, tierFrac)) * stepH;
-
-    // Gentle outer edge taper except on the Western Highland border (cdx < -70) where Cliffs flow seamlessly into Blue Crater's raised shale rim!
-    const westHighlandBridge = smoothstep(-72, -108, cdx) * (1 - smoothstep(85, 132, Math.abs(cdz)));
-    const outerTaper = Math.max(
-      westHighlandBridge,
-      1 - smoothstep(SPIRE_CLIFFS_RADIUS - 28, SPIRE_CLIFFS_RADIUS + 8, cDist)
-    );
-    const plateauElev = Math.max(steppedPlateau, westMassif, northBluff, southBluff) * (0.28 + 0.72 * outerTaper);
-
-    // Subtle sandy ripples & rocky gravel floor along the deep canyon floor (0.35..1.7m, depressed to 0.0 inside pools)
-    const canyonFloor = (0.55 + 0.45 * Math.sin(cdx * 0.08) * Math.cos(cdz * 0.08)) * poolWall;
-    spireCliffsHills = Math.max(canyonFloor + canyonMask * plateauElev, wfHeadwallH);
+    spireCliffsHills = h;
   }
 
   // Far-West Elevated Blue Crater Lake (`blue_crater`) sitting directly behind Cascade Maze Cliffs' 38m Western Massif:
@@ -2534,13 +2583,27 @@ export function getTerrainHeight(x: number, z: number): number {
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
   let hills = biomeHills * valleyFlatMask * uescPadFlatten;
 
-  // Carve the continuous winding Crimson River smoothly through Red Bamboo Fields (`cryo_timber`) into Red Forest (`red_forest`)!
-  if (bw.cryo_timber + bw.red_forest > 0.05) {
+  // Carve the lowland winding Crimson River through flat Red Bamboo Fields (`cryo_timber`),
+  // staying strictly off the elevated ~52m Red Forest escarpment!
+  if (bw.cryo_timber > 0.12 && bw.red_forest < 0.35) {
     const rInfo = getRedRiverInfo(x, z);
     if (rInfo.dist < rInfo.halfWidth + 8.5) {
       const bankT = smoothstep(rInfo.halfWidth - 2.2, rInfo.halfWidth + 7.5, rInfo.dist);
       const bedY = 0.05 + 0.35 * smoothstep(0, rInfo.halfWidth - 2.0, rInfo.dist);
       hills = bedY + (hills - bedY) * bankT;
+    }
+  }
+
+  // Carve shallow reflective plunge basins at the lowland foot of the 2 front-facing 52–54m Escarpment Waterfalls!
+  if (x > -240 && x < -175 && z > -95 && z < 245) {
+    for (const wf of CLIFF_WATERFALLS) {
+      if (wf.bottomY >= 10) continue;
+      const pd = Math.hypot((x - wf.poolX) / (wf.poolRx + 3.5), (z - wf.poolZ) / (wf.poolRz + 3.5));
+      if (pd < 1.25) {
+        const poolT = smoothstep(0.75, 1.22, pd);
+        const bedY = wf.bottomY - 0.55;
+        hills = bedY + (hills - bedY) * poolT;
+      }
     }
   }
 
@@ -2555,11 +2618,12 @@ export function getTerrainHeight(x: number, z: number): number {
   }
 
   // Dramatic outer mountain ring rising beyond r = 660m up to ~74m jagged horizon peaks framing the 1.5 km basin
-  // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake; smoothly push outer rim beyond the crater's far edge
+  // Prevent outer mountain ring from burying the sunken western rim of Blue Crater Lake or the outer elevated Red Forest rim
   const craterRimClear = Math.max(
     1 - smoothstep(100, 145, Math.hypot(x - BLUE_CRATER_CENTER_X, z - BLUE_CRATER_CENTER_Z)),
     1 - smoothstep(108, 152, Math.hypot(x - LAKE_FOREST_CENTER_X, z - LAKE_FOREST_CENTER_Z)) * 0.55,
-    1 - smoothstep(235, 305, Math.hypot(x - DUNE_DESERT_CENTER_X, z - DUNE_DESERT_CENTER_Z)) * 0.65
+    1 - smoothstep(235, 305, Math.hypot(x - DUNE_DESERT_CENTER_X, z - DUNE_DESERT_CENTER_Z)) * 0.65,
+    1 - smoothstep(190, 265, Math.hypot(x - RED_FOREST_CENTER_X, z - RED_FOREST_CENTER_Z)) * 0.55
   );
   const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS + craterRimClear * 52, WORLD_RIM_OUTER_RADIUS + craterRimClear * 32, distOrigin);
   const ridgeNoise =
@@ -3604,12 +3668,21 @@ export function generateChunkContent(
           crownScale = 0.8 + rand() * 0.4;
         }
       } else if (b === 'spire_cliffs') {
-        // Cascade Maze Cliffs (Image 1!): lush flat-topped bright emerald umbrella trees perched on stepped limestone ledges!
-        if (slope > 0.36) continue;
-        style = 'umbrella';
-        tint = rand() < 0.52 ? 1 : rand() < 0.88 ? 2 : 0; // Vivid emerald & sunlit lime terraced crowns
-        height = ty > 6.5 ? 5.2 + rand() * 4.8 : 6.4 + rand() * 5.2;
-        crownScale = 0.88 + rand() * 0.52;
+        // Western Highland Cliffs: lush emerald/lime highland plateau trees + occasional pink/crimson Red Forest scouts
+        // crowning the high ~55m escarpment rim near the southern Red Forest border (Reference Images 2 & 3!)
+        if (slope > 0.38) continue;
+        const nearRedSkyline = tz > 25 && ty > 44 && rand() < 0.38;
+        if (nearRedSkyline) {
+          style = 'crimson';
+          tint = rand() < 0.55 ? 7 : 5; // Pastel sakura-pink & vivid scarlet highland skyline trees!
+          height = 11.5 + rand() * 8.5;
+          crownScale = 1.05 + rand() * 0.55;
+        } else {
+          style = 'umbrella';
+          tint = rand() < 0.52 ? 1 : rand() < 0.88 ? 2 : 0; // Vivid emerald & sunlit lime highland crowns
+          height = ty > 40 ? 6.5 + rand() * 5.2 : 6.0 + rand() * 4.8;
+          crownScale = 0.92 + rand() * 0.52;
+        }
       } else if (b === 'starter_meadow') {
         // Dense Titan Forest: layered emerald & lime umbrella canopies + occasional pink/violet blossom understory!
         style = rand() < 0.16 ? 'pine' : 'umbrella';
@@ -3637,13 +3710,13 @@ export function generateChunkContent(
         height = 11.5 + rand() * 8.5;
         crownScale = 1.05 + rand() * 0.52;
       } else if (b === 'red_forest') {
-        // Expanded Outer-SW Crimson Red Forest (Images 1 & 2!): soaring towering slender scarlet redwoods & pink-crimson canopies
-        // flourishing BOTH on top of the high 14–27m cliff plateaus AND down along the misty forest floor!
+        // Elevated Crimson Red Forest Highland (~50–66m plateaus + ~28–38m interior valleys):
+        // Towering scarlet & pastel-pink alien canopies crowning the high cliff rim against the sky (Images 2 & 3!)
         style = 'crimson';
         const roll = rand();
-        tint = roll < 0.42 ? 5 : roll < 0.78 ? 6 : 7;
-        height = ty > 10 ? 12.5 + rand() * 9.5 : 15.0 + rand() * 11.5;
-        crownScale = 1.15 + rand() * 0.65;
+        tint = roll < 0.36 ? 5 : roll < 0.66 ? 6 : 7; // Rich mix of crimson, deep scarlet & bright pink skyline crowns!
+        height = ty > 44 ? 14.5 + rand() * 10.5 : 13.0 + rand() * 9.5;
+        crownScale = 1.2 + rand() * 0.68;
       } else if (b === 'lake_forest') {
         // Far-SSW Jade Lake Forest (Reference Image!):
         // West shore (bordering Pink/Red Forest): pastel sakura-pink blossom trees + bright green shoreline shrubs!
@@ -3765,7 +3838,7 @@ export function generateChunkContent(
       if (isGameplayClearZone(bx, bz, oreNodes, 1.1) || isPointInMarsh(bx, bz, -0.15)) continue;
       if (getTerrainSlope(bx, bz) > 0.48) continue;
       const by = getTerrainHeight(bx, bz);
-      if (by > (chunkBiome === 'red_forest' ? 28 : 13)) continue;
+      if (by > (chunkBiome === 'red_forest' ? 76 : 13)) continue;
       const b = getBiomeAt(bx, bz);
       if (b !== 'cryo_timber' && b !== 'red_forest' && b !== 'marsh_lagoon' && rand() > 0.35) continue;
 
@@ -3875,7 +3948,9 @@ export function generateChunkContent(
       const pz = minZ + rand() * CHUNK_SIZE;
       if (isGameplayClearZone(px, pz, oreNodes, 0.8) || isPointInCliffPool(px, pz, -0.5)) continue;
       const py = getTerrainHeight(px, pz);
-      if (py > 6.8 || getTerrainSlope(px, pz) > 0.46) continue;
+      if (py > 72 || getTerrainSlope(px, pz) > 0.46) continue;
+      // Concentrate blue starburst palms in the elevated Maze Canyon floors (~24–32m) and lowland waterfall pools (< 8m)
+      if (py > 8.5 && (py < 22.0 || py > 35.0) && rand() > 0.25) continue;
       bluePalms.push({
         x: px,
         y: py,
@@ -3888,21 +3963,21 @@ export function generateChunkContent(
       });
     }
 
-    // Glowing peach-amber lantern blossoms & coral-peach spiky agave rosettes along limestone ledges & sandy canyon floors!
+    // Glowing peach-amber lantern blossoms & coral-peach spiky agave rosettes along high plateaus & elevated canyon floors!
     for (let i = 0; i < 14; i++) {
       const bx = minX + rand() * CHUNK_SIZE;
       const bz = minZ + rand() * CHUNK_SIZE;
       if (isGameplayClearZone(bx, bz, oreNodes, 0.5) || isPointInCliffPool(bx, bz, -0.2)) continue;
       if (getTerrainSlope(bx, bz) > 0.45) continue;
       const by = getTerrainHeight(bx, bz);
-      if (by > 42) continue;
+      if (by > 76) continue;
       cliffBlossoms.push({
         x: bx,
         y: by,
         z: bz,
         scale: 0.78 + rand() * 0.72,
         rotY: rand() * Math.PI * 2,
-        kind: by > 6.5 ? (rand() < 0.62 ? 'peach_lantern' : 'coral_agave') : rand() < 0.35 ? 'peach_lantern' : 'coral_agave',
+        kind: by > 36.0 ? (rand() < 0.62 ? 'peach_lantern' : 'coral_agave') : rand() < 0.35 ? 'peach_lantern' : 'coral_agave',
       });
     }
   }
@@ -3955,7 +4030,7 @@ export function generateChunkContent(
       if (isGameplayClearZone(bx, bz, oreNodes, 0.7) || isPointInRedRiver(bx, bz, 0.3)) continue;
       if (getTerrainSlope(bx, bz) > 0.52) continue;
       const by = getTerrainHeight(bx, bz);
-      if (by > 34) continue;
+      if (by > 76) continue;
       const roll = rand();
       redBushes.push({
         x: bx,
@@ -4205,7 +4280,7 @@ export function generateChunkContent(
       continue;
     }
     const gy = getTerrainHeight(gx, gz);
-    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 15)) continue;
+    if (gy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'red_forest' ? 76 : chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 15)) continue;
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(gx, gz) > 0.28 || getDuneInlandFactor(gx, gz) < 0.42 || rand() > getDuneInlandFactor(gx, gz))) continue;
     if (chunkBiome === 'dune_desert' && (getDesertRockPlateMask(gx, gz) < 0.25 || rand() > 0.55)) continue;
@@ -4254,7 +4329,7 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'red_forest' ? 76 : chunkBiome === 'blue_crater' ? 48 : chunkBiome === 'titan_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(fx, fz) > 0.28 || getDuneInlandFactor(fx, fz) < 0.42 || rand() > getDuneInlandFactor(fx, fz))) continue;
     if (chunkBiome === 'dune_desert' || chunkBiome === 'rocky_desert') continue;

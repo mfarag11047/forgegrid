@@ -216,20 +216,33 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.yaw = 0.28;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: -0.08 });
+} else if (searchParams.get('spawn') === 'cliff_escarpment') {
+  // Unobstructed lowland clearing facing straight West at the monumental ~60m sheer Western Highland Escarpment wall,
+  // roaring 54m front-facing waterfall (wf_escarpment_north), misty base plunge pool & standalone cliff-front monolith crag (Reference Images 2 & 3!)
+  const sx = -168;
+  const sz = -60;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 1.54;
+  controller.pitch = 0.2;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'spire_cliffs') {
-  // Standing directly atop the walkable natural limestone canyon skybridge (cb_central_1, y=13.5m) looking across the deep Maze Canyon, monolithic pillars & stepped emerald plateaus (Image 1!)
-  const sx = -332;
+  // Standing directly atop the elevated walkable natural limestone canyon skybridge (cb_central_1, y=46.0m)
+  // overlooking the high-altitude Maze Canyon, monolithic pillars & sweeping 55–64m highland plateaus!
+  const sx = -348;
   const sz = -36;
-  const sy = 13.5 + PLAYER_EYE_HEIGHT;
+  const sy = 46.0 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 1.25;
-  controller.pitch = -0.04;
+  controller.pitch = -0.06;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'cliff_waterfall') {
-  // Open sandy eastern shore among electric-blue starburst palms looking cleanly across the turquoise plunge pool at the full 36m 2-tier roaring waterfall & dark charcoal cliffs (Image 2!)
-  const sx = -393;
-  const sz = -23;
+  // Elevated highland canyon shore (~25m) among electric-blue starburst palms gazing across the turquoise pool
+  // at the 60m Grand West 2-tier roaring waterfall & towering dark charcoal massif!
+  const sx = -384;
+  const sz = -21;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = Math.PI * 0.5;
@@ -257,23 +270,23 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'red_bamboo') {
-  // Mostly flat Red Bamboo Fields beside the winding Crimson River lined with crimson bamboo, scarlet trees, pink-white pinwheels & scattered rock outcrops (Image 3!)
-  const sx = -202;
-  const sz = 212;
+  // Open lowland Crimson River bank in flat Red Bamboo Fields looking SW at the roaring 52m Red Forest escarpment waterfall, sheer dark cliff wall & pink canopy skyline!
+  const sx = -170;
+  const sz = 180;
   const sy = Math.max(getTerrainHeight(sx, sz), 2.2) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 1.88;
-  controller.pitch = -0.02;
+  controller.yaw = 2.22;
+  controller.pitch = 0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'red_forest') {
-  // Crimson Red Forest elevated cliff plateau overlook gazing across towering red trees, rosy flowering bushes up top & below, rock monoliths & the Crimson River valley (Images 1 & 2!)
-  const sx = -340;
-  const sz = 362;
+  // Elevated Crimson Red Forest highland plateau overlook (~57m!) gazing across towering scarlet/pink trees and down into a winding elevated highland valley (~32m — never dropping to ground level!)
+  const sx = -356;
+  const sz = 510;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 0.68;
-  controller.pitch = -0.10;
+  controller.yaw = 0.25;
+  controller.pitch = -0.1;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'lake_forest') {

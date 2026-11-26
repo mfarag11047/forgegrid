@@ -1674,16 +1674,16 @@ export class WorldChunkStreamer {
     }
     if (this.spireCliffsGroup) {
       const cliffDist = Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z);
-      const visible = cliffDist <= 340;
+      const visible = cliffDist <= 440;
       this.spireCliffsGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.spireCliffsGroup, cliffDist <= 230);
+        setStaticGroupShadows(this.spireCliffsGroup, cliffDist <= 260);
         this.cliffAnimTime += dt;
         if (this.cliffWaterfallTex) {
           // Scroll roaring white-water cascades continuously downward!
           this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
         }
-        if (cliffDist <= 280) {
+        if (cliffDist <= 340) {
           for (const puff of this.cliffMistPuffs) {
             const cycle = (this.cliffAnimTime * puff.speed + puff.phase) % 1;
             puff.sprite.position.set(
@@ -1712,10 +1712,10 @@ export class WorldChunkStreamer {
     }
     if (this.redBiomesGroup) {
       const redDist = Math.hypot(px - (RED_FOREST_CENTER_X + 90), pz - (RED_FOREST_CENTER_Z - 70));
-      const visible = redDist <= 380;
+      const visible = redDist <= 460;
       this.redBiomesGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.redBiomesGroup, redDist <= 260);
+        setStaticGroupShadows(this.redBiomesGroup, redDist <= 280);
         if (this.redRiverTex) {
           // Gentle downstream flow from Red Bamboo Fields into Red Forest!
           this.redRiverTex.offset.y = (this.redRiverTex.offset.y - dt * 0.14 + 1) % 1;
@@ -1801,7 +1801,7 @@ export class WorldChunkStreamer {
 
         this.scratchBox.set(
           this.scratchMin.set(cx * CHUNK_SIZE - 8, -4, cz * CHUNK_SIZE - 8),
-          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 8, 68, (cz + 1) * CHUNK_SIZE + 8)
+          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 8, 118, (cz + 1) * CHUNK_SIZE + 8)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
 
@@ -2118,7 +2118,7 @@ export class WorldChunkStreamer {
 
         this.scratchBox.set(
           this.scratchMin.set(cx * CHUNK_SIZE - 2, -6, cz * CHUNK_SIZE - 2),
-          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 2, 82, (cz + 1) * CHUNK_SIZE + 2)
+          this.scratchMax.set((cx + 1) * CHUNK_SIZE + 2, 118, (cz + 1) * CHUNK_SIZE + 2)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
         farQueue.push({ cx, cz, dist, inView });
@@ -2281,23 +2281,23 @@ export class WorldChunkStreamer {
         }
       }
 
-      // Western Cascade Maze Cliffs: pale limestone terraces + lush mossy ledge caps + sandy canyon floor +
-      // craggy olive-slate & towering dark-charcoal waterfall cliffs (Images 1 & 2!)
-      if (bw.spire_cliffs > 0.12) {
+      // Western Highland Cliffs: sheer dark-charcoal Spawn-facing escarpment walls, craggy olive-slate canyon walls,
+      // lush mossy highland tabletops & warm sandy canyon floors!
+      if (bw.spire_cliffs > 0.08) {
         const slopeMag = Math.hypot(dhdx, dhdz);
-        if (slopeMag > 0.42) {
-          // Sheer rock cliff walls: dark charcoal on the Western Waterfall Massif, olive-grey slate across Maze Canyons
-          const cliffWallT = Math.min(0.96, (slopeMag - 0.42) * 1.15) * bw.spire_cliffs;
-          const darkMassifT = Math.max(0, Math.min(1, (-414 - wx) / 36));
-          tmp.lerp(darkMassifT > 0.45 ? this.colSpireCliffCharcoal : this.colSpireCliffOlive, cliffWallT);
-        } else if (wy < 2.8) {
-          // Warm sandy canyon floor & reflective waterfall pool shores
-          const sandT = (1 - wy / 2.8) * bw.spire_cliffs * 0.72;
-          tmp.lerp(this.colSpireSand, sandT);
-        } else if (wy > 14) {
-          // Patchy sunlit mossy grass clinging to flat elevated plateau shelves
+        if (slopeMag > 0.38) {
+          // Sheer rock cliff walls: dramatic dark craggy charcoal on steep escarpment drops & western massif (Images 2 & 3!)
+          const cliffWallT = Math.min(0.98, (slopeMag - 0.38) * 1.15) * Math.min(1, bw.spire_cliffs * 1.6);
+          const isSheerEscarpment = slopeMag > 0.88 || wx < -410 || wx > -278;
+          tmp.lerp(isSheerEscarpment ? this.colSpireCliffCharcoal : this.colSpireCliffOlive, cliffWallT);
+        } else if (wy < 2.8 || (wy > 23.0 && wy < 26.8)) {
+          // Warm sandy canyon floor & reflective waterfall pool shores (both lowland & elevated 24.5m canyon floor)
+          const sandT = (wy < 2.8 ? 1 - wy / 2.8 : 1 - Math.abs(wy - 24.8) / 2.0) * bw.spire_cliffs * 0.68;
+          tmp.lerp(this.colSpireSand, Math.max(0, sandT));
+        } else if (wy > 38) {
+          // Patchy sunlit mossy grass clinging to flat elevated highland tabletops
           const mossPatch = 0.5 + 0.5 * Math.sin(wx * 0.08 + wz * 0.07) * Math.cos(wx * 0.05 - wz * 0.09);
-          tmp.lerp(this.colSpireMoss, mossPatch * 0.58 * bw.spire_cliffs);
+          tmp.lerp(this.colSpireMoss, mossPatch * 0.62 * bw.spire_cliffs);
         }
       }
 
@@ -2321,14 +2321,15 @@ export class WorldChunkStreamer {
         }
       }
 
-      // Dual SW Red Bamboo Fields & Crimson Red Forest: weathered rose-slate cliff walls + warm sandy pebble riverbanks!
-      if (bw.red_forest > 0.12 || bw.cryo_timber > 0.15) {
+      // Dual SW Red Bamboo Fields & Elevated Crimson Red Forest: dark sheer escarpment rock walls + warm sandy riverbanks!
+      if (bw.red_forest > 0.08 || bw.cryo_timber > 0.15) {
         const slopeMag = Math.hypot(dhdx, dhdz);
-        if (bw.red_forest > 0.12 && slopeMag > 0.42) {
-          const cliffT = Math.min(0.92, (slopeMag - 0.42) * 1.15) * bw.red_forest;
-          tmp.lerp(this.colRedForestCliff, cliffT);
-        } else if (wy < RED_RIVER_WATER_Y + 0.95) {
-          const bankT = Math.max(0, Math.min(1, 1 - Math.abs(wy - RED_RIVER_WATER_Y) / 1.1)) * Math.min(1, bw.cryo_timber + bw.red_forest);
+        if (bw.red_forest > 0.08 && slopeMag > 0.38) {
+          const cliffT = Math.min(0.96, (slopeMag - 0.38) * 1.15) * Math.min(1, bw.red_forest * 1.6);
+          const cliffCol = slopeMag > 0.95 ? this.colSpireCliffCharcoal : this.colRedForestCliff;
+          tmp.lerp(cliffCol, cliffT);
+        } else if (bw.cryo_timber > 0.15 && wy < RED_RIVER_WATER_Y + 0.95) {
+          const bankT = Math.max(0, Math.min(1, 1 - Math.abs(wy - RED_RIVER_WATER_Y) / 1.1)) * bw.cryo_timber;
           tmp.lerp(this.colRedRiverBank, bankT * 0.72);
         }
       }
@@ -2428,9 +2429,9 @@ export class WorldChunkStreamer {
       const mtnTintScale = Math.max(
         0,
         1 -
-          bw.spire_cliffs * 0.85 -
+          bw.spire_cliffs * 0.96 -
           bw.blue_crater * 0.78 -
-          bw.red_forest * 0.72 -
+          bw.red_forest * 0.96 -
           bw.lake_forest * 0.78 -
           bw.coral_coast * 0.82 -
           bw.dune_forest * 0.8 -
@@ -3403,7 +3404,7 @@ export class WorldChunkStreamer {
     const maxX = (cx + 1) * CHUNK_SIZE + 12;
     const minZ = cz * CHUNK_SIZE - 12;
     const maxZ = (cz + 1) * CHUNK_SIZE + 12;
-    const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 56, maxZ));
+    const bounds = new THREE.Box3(new THREE.Vector3(minX, -4, minZ), new THREE.Vector3(maxX, 118, maxZ));
 
     // Collect all shadow-casting meshes in this chunk so update() toggles castShadow ONLY within ±76m of player!
     // Also freeze matrixAutoUpdate on static chunk InstancedMeshes to skip per-frame matrix recomputation.
