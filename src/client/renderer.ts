@@ -109,6 +109,7 @@ import {
   createSB05ShieldTexture,
   createAM08ChestTexture,
   createSK01CarapaceTexture,
+  createFG02ChestTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -23471,7 +23472,10 @@ export class WorldRenderer {
     if (variant === 'apex_mech') {
       return this.createApexMechMesh(enemyId, teamId);
     }
-    const isFriendly = teamId === 'player';
+    if (teamId === 'player') {
+      return this.createForgeGuardStriderMesh(enemyId, teamId);
+    }
+    const isFriendly = false;
     const isSiege = false;
     const isApex = false;
     const group = new THREE.Group();
@@ -23677,6 +23681,371 @@ export class WorldRenderer {
     return {
       group,
       kind: variant,
+      teamId,
+      eyeMat,
+      flareMesh,
+      weaponArm,
+      leftArm,
+      upperBody,
+      muzzleObj,
+      leftLeg,
+      rightLeg,
+      bodyPivot,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
+      armorMats,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0.12,
+      stridePhase: phaseSeed,
+      phaseSeed,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  /**
+   * WAR-EFFORT ASSET 11/15: FORGEGUARD STRIDER (FG-02) — T2 Friendly Bipedal Infantry Bot (~1.95m tall)
+   * Faithful Marathon Graphic Realism tactical android (Concept Sheet Page 12):
+   * sleek Chalk-White contoured ceramic armor over matte-carbon under-suit laced with Bio-Teal conduits,
+   * rounded tactical helmet with glowing Acid-Lime T-visor & left optic pod, "FG-02 + FORGEGUARD // STRIDER"
+   * chestplate, Acid-Lime + Bio-Teal shoulder/forearm/calf IFF stripes, dual-bar glowing Acid-Lime
+   * tactical power backpack, and a two-tone white/carbon Bio-Teal-railed ForgeGuard Pulse Carbine!
+   */
+  private createForgeGuardStriderMesh(enemyId: string, teamId: TeamId = 'player') {
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const chalkArmor = new THREE.MeshStandardMaterial({ color: '#eff3f7', roughness: 0.22, metalness: 0.14 });
+    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#171d26', roughness: 0.46, metalness: 0.56 });
+    const gunmetal = new THREE.MeshStandardMaterial({ color: '#2a3340', roughness: 0.36, metalness: 0.72 });
+    const limeMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: '#5a7308',
+      emissiveIntensity: 0.42,
+      roughness: 0.24,
+      metalness: 0.16,
+    });
+    const limeGlow = new THREE.MeshStandardMaterial({
+      color: '#cbff1c',
+      emissive: MARATHON_PALETTE.acidLime,
+      emissiveIntensity: 1.9,
+      roughness: 0.16,
+    });
+    const tealGlow = new THREE.MeshStandardMaterial({
+      color: '#38f5dc',
+      emissive: MARATHON_PALETTE.bioTeal,
+      emissiveIntensity: 1.85,
+      roughness: 0.16,
+    });
+    const chestMat = new THREE.MeshStandardMaterial({
+      map: createFG02ChestTexture(),
+      roughness: 0.22,
+      metalness: 0.14,
+    });
+    const armorMats = [chalkArmor, darkCarbon, gunmetal, limeMat, chestMat];
+
+    const bodyPivot = new THREE.Group();
+    group.add(bodyPivot);
+
+    // 1. Athletic Contoured Tactical Legs (hip at y = 0.96m, knee at y = -0.47m -> boots flush at y = 0.0!)
+    const makeStriderLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.19, 0.96, 0);
+
+      // Matte-carbon under-suit thigh + contoured glossy Chalk-White outer thigh plate
+      const thighCore = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.082, 0.46, 12), darkCarbon);
+      thighCore.position.set(0, -0.23, 0);
+      thighCore.castShadow = true;
+      hip.add(thighCore);
+
+      const thighShell = new THREE.Mesh(createRoundedBoxGeometry(0.17, 0.41, 0.21, 0.05, 2), chalkArmor);
+      thighShell.position.set(side * 0.03, -0.21, 0.015);
+      thighShell.castShadow = true;
+      hip.add(thighShell);
+
+      // Subtle glowing Bio-Teal inner-thigh conduit seam (Page 12 Front!)
+      const thighTeal = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.03), tealGlow);
+      thighTeal.position.set(-side * 0.08, -0.18, 0.05);
+      hip.add(thighTeal);
+
+      // Knee Hinge Pivot
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.47, 0.01);
+      hip.add(knee);
+
+      const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.14, 10), darkCarbon);
+      kneeJoint.rotation.z = Math.PI / 2;
+      knee.add(kneeJoint);
+
+      const kneeCap = new THREE.Mesh(createRoundedBoxGeometry(0.13, 0.16, 0.11, 0.04, 2), chalkArmor);
+      kneeCap.position.set(0, 0.01, 0.08);
+      knee.add(kneeCap);
+
+      // Tapered shin & calf greave
+      const shinCore = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.064, 0.42, 12), darkCarbon);
+      shinCore.position.set(0, -0.22, -0.01);
+      shinCore.castShadow = true;
+      knee.add(shinCore);
+
+      const shinPlate = new THREE.Mesh(createRoundedBoxGeometry(0.15, 0.37, 0.17, 0.045, 2), chalkArmor);
+      shinPlate.position.set(side * 0.01, -0.22, 0.02);
+      shinPlate.castShadow = true;
+      knee.add(shinPlate);
+
+      // Dual Acid-Lime + Bio-Teal IFF hash bands on outer/rear calf (Page 12 Side & Back!)
+      const calfLime = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.045, 0.03), limeMat);
+      calfLime.position.set(0, -0.22, -0.088);
+      knee.add(calfLime);
+
+      const calfTeal = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.045, 0.03), tealGlow);
+      calfTeal.position.set(0, -0.27, -0.088);
+      knee.add(calfTeal);
+
+      // Sleek tactical white & matte-carbon combat boot (bottom at y = 0.0!)
+      const bootSole = new THREE.Mesh(createRoundedBoxGeometry(0.15, 0.085, 0.29, 0.03, 2), darkCarbon);
+      bootSole.position.set(0, -0.445, 0.05);
+      bootSole.castShadow = true;
+      knee.add(bootSole);
+
+      const bootShell = new THREE.Mesh(createRoundedBoxGeometry(0.135, 0.075, 0.21, 0.03, 2), chalkArmor);
+      bootShell.position.set(0, -0.4, 0.08);
+      knee.add(bootShell);
+
+      return { hip, knee };
+    };
+    const leftLeg = makeStriderLeg(1);   // Unit's left leg (+X)
+    const rightLeg = makeStriderLeg(-1); // Unit's right leg (-X)
+    bodyPivot.add(leftLeg.hip, rightLeg.hip);
+
+    // 2. Pelvis & Tactical Waist Harness (y = 0.94..1.10m)
+    const pelvisCore = new THREE.Mesh(createChamferedFrustumGeometry(0.36, 0.26, 0.42, 0.28, 0.16, 0.06, 0.07), darkCarbon);
+    pelvisCore.position.set(0, 0.94, 0);
+    bodyPivot.add(pelvisCore);
+
+    const pelvisShell = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.15, 0.24, 0.04, 2), chalkArmor);
+    pelvisShell.position.set(0, 1.0, -0.03);
+    bodyPivot.add(pelvisShell);
+
+    // 3. Athletic Upper Torso Pivot (y = 1.08m -> helmet crown reaches ~1.96m!)
+    const upperBody = new THREE.Group();
+    upperBody.position.set(0, 1.08, 0);
+    bodyPivot.add(upperBody);
+
+    // Matte-carbon ribbed waist/abdomen with glowing Bio-Teal side rib accents
+    const abdomen = new THREE.Mesh(createChamferedFrustumGeometry(0.32, 0.24, 0.42, 0.28, 0.22, 0.06, 0.08), darkCarbon);
+    abdomen.position.set(0, 0.01, 0);
+    upperBody.add(abdomen);
+
+    for (const sx of [-1, 1]) {
+      const abTeal = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.028, 0.04), tealGlow);
+      abTeal.position.set(sx * 0.13, 0.12, 0.14);
+      abTeal.rotation.z = sx * 0.28;
+      upperBody.add(abTeal);
+    }
+
+    // Contoured Glossy Chalk-White Tactical Breastplate ("FG-02 + FORGEGUARD // STRIDER")
+    const chestCore = new THREE.Mesh(createRoundedBoxGeometry(0.48, 0.38, 0.28, 0.07, 2), darkCarbon);
+    chestCore.position.set(0, 0.39, 0);
+    chestCore.castShadow = true;
+    upperBody.add(chestCore);
+
+    const chestArmor = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.34, 0.18, 0.06, 2), chalkArmor);
+    chestArmor.position.set(0, 0.4, 0.1);
+    chestArmor.castShadow = true;
+    upperBody.add(chestArmor);
+
+    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.28, 0.02), chestMat);
+    chestDecal.position.set(0, 0.4, 0.192);
+    upperBody.add(chestDecal);
+
+    // Compact Matte-Carbon Dual-Cell Tactical Power Backpack with Twin Vertical Acid-Lime Charge Bars (Page 12 Back & Side!)
+    const packBody = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.4, 0.18, 0.05, 2), darkCarbon);
+    packBody.position.set(0, 0.41, -0.2);
+    packBody.castShadow = true;
+    upperBody.add(packBody);
+
+    for (const px of [-0.095, 0.095]) {
+      const cellHousing = new THREE.Mesh(createRoundedBoxGeometry(0.11, 0.28, 0.06, 0.02, 2), gunmetal);
+      cellHousing.position.set(px, 0.42, -0.29);
+      upperBody.add(cellHousing);
+
+      const chargeBar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.22, 0.03), limeGlow);
+      chargeBar.position.set(px, 0.42, -0.315);
+      upperBody.add(chargeBar);
+    }
+
+    // Contoured Glossy Chalk-White Tactical Shoulder Pauldrons with Acid-Lime & Bio-Teal IFF Trim (Page 12!)
+    for (const sx of [-1, 1]) {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(sx * 0.34, 0.5, 0);
+      pGrp.rotation.z = -sx * 0.26;
+
+      const pauldron = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.22, 0.28, 0.06, 2), chalkArmor);
+      pauldron.castShadow = true;
+      pGrp.add(pauldron);
+
+      const limeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.22), limeMat);
+      limeStripe.position.set(0, 0.095, 0);
+      pGrp.add(limeStripe);
+
+      const tealTick = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.14), tealGlow);
+      tealTick.position.set(sx * 0.105, -0.02, 0);
+      pGrp.add(tealTick);
+
+      upperBody.add(pGrp);
+    }
+
+    // 4. Rounded Glossy Chalk-White Tactical Android Helmet with Iconic Glowing Acid-Lime T-Visor (y = 0.60..0.90m local -> ~1.96m!)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.085, 0.14, 10), darkCarbon);
+    neck.position.set(0, 0.62, 0);
+    upperBody.add(neck);
+
+    const helmGrp = new THREE.Group();
+    helmGrp.position.set(0, 0.76, 0.01);
+
+    const cranium = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.26, 0.29, 0.09, 3), chalkArmor);
+    cranium.castShadow = true;
+    helmGrp.add(cranium);
+
+    // Recessed matte-carbon faceplate bezel housing the signature glowing Acid-Lime T-Visor (Page 12 Front & Hero!)
+    const visorBezel = new THREE.Mesh(createRoundedBoxGeometry(0.19, 0.17, 0.07, 0.03, 2), darkCarbon);
+    visorBezel.position.set(0, -0.02, 0.125);
+    helmGrp.add(visorBezel);
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#c4ff1a' });
+    // Horizontal top bar of the T-Visor
+    const visorTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.042, 0.03), eyeMat);
+    visorTop.position.set(0, 0.015, 0.158);
+    helmGrp.add(visorTop);
+    // Vertical center stem of the T-Visor
+    const visorStem = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.105, 0.03), eyeMat);
+    visorStem.position.set(0, -0.032, 0.158);
+    helmGrp.add(visorStem);
+
+    // Left-temple tactical optic rangefinder pod (Page 12 Front & Side!)
+    const templePod = new THREE.Mesh(createRoundedBoxGeometry(0.055, 0.06, 0.09, 0.015, 2), darkCarbon);
+    templePod.position.set(0.13, 0.05, 0.03);
+    helmGrp.add(templePod);
+    const templeLens = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, 0.02), limeGlow);
+    templeLens.position.set(0.13, 0.05, 0.08);
+    helmGrp.add(templeLens);
+
+    const flareMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 0.12),
+      new THREE.MeshBasicMaterial({
+        color: '#b8e617',
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    flareMesh.position.set(0, 0.01, 0.22);
+    flareMesh.visible = false;
+    helmGrp.add(flareMesh);
+
+    upperBody.add(helmGrp);
+
+    // 5. Right Weapon Arm (anatomically at x = -0.37) + Iconic White/Carbon/Bio-Teal ForgeGuard Pulse Carbine!
+    const weaponArm = new THREE.Group();
+    weaponArm.position.set(-0.37, 0.42, 0);
+
+    const rBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.06, 0.28, 10), darkCarbon);
+    rBicep.position.set(-0.02, -0.14, 0.02);
+    weaponArm.add(rBicep);
+
+    const rForearm = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.28, 0.13, 0.04, 2), chalkArmor);
+    rForearm.position.set(-0.02, -0.34, 0.14);
+    rForearm.rotation.x = -0.78;
+    rForearm.castShadow = true;
+    weaponArm.add(rForearm);
+
+    const rTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.035), tealGlow);
+    rTealStrip.position.set(-0.082, -0.34, 0.14);
+    rTealStrip.rotation.x = -0.78;
+    weaponArm.add(rTealStrip);
+
+    // Two-Tone Glossy Chalk-White & Matte-Carbon ForgeGuard Pulse Carbine with Glowing Bio-Teal Barrel Rails (Page 12 Hero!)
+    const rifleGrp = new THREE.Group();
+    rifleGrp.position.set(0.05, -0.36, 0.44);
+    rifleGrp.rotation.y = 0.08;
+
+    const rifleReceiver = new THREE.Mesh(createRoundedBoxGeometry(0.095, 0.16, 0.56, 0.02, 2), darkCarbon);
+    rifleReceiver.castShadow = true;
+    rifleGrp.add(rifleReceiver);
+
+    const rifleWhiteShroud = new THREE.Mesh(createRoundedBoxGeometry(0.11, 0.11, 0.52, 0.02, 2), chalkArmor);
+    rifleWhiteShroud.position.set(0, 0.03, 0.22);
+    rifleWhiteShroud.castShadow = true;
+    rifleGrp.add(rifleWhiteShroud);
+
+    // Glowing Bio-Teal accelerator rail stripes along both flanks of the Pulse Carbine!
+    for (const rx of [-0.058, 0.058]) {
+      const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.036, 0.44), tealGlow);
+      railGlow.position.set(rx, 0.03, 0.24);
+      rifleGrp.add(railGlow);
+    }
+
+    const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.24, 10), gunmetal);
+    rifleBarrel.rotation.x = Math.PI / 2;
+    rifleBarrel.position.set(0, 0.02, 0.54);
+    rifleGrp.add(rifleBarrel);
+
+    const muzzleObj = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, 0.055, 0.08),
+      new THREE.MeshBasicMaterial({ color: '#15d4b6' })
+    );
+    muzzleObj.position.set(0, 0.02, 0.68);
+    rifleGrp.add(muzzleObj);
+
+    weaponArm.add(rifleGrp);
+    upperBody.add(weaponArm);
+
+    // 6. Left Support Arm (anatomically at x = +0.37) with Acid-Lime/Bio-Teal forearm IFF stripe & tactical glove
+    const leftArm = new THREE.Group();
+    leftArm.position.set(0.37, 0.42, 0);
+
+    const lBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.06, 0.28, 10), darkCarbon);
+    lBicep.position.set(0.02, -0.14, 0.02);
+    leftArm.add(lBicep);
+
+    const lForearm = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.28, 0.13, 0.04, 2), chalkArmor);
+    lForearm.position.set(0.02, -0.35, 0.08);
+    lForearm.rotation.x = -0.32;
+    lForearm.castShadow = true;
+    leftArm.add(lForearm);
+
+    const lTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.16, 0.035), tealGlow);
+    lTealStrip.position.set(0.082, -0.35, 0.08);
+    lTealStrip.rotation.x = -0.32;
+    leftArm.add(lTealStrip);
+
+    const lGlove = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.11, 0.11, 0.03, 2), darkCarbon);
+    lGlove.position.set(0.02, -0.5, 0.14);
+    leftArm.add(lGlove);
+
+    upperBody.add(leftArm);
+
+    // Floating HP Bar & Electrical Stun VFX
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(2.55);
+    group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.62, 1.28);
+    bodyPivot.add(stunVfxGroup);
+
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
+    return {
+      group,
+      kind: 'trooper' as const,
       teamId,
       eyeMat,
       flareMesh,

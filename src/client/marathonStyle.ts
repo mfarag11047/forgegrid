@@ -3958,3 +3958,66 @@ export function createSK01CarapaceTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * FG-02 ForgeGuard Strider glossy chalk-white tactical breastplate texture
+ * ("FG-02 + FORGEGUARD // STRIDER", Acid-Lime shoulder strap tabs, subtle "+" registration marks).
+ */
+export function createFG02ChestTexture(): THREE.CanvasTexture {
+  const key = 'marathon_fg02_chest_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f5f8fb');
+  grad.addColorStop(0.68, '#e8edf2');
+  grad.addColorStop(1, '#d3dce4');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle tactical ceramic seam lines
+  ctx.strokeStyle = 'rgba(24, 30, 39, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+
+  // Twin Acid-Lime tactical shoulder-strap tabs & Bio-Teal center collar pip
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillRect(42, 26, 62, 16);
+  ctx.fillRect(W - 104, 26, 62, 16);
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.fillRect(W * 0.5 - 28, H - 46, 56, 12);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = '#1b222c';
+    ctx.fillRect(px - 7, py - 1.5, 14, 3);
+    ctx.fillRect(px - 1.5, py - 7, 3, 14);
+  };
+  drawPlus(42, 92);
+  drawPlus(W - 42, 92);
+
+  // Bold matte-black "FG-02" chest stencil
+  ctx.fillStyle = '#161c24';
+  ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FG-02', W * 0.5, H * 0.45);
+
+  ctx.fillStyle = '#2d3745';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.fillText('+ FORGEGUARD // STRIDER', W * 0.5, H * 0.69);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
