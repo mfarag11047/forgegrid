@@ -501,6 +501,9 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   turret_kinetic: { demandMW: 8, capacityMW: 0, maxConnections: 1 },
   turret_rail: { demandMW: 28, capacityMW: 0, maxConnections: 1 },
   radar_tower: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
+  uesc_command_core: { demandMW: 0, capacityMW: 200, maxConnections: 0 },
+  uesc_power_relay: { demandMW: 0, capacityMW: 100, maxConnections: 0 },
+  uesc_node_extractor: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   foundation: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   ramp: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   glass_foundation: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -1145,6 +1148,57 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_kin_rotor', amount: 2 },
     ],
   },
+  uesc_command_core: {
+    type: 'uesc_command_core',
+    code: 'HQ-07',
+    name: 'UESC Sector 07 Command Core',
+    faction: 'MIDA',
+    category: 'defense',
+    tier: 9,
+    specs: '3,500 HP • Primary UESC War Objective',
+    shortDesc: 'Central command bastion of UESC Sector 07. Destroying it neutralizes all UESC raids and territory expansion.',
+    color: '#e62e4d',
+    aiOnly: true,
+    costs: [
+      { item: 'part_heavy_frame', amount: 12 },
+      { item: 'elec_compute', amount: 8 },
+      { item: 'part_trax_beam', amount: 16 },
+    ],
+  },
+  uesc_power_relay: {
+    type: 'uesc_power_relay',
+    code: 'PR-07',
+    name: 'UESC Sector 07 Power Relay',
+    faction: 'MIDA',
+    category: 'defense',
+    tier: 9,
+    specs: '420 HP • UESC Grid Efficiency Node',
+    shortDesc: 'Powers UESC Sector 07 military operations. Destroying relays slows UESC raid production and expansion.',
+    color: '#e62e4d',
+    aiOnly: true,
+    costs: [
+      { item: 'part_reinf_plate', amount: 8 },
+      { item: 'part_cond_cable', amount: 12 },
+      { item: 'elec_logic_lim', amount: 4 },
+    ],
+  },
+  uesc_node_extractor: {
+    type: 'uesc_node_extractor',
+    code: 'EX-07',
+    name: 'UESC Forward Node Extractor',
+    faction: 'MIDA',
+    category: 'defense',
+    tier: 9,
+    specs: '500 HP • Locks Contested Resource Node',
+    shortDesc: 'Hostile UESC extraction rig occupying a resource deposit. Destroy it to reclaim the node and starve UESC income.',
+    color: '#e62e4d',
+    aiOnly: true,
+    costs: [
+      { item: 'part_reinf_plate', amount: 6 },
+      { item: 'part_trax_beam', amount: 4 },
+      { item: 'part_kin_rotor', amount: 4 },
+    ],
+  },
   foundation: {
     type: 'foundation',
     code: 'AR-01',
@@ -1261,7 +1315,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
 };
 
-export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
+export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS).filter((b) => !b.aiOnly);
 
 /**
  * Every solid crafting, building, ore, ingot, fuel, electronics, packaged, nuclear, quantum & orbital
@@ -1358,6 +1412,9 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   turret_kinetic: { width: 2, depth: 2 },
   turret_rail: { width: 3, depth: 3 },
   radar_tower: { width: 3, depth: 3 },
+  uesc_command_core: { width: 4, depth: 4 },
+  uesc_power_relay: { width: 2, depth: 2 },
+  uesc_node_extractor: { width: 3, depth: 3, centered: true },
   foundation: { width: 2, depth: 2 },
   ramp: { width: 2, depth: 2 },
   glass_foundation: { width: 2, depth: 2 },
@@ -1494,6 +1551,9 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   turret_kinetic: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
   turret_rail: [{ side: 'back', lx: 1, kind: 'in', media: 'belt' }],
   radar_tower: [],
+  uesc_command_core: [],
+  uesc_power_relay: [],
+  uesc_node_extractor: [],
   foundation: [],
   ramp: [],
   glass_foundation: [],

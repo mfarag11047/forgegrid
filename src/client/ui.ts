@@ -76,6 +76,7 @@ import {
   TURRET_SPECS,
 } from '../shared/combatUnits';
 import { getBuildingCenterWorld } from '../shared/recipes';
+import { countUescAssets, getUescRelayEfficiency } from '../shared/uescCommander';
 import { getItemIcon } from './itemIcons';
 import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
 import { computePlayerRadiationExposure, getPlayerRadiationShield } from '../shared/radiation';
@@ -1310,7 +1311,13 @@ export class GameUI {
     const discoveredBiomes = this.worldMap.getDiscoveredBiomes();
     const pxGrid = Math.round(this.lastPlayerX / 4);
     const pzGrid = Math.round(this.lastPlayerZ / 4);
-    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}`;
+    const state = this.transport.getWorldState();
+    const war = state.warState;
+    const assets = countUescAssets(state);
+    const relay = getUescRelayEfficiency(state);
+    const friendlyCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const raidSecBucket = war ? Math.floor(war.nextRaidInSec / 5) : 0;
+    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${relay.activeRelays}|${friendlyCount}|${raidSecBucket}`;
     if (sig === this.lastMapSidebarSig) return;
     this.lastMapSidebarSig = sig;
 
@@ -1318,7 +1325,24 @@ export class GameUI {
     this.hubMapExploredBadgeEl.textContent = `${pct}%`;
     this.mapScannedCountEl.textContent = `${scanned.length} NODE${scanned.length === 1 ? '' : 'S'}`;
 
-    // 1. Waypoint Card
+    const fmtCountdown = (sec: number): string => {
+      const s = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r.toString().padStart(2, '0')}`;
+    };
+
+    // 1. Waypoint + War Effort Telemetry Card
+    const warHtml = war
+      ? war.uescDefeated
+        ? `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(184,230,23,0.28);color:#b8e617;font-weight:700">★ UESC SECTOR 07 NEUTRALIZED • FRIENDLY UNITS: ${friendlyCount}</div>`
+        : `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(230,46,77,0.32)">
+             <strong style="color:#ff6b81">WAR EFFORT (T${war.escalationTier})</strong> •
+             ${war.elapsedSec < war.gracePeriodSec ? `<span style="color:#15d4b6">GRACE ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}</span>` : `<span style="color:#f97316">RAID ${fmtCountdown(war.nextRaidInSec)}</span>`}<br/>
+             UESC Rigs: <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Allies: <strong style="color:#b8e617">${friendlyCount}</strong>
+           </div>`
+      : '';
+
     if (wp) {
       const dx = wp.wx - this.lastPlayerX;
       const dz = wp.wz - this.lastPlayerZ;
@@ -1331,6 +1355,7 @@ export class GameUI {
           <button id="map-clear-wp-btn" class="btn secondary btn-compact">Clear</button>
         </div>
         <div class="map-wp-sub">${dist}m ${cardinal} • X ${Math.round(wp.wx)}, Z ${Math.round(wp.wz)} (Tracked on Compass)</div>
+        ${warHtml}
       `;
       this.mapWaypointCardEl.querySelector('#map-clear-wp-btn')?.addEventListener('click', () => {
         this.worldMap.setWaypoint(null);
@@ -1341,6 +1366,7 @@ export class GameUI {
       this.mapWaypointCardEl.innerHTML = `
         <div class="map-wp-row"><strong>NO ACTIVE WAYPOINT</strong></div>
         <div class="map-wp-sub">Click any scanned node or terrain point on the map to pin it to your compass.</div>
+        ${warHtml}
       `;
     }
 

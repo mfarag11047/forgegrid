@@ -1,5 +1,5 @@
 import { getActiveRadarTowers, getUnitTeam, isPointInRadarCoverage } from '../shared/combatUnits';
-import { BUILDINGS } from '../shared/recipes';
+import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TILE_SIZE, WorldState } from '../shared/types';
 import {
@@ -2051,6 +2051,65 @@ export class WorldMapRenderer {
       ctx.strokeStyle = '#0d1118';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    }
+
+    // 1b. Hostile UESC Sector 07 HQ & Forward Extractor Territory Rings (Signal Crimson!)
+    for (const b of Object.values(state.buildings)) {
+      if ((b.teamId ?? 'player') !== 'uesc') continue;
+      if (b.type !== 'uesc_command_core' && b.type !== 'uesc_node_extractor') continue;
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const isCore = b.type === 'uesc_command_core';
+      const visible =
+        isCore ||
+        this.tracker.isExplored(c.cx, c.cz, 0.2) ||
+        isPointInRadarCoverage(state, c.cx, c.cz, 'player');
+      if (!visible) continue;
+
+      const p = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+      const radiusM = isCore ? 120 : 52;
+      const radPx = radiusM * ppm;
+
+      ctx.fillStyle = isCore ? 'rgba(230, 46, 77, 0.11)' : 'rgba(230, 46, 77, 0.08)';
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, radPx, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isCore ? 'rgba(255, 42, 85, 0.72)' : 'rgba(230, 46, 77, 0.55)';
+      ctx.lineWidth = isCore ? 1.8 : 1.2;
+      ctx.setLineDash(isCore ? [8, 4] : [4, 4]);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, radPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crimson HQ / Extractor diamond icon + label
+      const r = isCore ? 7.5 : 5.2;
+      ctx.fillStyle = '#ff2a55';
+      ctx.strokeStyle = '#0d1118';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy - r);
+      ctx.lineTo(p.sx + r, p.sy);
+      ctx.lineTo(p.sx, p.sy + r);
+      ctx.lineTo(p.sx - r, p.sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (isCore || this.zoom >= 1.45) {
+        const lbl = isCore ? 'HQ-07 // UESC SECTOR 07' : 'EX-07 // UESC RIG';
+        ctx.font = '700 8.5px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const tw = ctx.measureText(lbl).width + 10;
+        ctx.fillStyle = 'rgba(20, 10, 14, 0.88)';
+        ctx.strokeStyle = 'rgba(255, 42, 85, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.fillRect(p.sx - tw * 0.5, p.sy + r + 3, tw, 13);
+        ctx.strokeRect(p.sx - tw * 0.5, p.sy + r + 3, tw, 13);
+        ctx.fillStyle = '#ff6b81';
+        ctx.fillText(lbl, p.sx, p.sy + r + 5);
+      }
     }
 
     // 2. Dropped 50% Salvage Boxes (Signal Orange square markers)

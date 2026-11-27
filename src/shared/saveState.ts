@@ -1,6 +1,7 @@
 import { getBuildingMaxHp } from './combatUnits';
 import { createDefaultPlayerEquipment } from './equipment';
 import { GameMode, SPIKE_GUN_MAX_AMMO, tileKey, WorldState } from './types';
+import { normalizeWarState } from './uescCommander';
 import { getWorldOreNodes } from './worldGen';
 import { WorldMapSnapshot, WorldMapTracker } from './worldMap';
 
@@ -10,7 +11,7 @@ import { WorldMapSnapshot, WorldMapTracker } from './worldMap';
  */
 
 export const SAVE_STATE_FORMAT = 'forgegrid_save' as const;
-export const CURRENT_SAVE_VERSION = 2;
+export const CURRENT_SAVE_VERSION = 3;
 
 export type AppChannel = 'dev' | 'stable';
 
@@ -182,6 +183,7 @@ export function migrateAndValidateSaveEnvelope(
   for (const e of Object.values(state.enemies)) {
     if (!e.teamId) e.teamId = 'uesc';
   }
+  normalizeWarState(state, state.gameMode ?? (state.progression?.sandboxUnlockAll ? 'sandbox' : 'survival'));
 
   // Progression & Orbital Rocket backfill
   if (!state.progression || typeof state.progression !== 'object') {

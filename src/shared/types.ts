@@ -83,6 +83,9 @@ export type BuildingType =
   | 'turret_kinetic'
   | 'turret_rail'
   | 'radar_tower'
+  | 'uesc_command_core'
+  | 'uesc_power_relay'
+  | 'uesc_node_extractor'
   | StructureType;
 
 export type MachineCategory =
@@ -234,6 +237,8 @@ export interface BuildingDef {
   requiresNode?: boolean;
   requiresFluidNode?: boolean;
   requiresGasWell?: boolean;
+  /** True for AI-faction-only infrastructure (destructible by player, excluded from player Build Menu) */
+  aiOnly?: boolean;
   costs: BuildingCost[];
 }
 
@@ -482,6 +487,30 @@ export interface StructureEntity {
 
 export type GameMode = 'sandbox' | 'survival';
 
+export interface WarEffortState {
+  /** Elapsed simulation seconds in this run (drives grace period & slow tiered escalation) */
+  elapsedSec: number;
+  /** Opening grace period (seconds) with zero UESC raids */
+  gracePeriodSec: number;
+  /** Escalation tier 0..4 driven strictly by time & UESC economy (never retaliatory!) */
+  escalationTier: 0 | 1 | 2 | 3 | 4;
+  /** UESC industrial stockpile produced by Sector 07 Core & active UESC Forward Extractors */
+  uescStockpile: number;
+  /** Countdown (seconds) until next periodic UESC raiding squad */
+  nextRaidInSec: number;
+  /** Countdown (seconds) until next slow UESC resource-node expansion check */
+  nextExpansionInSec: number;
+  /** Total periodic raiding squads launched so far */
+  raidsLaunched: number;
+  /** Live count of resource nodes currently occupied by UESC Forward Extractors */
+  uescClaimedNodes: number;
+  /** True once UESC Sector 07 Command Core is destroyed */
+  uescDefeated: boolean;
+  /** Latest strategic alert banner for client toast / tactical log */
+  lastAlertMessage?: string;
+  lastAlertTick?: number;
+}
+
 export interface WorldState {
   /** Whether this run started in Sandbox (Dev) or Survival (Stable progression) mode */
   gameMode?: GameMode;
@@ -502,6 +531,8 @@ export interface WorldState {
   explosions: WorldExplosionEvent[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
+  /** Live UESC Commander AI state (grace period, periodic raids, slow tiered expansion & victory) */
+  warState?: WarEffortState;
 }
 
 export interface BeltRunSegment {
@@ -599,7 +630,16 @@ export type GameCommand =
       guardLabel?: string;
     }
   | { type: 'DAMAGE_BUILDING'; playerId: string; gx: number; gz: number; damage: number }
-  | { type: 'DAMAGE_STRUCTURE'; playerId: string; key: string; damage: number };
+  | { type: 'DAMAGE_STRUCTURE'; playerId: string; key: string; damage: number }
+  | {
+      type: 'ATTACK_BUILDING';
+      playerId: string;
+      gx: number;
+      gz: number;
+      damage: number;
+      weapon: 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle';
+    }
+  | { type: 'TRIGGER_UESC_STEP'; playerId: string; action: 'expand' | 'raid' };
 
 export interface CommandResult {
   ok: boolean;

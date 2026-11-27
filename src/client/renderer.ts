@@ -1997,6 +1997,11 @@ export class WorldRenderer {
           if (b.powerStatus === 'powered') {
             entry.animPart.rotation.y = timeSec * 1.15;
           }
+        } else if (b.type === 'uesc_command_core') {
+          entry.animPart.rotation.y = timeSec * 1.45;
+          entry.animPart.position.y = 4.6 + Math.sin(timeSec * 2.6) * 0.24;
+        } else if (b.type === 'uesc_node_extractor') {
+          entry.animPart.rotation.y = timeSec * 6.5;
         } else if (isTurretType(b.type)) {
           const bRotY = -b.dir * (Math.PI / 2);
           if (b.turretYaw !== undefined) {
@@ -2024,8 +2029,9 @@ export class WorldRenderer {
             const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
             const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
             const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
-            this.spawnWeaponTracer(muzzlePos, aimTarget, prof.tracerColor, b.type === 'turret_rail' ? 0.095 : 0.055);
-            this.spawnImpactSparks(muzzlePos, prof.tracerColor, b.type === 'turret_rail' ? 8 : 5);
+            const shotColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : prof.tracerColor;
+            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, b.type === 'turret_rail' ? 0.095 : 0.055);
+            this.spawnImpactSparks(muzzlePos, shotColor, b.type === 'turret_rail' ? 8 : 5);
           }
         } else if (b.type === 'solar_panel') {
           entry.animPart.rotation.x = 0.44 + Math.sin(timeSec * 0.45 + b.gx * 0.7 + b.gz * 0.4) * 0.03;
@@ -2235,6 +2241,9 @@ export class WorldRenderer {
       turret_kinetic: 2.15,
       turret_rail: 2.95,
       radar_tower: 10.6,
+      uesc_command_core: 9.2,
+      uesc_power_relay: 5.5,
+      uesc_node_extractor: 6.1,
       foundation: FLOOR_HEIGHT,
       ramp: FLOOR_HEIGHT,
       glass_foundation: FLOOR_HEIGHT,
@@ -15474,6 +15483,193 @@ export class WorldRenderer {
       rdLed.position.set(cx, 2.25, cz - 2.42);
       group.add(rdLed);
       led = rdLed;
+    } else if (type === 'uesc_command_core') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
+      // =========================================================================
+      const cx = 3.0;
+      const cz = 3.0;
+      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
+      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
+      const crimsonGlow = new THREE.MeshStandardMaterial({
+        color: '#ff2255',
+        emissive: '#e62e4d',
+        emissiveIntensity: 2.0,
+        roughness: 0.18,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#161c28',
+        fg: '#eceff2',
+        accent: '#e62e4d',
+        code: 'HQ-07',
+        subcode: 'UESC // CORE',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
+
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.35, 7.2), uescDark);
+      plinth.position.set(cx, 0.675, cz);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      // Four monumental corner armored buttresses framing the central crimson AI prism
+      for (const sx of [-2.4, 2.4]) {
+        for (const sz of [-2.4, 2.4]) {
+          const buttress = new THREE.Mesh(new THREE.BoxGeometry(1.75, 6.2, 1.75), panelMat);
+          buttress.position.set(cx + sx, 4.1, cz + sz);
+          buttress.castShadow = true;
+          group.add(buttress);
+        }
+      }
+
+      // Upper crown collar + antenna spire
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 6.4), uescNavy);
+      crown.position.set(cx, 7.5, cz);
+      crown.castShadow = true;
+      group.add(crown);
+
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 3.2, 8), uescDark);
+      spire.position.set(cx, 9.2, cz);
+      group.add(spire);
+
+      const beaconOrb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 12), crimsonGlow);
+      beaconOrb.position.set(cx, 10.9, cz);
+      group.add(beaconOrb);
+
+      // Rotating levitating crimson AI Command Prism (dynamic pivot!)
+      const corePrism = new THREE.Group();
+      corePrism.position.set(cx, 4.6, cz);
+      corePrism.userData.dynamic = true;
+      const oct = new THREE.Mesh(new THREE.OctahedronGeometry(1.55, 0), crimsonGlow);
+      corePrism.add(oct);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.14, 10, 24), uescNavy);
+      ring.rotation.x = Math.PI * 0.35;
+      corePrism.add(ring);
+      group.add(corePrism);
+      animPart = corePrism;
+
+      const hqLed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 0.2), crimsonGlow);
+      hqLed.position.set(cx, 7.5, cz + 3.25);
+      group.add(hqLed);
+      led = hqLed;
+    } else if (type === 'uesc_power_relay') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 3: UESC POWER RELAY (PR-07) — 2×2 footprint, ~5.8m tall
+      // =========================================================================
+      const cx = 1.0;
+      const cz = 1.0;
+      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
+      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
+      const crimsonGlow = new THREE.MeshStandardMaterial({
+        color: '#ff2255',
+        emissive: '#e62e4d',
+        emissiveIntensity: 1.8,
+        roughness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#161c28',
+        fg: '#eceff2',
+        accent: '#e62e4d',
+        code: 'PR-07',
+        subcode: 'UESC // RELAY',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(3.3, 1.4, 3.3), panelMat);
+      base.position.set(cx, 0.7, cz);
+      base.castShadow = true;
+      group.add(base);
+
+      for (const sx of [-0.72, 0.72]) {
+        const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 3.8, 10), uescNavy);
+        pylon.position.set(cx + sx, 3.2, cz);
+        pylon.castShadow = true;
+        group.add(pylon);
+        for (const cy of [2.4, 3.4, 4.4]) {
+          const coil = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.1, 8, 18), crimsonGlow);
+          coil.rotation.x = Math.PI / 2;
+          coil.position.set(cx + sx, cy, cz);
+          group.add(coil);
+        }
+      }
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.36, 1.1), uescDark);
+      cap.position.set(cx, 5.25, cz);
+      group.add(cap);
+
+      const prLed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.16, 0.16), crimsonGlow);
+      prLed.position.set(cx, 1.35, cz + 1.68);
+      group.add(prLed);
+      led = prLed;
+    } else if (type === 'uesc_node_extractor') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 3: UESC FORWARD NODE EXTRACTOR (EX-07) — 3×3 centered footprint
+      // Local X: [-3.0..+3.0] (cx = 0), Local Z: [-3.0..+3.0] (cz = 0)
+      // =========================================================================
+      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
+      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
+      const crimsonGlow = new THREE.MeshStandardMaterial({
+        color: '#ff2255',
+        emissive: '#e62e4d',
+        emissiveIntensity: 1.85,
+        roughness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#161c28',
+        fg: '#eceff2',
+        accent: '#e62e4d',
+        code: 'EX-07',
+        subcode: 'UESC // RIG',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
+
+      // 4 heavy splayed drop-pod legs straddling the contested ore node
+      for (const sx of [-1.85, 1.85]) {
+        for (const sz of [-1.85, 1.85]) {
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.45, 1.05), uescDark);
+          foot.position.set(sx, 0.225, sz);
+          group.add(foot);
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.6, 0.55), uescNavy);
+          leg.position.set(sx * 0.76, 1.9, sz * 0.76);
+          leg.rotation.z = sx > 0 ? 0.24 : -0.24;
+          leg.rotation.x = sz > 0 ? -0.24 : 0.24;
+          leg.castShadow = true;
+          group.add(leg);
+        }
+      }
+
+      // Upper armored extractor chassis
+      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 3.4), panelMat);
+      upperBody.position.set(0, 4.4, 0);
+      upperBody.castShadow = true;
+      group.add(upperBody);
+
+      const topBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 1.2, 8), crimsonGlow);
+      topBeacon.position.set(0, 6.0, 0);
+      group.add(topBeacon);
+
+      // Spinning central bore drill auger driving straight down into the deposit (dynamic pivot!)
+      const auger = new THREE.Group();
+      auger.position.set(0, 1.8, 0);
+      auger.userData.dynamic = true;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.22, 3.2, 8), uescDark);
+      auger.add(shaft);
+      for (const ay of [-1.0, -0.35, 0.3, 0.95]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 0.3), crimsonGlow);
+        fin.position.y = ay;
+        fin.rotation.y = ay * 1.4;
+        auger.add(fin);
+      }
+      group.add(auger);
+      animPart = auger;
+
+      const exLed = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.18, 0.18), crimsonGlow);
+      exLed.position.set(0, 4.4, 1.72);
+      group.add(exLed);
+      led = exLed;
     } else if (type === 'refinery') {
       // =========================================================================
       // 2.6 PETRO-BIO SEPARATOR (PB-30) — ~14m tall, 7.5m wide, 9m long (4x5 footprint)
@@ -19252,6 +19448,9 @@ export class WorldRenderer {
       turret_kinetic: { azimuthDeg: 38, elev: 0.42, zoom: 1.48 },
       turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
+      uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
+      uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
+      uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },
       // Architecture
       foundation: { azimuthDeg: 38, elev: 0.68, zoom: 1.5 },
       ramp: { azimuthDeg: 52, elev: 0.48, zoom: 1.54 },

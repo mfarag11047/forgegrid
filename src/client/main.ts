@@ -522,6 +522,18 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 5.0, z: 7.0, guardLabel: 'ForgeGuard Squad Alpha' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 4.5, z: -8.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 8.5, z: -7.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
+} else if (searchParams.get('spawn') === 'uesc_war' && defaultGameMode === 'sandbox') {
+  // Phase 3 UESC Sector 07 War Preview: stands on the southern concrete approach looking straight at HQ-07 Command Core,
+  // flanking PR-07 Power Relays, perimeter turrets, and triggers 1 slow northern UESC node expansion!
+  const sx = 6.0;
+  const sz = -282.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.0;
+  controller.pitch = -0.05;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'TRIGGER_UESC_STEP', playerId: transport.localPlayerId, action: 'expand' });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
@@ -575,6 +587,7 @@ let dismantleProgress = 0;
 let dismantleWaitRelease = false;
 let lastSeenDamageTick = -1000;
 let lastKnownPlayerHp = 100;
+let lastSeenWarAlertTick = -1;
 
 function exitBuildMode(silent = false): void {
   if (activeTool === 'interact') return;
@@ -1740,7 +1753,18 @@ function performPrimaryAction(): void {
         renderer.spawnImpactSparks(endPoint, '#fb7185', 5);
       }
 
-      if (target?.floraId && state.flora[target.floraId]) {
+      const aimedBld = target ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
+      if (aimedBld && (aimedBld.teamId ?? 'player') === 'uesc') {
+        const res = transport.sendCommand({
+          type: 'ATTACK_BUILDING',
+          playerId: transport.localPlayerId,
+          gx: aimedBld.gx,
+          gz: aimedBld.gz,
+          damage: 18,
+          weapon: 'pulse_rifle',
+        });
+        if (res.message) ui.showToast(res.message);
+      } else if (target?.floraId && state.flora[target.floraId]) {
         const res = transport.sendCommand({
           type: 'HARVEST_FLORA',
           playerId: transport.localPlayerId,
@@ -1829,7 +1853,18 @@ function performPrimaryAction(): void {
         hasImpactSurface: Boolean(target),
       });
 
-      if (target?.floraId && state.flora[target.floraId]) {
+      const aimedBld = target ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
+      if (aimedBld && (aimedBld.teamId ?? 'player') === 'uesc') {
+        const res = transport.sendCommand({
+          type: 'ATTACK_BUILDING',
+          playerId: transport.localPlayerId,
+          gx: aimedBld.gx,
+          gz: aimedBld.gz,
+          damage: 18,
+          weapon: 'pulse_rifle',
+        });
+        if (res.message) ui.showToast(res.message);
+      } else if (target?.floraId && state.flora[target.floraId]) {
         const res = transport.sendCommand({
           type: 'HARVEST_FLORA',
           playerId: transport.localPlayerId,
@@ -2813,6 +2848,16 @@ function frame(now: number): void {
       }
     }
     lastKnownPlayerHp = localSimPlayer.hp;
+  }
+
+  // Surface live UESC Commander strategic alerts (raids, node claims, Sector 07 Core destruction)
+  if (
+    state.warState?.lastAlertMessage &&
+    state.warState.lastAlertTick !== undefined &&
+    state.warState.lastAlertTick > lastSeenWarAlertTick
+  ) {
+    lastSeenWarAlertTick = state.warState.lastAlertTick;
+    ui.showToast(state.warState.lastAlertMessage);
   }
 
   // 3b. Hold-to-dismantle (HOLD X on KB/Mouse or HOLD LT on Xbox Controller) — supports Buildings, Structures & Ziplines

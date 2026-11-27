@@ -31,6 +31,15 @@ import {
 } from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
 import {
+  createInitialWarState,
+  ensureUescBaseInfrastructure,
+  executeUescNodeExpansion,
+  executeUescPeriodicRaid,
+  normalizeWarState,
+  tickUescCommander,
+  UescCommanderCallbacks,
+} from './uescCommander';
+import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getStructureSlot,
@@ -220,6 +229,8 @@ export class FactorySimulation {
     for (const e of Object.values(this.state.enemies)) {
       if (!e.teamId) e.teamId = 'uesc';
     }
+    normalizeWarState(this.state, this.state.gameMode ?? 'survival');
+    ensureUescBaseInfrastructure(this.state, this.getUescCallbacks());
     if (!this.state.progression.orbitalRocket) {
       this.state.progression.orbitalRocket = {
         phase: 'docked',
@@ -241,6 +252,13 @@ export class FactorySimulation {
 
   private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
     return type === 'storage' ? Array.from({ length: STORAGE_SLOT_COUNT }, () => null) : [];
+  }
+
+  private getUescCallbacks(): UescCommanderCallbacks {
+    return {
+      createBuilding: (type, gx, gz, dir, teamId) => this.createBuildingEntity(this.state, type, gx, gz, dir, null, teamId),
+      spawnUnit: (opts) => this.spawnCombatUnit(opts),
+    };
   }
 
   private createBuildingEntity(
@@ -299,6 +317,7 @@ export class FactorySimulation {
       clusterCharges: [],
       explosions: [],
       players: {},
+      warState: createInitialWarState(mode),
       progression: {
         orbitalPhase: 1,
         phaseSubmitted: {},
@@ -454,7 +473,11 @@ export class FactorySimulation {
       ]);
     }
 
-    // Prune any harvestable flora/boulders overlapping pre-placed starter buildings & supply crates
+    // Seed UESC Sector 07 Command Core, Power Relays & Perimeter Turrets up North
+    this.state = state;
+    ensureUescBaseInfrastructure(state, this.getUescCallbacks());
+
+    // Prune any harvestable flora/boulders overlapping pre-placed starter & UESC buildings
     const starterTiles: Array<{ wx: number; wz: number }> = [];
     for (const b of Object.values(state.buildings)) {
       for (const t of getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir)) {
@@ -1372,6 +1395,9 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
         if (!b) return { ok: false, message: 'Nothing to dismantle' };
+        if (areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: `Cannot dismantle hostile ${BUILDINGS[b.type].name} — destroy it in combat!` };
+        }
         const key = tileKey(b.gx, b.gz);
 
         const def = BUILDINGS[b.type];
@@ -2125,6 +2151,17 @@ export class FactorySimulation {
             }
           }
 
+          // 1b. Damage hostile UESC buildings in Cluster Charge blast radius (demolition charges!)
+          for (const [bKey, b] of Object.entries(this.state.buildings)) {
+            if (!areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) continue;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const dist = Math.hypot(c.cx - ex, c.cz - ez);
+            if (dist > CLUSTER_BLAST_RADIUS + 2.5) continue;
+            const falloff = Math.max(0.35, 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.5)) * 0.6);
+            const bDmg = Math.round(220 * falloff);
+            this.damageBuilding(bKey, bDmg);
+          }
+
           // 2. Blast destructible state.flora (trees, bushes, stone boulders — keep rare collectibles safe!)
           for (const [floraId, flora] of Object.entries(this.state.flora)) {
             if (flora.kind !== 'tree' && flora.kind !== 'bush' && flora.kind !== 'stone') continue;
@@ -2322,6 +2359,39 @@ export class FactorySimulation {
             : `${BUILDINGS[s.type].name} damaged (${s.hp}/${s.maxHp} HP)`,
         };
       }
+
+      case 'ATTACK_BUILDING': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!b) return { ok: false, message: 'No target building' };
+        if (!areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: 'Friendly building — ceasefire' };
+        }
+        const dmg = Math.max(1, Math.round(cmd.damage));
+        const bName = BUILDINGS[b.type].name;
+        const destroyed = this.damageBuilding(tileKey(b.gx, b.gz), dmg);
+        return {
+          ok: true,
+          message: destroyed
+            ? `★ DESTROYED ${bName}! Salvage Box dropped`
+            : `Hit ${bName} -${dmg} HP (${b.hp}/${b.maxHp} HP)`,
+        };
+      }
+
+      case 'TRIGGER_UESC_STEP': {
+        if (cmd.action === 'expand') {
+          const res = executeUescNodeExpansion(this.state, this.getUescCallbacks(), true);
+          return res.expanded && res.node
+            ? { ok: true, message: `UESC claimed ${res.node.resource} node at (${res.node.gx}, ${res.node.gz})` }
+            : { ok: false, message: 'No eligible unclaimed node for UESC expansion' };
+        } else {
+          const res = executeUescPeriodicRaid(this.state, this.getUescCallbacks());
+          return res.launched
+            ? { ok: true, message: `UESC dispatched raid wave (${res.squadSize} units)` }
+            : { ok: false, message: 'Could not launch UESC raid (no core or no player buildings)' };
+        }
+      }
     }
   }
 
@@ -2368,6 +2438,9 @@ export class FactorySimulation {
 
     // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
     this.tickTurrets(dt);
+
+    // 5c. Advance Living UESC Strategic Commander AI (Grace Period, Slow Expansion & Periodic Raids)
+    tickUescCommander(this.state, dt, this.getUescCallbacks());
 
     // 6. Step airborne thrown Cluster Charges & expire transient explosion events
     this.tickClusterCharges(dt);
@@ -3206,6 +3279,7 @@ export class FactorySimulation {
 
   private tickTurrets(dt: number): void {
     const units = Object.values(this.state.enemies);
+    const players = Object.values(this.state.players);
     for (const b of Object.values(this.state.buildings)) {
       if (!isTurretType(b.type)) continue;
       if ((b.turretCooldown ?? 0) > 0) {
@@ -3223,9 +3297,12 @@ export class FactorySimulation {
       const muzzleY = baseY + spec.muzzleHeightM;
       const selfClearDist = b.type === 'turret_rail' ? 3.55 : 2.3;
 
-      let bestTarget: EnemyEntity | null = null;
+      let bestUnit: EnemyEntity | null = null;
+      let bestPlayer: PlayerState | null = null;
       let bestDist = Infinity;
+      let bestTargetX = 0;
       let bestTargetY = 0;
+      let bestTargetZ = 0;
 
       for (const u of units) {
         if (!this.state.enemies[u.id]) continue;
@@ -3235,7 +3312,6 @@ export class FactorySimulation {
         const dist = Math.hypot(dx, dz);
         if (dist > spec.rangeM || dist >= bestDist) continue;
         const aimY = u.y + (u.kind === 'trooper' ? 1.15 : 0.45);
-        // Start LOS ray just outside turret's own OBB so it never self-occludes while still respecting walls & terrain
         const startRatio = dist > selfClearDist + 0.25 ? selfClearDist / dist : 0;
         const sx = center.cx + dx * startRatio;
         const sy = muzzleY + (aimY - muzzleY) * startRatio;
@@ -3243,33 +3319,62 @@ export class FactorySimulation {
         const blocked = raycastCombatObstacles(this.state, sx, sy, sz, u.x, aimY, u.z, { ignoreGlass: false });
         if (blocked !== null) continue;
         bestDist = dist;
-        bestTarget = u;
+        bestUnit = u;
+        bestPlayer = null;
+        bestTargetX = u.x;
         bestTargetY = aimY;
+        bestTargetZ = u.z;
       }
 
-      if (!bestTarget) continue;
+      // Hostile turrets (e.g., UESC perimeter/outpost turrets or PvP enemy turrets) also engage hostile Players!
+      for (const p of players) {
+        if (!areTeamsHostile(myTeam, p.teamId ?? 'player')) continue;
+        const dx = p.x - center.cx;
+        const dz = p.z - center.cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist > spec.rangeM || dist >= bestDist) continue;
+        const aimY = p.y - 0.2;
+        const startRatio = dist > selfClearDist + 0.25 ? selfClearDist / dist : 0;
+        const sx = center.cx + dx * startRatio;
+        const sy = muzzleY + (aimY - muzzleY) * startRatio;
+        const sz = center.cz + dz * startRatio;
+        const blocked = raycastCombatObstacles(this.state, sx, sy, sz, p.x, aimY, p.z, { ignoreGlass: false });
+        if (blocked !== null) continue;
+        bestDist = dist;
+        bestUnit = null;
+        bestPlayer = p;
+        bestTargetX = p.x;
+        bestTargetY = aimY;
+        bestTargetZ = p.z;
+      }
 
-      b.turretYaw = Math.atan2(bestTarget.x - center.cx, bestTarget.z - center.cz);
+      if (!bestUnit && !bestPlayer) continue;
+
+      b.turretYaw = Math.atan2(bestTargetX - center.cx, bestTargetZ - center.cz);
 
       if ((b.turretCooldown ?? 0) <= 0) {
         b.turretCooldown = ammo.fireIntervalSec;
         this.removeItem(b.inputs, ammo.itemId, 1);
         b.turretLastShotTick = this.state.tick;
-        b.turretShotTargetX = bestTarget.x;
+        b.turretShotTargetX = bestTargetX;
         b.turretShotTargetY = bestTargetY;
-        b.turretShotTargetZ = bestTarget.z;
+        b.turretShotTargetZ = bestTargetZ;
         b.turretLastAmmo = ammo.itemId;
 
-        bestTarget.hp = Math.max(0, bestTarget.hp - ammo.damage);
-        bestTarget.hitFlash = 0.2;
-        bestTarget.perception = 1.0;
-        bestTarget.alertState = 'combat';
-        if (ammo.stunSec && ammo.stunSec > 0) {
-          bestTarget.stunTimer = Math.max(bestTarget.stunTimer ?? 0, ammo.stunSec);
-        }
-        if (bestTarget.hp <= 0) {
-          delete this.state.enemies[bestTarget.id];
-          b.turretKills = (b.turretKills ?? 0) + 1;
+        if (bestUnit) {
+          bestUnit.hp = Math.max(0, bestUnit.hp - ammo.damage);
+          bestUnit.hitFlash = 0.2;
+          bestUnit.perception = 1.0;
+          bestUnit.alertState = 'combat';
+          if (ammo.stunSec && ammo.stunSec > 0) {
+            bestUnit.stunTimer = Math.max(bestUnit.stunTimer ?? 0, ammo.stunSec);
+          }
+          if (bestUnit.hp <= 0) {
+            delete this.state.enemies[bestUnit.id];
+            b.turretKills = (b.turretKills ?? 0) + 1;
+          }
+        } else if (bestPlayer) {
+          this.damagePlayer(bestPlayer, Math.max(6, Math.round(ammo.damage * 0.65)));
         }
       }
     }

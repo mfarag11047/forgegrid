@@ -994,6 +994,24 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 12.6;
       break;
+    case 'uesc_command_core':
+      halfX = 3.65;
+      halfZ = 3.65;
+      useCustomHalfExtents = true;
+      height = 9.5;
+      break;
+    case 'uesc_power_relay':
+      halfX = 1.65;
+      halfZ = 1.65;
+      useCustomHalfExtents = true;
+      height = 5.8;
+      break;
+    case 'uesc_node_extractor':
+      halfX = 2.45;
+      halfZ = 2.45;
+      useCustomHalfExtents = true;
+      height = 6.4;
+      break;
   }
 
   const finalHalfX = isMultiTile && !useCustomHalfExtents ? (fp.width * TILE_SIZE) / 2 - 0.06 : halfX;

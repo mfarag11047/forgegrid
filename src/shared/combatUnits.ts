@@ -171,6 +171,12 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 380;
     case 'turret_kinetic':
       return 320;
+    case 'uesc_command_core':
+      return 3500;
+    case 'uesc_node_extractor':
+      return 500;
+    case 'uesc_power_relay':
+      return 420;
 
     // Extraction & Standard Production
     case 'miner_mk3':

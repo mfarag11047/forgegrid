@@ -2927,6 +2927,12 @@ export function getWorldOreNodes(): Array<{
     { gx: 78, gz: -106, resource: 'ore_anomaly', purity: 'normal' },
     { gx: -104, gz: 26, resource: 'ore_anomaly', purity: 'pure' },
     { gx: 42, gz: 112, resource: 'ore_anomaly', purity: 'pure' },
+
+    // --- Northern Sector 07 Frontier Ring (Early basic deposits near UESC Base for slow initial UESC expansion) ---
+    { gx: -52, gz: -162, resource: 'ore_ferrite', purity: 'normal' },
+    { gx: 56, gz: -172, resource: 'ore_cuprite', purity: 'normal' },
+    { gx: -24, gz: -136, resource: 'ore_carbonite', purity: 'normal' },
+    { gx: 34, gz: -134, resource: 'ore_regolith', purity: 'normal' },
   ];
 }
 
