@@ -100,6 +100,7 @@ import {
   createRD01BunkerFaceTexture,
   createUF01SideWallTexture,
   createHT155TurretPlateTexture,
+  createMS01WallTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -17341,106 +17342,286 @@ export class WorldRenderer {
       animPart = turretPivot;
     } else if (type === 'missile_silo') {
       // =========================================================================
-      // WAR-EFFORT PHASE 6: STRATEGIC MISSILE SILO (MS-01) — 5×5 footprint, ~8.6m tall
+      // WAR-EFFORT ASSET 06/15: STRATEGIC MISSILE SILO (MS-01) — 5×5 footprint (~8.6m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 7)
       // Local X: [-1.0..+9.0] (cx = +4.0), Local Z: [-1.0..+9.0] (cz = +4.0)
       // 3 rear belt inputs (lx=1,2,3 -> x=2,4,6; z=9.0) + 1 rear pipe input (lx=4 -> x=8; z=9.0)
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 4.0;
       const cz = 4.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.46, metalness: 0.58 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.38, metalness: 0.78 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
-      const crimsonMat = new THREE.MeshStandardMaterial({
-        color: '#e62e4d',
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.48, metalness: 0.58 });
+      const bunkerWallMat = new THREE.MeshStandardMaterial({ color: '#262d37', roughness: 0.5, metalness: 0.44 });
+      const concreteMat = new THREE.MeshStandardMaterial({ color: '#6b747e', roughness: 0.72, metalness: 0.14 });
+      const concreteDarkMat = new THREE.MeshStandardMaterial({ color: '#4d555e', roughness: 0.76, metalness: 0.18 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
+      const missileBodyMat = new THREE.MeshStandardMaterial({ color: '#d7dde4', roughness: 0.26, metalness: 0.22 });
+      const crimsonGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff3658',
         emissive: '#e62e4d',
-        emissiveIntensity: 0.85,
-        roughness: 0.3,
+        emissiveIntensity: 1.9,
+        roughness: 0.2,
       });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.28 });
-      const tealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.32, metalness: 0.35 });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: '#e62e4d',
-        code: 'MS-01',
-        subcode: 'MIDA // STRATEGIC',
-        stripes: true,
+      const crimsonNoseMat = new THREE.MeshStandardMaterial({
+        color: '#d92140',
+        emissive: '#590817',
+        emissiveIntensity: 0.35,
+        roughness: 0.24,
+        metalness: 0.28,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.24 });
+      const tealPipeMat = new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.3, metalness: 0.42 });
+      const sideGraphicMat = new THREE.MeshStandardMaterial({
+        map: createMS01WallTexture('side'),
+        roughness: 0.44,
+        metalness: 0.36,
+      });
+      const rearGraphicMat = new THREE.MeshStandardMaterial({
+        map: createMS01WallTexture('rear'),
+        roughness: 0.44,
+        metalness: 0.36,
+      });
 
-      // Monumental fortified concrete-steel bunker plinth
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.4, 2.2, 9.4), darkSteelMat);
-      plinth.position.set(cx, 1.1, cz);
-      plinth.castShadow = true;
-      plinth.receiveShadow = true;
-      group.add(plinth);
+      // 1. Monumental Stepped Brutalist Concrete Foundation Plinth (y = 0.00..1.18m, Page 7!)
+      const concreteBase = new THREE.Mesh(
+        createChamferedFrustumGeometry(9.65, 9.65, 9.3, 9.3, 0.72, 0.45, 0.4),
+        concreteMat
+      );
+      concreteBase.position.set(cx, 0, cz);
+      concreteBase.castShadow = true;
+      concreteBase.receiveShadow = true;
+      group.add(concreteBase);
 
-      // Four sloped armored blast deflectors & corner towers framing the vertical launch tube
-      for (const sx of [-3.4, 3.4]) {
-        for (const sz of [-3.4, 3.4]) {
-          const tower = new THREE.Mesh(new THREE.BoxGeometry(2.1, 5.6, 2.1), panelMat);
-          tower.position.set(cx + sx, 3.8, cz + sz);
-          tower.castShadow = true;
-          group.add(tower);
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.45, 2.25), chalkMat);
-          cap.position.set(cx + sx, 6.75, cz + sz);
-          group.add(cap);
+      const upperLedge = new THREE.Mesh(
+        createChamferedFrustumGeometry(9.2, 9.2, 8.92, 8.92, 0.48, 0.38, 0.34),
+        concreteDarkMat
+      );
+      upperLedge.position.set(cx, 0.72, cz);
+      upperLedge.receiveShadow = true;
+      group.add(upperLedge);
+
+      // 2. Hollow Open-Top Armored Fortification Bunker Walls (y = 1.18..6.72m) surrounding a deep 5.0m x 5.0m launch shaft!
+      // Four corner bastion towers rising to y = 6.72m with iconic Glossy Chalk-White Capstones + Crimson Warning Beacons!
+      for (const sx of [-3.68, 3.68]) {
+        for (const sz of [-3.68, 3.68]) {
+          // Tall dark carbon bastion corner pier
+          const cornerPier = new THREE.Mesh(createRoundedBoxGeometry(1.52, 5.95, 1.52, 0.08, 2), darkCarbonMat);
+          cornerPier.position.set(cx + sx, 3.74, cz + sz);
+          cornerPier.castShadow = true;
+          cornerPier.receiveShadow = true;
+          group.add(cornerPier);
+
+          // Lower concrete corner buttress foot
+          const footButtress = new THREE.Mesh(createChamferedFrustumGeometry(1.74, 1.74, 1.54, 1.54, 1.15, 0.14, 0.1), concreteMat);
+          footButtress.position.set(cx + sx, 0.02, cz + sz);
+          group.add(footButtress);
+
+          // Glossy Chalk-White beveled capstone head (y = 6.72..7.98m, Page 7!)
+          const capHead = new THREE.Mesh(createChamferedFrustumGeometry(1.5, 1.5, 1.06, 1.06, 1.24, 0.16, 0.12), chalkMat);
+          capHead.position.set(cx + sx, 6.72, cz + sz);
+          capHead.castShadow = true;
+          group.add(capHead);
+
+          // Glowing Signal-Crimson cylindrical launch warning beacon perched atop each white capstone (y = 7.96..8.56m!)
+          const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 14), darkCarbonMat);
+          beaconBase.position.set(cx + sx, 8.02, cz + sz);
+          group.add(beaconBase);
+
+          const beaconLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 14), crimsonGlowMat);
+          beaconLamp.position.set(cx + sx, 8.3, cz + sz);
+          group.add(beaconLamp);
+
+          if (sx < 0 && sz < 0) led = beaconLamp;
         }
       }
 
-      // Armored octagonal launch collar + split chalk-white blast doors
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 3.35, 3.6, 8), carbonMat);
-      collar.position.set(cx, 3.5, cz);
-      collar.castShadow = true;
-      group.add(collar);
+      // 4 Thick Hollow Bunker Curtain Walls framing the open 5.2m x 5.2m central launch shaft!
+      // Left (-X) and Right (+X) walls with bold MS-01 + MIDA // STRATEGIC Swiss graphic panels
+      for (const sx of [-1, 1]) {
+        const wallCore = new THREE.Mesh(new THREE.BoxGeometry(1.48, 5.56, 6.0), bunkerWallMat);
+        wallCore.position.set(cx + sx * 3.68, 3.94, cz);
+        wallCore.castShadow = true;
+        wallCore.receiveShadow = true;
+        group.add(wallCore);
 
-      for (const dx of [-2.45, 2.45]) {
-        const door = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.5, 4.4), chalkMat);
-        door.position.set(cx + dx, 5.45, cz);
-        group.add(door);
+        const wallGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.05, 5.38, 5.82), sideGraphicMat);
+        wallGraphic.position.set(cx + sx * 4.44, 3.96, cz);
+        group.add(wallGraphic);
       }
 
-      // Rear 3 Signal-Orange belt chutes (lx=1, 2, 3 -> x=2, 4, 6; z=8.85) + 1 Bio-Teal fuel pipe manifold (lx=4 -> x=8; z=8.85)
+      // Front (-Z) Bunker Wall with split vertical Chalk-White armored blast service doors & crimson hazard header (Page 7 02_FRONT!)
+      const frontWall = new THREE.Mesh(new THREE.BoxGeometry(6.0, 5.56, 1.48), bunkerWallMat);
+      frontWall.position.set(cx, 3.94, cz - 3.68);
+      frontWall.castShadow = true;
+      frontWall.receiveShadow = true;
+      group.add(frontWall);
+
+      const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(5.84, 1.35, 0.06), rearGraphicMat);
+      frontHeader.position.set(cx, 5.96, cz - 4.44);
+      frontHeader.rotation.y = Math.PI;
+      group.add(frontHeader);
+
+      // Twin massive vertical glossy Chalk-White blast access doors on front (-Z) wall
+      const doorRecess = new THREE.Mesh(new THREE.BoxGeometry(3.45, 4.18, 0.22), darkCarbonMat);
+      doorRecess.position.set(cx, 3.16, cz - 4.38);
+      group.add(doorRecess);
+      for (const dx of [-0.82, 0.82]) {
+        const blastLeaf = new THREE.Mesh(createRoundedBoxGeometry(1.46, 3.92, 0.24, 0.06, 2), chalkMat);
+        blastLeaf.position.set(cx + dx, 3.16, cz - 4.46);
+        blastLeaf.castShadow = true;
+        group.add(blastLeaf);
+        const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.06), darkCarbonMat);
+        doorSeam.position.set(cx + dx, 3.16, cz - 4.58);
+        group.add(doorSeam);
+      }
+
+      // Rear (+Z) Bunker Wall with upper MIDA // STRATEGIC graphic + concrete intake podium + 3 Orange belt chutes + 1 Bio-Teal fuel pipe!
+      const rearWall = new THREE.Mesh(new THREE.BoxGeometry(6.0, 5.56, 1.48), bunkerWallMat);
+      rearWall.position.set(cx, 3.94, cz + 3.68);
+      rearWall.castShadow = true;
+      rearWall.receiveShadow = true;
+      group.add(rearWall);
+
+      const rearUpperGraphic = new THREE.Mesh(new THREE.BoxGeometry(5.84, 3.25, 0.06), rearGraphicMat);
+      rearUpperGraphic.position.set(cx, 5.02, cz + 4.44);
+      group.add(rearUpperGraphic);
+
+      // Lower concrete intake bulkhead shelf housing the 3 belt ports & pipe manifold (Page 7 04_REAR!)
+      const intakeShelf = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.15, 0.56), concreteDarkMat);
+      intakeShelf.position.set(cx, 1.75, 8.46);
+      group.add(intakeShelf);
+
+      // 3 Rear Signal-Orange conveyor belt intake chutes aligned to lx = 1, 2, 3 (x = 2.0, 4.0, 6.0; z = 8.68..8.98)
       for (const bx of [2.0, 4.0, 6.0]) {
-        const chute = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.35, 0.78), darkSteelMat);
-        chute.position.set(bx, 0.9, 8.75);
-        group.add(chute);
-        const lip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.24, 0.22), orangeMat);
-        lip.position.set(bx, 1.48, 9.04);
-        group.add(lip);
+        const cGrp = new THREE.Group();
+        cGrp.position.set(bx, 0, 8.74);
+        const housing = new THREE.Mesh(createRoundedBoxGeometry(1.48, 1.48, 0.52, 0.06, 2), darkCarbonMat);
+        housing.position.set(0, 1.0, -0.04);
+        cGrp.add(housing);
+        const voidBox = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.12, 0.44), deepVoidMat);
+        voidBox.position.set(0, 1.0, 0.06);
+        cGrp.add(voidBox);
+        const topLip = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
+        topLip.position.set(0, 1.62, 0.18);
+        cGrp.add(topLip);
+        const botLip = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
+        botLip.position.set(0, 0.38, 0.18);
+        cGrp.add(botLip);
+        for (const ox of [-0.62, 0.62]) {
+          const sLip = new THREE.Mesh(createRoundedBoxGeometry(0.14, 1.34, 0.22, 0.04, 2), orangeMat);
+          sLip.position.set(ox, 1.0, 0.18);
+          cGrp.add(sLip);
+        }
+        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10), steelMat);
+        roller.rotation.z = Math.PI / 2;
+        roller.position.set(0, 0.56, 0.16);
+        cGrp.add(roller);
+        group.add(cGrp);
       }
-      const pipeFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.1, 12), tealMat);
-      pipeFlange.rotation.x = Math.PI / 2;
-      pipeFlange.position.set(8.0, 1.05, 8.85);
-      group.add(pipeFlange);
 
-      // Internal upright Strategic ICBM on vertical elevator (animPart rises when missileReady!)
+      // Vertical pressurized Bio-Teal fuel riser manifold backing the rear pipe socket at lx = 4 (x = 8.0, z = 8.65)
+      const pipeRiser = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.35, 14), tealPipeMat);
+      pipeRiser.position.set(8.0, 1.65, 8.62);
+      group.add(pipeRiser);
+      for (const py of [1.1, 2.2]) {
+        const pRing = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 14), darkCarbonMat);
+        pRing.position.set(8.0, py, 8.62);
+        group.add(pRing);
+      }
+
+      // 3. Deep Armored Launch Shaft Interior & Heavy Split Glossy Chalk-White Retracted Blast Doors (y = 5.9..7.15m, Page 7!)
+      // Dark interior pit floor & circular launch flame-trench guide collar
+      const pitFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.3, 5.8), deepVoidMat);
+      pitFloor.position.set(cx, 1.18, cz);
+      group.add(pitFloor);
+
+      const flameRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 10, 24), orangeMat);
+      flameRing.rotation.x = Math.PI / 2;
+      flameRing.position.set(cx, 1.42, cz);
+      group.add(flameRing);
+
+      // Thick beveled Glossy Chalk-White split retractable blast-door housings flanking the open circular launch tube!
+      for (const sx of [-1, 1]) {
+        const doorCasing = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.88, 5.65, 0.1, 2), chalkMat);
+        doorCasing.position.set(cx + sx * 2.32, 6.46, cz);
+        doorCasing.castShadow = true;
+        group.add(doorCasing);
+
+        // Inner armored dark carbon blast lip & Signal Orange locking clamp
+        const innerLip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 4.4), darkCarbonMat);
+        innerLip.position.set(cx + sx * 1.56, 6.44, cz);
+        group.add(innerLip);
+
+        const clampLug = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.85), orangeMat);
+        clampLug.position.set(cx + sx * 1.66, 6.86, cz);
+        group.add(clampLug);
+      }
+      // Front & rear white blast-collar end beams completing the framed open launch well
+      for (const sz of [-1, 1]) {
+        const endBeam = new THREE.Mesh(createRoundedBoxGeometry(3.25, 0.78, 1.18, 0.08, 2), chalkMat);
+        endBeam.position.set(cx, 6.42, cz + sz * 2.48);
+        endBeam.castShadow = true;
+        group.add(endBeam);
+      }
+
+      // 4. Upright Strategic ICBM inside Open Launch Shaft (dynamic animPart rises to y = 3.2 when armed!)
       const missileRig = new THREE.Group();
       missileRig.position.set(cx, 3.2, cz);
       missileRig.userData.dynamic = true;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.86, 4.4, 14), chalkMat);
-      body.position.y = 1.6;
-      missileRig.add(body);
-      const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.72, 2.1, 14), crimsonMat);
-      warhead.position.y = 4.85;
-      missileRig.add(warhead);
-      for (let f = 0; f < 4; f++) {
-        const ang = (f * Math.PI) / 2;
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.25, 0.85), orangeMat);
-        fin.position.set(Math.sin(ang) * 0.88, 0.15, Math.cos(ang) * 0.88);
-        fin.rotation.y = ang;
-        missileRig.add(fin);
+
+      // Dark thruster bell nozzle at base
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.65, 16), darkCarbonMat);
+      nozzle.position.y = -1.65;
+      missileRig.add(nozzle);
+
+      // Main chalk/silver cylindrical ICBM booster fuselage (y = -1.35..+2.95m local -> 1.85..6.15m world)
+      const lowerStage = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.82, 2.55, 20), missileBodyMat);
+      lowerStage.position.y = -0.1;
+      lowerStage.castShadow = true;
+      missileRig.add(lowerStage);
+
+      const interstageBand = new THREE.Mesh(new THREE.CylinderGeometry(0.79, 0.79, 0.32, 20), darkCarbonMat);
+      interstageBand.position.y = 1.25;
+      missileRig.add(interstageBand);
+
+      const upperStage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 1.7, 20), chalkMat);
+      upperStage.position.y = 2.2;
+      upperStage.castShadow = true;
+      missileRig.add(upperStage);
+
+      // Vertical dark cable raceway spines on missile hull
+      for (const ang of [0, Math.PI]) {
+        const raceway = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.85, 0.14), darkCarbonMat);
+        raceway.position.set(Math.sin(ang) * 0.76, 0.85, Math.cos(ang) * 0.76);
+        missileRig.add(raceway);
       }
+
+      // Iconic Glossy Signal-Crimson (#d92140) Strategic Warhead Nosecone (peaks prominently at y = 8.05m!)
+      const noseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.16, 20), darkCarbonMat);
+      noseCollar.position.y = 3.1;
+      missileRig.add(noseCollar);
+
+      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.85, 20), crimsonNoseMat);
+      warheadCone.position.y = 4.1;
+      warheadCone.castShadow = true;
+      missileRig.add(warheadCone);
+
+      // Four swept Signal-Orange (#f97316) cruciform stabilizer tail fins (Page 7 Perspective!)
+      for (let f = 0; f < 4; f++) {
+        const ang = (f * Math.PI) / 2 + Math.PI / 4;
+        const finPivot = new THREE.Group();
+        finPivot.rotation.y = ang;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.48, 0.92), orangeMat);
+        fin.position.set(0, -0.78, 0.94);
+        fin.rotation.x = 0.22;
+        finPivot.add(fin);
+        missileRig.add(finPivot);
+      }
+
       group.add(missileRig);
       animPart = missileRig;
-
-      const msLed = new THREE.Mesh(
-        new THREE.BoxGeometry(3.2, 0.24, 0.2),
-        new THREE.MeshStandardMaterial({ color: '#e62e4d', emissive: '#e62e4d', emissiveIntensity: 1.9 })
-      );
-      msLed.position.set(cx, 6.2, -0.68);
-      group.add(msLed);
-      led = msLed;
     } else if (type === 'point_defense') {
       // =========================================================================
       // WAR-EFFORT PHASE 6: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint, ~3.9m tall
@@ -21488,7 +21669,7 @@ export class WorldRenderer {
       radar_tower: { azimuthDeg: -38, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
-      missile_silo: { azimuthDeg: 36, elev: 0.38, zoom: 1.56 },
+      missile_silo: { azimuthDeg: 142, elev: 0.48, zoom: 1.54 },
       point_defense: { azimuthDeg: 38, elev: 0.36, zoom: 1.5 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },

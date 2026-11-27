@@ -3362,3 +3362,113 @@ export function createHT155TurretPlateTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * MS-01 Strategic Missile Silo bunker wall graphic plaque (side / rear)
+ * Matte-carbon armored slab with crimson diagonal hazard frieze, vertical/horizontal "MS-01" & "+ MIDA // STRATEGIC".
+ */
+export function createMS01WallTexture(variant: 'side' | 'rear'): THREE.CanvasTexture {
+  const key = `marathon_ms01_wall_${variant}_v1`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark matte-carbon armored silo wall
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#2a313b');
+  grad.addColorStop(0.6, '#212730');
+  grad.addColorStop(1, '#1a1f27');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle vertical bunker panel seams
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.1)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.beginPath();
+  ctx.moveTo(W * 0.28, 8);
+  ctx.lineTo(W * 0.28, H - 8);
+  ctx.stroke();
+
+  // Top Signal-Crimson (#e62e4d) diagonal hazard stripe frieze (Page 7 Front/Side/Rear!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(18, 22, W - 36, 36);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.crimson;
+  for (let x = -60; x < W + 80; x += 26) {
+    ctx.beginPath();
+    ctx.moveTo(x, 58);
+    ctx.lineTo(x + 12, 58);
+    ctx.lineTo(x + 30, 22);
+    ctx.lineTo(x + 18, 22);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(40, 86, 8);
+  drawPlus(W - 40, 86, 8);
+  drawPlus(40, H - 36, 8);
+  drawPlus(W - 40, H - 36, 8);
+
+  if (variant === 'side') {
+    // Rotated vertical oversized stark white "MS-01" on left bunker pier (Page 7 Perspective & Side!)
+    ctx.save();
+    ctx.translate(82, H * 0.56);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.font = '900 84px "Segoe UI", "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MS-01', 0, 0);
+    ctx.restore();
+
+    // Right-bay corporate stencil "+ MIDA // STRATEGIC" & technical metadata
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.font = '800 28px Consolas, "Courier New", monospace';
+    ctx.fillText('+ MIDA // STRATEGIC', 176, 136);
+
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.72)';
+    ctx.font = '700 20px Consolas, "Courier New", monospace';
+    ctx.fillText('WARHEAD SECTION', 268, 184);
+    ctx.fillText('ACCESS POINT // 01', 268, 256);
+    ctx.fillText('FUEL TRANSFER', 268, 372);
+
+    // Bold geometric bracket glyph [ ] on mid-left panel
+    ctx.strokeStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.lineWidth = 7;
+    ctx.strokeRect(188, 224, 34, 62);
+    ctx.fillStyle = '#212730';
+    ctx.fillRect(198, 218, 14, 74);
+
+    drawMicroDotCluster(ctx, 184, 340, 5, 4, 12, 'rgba(236, 239, 242, 0.5)', 97);
+  } else {
+    // Rear upper fascia above the 3 orange chutes + teal pipe manifold
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.font = '900 34px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('+ MIDA // STRATEGIC', W * 0.5, 134);
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.65)';
+    ctx.font = '700 20px Consolas, "Courier New", monospace';
+    ctx.fillText('SILO MS-01 // ORDNANCE & PROPELLANT FEED', W * 0.5, 182);
+    ctx.textAlign = 'left';
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
