@@ -3588,3 +3588,207 @@ export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * SB-05 Siege Breacher Walker glossy chalk-white chestplate texture ("SB-05 + TRAXUS // SIEGE BREACHER").
+ */
+export function createSB05ChestTexture(): THREE.CanvasTexture {
+  const key = 'marathon_sb05_chest_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f4f7fa');
+  grad.addColorStop(0.7, '#e6ebf0');
+  grad.addColorStop(1, '#cfd8e0');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle armor panel bevel frame
+  ctx.strokeStyle = 'rgba(26, 32, 41, 0.24)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(12, 12, W - 24, H - 24);
+
+  // Small Acid-Lime tactical indicator pips at upper corners
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillRect(36, 36, 42, 14);
+  ctx.fillRect(W - 78, 36, 42, 14);
+
+  // Bold matte-black "SB-05" chest stencil
+  ctx.fillStyle = '#151b23';
+  ctx.font = '900 116px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SB-05', W * 0.5, H * 0.44);
+
+  // Corporate monospace sub-label
+  ctx.fillStyle = '#2c3745';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // SIEGE BREACHER', W * 0.5, H * 0.67);
+  ctx.textAlign = 'left';
+
+  // Bold Signal-Orange lower breastplate accent band
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(58, H - 62, W - 116, 22);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SB-05 Siege Breacher Walker curved Signal-Orange shoulder pauldron texture ("SB-05" white stencil).
+ */
+export function createSB05PauldronTexture(): THREE.CanvasTexture {
+  const key = 'marathon_sb05_pauldron_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#ff8528');
+  grad.addColorStop(0.6, '#f97316');
+  grad.addColorStop(1, '#d95b0b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.28)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 58px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SB-05', W * 0.5, H * 0.5);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SB-05 Ballistic Breacher Riot Shield face texture (Chalk-White upper blast cap + diagonal Signal-Orange hazard stripes lower half).
+ */
+export function createSB05ShieldTexture(): THREE.CanvasTexture {
+  const key = 'marathon_sb05_shield_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark matte-carbon ballistic base
+  ctx.fillStyle = '#1b222c';
+  ctx.fillRect(0, 0, W, H);
+
+  // Upper Stark Chalk-White ceramic upper armor slab
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(14, 18, W - 28, 178);
+
+  // "+" registration crosshairs & stencil on upper white plate
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = '#1a2029';
+    ctx.fillRect(px - 8, py - 2, 16, 4);
+    ctx.fillRect(px - 2, py - 8, 4, 16);
+  };
+  drawPlus(38, 44);
+  drawPlus(W - 38, 44);
+
+  ctx.fillStyle = '#1a2029';
+  ctx.font = '900 40px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SB-05', W * 0.5, 118);
+  ctx.font = '800 15px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // BREACHER', W * 0.5, 162);
+  ctx.textAlign = 'left';
+
+  // Lower bold Signal-Orange (#f97316) diagonal demolition hazard stripes (Page 9 Side & Hero!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(14, 212, W - 28, H - 230);
+  ctx.clip();
+  ctx.fillStyle = '#171c24';
+  ctx.fillRect(14, 212, W - 28, H - 230);
+  ctx.fillStyle = '#f97316';
+  for (let y = 120; y < H + 260; y += 44) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 72);
+    ctx.lineTo(W, y);
+    ctx.lineTo(W, y + 22);
+    ctx.lineTo(0, y + 94);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#11161d';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SB-05 Armored Knee Guard hazard-stripe plate texture (matte-carbon + bold Signal-Orange diagonal bars).
+ */
+export function createSB05HazardKneeTexture(): THREE.CanvasTexture {
+  const key = 'marathon_sb05_knee_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 128;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#181e26';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#f97316';
+  for (let i = -128; i < 256; i += 32) {
+    ctx.beginPath();
+    ctx.moveTo(i, H);
+    ctx.lineTo(i + 16, H);
+    ctx.lineTo(i + 16 + 70, 0);
+    ctx.lineTo(i + 70, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#11161d';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, W - 10, H - 10);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

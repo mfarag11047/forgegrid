@@ -103,6 +103,10 @@ import {
   createMS01WallTexture,
   createCIWS01BaseFaceTexture,
   createCIWS01RadomeTexture,
+  createSB05ChestTexture,
+  createSB05HazardKneeTexture,
+  createSB05PauldronTexture,
+  createSB05ShieldTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -22124,6 +22128,124 @@ export class WorldRenderer {
     return results;
   }
 
+  /**
+   * Renders a high-resolution 4-view Marathon studio turnaround (Hero 3/4, Front, Side, Rear)
+   * for any autonomous combat robot unit (`?modelInspect=unit:siege_walker`, etc.).
+   */
+  public renderUnitTurnaround(
+    unitKind: 'spider_bot' | 'trooper' | 'siege_walker' | 'apex_mech',
+    teamId: TeamId = 'player',
+    heroAzimuthDeg = 34
+  ): Array<{ label: string; url: string }> {
+    const views = [
+      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.16, zoom: 1.48 },
+      { label: 'FRONT', azDeg: 0, elev: 0.08, zoom: 1.52 },
+      { label: 'SIDE', azDeg: 90, elev: 0.08, zoom: 1.52 },
+      { label: 'REAR', azDeg: 180, elev: 0.1, zoom: 1.52 },
+    ];
+    const width = 640;
+    const height = 420;
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    const studioScene = new THREE.Scene();
+    studioScene.background = new THREE.Color('#131820');
+
+    const entry =
+      unitKind === 'spider_bot'
+        ? this.createSpiderBotMesh('inspect_unit', teamId)
+        : this.createTrooperMesh('inspect_unit', teamId, unitKind);
+    entry.hpBarGroup.visible = false;
+    entry.stunVfxGroup.visible = false;
+    if ('flareMesh' in entry && entry.flareMesh) entry.flareMesh.visible = false;
+    studioScene.add(entry.group);
+
+    const box = new THREE.Box3().setFromObject(entry.group);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1.0);
+
+    studioScene.environment = this.scene.environment;
+    studioScene.environmentIntensity = 0.92;
+    studioScene.add(new THREE.HemisphereLight('#eef5fc', '#3a4858', 1.4));
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.9);
+    const fillLight = new THREE.DirectionalLight('#c4dcf4', 0.65);
+    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.72);
+    studioScene.add(keyLight, fillLight, rimLight);
+
+    const padSize = Math.max(3.6, maxDim * 1.9);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(padSize, padSize),
+      new THREE.MeshStandardMaterial({ color: '#181f29', roughness: 0.92 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(center.x, -0.01, center.z);
+    studioScene.add(floor);
+    const grid = new THREE.GridHelper(padSize, Math.max(4, Math.round(padSize * 1.5)), 0x263240, 0x1d2633);
+    grid.position.set(center.x, 0.0, center.z);
+    studioScene.add(grid);
+
+    const cam = new THREE.PerspectiveCamera(34, width / height, 0.1, 200);
+    const srgbLut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const lin = i / 255;
+      const enc = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+      srgbLut[i] = Math.min(255, Math.max(0, Math.round(enc * 255)));
+    }
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevToneMapping = this.renderer.toneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+
+    const results: Array<{ label: string; url: string }> = [];
+    for (const v of views) {
+      const azRad = (v.azDeg * Math.PI) / 180;
+      const lightDist = Math.max(8, maxDim * 2.8);
+      keyLight.position.set(center.x + Math.sin(azRad + 0.55) * lightDist, center.y + lightDist * 1.1, center.z + Math.cos(azRad + 0.55) * lightDist);
+      fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.5, center.z + Math.cos(azRad - 0.9) * lightDist);
+      rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.6, center.z + Math.cos(azRad - 2.6) * lightDist);
+
+      const fitDist = Math.max(maxDim * v.zoom, (size.y * 0.62) / Math.tan((17 * Math.PI) / 180));
+      cam.position.set(
+        center.x + Math.sin(azRad) * fitDist * 1.08,
+        center.y + fitDist * v.elev,
+        center.z + Math.cos(azRad) * fitDist * 1.08
+      );
+      cam.lookAt(center.x, center.y * 0.98, center.z);
+
+      this.renderer.setRenderTarget(rt);
+      this.renderer.clear();
+      this.renderer.render(studioScene, cam);
+
+      const pixels = new Uint8Array(width * height * 4);
+      this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d')!;
+      const imgData = ctx.createImageData(width, height);
+      const dst = imgData.data;
+      for (let y = 0; y < height; y++) {
+        const srcRow = (height - 1 - y) * width * 4;
+        const dstRow = y * width * 4;
+        for (let x = 0; x < width * 4; x += 4) {
+          dst[dstRow + x] = srgbLut[pixels[srcRow + x]];
+          dst[dstRow + x + 1] = srgbLut[pixels[srcRow + x + 1]];
+          dst[dstRow + x + 2] = srgbLut[pixels[srcRow + x + 2]];
+          dst[dstRow + x + 3] = 255;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      results.push({ label: v.label, url: outCanvas.toDataURL('image/png') });
+    }
+
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.toneMapping = prevToneMapping;
+    rt.dispose();
+    return results;
+  }
+
   /** Raycasts against live visible AI enemies for crisp Spike Carbine / Arc Stun Baton / Chisel targeting. */
   public raycastEnemy(
     raycaster: THREE.Raycaster,
@@ -23341,8 +23463,11 @@ export class WorldRenderer {
     teamId: TeamId = 'uesc',
     variant: 'trooper' | 'siege_walker' | 'apex_mech' = 'trooper'
   ) {
+    if (variant === 'siege_walker') {
+      return this.createSiegeWalkerMesh(enemyId, teamId);
+    }
     const isFriendly = teamId === 'player';
-    const isSiege = variant === 'siege_walker';
+    const isSiege = false;
     const isApex = variant === 'apex_mech';
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
@@ -23547,6 +23672,383 @@ export class WorldRenderer {
     return {
       group,
       kind: variant,
+      teamId,
+      eyeMat,
+      flareMesh,
+      weaponArm,
+      leftArm,
+      upperBody,
+      muzzleObj,
+      leftLeg,
+      rightLeg,
+      bodyPivot,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
+      armorMats,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0.12,
+      stridePhase: phaseSeed,
+      phaseSeed,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  /**
+   * WAR-EFFORT ASSET 08/15: SIEGE BREACHER WALKER (SB-05) — T3 Heavy Demolition Bot (~2.6m tall)
+   * Faithful Marathon Graphic Realism hero mech (Concept Sheet Page 9):
+   * broad Signal-Orange pauldrons, chunky Chalk-White SB-05 breastplate, tucked low helmet with
+   * glowing amber visor, hazard-striped knee shields, vertical Acid-Lime rear reactor core,
+   * right-arm heavy demolition autocannon, and left-arm white/orange-striped ballistic Breacher Shield!
+   */
+  private createSiegeWalkerMesh(enemyId: string, teamId: TeamId = 'player') {
+    const isFriendly = teamId === 'player';
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const chalkArmor = new THREE.MeshStandardMaterial({
+      color: isFriendly ? MARATHON_PALETTE.chalkWhite : '#c5ced8',
+      roughness: 0.24,
+      metalness: 0.14,
+    });
+    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#181e27', roughness: 0.48, metalness: 0.58 });
+    const gunmetal = new THREE.MeshStandardMaterial({ color: '#2b3441', roughness: 0.36, metalness: 0.72 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.8 });
+    const orangeArmor = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#f97316' : '#e62e4d',
+      roughness: 0.28,
+      metalness: 0.22,
+    });
+    const pauldronMat = new THREE.MeshStandardMaterial({
+      map: createSB05PauldronTexture(),
+      color: isFriendly ? '#ffffff' : '#ff99aa',
+      roughness: 0.28,
+      metalness: 0.2,
+    });
+    const chestMat = new THREE.MeshStandardMaterial({
+      map: createSB05ChestTexture(),
+      roughness: 0.24,
+      metalness: 0.14,
+    });
+    const shieldFaceMat = new THREE.MeshStandardMaterial({
+      map: createSB05ShieldTexture(),
+      roughness: 0.32,
+      metalness: 0.26,
+    });
+    const kneeHazardMat = new THREE.MeshStandardMaterial({
+      map: createSB05HazardKneeTexture(),
+      roughness: 0.38,
+      metalness: 0.32,
+    });
+    const limeCoreGlow = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#cbff1c' : '#ff3355',
+      emissive: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
+      emissiveIntensity: 2.0,
+      roughness: 0.18,
+    });
+    const armorMats = [chalkArmor, darkCarbon, gunmetal, orangeArmor, chestMat];
+
+    const bodyPivot = new THREE.Group();
+    group.add(bodyPivot);
+
+    // 1. Heavy Articulated Demolition Legs (hip at y = 1.18m, knee at y = -0.56m, stomper boots at y = 0.0!)
+    const makeSiegeLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.39, 1.18, 0);
+
+      // Heavy circular matte-carbon hip servo drum
+      const hipJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.28, 12), darkCarbon);
+      hipJoint.rotation.z = Math.PI / 2;
+      hip.add(hipJoint);
+
+      // Thick armored matte-carbon inner thigh + sculpted Chalk-White outer thigh carapace
+      const thighCore = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.58, 0.36, 0.05, 2), darkCarbon);
+      thighCore.position.set(0, -0.28, 0);
+      thighCore.castShadow = true;
+      hip.add(thighCore);
+
+      const thighPlate = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.52, 0.4, 0.07, 2), chalkArmor);
+      thighPlate.position.set(side * 0.04, -0.26, 0.04);
+      thighPlate.castShadow = true;
+      hip.add(thighPlate);
+
+      // Subtle Acid-Lime upper thigh tactical trim dash (Page 9 Hero/Front!)
+      const thighLime = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.06), limeCoreGlow);
+      thighLime.position.set(side * 0.22, -0.14, 0.14);
+      hip.add(thighLime);
+
+      // Knee Hinge Pivot
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.56, 0.02);
+      hip.add(knee);
+
+      // Iconic Heavy Beveled Hazard-Striped Breacher Knee Shield (Page 9 Hero/Front!)
+      const kneeHousing = new THREE.Mesh(createRoundedBoxGeometry(0.3, 0.3, 0.22, 0.05, 2), darkCarbon);
+      kneeHousing.position.set(0, 0.02, 0.16);
+      knee.add(kneeHousing);
+
+      const kneeFace = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.04), kneeHazardMat);
+      kneeFace.position.set(0, 0.02, 0.265);
+      knee.add(kneeFace);
+
+      // Massive lower shin greave (Chalk-White front armor + dark carbon hydraulic calf pistons)
+      const shinCore = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.54, 0.32, 0.04, 2), darkCarbon);
+      shinCore.position.set(0, -0.28, -0.02);
+      shinCore.castShadow = true;
+      knee.add(shinCore);
+
+      const shinGreave = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.46, 0.26, 0.06, 2), chalkArmor);
+      shinGreave.position.set(side * 0.02, -0.32, 0.08);
+      shinGreave.castShadow = true;
+      knee.add(shinGreave);
+
+      const calfPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 8), steelMat);
+      calfPiston.position.set(0, -0.26, -0.18);
+      knee.add(calfPiston);
+
+      // Wide Heavy Stomper Boot (y = -0.56 -> rests flat at y = 0.00!)
+      const bootMain = new THREE.Mesh(createChamferedFrustumGeometry(0.42, 0.58, 0.34, 0.46, 0.18, 0.08, 0.06), darkCarbon);
+      bootMain.position.set(0, -0.62, 0.08);
+      bootMain.castShadow = true;
+      knee.add(bootMain);
+
+      const toeCap = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.12, 0.22, 0.04, 2), gunmetal);
+      toeCap.position.set(0, -0.54, 0.24);
+      knee.add(toeCap);
+
+      return { hip, knee };
+    };
+    const leftLeg = makeSiegeLeg(1);   // Unit's left leg (+X)
+    const rightLeg = makeSiegeLeg(-1); // Unit's right leg (-X)
+    bodyPivot.add(leftLeg.hip, rightLeg.hip);
+
+    // 2. Heavy Pelvis & Armored Waist Harness (y = 1.12..1.40m)
+    const pelvisCore = new THREE.Mesh(createRoundedBoxGeometry(0.86, 0.28, 0.56, 0.06, 2), darkCarbon);
+    pelvisCore.position.set(0, 1.24, 0);
+    bodyPivot.add(pelvisCore);
+
+    const codPlate = new THREE.Mesh(createChamferedFrustumGeometry(0.38, 0.24, 0.52, 0.28, 0.32, 0.08, 0.08), chalkArmor);
+    codPlate.position.set(0, 1.08, 0.22);
+    bodyPivot.add(codPlate);
+
+    // 3. Hunched Barrel-Chested Heavy Upper Torso Pivot (y = 1.38m -> total top height ~2.60m!)
+    const upperBody = new THREE.Group();
+    upperBody.position.set(0, 1.38, 0);
+    bodyPivot.add(upperBody);
+
+    // Ribbed dark carbon abdominal waist actuator column with Signal-Orange trim bands
+    const waistCol = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.32, 0.56, 0.06, 2), darkCarbon);
+    waistCol.position.set(0, 0.16, 0);
+    upperBody.add(waistCol);
+    for (const wy of [0.08, 0.2]) {
+      const abBar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.055, 0.6), orangeArmor);
+      abBar.position.set(0, wy, 0.02);
+      upperBody.add(abBar);
+    }
+
+    // Broad Muscular Matte-Carbon Upper Chassis Core
+    const torsoCore = new THREE.Mesh(createChamferedFrustumGeometry(1.06, 0.78, 1.24, 0.86, 0.76, 0.18, 0.2), darkCarbon);
+    torsoCore.position.set(0, 0.28, -0.02);
+    torsoCore.castShadow = true;
+    upperBody.add(torsoCore);
+
+    // Iconic Sloped Glossy Chalk-White "SB-05" Armored Breastplate Cuirass (Page 9 Hero & Front!)
+    const breastPlate = new THREE.Mesh(createRoundedBoxGeometry(0.96, 0.68, 0.34, 0.09, 2), chalkArmor);
+    breastPlate.position.set(0, 0.64, 0.34);
+    breastPlate.rotation.x = -0.18;
+    breastPlate.castShadow = true;
+    upperBody.add(breastPlate);
+
+    const chestGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.58, 0.04), chestMat);
+    chestGraphic.position.set(0, 0.65, 0.515);
+    chestGraphic.rotation.x = -0.18;
+    upperBody.add(chestGraphic);
+
+    // Heavy Raised Matte-Carbon Armored Collar Shroud protecting the low-profile dome helmet
+    const collarShroud = new THREE.Mesh(createChamferedFrustumGeometry(0.82, 0.74, 0.68, 0.64, 0.28, 0.16, 0.14), darkCarbon);
+    collarShroud.position.set(0, 0.94, -0.06);
+    upperBody.add(collarShroud);
+
+    // Rear Heavy Reactor Backpack with Vertical Glowing Acid-Lime Power Spine & Radiator Louvers (Page 9 Back!)
+    const backpack = new THREE.Mesh(createRoundedBoxGeometry(0.88, 0.76, 0.42, 0.09, 2), darkCarbon);
+    backpack.position.set(0, 0.66, -0.48);
+    backpack.castShadow = true;
+    upperBody.add(backpack);
+
+    const backWhiteCap = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.22, 0.38, 0.06, 2), chalkArmor);
+    backWhiteCap.position.set(0, 1.02, -0.46);
+    upperBody.add(backWhiteCap);
+
+    const reactorGlowBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.08), limeCoreGlow);
+    reactorGlowBar.position.set(0, 0.68, -0.68);
+    upperBody.add(reactorGlowBar);
+
+    for (const sx of [-0.26, 0.26]) {
+      for (let li = -1; li <= 1; li++) {
+        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.07, 0.06), gunmetal);
+        louver.position.set(sx, 0.68 + li * 0.14, -0.68);
+        upperBody.add(louver);
+      }
+    }
+
+    // 4. Tucked Low-Profile Glossy Chalk-White Juggernaut Helmet Dome & Amber/Orange Visor Slit (y = 1.0..1.24m local -> ~2.62m!)
+    const helmetDome = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.32, 0.5, 0.1, 2), chalkArmor);
+    helmetDome.position.set(0, 1.08, 0.08);
+    helmetDome.castShadow = true;
+    upperBody.add(helmetDome);
+
+    const helmetMask = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.18, 0.16, 0.04, 2), darkCarbon);
+    helmetMask.position.set(0, 1.02, 0.29);
+    upperBody.add(helmetMask);
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: isFriendly ? '#fb923c' : '#ff2244' });
+    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.05), eyeMat);
+    eyeVisor.position.set(0, 1.04, 0.36);
+    upperBody.add(eyeVisor);
+
+    const flareMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 0.15),
+      new THREE.MeshBasicMaterial({
+        color: isFriendly ? '#f97316' : '#ff1a55',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    flareMesh.position.set(0, 1.04, 0.42);
+    flareMesh.visible = false;
+    upperBody.add(flareMesh);
+
+    // 5. Massive Curved Signal-Orange (#f97316) Demolition Shoulder Pauldrons ("SB-05", Page 9!)
+    for (const sx of [-1, 1]) {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(sx * 0.78, 0.82, 0.0);
+      pGrp.rotation.z = -sx * 0.34;
+
+      const shoulderDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.36, 14), darkCarbon);
+      shoulderDrum.rotation.z = Math.PI / 2;
+      shoulderDrum.position.set(-sx * 0.12, -0.06, 0);
+      pGrp.add(shoulderDrum);
+
+      // Oversized sculpted curved Signal-Orange pauldron armor cap
+      const pauldronShell = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.38, 0.72, 0.09, 2), pauldronMat);
+      pauldronShell.castShadow = true;
+      pGrp.add(pauldronShell);
+
+      // Lower matte-carbon armor under-lip
+      const underLip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.64), darkCarbon);
+      underLip.position.set(0, -0.18, 0);
+      pGrp.add(underLip);
+
+      upperBody.add(pGrp);
+    }
+
+    // 6. Right Weapon Arm (anatomically at x = -0.80): Heavy Demolition Breacher Autocannon!
+    const weaponArm = new THREE.Group();
+    weaponArm.position.set(-0.82, 0.66, 0.02);
+
+    const rBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.46, 0.3, 0.05, 2), darkCarbon);
+    rBicep.position.set(-0.02, -0.22, 0.04);
+    rBicep.castShadow = true;
+    weaponArm.add(rBicep);
+
+    const rVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.42, 0.34, 0.06, 2), chalkArmor);
+    rVambrace.position.set(-0.04, -0.54, 0.14);
+    rVambrace.rotation.x = -0.48;
+    rVambrace.castShadow = true;
+    weaponArm.add(rVambrace);
+
+    // Massive underslung Heavy Breacher Siege Autocannon (pointing +Z!)
+    const cannonGrp = new THREE.Group();
+    cannonGrp.position.set(-0.08, -0.68, 0.38);
+    cannonGrp.rotation.x = 0.18;
+
+    const cannonBody = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.38, 0.96, 0.05, 2), darkCarbon);
+    cannonBody.castShadow = true;
+    cannonGrp.add(cannonBody);
+
+    // Signal-Orange reinforced demolition rails & ribbed heat shroud (Page 9 Hero/Front!)
+    for (const ry of [-0.14, 0.14]) {
+      const orangeRail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.085, 0.72), orangeArmor);
+      orangeRail.position.set(0, ry, 0.18);
+      cannonGrp.add(orangeRail);
+    }
+    const chargePip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.18), limeCoreGlow);
+    chargePip.position.set(-0.18, 0.04, -0.18);
+    cannonGrp.add(chargePip);
+
+    const barrelMain = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.68, 12), gunmetal);
+    barrelMain.rotation.x = Math.PI / 2;
+    barrelMain.position.set(0, 0, 0.72);
+    cannonGrp.add(barrelMain);
+
+    const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 12), orangeArmor);
+    muzzleRing.rotation.x = Math.PI / 2;
+    muzzleRing.position.set(0, 0, 1.04);
+    cannonGrp.add(muzzleRing);
+
+    const muzzleObj = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.12, 0.12),
+      new THREE.MeshBasicMaterial({ color: '#f97316' })
+    );
+    muzzleObj.position.set(0, 0, 1.14);
+    cannonGrp.add(muzzleObj);
+
+    weaponArm.add(cannonGrp);
+    upperBody.add(weaponArm);
+
+    // 7. Left Shield Arm (anatomically at x = +0.80): Iconic Armored Ballistic Breacher Riot Shield! (Page 9!)
+    const leftArm = new THREE.Group();
+    leftArm.position.set(0.82, 0.66, 0.02);
+
+    const lBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.46, 0.3, 0.05, 2), darkCarbon);
+    lBicep.position.set(0.02, -0.22, 0.04);
+    lBicep.castShadow = true;
+    leftArm.add(lBicep);
+
+    const lVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.46, 0.34, 0.06, 2), chalkArmor);
+    lVambrace.position.set(0.04, -0.58, 0.12);
+    lVambrace.rotation.x = -0.3;
+    lVambrace.castShadow = true;
+    leftArm.add(lVambrace);
+
+    // Massive chamfered armored ballistic Breacher Riot Shield mounted along outer left forearm!
+    const shieldGrp = new THREE.Group();
+    shieldGrp.position.set(0.24, -0.56, 0.18);
+    shieldGrp.rotation.x = -0.26;
+
+    const shieldBack = new THREE.Mesh(createRoundedBoxGeometry(0.12, 1.28, 0.64, 0.04, 2), darkCarbon);
+    shieldBack.castShadow = true;
+    shieldGrp.add(shieldBack);
+
+    const shieldFrontFace = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.22, 0.58), shieldFaceMat);
+    shieldFrontFace.position.set(0.065, 0, 0);
+    shieldGrp.add(shieldFrontFace);
+
+    leftArm.add(shieldGrp);
+    upperBody.add(leftArm);
+
+    // Floating HP Bar & Electrical Stun VFX
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(3.35);
+    group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.88, 1.55);
+    bodyPivot.add(stunVfxGroup);
+
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
+    return {
+      group,
+      kind: 'siege_walker' as const,
       teamId,
       eyeMat,
       flareMesh,

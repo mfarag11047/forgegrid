@@ -115,7 +115,7 @@ const modelInspectParam = searchParams.get('modelInspect');
 if (galleryParam !== null) {
   mountItemShowcase(canvas, galleryParam || 'all');
 } else if (modelInspectParam !== null) {
-  mountModelInspectSheet(canvas, modelInspectParam as BuildingType);
+  mountModelInspectSheet(canvas, modelInspectParam);
 } else if (buildingGalleryParam !== null) {
   mountBuildingThumbGallery(canvas, buildingGalleryParam || 'all');
 } else if (nodeGalleryParam !== null) {
@@ -125,14 +125,37 @@ if (galleryParam !== null) {
   bootGame();
 }
 
-function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, bType: BuildingType): void {
+function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: string): void {
   const hud = document.getElementById('hud');
   if (hud) hud.style.display = 'none';
   targetCanvas.style.display = 'none';
   const renderer = new WorldRenderer(targetCanvas);
-  const def = BUILDING_LIST.find((b) => b.type === bType);
-  const heroAz = Number(searchParams.get('az') ?? '-42');
-  const views = renderer.renderBuildingTurnaround(bType, Number.isFinite(heroAz) ? heroAz : -42);
+
+  let codeBadge = targetSpec;
+  let titleText = targetSpec;
+  let views: Array<{ label: string; url: string }>;
+
+  if (targetSpec.startsWith('unit:')) {
+    const unitKind = targetSpec.slice(5) as 'spider_bot' | 'trooper' | 'siege_walker' | 'apex_mech';
+    const unitMeta: Record<string, { code: string; name: string }> = {
+      siege_walker: { code: 'SB-05', name: 'Siege Breacher Walker' },
+      apex_mech: { code: 'AM-08', name: 'Compiler Apex Mech' },
+      spider_bot: { code: 'SK-01', name: 'Recon Skitter Drone' },
+      trooper: { code: 'FG-02', name: 'ForgeGuard Strider' },
+    };
+    codeBadge = unitMeta[unitKind]?.code ?? unitKind;
+    titleText = unitMeta[unitKind]?.name ?? unitKind;
+    const heroAz = Number(searchParams.get('az') ?? '-34');
+    const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
+    views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
+  } else {
+    const bType = targetSpec as BuildingType;
+    const def = BUILDING_LIST.find((b) => b.type === bType);
+    codeBadge = def?.code ?? bType;
+    titleText = def?.name ?? bType;
+    const heroAz = Number(searchParams.get('az') ?? '-42');
+    views = renderer.renderBuildingTurnaround(bType, Number.isFinite(heroAz) ? heroAz : -42);
+  }
 
   const wrap = document.createElement('div');
   wrap.style.cssText =
@@ -140,7 +163,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, bType: Building
   const hdr = document.createElement('div');
   hdr.style.cssText =
     'display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b8e617;padding-bottom:8px;';
-  hdr.innerHTML = `<div><span style="background:#b8e617;color:#111;font-weight:900;padding:2px 8px;margin-right:10px;">${def?.code ?? bType}</span><strong style="font-size:18px;">${def?.name ?? bType}</strong></div><div style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</div>`;
+  hdr.innerHTML = `<div><span style="background:#b8e617;color:#111;font-weight:900;padding:2px 8px;margin-right:10px;">${codeBadge}</span><strong style="font-size:18px;">${titleText}</strong></div><div style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</div>`;
   wrap.appendChild(hdr);
 
   const grid = document.createElement('div');
