@@ -98,6 +98,7 @@ import {
   createDT02BreechCheekTexture,
   createDT02PlinthFaceTexture,
   createRD01BunkerFaceTexture,
+  createUF01SideWallTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -16679,96 +16680,362 @@ export class WorldRenderer {
       animPart = dishPivot;
     } else if (type === 'unit_fabricator') {
       // =========================================================================
-      // WAR-EFFORT PHASE 4: UNIT FABRICATOR BAY (UF-01) — 4×5 footprint, ~6.2m tall
+      // WAR-EFFORT ASSET 04/15: UNIT FABRICATOR BAY (UF-01) — 4×5 footprint (~6.2m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 5)
       // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+9.0] (cz = +4.0)
-      // 3 rear belt inputs on back (z=+9.0) at lx=1, 2, 3 (x=2, 4, 6); open exit bay on front (z=-1.0)
+      // Open exit bay on front (z=-1.0); 3 rear belt inputs on back (z=+9.0) at lx=1, 2, 3 (x=2, 4, 6)
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 3.0;
       const cz = 4.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#161c26', roughness: 0.42, metalness: 0.72 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.14 });
-      const limeGlowMat = new THREE.MeshStandardMaterial({
-        color: MARATHON_PALETTE.acidLime,
-        emissive: MARATHON_PALETTE.acidLime,
-        emissiveIntensity: 1.3,
-        roughness: 0.22,
-      });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: MARATHON_PALETTE.acidLime,
-        code: 'UF-01',
-        subcode: 'TRAXUS // ROBOTICS',
-        stripes: true,
-      });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.28 });
 
-      // Heavy concrete-steel hangar deck floor
-      const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.42, 9.6), darkSteelMat);
-      floorDeck.position.set(cx, 0.21, cz);
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1a2029', roughness: 0.48, metalness: 0.6 });
+      const slateWallMat = new THREE.MeshStandardMaterial({ color: '#3f4956', roughness: 0.44, metalness: 0.36 });
+      const interiorWallMat = new THREE.MeshStandardMaterial({ color: '#27303b', roughness: 0.56, metalness: 0.42 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.28, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.12 });
+      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.28, metalness: 0.16 });
+      const limeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#cbff1c',
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 1.9,
+        roughness: 0.18,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.24 });
+      const sideGraphicMat = new THREE.MeshStandardMaterial({
+        map: createUF01SideWallTexture(),
+        roughness: 0.42,
+        metalness: 0.34,
+      });
+
+      // 1. Heavy Hangar Floor Slab, Interior Assembly Deck & Ribbed Front Deployment Ramp
+      const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(7.72, 0.36, 9.4), darkCarbonMat);
+      floorDeck.position.set(cx, 0.18, cz + 0.1);
+      floorDeck.castShadow = true;
       floorDeck.receiveShadow = true;
       group.add(floorDeck);
 
-      // Left & right armored side walls with UF-01 stencil signage
-      for (const sx of [-3.35, 3.35]) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.85, 5.2, 8.8), panelMat);
-        wall.position.set(cx + sx, 2.8, cz);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        group.add(wall);
+      const interiorFloor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.04, 8.6), interiorWallMat);
+      interiorFloor.position.set(cx, 0.37, cz + 0.05);
+      interiorFloor.receiveShadow = true;
+      group.add(interiorFloor);
+
+      // Glowing Acid-Lime safety guide rails lining both sides of interior bay floor
+      for (const gx of [-2.45, 2.45]) {
+        const floorGuide = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 8.2), limeGlowMat);
+        floorGuide.position.set(cx + gx, 0.38, cz);
+        group.add(floorGuide);
       }
 
-      // Rear bulkhead wall + 3 Signal Orange conveyor belt intake chutes aligned to lx=1, 2, 3 (x=2, 4, 6; z=8.85)
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.4, 5.2, 0.9), carbonMat);
-      backWall.position.set(cx, 2.8, 8.35);
-      backWall.castShadow = true;
-      group.add(backWall);
+      // Angled ribbed brushed-steel front exit deployment ramp (Page 5 Hero 3/4)
+      const rampGrp = new THREE.Group();
+      rampGrp.position.set(cx, 0.18, -1.25);
+      const rampSlope = 0.23;
+      const rampPlate = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.12, 1.85), steelMat);
+      rampPlate.rotation.x = -rampSlope;
+      rampPlate.receiveShadow = true;
+      rampGrp.add(rampPlate);
+      for (let ri = -5; ri <= 5; ri++) {
+        const tread = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.035, 0.065), darkCarbonMat);
+        tread.position.set(0, 0.068 - ri * 0.034, ri * 0.145);
+        tread.rotation.x = -rampSlope;
+        rampGrp.add(tread);
+      }
+      // Dark side curb cheeks on ramp
+      for (const rx of [-1.72, 1.72]) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 1.85), darkCarbonMat);
+        curb.position.set(rx, 0.02, 0);
+        curb.rotation.x = -rampSlope;
+        rampGrp.add(curb);
+      }
+      group.add(rampGrp);
 
+      // 2. Sloped Brutalist Armored Hangar Walls (Extruded hollow trapezoidal arch shell! y = 0.32..5.28m)
+      // Outer footprint tapers smoothly from width 7.80m at base to 6.10m at eaves (matches Page 5 Front & Rear!)
+      const hullShape = new THREE.Shape();
+      hullShape.moveTo(-3.9, 0.32);
+      hullShape.lineTo(3.9, 0.32);
+      hullShape.lineTo(3.05, 5.18);
+      hullShape.lineTo(-3.05, 5.18);
+      hullShape.closePath();
+
+      // Carve clean chamfered interior hangar bay doorway opening
+      const bayHole = new THREE.Path();
+      bayHole.moveTo(-2.72, 0.36);
+      bayHole.lineTo(-2.72, 3.88);
+      bayHole.lineTo(-2.12, 4.46);
+      bayHole.lineTo(2.12, 4.46);
+      bayHole.lineTo(2.72, 3.88);
+      bayHole.lineTo(2.72, 0.36);
+      bayHole.closePath();
+      hullShape.holes.push(bayHole);
+
+      const shellExtrude = new THREE.ExtrudeGeometry(hullShape, {
+        depth: 9.28,
+        bevelEnabled: true,
+        bevelThickness: 0.08,
+        bevelSize: 0.06,
+        bevelSegments: 2,
+      });
+      // Extrude runs along +Z from z=0..9.28; place starting at z=-0.56 -> ends at z=+8.72
+      const shellMesh = new THREE.Mesh(shellExtrude, slateWallMat);
+      shellMesh.position.set(cx, 0, -0.56);
+      shellMesh.castShadow = true;
+      shellMesh.receiveShadow = true;
+      group.add(shellMesh);
+
+      // Matte dark-carbon front portal fascia surround framing the glowing Acid-Lime doorway
+      const frontFasciaGeo = new THREE.ExtrudeGeometry(hullShape, {
+        depth: 0.24,
+        bevelEnabled: false,
+      });
+      const frontFascia = new THREE.Mesh(frontFasciaGeo, darkCarbonMat);
+      frontFascia.position.set(cx, 0, -0.7);
+      group.add(frontFascia);
+
+      // Sloped Left (-X) & Right (+X) Swiss Graphic Side Panels ("UF-01 + TRAXUS // ROBOTICS")
+      const wallBatter = Math.atan2(3.9 - 3.05, 5.18 - 0.32); // ~0.173 rad inward tilt
+      const sideSlantH = Math.hypot(0.85, 4.86) - 0.24;
+      const sideMidX = (3.9 + 3.05) * 0.5 + 0.06; // ~3.535m from cx
+      const sideMidY = (0.32 + 5.18) * 0.5;
+      for (const sx of [-1, 1]) {
+        const panelPivot = new THREE.Group();
+        panelPivot.position.set(cx + sx * sideMidX, sideMidY, cz + 0.08);
+        panelPivot.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+        const graphicPlate = new THREE.Mesh(new THREE.BoxGeometry(8.65, sideSlantH, 0.04), sideGraphicMat);
+        graphicPlate.rotation.x = -wallBatter;
+        panelPivot.add(graphicPlate);
+        group.add(panelPivot);
+      }
+
+      // 3. Iconic Glowing Acid-Lime Chamfered Portal Frame surrounding the Front Open Bay (z = -0.68m)
+      const portalPieces: Array<[number, number, number, number, number]> = [
+        [-2.74, 2.12, 0.16, 3.56, 0],            // Left vertical jamb
+        [2.74, 2.12, 0.16, 3.56, 0],             // Right vertical jamb
+        [-2.42, 4.18, 0.16, 0.88, -Math.PI / 4], // Top-left 45° chamfer
+        [2.42, 4.18, 0.16, 0.88, Math.PI / 4],   // Top-right 45° chamfer
+        [0, 4.48, 4.3, 0.18, 0],                 // Top lintel bar
+      ];
+      for (let pi = 0; pi < portalPieces.length; pi++) {
+        const [px, py, pw, ph, rz] = portalPieces[pi];
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.22), limeGlowMat);
+        bar.position.set(cx + px, py, -0.68);
+        bar.rotation.z = rz;
+        group.add(bar);
+        if (pi === 4) led = bar;
+      }
+
+      // 4. Curved Glossy Chalk-White Barrel-Vaulted Hangar Roof Shell (y = 5.16..5.95m, Page 5 Hero & Front!)
+      const vaultShape = new THREE.Shape();
+      vaultShape.moveTo(-2.96, 0);
+      vaultShape.quadraticCurveTo(0, 1.38, 2.96, 0);
+      vaultShape.lineTo(2.96, -0.14);
+      vaultShape.lineTo(-2.96, -0.14);
+      vaultShape.closePath();
+
+      const vaultGeo = new THREE.ExtrudeGeometry(vaultShape, {
+        depth: 9.05,
+        bevelEnabled: true,
+        bevelThickness: 0.06,
+        bevelSize: 0.05,
+        bevelSegments: 2,
+      });
+      const vaultMesh = new THREE.Mesh(vaultGeo, chalkMat);
+      vaultMesh.position.set(cx, 5.16, -0.44);
+      vaultMesh.castShadow = true;
+      vaultMesh.receiveShadow = true;
+      group.add(vaultMesh);
+
+      // Subtle curved dark matte-carbon transverse roof rib bands hugging the white vault arc cleanly
+      const ribShape = new THREE.Shape();
+      ribShape.moveTo(-2.98, 0);
+      ribShape.quadraticCurveTo(0, 1.44, 2.98, 0);
+      ribShape.lineTo(2.98, -0.06);
+      ribShape.quadraticCurveTo(0, 1.36, -2.98, -0.06);
+      ribShape.closePath();
+      const ribGeo = new THREE.ExtrudeGeometry(ribShape, { depth: 0.1, bevelEnabled: false });
+      for (const rz of [0.8, 3.3, 5.8, 7.8]) {
+        const rib = new THREE.Mesh(ribGeo, darkCarbonMat);
+        rib.position.set(cx, 5.16, rz);
+        group.add(rib);
+      }
+
+      // 5. Rear Armored Bulkhead Wall + 3 Sculpted Signal Orange Conveyor Intake Chutes (lx = 1, 2, 3 -> x = 2, 4, 6)
+      const backBulkheadShape = new THREE.Shape();
+      backBulkheadShape.moveTo(-3.86, 0.32);
+      backBulkheadShape.lineTo(3.86, 0.32);
+      backBulkheadShape.lineTo(3.02, 5.16);
+      backBulkheadShape.lineTo(-3.02, 5.16);
+      backBulkheadShape.closePath();
+      const backWallGeo = new THREE.ExtrudeGeometry(backBulkheadShape, { depth: 0.42, bevelEnabled: false });
+      const backWallMesh = new THREE.Mesh(backWallGeo, slateWallMat);
+      backWallMesh.position.set(cx, 0, 8.32);
+      backWallMesh.castShadow = true;
+      group.add(backWallMesh);
+
+      // Clean dark horizontal seam trim & recessed service access panel on rear bulkhead (Page 5 Rear Elevation)
+      const rearUpperPanel = new THREE.Mesh(new THREE.BoxGeometry(5.1, 1.65, 0.08), darkCarbonMat);
+      rearUpperPanel.position.set(cx, 3.45, 8.74);
+      group.add(rearUpperPanel);
+      for (let li = -2; li <= 2; li++) {
+        const rearRib = new THREE.Mesh(new THREE.BoxGeometry(4.65, 0.08, 0.06), slateWallMat);
+        rearRib.position.set(cx, 3.45 + li * 0.26, 8.78);
+        group.add(rearRib);
+      }
+
+      // 3 Rear Signal Orange (#f97316) conveyor belt intake ports aligned to lx=1, 2, 3 (x = 2.0, 4.0, 6.0; z = 8.68..8.98)
       for (const bx of [2.0, 4.0, 6.0]) {
-        const chute = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.25, 0.72), darkSteelMat);
-        chute.position.set(bx, 0.85, 8.75);
-        group.add(chute);
-        const lip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.22, 0.2), orangeMat);
-        lip.position.set(bx, 1.38, 9.02);
-        group.add(lip);
+        const chuteGrp = new THREE.Group();
+        chuteGrp.position.set(bx, 0, 8.74);
+        const housing = new THREE.Mesh(createRoundedBoxGeometry(1.52, 1.32, 0.56, 0.06, 2), slateWallMat);
+        housing.position.set(0, 0.92, -0.04);
+        housing.castShadow = true;
+        chuteGrp.add(housing);
+        const voidBox = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.96, 0.48), deepVoidMat);
+        voidBox.position.set(0, 0.92, 0.06);
+        chuteGrp.add(voidBox);
+        // Signal Orange chamfered bezel frame
+        const topLip = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.14, 0.22, 0.04, 2), orangeMat);
+        topLip.position.set(0, 1.46, 0.2);
+        chuteGrp.add(topLip);
+        const botLip = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.14, 0.22, 0.04, 2), orangeMat);
+        botLip.position.set(0, 0.38, 0.2);
+        chuteGrp.add(botLip);
+        for (const ox of [-0.64, 0.64]) {
+          const sideLip = new THREE.Mesh(createRoundedBoxGeometry(0.14, 1.18, 0.22, 0.04, 2), orangeMat);
+          sideLip.position.set(ox, 0.92, 0.2);
+          chuteGrp.add(sideLip);
+        }
+        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.14, 10), steelMat);
+        roller.rotation.z = Math.PI / 2;
+        roller.position.set(0, 0.56, 0.16);
+        chuteGrp.add(roller);
+        group.add(chuteGrp);
       }
 
-      // Chalk-White overhead vaulted hangar roof + Acid-Lime front portal arch
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.72, 9.2), chalkMat);
-      roof.position.set(cx, 5.72, cz);
-      roof.castShadow = true;
-      group.add(roof);
+      // 6. Rooftop Pressurized Acid-Lime & Chalk-White Gas Tanks + Front-Left Ceramic Insulator Power Mast
+      const addRoofTank = (tx: number, tz: number, r: number, h: number, mat: THREE.Material) => {
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 16), mat);
+        body.position.set(tx, 5.45 + h * 0.5, tz);
+        body.castShadow = true;
+        group.add(body);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat);
+        dome.position.set(tx, 5.45 + h, tz);
+        group.add(dome);
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.04, r + 0.06, 0.14, 16), darkCarbonMat);
+        collar.position.set(tx, 5.46, tz);
+        group.add(collar);
+      };
+      // Right-side roof tank cluster (1 Acid-Lime + 2 Chalk-White tanks in dark rack, Page 5 Hero/Side)
+      const rackRight = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 2.75), darkCarbonMat);
+      rackRight.position.set(cx + 2.05, 5.38, 5.95);
+      group.add(rackRight);
+      addRoofTank(cx + 2.05, 4.95, 0.38, 0.96, limeMat);
+      addRoofTank(cx + 2.05, 5.95, 0.36, 0.92, chalkMat);
+      addRoofTank(cx + 2.05, 6.9, 0.34, 0.88, chalkMat);
 
-      const frontArch = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.32, 0.36), limeGlowMat);
-      frontArch.position.set(cx, 5.2, -0.62);
-      group.add(frontArch);
+      // Left-rear secondary roof tank pair
+      const rackLeft = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.22, 1.85), darkCarbonMat);
+      rackLeft.position.set(cx - 2.05, 5.38, 6.35);
+      group.add(rackLeft);
+      addRoofTank(cx - 2.05, 5.9, 0.34, 0.84, limeMat);
+      addRoofTank(cx - 2.05, 6.8, 0.34, 0.84, chalkMat);
 
-      // Overhead traveling robotics welder gantry crane (dynamic animPart!)
+      // Front-left rooftop high-voltage ceramic insulator power mast (Page 5 Hero & Front)
+      const mastX = cx - 2.95;
+      const mastZ = -0.15;
+      const mastStem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.48, 10), darkCarbonMat);
+      mastStem.position.set(mastX, 5.82, mastZ);
+      group.add(mastStem);
+      for (let di = 0; di < 5; di++) {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.065, 12), steelMat);
+        disc.position.set(mastX, 5.42 + di * 0.19, mastZ);
+        group.add(disc);
+      }
+      const mastFinial = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), limeGlowMat);
+      mastFinial.position.set(mastX, 6.56, mastZ);
+      group.add(mastFinial);
+
+      // 7. Detailed Hangar Interior: Structural Side Ribs + Dual Floor Assembly Jigs + Traveling Signal-Orange Welder Gantry!
+      for (const rz of [1.2, 3.8, 6.4]) {
+        for (const sx of [-2.56, 2.56]) {
+          const intRib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 0.32), darkCarbonMat);
+          intRib.position.set(cx + sx, 2.15, rz);
+          group.add(intRib);
+        }
+      }
+      // Interior wall-mounted steel crane runway rails
+      for (const sx of [-2.54, 2.54]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 8.2), steelMat);
+        rail.position.set(cx + sx, 3.92, cz);
+        group.add(rail);
+      }
+
+      // Twin heavy bolted robotics assembly jigs on hangar floor (clearly visible inside bay!)
+      for (const jz of [2.1, 5.4]) {
+        const jigBase = new THREE.Mesh(createRoundedBoxGeometry(2.55, 0.38, 1.85, 0.05, 2), darkCarbonMat);
+        jigBase.position.set(cx, 0.56, jz);
+        group.add(jigBase);
+        for (const jx of [-0.95, 0.95]) {
+          const clampPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 1.35), slateWallMat);
+          clampPost.position.set(cx + jx, 0.92, jz);
+          group.add(clampPost);
+        }
+        const jigGlow = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.06, 0.14), limeGlowMat);
+        jigGlow.position.set(cx, 0.78, jz - 0.85);
+        group.add(jigGlow);
+      }
+
+      // Traveling Signal-Orange Overhead Robotics Welder Gantry Crane (dynamic animPart!)
       const gantry = new THREE.Group();
-      gantry.position.set(cx, 4.65, 3.5);
+      gantry.position.set(cx, 3.95, 3.5);
       gantry.userData.dynamic = true;
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.32, 0.45), orangeMat);
-      gantry.add(beam);
-      for (const armX of [-1.2, 1.2]) {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.45, 0.24), darkSteelMat);
-        arm.position.set(armX, -0.78, 0);
-        gantry.add(arm);
-        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), limeGlowMat);
-        tip.position.set(armX, -1.52, 0);
-        gantry.add(tip);
+
+      // Twin Signal-Orange heavy I-beam overhead crane bridge girders
+      for (const gz of [-0.26, 0.26]) {
+        const girder = new THREE.Mesh(createRoundedBoxGeometry(5.1, 0.34, 0.22, 0.03, 2), orangeMat);
+        girder.position.set(0, 0, gz);
+        girder.castShadow = true;
+        gantry.add(girder);
       }
+      // End carriage trucks riding the runway rails
+      for (const sx of [-2.42, 2.42]) {
+        const truck = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.92), darkCarbonMat);
+        truck.position.set(sx, 0, 0);
+        gantry.add(truck);
+      }
+      // Dual articulated industrial robot welder arms hanging from orange trolleys
+      for (const armX of [-1.15, 1.15]) {
+        const trolley = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.38, 0.74, 0.04, 2), orangeMat);
+        trolley.position.set(armX, -0.18, 0);
+        gantry.add(trolley);
+
+        const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.34, 12), darkCarbonMat);
+        shoulder.position.set(armX, -0.52, 0);
+        gantry.add(shoulder);
+
+        const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.92, 0.2), darkCarbonMat);
+        upperArm.position.set(armX * 0.84, -0.96, 0);
+        upperArm.rotation.z = armX > 0 ? 0.36 : -0.36;
+        gantry.add(upperArm);
+
+        const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.24, 10), orangeMat);
+        elbow.rotation.x = Math.PI / 2;
+        elbow.position.set(armX * 0.68, -1.36, 0);
+        gantry.add(elbow);
+
+        const foreArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.15), steelMat);
+        foreArm.position.set(armX * 0.74, -1.7, 0);
+        foreArm.rotation.z = armX > 0 ? -0.18 : 0.18;
+        gantry.add(foreArm);
+
+        const torchTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), limeGlowMat);
+        torchTip.position.set(armX * 0.8, -2.12, 0);
+        gantry.add(torchTip);
+      }
+
       group.add(gantry);
       animPart = gantry;
-
-      const ufLed = new THREE.Mesh(
-        new THREE.BoxGeometry(2.4, 0.18, 0.16),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, emissive: MARATHON_PALETTE.acidLime, emissiveIntensity: 1.6 })
-      );
-      ufLed.position.set(cx, 5.9, -0.64);
-      group.add(ufLed);
-      led = ufLed;
     } else if (type === 'artillery_battery') {
       // =========================================================================
       // WAR-EFFORT PHASE 5: HEAVY ARTILLERY BATTERY (HT-155) — 4×4 footprint, ~6.8m tall
@@ -21195,12 +21462,20 @@ export class WorldRenderer {
     type: BuildingType,
     heroAzimuthDeg = -42
   ): Array<{ label: string; url: string }> {
-    const views = [
-      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.36, zoom: 1.36 },
-      { label: 'FRONT', azDeg: 0, elev: 0.16, zoom: 1.42 },
-      { label: 'SIDE', azDeg: -90, elev: 0.16, zoom: 1.42 },
-      { label: 'REAR', azDeg: 180, elev: 0.18, zoom: 1.42 },
-    ];
+    const frontIsNegZ = Math.abs(heroAzimuthDeg) > 90;
+    const views = frontIsNegZ
+      ? [
+          { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.34, zoom: 1.48 },
+          { label: 'FRONT', azDeg: 180, elev: 0.16, zoom: 1.54 },
+          { label: 'SIDE', azDeg: 90, elev: 0.16, zoom: 1.54 },
+          { label: 'REAR', azDeg: 0, elev: 0.18, zoom: 1.54 },
+        ]
+      : [
+          { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.36, zoom: 1.44 },
+          { label: 'FRONT', azDeg: 0, elev: 0.16, zoom: 1.48 },
+          { label: 'SIDE', azDeg: -90, elev: 0.16, zoom: 1.48 },
+          { label: 'REAR', azDeg: 180, elev: 0.18, zoom: 1.48 },
+        ];
     const width = 640;
     const height = 420;
     const rt = new THREE.WebGLRenderTarget(width, height, {

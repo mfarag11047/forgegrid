@@ -3198,3 +3198,94 @@ export function createRD01BunkerFaceTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * UF-01 Unit Fabricator Bay sloped armored hangar side wall texture
+ * (matte gunmetal-slate, dual Acid-Lime diagonal hazard bands, bold chalk-white "UF-01 + TRAXUS // ROBOTICS").
+ */
+export function createUF01SideWallTexture(): THREE.CanvasTexture {
+  const key = 'marathon_uf01_side_wall_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte gunmetal-slate brutalist hangar siding
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#505b69');
+  grad.addColorStop(0.55, '#424c59');
+  grad.addColorStop(1, '#323b46');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Crisp modular armor panel seams
+  ctx.strokeStyle = 'rgba(18, 23, 30, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.beginPath();
+  ctx.moveTo(W * 0.68, 8);
+  ctx.lineTo(W * 0.68, H - 8);
+  ctx.moveTo(8, H - 72);
+  ctx.lineTo(W - 8, H - 72);
+  ctx.stroke();
+
+  // Helper for crisp Acid-Lime diagonal hazard stripe bands (Page 5 Hero & Side Elevation)
+  const drawLimeBand = (bx: number, by: number, bw: number, bh: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx, by, bw, bh);
+    ctx.clip();
+    ctx.fillStyle = MARATHON_PALETTE.acidLime;
+    for (let x = bx - bh * 2; x < bx + bw + bh * 2; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, by + bh);
+      ctx.lineTo(x + 15, by + bh);
+      ctx.lineTo(x + 15 + bh * 0.65, by);
+      ctx.lineTo(x + bh * 0.65, by);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  // Top Acid-Lime hazard stripe band & bottom Acid-Lime hazard stripe band
+  drawLimeBand(64, 42, 620, 48);
+  drawLimeBand(64, H - 134, 620, 46);
+
+  // Oversized stark chalk-white Swiss stencil "UF-01"
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 158px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('UF-01', 64, 206);
+
+  // Monospace corporate sub-label "+ TRAXUS // ROBOTICS"
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.9)';
+  ctx.font = '800 34px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // ROBOTICS', 72, 314);
+
+  // Twin "+" registration crosshairs in upper-right bay + technical dot-matrix & footer stencil
+  const drawPlus = (px: number, py: number, r = 14) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 2.5, r * 2, 5);
+    ctx.fillRect(px - 2.5, py - r, 5, r * 2);
+  };
+  drawPlus(792, 110, 14);
+  drawPlus(892, 110, 14);
+  drawMicroDotCluster(ctx, 780, 210, 7, 5, 16, 'rgba(236, 239, 242, 0.5)', 83);
+
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.72)';
+  ctx.font = '700 22px Consolas, "Courier New", monospace';
+  ctx.fillText('+ UNIT FABRICATOR BAY // UF-01', 72, H - 36);
+  ctx.fillText('TRAXUS AUTONOMOUS SYSTEMS', 668, H - 36);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
