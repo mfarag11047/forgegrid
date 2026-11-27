@@ -101,6 +101,8 @@ import {
   createUF01SideWallTexture,
   createHT155TurretPlateTexture,
   createMS01WallTexture,
+  createCIWS01BaseFaceTexture,
+  createCIWS01RadomeTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -17624,84 +17626,274 @@ export class WorldRenderer {
       animPart = missileRig;
     } else if (type === 'point_defense') {
       // =========================================================================
-      // WAR-EFFORT PHASE 6: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint, ~3.9m tall
+      // WAR-EFFORT ASSET 07/15: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint (~3.9m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 8)
       // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
-      // 1 rear belt input at lx=0 (x=0.0, z=2.95)
+      // 1 rear belt input at lx=0 (x=0.0, z=+3.0)
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 1.0;
       const cz = 1.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.44, metalness: 0.6 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.36, metalness: 0.78 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.14 });
-      const cyanGlow = new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
-        emissive: '#38bdf8',
-        emissiveIntensity: 1.6,
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#171d25', roughness: 0.44, metalness: 0.62 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#27303c', roughness: 0.42, metalness: 0.52 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#202833', roughness: 0.34, metalness: 0.78 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#94a2b0', roughness: 0.24, metalness: 0.84 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.2, metalness: 0.1 });
+      const radomeWrapMat = new THREE.MeshStandardMaterial({
+        map: createCIWS01RadomeTexture(),
         roughness: 0.2,
+        metalness: 0.1,
       });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.25 });
+      const baseFaceMat = new THREE.MeshStandardMaterial({
+        map: createCIWS01BaseFaceTexture(),
+        roughness: 0.42,
+        metalness: 0.44,
+      });
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
+        color: '#34f5dc',
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 2.0,
+        roughness: 0.16,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.3, metalness: 0.24 });
 
-      // Heavy 2x2 armored pedestal + rear ammo belt intake chute (x=0, z=2.85)
-      const base = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.95, 3.4), darkSteelMat);
-      base.position.set(cx, 0.475, cz);
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      // 1. Low-Profile Sloped Matte-Carbon Octagonal Pedestal Base (y = 0.00..0.98m, Page 8!)
+      const skirt = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.66, 3.66, 3.54, 3.54, 0.2, 0.5, 0.46),
+        darkCarbonMat
+      );
+      skirt.position.set(cx, 0, cz);
+      skirt.castShadow = true;
+      skirt.receiveShadow = true;
+      group.add(skirt);
 
-      const chute = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.9, 0.65), carbonMat);
-      chute.position.set(0.0, 0.58, 2.72);
-      group.add(chute);
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.2, 0.18), orangeMat);
-      lip.position.set(0.0, 1.0, 2.98);
-      group.add(lip);
+      const plinthH = 0.74;
+      const plinth = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.5, 3.5, 2.94, 2.94, plinthH, 0.44, 0.36),
+        slateArmorMat
+      );
+      plinth.position.set(cx, 0.2, cz);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
 
-      // Rotating CIWS Phalanx-style Chalk-White Tracking Radome + Elevated Twin Rotary Gatling Barrels
+      // Sloped matte-carbon graphic faceplates ("+ CYBERACME // AIR-DEF  CIWS-01") + glowing Bio-Teal underglow bars
+      const wallSlope = Math.atan2(0.28, plinthH); // ~0.362 rad
+      const wallMidDist = (3.5 + 2.94) * 0.25 + 0.018;
+      const wallMidY = 0.2 + plinthH * 0.5;
+      const wallSlantH = Math.hypot(0.28, plinthH) - 0.06;
+
+      const faceSides: Array<[number, number, number]> = [
+        [-wallMidDist, 0, -Math.PI / 2], // -X face (Hero 3/4 left face)
+        [wallMidDist, 0, Math.PI / 2],   // +X face
+        [0, -wallMidDist, Math.PI],      // -Z face
+      ];
+      for (const [ox, oz, ry] of faceSides) {
+        const fGrp = new THREE.Group();
+        fGrp.position.set(cx + ox, wallMidY, cz + oz);
+        fGrp.rotation.y = ry;
+
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.03), baseFaceMat);
+        plate.rotation.x = -wallSlope;
+        fGrp.add(plate);
+
+        // Glowing Bio-Teal / Electric Cyan horizontal status light strip recessed near lower wall bevel (Page 8!)
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.075, 0.05), cyanGlowMat);
+        strip.position.set(0, -0.22, 0.1);
+        strip.rotation.x = -wallSlope;
+        fGrp.add(strip);
+        if (oz < 0) led = strip;
+
+        group.add(fGrp);
+      }
+
+      // 2. Sculpted Signal-Orange (#f97316) Rear Conveyor Belt Ammo Intake Chute aligned to lx=0 (x = 0.0, z = 2.66..2.94)
+      const chuteGrp = new THREE.Group();
+      chuteGrp.position.set(0.0, 0, 2.64);
+      const chuteHousing = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.9, 0.52, 0.06, 2), darkCarbonMat);
+      chuteHousing.position.set(0, 0.66, -0.04);
+      chuteHousing.castShadow = true;
+      chuteGrp.add(chuteHousing);
+      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.68, 0.44), deepVoidMat);
+      chuteVoid.position.set(0, 0.66, 0.04);
+      chuteGrp.add(chuteVoid);
+      const oTop = new THREE.Mesh(createRoundedBoxGeometry(1.28, 0.12, 0.2, 0.04, 2), orangeMat);
+      oTop.position.set(0, 1.04, 0.16);
+      chuteGrp.add(oTop);
+      const oBot = new THREE.Mesh(createRoundedBoxGeometry(1.28, 0.12, 0.2, 0.04, 2), orangeMat);
+      oBot.position.set(0, 0.28, 0.16);
+      chuteGrp.add(oBot);
+      for (const sx of [-0.57, 0.57]) {
+        const oSide = new THREE.Mesh(createRoundedBoxGeometry(0.13, 0.86, 0.2, 0.04, 2), orangeMat);
+        oSide.position.set(sx, 0.66, 0.16);
+        chuteGrp.add(oSide);
+      }
+      const cRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.02, 10), steelMat);
+      cRoller.rotation.z = Math.PI / 2;
+      cRoller.position.set(0, 0.46, 0.12);
+      chuteGrp.add(cRoller);
+      group.add(chuteGrp);
+
+      // 3. Concentric Stepped Slewing Turntable Ring (y = 0.94..1.24m)
+      const deckPad = new THREE.Mesh(
+        createChamferedFrustumGeometry(2.86, 2.86, 2.7, 2.7, 0.08, 0.34, 0.32),
+        darkCarbonMat
+      );
+      deckPad.position.set(cx, 0.94, cz);
+      group.add(deckPad);
+
+      const slewBase = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.24, 0.12, 24), darkCarbonMat);
+      slewBase.position.set(cx, 1.06, cz);
+      group.add(slewBase);
+
+      const slewSteel = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.08, 0.1, 24), steelMat);
+      slewSteel.position.set(cx, 1.16, cz);
+      group.add(slewSteel);
+
+      const slewTop = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.05, 0.08, 24), darkCarbonMat);
+      slewTop.position.set(cx, 1.24, cz);
+      group.add(slewTop);
+
+      // 4. Rotating Phalanx Gimbal Yoke + Tall White Radome + 6-Barrel Rotary Gatling (dynamic animPart; 0 = +Z!)
       const headPivot = new THREE.Group();
-      headPivot.position.set(cx, 1.05, cz);
+      headPivot.position.set(cx, 1.26, cz);
       headPivot.userData.dynamic = true;
 
-      const turretBody = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.15, 1.85), carbonMat);
-      turretBody.position.set(0, 0.65, 0);
-      turretBody.castShadow = true;
-      headPivot.add(turretBody);
+      // Sculpted Y-forked matte-carbon armored gimbal pedestal arms (Page 8 Hero/Front/Side/Rear!)
+      const yokePlinth = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.24, 1.38, 0.05, 2), darkCarbonMat);
+      yokePlinth.position.set(0, 0.12, -0.04);
+      yokePlinth.castShadow = true;
+      headPivot.add(yokePlinth);
 
-      // Iconic tall chalk-white Phalanx radar dome sitting atop turret!
-      const radomeCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 1.15, 16), chalkMat);
-      radomeCyl.position.set(0, 1.75, -0.1);
-      radomeCyl.castShadow = true;
-      headPivot.add(radomeCyl);
-      const radomeCap = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), chalkMat);
-      radomeCap.position.set(0, 2.32, -0.1);
-      headPivot.add(radomeCap);
+      for (const sx of [-0.56, 0.56]) {
+        const yokeArm = new THREE.Mesh(createRoundedBoxGeometry(0.26, 1.06, 0.72, 0.05, 2), slateArmorMat);
+        yokeArm.position.set(sx, 0.68, -0.14);
+        yokeArm.rotation.x = -0.22;
+        yokeArm.castShadow = true;
+        headPivot.add(yokeArm);
 
-      // Cyan optical tracking band
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.18, 16), cyanGlow);
-      band.position.set(0, 1.5, -0.1);
-      headPivot.add(band);
-
-      // Elevated rotary flak barrel cluster pitched 38° skyward toward +Z
-      const barrelGroup = new THREE.Group();
-      barrelGroup.position.set(0, 0.95, 0.85);
-      barrelGroup.rotation.x = -0.66;
-      for (const bx of [-0.22, 0.22]) {
-        const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.95, 8), darkSteelMat);
-        gun.rotation.x = Math.PI / 2;
-        gun.position.set(bx, 0, 0.9);
-        barrelGroup.add(gun);
+        // Recessed dark servo cheek boss
+        const servoBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.3, 14), darkCarbonMat);
+        servoBoss.rotation.z = Math.PI / 2;
+        servoBoss.position.set(sx * 1.06, 0.86, -0.08);
+        headPivot.add(servoBoss);
       }
-      const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12), cyanGlow);
-      muzzleRing.rotation.x = Math.PI / 2;
-      muzzleRing.position.set(0, 0, 1.72);
-      barrelGroup.add(muzzleRing);
-      headPivot.add(barrelGroup);
 
+      // Underslung cylindrical gunmetal rotary ammo drum magazine + Signal Orange rear feed latch (Page 8 Side/Rear!)
+      const ammoDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.92, 16), gunmetalMat);
+      ammoDrum.rotation.x = Math.PI / 2 - 0.34;
+      ammoDrum.position.set(0, 0.56, 0.18);
+      ammoDrum.castShadow = true;
+      headPivot.add(ammoDrum);
+
+      const drumEndCap = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.12, 16), steelMat);
+      drumEndCap.rotation.x = Math.PI / 2 - 0.34;
+      drumEndCap.position.set(0, 0.72, 0.64);
+      headPivot.add(drumEndCap);
+
+      const rearLatch = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.38, 0.24, 0.04, 2), orangeMat);
+      rearLatch.position.set(0, 0.52, -0.58);
+      rearLatch.rotation.x = 0.24;
+      headPivot.add(rearLatch);
+
+      // 5. Iconic Tall Glossy Chalk-White Phalanx Tracking Radome Capsule (y = 1.05..2.64m local -> ~3.90m total!)
+      const radomeGrp = new THREE.Group();
+      radomeGrp.position.set(0, 1.12, -0.24);
+      radomeGrp.rotation.x = -0.18; // Subtle dynamic aerodynamic cant matching Page 8 Hero 3/4!
+
+      const radomeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.6, 0.2, 24), darkCarbonMat);
+      radomeCollar.position.y = 0.1;
+      radomeGrp.add(radomeCollar);
+
+      // Bright Glowing Bio-Teal / Electric Cyan tracking sensor ring band wrapping base of white radome!
+      const radomeGlowBand = new THREE.Mesh(new THREE.CylinderGeometry(0.555, 0.565, 0.13, 24), cyanGlowMat);
+      radomeGlowBand.position.y = 0.26;
+      radomeGrp.add(radomeGlowBand);
+
+      const radomeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.55, 0.88, 24), radomeWrapMat);
+      radomeBody.position.y = 0.76;
+      radomeBody.castShadow = true;
+      radomeGrp.add(radomeBody);
+
+      const radomeDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.54, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        chalkMat
+      );
+      radomeDome.position.y = 1.2;
+      radomeDome.castShadow = true;
+      radomeGrp.add(radomeDome);
+
+      headPivot.add(radomeGrp);
+
+      // 6. High-Elevation 6-Barrel Rotary Gatling Autocannon Assembly (pitched ~26° skyward toward +Z, Page 8!)
+      const barrelGrp = new THREE.Group();
+      barrelGrp.position.set(0, 1.02, 0.24);
+      barrelGrp.rotation.x = -0.44; // ~25° skyward elevation
+
+      // Open-frame armored gun breech & diagonal side truss shroud
+      const gunBreech = new THREE.Mesh(createRoundedBoxGeometry(0.52, 0.44, 0.88, 0.05, 2), darkCarbonMat);
+      gunBreech.position.set(0, 0.04, 0.28);
+      gunBreech.castShadow = true;
+      barrelGrp.add(gunBreech);
+
+      // Side structural truss frame plates along the upper receiver
+      for (const sx of [-0.26, 0.26]) {
+        const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.92), slateArmorMat);
+        railBar.position.set(sx, 0.22, 0.55);
+        barrelGrp.add(railBar);
+      }
+
+      // True 6-Barrel Clustered Rotary Gatling Assembly!
+      const gatlingRingR = 0.135;
+      for (let bi = 0; bi < 6; bi++) {
+        const ang = (bi / 6) * Math.PI * 2;
+        const bx = Math.cos(ang) * gatlingRingR;
+        const by = Math.sin(ang) * gatlingRingR;
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.62, 8), gunmetalMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(bx, by + 0.04, 1.48);
+        barrel.castShadow = true;
+        barrelGrp.add(barrel);
+
+        const muzzleHole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 8), deepVoidMat);
+        muzzleHole.rotation.x = Math.PI / 2;
+        muzzleHole.position.set(bx, by + 0.04, 2.3);
+        barrelGrp.add(muzzleHole);
+      }
+
+      // Central rotary drive spindle + 2 machined circular barrel clamping discs
+      const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.5, 10), steelMat);
+      spindle.rotation.x = Math.PI / 2;
+      spindle.position.set(0, 0.04, 1.42);
+      barrelGrp.add(spindle);
+
+      for (const dz of [1.18, 1.72]) {
+        const clampDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 16), darkCarbonMat);
+        clampDisc.rotation.x = Math.PI / 2;
+        clampDisc.position.set(0, 0.04, dz);
+        barrelGrp.add(clampDisc);
+      }
+
+      // Iconic Glowing Bio-Teal / Electric Cyan Electromagnetic Muzzle Accelerator Ring (Page 8 Hero 3/4!)
+      const muzzleClampBack = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.08, 16), darkCarbonMat);
+      muzzleClampBack.rotation.x = Math.PI / 2;
+      muzzleClampBack.position.set(0, 0.04, 2.04);
+      barrelGrp.add(muzzleClampBack);
+
+      const muzzleGlowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.12, 16), cyanGlowMat);
+      muzzleGlowRing.rotation.x = Math.PI / 2;
+      muzzleGlowRing.position.set(0, 0.04, 2.14);
+      barrelGrp.add(muzzleGlowRing);
+
+      const muzzleClampTip = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), darkCarbonMat);
+      muzzleClampTip.rotation.x = Math.PI / 2;
+      muzzleClampTip.position.set(0, 0.04, 2.24);
+      barrelGrp.add(muzzleClampTip);
+
+      headPivot.add(barrelGrp);
       group.add(headPivot);
       animPart = headPivot;
-
-      const ciwsLed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.16, 0.16), cyanGlow);
-      ciwsLed.position.set(cx, 1.02, -0.72);
-      group.add(ciwsLed);
-      led = ciwsLed;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
@@ -21670,7 +21862,7 @@ export class WorldRenderer {
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
       missile_silo: { azimuthDeg: 142, elev: 0.48, zoom: 1.54 },
-      point_defense: { azimuthDeg: 38, elev: 0.36, zoom: 1.5 },
+      point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },

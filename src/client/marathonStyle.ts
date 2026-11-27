@@ -3472,3 +3472,119 @@ export function createMS01WallTexture(variant: 'side' | 'rear'): THREE.CanvasTex
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * CIWS-01 Point-Defense Interceptor matte-carbon pedestal base panel texture
+ * ("+ CYBERACME // AIR-DEF", bold "CIWS-01", corner targeting brackets).
+ */
+export function createCIWS01BaseFaceTexture(): THREE.CanvasTexture {
+  const key = 'marathon_ciws01_base_face_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 224;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#2a323e');
+  grad.addColorStop(0.55, '#1f2630');
+  grad.addColorStop(1, '#161b23');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle top bevel highlight & technical corner registration L-brackets (Page 8 Hero/Front/Side)
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.36)';
+  ctx.lineWidth = 3;
+  const bLen = 18;
+  // Top-left
+  ctx.beginPath(); ctx.moveTo(22, 22 + bLen); ctx.lineTo(22, 22); ctx.lineTo(22 + bLen, 22); ctx.stroke();
+  // Top-right
+  ctx.beginPath(); ctx.moveTo(W - 22 - bLen, 22); ctx.lineTo(W - 22, 22); ctx.lineTo(W - 22, 22 + bLen); ctx.stroke();
+  // Bottom-left
+  ctx.beginPath(); ctx.moveTo(22, H - 22 - bLen); ctx.lineTo(22, H - 22); ctx.lineTo(22 + bLen, H - 22); ctx.stroke();
+  // Bottom-right
+  ctx.beginPath(); ctx.moveTo(W - 22 - bLen, H - 22); ctx.lineTo(W - 22, H - 22); ctx.lineTo(W - 22, H - 22 - bLen); ctx.stroke();
+
+  // Corporate monospace sub-label cleanly separated on left
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+  ctx.font = '700 16px Consolas, "Courier New", monospace';
+  ctx.fillText('+ CYBERACME', 38, 74);
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.56)';
+  ctx.font = '700 14px Consolas, "Courier New", monospace';
+  ctx.fillText('  AIR-DEFENSE', 38, 96);
+
+  // Small "+" registration crosshair
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(42, 122, 12, 2.5);
+  ctx.fillRect(46.75, 117.25, 2.5, 12);
+
+  // Bold stark chalk-white "CIWS-01" stencil cleanly right-aligned with generous gap
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 54px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CIWS-01', W - 36, 92);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * CIWS-01 glossy chalk-white Phalanx radome ceramic wrap texture (subtle panel seam + micro stencil).
+ */
+export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
+  const key = 'marathon_ciws01_radome_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, W, H);
+
+  // Crisp subtle vertical ceramic fairing seams
+  ctx.strokeStyle = 'rgba(30, 38, 48, 0.16)';
+  ctx.lineWidth = 3;
+  for (let x = 0; x <= W; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+
+  // Two symmetric subtle corporate radar telemetry badges around the radome cylinder
+  for (const cx of [128, 384]) {
+    ctx.strokeStyle = 'rgba(30, 38, 48, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx - 48, 64); ctx.lineTo(cx - 48, 52); ctx.lineTo(cx - 36, 52); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 36, 52); ctx.lineTo(cx + 48, 52); ctx.lineTo(cx + 48, 64); ctx.stroke();
+    ctx.fillStyle = '#252e3a';
+    ctx.font = '800 18px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CYBERACME', cx, 148);
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 15px Consolas, "Courier New", monospace';
+    ctx.fillText('CIWS-01 // TRACK', cx, 172);
+    ctx.textAlign = 'left';
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
