@@ -2610,3 +2610,351 @@ export function createMarathonRocketFairingTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Builds an 8-sided chamfered rectangular frustum (4 flat sloped walls + 4 45° beveled corner walls + flat top/bottom).
+ * Centered horizontally around (0, 0) with base at y = 0 and top at y = height.
+ * Ideal for Marathon sloped armored plinths, turret bunkers, and heavy machine pedestals.
+ */
+export function createChamferedFrustumGeometry(
+  bottomW: number,
+  bottomD: number,
+  topW: number,
+  topD: number,
+  height: number,
+  bevelBottom: number,
+  bevelTop: number
+): THREE.BufferGeometry {
+  const ringPts = (hw: number, hd: number, bev: number, y: number): Array<[number, number, number]> => {
+    const b = Math.min(bev, hw * 0.48, hd * 0.48);
+    // Counter-clockwise from top view (+Y looking down) so outward normals point outside
+    return [
+      [-hw + b, y, hd],     // 0: back-left (+Z face start)
+      [hw - b, y, hd],      // 1: back-right (+Z face end)
+      [hw, y, hd - b],      // 2: right-back (+X face start)
+      [hw, y, -hd + b],     // 3: right-front (+X face end)
+      [hw - b, y, -hd],     // 4: front-right (-Z face start)
+      [-hw + b, y, -hd],    // 5: front-left (-Z face end)
+      [-hw, y, -hd + b],    // 6: left-front (-X face start)
+      [-hw, y, hd - b],     // 7: left-back (-X face end)
+    ];
+  };
+
+  const bot = ringPts(bottomW * 0.5, bottomD * 0.5, bevelBottom, 0);
+  const top = ringPts(topW * 0.5, topD * 0.5, bevelTop, height);
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number]
+  ) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
+  };
+
+  // 8 side quads with outward CCW winding
+  for (let i = 0; i < 8; i++) {
+    const next = (i + 1) % 8;
+    const b0 = bot[i];
+    const b1 = bot[next];
+    const t0 = top[i];
+    const t1 = top[next];
+    pushTri(b0, b1, t1, [0, 0], [1, 0], [1, 1]);
+    pushTri(b0, t1, t0, [0, 0], [1, 1], [0, 1]);
+  }
+
+  // Top cap (+Y normal)
+  const topCenter: [number, number, number] = [0, height, 0];
+  for (let i = 0; i < 8; i++) {
+    const next = (i + 1) % 8;
+    pushTri(topCenter, top[i], top[next], [0.5, 0.5], [0, 0], [1, 0]);
+  }
+
+  // Bottom cap (-Y normal)
+  const botCenter: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < 8; i++) {
+    const next = (i + 1) % 8;
+    pushTri(botCenter, bot[next], bot[i], [0.5, 0.5], [1, 0], [0, 0]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * DT-01 Kinetic Auto-Turret sloped armor base panel texture (Hero Label or Rear Chute flank).
+ */
+export function createDT01BaseFaceTexture(variant: 'label' | 'rear'): THREE.CanvasTexture {
+  const key = `marathon_dt01_base_${variant}_v1`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte gunmetal-slate armor plate
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#556170');
+  grad.addColorStop(0.5, '#46515e');
+  grad.addColorStop(1, '#39424e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle top bevel highlight + perimeter seam
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.fillRect(0, 0, W, 6);
+  ctx.strokeStyle = 'rgba(18, 23, 30, 0.45)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+
+  // Registration "+" crosshairs
+  const drawPlus = (px: number, py: number, r = 8) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.82)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+
+  // Diagonal chalk-white slash block helper
+  const drawSlashBlock = (bx: number, by: number, bw: number, bh: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx, by, bw, bh);
+    ctx.clip();
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    for (let x = bx - bh; x < bx + bw + bh; x += 22) {
+      ctx.beginPath();
+      ctx.moveTo(x, by + bh);
+      ctx.lineTo(x + 11, by + bh);
+      ctx.lineTo(x + 11 + bh * 0.55, by);
+      ctx.lineTo(x + bh * 0.55, by);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  if (variant === 'label') {
+    drawPlus(28, 30, 8);
+    drawPlus(W - 28, 30, 8);
+    drawPlus(28, H - 30, 8);
+    drawPlus(W - 28, H - 30, 8);
+
+    // Bold Swiss stencil "DT-01" with generous negative space before slash stripes
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.font = '900 96px "Segoe UI", "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DT-01', W * 0.39, H * 0.43);
+
+    // Corporate monospace sub-label "+ MIDA // DEFENSE"
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.88)';
+    ctx.font = '700 22px Consolas, "Courier New", monospace';
+    ctx.fillText('+ MIDA // DEFENSE', W * 0.39, H * 0.75);
+    ctx.textAlign = 'left';
+
+    // Crisp right-flank diagonal white stripes cleanly separated from DT-01
+    drawSlashBlock(W - 102, H * 0.34, 62, 88);
+
+    // Subtle micro dot-matrix block on bottom-left
+    drawMicroDotCluster(ctx, 48, H - 68, 4, 3, 9, 'rgba(236, 239, 242, 0.55)', 11);
+  } else {
+    // Rear armor wall framing the orange conveyor belt intake
+    drawPlus(30, 34, 8);
+    drawPlus(W - 30, 34, 8);
+    drawPlus(W - 30, H - 34, 8);
+
+    // Crisp right-side diagonal slash stripes & micro dot-matrix (leaving left side open for lx=0 belt chute)
+    drawSlashBlock(W - 114, 74, 74, 96);
+    drawMicroDotCluster(ctx, W - 186, H - 76, 5, 4, 10, 'rgba(236, 239, 242, 0.58)', 19);
+
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+    ctx.font = '700 18px Consolas, "Courier New", monospace';
+    ctx.fillText('AMMO FEED // IN-01', W - 224, 52);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * DT-01 glossy stark chalk-white ceramic turret cowl texture with bold matte-black "DT-01" brow stencil.
+ */
+export function createDT01CowlTexture(): THREE.CanvasTexture {
+  const key = 'marathon_dt01_cowl_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle molded panel seam lines
+  ctx.strokeStyle = 'rgba(38, 46, 57, 0.18)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, 18, W - 36, H - 36);
+  ctx.beginPath();
+  ctx.moveTo(18, H * 0.62);
+  ctx.lineTo(W - 18, H * 0.62);
+  ctx.stroke();
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = MARATHON_PALETTE.carbon;
+    ctx.fillRect(px - r, py - 2, r * 2, 4);
+    ctx.fillRect(px - 2, py - r, 4, r * 2);
+  };
+  drawPlus(44, 48, 8);
+  drawPlus(W - 44, 48, 8);
+  drawPlus(44, H - 44, 8);
+  drawPlus(W - 44, H - 44, 8);
+
+  // Bold matte-black "DT-01" stencil near the front sloping brow
+  ctx.fillStyle = '#181e27';
+  ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('DT-01', W * 0.5, H * 0.78);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * DT-01 matte dark-carbon turret receiver flank texture (diagonal white stripes + MIDA // DEFENSE).
+ */
+export function createDT01SideCradleTexture(): THREE.CanvasTexture {
+  const key = 'marathon_dt01_cradle_side_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1d242e';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  // Diagonal chalk-white hazard stripes block on rear flank
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(34, 48, 168, 132);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  for (let x = -120; x < 340; x += 28) {
+    ctx.beginPath();
+    ctx.moveTo(x, 180);
+    ctx.lineTo(x + 14, 180);
+    ctx.lineTo(x + 14 + 68, 48);
+    ctx.lineTo(x + 68, 48);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Corporate stencil "+ MIDA // DEFENSE"
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '800 28px Consolas, "Courier New", monospace';
+  ctx.fillText('+ MIDA //', 228, 96);
+  ctx.fillText('  DEFENSE', 228, 134);
+
+  // Corner "+" registration marks & micro dot grid
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.8)';
+  ctx.fillRect(28, 22, 16, 3);
+  ctx.fillRect(34.5, 15.5, 3, 16);
+  drawMicroDotCluster(ctx, W - 92, H - 72, 5, 4, 10, 'rgba(236, 239, 242, 0.55)', 31);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Machined gunmetal perforated autocannon barrel jacket texture (sharp cooling vent holes).
+ */
+export function createPerforatedBarrelTexture(): THREE.CanvasTexture {
+  const key = 'marathon_perforated_barrel_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark machined gunmetal base with subtle brushed rings
+  ctx.fillStyle = '#333b46';
+  ctx.fillRect(0, 0, W, H);
+
+  for (let y = 0; y < H; y += 8) {
+    ctx.fillStyle = y % 16 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0, y, W, 3);
+  }
+
+  // Precision staggered circular cooling perforations
+  const cols = 8;
+  const rows = 14;
+  const colStep = W / cols;
+  const rowStep = (H - 56) / rows;
+  for (let r = 0; r < rows; r++) {
+    const cy = 28 + r * rowStep + rowStep * 0.5;
+    const xOff = (r % 2) * (colStep * 0.5);
+    for (let c = 0; c < cols; c++) {
+      const cx = (c * colStep + xOff + colStep * 0.5) % W;
+      // Subtle machined rim highlight
+      ctx.fillStyle = 'rgba(200, 214, 228, 0.24)';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 1.5, 8.2, 0, Math.PI * 2);
+      ctx.fill();
+      // Deep dark vent bore
+      ctx.fillStyle = '#090c11';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

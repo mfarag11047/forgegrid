@@ -45,6 +45,7 @@ import { getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
 import { LocalTransport } from '../shared/transport';
 import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
 import {
+  BuildingType,
   Dir,
   dirDelta,
   GameMode,
@@ -110,8 +111,11 @@ const searchParams = new URLSearchParams(window.location.search);
 const galleryParam = searchParams.get('itemGallery');
 const buildingGalleryParam = searchParams.get('buildingGallery');
 const nodeGalleryParam = searchParams.get('nodeGallery');
+const modelInspectParam = searchParams.get('modelInspect');
 if (galleryParam !== null) {
   mountItemShowcase(canvas, galleryParam || 'all');
+} else if (modelInspectParam !== null) {
+  mountModelInspectSheet(canvas, modelInspectParam as BuildingType);
 } else if (buildingGalleryParam !== null) {
   mountBuildingThumbGallery(canvas, buildingGalleryParam || 'all');
 } else if (nodeGalleryParam !== null) {
@@ -119,6 +123,44 @@ if (galleryParam !== null) {
   previewRenderer.mountNodeGallery(nodeGalleryParam || 'all');
 } else {
   bootGame();
+}
+
+function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, bType: BuildingType): void {
+  const hud = document.getElementById('hud');
+  if (hud) hud.style.display = 'none';
+  targetCanvas.style.display = 'none';
+  const renderer = new WorldRenderer(targetCanvas);
+  const def = BUILDING_LIST.find((b) => b.type === bType);
+  const heroAz = Number(searchParams.get('az') ?? '-42');
+  const views = renderer.renderBuildingTurnaround(bType, Number.isFinite(heroAz) ? heroAz : -42);
+
+  const wrap = document.createElement('div');
+  wrap.style.cssText =
+    'position:fixed;inset:0;background:#0d1117;padding:16px;overflow:auto;display:flex;flex-direction:column;gap:12px;font-family:Consolas,monospace;color:#eceff2;z-index:999;';
+  const hdr = document.createElement('div');
+  hdr.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b8e617;padding-bottom:8px;';
+  hdr.innerHTML = `<div><span style="background:#b8e617;color:#111;font-weight:900;padding:2px 8px;margin-right:10px;">${def?.code ?? bType}</span><strong style="font-size:18px;">${def?.name ?? bType}</strong></div><div style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</div>`;
+  wrap.appendChild(hdr);
+
+  const grid = document.createElement('div');
+  grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:0;';
+  for (const v of views) {
+    const card = document.createElement('div');
+    card.style.cssText =
+      'background:#131820;border:1px solid rgba(236,239,242,0.2);border-radius:3px;overflow:hidden;display:flex;flex-direction:column;';
+    const img = document.createElement('img');
+    img.src = v.url;
+    img.style.cssText = 'width:100%;height:auto;display:block;object-fit:contain;background:#131820;';
+    const lbl = document.createElement('div');
+    lbl.style.cssText = 'padding:5px 10px;font-size:11px;color:#b8e617;background:#0f141c;letter-spacing:1px;';
+    lbl.textContent = v.label;
+    card.appendChild(img);
+    card.appendChild(lbl);
+    grid.appendChild(card);
+  }
+  wrap.appendChild(grid);
+  document.body.appendChild(wrap);
 }
 
 function mountBuildingThumbGallery(targetCanvas: HTMLCanvasElement, filter: string): void {

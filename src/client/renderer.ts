@@ -91,12 +91,17 @@ import {
   createBlastDoorFasciaTexture,
   createBlastDoorLowerHazardTexture,
   createBuildHoloGridTexture,
+  createChamferedFrustumGeometry,
+  createDT01BaseFaceTexture,
+  createDT01CowlTexture,
+  createDT01SideCradleTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
   createGlassDeckEtchTexture,
   createGlassFoundationFasciaTexture,
   createHazardChevronTexture,
+  createPerforatedBarrelTexture,
   createRampDeckTexture,
   createRampSideFasciaTexture,
   createRampWallGlassTexture,
@@ -15604,112 +15609,357 @@ export class WorldRenderer {
       led = ctlLed;
     } else if (type === 'turret_kinetic') {
       // =========================================================================
-      // WAR-EFFORT PHASE 2: KINETIC AUTO-TURRET (DT-01) — 2×2 footprint
+      // WAR-EFFORT ASSET 01/15: KINETIC AUTO-TURRET (DT-01) — 2×2 footprint (~3.2m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 2)
       // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
-      // Back belt IN port at (lx=0, z=+3.0)
+      // Back belt IN port at (lx=0 -> x=0.0, z=+3.0) integrated directly into rear armor wall
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 1.0;
       const cz = 1.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#181e28', roughness: 0.42, metalness: 0.7 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.14 });
-      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.28, metalness: 0.15 });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: MARATHON_PALETTE.acidLime,
-        code: 'DT-01',
-        subcode: 'MIDA // AUTO-TURRET',
-        stripes: true,
+
+      const darkBaseMat = new THREE.MeshStandardMaterial({ color: '#1b212a', roughness: 0.52, metalness: 0.58 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#45505e', roughness: 0.44, metalness: 0.36 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#27303c', roughness: 0.38, metalness: 0.68 });
+      const slewingMetalMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.1 });
+      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.3, metalness: 0.14 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.22 });
+      const barrelPerfMat = new THREE.MeshStandardMaterial({
+        map: createPerforatedBarrelTexture(),
+        roughness: 0.34,
+        metalness: 0.76,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.25 });
+      const baseLabelMat = new THREE.MeshStandardMaterial({
+        map: createDT01BaseFaceTexture('label'),
+        roughness: 0.42,
+        metalness: 0.34,
+      });
+      const baseRearMat = new THREE.MeshStandardMaterial({
+        map: createDT01BaseFaceTexture('rear'),
+        roughness: 0.42,
+        metalness: 0.34,
+      });
+      const cowlStencilMat = new THREE.MeshStandardMaterial({
+        map: createDT01CowlTexture(),
+        roughness: 0.22,
+        metalness: 0.1,
+      });
+      const cradleSideMat = new THREE.MeshStandardMaterial({
+        map: createDT01SideCradleTexture(),
+        roughness: 0.44,
+        metalness: 0.48,
+      });
 
-      // Armored octagonal plinth & corner anchor clamps
-      const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.58, 3.3), carbonMat);
-      basePlinth.position.set(cx, 0.29, cz);
-      basePlinth.castShadow = true;
-      basePlinth.receiveShadow = true;
-      group.add(basePlinth);
+      // 1. Lower matte-carbon stepped octagonal foundation skirt (y = 0.00..0.28m)
+      const skirtGeo = createChamferedFrustumGeometry(3.72, 3.72, 3.58, 3.58, 0.28, 0.52, 0.48);
+      const skirtMesh = new THREE.Mesh(skirtGeo, darkBaseMat);
+      skirtMesh.position.set(cx, 0, cz);
+      skirtMesh.castShadow = true;
+      skirtMesh.receiveShadow = true;
+      group.add(skirtMesh);
 
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.38, 1.05, 8), panelMat);
-      pedestal.position.set(cx, 1.08, cz);
-      pedestal.castShadow = true;
-      group.add(pedestal);
+      // 2. Four vibrant Acid-Lime (#b8e617) diagonal corner stabilizer anchor clamps
+      const clampCoords: Array<[number, number, number]> = [
+        [-1, -1, Math.PI * 0.25],
+        [1, -1, -Math.PI * 0.25],
+        [1, 1, -Math.PI * 0.75],
+        [-1, 1, Math.PI * 0.75],
+      ];
+      for (const [sx, sz, rotY] of clampCoords) {
+        const clampGrp = new THREE.Group();
+        clampGrp.position.set(cx + sx * 1.56, 0, cz + sz * 1.56);
+        clampGrp.rotation.y = rotY;
 
-      // Rear conveyor belt ammo intake collar (aligned to back lx=0 -> x=0, z=2.92)
-      const intakeBox = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.15, 0.72), darkSteelMat);
-      intakeBox.position.set(0, 0.72, 2.62);
-      intakeBox.castShadow = true;
-      group.add(intakeBox);
-      const intakeLip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.22, 0.22), orangeMat);
-      intakeLip.position.set(0, 1.18, 2.94);
-      group.add(intakeLip);
+        // Sloped trapezoidal acid-lime anchor foot
+        const footGeo = createChamferedFrustumGeometry(0.68, 0.62, 0.48, 0.44, 0.42, 0.1, 0.08);
+        const footMesh = new THREE.Mesh(footGeo, limeMat);
+        footMesh.position.set(0, 0.01, -0.04);
+        footMesh.castShadow = true;
+        footMesh.receiveShadow = true;
+        clampGrp.add(footMesh);
 
-      // Power connector pylon on right flank
-      const pwrPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.9, 8), darkSteelMat);
-      pwrPost.position.set(cx + 1.35, 1.2, cz + 1.15);
-      group.add(pwrPost);
+        // Dark recessed ground-bolt pin sockets on outer clamp face
+        for (const bx of [-0.14, 0.14]) {
+          const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 8), darkBaseMat);
+          pin.rotation.x = Math.PI * 0.36;
+          pin.position.set(bx, 0.24, -0.26);
+          clampGrp.add(pin);
+        }
+        // Upper dark clamping bracket saddle
+        const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.26), darkBaseMat);
+        saddle.position.set(0, 0.42, 0.1);
+        clampGrp.add(saddle);
+        group.add(clampGrp);
+      }
 
-      // Rotating Twin-Barrel Kinetic Turret Head (dynamic pivot!)
+      // 3. Main sloped armored chamfered-frustum bunker plinth (y = 0.28..1.34m)
+      const plinthH = 1.06;
+      const plinthGeo = createChamferedFrustumGeometry(3.52, 3.52, 2.74, 2.74, plinthH, 0.44, 0.34);
+      const plinthMesh = new THREE.Mesh(plinthGeo, slateArmorMat);
+      plinthMesh.position.set(cx, 0.28, cz);
+      plinthMesh.castShadow = true;
+      plinthMesh.receiveShadow = true;
+      group.add(plinthMesh);
+
+      // Sloped Swiss-brutalist armored decal faceplates flush on all 4 wide walls
+      // Wall slope angle: atan2((3.52 - 2.74)/2, 1.06) = atan2(0.39, 1.06) = ~0.3525 rad
+      const wallSlope = Math.atan2(0.39, plinthH);
+      const wallMidDist = (3.52 + 2.74) * 0.25 + 0.018; // ~1.583m from center
+      const wallMidY = 0.28 + plinthH * 0.5;
+      const wallSlantH = Math.hypot(0.39, plinthH) - 0.06;
+
+      // Left (-X), Right (+X), and Front (-Z) bold "DT-01 + MIDA // DEFENSE" panels
+      const labelPanels: Array<[number, number, number, number]> = [
+        [-wallMidDist, 0, -Math.PI / 2, -wallSlope], // -X face (Hero 3/4 left face!)
+        [wallMidDist, 0, Math.PI / 2, -wallSlope],   // +X face
+        [0, -wallMidDist, Math.PI, -wallSlope],      // -Z face
+      ];
+      for (const [ox, oz, ry, tiltX] of labelPanels) {
+        const panelPivot = new THREE.Group();
+        panelPivot.position.set(cx + ox, wallMidY, cz + oz);
+        panelPivot.rotation.y = ry;
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.03), baseLabelMat);
+        plate.rotation.x = tiltX;
+        panelPivot.add(plate);
+        group.add(panelPivot);
+      }
+
+      // Rear (+Z) armor faceplate with graphics flanking the belt port
+      const rearPivot = new THREE.Group();
+      rearPivot.position.set(cx, wallMidY, cz + wallMidDist);
+      const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.03), baseRearMat);
+      rearPlate.rotation.x = -wallSlope;
+      rearPivot.add(rearPlate);
+      group.add(rearPivot);
+
+      // 4. Sculpted Signal Orange (#f97316) recessed conveyor belt ammo intake collar on rear (+Z)
+      // Aligned authoritatively to BUILDING_PORTS.turret_kinetic (side:'back', lx:0 -> x = 0.0, z = +2.64..+2.94)
+      const portGrp = new THREE.Group();
+      portGrp.position.set(0.0, 0.0, 2.66);
+      // Outer dark armored housing sleeve cleanly embedded into sloped rear plinth wall
+      const portHousing = new THREE.Mesh(createRoundedBoxGeometry(1.44, 1.02, 0.54, 0.07, 2), darkBaseMat);
+      portHousing.position.set(0, 0.78, -0.06);
+      portHousing.castShadow = true;
+      portGrp.add(portHousing);
+      // Sloped upper collar fairing bridging cleanly back into the angled bunker wall
+      const portHood = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.22, 0.38), darkBaseMat);
+      portHood.position.set(0, 1.24, -0.22);
+      portHood.rotation.x = 0.42;
+      portGrp.add(portHood);
+      // Deep dark interior chute cavity swallowing incoming conveyor belt items
+      const portVoid = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.78, 0.46), deepVoidMat);
+      portVoid.position.set(0, 0.78, 0.02);
+      portGrp.add(portVoid);
+      // Thick chamfered Signal Orange (#f97316) perimeter frame bezel (top, bottom, left, right)
+      const orangeTop = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.13, 0.22, 0.04, 2), orangeMat);
+      orangeTop.position.set(0, 1.22, 0.16);
+      portGrp.add(orangeTop);
+      const orangeBot = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.13, 0.22, 0.04, 2), orangeMat);
+      orangeBot.position.set(0, 0.34, 0.16);
+      portGrp.add(orangeBot);
+      for (const sx of [-0.61, 0.61]) {
+        const orangeSide = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.96, 0.22, 0.04, 2), orangeMat);
+        orangeSide.position.set(sx, 0.78, 0.16);
+        portGrp.add(orangeSide);
+      }
+      // Internal chrome transfer roller at belt height (y = 0.52m)
+      const feedRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 12), slewingMetalMat);
+      feedRoller.rotation.z = Math.PI / 2;
+      feedRoller.position.set(0, 0.52, 0.12);
+      portGrp.add(feedRoller);
+      group.add(portGrp);
+
+      // 5. Plinth top deck rim, Acid-Lime hydraulic U-tube loops, and tie-down bolt posts (y = 1.34..1.66m)
+      const deckCap = new THREE.Mesh(createChamferedFrustumGeometry(2.68, 2.68, 2.52, 2.52, 0.08, 0.32, 0.3), darkBaseMat);
+      deckCap.position.set(cx, 1.34, cz);
+      group.add(deckCap);
+
+      // Paired curved Acid-Lime hydraulic conduit loops arching from top deck into turret collar
+      for (const angle of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+        const loopHolder = new THREE.Group();
+        loopHolder.position.set(cx, 1.38, cz);
+        loopHolder.rotation.y = angle;
+        for (const ox of [-0.14, 0.14]) {
+          const arcCurve = new THREE.QuadraticBezierCurve3(
+            new THREE.Vector3(ox, 0.0, 1.18),
+            new THREE.Vector3(ox, 0.34, 1.16),
+            new THREE.Vector3(ox, 0.14, 0.94)
+          );
+          const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 10, 0.036, 8, false), limeMat);
+          loopHolder.add(tubeMesh);
+          const grommet = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.05, 8), darkBaseMat);
+          grommet.position.set(ox, 0.02, 1.18);
+          loopHolder.add(grommet);
+        }
+        group.add(loopHolder);
+      }
+
+      // Corner Acid-Lime threaded tie-down bolt posts on plinth deck corners
+      for (const [bx, bz] of [
+        [-0.98, -0.98],
+        [0.98, -0.98],
+        [0.98, 0.98],
+        [-0.98, 0.98],
+      ]) {
+        const washer = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.06, 10), darkBaseMat);
+        washer.position.set(cx + bx, 1.43, cz + bz);
+        group.add(washer);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.22, 10), limeMat);
+        post.position.set(cx + bx, 1.55, cz + bz);
+        group.add(post);
+      }
+
+      // 6. Multi-tiered machined precision slewing bearing ring (y = 1.40..1.94m)
+      const lowerFlange = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.2, 0.14, 24), darkBaseMat);
+      lowerFlange.position.set(cx, 1.47, cz);
+      lowerFlange.castShadow = true;
+      group.add(lowerFlange);
+
+      const brightSlewRing = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.1, 0.16, 24), slewingMetalMat);
+      brightSlewRing.position.set(cx, 1.61, cz);
+      group.add(brightSlewRing);
+
+      const gearGroove = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.0, 0.14, 24), gunmetalMat);
+      gearGroove.position.set(cx, 1.75, cz);
+      group.add(gearGroove);
+
+      const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.05, 0.12, 24), darkBaseMat);
+      upperRing.position.set(cx, 1.87, cz);
+      group.add(upperRing);
+
+      // 7. Rotating Twin-Barrel Kinetic Turret Head (dynamic pivot at y = 1.93m, barrels point +Z)
       const headPivot = new THREE.Group();
-      headPivot.position.set(cx, 1.92, cz);
+      headPivot.position.set(cx, 1.93, cz);
       headPivot.userData.dynamic = true;
 
-      const turretCore = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.92, 1.65), chalkMat);
-      turretCore.position.set(0, 0.35, -0.05);
-      turretCore.castShadow = true;
-      headPivot.add(turretCore);
+      // Angular matte-carbon lower turret receiver housing
+      const cradleGeo = createChamferedFrustumGeometry(1.56, 1.88, 1.76, 2.04, 0.68, 0.24, 0.24);
+      const cradleMesh = new THREE.Mesh(cradleGeo, darkBaseMat);
+      cradleMesh.position.set(0, 0.02, -0.06);
+      cradleMesh.castShadow = true;
+      cradleMesh.receiveShadow = true;
+      headPivot.add(cradleMesh);
 
-      const cowlCap = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 1.35), limeMat);
-      cowlCap.position.set(0, 0.86, -0.1);
-      headPivot.add(cowlCap);
-
-      // Side ammo drum pods
-      for (const sx of [-0.88, 0.88]) {
-        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.42, 14), carbonMat);
-        drum.rotation.z = Math.PI / 2;
-        drum.position.set(sx, 0.32, -0.18);
-        drum.castShadow = true;
-        headPivot.add(drum);
+      // Side matte-carbon graphic armor plates (+ MIDA // DEFENSE & diagonal white stripes)
+      for (const sx of [-1, 1]) {
+        const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.56, 1.42), cradleSideMat);
+        sidePlate.position.set(sx * 0.85, 0.38, -0.08);
+        sidePlate.rotation.z = -sx * 0.14;
+        headPivot.add(sidePlate);
       }
 
-      // Twin parallel rapid-fire barrels pointing +Z (matching Math.atan2(dx, dz) world yaw!)
-      for (const bx of [-0.28, 0.28]) {
-        const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 1.45), darkSteelMat);
-        shroud.position.set(bx, 0.34, 1.05);
-        shroud.castShadow = true;
-        headPivot.add(shroud);
+      // Recessed dark front armored mantlet faceplate & lower optic sensor chin
+      const frontMantlet = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.52, 0.14), gunmetalMat);
+      frontMantlet.position.set(0, 0.34, 0.92);
+      headPivot.add(frontMantlet);
 
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.85, 10), darkSteelMat);
-        barrel.rotation.x = Math.PI / 2;
-        barrel.position.set(bx, 0.34, 1.55);
-        headPivot.add(barrel);
-
-        const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 10), orangeMat);
-        muzzleRing.rotation.x = Math.PI / 2;
-        muzzleRing.position.set(bx, 0.34, 2.42);
-        headPivot.add(muzzleRing);
-      }
-
-      // Glowing targeting optic visor
-      const optic = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.2, 0.12),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.5 })
+      const lowerChinSensor = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.18, 0.22, 0.04, 2), darkBaseMat);
+      lowerChinSensor.position.set(0, 0.12, 0.96);
+      headPivot.add(lowerChinSensor);
+      const microLens = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.04, 0.05, 10),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.4 })
       );
-      optic.position.set(0, 0.66, 0.78);
-      headPivot.add(optic);
+      microLens.rotation.x = Math.PI / 2;
+      microLens.position.set(0.18, 0.12, 1.07);
+      headPivot.add(microLens);
+
+      // Rear cylindrical twin-lobed armored recoil/ammo bustle drum (Page 2 Rear & Side views)
+      const rearBustle = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.24, 16), gunmetalMat);
+      rearBustle.rotation.z = Math.PI / 2;
+      rearBustle.position.set(0, 0.48, -1.04);
+      rearBustle.castShadow = true;
+      headPivot.add(rearBustle);
+      for (const rx of [-0.46, 0, 0.46]) {
+        const bustleRib = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.1, 16), darkBaseMat);
+        bustleRib.rotation.z = Math.PI / 2;
+        bustleRib.position.set(rx, 0.48, -1.04);
+        headPivot.add(bustleRib);
+      }
+
+      // Glossy Chalk-White beveled Marathon ceramic helmet cowl shell (y = 0.68..1.20m local)
+      const cowlGeo = createChamferedFrustumGeometry(1.82, 2.16, 1.28, 1.42, 0.46, 0.28, 0.22);
+      const cowlMesh = new THREE.Mesh(cowlGeo, chalkMat);
+      cowlMesh.position.set(0, 0.68, -0.06);
+      cowlMesh.castShadow = true;
+      cowlMesh.receiveShadow = true;
+      headPivot.add(cowlMesh);
+
+      // Sloped front chalk-white stencil brow plaque ("DT-01") flush with cowl bevel
+      const cowlBrowSlope = Math.atan2(0.37, 0.46);
+      const cowlBrowPlate = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.54, 0.024), cowlStencilMat);
+      cowlBrowPlate.position.set(0, 0.91, 0.84);
+      cowlBrowPlate.rotation.x = -cowlBrowSlope;
+      headPivot.add(cowlBrowPlate);
+
+      // Subtle central ridge spine along top of chalk-white cowl
+      const cowlSpine = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.07, 1.34, 0.02, 2), chalkMat);
+      cowlSpine.position.set(0, 1.15, -0.08);
+      headPivot.add(cowlSpine);
+
+      // Iconic glowing Acid-Lime horizontal visor status light tucked right under the front cowl brow
+      const dtLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.16, 0.085, 0.12),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.9,
+          roughness: 0.2,
+        })
+      );
+      dtLed.position.set(0, 0.67, 0.99);
+      headPivot.add(dtLed);
+      led = dtLed;
+
+      // Twin parallel perforated kinetic autocannon barrels pointing +Z (matches world yaw 0 = +Z!)
+      for (const bx of [-0.28, 0.28]) {
+        // Armored circular barrel socket collar on mantlet
+        const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.22, 14), darkBaseMat);
+        socket.rotation.x = Math.PI / 2;
+        socket.position.set(bx, 0.36, 0.96);
+        headPivot.add(socket);
+
+        // Heavy ribbed recoil damper sleeve (z = 1.02..1.44m)
+        const recoilCore = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.165, 0.44, 14), gunmetalMat);
+        recoilCore.rotation.x = Math.PI / 2;
+        recoilCore.position.set(bx, 0.36, 1.24);
+        recoilCore.castShadow = true;
+        headPivot.add(recoilCore);
+        for (let ri = 0; ri < 4; ri++) {
+          const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.045, 14), darkBaseMat);
+          rib.rotation.x = Math.PI / 2;
+          rib.position.set(bx, 0.36, 1.1 + ri * 0.095);
+          headPivot.add(rib);
+        }
+
+        // Perforated machined cooling barrel shroud (z = 1.44..2.40m)
+        const perfShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, 0.96, 16), barrelPerfMat);
+        perfShroud.rotation.x = Math.PI / 2;
+        perfShroud.position.set(bx, 0.36, 1.92);
+        perfShroud.castShadow = true;
+        headPivot.add(perfShroud);
+
+        // Inner steel rifled barrel core extending into muzzle brake
+        const innerBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 1.18, 12), slewingMetalMat);
+        innerBarrel.rotation.x = Math.PI / 2;
+        innerBarrel.position.set(bx, 0.36, 1.98);
+        headPivot.add(innerBarrel);
+
+        // Heavy stepped dark gunmetal muzzle brake & recessed dark bore
+        const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.18, 14), darkBaseMat);
+        muzzleRing.rotation.x = Math.PI / 2;
+        muzzleRing.position.set(bx, 0.36, 2.46);
+        headPivot.add(muzzleRing);
+
+        const boreCap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 10), deepVoidMat);
+        boreCap.rotation.x = Math.PI / 2;
+        boreCap.position.set(bx, 0.36, 2.54);
+        headPivot.add(boreCap);
+      }
 
       group.add(headPivot);
       animPart = headPivot;
-
-      const dtLed = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.12, 0.12),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, emissive: MARATHON_PALETTE.acidLime, emissiveIntensity: 1.6 })
-      );
-      dtLed.position.set(cx, 1.56, cz - 1.18);
-      group.add(dtLed);
-      led = dtLed;
     } else if (type === 'turret_rail') {
       // =========================================================================
       // WAR-EFFORT PHASE 2: HEAVY RAIL TURRET (DT-02) — 3×3 footprint
@@ -20256,7 +20506,7 @@ export class WorldRenderer {
       shell_armory: { azimuthDeg: 152, elev: 0.34, zoom: 1.5 },
       telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },
       // Defense / War
-      turret_kinetic: { azimuthDeg: 38, elev: 0.42, zoom: 1.48 },
+      turret_kinetic: { azimuthDeg: -42, elev: 0.38, zoom: 1.38 },
       turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
@@ -20400,6 +20650,116 @@ export class WorldRenderer {
     const url = outCanvas.toDataURL('image/png');
     this.thumbnailCache.set(type, url);
     return url;
+  }
+
+  /**
+   * Renders a high-resolution 4-view Marathon studio turnaround (Hero 3/4, Front, Side, Rear)
+   * for visual comparison against concept art turnaround sheets (`?modelInspect=<buildingType>`).
+   */
+  public renderBuildingTurnaround(
+    type: BuildingType,
+    heroAzimuthDeg = -42
+  ): Array<{ label: string; url: string }> {
+    const views = [
+      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.36, zoom: 1.36 },
+      { label: 'FRONT', azDeg: 0, elev: 0.16, zoom: 1.42 },
+      { label: 'SIDE', azDeg: -90, elev: 0.16, zoom: 1.42 },
+      { label: 'REAR', azDeg: 180, elev: 0.18, zoom: 1.42 },
+    ];
+    const width = 640;
+    const height = 420;
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    const studioScene = new THREE.Scene();
+    studioScene.background = new THREE.Color('#131820');
+    const { group } = this.createBuildingMesh(type);
+    studioScene.add(group);
+
+    const box = new THREE.Box3().setFromObject(group);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1.2);
+
+    studioScene.environment = this.scene.environment;
+    studioScene.environmentIntensity = 0.9;
+    studioScene.add(new THREE.HemisphereLight('#eef5fc', '#3a4858', 1.35));
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.85);
+    const fillLight = new THREE.DirectionalLight('#c4dcf4', 0.65);
+    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.75);
+    studioScene.add(keyLight, fillLight, rimLight);
+
+    const padSize = Math.max(4.5, maxDim * 1.65);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(padSize, padSize),
+      new THREE.MeshStandardMaterial({ color: '#181f29', roughness: 0.92 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(center.x, -0.01, center.z);
+    studioScene.add(floor);
+    const grid = new THREE.GridHelper(padSize, Math.max(4, Math.round(padSize)), 0x263240, 0x1d2633);
+    grid.position.set(center.x, 0.0, center.z);
+    studioScene.add(grid);
+
+    const cam = new THREE.PerspectiveCamera(34, width / height, 0.1, 400);
+    const srgbLut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const lin = i / 255;
+      const enc = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+      srgbLut[i] = Math.min(255, Math.max(0, Math.round(enc * 255)));
+    }
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevToneMapping = this.renderer.toneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+
+    const results: Array<{ label: string; url: string }> = [];
+    for (const v of views) {
+      const azRad = (v.azDeg * Math.PI) / 180;
+      const lightDist = Math.max(10, maxDim * 2.4);
+      keyLight.position.set(center.x + Math.sin(azRad + 0.6) * lightDist, center.y + lightDist * 1.15, center.z + Math.cos(azRad + 0.6) * lightDist);
+      fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.55, center.z + Math.cos(azRad - 0.9) * lightDist);
+      rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.65, center.z + Math.cos(azRad - 2.6) * lightDist);
+
+      const dist = maxDim * v.zoom;
+      cam.position.set(
+        center.x + Math.sin(azRad) * dist * 1.15,
+        center.y + dist * v.elev,
+        center.z + Math.cos(azRad) * dist * 1.15
+      );
+      cam.lookAt(center.x, center.y * 0.96, center.z);
+
+      this.renderer.setRenderTarget(rt);
+      this.renderer.clear();
+      this.renderer.render(studioScene, cam);
+
+      const pixels = new Uint8Array(width * height * 4);
+      this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d')!;
+      const imgData = ctx.createImageData(width, height);
+      const dst = imgData.data;
+      for (let y = 0; y < height; y++) {
+        const srcRow = (height - 1 - y) * width * 4;
+        const dstRow = y * width * 4;
+        for (let x = 0; x < width * 4; x += 4) {
+          dst[dstRow + x] = srgbLut[pixels[srcRow + x]];
+          dst[dstRow + x + 1] = srgbLut[pixels[srcRow + x + 1]];
+          dst[dstRow + x + 2] = srgbLut[pixels[srcRow + x + 2]];
+          dst[dstRow + x + 3] = 255;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      results.push({ label: v.label, url: outCanvas.toDataURL('image/png') });
+    }
+
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.toneMapping = prevToneMapping;
+    rt.dispose();
+    return results;
   }
 
   /** Raycasts against live visible AI enemies for crisp Spike Carbine / Arc Stun Baton / Chisel targeting. */
