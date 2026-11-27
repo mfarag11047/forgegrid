@@ -6,6 +6,140 @@ import { BuildingCost, BuildingEntity, BuildingType, EnemyEntity, EnemyKind, Ite
  */
 
 export const RADAR_TOWER_RANGE_M = 240;
+export const MAX_FRIENDLY_ARMY_UNITS = 36;
+
+export interface CombatUnitSpec {
+  kind: EnemyKind;
+  tier: number;
+  code: string;
+  playerName: string;
+  uescName: string;
+  roleSummary: string;
+  playerHp: number;
+  uescHp: number;
+  moveSpeed: number;
+  attackRangeM: number;
+  detectRangeM: number;
+  attackCooldownSec: number;
+  unitDamage: number;
+  buildingDamage: number;
+  ranged: boolean;
+  prioritizeBuildings?: boolean;
+  buildTimeSec: number;
+  ingredients: readonly BuildingCost[];
+  accentColor: string;
+}
+
+export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
+  spider_bot: {
+    kind: 'spider_bot',
+    tier: 1,
+    code: 'SK-01',
+    playerName: 'RECON SKITTER DRONE',
+    uescName: 'ARACHNE SPIDER BOT',
+    roleSummary: 'Fast melee swarmer — ideal for early skirmishes & flanking',
+    playerHp: 65,
+    uescHp: 55,
+    moveSpeed: 6.3,
+    attackRangeM: 2.75,
+    detectRangeM: 22,
+    attackCooldownSec: 0.95,
+    unitDamage: 14,
+    buildingDamage: 18,
+    ranged: false,
+    buildTimeSec: 12,
+    ingredients: [
+      { item: 'part_deimos_plate', amount: 4 },
+      { item: 'part_kin_rotor', amount: 2 },
+      { item: 'ammo_kin_spike', amount: 4 },
+    ],
+    accentColor: '#b8e617',
+  },
+  trooper: {
+    kind: 'trooper',
+    tier: 2,
+    code: 'FG-02',
+    playerName: 'FORGEGUARD STRIDER',
+    uescName: 'UESC SECURITY TROOPER',
+    roleSummary: 'Versatile ranged combat walker with plasma carbine',
+    playerHp: 135,
+    uescHp: 110,
+    moveSpeed: 4.2,
+    attackRangeM: 24,
+    detectRangeM: 26,
+    attackCooldownSec: 1.25,
+    unitDamage: 16,
+    buildingDamage: 22,
+    ranged: true,
+    buildTimeSec: 18,
+    ingredients: [
+      { item: 'part_trax_beam', amount: 4 },
+      { item: 'part_reinf_plate', amount: 4 },
+      { item: 'ammo_pulse', amount: 8 },
+    ],
+    accentColor: '#15d4b6',
+  },
+  siege_walker: {
+    kind: 'siege_walker',
+    tier: 5,
+    code: 'SB-05',
+    playerName: 'SIEGE BREACHER WALKER',
+    uescName: 'UESC SIEGE ENFORCER',
+    roleSummary: 'Heavy demolition walker — shreds UESC turrets, rigs & walls',
+    playerHp: 340,
+    uescHp: 300,
+    moveSpeed: 3.3,
+    attackRangeM: 28,
+    detectRangeM: 30,
+    attackCooldownSec: 1.65,
+    unitDamage: 28,
+    buildingDamage: 62,
+    ranged: true,
+    prioritizeBuildings: true,
+    buildTimeSec: 26,
+    ingredients: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'part_servo_motor', amount: 4 },
+      { item: 'ord_cluster', amount: 3 },
+    ],
+    accentColor: '#f97316',
+  },
+  apex_mech: {
+    kind: 'apex_mech',
+    tier: 7,
+    code: 'AM-08',
+    playerName: 'COMPILER APEX MECH',
+    uescName: 'UESC COLOSSUS MECH',
+    roleSummary: 'Towering endgame war-mech with twin heavy plasma cannons',
+    playerHp: 780,
+    uescHp: 680,
+    moveSpeed: 3.0,
+    attackRangeM: 34,
+    detectRangeM: 36,
+    attackCooldownSec: 1.1,
+    unitDamage: 46,
+    buildingDamage: 90,
+    ranged: true,
+    buildTimeSec: 38,
+    ingredients: [
+      { item: 'part_clad_cet', amount: 4 },
+      { item: 'elec_compute', amount: 2 },
+      { item: 'fuel_volt_bat', amount: 2 },
+    ],
+    accentColor: '#38bdf8',
+  },
+};
+
+export const UNIT_BLUEPRINT_ORDER: readonly EnemyKind[] = [
+  'spider_bot',
+  'trooper',
+  'siege_walker',
+  'apex_mech',
+];
+
+export function isUnitFabricatorIngredient(unitKind: EnemyKind, itemId: ItemId): boolean {
+  return COMBAT_UNIT_SPECS[unitKind].ingredients.some((i) => i.item === itemId);
+}
 
 export interface TurretAmmoProfile {
   itemId: ItemId;
@@ -111,14 +245,13 @@ export function getUnitTeam(unit: Pick<EnemyEntity, 'teamId'>): TeamId {
 
 export function getUnitDisplayName(unit: Pick<EnemyEntity, 'kind' | 'teamId'>): string {
   const team = getUnitTeam(unit);
-  if (team === 'player') {
-    return unit.kind === 'trooper' ? 'FORGEGUARD STRIDER' : 'RECON SKITTER DRONE';
-  }
-  return unit.kind === 'trooper' ? 'UESC SECURITY TROOPER' : 'ARACHNE SPIDER BOT';
+  const spec = COMBAT_UNIT_SPECS[unit.kind] ?? COMBAT_UNIT_SPECS.trooper;
+  return team === 'player' ? spec.playerName : spec.uescName;
 }
 
-export function getDefaultUnitMaxHp(kind: EnemyKind): number {
-  return kind === 'trooper' ? 110 : 55;
+export function getDefaultUnitMaxHp(kind: EnemyKind, teamId: TeamId = 'uesc'): number {
+  const spec = COMBAT_UNIT_SPECS[kind] ?? COMBAT_UNIT_SPECS.trooper;
+  return teamId === 'player' ? spec.playerHp : spec.uescHp;
 }
 
 /**
@@ -167,6 +300,8 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 340;
     case 'turret_rail':
       return 520;
+    case 'unit_fabricator':
+      return 480;
     case 'radar_tower':
       return 380;
     case 'turret_kinetic':

@@ -328,6 +328,7 @@ export function isOverclockable(type: BuildingType): boolean {
     isMinerType(type) ||
     type === 'fluid_extractor' ||
     type === 'well_pressurizer' ||
+    type === 'unit_fabricator' ||
     isProcessorBuilding(type)
   );
 }
@@ -501,6 +502,7 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   turret_kinetic: { demandMW: 8, capacityMW: 0, maxConnections: 1 },
   turret_rail: { demandMW: 28, capacityMW: 0, maxConnections: 1 },
   radar_tower: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
+  unit_fabricator: { demandMW: 35, capacityMW: 0, maxConnections: 1 },
   uesc_command_core: { demandMW: 0, capacityMW: 200, maxConnections: 0 },
   uesc_power_relay: { demandMW: 0, capacityMW: 100, maxConnections: 0 },
   uesc_node_extractor: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -1148,6 +1150,23 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_kin_rotor', amount: 2 },
     ],
   },
+  unit_fabricator: {
+    type: 'unit_fabricator',
+    code: 'UF-01',
+    name: 'Unit Fabricator Bay UF-01',
+    faction: 'TRAXUS',
+    category: 'defense',
+    tier: 2,
+    specs: '35 MW • 3 Belt In • Autonomous Robot Army',
+    shortDesc: 'Belt-fed robotics hangar manufacturing Skitter Drones, ForgeGuard Striders, Siege Breachers & Compiler Apex Mechs. Command squads from 02 TACTICAL MAP.',
+    color: '#b8e617',
+    costs: [
+      { item: 'part_reinf_plate', amount: 6 },
+      { item: 'part_trax_beam', amount: 4 },
+      { item: 'part_kin_rotor', amount: 4 },
+      { item: 'part_cond_cable', amount: 8 },
+    ],
+  },
   uesc_command_core: {
     type: 'uesc_command_core',
     code: 'HQ-07',
@@ -1412,6 +1431,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   turret_kinetic: { width: 2, depth: 2 },
   turret_rail: { width: 3, depth: 3 },
   radar_tower: { width: 3, depth: 3 },
+  unit_fabricator: { width: 4, depth: 5 },
   uesc_command_core: { width: 4, depth: 4 },
   uesc_power_relay: { width: 2, depth: 2 },
   uesc_node_extractor: { width: 3, depth: 3, centered: true },
@@ -1551,6 +1571,11 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   turret_kinetic: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
   turret_rail: [{ side: 'back', lx: 1, kind: 'in', media: 'belt' }],
   radar_tower: [],
+  unit_fabricator: [
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 3, kind: 'in', media: 'belt' },
+  ],
   uesc_command_core: [],
   uesc_power_relay: [],
   uesc_node_extractor: [],

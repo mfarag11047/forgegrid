@@ -18,6 +18,7 @@ import {
   resolveEnemyMovement,
 } from './collision';
 import {
+  COMBAT_UNIT_SPECS,
   computeSalvageRefund,
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
@@ -27,6 +28,8 @@ import {
   hasSalvageItems,
   isTurretAmmoAccepted,
   isTurretType,
+  isUnitFabricatorIngredient,
+  MAX_FRIENDLY_ARMY_UNITS,
   TURRET_SPECS,
 } from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
@@ -296,6 +299,7 @@ export class FactorySimulation {
       teamId,
       hp: maxHp,
       maxHp,
+      ...(type === 'unit_fabricator' ? { unitBlueprintId: 'spider_bot' as const, unitsDeployed: 0 } : {}),
     };
   }
 
@@ -1679,6 +1683,20 @@ export class FactorySimulation {
           return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into ${BUILDINGS[b.type].name}` };
         }
 
+        if (b.type === 'unit_fabricator') {
+          const bpKind = b.unitBlueprintId ?? 'spider_bot';
+          if (!isUnitFabricatorIngredient(bpKind, cmd.item)) {
+            return { ok: false, message: `Current blueprint (${COMBAT_UNIT_SPECS[bpKind].playerName}) does not use ${itemLabel(cmd.item)}` };
+          }
+          const cur = b.inputs[cmd.item] ?? 0;
+          const room = Math.max(0, MAX_MACHINE_BUFFER - cur);
+          const loadAmt = Math.min(amt, room);
+          if (loadAmt <= 0) return { ok: false, message: 'Fabricator input buffer full' };
+          this.removeItem(p.inventory, cmd.item, loadAmt);
+          this.addItem(b.inputs, cmd.item, loadAmt);
+          return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into UF-01 Bay` };
+        }
+
         if (
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
@@ -2392,6 +2410,39 @@ export class FactorySimulation {
             : { ok: false, message: 'Could not launch UESC raid (no core or no player buildings)' };
         }
       }
+
+      case 'SET_UNIT_BLUEPRINT': {
+        const p = this.state.players[cmd.playerId];
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!p || !b || b.type !== 'unit_fabricator') {
+          return { ok: false, message: 'Invalid Unit Fabricator Bay' };
+        }
+        if (areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot configure hostile fabricator' };
+        }
+        // Refund any buffered ingredients cleanly back to player inventory when switching unit blueprints
+        for (const [itemId, count] of Object.entries(b.inputs)) {
+          if (count && count > 0) this.addItem(p.inventory, itemId as ItemId, count);
+        }
+        b.inputs = {};
+        b.craftProgress = 0;
+        b.unitBlueprintId = cmd.unitKind;
+        return { ok: true, message: `UF-01 Blueprint set to ${COMBAT_UNIT_SPECS[cmd.unitKind].playerName}` };
+      }
+
+      case 'SET_UNIT_RALLY': {
+        const p = this.state.players[cmd.playerId];
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!p || !b || b.type !== 'unit_fabricator') {
+          return { ok: false, message: 'Invalid Unit Fabricator Bay' };
+        }
+        b.unitRallyX = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.rallyX));
+        b.unitRallyZ = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.rallyZ));
+        return {
+          ok: true,
+          message: `UF-01 Rally set to (${Math.round(b.unitRallyX)}, ${Math.round(b.unitRallyZ)})`,
+        };
+      }
     }
   }
 
@@ -2423,6 +2474,8 @@ export class FactorySimulation {
         this.tickMerger(b);
       } else if (b.type === 'fission_reactor') {
         this.tryPushOutput(b);
+      } else if (b.type === 'unit_fabricator') {
+        this.tickUnitFabricator(b, dt);
       }
     }
 
@@ -2591,7 +2644,7 @@ export class FactorySimulation {
     isRaider?: boolean;
   }): EnemyEntity {
     const id = `unit_${this.state.nextEntityId++}`;
-    const maxHp = getDefaultUnitMaxHp(opts.kind);
+    const maxHp = getDefaultUnitMaxHp(opts.kind, opts.teamId);
     const unit: EnemyEntity = {
       id,
       kind: opts.kind,
@@ -2809,13 +2862,14 @@ export class FactorySimulation {
       }
 
       const myTeam = getUnitTeam(e);
-      const isTrooper = e.kind === 'trooper';
+      const spec = COMBAT_UNIT_SPECS[e.kind] ?? COMBAT_UNIT_SPECS.trooper;
+      const isTrooper = spec.ranged;
       const hasOrder = e.orderX !== undefined && e.orderZ !== undefined;
       const isRaider = Boolean(e.isRaider);
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
 
       // Tight territorial tether for passive patrol guards; ordered squads & raiders roam freely!
-      const detectRange = isTrooper ? 26 : 22;
+      const detectRange = spec.detectRangeM;
       const maxChaseRadius = e.patrolRadius + (isTrooper ? 12 : 10);
       const zoneAggroRadius = maxChaseRadius + (isTrooper ? 8 : 5);
 
@@ -3092,7 +3146,7 @@ export class FactorySimulation {
             moveWithinZone(rx, rz, 2.35);
           }
 
-          if (mobileDist <= 24 && e.attackCooldown <= 0) {
+          if (mobileDist <= spec.attackRangeM && e.attackCooldown <= 0) {
             const torsoBlocked = raycastCombatObstacles(
               this.state,
               e.x,
@@ -3118,10 +3172,10 @@ export class FactorySimulation {
                 : null;
 
             if (torsoBlocked === null || headBlocked === null) {
-              e.attackCooldown = 1.3;
+              e.attackCooldown = spec.attackCooldownSec;
               e.attackAnim = 0.28;
               e.lastShotTick = this.state.tick;
-              const spread = mobileDist > 16 ? 0.5 : 0.2;
+              const spread = mobileDist > 16 ? 0.45 : 0.18;
               const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
               const frac = hash - Math.floor(hash);
               const aimY = torsoBlocked === null ? mobileTargetY - 0.08 : mobileTargetY + 0.1;
@@ -3150,11 +3204,11 @@ export class FactorySimulation {
                 e.lastShotTargetZ = shotZ;
                 if (mobileTargetKind === 'player' && targetPlayer) {
                   if (mobileDist <= 18 || frac > 0.28) {
-                    this.damagePlayer(targetPlayer, 12);
+                    this.damagePlayer(targetPlayer, Math.max(10, Math.round(spec.unitDamage * 0.75)));
                   }
                 } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
-                  if (mobileDist <= 20 || frac > 0.2) {
-                    targetUnit.hp = Math.max(0, targetUnit.hp - 15);
+                  if (mobileDist <= spec.attackRangeM || frac > 0.18) {
+                    targetUnit.hp = Math.max(0, targetUnit.hp - spec.unitDamage);
                     targetUnit.hitFlash = 0.18;
                     targetUnit.perception = 1.0;
                     targetUnit.alertState = 'combat';
@@ -3210,17 +3264,17 @@ export class FactorySimulation {
         continue;
       }
 
-      // --- ASSAULT HOSTILE BUILDINGS / STRUCTURES (Raiders & Assault Orders) ---
-      if (targetBld && (isRaider || targetBld.dist <= (isTrooper ? 20 : 12))) {
+      // --- ASSAULT HOSTILE BUILDINGS / STRUCTURES (Raiders, Siege Walkers & Assault Orders) ---
+      if (targetBld && (isRaider || spec.prioritizeBuildings || targetBld.dist <= (isTrooper ? spec.attackRangeM : 12))) {
         const bdx = targetBld.x - e.x;
         const bdz = targetBld.z - e.z;
         e.yaw = Math.atan2(bdx, bdz);
         e.alertState = 'combat';
-        const fireRange = isTrooper ? 17.5 + targetBld.radius : targetBld.radius + 1.65;
+        const fireRange = isTrooper ? Math.max(17.5, spec.attackRangeM - 4) + targetBld.radius : targetBld.radius + 1.65;
         if (targetBld.dist > fireRange) {
-          moveStep(bdx, bdz, isTrooper ? 4.1 : 6.0);
+          moveStep(bdx, bdz, spec.moveSpeed);
         } else if (e.attackCooldown <= 0) {
-          e.attackCooldown = isTrooper ? 1.3 : 1.0;
+          e.attackCooldown = spec.attackCooldownSec;
           e.attackAnim = 0.3;
           if (isTrooper) {
             e.lastShotTick = this.state.tick;
@@ -3228,7 +3282,7 @@ export class FactorySimulation {
             e.lastShotTargetY = targetBld.y;
             e.lastShotTargetZ = targetBld.z;
           }
-          const bldDmg = isTrooper ? 18 : 15;
+          const bldDmg = spec.buildingDamage;
           if (targetBld.kind === 'building') {
             this.damageBuilding(targetBld.key, bldDmg);
           } else {
@@ -3250,7 +3304,7 @@ export class FactorySimulation {
           e.orderZ = undefined;
         } else {
           e.yaw = Math.atan2(odx, odz);
-          moveStep(odx, odz, isTrooper ? 4.4 : 6.2);
+          moveStep(odx, odz, spec.moveSpeed);
         }
         continue;
       }
@@ -3847,6 +3901,60 @@ export class FactorySimulation {
     this.tryPushOutput(b);
   }
 
+  private tickUnitFabricator(b: BuildingEntity, dt: number): void {
+    if (b.powerStatus !== 'powered') return;
+    const bpKind = b.unitBlueprintId ?? 'spider_bot';
+    const spec = COMBAT_UNIT_SPECS[bpKind];
+    if (!spec) return;
+
+    const myTeam = b.teamId ?? 'player';
+    let teamUnitCount = 0;
+    for (const u of Object.values(this.state.enemies)) {
+      if (getUnitTeam(u) === myTeam) teamUnitCount++;
+    }
+    if (teamUnitCount >= MAX_FRIENDLY_ARMY_UNITS) {
+      b.craftProgress = Math.min(b.craftProgress, spec.buildTimeSec * 0.99);
+      return;
+    }
+
+    const hasInputs = spec.ingredients.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount);
+    if (!hasInputs) {
+      b.craftProgress = Math.min(b.craftProgress, spec.buildTimeSec);
+      return;
+    }
+
+    b.craftProgress += dt * getOverclockSpeedMult(b.overclockCores);
+    if (b.craftProgress >= spec.buildTimeSec) {
+      b.craftProgress -= spec.buildTimeSec;
+      for (const ing of spec.ingredients) {
+        this.removeItem(b.inputs, ing.item, ing.amount);
+      }
+
+      // Deploy physical combat robot straight out of the front bay exit ramp (-Z local)
+      const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const fwd = dirDelta(b.dir);
+      const right = dirDelta(((b.dir + 1) % 4) as Dir);
+      const deployedIdx = b.unitsDeployed ?? 0;
+      const spreadLat = ((deployedIdx % 5) - 2) * 1.45;
+      const spawnX = center.cx + fwd.dx * 6.2 + right.dx * spreadLat;
+      const spawnZ = center.cz + fwd.dz * 6.2 + right.dz * spreadLat;
+
+      const rallyX = b.unitRallyX ?? spawnX + fwd.dx * 3.5;
+      const rallyZ = b.unitRallyZ ?? spawnZ + fwd.dz * 3.5;
+
+      this.spawnCombatUnit({
+        kind: bpKind,
+        teamId: myTeam,
+        x: spawnX,
+        z: spawnZ,
+        orderX: rallyX,
+        orderZ: rallyZ,
+        guardLabel: `${spec.code} Fabricated Unit`,
+      });
+      b.unitsDeployed = deployedIdx + 1;
+    }
+  }
+
   private tickProcessor(b: BuildingEntity, dt: number): void {
     const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
     if (recipe && b.powerStatus === 'powered') {
@@ -4161,6 +4269,15 @@ export class FactorySimulation {
       const maxPerType = TURRET_SPECS[target.type].maxAmmoPerType;
       const current = target.inputs[item] ?? 0;
       if (current >= maxPerType) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
+    }
+
+    if (target.type === 'unit_fabricator') {
+      const bpKind = target.unitBlueprintId ?? 'spider_bot';
+      if (!isUnitFabricatorIngredient(bpKind, item)) return false;
+      const current = target.inputs[item] ?? 0;
+      if (current >= MAX_MACHINE_BUFFER) return false;
       this.addItem(target.inputs, item, 1);
       return true;
     }

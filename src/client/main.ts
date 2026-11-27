@@ -534,6 +534,30 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   transport.sendCommand({ type: 'TRIGGER_UESC_STEP', playerId: transport.localPlayerId, action: 'expand' });
+} else if (searchParams.get('spawn') === 'army_bay' && defaultGameMode === 'sandbox') {
+  // Phase 4 Army Bay Dev Preview: UF-01 Unit Fabricator Bay + all 4 friendly combat robot tiers lined up in front!
+  const sx = 12.0;
+  const sz = 26.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.0;
+  controller.pitch = -0.12;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'unit_fabricator', gx: 4, gz: 4, dir: 2 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'coal_generator', gx: 12, gz: 5, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 10, gz: 10, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 13, gz: 10, dir: 0 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 10, gz: 10, item: 'fuel_biocell', amount: 10 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 13, gz: 10, item: 'fuel_biocell', amount: 10 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole', gx: 9, gz: 8, dir: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 10, fromGz: 10, toGx: 9, toGz: 8 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 13, fromGz: 10, toGx: 9, toGz: 8 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 9, fromGz: 8, toGx: 4, toGz: 4 });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'player', x: 6.0, z: 16.0, guardLabel: 'SK-01 Recon Skitter' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 10.0, z: 16.0, guardLabel: 'FG-02 ForgeGuard Strider' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'siege_walker', teamId: 'player', x: 14.0, z: 16.0, guardLabel: 'SB-05 Siege Breacher' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'apex_mech', teamId: 'player', x: 19.0, z: 16.0, guardLabel: 'AM-08 Compiler Apex Mech' });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

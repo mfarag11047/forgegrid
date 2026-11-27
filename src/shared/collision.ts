@@ -994,6 +994,12 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 12.6;
       break;
+    case 'unit_fabricator':
+      halfX = 3.6;
+      halfZ = 4.4;
+      useCustomHalfExtents = true;
+      height = 6.2;
+      break;
     case 'uesc_command_core':
       halfX = 3.65;
       halfZ = 3.65;

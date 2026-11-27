@@ -274,8 +274,10 @@
                 <span id="map-hud-explored" class="map-hud-pill teal">RECON 0%</span>
               </div>
 
-              <!-- Top-Right Zoom & Center Controls -->
+              <!-- Top-Right Zoom, Center & Squad Command Controls -->
               <div class="map-controls-bar">
+                <button id="map-btn-box-select" class="map-ctrl-btn wide" title="Toggle Box-Select Mode for Friendly Units">☐ Box Select</button>
+                <button id="map-btn-select-all" class="map-ctrl-btn wide" title="Select All Friendly Combat Units">★ Select All (0)</button>
                 <button id="map-btn-zoom-in" class="map-ctrl-btn" title="Zoom In">+</button>
                 <button id="map-btn-zoom-out" class="map-ctrl-btn" title="Zoom Out">&minus;</button>
                 <button id="map-btn-center" class="map-ctrl-btn wide" title="Center on Runner">◎ Center</button>
@@ -287,7 +289,7 @@
             </div>
 
             <div class="map-viewport-footer">
-              <span id="map-viewport-hint"><strong>DRAG</strong> Pan &nbsp;•&nbsp; <strong>SCROLL</strong> Zoom &nbsp;•&nbsp; <strong>CLICK</strong> Set Compass Pin &nbsp;•&nbsp; <strong>RMB</strong> Clear Pin</span>
+              <span id="map-viewport-hint"><strong>CLICK</strong> Unit / Pin &nbsp;•&nbsp; <strong>SHIFT+DRAG</strong> Box-Select Squad &nbsp;•&nbsp; <strong>RMB</strong> Order Selected Units / Clear Pin &nbsp;•&nbsp; <strong>SCROLL</strong> Zoom</span>
               <span class="map-topo-note">UNEXPLORED = ORBITAL TOPOGRAPHY</span>
             </div>
           </div>

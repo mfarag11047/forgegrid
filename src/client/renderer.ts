@@ -2002,6 +2002,10 @@ export class WorldRenderer {
           entry.animPart.position.y = 4.6 + Math.sin(timeSec * 2.6) * 0.24;
         } else if (b.type === 'uesc_node_extractor') {
           entry.animPart.rotation.y = timeSec * 6.5;
+        } else if (b.type === 'unit_fabricator') {
+          if (b.powerStatus === 'powered') {
+            entry.animPart.position.z = 3.5 + Math.sin(timeSec * 1.45) * 1.9;
+          }
         } else if (isTurretType(b.type)) {
           const bRotY = -b.dir * (Math.PI / 2);
           if (b.turretYaw !== undefined) {
@@ -2241,6 +2245,7 @@ export class WorldRenderer {
       turret_kinetic: 2.15,
       turret_rail: 2.95,
       radar_tower: 10.6,
+      unit_fabricator: 6.05,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.5,
       uesc_node_extractor: 6.1,
@@ -15483,6 +15488,98 @@ export class WorldRenderer {
       rdLed.position.set(cx, 2.25, cz - 2.42);
       group.add(rdLed);
       led = rdLed;
+    } else if (type === 'unit_fabricator') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 4: UNIT FABRICATOR BAY (UF-01) — 4×5 footprint, ~6.2m tall
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+9.0] (cz = +4.0)
+      // 3 rear belt inputs on back (z=+9.0) at lx=1, 2, 3 (x=2, 4, 6); open exit bay on front (z=-1.0)
+      // =========================================================================
+      const cx = 3.0;
+      const cz = 4.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#161c26', roughness: 0.42, metalness: 0.72 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.14 });
+      const limeGlowMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 1.3,
+        roughness: 0.22,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'UF-01',
+        subcode: 'TRAXUS // ROBOTICS',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.28 });
+
+      // Heavy concrete-steel hangar deck floor
+      const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.42, 9.6), darkSteelMat);
+      floorDeck.position.set(cx, 0.21, cz);
+      floorDeck.receiveShadow = true;
+      group.add(floorDeck);
+
+      // Left & right armored side walls with UF-01 stencil signage
+      for (const sx of [-3.35, 3.35]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.85, 5.2, 8.8), panelMat);
+        wall.position.set(cx + sx, 2.8, cz);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        group.add(wall);
+      }
+
+      // Rear bulkhead wall + 3 Signal Orange conveyor belt intake chutes aligned to lx=1, 2, 3 (x=2, 4, 6; z=8.85)
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.4, 5.2, 0.9), carbonMat);
+      backWall.position.set(cx, 2.8, 8.35);
+      backWall.castShadow = true;
+      group.add(backWall);
+
+      for (const bx of [2.0, 4.0, 6.0]) {
+        const chute = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.25, 0.72), darkSteelMat);
+        chute.position.set(bx, 0.85, 8.75);
+        group.add(chute);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.22, 0.2), orangeMat);
+        lip.position.set(bx, 1.38, 9.02);
+        group.add(lip);
+      }
+
+      // Chalk-White overhead vaulted hangar roof + Acid-Lime front portal arch
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.72, 9.2), chalkMat);
+      roof.position.set(cx, 5.72, cz);
+      roof.castShadow = true;
+      group.add(roof);
+
+      const frontArch = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.32, 0.36), limeGlowMat);
+      frontArch.position.set(cx, 5.2, -0.62);
+      group.add(frontArch);
+
+      // Overhead traveling robotics welder gantry crane (dynamic animPart!)
+      const gantry = new THREE.Group();
+      gantry.position.set(cx, 4.65, 3.5);
+      gantry.userData.dynamic = true;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.32, 0.45), orangeMat);
+      gantry.add(beam);
+      for (const armX of [-1.2, 1.2]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.45, 0.24), darkSteelMat);
+        arm.position.set(armX, -0.78, 0);
+        gantry.add(arm);
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), limeGlowMat);
+        tip.position.set(armX, -1.52, 0);
+        gantry.add(tip);
+      }
+      group.add(gantry);
+      animPart = gantry;
+
+      const ufLed = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 0.18, 0.16),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, emissive: MARATHON_PALETTE.acidLime, emissiveIntensity: 1.6 })
+      );
+      ufLed.position.set(cx, 5.9, -0.64);
+      group.add(ufLed);
+      led = ufLed;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
@@ -19448,6 +19545,7 @@ export class WorldRenderer {
       turret_kinetic: { azimuthDeg: 38, elev: 0.42, zoom: 1.48 },
       turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
+      unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },
@@ -20270,13 +20368,16 @@ export class WorldRenderer {
 
       const teamId = getUnitTeam(e);
       let entry = this.enemyMeshes.get(id);
-      if (entry && entry.teamId !== teamId) {
+      if (entry && (entry.teamId !== teamId || entry.kind !== e.kind)) {
         this.scene.remove(entry.group);
         this.enemyMeshes.delete(id);
         entry = undefined;
       }
       if (!entry) {
-        entry = e.kind === 'trooper' ? this.createTrooperMesh(id, teamId) : this.createSpiderBotMesh(id, teamId);
+        entry =
+          e.kind === 'spider_bot'
+            ? this.createSpiderBotMesh(id, teamId)
+            : this.createTrooperMesh(id, teamId, e.kind);
         entry.renderX = e.x;
         entry.renderY = e.y;
         entry.renderZ = e.z;
@@ -20403,7 +20504,7 @@ export class WorldRenderer {
       entry.bodyPivot.position.x = 0;
       entry.bodyPivot.position.z = 0;
 
-      if (e.kind === 'trooper') {
+      if (e.kind !== 'spider_bot') {
         if (isStunned) {
           // Electrical stun convulsion: crouched rigid posture + rapid high-frequency electrocution twitch!
           const jx = Math.sin(timeSec * 62 + entry.phaseSeed) * 0.04;
@@ -20492,11 +20593,22 @@ export class WorldRenderer {
           } else {
             muzzlePos.set(entry.renderX, entry.renderY + 1.55, entry.renderZ);
           }
+          const shotColor =
+            e.kind === 'apex_mech'
+              ? isFriendly
+                ? '#38bdf8'
+                : '#ff1e4d'
+              : e.kind === 'siege_walker'
+                ? '#f97316'
+                : isFriendly
+                  ? '#15d4b6'
+                  : '#ff2255';
+          const shotThick = e.kind === 'apex_mech' ? 0.11 : e.kind === 'siege_walker' ? 0.085 : 0.055;
           this.spawnWeaponTracer(
             muzzlePos,
             new THREE.Vector3(e.lastShotTargetX, e.lastShotTargetY, e.lastShotTargetZ),
-            isFriendly ? '#15d4b6' : '#ff2255',
-            0.055
+            shotColor,
+            shotThick
           );
         }
       } else {
@@ -20785,46 +20897,58 @@ export class WorldRenderer {
    * articulated hip + knee joints & waist torso pivot, cantilevered boxy head block with
    * 3-state optical eye sigil + Lens Flare pop!
    */
-  private createTrooperMesh(enemyId: string, teamId: TeamId = 'uesc') {
+  private createTrooperMesh(
+    enemyId: string,
+    teamId: TeamId = 'uesc',
+    variant: 'trooper' | 'siege_walker' | 'apex_mech' = 'trooper'
+  ) {
     const isFriendly = teamId === 'player';
+    const isSiege = variant === 'siege_walker';
+    const isApex = variant === 'apex_mech';
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
 
     const chestTex = createMarathonPanelTexture({
-      bg: isFriendly ? '#eceff2' : '#1c2c54',
-      fg: isFriendly ? '#14181f' : '#eceff2',
-      accent: isFriendly ? '#b8e617' : '#3b5ba5',
-      code: isFriendly ? 'FG' : 'R',
-      subcode: isFriendly ? 'FORGE // ALLY' : 'UESC // SEC',
+      bg: isApex ? '#141a24' : isSiege ? '#232830' : isFriendly ? '#eceff2' : '#1c2c54',
+      fg: isFriendly && !isApex && !isSiege ? '#14181f' : '#eceff2',
+      accent: isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#b8e617' : '#3b5ba5',
+      code: isApex ? 'AM' : isSiege ? 'SB' : isFriendly ? 'FG' : 'R',
+      subcode: isApex ? 'APEX // MECH' : isSiege ? 'SIEGE // WALKER' : isFriendly ? 'FORGE // ALLY' : 'UESC // SEC',
       dotGrid: true,
     });
     const headTex = createMarathonPanelTexture({
       bg: isFriendly ? '#1d2430' : '#161b24',
       fg: '#eceff2',
-      accent: isFriendly ? '#15d4b6' : '#1c2c54',
-      code: isFriendly ? 'ALLY' : 'UESC',
-      subcode: isFriendly ? 'STRIDER-01' : 'UNIT-06',
+      accent: isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#15d4b6' : '#1c2c54',
+      code: isApex ? 'APEX' : isSiege ? 'SIEGE' : isFriendly ? 'ALLY' : 'UESC',
+      subcode: isApex ? 'UNIT-08' : isSiege ? 'UNIT-05' : isFriendly ? 'STRIDER-01' : 'UNIT-06',
     });
 
-    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.38, metalness: isFriendly ? 0.22 : 0.38 });
+    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.36, metalness: isApex ? 0.45 : isFriendly ? 0.22 : 0.38 });
     const navySolid = new THREE.MeshStandardMaterial({
-      color: isFriendly ? '#dce2e8' : '#1b2c52',
+      color: isApex ? '#e2e8f0' : isSiege ? '#2e3642' : isFriendly ? '#dce2e8' : '#1b2c52',
       roughness: 0.42,
-      metalness: isFriendly ? 0.2 : 0.35,
+      metalness: isApex ? 0.38 : isFriendly ? 0.2 : 0.35,
     });
     const darkCarbon = new THREE.MeshStandardMaterial({ color: '#12161e', roughness: 0.55, metalness: 0.45 });
     const slateJoint = new THREE.MeshStandardMaterial({ color: '#2b3340', roughness: 0.65, metalness: 0.35 });
+    const trimHex = isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#b8e617' : '#dce4ef';
     const whiteTrim = new THREE.MeshStandardMaterial({
-      color: isFriendly ? '#b8e617' : '#dce4ef',
-      emissive: isFriendly ? '#b8e617' : '#000000',
-      emissiveIntensity: isFriendly ? 0.22 : 0,
-      roughness: 0.42,
-      metalness: 0.15,
+      color: trimHex,
+      emissive: isFriendly || isApex || isSiege ? trimHex : '#000000',
+      emissiveIntensity: isApex ? 0.55 : isSiege ? 0.35 : isFriendly ? 0.22 : 0,
+      roughness: 0.36,
+      metalness: 0.18,
     });
     const headMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.42, metalness: 0.35 });
     const armorMats = [navyArmor, navySolid, darkCarbon, headMat];
 
     const bodyPivot = new THREE.Group();
+    if (isSiege) {
+      bodyPivot.scale.set(1.38, 1.32, 1.38);
+    } else if (isApex) {
+      bodyPivot.scale.set(1.86, 1.82, 1.86);
+    }
     group.add(bodyPivot);
 
     // Articulated Armored Legs (Separate Hip + Knee Hinges for Natural Bipedal Gait)
@@ -20974,7 +21098,8 @@ export class WorldRenderer {
     upperBody.add(flareMesh);
 
     // Floating HP Bar + Electrical Stun Badge & Crackling Stun Cage VFX
-    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(2.62);
+    const hpBarHeight = isApex ? 4.45 : isSiege ? 3.35 : 2.62;
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(hpBarHeight);
     group.add(hpBarGroup);
     const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.68, 1.38);
     bodyPivot.add(stunVfxGroup);
@@ -20982,7 +21107,7 @@ export class WorldRenderer {
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
     return {
       group,
-      kind: 'trooper' as const,
+      kind: variant,
       teamId,
       eyeMat,
       flareMesh,

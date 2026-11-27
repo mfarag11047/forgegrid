@@ -83,6 +83,7 @@ export type BuildingType =
   | 'turret_kinetic'
   | 'turret_rail'
   | 'radar_tower'
+  | 'unit_fabricator'
   | 'uesc_command_core'
   | 'uesc_power_relay'
   | 'uesc_node_extractor'
@@ -338,9 +339,16 @@ export interface BuildingEntity {
   turretLastAmmo?: ItemId;
   /** Cumulative hostile units neutralized by this turret */
   turretKills?: number;
+  /** Active combat unit blueprint selected in a belt-fed UF-01 Unit Fabricator */
+  unitBlueprintId?: EnemyKind;
+  /** Optional custom staging/rally world coordinates for newly fabricated friendly units */
+  unitRallyX?: number;
+  unitRallyZ?: number;
+  /** Cumulative combat units deployed by this Unit Fabricator */
+  unitsDeployed?: number;
 }
 
-export type EnemyKind = 'trooper' | 'spider_bot';
+export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
 export type EnemyAlertState = 'neutral' | 'suspicious' | 'combat';
 
 export interface EnemyEntity {
@@ -639,7 +647,9 @@ export type GameCommand =
       damage: number;
       weapon: 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle';
     }
-  | { type: 'TRIGGER_UESC_STEP'; playerId: string; action: 'expand' | 'raid' };
+  | { type: 'TRIGGER_UESC_STEP'; playerId: string; action: 'expand' | 'raid' }
+  | { type: 'SET_UNIT_BLUEPRINT'; playerId: string; gx: number; gz: number; unitKind: EnemyKind }
+  | { type: 'SET_UNIT_RALLY'; playerId: string; gx: number; gz: number; rallyX: number; rallyZ: number };
 
 export interface CommandResult {
   ok: boolean;

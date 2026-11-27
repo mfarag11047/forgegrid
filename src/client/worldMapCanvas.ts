@@ -173,11 +173,21 @@ export class WorldMapRenderer {
 
   // Drag / pointer interaction state
   private isDragging = false;
+  private isBoxSelecting = false;
+  private boxStartX = 0;
+  private boxStartY = 0;
+  private boxCurX = 0;
+  private boxCurY = 0;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragOriginCenterX = 0;
   private dragOriginCenterZ = 0;
   private dragMovedPx = 0;
+
+  // Phase 4 RTS Squad Selection & Move/Attack-Move Order state
+  public selectedUnitIds = new Set<string>();
+  public boxSelectMode = false;
+  private orderPulse: { wx: number; wz: number; startedAt: number } | null = null;
 
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
@@ -192,9 +202,50 @@ export class WorldMapRenderer {
     private canvas: HTMLCanvasElement,
     private tracker: WorldMapTracker,
     private onHoverChange: (info: MapHoverInfo | null) => void,
-    private onWaypointChange: (wp: MapWaypoint | null) => void
+    private onWaypointChange: (wp: MapWaypoint | null) => void,
+    private onUnitsOrdered?: (unitIds: string[], wx: number, wz: number) => void,
+    private onSelectionChange?: (selectedCount: number) => void
   ) {
     this.bindEvents();
+  }
+
+  public setBoxSelectMode(enabled: boolean): void {
+    this.boxSelectMode = enabled;
+    this.canvas.style.cursor = enabled ? 'cell' : 'crosshair';
+  }
+
+  public selectAllFriendlyUnits(): number {
+    this.selectedUnitIds.clear();
+    if (this.lastWorldState) {
+      for (const u of Object.values(this.lastWorldState.enemies)) {
+        if (getUnitTeam(u) === 'player') {
+          this.selectedUnitIds.add(u.id);
+        }
+      }
+    }
+    this.onSelectionChange?.(this.selectedUnitIds.size);
+    this.redrawImmediate();
+    return this.selectedUnitIds.size;
+  }
+
+  public clearUnitSelection(): void {
+    if (this.selectedUnitIds.size === 0) return;
+    this.selectedUnitIds.clear();
+    this.onSelectionChange?.(0);
+    this.redrawImmediate();
+  }
+
+  private pruneDeadSelectedUnits(): void {
+    if (!this.lastWorldState || this.selectedUnitIds.size === 0) return;
+    let changed = false;
+    for (const uid of [...this.selectedUnitIds]) {
+      const u = this.lastWorldState.enemies[uid];
+      if (!u || getUnitTeam(u) !== 'player') {
+        this.selectedUnitIds.delete(uid);
+        changed = true;
+      }
+    }
+    if (changed) this.onSelectionChange?.(this.selectedUnitIds.size);
   }
 
   private bindEvents(): void {
@@ -214,8 +265,36 @@ export class WorldMapRenderer {
     }, { passive: false });
 
     this.canvas.addEventListener('mousedown', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
       if (e.button === 2) {
         e.preventDefault();
+        this.pruneDeadSelectedUnits();
+        if (this.selectedUnitIds.size > 0 && this.onUnitsOrdered) {
+          let { wx, wz } = this.screenToWorld(sx, sy, rect.width, rect.height);
+          // Snap neatly onto a hostile UESC Core/Rig if right-clicking directly near it
+          if (this.lastWorldState) {
+            for (const b of Object.values(this.lastWorldState.buildings)) {
+              if ((b.teamId ?? 'player') !== 'uesc') continue;
+              if (b.type !== 'uesc_command_core' && b.type !== 'uesc_node_extractor') continue;
+              const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+              const bp = this.worldToScreen(c.cx, c.cz, rect.width, rect.height);
+              if (Math.hypot(bp.sx - sx, bp.sy - sy) <= 18) {
+                wx = c.cx;
+                wz = c.cz;
+                break;
+              }
+            }
+          }
+          const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
+          const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+          this.orderPulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+          this.onUnitsOrdered([...this.selectedUnitIds], clampedX, clampedZ);
+          this.redrawImmediate();
+          return;
+        }
         if (this.tracker.getWaypoint()) {
           this.tracker.setWaypoint(null);
           this.onWaypointChange(null);
@@ -224,6 +303,17 @@ export class WorldMapRenderer {
         return;
       }
       if (e.button !== 0) return;
+
+      if (this.boxSelectMode || e.shiftKey) {
+        this.isBoxSelecting = true;
+        this.boxStartX = sx;
+        this.boxStartY = sy;
+        this.boxCurX = sx;
+        this.boxCurY = sy;
+        this.dragMovedPx = 0;
+        return;
+      }
+
       this.isDragging = true;
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
@@ -236,6 +326,16 @@ export class WorldMapRenderer {
     window.addEventListener('mousemove', (e) => {
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (this.isBoxSelecting) {
+        const sx = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+        const sy = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+        this.boxCurX = sx;
+        this.boxCurY = sy;
+        this.dragMovedPx = Math.max(this.dragMovedPx, Math.hypot(sx - this.boxStartX, sy - this.boxStartY));
+        this.redrawImmediate();
+        return;
+      }
 
       if (this.isDragging) {
         const dx = e.clientX - this.dragStartX;
@@ -263,16 +363,44 @@ export class WorldMapRenderer {
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (this.isBoxSelecting && e.button === 0) {
+        this.isBoxSelecting = false;
+        const rect = this.canvas.getBoundingClientRect();
+        if (this.dragMovedPx >= 8 && this.lastWorldState) {
+          const minX = Math.min(this.boxStartX, this.boxCurX);
+          const maxX = Math.max(this.boxStartX, this.boxCurX);
+          const minY = Math.min(this.boxStartY, this.boxCurY);
+          const maxY = Math.max(this.boxStartY, this.boxCurY);
+          if (!e.shiftKey) this.selectedUnitIds.clear();
+          for (const u of Object.values(this.lastWorldState.enemies)) {
+            if (getUnitTeam(u) !== 'player') continue;
+            const p = this.worldToScreen(u.x, u.z, rect.width, rect.height);
+            if (p.sx >= minX && p.sx <= maxX && p.sy >= minY && p.sy <= maxY) {
+              this.selectedUnitIds.add(u.id);
+            }
+          }
+          this.onSelectionChange?.(this.selectedUnitIds.size);
+        } else {
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+            this.handleMapClick(sx, sy, rect.width, rect.height, e.shiftKey);
+          }
+        }
+        this.redrawImmediate();
+        return;
+      }
+
       if (!this.isDragging || e.button !== 0) return;
       this.isDragging = false;
-      this.canvas.style.cursor = 'crosshair';
+      this.canvas.style.cursor = this.boxSelectMode ? 'cell' : 'crosshair';
 
       if (this.dragMovedPx < 6) {
         const rect = this.canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
         if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
-          this.handleMapClick(sx, sy, rect.width, rect.height);
+          this.handleMapClick(sx, sy, rect.width, rect.height, e.shiftKey);
         }
       }
     });
@@ -2135,23 +2263,44 @@ export class WorldMapRenderer {
       if (p.sx < -16 || p.sx > viewW + 16 || p.sy < -16 || p.sy > viewH + 16) continue;
 
       if (isFriendly) {
+        const isSelected = this.selectedUnitIds.has(u.id);
         // Draw active order vector if marching to a waypoint
         if (u.orderX !== undefined && u.orderZ !== undefined) {
           const dest = this.worldToScreen(u.orderX, u.orderZ, viewW, viewH);
-          ctx.strokeStyle = 'rgba(184, 230, 23, 0.55)';
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = isSelected ? 'rgba(184, 230, 23, 0.88)' : 'rgba(184, 230, 23, 0.52)';
+          ctx.lineWidth = isSelected ? 1.8 : 1.2;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
           ctx.moveTo(p.sx, p.sy);
           ctx.lineTo(dest.sx, dest.sy);
           ctx.stroke();
           ctx.setLineDash([]);
+          ctx.fillStyle = '#b8e617';
+          ctx.beginPath();
+          ctx.arc(dest.sx, dest.sy, 2.4, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.fillStyle = '#b8e617';
+        const unitRad =
+          u.kind === 'apex_mech' ? 6.8 : u.kind === 'siege_walker' ? 5.8 : u.kind === 'trooper' ? 4.8 : 3.9;
+        if (isSelected) {
+          const pulse = 1 + 0.18 * Math.sin(nowSec * 8.0);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, (unitRad + 4.2) * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#b8e617';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, unitRad + 2.2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle =
+          u.kind === 'apex_mech' ? '#38bdf8' : u.kind === 'siege_walker' ? '#f97316' : '#b8e617';
         ctx.strokeStyle = '#0d1118';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, u.kind === 'trooper' ? 4.8 : 3.8, 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, unitRad, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else {
@@ -2177,6 +2326,37 @@ export class WorldMapRenderer {
         ctx.fill();
         ctx.stroke();
       }
+    }
+
+    // 4. Expanding Acid-Lime Order Confirmation Pulse when units are dispatched
+    if (this.orderPulse) {
+      const age = nowSec - this.orderPulse.startedAt;
+      if (age >= 0 && age <= 1.2) {
+        const u = age / 1.2;
+        const p = this.worldToScreen(this.orderPulse.wx, this.orderPulse.wz, viewW, viewH);
+        ctx.strokeStyle = `rgba(184, 230, 23, ${(1 - u) * 0.92})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, 6 + u * 26, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (age > 1.2) {
+        this.orderPulse = null;
+      }
+    }
+
+    // 5. Active RTS Box-Selection Drag Rectangle
+    if (this.isBoxSelecting && this.dragMovedPx >= 4) {
+      const bx = Math.min(this.boxStartX, this.boxCurX);
+      const by = Math.min(this.boxStartY, this.boxCurY);
+      const bw = Math.abs(this.boxCurX - this.boxStartX);
+      const bh = Math.abs(this.boxCurY - this.boxStartY);
+      ctx.fillStyle = 'rgba(184, 230, 23, 0.16)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = '#b8e617';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.setLineDash([]);
     }
 
     ctx.restore();
@@ -2428,7 +2608,37 @@ export class WorldMapRenderer {
     };
   }
 
-  private handleMapClick(sx: number, sy: number, viewW: number, viewH: number): void {
+  private handleMapClick(sx: number, sy: number, viewW: number, viewH: number, shiftHeld = false): void {
+    // 0. Check if clicking directly on a friendly combat unit to select/toggle it!
+    if (this.lastWorldState) {
+      let clickedUnitId: string | null = null;
+      let bestDistPx = 15;
+      for (const u of Object.values(this.lastWorldState.enemies)) {
+        if (getUnitTeam(u) !== 'player') continue;
+        const p = this.worldToScreen(u.x, u.z, viewW, viewH);
+        const d = Math.hypot(p.sx - sx, p.sy - sy);
+        if (d < bestDistPx) {
+          bestDistPx = d;
+          clickedUnitId = u.id;
+        }
+      }
+      if (clickedUnitId) {
+        if (shiftHeld) {
+          if (this.selectedUnitIds.has(clickedUnitId)) this.selectedUnitIds.delete(clickedUnitId);
+          else this.selectedUnitIds.add(clickedUnitId);
+        } else {
+          this.selectedUnitIds.clear();
+          this.selectedUnitIds.add(clickedUnitId);
+        }
+        this.onSelectionChange?.(this.selectedUnitIds.size);
+        this.redrawImmediate();
+        return;
+      } else if (this.boxSelectMode) {
+        this.clearUnitSelection();
+        return;
+      }
+    }
+
     const hover = this.hitTest(sx, sy, viewW, viewH);
 
     // If clicking right on an existing waypoint, toggle it off

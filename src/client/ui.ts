@@ -67,13 +67,16 @@ import {
 import { StreamingStats } from './chunkStreamer';
 import { GamepadFrameState, InputMode } from './gamepad';
 import {
+  COMBAT_UNIT_SPECS,
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getTurretTotalAmmo,
   getUnitTeam,
   isTurretType,
+  MAX_FRIENDLY_ARMY_UNITS,
   RADAR_TOWER_RANGE_M,
   TURRET_SPECS,
+  UNIT_BLUEPRINT_ORDER,
 } from '../shared/combatUnits';
 import { getBuildingCenterWorld } from '../shared/recipes';
 import { countUescAssets, getUescRelayEfficiency } from '../shared/uescCommander';
@@ -468,8 +471,47 @@ export class GameUI {
       this.mapCanvasEl,
       this.worldMap,
       (info) => this.renderMapTooltip(info),
-      (wp) => this.onMapWaypointChanged(wp)
+      (wp) => this.onMapWaypointChanged(wp),
+      (unitIds, wx, wz) => {
+        const res = this.transport.sendCommand({
+          type: 'ORDER_UNITS',
+          playerId: this.transport.localPlayerId,
+          unitIds,
+          targetX: wx,
+          targetZ: wz,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastMapSidebarSig = '';
+        this.renderMapSidebar();
+      },
+      (selectedCount) => {
+        this.updateMapSquadButtons(selectedCount);
+        this.lastMapSidebarSig = '';
+        this.renderMapSidebar();
+      }
     );
+
+    const boxSelectBtn = document.getElementById('map-btn-box-select');
+    if (boxSelectBtn) {
+      boxSelectBtn.addEventListener('click', () => {
+        const next = !this.mapRenderer.boxSelectMode;
+        this.mapRenderer.setBoxSelectMode(next);
+        boxSelectBtn.classList.toggle('active', next);
+        boxSelectBtn.textContent = next ? '☑ Box Select ON' : '☐ Box Select';
+        this.showToast(next ? 'Box-Select Mode ON — Drag over friendly units, RMB to order' : 'Pan Mode ON (Shift+Drag to Box-Select)');
+      });
+    }
+    const selectAllBtn = document.getElementById('map-btn-select-all');
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener('click', () => {
+        const count = this.mapRenderer.selectAllFriendlyUnits();
+        this.showToast(
+          count > 0
+            ? `Selected ${count} friendly unit${count === 1 ? '' : 's'} — Right-Click anywhere on the map to move/attack!`
+            : 'No friendly combat units deployed yet — build a UF-01 Unit Fabricator Bay!'
+        );
+      });
+    }
 
     document.getElementById('map-btn-zoom-in')!.addEventListener('click', () => {
       this.mapRenderer.zoomBy(1.3);
@@ -1305,6 +1347,17 @@ export class GameUI {
     }
   }
 
+  private updateMapSquadButtons(selectedCount?: number): void {
+    const state = this.transport.getWorldState();
+    const totalAllies = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const sel = selectedCount ?? this.mapRenderer.selectedUnitIds.size;
+    const btn = document.getElementById('map-btn-select-all');
+    if (btn) {
+      btn.textContent = sel > 0 ? `★ Selected ${sel}/${totalAllies}` : `★ Select All (${totalAllies})`;
+      btn.classList.toggle('active', sel > 0);
+    }
+  }
+
   private renderMapSidebar(): void {
     const scanned = this.worldMap.getScannedNodes();
     const wp = this.worldMap.getWaypoint();
@@ -1316,8 +1369,10 @@ export class GameUI {
     const assets = countUescAssets(state);
     const relay = getUescRelayEfficiency(state);
     const friendlyCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const selectedUnits = this.mapRenderer.selectedUnitIds.size;
+    this.updateMapSquadButtons(selectedUnits);
     const raidSecBucket = war ? Math.floor(war.nextRaidInSec / 5) : 0;
-    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${relay.activeRelays}|${friendlyCount}|${raidSecBucket}`;
+    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${relay.activeRelays}|${friendlyCount}|${selectedUnits}|${raidSecBucket}`;
     if (sig === this.lastMapSidebarSig) return;
     this.lastMapSidebarSig = sig;
 
@@ -1339,7 +1394,7 @@ export class GameUI {
         : `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(230,46,77,0.32)">
              <strong style="color:#ff6b81">WAR EFFORT (T${war.escalationTier})</strong> •
              ${war.elapsedSec < war.gracePeriodSec ? `<span style="color:#15d4b6">GRACE ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}</span>` : `<span style="color:#f97316">RAID ${fmtCountdown(war.nextRaidInSec)}</span>`}<br/>
-             UESC Rigs: <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Allies: <strong style="color:#b8e617">${friendlyCount}</strong>
+             UESC Rigs: <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Allies: <strong style="color:#b8e617">${friendlyCount}</strong>${selectedUnits > 0 ? ` <span style="color:#b8e617;font-weight:800">[${selectedUnits} SELECTED — RMB TO ORDER]</span>` : ''}
            </div>`
       : '';
 
@@ -2236,6 +2291,7 @@ export class GameUI {
       isProcessorBuilding(b.type) ||
       isTurretType(b.type) ||
       b.type === 'radar_tower' ||
+      b.type === 'unit_fabricator' ||
       b.type === 'sink'
     ) {
       let baseMW = POWER_SPECS[b.type].demandMW;
@@ -2280,6 +2336,8 @@ export class GameUI {
       this.renderTurretPanel(container, b, state);
     } else if (b.type === 'radar_tower') {
       this.renderRadarTowerPanel(container, b, state);
+    } else if (b.type === 'unit_fabricator') {
+      this.renderUnitFabricatorPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -4739,6 +4797,148 @@ export class GameUI {
     note.textContent =
       'Powered RD-01 Radar Towers project live hostile squad telemetry and coverage rings onto 02 TACTICAL MAP — even through unexplored Fog of War.';
     parent.appendChild(note);
+  }
+
+  private renderUnitFabricatorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const bpKind = b.unitBlueprintId ?? 'spider_bot';
+    const spec = COMBAT_UNIT_SPECS[bpKind];
+    const player = state.players[this.transport.localPlayerId];
+    const allyCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const pct = Math.min(100, Math.round((b.craftProgress / Math.max(0.1, spec.buildTimeSec)) * 100));
+
+    const header = document.createElement('div');
+    header.className = 'storage-topbar';
+    header.style.marginBottom = '10px';
+    header.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          🤖 FABRICATING: <strong style="color:${spec.accentColor}">${spec.code} ${spec.playerName}</strong> (${pct}%)
+        </div>
+        <div class="recipe-meta">
+          Army Cap: <strong>${allyCount}/${MAX_FRIENDLY_ARMY_UNITS}</strong> • Deployed: <strong>${b.unitsDeployed ?? 0}</strong> • Build Time: ${spec.buildTimeSec}s • 3 Rear Belt Inputs
+        </div>
+      </div>
+    `;
+    const mapBtn = document.createElement('button');
+    mapBtn.className = 'btn';
+    mapBtn.textContent = 'Command on Map';
+    mapBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+    });
+    header.appendChild(mapBtn);
+    parent.appendChild(header);
+
+    const progBar = document.createElement('div');
+    progBar.className = 'progress-bar';
+    progBar.style.marginBottom = '12px';
+    progBar.innerHTML = `<div class="progress-fill" style="width:${pct}%"></div>`;
+    parent.appendChild(progBar);
+
+    // 1. Select Unit Blueprint (4 Escalating Tiers)
+    const bpTitle = document.createElement('div');
+    bpTitle.className = 'section-label';
+    bpTitle.textContent = 'Select Combat Robot Blueprint';
+    parent.appendChild(bpTitle);
+
+    const bpGrid = document.createElement('div');
+    bpGrid.style.display = 'grid';
+    bpGrid.style.gridTemplateColumns = '1fr 1fr';
+    bpGrid.style.gap = '6px';
+    bpGrid.style.marginBottom = '12px';
+    for (const kind of UNIT_BLUEPRINT_ORDER) {
+      const s = COMBAT_UNIT_SPECS[kind];
+      const active = kind === bpKind;
+      const card = document.createElement('button');
+      card.className = `btn ${active ? '' : 'secondary'}`;
+      card.style.textAlign = 'left';
+      card.style.padding = '8px 10px';
+      card.style.borderLeft = `3px solid ${s.accentColor}`;
+      card.innerHTML = `
+        <div style="font-weight:800;font-size:11px;color:${active ? '#0d1118' : '#eceff2'}">${s.code} ${s.playerName} (T${s.tier})</div>
+        <div style="font-size:10px;opacity:0.85;margin-top:2px">${s.playerHp} HP • ${s.unitDamage} DMG (${s.buildingDamage} BLD) • ${s.buildTimeSec}s</div>
+      `;
+      card.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'SET_UNIT_BLUEPRINT',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          unitKind: kind,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      bpGrid.appendChild(card);
+    }
+    parent.appendChild(bpGrid);
+
+    // 2. Active Blueprint Ingredients (Belt-Fed or Manual Load)
+    const ingTitle = document.createElement('div');
+    ingTitle.className = 'section-label';
+    ingTitle.textContent = `Required War Materiel (${spec.playerName})`;
+    parent.appendChild(ingTitle);
+
+    for (const ing of spec.ingredients) {
+      const buffered = b.inputs[ing.item] ?? 0;
+      const invCount = player?.inventory[ing.item] ?? 0;
+      const itemDef = ITEMS[ing.item];
+      const row = document.createElement('div');
+      row.className = 'storage-topbar';
+      row.style.marginBottom = '6px';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <img class="inline-item-icon" src="${getItemIcon(ing.item)}" alt="${itemDef?.name ?? ing.item}" />
+          <div>
+            <div style="font-weight:700;color:#eceff2">${itemDef?.name ?? ing.item}</div>
+            <div class="recipe-meta">Buffered: <strong style="color:${buffered >= ing.amount ? '#b8e617' : '#f97316'}">${buffered}/${ing.amount}</strong> • In Inventory: ${invCount}</div>
+          </div>
+        </div>
+      `;
+      const btnWrap = document.createElement('div');
+      btnWrap.style.display = 'flex';
+      btnWrap.style.gap = '6px';
+      const load1 = document.createElement('button');
+      load1.className = 'btn';
+      load1.textContent = `+${ing.amount}`;
+      load1.disabled = invCount <= 0;
+      load1.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: ing.item,
+          amount: ing.amount,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      const load5 = document.createElement('button');
+      load5.className = 'btn';
+      load5.textContent = `+${ing.amount * 5}`;
+      load5.disabled = invCount <= 0;
+      load5.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: ing.item,
+          amount: ing.amount * 5,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      btnWrap.append(load1, load5);
+      row.appendChild(btnWrap);
+      parent.appendChild(row);
+    }
   }
 
   private renderTelemetryLabPanel(parent: HTMLElement, state: WorldState): void {
