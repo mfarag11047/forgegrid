@@ -108,6 +108,7 @@ import {
   createSB05PauldronTexture,
   createSB05ShieldTexture,
   createAM08ChestTexture,
+  createSK01CarapaceTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -24470,6 +24471,227 @@ export class WorldRenderer {
   }
 
   /**
+   * WAR-EFFORT ASSET 10/15: RECON SKITTER DRONE (SK-01) — T1 Friendly Quadruped Swarmer (~0.95m tall)
+   * Faithful Marathon Graphic Realism hero drone (Concept Sheet Page 11):
+   * sleek sculpted glossy Chalk-White aerodynamic carapace ("SK-01 + TRAXUS // RECON" + Acid-Lime hazard stripes),
+   * dark matte-carbon under-chassis, recessed glowing Acid-Lime optic visor + twin front mandible blades,
+   * rear swept telemetry whip antenna, and 4 X-splayed articulated carbon quadruped legs with
+   * Acid-Lime circular joint servo rings & white knee armor fairings!
+   */
+  private createReconSkitterMesh(enemyId: string, teamId: TeamId = 'player') {
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const chalkArmor = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.14 });
+    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#171d26', roughness: 0.48, metalness: 0.62 });
+    const gunmetal = new THREE.MeshStandardMaterial({ color: '#2b3441', roughness: 0.36, metalness: 0.74 });
+    const limeRingMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: '#627d08',
+      emissiveIntensity: 0.45,
+      roughness: 0.26,
+      metalness: 0.18,
+    });
+    const carapaceMat = new THREE.MeshStandardMaterial({
+      map: createSK01CarapaceTexture(),
+      roughness: 0.22,
+      metalness: 0.14,
+    });
+    const armorMats = [chalkArmor, darkCarbon, gunmetal, carapaceMat];
+
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.y = 0.54;
+    group.add(bodyPivot);
+
+    // 1. Compact Matte-Carbon Armored Under-Chassis & Forward Sensor Brow
+    const coreHull = new THREE.Mesh(createChamferedFrustumGeometry(0.54, 0.72, 0.62, 0.84, 0.22, 0.12, 0.14), darkCarbon);
+    coreHull.position.set(0, -0.06, -0.02);
+    coreHull.castShadow = true;
+    bodyPivot.add(coreHull);
+
+    // Sculpted glossy Chalk-White aerodynamic dorsal carapace hood (Page 11 Hero/Top/Side!)
+    const shellBase = new THREE.Mesh(createChamferedFrustumGeometry(0.74, 0.96, 0.54, 0.72, 0.22, 0.16, 0.12), chalkArmor);
+    shellBase.position.set(0, 0.13, -0.02);
+    shellBase.rotation.x = 0.12;
+    shellBase.castShadow = true;
+    shellBase.receiveShadow = true;
+    bodyPivot.add(shellBase);
+
+    // Flush dorsal graphic plate ("SK-01 + TRAXUS // RECON" + Acid-Lime hazard stripes)
+    const carapaceTop = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.03, 0.7), carapaceMat);
+    carapaceTop.position.set(0, 0.355, -0.005);
+    carapaceTop.rotation.x = 0.12;
+    bodyPivot.add(carapaceTop);
+
+    // Angled side carapace cheek plates carrying the side Acid-Lime stripes & white flank profile
+    for (const sx of [-1, 1]) {
+      const flank = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.18, 0.76, 0.03, 2), chalkArmor);
+      flank.position.set(sx * 0.34, 0.2, -0.02);
+      flank.rotation.z = -sx * 0.42;
+      flank.rotation.x = 0.12;
+      bodyPivot.add(flank);
+
+      const cheekLime = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.18), limeRingMat);
+      cheekLime.position.set(sx * 0.33, 0.14, 0.3);
+      cheekLime.rotation.y = sx * 0.26;
+      bodyPivot.add(cheekLime);
+    }
+
+    // Rear swept matte-carbon telemetry whip antenna (Page 11 Hero & Side!)
+    const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.08, 8), darkCarbon);
+    antBase.position.set(0.14, 0.36, -0.34);
+    bodyPivot.add(antBase);
+    const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.018, 0.42, 6), darkCarbon);
+    antWhip.position.set(0.14, 0.53, -0.46);
+    antWhip.rotation.x = -0.56;
+    bodyPivot.add(antWhip);
+
+    // 2. Iconic Recessed Glowing Acid-Lime Optic Visor & Twin Front Mandible Blades (Page 11 Hero/Front!)
+    const visorRecess = new THREE.Mesh(createRoundedBoxGeometry(0.42, 0.14, 0.18, 0.03, 2), darkCarbon);
+    visorRecess.position.set(0, 0.05, 0.42);
+    bodyPivot.add(visorRecess);
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#c4ff1a' });
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.06), eyeMat);
+    eye.position.set(0, 0.06, 0.51);
+    bodyPivot.add(eye);
+
+    // Twin pointed dark gunmetal mandible recon pincers angling forward-down beneath the visor
+    for (const sx of [-0.14, 0.14]) {
+      const mandBase = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), limeRingMat);
+      mandBase.rotation.z = Math.PI / 2;
+      mandBase.position.set(sx, -0.05, 0.38);
+      bodyPivot.add(mandBase);
+
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.26, 6), gunmetal);
+      blade.position.set(sx * 0.92, -0.1, 0.52);
+      blade.rotation.x = Math.PI * 0.62;
+      blade.rotation.z = sx * 0.18;
+      bodyPivot.add(blade);
+    }
+
+    // 3. Four Symmetrical X-Splayed Articulated Quadruped Legs with Acid-Lime Servo Rings & White Knee Shells!
+    const spiderLegs: Array<{
+      hip: THREE.Group;
+      knee: THREE.Group;
+      side: -1 | 1;
+      baseYaw: number;
+      phaseOffset: number;
+    }> = [];
+    // Crisp 4-leg X footprint (Front-Left, Rear-Left, Front-Right, Rear-Right) with staggered trot phases
+    const legSpecs: Array<[-1 | 1, number, number, number]> = [
+      [-1, 0.28, 0.72, 0.0],
+      [-1, -0.28, -0.72, 0.5],
+      [1, 0.28, -0.72, 0.5],
+      [1, -0.28, 0.72, 0.0],
+    ];
+    for (const [side, zOff, yawSpread, phaseOffset] of legSpecs) {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.28, -0.02, zOff);
+      hip.rotation.y = yawSpread;
+
+      // Hip servo drum with glowing Acid-Lime ring collar
+      const hipDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12), darkCarbon);
+      hipDrum.rotation.x = Math.PI / 2;
+      hip.add(hipDrum);
+      const hipLimeRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.018, 8, 14), limeRingMat);
+      hipLimeRing.position.z = 0.072;
+      hip.add(hipLimeRing);
+      const hipLimeRingBack = hipLimeRing.clone();
+      hipLimeRingBack.position.z = -0.072;
+      hip.add(hipLimeRingBack);
+
+      // Upper matte-carbon femur strut rising outward & upward
+      const femur = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.11, 0.12, 0.025, 2), darkCarbon);
+      femur.position.set(side * 0.22, 0.12, 0);
+      femur.rotation.z = side * 0.48;
+      femur.castShadow = true;
+      hip.add(femur);
+
+      // Articulated Knee Joint Pivot at outer femur apex
+      const knee = new THREE.Group();
+      knee.position.set(side * 0.44, 0.24, 0);
+      hip.add(knee);
+
+      // Knee servo drum + Acid-Lime joint ring + sculpted glossy Chalk-White outer knee armor fairing (Page 11!)
+      const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 12), darkCarbon);
+      kneeDrum.rotation.x = Math.PI / 2;
+      knee.add(kneeDrum);
+
+      const kneeLime = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.017, 8, 14), limeRingMat);
+      kneeLime.position.z = 0.072;
+      knee.add(kneeLime);
+      const kneeLimeBack = kneeLime.clone();
+      kneeLimeBack.position.z = -0.072;
+      knee.add(kneeLimeBack);
+
+      const kneeCapWhite = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.26, 0.15, 0.04, 2), chalkArmor);
+      kneeCapWhite.position.set(side * 0.08, -0.06, 0);
+      kneeCapWhite.rotation.z = side * 0.22;
+      kneeCapWhite.castShadow = true;
+      knee.add(kneeCapWhite);
+
+      // Tapered lower dark-carbon blade tibia plunging cleanly down to grounded spike foot (y = -0.76 -> ground 0.0!)
+      const upperTibia = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.42, 0.11, 0.02, 2), gunmetal);
+      upperTibia.position.set(side * 0.12, -0.28, 0);
+      upperTibia.rotation.z = side * 0.22;
+      upperTibia.castShadow = true;
+      knee.add(upperTibia);
+
+      // Ankle Acid-Lime micro-servo ring
+      const ankleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.1, 10), limeRingMat);
+      ankleRing.rotation.x = Math.PI / 2;
+      ankleRing.position.set(side * 0.17, -0.48, 0);
+      knee.add(ankleRing);
+
+      // Pointed lower tactical spike foot reaching ground y = 0.00
+      const footSpike = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.3, 6), darkCarbon);
+      footSpike.position.set(side * 0.18, -0.63, 0);
+      footSpike.rotation.x = Math.PI;
+      footSpike.castShadow = true;
+      knee.add(footSpike);
+
+      bodyPivot.add(hip);
+      spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset });
+    }
+
+    // Floating HP Bar + Electrical Stun VFX
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(1.38);
+    group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.68, 0.56);
+    bodyPivot.add(stunVfxGroup);
+
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.13;
+    return {
+      group,
+      kind: 'spider_bot' as const,
+      teamId,
+      eyeMat,
+      bodyPivot,
+      spiderLegs,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
+      armorMats,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0,
+      stridePhase: phaseSeed,
+      phaseSeed,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  /**
    * Builds the Arachne Spider Bot (weaker, agile 6-legged security drone):
    * sleek weathered chalk-white armored carapace & twin front sensor/mandible pods,
    * carbon-black inner core, glowing status eye, and 6 independently articulated
@@ -24477,6 +24699,9 @@ export class WorldRenderer {
    */
   private createSpiderBotMesh(enemyId: string, teamId: TeamId = 'uesc') {
     const isFriendly = teamId === 'player';
+    if (isFriendly) {
+      return this.createReconSkitterMesh(enemyId, teamId);
+    }
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
 

@@ -3856,3 +3856,105 @@ export function createAM08ChestTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * SK-01 Recon Skitter Drone glossy chalk-white dorsal carapace texture
+ * (bold matte-black "SK-01", "+ TRAXUS // RECON" side stencils, Acid-Lime front hazard stripes, "+" marks).
+ */
+export function createSK01CarapaceTexture(): THREE.CanvasTexture {
+  const key = 'marathon_sk01_carapace_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Glossy stark chalk-white carapace base
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f4f7fa');
+  grad.addColorStop(0.7, '#e8edf2');
+  grad.addColorStop(1, '#d6dfe7');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle geometric carapace armor panel seam lines (Page 11 Top View)
+  ctx.strokeStyle = 'rgba(24, 30, 39, 0.2)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, 18, W - 36, H - 36);
+  ctx.beginPath();
+  ctx.moveTo(96, 18);
+  ctx.lineTo(96, H - 18);
+  ctx.moveTo(W - 96, 18);
+  ctx.lineTo(W - 96, H - 18);
+  ctx.stroke();
+
+  // Registration "+" crosshairs
+  const drawPlus = (px: number, py: number, r = 8) => {
+    ctx.fillStyle = '#1a2029';
+    ctx.fillRect(px - r, py - 2, r * 2, 4);
+    ctx.fillRect(px - 2, py - r, 4, r * 2);
+  };
+  drawPlus(128, 86);
+  drawPlus(W - 128, 86);
+  drawPlus(128, H - 86);
+  drawPlus(W - 128, H - 86);
+
+  // Bold matte-black "SK-01" centered cleanly across the dorsal carapace
+  ctx.fillStyle = '#151b23';
+  ctx.font = '900 104px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SK-01', W * 0.5, H * 0.48);
+  ctx.textAlign = 'left';
+
+  // Flanking rotated "+ TRAXUS // RECON" corporate labels along left & right wings
+  ctx.save();
+  ctx.translate(56, H * 0.5);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = '#252e3a';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('+ TRAXUS // RECON', 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(W - 56, H * 0.5);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#252e3a';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('+ TRAXUS // RECON', 0, 0);
+  ctx.restore();
+
+  // Crisp Acid-Lime (#b8e617) diagonal hazard stripe patches on front nose brow & cheeks (Page 11!)
+  const drawLimePatch = (bx: number, by: number, bw: number, bh: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx, by, bw, bh);
+    ctx.clip();
+    ctx.fillStyle = MARATHON_PALETTE.acidLime;
+    for (let x = bx - bh; x < bx + bw + bh; x += 22) {
+      ctx.beginPath();
+      ctx.moveTo(x, by + bh);
+      ctx.lineTo(x + 11, by + bh);
+      ctx.lineTo(x + 11 + bh * 0.6, by);
+      ctx.lineTo(x + bh * 0.6, by);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+  drawLimePatch(W * 0.5 - 64, H - 72, 128, 36);
+  drawLimePatch(28, H - 154, 48, 86);
+  drawLimePatch(W - 76, H - 154, 48, 86);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
