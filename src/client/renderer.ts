@@ -497,6 +497,12 @@ export class WorldRenderer {
       lastTurretShotTick?: number;
       artilleryRecoilTimer?: number;
       artilleryBlastColor?: string;
+      ciwsSpinSpeed?: number;
+      ciwsFireTimer?: number;
+      ciwsTracerAcc?: number;
+      ciwsBurstShotIdx?: number;
+      ciwsTargetPos?: THREE.Vector3;
+      ciwsTracerColor?: string;
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
@@ -609,6 +615,22 @@ export class WorldRenderer {
     maxAge: number;
     fadeMat?: THREE.Material;
   }> = [];
+  /** High-velocity flying 3D CIWS-01 rotary tracer bolts forming a dense glowing Phalanx stream! */
+  private ciwsTracers: Array<{
+    group: THREE.Group;
+    start: THREE.Vector3;
+    end: THREE.Vector3;
+    dir: THREE.Vector3;
+    dist: number;
+    traveled: number;
+    speed: number;
+    colorHex: string;
+    spawnFlak: boolean;
+    outerMat: THREE.MeshBasicMaterial;
+    coreMat: THREE.MeshBasicMaterial;
+  }> = [];
+  private ciwsTracerCoreGeo: THREE.CylinderGeometry | null = null;
+  private ciwsTracerGlowGeo: THREE.CylinderGeometry | null = null;
   private activeSpikes: Array<{
     mesh: THREE.Group;
     state: 'flying' | 'stuck';
@@ -2102,15 +2124,26 @@ export class WorldRenderer {
           }
         } else if (b.type === 'point_defense') {
           const bRotY = -b.dir * (Math.PI / 2);
-          if (b.turretYaw !== undefined) {
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 14);
-          } else if (b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
-            entry.animPart.rotation.y += syncDt * 2.2;
-          }
+          const rig = entry.animPart.userData.ciwsRig as
+            | {
+                barrelGrp: THREE.Group;
+                rotaryCluster: THREE.Group;
+                muzzleAnchor: THREE.Object3D;
+                muzzleFlashGroup: THREE.Group;
+                flashCore: THREE.Mesh;
+                flashCone: THREE.Mesh;
+                flashConeMat: THREE.MeshBasicMaterial;
+                flashBladesMat: THREE.MeshBasicMaterial;
+                flashLight: THREE.PointLight;
+                localCyanGlowMat: THREE.MeshStandardMaterial;
+              }
+            | undefined;
+
+          const ciwsActive = b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
+          const isTracking = ciwsActive && b.ciwsActiveTargetX !== undefined && b.ciwsActiveTargetY !== undefined && b.ciwsActiveTargetZ !== undefined;
+          const isEngaging = ciwsActive && Boolean(b.ciwsEngaging);
+
+          // 1. Trigger/extend dense rotary tracer burst whenever a shot is logged OR while actively engaging!
           if (
             b.turretLastShotTick !== undefined &&
             b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
@@ -2119,14 +2152,131 @@ export class WorldRenderer {
             b.turretShotTargetZ !== undefined
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const muzzlePos = new THREE.Vector3(c.cx, baseY + 3.1, c.cz);
-            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
-            const col = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
-            this.spawnWeaponTracer(muzzlePos, aimTarget, col, 0.08);
-            this.spawnImpactSparks(muzzlePos, col, 6);
+            entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.62);
+            if (!entry.ciwsTargetPos) entry.ciwsTargetPos = new THREE.Vector3();
+            entry.ciwsTargetPos.set(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+            entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+          }
+
+          if (isTracking) {
+            if (!entry.ciwsTargetPos) entry.ciwsTargetPos = new THREE.Vector3();
+            entry.ciwsTargetPos.set(b.ciwsActiveTargetX!, b.ciwsActiveTargetY!, b.ciwsActiveTargetZ!);
+            entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+          }
+          if (isEngaging) {
+            entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.35);
+          }
+
+          const isFiring = (entry.ciwsFireTimer ?? 0) > 0;
+          if (isFiring) {
+            entry.ciwsFireTimer = Math.max(0, (entry.ciwsFireTimer ?? 0) - syncDt);
+          }
+
+          // 2. Rapid Phalanx azimuth slewing & skyward elevation tracking
+          if (isTracking || isFiring) {
+            const desiredYaw = b.turretYaw ?? bRotY;
+            const targetLocal = desiredYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 22);
+          } else if (ciwsActive) {
+            // Calm autonomous air-defense sentry sweep when no threats are inbound
+            entry.animPart.rotation.y += syncDt * 0.95;
+          }
+
+          if (rig) {
+            const targetPitch = (isTracking || isFiring) && b.turretPitch !== undefined ? b.turretPitch : -0.44;
+            rig.barrelGrp.rotation.x += (targetPitch - rig.barrelGrp.rotation.x) * Math.min(1, syncDt * 18);
+
+            // 3. Spin 6-barrel rotary Gatling up rapidly on radar lock/fire and coast down cleanly
+            const targetSpin = isFiring ? 44 : isTracking ? 22 : 0;
+            const spinRate = targetSpin > (entry.ciwsSpinSpeed ?? 0) ? 14 : 3.2;
+            entry.ciwsSpinSpeed = (entry.ciwsSpinSpeed ?? 0) + (targetSpin - (entry.ciwsSpinSpeed ?? 0)) * Math.min(1, syncDt * spinRate);
+            rig.rotaryCluster.rotation.z += (entry.ciwsSpinSpeed ?? 0) * syncDt;
+
+            // Pulse glowing radome sensor ring & electromagnetic muzzle accelerator collar
+            const glowCol = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            if (isFiring) {
+              rig.localCyanGlowMat.emissive.set(glowCol);
+              rig.localCyanGlowMat.emissiveIntensity = 3.8 + Math.sin(timeSec * 52) * 1.1;
+            } else if (isTracking) {
+              rig.localCyanGlowMat.emissive.set(glowCol);
+              rig.localCyanGlowMat.emissiveIntensity = 2.9 + Math.sin(timeSec * 16) * 0.65;
+            } else {
+              rig.localCyanGlowMat.emissive.set(MARATHON_PALETTE.bioTeal);
+              rig.localCyanGlowMat.emissiveIntensity = ciwsActive ? 2.0 : 0.4;
+            }
+
+            // 4. High-frequency rotary muzzle flash strobe, barrel chatter & dense flying tracer stream!
+            if (isFiring && entry.ciwsTargetPos) {
+              const col = entry.ciwsTracerColor ?? '#38bdf8';
+              // Subtle high-frequency 4,500 RPM barrel vibration along local Z
+              rig.barrelGrp.position.z = 0.24 - (Math.sin(timeSec * 145) * 0.5 + 0.5) * 0.052;
+
+              // Strobe star-burst muzzle flash & dynamic light
+              rig.muzzleFlashGroup.visible = true;
+              rig.muzzleFlashGroup.rotation.z = timeSec * 58;
+              const strobe = 0.58 + Math.sin(timeSec * 140) * 0.42;
+              rig.flashCore.scale.setScalar(0.62 + strobe * 0.44);
+              rig.flashConeMat.color.set(col);
+              rig.flashConeMat.opacity = 0.48 + strobe * 0.34;
+              rig.flashCone.scale.set(0.68 + strobe * 0.36, 0.72 + strobe * 0.58, 0.68 + strobe * 0.36);
+              rig.flashBladesMat.color.set(col === '#ff2255' ? '#fb7185' : '#38bdf8');
+              rig.flashBladesMat.opacity = 0.52 + strobe * 0.32;
+              rig.flashLight.color.set(col === '#ff2255' ? '#ff4d79' : '#7dd3fc');
+              rig.flashLight.intensity = 14 + strobe * 16;
+
+              // Emit a super-dense Phalanx C-RAM stream (~85 tracer darts/sec with staggered muzzle spacing!)
+              const TRACER_INTERVAL = 0.0115;
+              entry.ciwsTracerAcc = Math.min(0.08, (entry.ciwsTracerAcc ?? 0) + syncDt);
+              if (entry.ciwsTracerAcc >= TRACER_INTERVAL) {
+                entry.group.updateMatrixWorld(true);
+                const muzzlePos = new THREE.Vector3();
+                const muzzleDir = new THREE.Vector3();
+                rig.muzzleAnchor.getWorldPosition(muzzlePos);
+                rig.muzzleAnchor.getWorldDirection(muzzleDir);
+                const rightAxis = new THREE.Vector3().crossVectors(muzzleDir, THREE.Object3D.DEFAULT_UP);
+                if (rightAxis.lengthSq() < 1e-4) rightAxis.set(1, 0, 0);
+                else rightAxis.normalize();
+                const upAxis = new THREE.Vector3().crossVectors(rightAxis, muzzleDir).normalize();
+
+                let spawned = 0;
+                while (entry.ciwsTracerAcc >= TRACER_INTERVAL && spawned < 6) {
+                  entry.ciwsTracerAcc -= TRACER_INTERVAL;
+                  const subIdx = spawned;
+                  spawned++;
+                  const shotIdx = (entry.ciwsBurstShotIdx ?? 0) + 1;
+                  entry.ciwsBurstShotIdx = shotIdx;
+
+                  // Spawn from the rotating 6-barrel cluster ring so bolts literally stream off the spinning barrels
+                  const bAng = (shotIdx % 6) * (Math.PI / 3) + rig.rotaryCluster.rotation.z;
+                  const startPt = muzzlePos
+                    .clone()
+                    .addScaledVector(rightAxis, Math.cos(bAng) * 0.12)
+                    .addScaledVector(upAxis, Math.sin(bAng) * 0.12);
+
+                  // Tight realistic Phalanx dispersion cone around the airborne target
+                  const spreadAng = shotIdx * 2.39996;
+                  const spreadRad = 0.35 + ((shotIdx * 37) % 100) * 0.013;
+                  const aimPt = entry.ciwsTargetPos
+                    .clone()
+                    .addScaledVector(rightAxis, Math.cos(spreadAng) * spreadRad)
+                    .addScaledVector(upAxis, Math.sin(spreadAng) * spreadRad);
+
+                  // Alternate bright electric cyan/crimson tracers with hot amber-white C-RAM rounds every 4th shot!
+                  const boltCol = shotIdx % 4 === 0 ? '#fde047' : col;
+                  // Stagger initial distance along flight path so multi-spawn frames form a continuous ribbon with zero gaps!
+                  const initialAdvance = 0.9 + subIdx * 2.3 + Math.random() * 0.6;
+                  this.spawnCiwsTracerBolt(startPt, aimPt, boltCol, shotIdx % 3 === 0, initialAdvance);
+                }
+              }
+            } else {
+              rig.barrelGrp.position.z = 0.24;
+              rig.muzzleFlashGroup.visible = false;
+              rig.flashLight.intensity = 0;
+              entry.ciwsTracerAcc = 0;
+            }
           }
         } else if (isTurretType(b.type)) {
           const bRotY = -b.dir * (Math.PI / 2);
@@ -18155,7 +18305,8 @@ export class WorldRenderer {
       radomeGrp.add(radomeCollar);
 
       // Bright Glowing Bio-Teal / Electric Cyan tracking sensor ring band wrapping base of white radome!
-      const radomeGlowBand = new THREE.Mesh(new THREE.CylinderGeometry(0.555, 0.565, 0.13, 24), cyanGlowMat);
+      const localCyanGlowMat = cyanGlowMat.clone();
+      const radomeGlowBand = new THREE.Mesh(new THREE.CylinderGeometry(0.555, 0.565, 0.13, 24), localCyanGlowMat);
       radomeGlowBand.position.y = 0.26;
       radomeGrp.add(radomeGlowBand);
 
@@ -18192,7 +18343,9 @@ export class WorldRenderer {
         barrelGrp.add(railBar);
       }
 
-      // True 6-Barrel Clustered Rotary Gatling Assembly!
+      // True Spinning 6-Barrel Clustered Rotary Gatling Assembly!
+      const rotaryCluster = new THREE.Group();
+      rotaryCluster.position.set(0, 0.04, 0);
       const gatlingRingR = 0.135;
       for (let bi = 0; bi < 6; bi++) {
         const ang = (bi / 6) * Math.PI * 2;
@@ -18200,28 +18353,29 @@ export class WorldRenderer {
         const by = Math.sin(ang) * gatlingRingR;
         const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.62, 8), gunmetalMat);
         barrel.rotation.x = Math.PI / 2;
-        barrel.position.set(bx, by + 0.04, 1.48);
+        barrel.position.set(bx, by, 1.48);
         barrel.castShadow = true;
-        barrelGrp.add(barrel);
+        rotaryCluster.add(barrel);
 
         const muzzleHole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 8), deepVoidMat);
         muzzleHole.rotation.x = Math.PI / 2;
-        muzzleHole.position.set(bx, by + 0.04, 2.3);
-        barrelGrp.add(muzzleHole);
+        muzzleHole.position.set(bx, by, 2.3);
+        rotaryCluster.add(muzzleHole);
       }
 
       // Central rotary drive spindle + 2 machined circular barrel clamping discs
       const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.5, 10), steelMat);
       spindle.rotation.x = Math.PI / 2;
-      spindle.position.set(0, 0.04, 1.42);
-      barrelGrp.add(spindle);
+      spindle.position.set(0, 0, 1.42);
+      rotaryCluster.add(spindle);
 
       for (const dz of [1.18, 1.72]) {
         const clampDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 16), darkCarbonMat);
         clampDisc.rotation.x = Math.PI / 2;
-        clampDisc.position.set(0, 0.04, dz);
-        barrelGrp.add(clampDisc);
+        clampDisc.position.set(0, 0, dz);
+        rotaryCluster.add(clampDisc);
       }
+      barrelGrp.add(rotaryCluster);
 
       // Iconic Glowing Bio-Teal / Electric Cyan Electromagnetic Muzzle Accelerator Ring (Page 8 Hero 3/4!)
       const muzzleClampBack = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.08, 16), darkCarbonMat);
@@ -18229,7 +18383,7 @@ export class WorldRenderer {
       muzzleClampBack.position.set(0, 0.04, 2.04);
       barrelGrp.add(muzzleClampBack);
 
-      const muzzleGlowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.12, 16), cyanGlowMat);
+      const muzzleGlowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.12, 16), localCyanGlowMat);
       muzzleGlowRing.rotation.x = Math.PI / 2;
       muzzleGlowRing.position.set(0, 0.04, 2.14);
       barrelGrp.add(muzzleGlowRing);
@@ -18239,7 +18393,77 @@ export class WorldRenderer {
       muzzleClampTip.position.set(0, 0.04, 2.24);
       barrelGrp.add(muzzleClampTip);
 
+      // Exact rotary muzzle tip anchor (+Z points straight along bore aim vector!)
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.position.set(0, 0.04, 2.34);
+      barrelGrp.add(muzzleAnchor);
+
+      // High-Frequency Rotary Star-Burst Muzzle Flash & Dynamic Strobe Light (hidden at rest!)
+      const muzzleFlashGroup = new THREE.Group();
+      muzzleFlashGroup.position.set(0, 0.04, 2.36);
+      muzzleFlashGroup.visible = false;
+
+      const flashCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.26, 8, 6),
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+          transparent: true,
+          opacity: 0.96,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      flashCore.position.z = 0.16;
+      muzzleFlashGroup.add(flashCore);
+
+      const flashConeMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const fConeGeo = new THREE.ConeGeometry(0.24, 1.4, 10, 1, true);
+      fConeGeo.translate(0, 0.7, 0);
+      const flashCone = new THREE.Mesh(fConeGeo, flashConeMat);
+      flashCone.rotation.x = Math.PI / 2;
+      muzzleFlashGroup.add(flashCone);
+
+      const flashBladesMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      for (let fi = 0; fi < 3; fi++) {
+        const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.18), flashBladesMat);
+        blade.position.z = 0.18;
+        blade.rotation.z = (fi / 3) * Math.PI;
+        muzzleFlashGroup.add(blade);
+      }
+
+      const flashLight = new THREE.PointLight('#7dd3fc', 0, 18, 1.5);
+      flashLight.position.z = 0.48;
+      muzzleFlashGroup.add(flashLight);
+
+      barrelGrp.add(muzzleFlashGroup);
+
       headPivot.add(barrelGrp);
+      headPivot.userData.ciwsRig = {
+        barrelGrp,
+        rotaryCluster,
+        muzzleAnchor,
+        muzzleFlashGroup,
+        flashCore,
+        flashCone,
+        flashConeMat,
+        flashBladesMat,
+        flashLight,
+        localCyanGlowMat,
+      };
       group.add(headPivot);
       animPart = headPivot;
     } else if (type === 'uesc_command_core') {
@@ -23218,6 +23442,98 @@ export class WorldRenderer {
     this.combatVfx.push({ mesh: beam, age: 0, maxAge: 0.16, fadeMat: mat });
   }
 
+  /**
+   * Spawns a single high-velocity glowing 3D CIWS-01 rotary tracer dart streaking from the
+   * spinning 6-barrel Gatling muzzle toward an incoming aerial target (50+ rounds/sec stream!).
+   */
+  public spawnCiwsTracerBolt(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    colorHex: string,
+    spawnFlak = false,
+    initialAdvance = 1.1
+  ): void {
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const dist = delta.length();
+    if (dist < 0.8) return;
+    const dir = delta.divideScalar(dist);
+
+    if (!this.ciwsTracerCoreGeo) {
+      this.ciwsTracerCoreGeo = new THREE.CylinderGeometry(0.036, 0.022, 2.7, 5);
+      this.ciwsTracerCoreGeo.rotateX(Math.PI / 2);
+    }
+    if (!this.ciwsTracerGlowGeo) {
+      this.ciwsTracerGlowGeo = new THREE.CylinderGeometry(0.11, 0.048, 3.4, 6);
+      this.ciwsTracerGlowGeo.rotateX(Math.PI / 2);
+    }
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: '#fffbeb',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(this.ciwsTracerCoreGeo, coreMat));
+    grp.add(new THREE.Mesh(this.ciwsTracerGlowGeo, outerMat));
+    grp.position.copy(start).addScaledVector(dir, initialAdvance);
+    grp.lookAt(end);
+    this.scene.add(grp);
+
+    // Cap simultaneous tracer darts for smooth 60 FPS even with multiple CIWS firing together
+    if (this.ciwsTracers.length >= 220) {
+      const oldest = this.ciwsTracers.shift()!;
+      this.scene.remove(oldest.group);
+      oldest.coreMat.dispose();
+      oldest.outerMat.dispose();
+    }
+
+    this.ciwsTracers.push({
+      group: grp,
+      start: start.clone(),
+      end: end.clone(),
+      dir,
+      dist,
+      traveled: initialAdvance,
+      speed: 132 + Math.random() * 20,
+      colorHex,
+      spawnFlak,
+      outerMat,
+      coreMat,
+    });
+  }
+
+  private updateCiwsTracers(dt: number): void {
+    for (let i = this.ciwsTracers.length - 1; i >= 0; i--) {
+      const t = this.ciwsTracers[i];
+      t.traveled += t.speed * dt;
+      if (t.traveled >= t.dist) {
+        if (t.spawnFlak) {
+          this.spawnImpactSparks(t.end, t.colorHex, 3);
+        }
+        this.scene.remove(t.group);
+        t.coreMat.dispose();
+        t.outerMat.dispose();
+        this.ciwsTracers.splice(i, 1);
+        continue;
+      }
+      t.group.position.copy(t.start).addScaledVector(t.dir, t.traveled);
+      const frac = t.traveled / t.dist;
+      const tailFade = frac > 0.85 ? Math.max(0.15, (1 - frac) / 0.15) : 1;
+      t.coreMat.opacity = 0.98 * tailFade;
+      t.outerMat.opacity = 0.86 * tailFade;
+    }
+  }
+
   /** Spawns metallic/electric impact sparks when hitting or destroying an AI bot. */
   public spawnImpactSparks(pos: THREE.Vector3, colorHex: string, count = 8): void {
     const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
@@ -23806,6 +24122,7 @@ export class WorldRenderer {
 
   private updateCombatVfx(dt: number): void {
     this.updateKineticSpikes(dt);
+    this.updateCiwsTracers(dt);
     this.updateScanWaveAndBeacons(dt);
     for (let i = this.combatVfx.length - 1; i >= 0; i--) {
       const v = this.combatVfx[i];

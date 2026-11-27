@@ -395,6 +395,8 @@ export interface BuildingEntity {
   maxHp?: number;
   /** Live world-space turret head aim yaw (radians) for automated defense turrets */
   turretYaw?: number;
+  /** Live turret barrel elevation pitch (radians, negative = elevated skyward) */
+  turretPitch?: number;
   /** Seconds remaining before next automated turret shot */
   turretCooldown?: number;
   /** Simulation tick when this turret last fired (drives 3D tracer FX) */
@@ -434,6 +436,12 @@ export interface BuildingEntity {
   missileLastLaunchTick?: number;
   /** Cumulative hostile munitions intercepted by a CIWS-01 Point-Defense turret */
   ciwsIntercepts?: number;
+  /** Live world coordinates of the aerial threat currently tracked/engaged by CIWS-01 */
+  ciwsActiveTargetX?: number;
+  ciwsActiveTargetY?: number;
+  ciwsActiveTargetZ?: number;
+  /** True when CIWS-01 has an incoming aerial target inside its 85m intercept fire dome */
+  ciwsEngaging?: boolean;
   /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery & silos) */
   empDisabledSec?: number;
 }

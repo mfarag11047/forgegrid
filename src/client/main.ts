@@ -691,6 +691,73 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 8 });
   // Fast-forward 10.5s of silo assembly so MS-01 starts fully ARMED and ready to launch at UESC Sector 07!
   for (let i = 0; i < 45; i++) transport.step(0.25);
+} else if (searchParams.get('spawn') === 'ciws_range' && defaultGameMode === 'sandbox') {
+  // CIWS-01 Air-Defense Live Intercept Preview: powered CIWS-01 engaging incoming hostile UESC missiles & shells!
+  const sx = 20.5;
+  const sz = 23.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.34;
+  controller.pitch = 0.32;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'point_defense', gx: 8, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk2', gx: 11, gz: 6, dir: 0 });
+  for (const [bgx, bgz] of [[12, 8], [15, 8]]) {
+    transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: bgx, gz: bgz, dir: 0 });
+    transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: bgx, gz: bgz, item: 'fuel_biocell', amount: 8 });
+    transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: bgx, fromGz: bgz, toGx: 11, toGz: 6 });
+  }
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 6, toGx: 8, toGz: 6 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 8, gz: 6, item: 'ammo_smart', amount: 150 });
+  transport.step(0.1);
+  // Queue a staggered hostile UESC strategic missile + 3 artillery shells diving into the 85m CIWS dome!
+  const st = transport.getWorldState();
+  st.strategicMissiles.push({
+    id: 'ciws_preview_missile_1',
+    teamId: 'uesc',
+    warheadType: 'he',
+    startX: -120,
+    startY: 12,
+    startZ: -160,
+    targetX: 18,
+    targetY: 0,
+    targetZ: 14,
+    peakHeightM: 92,
+    elapsedSec: 3.1,
+    flightDurationSec: 7.5,
+    x: -42,
+    y: 78,
+    z: -56,
+    splashRadius: 24,
+    unitDamage: 400,
+    buildingDamage: 800,
+    interceptHp: 14,
+    color: '#ff2255',
+  });
+  for (let si = 0; si < 3; si++) {
+    st.artilleryShells.push({
+      id: `ciws_preview_shell_${si + 1}`,
+      teamId: 'uesc',
+      ammoItemId: 'ord_breach_chg',
+      startX: -65 + si * 28,
+      startY: 8,
+      startZ: -140,
+      targetX: 14 + si * 4,
+      targetY: 0,
+      targetZ: 12,
+      peakHeightM: 76,
+      elapsedSec: 1.9 - si * 0.55,
+      flightDurationSec: 6.2,
+      x: -36 + si * 18,
+      y: 52,
+      z: -74 - si * 12,
+      splashRadius: 12,
+      unitDamage: 120,
+      buildingDamage: 200,
+      color: '#ff2255',
+    });
+  }
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

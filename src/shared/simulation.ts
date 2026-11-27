@@ -4041,25 +4041,39 @@ export class FactorySimulation {
     }
   }
 
-  /** Point-Defense Interceptor (CIWS-01): intercepts hostile incoming artillery shells & strategic missiles within 85m! */
+  /** Point-Defense Interceptor (CIWS-01): tracks incoming aerial threats up to 145m and intercepts within 85m! */
   private tickPointDefense(dt: number): void {
     const shells = this.state.artilleryShells ?? [];
     const missiles = this.state.strategicMissiles ?? [];
-    if (shells.length === 0 && missiles.length === 0) return;
+    const CIWS_RADAR_TRACK_RANGE_M = 145;
 
     for (const b of Object.values(this.state.buildings)) {
       if (b.type !== 'point_defense') continue;
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
-      if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) continue;
+      if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) {
+        b.ciwsActiveTargetX = undefined;
+        b.ciwsActiveTargetY = undefined;
+        b.ciwsActiveTargetZ = undefined;
+        b.ciwsEngaging = false;
+        continue;
+      }
       const ammo = getActiveCiwsAmmoProfile(b);
-      if (!ammo) continue;
+      if (!ammo || (shells.length === 0 && missiles.length === 0)) {
+        b.ciwsActiveTargetX = undefined;
+        b.ciwsActiveTargetY = undefined;
+        b.ciwsActiveTargetZ = undefined;
+        b.ciwsEngaging = false;
+        continue;
+      }
 
       const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
+      const trunnionY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY) + 2.28;
 
-      // Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells
+      // 1. Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells inside 85m fire dome
       let targetMissileIdx = -1;
       let bestMissileDist = Infinity;
       for (let i = 0; i < missiles.length; i++) {
@@ -4090,12 +4104,75 @@ export class FactorySimulation {
         }
       }
 
-      if (targetMissileIdx < 0 && targetShellIdx < 0) continue;
+      // 2. Early radar tracking lock (up to 145m) so CIWS whips onto incoming shells/missiles and spins up before they enter fire range!
+      let trackX: number | undefined;
+      let trackY: number | undefined;
+      let trackZ: number | undefined;
+      let engaging = false;
 
-      const tx = targetMissileIdx >= 0 ? missiles[targetMissileIdx].x : shells[targetShellIdx].x;
-      const ty = targetMissileIdx >= 0 ? missiles[targetMissileIdx].y : shells[targetShellIdx].y;
-      const tz = targetMissileIdx >= 0 ? missiles[targetMissileIdx].z : shells[targetShellIdx].z;
-      b.turretYaw = Math.atan2(tx - center.cx, tz - center.cz);
+      if (targetMissileIdx >= 0) {
+        const m = missiles[targetMissileIdx];
+        trackX = m.x;
+        trackY = m.y;
+        trackZ = m.z;
+        engaging = true;
+      } else if (targetShellIdx >= 0) {
+        const sh = shells[targetShellIdx];
+        trackX = sh.x;
+        trackY = sh.y;
+        trackZ = sh.z;
+        engaging = true;
+      } else {
+        let bestTrackDist = Infinity;
+        for (const m of missiles) {
+          if (!areTeamsHostile(myTeam, m.teamId)) continue;
+          const u = m.elapsedSec / Math.max(0.1, m.flightDurationSec);
+          if (u < 0.1) continue;
+          const d = Math.hypot(m.x - center.cx, m.z - center.cz);
+          if (d <= CIWS_RADAR_TRACK_RANGE_M && d < bestTrackDist) {
+            bestTrackDist = d;
+            trackX = m.x;
+            trackY = m.y;
+            trackZ = m.z;
+          }
+        }
+        if (trackX === undefined) {
+          for (const sh of shells) {
+            if (!areTeamsHostile(myTeam, sh.teamId)) continue;
+            const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
+            if (u < 0.1) continue;
+            const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
+            if (d <= CIWS_RADAR_TRACK_RANGE_M && d < bestTrackDist) {
+              bestTrackDist = d;
+              trackX = sh.x;
+              trackY = sh.y;
+              trackZ = sh.z;
+            }
+          }
+        }
+      }
+
+      if (trackX === undefined || trackY === undefined || trackZ === undefined) {
+        b.ciwsActiveTargetX = undefined;
+        b.ciwsActiveTargetY = undefined;
+        b.ciwsActiveTargetZ = undefined;
+        b.ciwsEngaging = false;
+        continue;
+      }
+
+      const horizDist = Math.hypot(trackX - center.cx, trackZ - center.cz);
+      b.turretYaw = Math.atan2(trackX - center.cx, trackZ - center.cz);
+      b.turretPitch = Math.max(-1.38, Math.min(0.18, -Math.atan2(trackY - trunnionY, Math.max(0.5, horizDist))));
+      b.ciwsActiveTargetX = trackX;
+      b.ciwsActiveTargetY = trackY;
+      b.ciwsActiveTargetZ = trackZ;
+      b.ciwsEngaging = engaging;
+
+      if (!engaging) continue;
+
+      const tx = trackX;
+      const ty = trackY;
+      const tz = trackZ;
 
       if ((b.turretCooldown ?? 0) <= 0) {
         b.turretCooldown = ammo.fireIntervalSec;
