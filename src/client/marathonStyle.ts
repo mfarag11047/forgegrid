@@ -4138,3 +4138,79 @@ export function createHQ07CrownBeamTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * PR-07 UESC Power Relay hostile navy-carbon transformer base faceplate
+ * (bold stark white "PR-07", "+ UESC // GRID RELAY", corner "+" marks, Signal Crimson diagonal hazard band).
+ */
+export function createPR07BaseFaceTexture(): THREE.CanvasTexture {
+  const key = 'marathon_pr07_base_face_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 288;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Hostile UESC deep navy-carbon armor coat
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#263246');
+  grad.addColorStop(0.6, '#1c2536');
+  grad.addColorStop(1, '#141b28');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 8) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(28, 30);
+  drawPlus(W - 28, 30);
+  drawPlus(28, H - 30);
+  drawPlus(W - 28, H - 30);
+
+  // Monospace corporate sub-label above PR-07
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.82)';
+  ctx.font = '700 22px Consolas, "Courier New", monospace';
+  ctx.fillText('+ UESC // GRID RELAY', 54, 62);
+
+  // Bold oversized stark white "PR-07"
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PR-07', W * 0.5, H * 0.52);
+  ctx.textAlign = 'left';
+
+  // Crisp Signal-Crimson (#e62e4d) diagonal hazard stripe band along bottom border (Page 14!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(52, H - 56, W - 104, 30);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.crimson;
+  for (let x = 0; x < W + 60; x += 26) {
+    ctx.beginPath();
+    ctx.moveTo(x, H - 26);
+    ctx.lineTo(x + 13, H - 26);
+    ctx.lineTo(x + 30, H - 56);
+    ctx.lineTo(x + 17, H - 56);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

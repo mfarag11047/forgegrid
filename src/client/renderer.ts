@@ -112,6 +112,7 @@ import {
   createFG02ChestTexture,
   createHQ07CrownBeamTexture,
   createHQ07PillarTexture,
+  createPR07BaseFaceTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -18122,53 +18123,206 @@ export class WorldRenderer {
       animPart = corePrism;
     } else if (type === 'uesc_power_relay') {
       // =========================================================================
-      // WAR-EFFORT PHASE 3: UESC POWER RELAY (PR-07) — 2×2 footprint, ~5.8m tall
+      // WAR-EFFORT ASSET 13/15: UESC POWER RELAY (PR-07) — 2×2 footprint (~5.8m tall)
+      // Faithful Marathon Graphic Realism hostile Tesla relay (Concept Sheet Page 14)
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
       // =========================================================================
       const cx = 1.0;
       const cz = 1.0;
-      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
-      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
-      const crimsonGlow = new THREE.MeshStandardMaterial({
-        color: '#ff2255',
+
+      const uescDarkMat = new THREE.MeshStandardMaterial({ color: '#141a25', roughness: 0.48, metalness: 0.64 });
+      const uescNavyMat = new THREE.MeshStandardMaterial({ color: '#1f2b40', roughness: 0.42, metalness: 0.46 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#27303e', roughness: 0.34, metalness: 0.78 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#8d99a8', roughness: 0.26, metalness: 0.82 });
+      const crimsonGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff3360',
         emissive: '#e62e4d',
-        emissiveIntensity: 1.8,
-        roughness: 0.2,
+        emissiveIntensity: 2.3,
+        roughness: 0.14,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#161c28',
-        fg: '#eceff2',
-        accent: '#e62e4d',
-        code: 'PR-07',
-        subcode: 'UESC // RELAY',
-        stripes: true,
+      const baseFaceMat = new THREE.MeshStandardMaterial({
+        map: createPR07BaseFaceTexture(),
+        roughness: 0.4,
+        metalness: 0.38,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
 
-      const base = new THREE.Mesh(new THREE.BoxGeometry(3.3, 1.4, 3.3), panelMat);
-      base.position.set(cx, 0.7, cz);
-      base.castShadow = true;
-      group.add(base);
+      // 1. Heavy Bolted Transformer Base with 4 Splayed Outrigger Anchor Legs & Lower Cable Manifold (y = 0.00..2.06m, Page 14!)
+      const underBelly = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.56, 2.25), uescDarkMat);
+      underBelly.position.set(cx, 0.42, cz);
+      underBelly.castShadow = true;
+      group.add(underBelly);
 
-      for (const sx of [-0.72, 0.72]) {
-        const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 3.8, 10), uescNavy);
-        pylon.position.set(cx + sx, 3.2, cz);
-        pylon.castShadow = true;
-        group.add(pylon);
-        for (const cy of [2.4, 3.4, 4.4]) {
-          const coil = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.1, 8, 18), crimsonGlow);
-          coil.rotation.x = Math.PI / 2;
-          coil.position.set(cx + sx, cy, cz);
-          group.add(coil);
+      // Exposed dark high-voltage conduit pipe loops tucked underneath the transformer skirt
+      for (const ang of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+        const pipeHolder = new THREE.Group();
+        pipeHolder.position.set(cx, 0.34, cz);
+        pipeHolder.rotation.y = ang;
+        for (const px of [-0.34, 0, 0.34]) {
+          const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.55, 8), gunmetalMat);
+          conduit.position.set(px, 0.04, 1.16);
+          pipeHolder.add(conduit);
+        }
+        group.add(pipeHolder);
+      }
+
+      // 4 Splayed Diagonal Corner Stabilizer Anchor Feet (Page 14 Hero/Front/Side!)
+      for (const [sx, sz, ry] of [
+        [-1, -1, Math.PI * 0.25],
+        [1, -1, -Math.PI * 0.25],
+        [1, 1, -Math.PI * 0.75],
+        [-1, 1, Math.PI * 0.75],
+      ] as Array<[number, number, number]>) {
+        const footGrp = new THREE.Group();
+        footGrp.position.set(cx + sx * 1.24, 0, cz + sz * 1.24);
+        footGrp.rotation.y = ry;
+
+        const pad = new THREE.Mesh(createChamferedFrustumGeometry(0.62, 0.62, 0.46, 0.46, 0.18, 0.08, 0.06), uescDarkMat);
+        pad.position.set(0, 0, -0.26);
+        pad.castShadow = true;
+        footGrp.add(pad);
+
+        const strut = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.94, 0.34, 0.04, 2), gunmetalMat);
+        strut.position.set(0, 0.52, -0.06);
+        strut.rotation.x = 0.44;
+        strut.castShadow = true;
+        footGrp.add(strut);
+
+        group.add(footGrp);
+      }
+
+      // Main Beveled Deep Navy-Carbon Transformer Housing (y = 0.64..1.84m)
+      const transHull = new THREE.Mesh(
+        createChamferedFrustumGeometry(2.74, 2.74, 2.54, 2.54, 1.18, 0.24, 0.22),
+        uescNavyMat
+      );
+      transHull.position.set(cx, 0.64, cz);
+      transHull.castShadow = true;
+      transHull.receiveShadow = true;
+      group.add(transHull);
+
+      // Flush "PR-07 + UESC // GRID RELAY" Swiss stencil faceplates on all 4 vertical walls
+      const faceDist = 1.32;
+      for (const [ox, oz, ry] of [
+        [0, faceDist, 0],
+        [0, -faceDist, Math.PI],
+        [faceDist, 0, Math.PI / 2],
+        [-faceDist, 0, -Math.PI / 2],
+      ] as Array<[number, number, number]>) {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.08, 0.04), baseFaceMat);
+        plate.position.set(cx + ox, 1.22, cz + oz);
+        plate.rotation.y = ry;
+        group.add(plate);
+      }
+
+      // Beveled upper transformer crown collar & machined circular pedestal flange (y = 1.82..2.18m)
+      const transCap = new THREE.Mesh(
+        createChamferedFrustumGeometry(2.5, 2.5, 2.1, 2.1, 0.24, 0.22, 0.18),
+        uescDarkMat
+      );
+      transCap.position.set(cx, 1.82, cz);
+      group.add(transCap);
+
+      const coilFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.96, 0.22, 20), gunmetalMat);
+      coilFlange.position.set(cx, 2.12, cz);
+      group.add(coilFlange);
+
+      // 2. Central Armored Tesla Induction Tower Column with 4 Stacked Glowing Crimson Plasma Coils (y = 2.18..4.88m, Page 14!)
+      const centerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.6, 2.72, 18), gunmetalMat);
+      centerCore.position.set(cx, 3.54, cz);
+      centerCore.castShadow = true;
+      group.add(centerCore);
+
+      // 4 Stacked Brilliant Glowing Signal-Crimson Horizontal Toroidal Induction Coils!
+      for (const [ci, cy] of [2.62, 3.12, 3.62, 4.12].entries()) {
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.105, 12, 28), crimsonGlowMat);
+        coil.rotation.x = Math.PI / 2;
+        coil.position.set(cx, cy, cz);
+        group.add(coil);
+        if (ci === 3) led = coil;
+
+        // Subtle dark insulating spacer ring between plasma coils
+        const spacer = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 18), uescDarkMat);
+        spacer.position.set(cx, cy - 0.25, cz);
+        group.add(spacer);
+      }
+
+      // Twin Flanking Heavy Segmented Matte-Carbon Vertical Rectifier Heat-Sink Housings (Left -X & Right +X, Page 14!)
+      for (const sx of [-1, 1]) {
+        const rectHousing = new THREE.Mesh(createRoundedBoxGeometry(0.46, 2.08, 0.86, 0.06, 2), uescDarkMat);
+        rectHousing.position.set(cx + sx * 0.94, 3.44, cz);
+        rectHousing.castShadow = true;
+        group.add(rectHousing);
+
+        // 3 Recessed horizontal rectifier cooling cell bays on the outer flank (Page 14 Side view!)
+        for (const by of [2.84, 3.44, 4.04]) {
+          const bayFrame = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.44, 0.56, 0.03, 2), gunmetalMat);
+          bayFrame.position.set(cx + sx * 1.15, by, cz);
+          group.add(bayFrame);
+
+          const baySlot = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.4), uescDarkMat);
+          baySlot.position.set(cx + sx * 1.21, by, cz);
+          group.add(baySlot);
         }
       }
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.36, 1.1), uescDark);
-      cap.position.set(cx, 5.25, cz);
-      group.add(cap);
 
-      const prLed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.16, 0.16), crimsonGlow);
-      prLed.position.set(cx, 1.35, cz + 1.68);
-      group.add(prLed);
-      led = prLed;
+      // Twin vertical central clamping spine bars front & rear (+Z / -Z)
+      for (const sz of [-0.74, 0.74]) {
+        const spine = new THREE.Mesh(createRoundedBoxGeometry(0.22, 2.55, 0.16, 0.03, 2), gunmetalMat);
+        spine.position.set(cx, 3.55, cz + sz);
+        group.add(spine);
+      }
+
+      // Upper armored tower head cap (y = 4.66..4.98m)
+      const headCap = new THREE.Mesh(createChamferedFrustumGeometry(1.16, 1.16, 0.94, 0.94, 0.34, 0.16, 0.14), uescDarkMat);
+      headCap.position.set(cx, 4.66, cz);
+      headCap.castShadow = true;
+      group.add(headCap);
+
+      // 3. Signature V-Splayed Twin Ribbed Ceramic High-Voltage Spark-Gap Insulator Horns & Crackling Crimson Arc (y = 4.92..5.82m!)
+      for (const sx of [-1, 1]) {
+        const hornPivot = new THREE.Group();
+        hornPivot.position.set(cx + sx * 0.3, 4.92, cz);
+        hornPivot.rotation.z = -sx * 0.62; // Splayed ~35° outward in V-formation!
+
+        const hornShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.16, 0.86, 12), gunmetalMat);
+        hornShaft.position.y = 0.42;
+        hornShaft.castShadow = true;
+        hornPivot.add(hornShaft);
+
+        // 5 stacked ceramic insulator fin discs tapering cleanly to electrode tip
+        for (let di = 0; di < 5; di++) {
+          const r = 0.21 - di * 0.026;
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.06, 0.055, 14), steelMat);
+          disc.position.y = 0.16 + di * 0.145;
+          hornPivot.add(disc);
+        }
+
+        const tipCap = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), crimsonGlowMat);
+        tipCap.position.y = 0.9;
+        hornPivot.add(tipCap);
+
+        group.add(hornPivot);
+      }
+
+      // Crackling Jagged Glowing Signal-Crimson Electric Arc Bolt bridging the twin V-electrode tips!
+      const arcPts: Array<THREE.Vector3> = [
+        new THREE.Vector3(cx - 0.82, 5.64, cz),
+        new THREE.Vector3(cx - 0.5, 5.78, cz + 0.05),
+        new THREE.Vector3(cx - 0.18, 5.68, cz - 0.04),
+        new THREE.Vector3(cx + 0.14, 5.82, cz + 0.04),
+        new THREE.Vector3(cx + 0.48, 5.72, cz - 0.03),
+        new THREE.Vector3(cx + 0.82, 5.64, cz),
+      ];
+      for (let ai = 0; ai < arcPts.length - 1; ai++) {
+        const a = arcPts[ai];
+        const b = arcPts[ai + 1];
+        const segDir = new THREE.Vector3().subVectors(b, a);
+        const segLen = segDir.length();
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, segLen, 6), crimsonGlowMat);
+        bolt.position.copy(a).addScaledVector(segDir, 0.5);
+        bolt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), segDir.normalize());
+        group.add(bolt);
+      }
     } else if (type === 'uesc_node_extractor') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC FORWARD NODE EXTRACTOR (EX-07) — 3×3 centered footprint
@@ -22019,7 +22173,7 @@ export class WorldRenderer {
       missile_silo: { azimuthDeg: 142, elev: 0.48, zoom: 1.54 },
       point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
       uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
-      uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
+      uesc_power_relay: { azimuthDeg: -38, elev: 0.24, zoom: 1.52 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },
       // Architecture
       foundation: { azimuthDeg: 38, elev: 0.68, zoom: 1.5 },

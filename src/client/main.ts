@@ -150,7 +150,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
   } else {
     const bType = targetSpec as BuildingType;
-    const def = BUILDING_LIST.find((b) => b.type === bType);
+    const def = BUILDINGS[bType] ?? BUILDING_LIST.find((b) => b.type === bType);
     codeBadge = def?.code ?? bType;
     titleText = def?.name ?? bType;
     const heroAz = Number(searchParams.get('az') ?? '-42');
