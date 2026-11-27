@@ -1006,6 +1006,18 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 5.4;
       break;
+    case 'missile_silo':
+      halfX = 4.65;
+      halfZ = 4.65;
+      useCustomHalfExtents = true;
+      height = 8.4;
+      break;
+    case 'point_defense':
+      halfX = 1.65;
+      halfZ = 1.65;
+      useCustomHalfExtents = true;
+      height = 3.8;
+      break;
     case 'uesc_command_core':
       halfX = 3.65;
       halfZ = 3.65;

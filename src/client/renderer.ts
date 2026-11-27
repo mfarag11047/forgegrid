@@ -43,9 +43,11 @@ import {
   ARTILLERY_MUZZLE_HEIGHT_M,
   getArtilleryTotalShells,
   getBuildingMaxHp,
+  getCiwsTotalAmmo,
   getTurretTotalAmmo,
   getUnitTeam,
   isTurretType,
+  MISSILE_WARHEAD_SPECS,
   TURRET_SPECS,
 } from '../shared/combatUnits';
 import {
@@ -540,6 +542,24 @@ export class WorldRenderer {
       prevY: number;
       prevZ: number;
       nextSmokeAt: number;
+    }
+  >();
+  private strategicMissileMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      prevX: number;
+      prevY: number;
+      prevZ: number;
+      nextTrailAt: number;
+    }
+  >();
+  private falloutZoneMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      ringMat: THREE.MeshBasicMaterial;
+      discMat: THREE.MeshBasicMaterial;
     }
   >();
   private damagedHpBars = new Map<
@@ -1308,6 +1328,14 @@ export class WorldRenderer {
       this.scene.remove(entry.group);
     }
     this.artilleryShellMeshes.clear();
+    for (const entry of this.strategicMissileMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.strategicMissileMeshes.clear();
+    for (const entry of this.falloutZoneMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.falloutZoneMeshes.clear();
     for (const entry of this.damagedHpBars.values()) {
       this.scene.remove(entry.group);
     }
@@ -2063,6 +2091,50 @@ export class WorldRenderer {
             this.spawnImpactSparks(muzzlePos, flashCol, 16);
             this.spawnImpactSparks(muzzlePos, '#fef08a', 10);
           }
+        } else if (b.type === 'missile_silo') {
+          const targetElev = b.missileReady ? 3.2 : -1.8;
+          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
+          if (
+            b.missileLastLaunchTick !== undefined &&
+            b.missileLastLaunchTick > (entry.lastTurretShotTick ?? -100)
+          ) {
+            entry.lastTurretShotTick = b.missileLastLaunchTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const padTop = new THREE.Vector3(c.cx, baseY + 5.2, c.cz);
+            const whCol = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'].accentColor;
+            this.spawnImpactSparks(padTop, whCol, 24);
+            this.spawnImpactSparks(padTop, '#fff7ed', 14);
+          }
+        } else if (b.type === 'point_defense') {
+          const bRotY = -b.dir * (Math.PI / 2);
+          if (b.turretYaw !== undefined) {
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 14);
+          } else if (b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
+            entry.animPart.rotation.y += syncDt * 2.2;
+          }
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
+            b.turretShotTargetX !== undefined &&
+            b.turretShotTargetY !== undefined &&
+            b.turretShotTargetZ !== undefined
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const muzzlePos = new THREE.Vector3(c.cx, baseY + 3.1, c.cz);
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+            const col = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            this.spawnWeaponTracer(muzzlePos, aimTarget, col, 0.08);
+            this.spawnImpactSparks(muzzlePos, col, 6);
+          }
         } else if (isTurretType(b.type)) {
           const bRotY = -b.dir * (Math.PI / 2);
           if (b.turretYaw !== undefined) {
@@ -2252,6 +2324,8 @@ export class WorldRenderer {
     // 4c. Sync deployed Cluster Charges + multi-stage MIDA cluster explosion VFX
     this.syncClusterCharges(state, timeSec, syncDt);
     this.syncArtilleryShells(state, timeSec);
+    this.syncStrategicMissiles(state, timeSec);
+    this.syncFalloutZones(state, timeSec);
 
     // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
     this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
@@ -2305,6 +2379,8 @@ export class WorldRenderer {
       radar_tower: 10.6,
       unit_fabricator: 6.05,
       artillery_battery: 5.2,
+      missile_silo: 8.2,
+      point_defense: 3.4,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.5,
       uesc_node_extractor: 6.1,
@@ -2899,9 +2975,10 @@ export class WorldRenderer {
     const group = new THREE.Group();
     group.position.set(x, y + 0.35, z);
     const isEmp = accentColor === '#38bdf8';
+    const isNuc = accentColor === '#b8e617';
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: isEmp ? '#e0f2fe' : '#fff7ed',
+      color: isEmp ? '#e0f2fe' : isNuc ? '#f7fee7' : '#fff7ed',
       transparent: true,
       opacity: 0.98,
       blending: THREE.AdditiveBlending,
@@ -2911,7 +2988,7 @@ export class WorldRenderer {
     group.add(core);
 
     const fireballMat = new THREE.MeshBasicMaterial({
-      color: isEmp ? '#38bdf8' : '#ff451a',
+      color: isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff451a',
       transparent: true,
       opacity: 0.88,
       blending: THREE.AdditiveBlending,
@@ -2921,7 +2998,7 @@ export class WorldRenderer {
     group.add(fireball);
 
     const shockMat = new THREE.MeshBasicMaterial({
-      color: isEmp ? '#06b6d4' : '#ff2e4d',
+      color: isEmp ? '#06b6d4' : isNuc ? '#a3e635' : '#ff2e4d',
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
@@ -2933,7 +3010,7 @@ export class WorldRenderer {
     shockRing.position.y = -0.2;
     group.add(shockRing);
 
-    const light = new THREE.PointLight(isEmp ? '#38bdf8' : '#ff5522', 14, radius * 2.6);
+    const light = new THREE.PointLight(isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff5522', radius >= 14 ? 24 : 14, radius * 2.8);
     light.position.set(0, 1.8, 0);
     group.add(light);
 
@@ -2945,7 +3022,17 @@ export class WorldRenderer {
       const sx = Math.cos(ang) * dist;
       const sz = Math.sin(ang) * dist;
       const subMat = new THREE.MeshBasicMaterial({
-        color: isEmp ? (i % 2 === 0 ? '#7dd3fc' : '#06b6d4') : i % 2 === 0 ? '#fb923c' : '#ff2e4d',
+        color: isEmp
+          ? i % 2 === 0
+            ? '#7dd3fc'
+            : '#06b6d4'
+          : isNuc
+            ? i % 2 === 0
+              ? '#d9f99d'
+              : '#b8e617'
+            : i % 2 === 0
+              ? '#fb923c'
+              : '#ff2e4d',
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -2966,8 +3053,8 @@ export class WorldRenderer {
     }
 
     this.scene.add(group);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), isEmp ? '#38bdf8' : '#ff6b1a', 18);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), isEmp ? '#e0f2fe' : '#fef08a', 12);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff6b1a', 18);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), isEmp ? '#e0f2fe' : isNuc ? '#f7fee7' : '#fef08a', 12);
 
     this.activeExplosions.push({
       group,
@@ -3176,6 +3263,172 @@ export class WorldRenderer {
         });
         this.scene.remove(entry.group);
         this.artilleryShellMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Renders towering 3D Strategic Missiles climbing, cruising across the stratosphere, and diving onto Sector 07. */
+  private syncStrategicMissiles(state: WorldState, timeSec: number): void {
+    const activeIds = new Set<string>();
+    const missiles = state.strategicMissiles ?? [];
+
+    for (const m of missiles) {
+      activeIds.add(m.id);
+      let entry = this.strategicMissileMeshes.get(m.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const col = m.color || '#f97316';
+        // Towering 6m white-carbon Marathon ICBM fuselage pointing along +Z
+        const fuselage = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.52, 4.8, 12),
+          new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.25 })
+        );
+        fuselage.rotation.x = Math.PI / 2;
+        g.add(fuselage);
+
+        // Warhead nosecone tinted by warhead type (Orange HE, Cyan EMP, Acid-Lime Fission)
+        const nose = new THREE.Mesh(
+          new THREE.ConeGeometry(0.45, 1.8, 12),
+          new THREE.MeshBasicMaterial({ color: col })
+        );
+        nose.rotation.x = Math.PI / 2;
+        nose.position.z = 3.3;
+        g.add(nose);
+
+        // Blazing rocket engine plume trailing behind (-Z)
+        const plume = new THREE.Mesh(
+          new THREE.ConeGeometry(0.85, 11.5, 10),
+          new THREE.MeshBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.88,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        plume.rotation.x = -Math.PI / 2;
+        plume.position.z = -7.8;
+        g.add(plume);
+
+        const coreGlow = new THREE.Mesh(
+          new THREE.SphereGeometry(1.15, 10, 8),
+          new THREE.MeshBasicMaterial({
+            color: '#fff7ed',
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        coreGlow.position.z = -2.6;
+        g.add(coreGlow);
+
+        g.position.set(m.x, m.y, m.z);
+        this.scene.add(g);
+        entry = { group: g, prevX: m.x, prevY: m.y, prevZ: m.z, nextTrailAt: timeSec };
+        this.strategicMissileMeshes.set(m.id, entry);
+      }
+
+      const dx = m.x - entry.prevX;
+      const dy = m.y - entry.prevY;
+      const dz = m.z - entry.prevZ;
+      entry.group.position.set(m.x, m.y, m.z);
+      if (dx * dx + dy * dy + dz * dz > 1e-4) {
+        entry.group.lookAt(m.x + dx * 4, m.y + dy * 4, m.z + dz * 4);
+      }
+
+      if (timeSec >= entry.nextTrailAt) {
+        entry.nextTrailAt = timeSec + 0.08;
+        if (Math.hypot(dx, dy, dz) > 0.3) {
+          this.spawnWeaponTracer(
+            new THREE.Vector3(entry.prevX, entry.prevY, entry.prevZ),
+            new THREE.Vector3(m.x, m.y, m.z),
+            m.color || '#f97316',
+            0.38
+          );
+        }
+        entry.prevX = m.x;
+        entry.prevY = m.y;
+        entry.prevZ = m.z;
+      }
+    }
+
+    for (const [id, entry] of this.strategicMissileMeshes) {
+      if (!activeIds.has(id)) {
+        entry.group.traverse((o) => {
+          const obj = o as THREE.Mesh;
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach((mm) => mm.dispose());
+            else obj.material.dispose();
+          }
+        });
+        this.scene.remove(entry.group);
+        this.strategicMissileMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Renders pulsing yellow-green ionizing radiation fallout domes left by Tactical Fission warheads. */
+  private syncFalloutZones(state: WorldState, timeSec: number): void {
+    const activeIds = new Set<string>();
+    const zones = state.falloutZones ?? [];
+
+    for (const fz of zones) {
+      activeIds.add(fz.id);
+      let entry = this.falloutZoneMeshes.get(fz.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const groundY = getTerrainHeight(fz.x, fz.z) + 0.5;
+        g.position.set(fz.x, groundY, fz.z);
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#b8e617',
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(fz.radius * 0.92, fz.radius, 48), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        g.add(ring);
+
+        const discMat = new THREE.MeshBasicMaterial({
+          color: '#a3e635',
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(fz.radius, 36), discMat);
+        disc.rotation.x = -Math.PI / 2;
+        g.add(disc);
+
+        this.scene.add(g);
+        entry = { group: g, ringMat, discMat };
+        this.falloutZoneMeshes.set(fz.id, entry);
+      }
+
+      const fade = Math.min(1, fz.remainingSec / 12);
+      const pulse = 0.78 + 0.22 * Math.sin(timeSec * 3.5);
+      entry.ringMat.opacity = 0.52 * fade * pulse;
+      entry.discMat.opacity = 0.14 * fade * pulse;
+    }
+
+    for (const [id, entry] of this.falloutZoneMeshes) {
+      if (!activeIds.has(id)) {
+        entry.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry) m.geometry.dispose();
+          if (m.material) {
+            if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+            else m.material.dispose();
+          }
+        });
+        this.scene.remove(entry.group);
+        this.falloutZoneMeshes.delete(id);
       }
     }
   }
@@ -15859,6 +16112,188 @@ export class WorldRenderer {
       group.add(turretPivot);
       animPart = turretPivot;
       led = artyLed;
+    } else if (type === 'missile_silo') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 6: STRATEGIC MISSILE SILO (MS-01) — 5×5 footprint, ~8.6m tall
+      // Local X: [-1.0..+9.0] (cx = +4.0), Local Z: [-1.0..+9.0] (cz = +4.0)
+      // 3 rear belt inputs (lx=1,2,3 -> x=2,4,6; z=9.0) + 1 rear pipe input (lx=4 -> x=8; z=9.0)
+      // =========================================================================
+      const cx = 4.0;
+      const cz = 4.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.46, metalness: 0.58 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.38, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
+      const crimsonMat = new THREE.MeshStandardMaterial({
+        color: '#e62e4d',
+        emissive: '#e62e4d',
+        emissiveIntensity: 0.85,
+        roughness: 0.3,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.28 });
+      const tealMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, roughness: 0.32, metalness: 0.35 });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: '#e62e4d',
+        code: 'MS-01',
+        subcode: 'MIDA // STRATEGIC',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+
+      // Monumental fortified concrete-steel bunker plinth
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.4, 2.2, 9.4), darkSteelMat);
+      plinth.position.set(cx, 1.1, cz);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      // Four sloped armored blast deflectors & corner towers framing the vertical launch tube
+      for (const sx of [-3.4, 3.4]) {
+        for (const sz of [-3.4, 3.4]) {
+          const tower = new THREE.Mesh(new THREE.BoxGeometry(2.1, 5.6, 2.1), panelMat);
+          tower.position.set(cx + sx, 3.8, cz + sz);
+          tower.castShadow = true;
+          group.add(tower);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.45, 2.25), chalkMat);
+          cap.position.set(cx + sx, 6.75, cz + sz);
+          group.add(cap);
+        }
+      }
+
+      // Armored octagonal launch collar + split chalk-white blast doors
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 3.35, 3.6, 8), carbonMat);
+      collar.position.set(cx, 3.5, cz);
+      collar.castShadow = true;
+      group.add(collar);
+
+      for (const dx of [-2.45, 2.45]) {
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.5, 4.4), chalkMat);
+        door.position.set(cx + dx, 5.45, cz);
+        group.add(door);
+      }
+
+      // Rear 3 Signal-Orange belt chutes (lx=1, 2, 3 -> x=2, 4, 6; z=8.85) + 1 Bio-Teal fuel pipe manifold (lx=4 -> x=8; z=8.85)
+      for (const bx of [2.0, 4.0, 6.0]) {
+        const chute = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.35, 0.78), darkSteelMat);
+        chute.position.set(bx, 0.9, 8.75);
+        group.add(chute);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.24, 0.22), orangeMat);
+        lip.position.set(bx, 1.48, 9.04);
+        group.add(lip);
+      }
+      const pipeFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.1, 12), tealMat);
+      pipeFlange.rotation.x = Math.PI / 2;
+      pipeFlange.position.set(8.0, 1.05, 8.85);
+      group.add(pipeFlange);
+
+      // Internal upright Strategic ICBM on vertical elevator (animPart rises when missileReady!)
+      const missileRig = new THREE.Group();
+      missileRig.position.set(cx, 3.2, cz);
+      missileRig.userData.dynamic = true;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.86, 4.4, 14), chalkMat);
+      body.position.y = 1.6;
+      missileRig.add(body);
+      const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.72, 2.1, 14), crimsonMat);
+      warhead.position.y = 4.85;
+      missileRig.add(warhead);
+      for (let f = 0; f < 4; f++) {
+        const ang = (f * Math.PI) / 2;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.25, 0.85), orangeMat);
+        fin.position.set(Math.sin(ang) * 0.88, 0.15, Math.cos(ang) * 0.88);
+        fin.rotation.y = ang;
+        missileRig.add(fin);
+      }
+      group.add(missileRig);
+      animPart = missileRig;
+
+      const msLed = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.24, 0.2),
+        new THREE.MeshStandardMaterial({ color: '#e62e4d', emissive: '#e62e4d', emissiveIntensity: 1.9 })
+      );
+      msLed.position.set(cx, 6.2, -0.68);
+      group.add(msLed);
+      led = msLed;
+    } else if (type === 'point_defense') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 6: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint, ~3.9m tall
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // 1 rear belt input at lx=0 (x=0.0, z=2.95)
+      // =========================================================================
+      const cx = 1.0;
+      const cz = 1.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.44, metalness: 0.6 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.36, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.14 });
+      const cyanGlow = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#38bdf8',
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.25 });
+
+      // Heavy 2x2 armored pedestal + rear ammo belt intake chute (x=0, z=2.85)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.95, 3.4), darkSteelMat);
+      base.position.set(cx, 0.475, cz);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      const chute = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.9, 0.65), carbonMat);
+      chute.position.set(0.0, 0.58, 2.72);
+      group.add(chute);
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.2, 0.18), orangeMat);
+      lip.position.set(0.0, 1.0, 2.98);
+      group.add(lip);
+
+      // Rotating CIWS Phalanx-style Chalk-White Tracking Radome + Elevated Twin Rotary Gatling Barrels
+      const headPivot = new THREE.Group();
+      headPivot.position.set(cx, 1.05, cz);
+      headPivot.userData.dynamic = true;
+
+      const turretBody = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.15, 1.85), carbonMat);
+      turretBody.position.set(0, 0.65, 0);
+      turretBody.castShadow = true;
+      headPivot.add(turretBody);
+
+      // Iconic tall chalk-white Phalanx radar dome sitting atop turret!
+      const radomeCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 1.15, 16), chalkMat);
+      radomeCyl.position.set(0, 1.75, -0.1);
+      radomeCyl.castShadow = true;
+      headPivot.add(radomeCyl);
+      const radomeCap = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), chalkMat);
+      radomeCap.position.set(0, 2.32, -0.1);
+      headPivot.add(radomeCap);
+
+      // Cyan optical tracking band
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.18, 16), cyanGlow);
+      band.position.set(0, 1.5, -0.1);
+      headPivot.add(band);
+
+      // Elevated rotary flak barrel cluster pitched 38° skyward toward +Z
+      const barrelGroup = new THREE.Group();
+      barrelGroup.position.set(0, 0.95, 0.85);
+      barrelGroup.rotation.x = -0.66;
+      for (const bx of [-0.22, 0.22]) {
+        const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.95, 8), darkSteelMat);
+        gun.rotation.x = Math.PI / 2;
+        gun.position.set(bx, 0, 0.9);
+        barrelGroup.add(gun);
+      }
+      const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12), cyanGlow);
+      muzzleRing.rotation.x = Math.PI / 2;
+      muzzleRing.position.set(0, 0, 1.72);
+      barrelGroup.add(muzzleRing);
+      headPivot.add(barrelGroup);
+
+      group.add(headPivot);
+      animPart = headPivot;
+
+      const ciwsLed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.16, 0.16), cyanGlow);
+      ciwsLed.position.set(cx, 1.02, -0.72);
+      group.add(ciwsLed);
+      led = ciwsLed;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
@@ -19826,6 +20261,8 @@ export class WorldRenderer {
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: 38, elev: 0.34, zoom: 1.58 },
+      missile_silo: { azimuthDeg: 36, elev: 0.38, zoom: 1.56 },
+      point_defense: { azimuthDeg: 38, elev: 0.36, zoom: 1.5 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },

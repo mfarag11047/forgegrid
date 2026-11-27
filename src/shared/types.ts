@@ -85,6 +85,8 @@ export type BuildingType =
   | 'radar_tower'
   | 'unit_fabricator'
   | 'artillery_battery'
+  | 'missile_silo'
+  | 'point_defense'
   | 'uesc_command_core'
   | 'uesc_power_relay'
   | 'uesc_node_extractor'
@@ -190,6 +192,45 @@ export interface ArtilleryShellEntity {
   buildingDamage: number;
   empDurationSec?: number;
   color: string;
+}
+
+export type MissileWarheadType = 'he' | 'emp' | 'fission';
+
+export interface StrategicMissileEntity {
+  id: string;
+  teamId: TeamId;
+  warheadType: MissileWarheadType;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  peakHeightM: number;
+  elapsedSec: number;
+  flightDurationSec: number;
+  x: number;
+  y: number;
+  z: number;
+  splashRadius: number;
+  unitDamage: number;
+  buildingDamage: number;
+  empDurationSec?: number;
+  falloutDurationSec?: number;
+  falloutRadiusM?: number;
+  /** Interception HP pool (CIWS-01 point-defense turrets chip this down to shoot missiles out of the sky!) */
+  interceptHp: number;
+  color: string;
+}
+
+export interface FalloutZoneEntity {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  remainingSec: number;
+  maxDurationSec: number;
+  teamId: TeamId;
 }
 
 export interface ItemDef {
@@ -381,6 +422,18 @@ export interface BuildingEntity {
   artilleryAutoFire?: boolean;
   /** Cumulative artillery shells fired by this HT-155 battery */
   artilleryShotsFired?: number;
+  /** Selected warhead class for MS-01 Strategic Missile Silo ('he' | 'emp' | 'fission') */
+  missileWarheadType?: MissileWarheadType;
+  /** True once MS-01 has assembled & fueled a missile ready to launch from Tactical Map */
+  missileReady?: boolean;
+  /** Cumulative strategic missiles launched from this MS-01 silo */
+  missilesLaunched?: number;
+  /** Simulation tick when this MS-01 silo last launched (drives blast-door & smoke FX) */
+  missileLastLaunchTick?: number;
+  /** Cumulative hostile munitions intercepted by a CIWS-01 Point-Defense turret */
+  ciwsIntercepts?: number;
+  /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery & silos) */
+  empDisabledSec?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
@@ -573,6 +626,10 @@ export interface WorldState {
   clusterCharges: DeployedClusterCharge[];
   /** Airborne ballistic artillery shells fired by HT-155 Batteries */
   artilleryShells: ArtilleryShellEntity[];
+  /** Airborne strategic missiles launched by MS-01 Missile Silos */
+  strategicMissiles: StrategicMissileEntity[];
+  /** Temporary nuclear fallout radiation zones left by Tactical Fission warhead impacts */
+  falloutZones: FalloutZoneEntity[];
   explosions: WorldExplosionEvent[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
@@ -703,6 +760,21 @@ export type GameCommand =
       gz: number;
       autoFire: boolean;
       clearMission?: boolean;
+    }
+  | {
+      type: 'SET_MISSILE_WARHEAD';
+      playerId: string;
+      gx: number;
+      gz: number;
+      warheadType: MissileWarheadType;
+    }
+  | {
+      type: 'LAUNCH_MISSILE';
+      playerId: string;
+      targetX: number;
+      targetZ: number;
+      siloGx?: number;
+      siloGz?: number;
     };
 
 export interface CommandResult {

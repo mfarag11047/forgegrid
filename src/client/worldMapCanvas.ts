@@ -1,10 +1,13 @@
 import {
+  CIWS_RANGE_M,
   getActiveArtilleryBatteries,
   getActiveArtilleryShellProfile,
+  getActiveMissileSilos,
   getActiveRadarTowers,
   getArtilleryTotalShells,
   getUnitTeam,
   isPointInRadarCoverage,
+  MISSILE_WARHEAD_SPECS,
 } from '../shared/combatUnits';
 import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
@@ -191,12 +194,14 @@ export class WorldMapRenderer {
   private dragOriginCenterZ = 0;
   private dragMovedPx = 0;
 
-  // Phase 4 RTS Squad Selection & Move/Attack-Move Order state
+  // Phase 4–6 RTS Squad Selection, Artillery Fire-Mission & Strategic Missile Strike state
   public selectedUnitIds = new Set<string>();
   public boxSelectMode = false;
   public artilleryTargetMode = false;
+  public missileTargetMode = false;
   private orderPulse: { wx: number; wz: number; startedAt: number } | null = null;
   private artilleryPulse: { wx: number; wz: number; startedAt: number } | null = null;
+  private missilePulse: { wx: number; wz: number; startedAt: number } | null = null;
 
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
@@ -215,7 +220,9 @@ export class WorldMapRenderer {
     private onUnitsOrdered?: (unitIds: string[], wx: number, wz: number) => void,
     private onSelectionChange?: (selectedCount: number) => void,
     private onArtilleryOrdered?: (wx: number, wz: number) => void,
-    private onArtilleryModeChange?: (enabled: boolean) => void
+    private onArtilleryModeChange?: (enabled: boolean) => void,
+    private onMissileOrdered?: (wx: number, wz: number) => void,
+    private onMissileModeChange?: (enabled: boolean) => void
   ) {
     this.bindEvents();
   }
@@ -226,6 +233,10 @@ export class WorldMapRenderer {
       this.artilleryTargetMode = false;
       this.onArtilleryModeChange?.(false);
     }
+    if (enabled && this.missileTargetMode) {
+      this.missileTargetMode = false;
+      this.onMissileModeChange?.(false);
+    }
     this.canvas.style.cursor = enabled ? 'cell' : 'crosshair';
   }
 
@@ -234,8 +245,26 @@ export class WorldMapRenderer {
     if (enabled && this.boxSelectMode) {
       this.boxSelectMode = false;
     }
-    this.canvas.style.cursor = enabled ? 'crosshair' : 'crosshair';
+    if (enabled && this.missileTargetMode) {
+      this.missileTargetMode = false;
+      this.onMissileModeChange?.(false);
+    }
+    this.canvas.style.cursor = 'crosshair';
     this.onArtilleryModeChange?.(enabled);
+    this.redrawImmediate();
+  }
+
+  public setMissileTargetMode(enabled: boolean): void {
+    this.missileTargetMode = enabled;
+    if (enabled && this.boxSelectMode) {
+      this.boxSelectMode = false;
+    }
+    if (enabled && this.artilleryTargetMode) {
+      this.artilleryTargetMode = false;
+      this.onArtilleryModeChange?.(false);
+    }
+    this.canvas.style.cursor = 'crosshair';
+    this.onMissileModeChange?.(enabled);
     this.redrawImmediate();
   }
 
@@ -296,6 +325,10 @@ export class WorldMapRenderer {
 
       if (e.button === 2) {
         e.preventDefault();
+        if (this.missileTargetMode) {
+          this.setMissileTargetMode(false);
+          return;
+        }
         if (this.artilleryTargetMode) {
           this.setArtilleryTargetMode(false);
           return;
@@ -2334,6 +2367,122 @@ export class WorldMapRenderer {
       ctx.stroke();
     }
 
+    // 1a-iii. Friendly MS-01 Strategic Missile Silos, CIWS-01 85m Anti-Air Domes, In-Flight ICBMs & Fallout Zones
+    const silos = getActiveMissileSilos(state, 'player');
+    for (const silo of silos) {
+      const p = this.worldToScreen(silo.cx, silo.cz, viewW, viewH);
+      const wh = MISSILE_WARHEAD_SPECS[silo.building.missileWarheadType ?? 'he'];
+      ctx.fillStyle = silo.ready ? wh.accentColor : '#64748b';
+      ctx.strokeStyle = '#0d1118';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy - 7.5);
+      ctx.lineTo(p.sx + 6.5, p.sy + 5.5);
+      ctx.lineTo(p.sx - 6.5, p.sy + 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (silo.ready || this.missileTargetMode || this.zoom >= 1.45) {
+        const lbl = silo.ready ? `MS-01 [${wh.code} ARMED]` : `MS-01 [PREP]`;
+        ctx.font = '700 8px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const tw = ctx.measureText(lbl).width + 8;
+        ctx.fillStyle = 'rgba(14, 18, 26, 0.9)';
+        ctx.fillRect(p.sx - tw * 0.5, p.sy + 7, tw, 12);
+        ctx.fillStyle = silo.ready ? wh.accentColor : '#94a3b8';
+        ctx.fillText(lbl, p.sx, p.sy + 9);
+      }
+    }
+
+    // CIWS-01 Point-Defense 85m Anti-Air Intercept Domes (Player = Cyan, UESC = Crimson when visible)
+    for (const b of Object.values(state.buildings)) {
+      if (b.type !== 'point_defense') continue;
+      const isFriendly = (b.teamId ?? 'player') === 'player';
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      if (!isFriendly && !this.tracker.isExplored(c.cx, c.cz, 0.2) && !isPointInRadarCoverage(state, c.cx, c.cz, 'player')) {
+        continue;
+      }
+      const p = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+      const rPx = CIWS_RANGE_M * ppm;
+      const empOff = (b.empDisabledSec ?? 0) > 0;
+      ctx.strokeStyle = empOff
+        ? 'rgba(148, 163, 184, 0.35)'
+        : isFriendly
+          ? 'rgba(56, 189, 248, 0.52)'
+          : 'rgba(255, 42, 85, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // In-Flight Strategic Missiles (ICBM arcs + blast radius rings!)
+    for (const m of state.strategicMissiles ?? []) {
+      const sp = this.worldToScreen(m.startX, m.startZ, viewW, viewH);
+      const tp = this.worldToScreen(m.targetX, m.targetZ, viewW, viewH);
+      const cp = this.worldToScreen(m.x, m.z, viewW, viewH);
+      const col = m.color || '#e62e4d';
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sp.sx, sp.sy);
+      ctx.lineTo(tp.sx, tp.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target blast radius & pulsing crosshair
+      const blastPx = Math.max(8, m.splashRadius * ppm);
+      ctx.fillStyle = `${col}22`;
+      ctx.beginPath();
+      ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Moving ICBM diamond marker
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(cp.sx, cp.sy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Active Tactical Fission Fallout Zones (glowing pulsing Acid-Lime hazard domes!)
+    for (const fz of state.falloutZones ?? []) {
+      const fp = this.worldToScreen(fz.x, fz.z, viewW, viewH);
+      const rPx = fz.radius * ppm;
+      const pulse = 0.75 + 0.25 * Math.sin(nowSec * 4.5);
+      ctx.fillStyle = `rgba(184, 230, 23, ${(0.14 * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(fp.sx, fp.sy, rPx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(184, 230, 23, ${(0.75 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(fp.sx, fp.sy, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const lbl = `☢ FALLOUT ${Math.ceil(fz.remainingSec)}s`;
+      ctx.font = '700 8.5px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#b8e617';
+      ctx.fillText(lbl, fp.sx, fp.sy);
+    }
+
     // 1b. Hostile UESC Sector 07 HQ & Forward Extractor Territory Rings (Signal Crimson!)
     for (const b of Object.values(state.buildings)) {
       if ((b.teamId ?? 'player') !== 'uesc') continue;
@@ -2510,6 +2659,22 @@ export class WorldMapRenderer {
         ctx.stroke();
       } else if (age > 1.4) {
         this.artilleryPulse = null;
+      }
+    }
+
+    // 4c. Expanding Crimson Strategic Missile Launch Target Pulse
+    if (this.missilePulse) {
+      const age = nowSec - this.missilePulse.startedAt;
+      if (age >= 0 && age <= 1.6) {
+        const u = age / 1.6;
+        const p = this.worldToScreen(this.missilePulse.wx, this.missilePulse.wz, viewW, viewH);
+        ctx.strokeStyle = `rgba(230, 46, 77, ${(1 - u) * 0.98})`;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, 10 + u * 44, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (age > 1.6) {
+        this.missilePulse = null;
       }
     }
 
@@ -2778,6 +2943,29 @@ export class WorldMapRenderer {
   }
 
   private handleMapClick(sx: number, sy: number, viewW: number, viewH: number, shiftHeld = false): void {
+    // 0. Active MS-01 Strategic Missile Map-Wide Strike Mode!
+    if (this.missileTargetMode && this.onMissileOrdered) {
+      let { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
+      if (this.lastWorldState) {
+        for (const b of Object.values(this.lastWorldState.buildings)) {
+          if ((b.teamId ?? 'player') !== 'uesc') continue;
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const bp = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+          if (Math.hypot(bp.sx - sx, bp.sy - sy) <= 24) {
+            wx = c.cx;
+            wz = c.cz;
+            break;
+          }
+        }
+      }
+      const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
+      const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+      this.missilePulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+      this.onMissileOrdered(clampedX, clampedZ);
+      this.redrawImmediate();
+      return;
+    }
+
     // 0a. Active HT-155 Artillery Fire-Mission Targeting Mode!
     if (this.artilleryTargetMode && this.onArtilleryOrdered) {
       let { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);

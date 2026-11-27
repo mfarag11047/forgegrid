@@ -1,4 +1,14 @@
-import { BuildingCost, BuildingEntity, BuildingType, EnemyEntity, EnemyKind, ItemId, TeamId, WorldState } from './types';
+import {
+  BuildingCost,
+  BuildingEntity,
+  BuildingType,
+  EnemyEntity,
+  EnemyKind,
+  ItemId,
+  MissileWarheadType,
+  TeamId,
+  WorldState,
+} from './types';
 
 /**
  * Headless War-Effort Phase 1–2 Combat, Turret, Radar, Building Durability & 50% Salvage Helpers.
@@ -11,6 +21,161 @@ export const ARTILLERY_MIN_RANGE_M = 45;
 export const ARTILLERY_MAX_RANGE_M = 420;
 export const ARTILLERY_MAX_SHELLS_PER_TYPE = 40;
 export const ARTILLERY_MUZZLE_HEIGHT_M = 4.65;
+export const MISSILE_MIN_RANGE_M = 60;
+export const MISSILE_PREP_TIME_SEC = 10;
+export const MISSILE_FUEL_REQUIRED_M3 = 20;
+export const CIWS_RANGE_M = 85;
+export const CIWS_MAX_AMMO_PER_TYPE = 150;
+
+export const MISSILE_PIPE_FUELS: readonly ItemId[] = [
+  'gas_rocket_fuel',
+  'gas_ion_fuel',
+  'fld_hyperfuel',
+];
+
+/** Packaged rocket/hyper-fuel canisters accepted for manual fuel top-up inside the MS-01 inspector (+10 m³ each). */
+export const MISSILE_PACKAGED_FUEL_MAP: Partial<Record<ItemId, { fluidId: ItemId; m3PerUnit: number }>> = {
+  pkg_rocket_fuel: { fluidId: 'gas_rocket_fuel', m3PerUnit: 10 },
+  pkg_hyperfuel: { fluidId: 'fld_hyperfuel', m3PerUnit: 10 },
+  pkg_fuel: { fluidId: 'fld_hyperfuel', m3PerUnit: 5 },
+};
+
+export interface MissileWarheadSpec {
+  type: MissileWarheadType;
+  code: string;
+  name: string;
+  tier: number;
+  summary: string;
+  unitDamage: number;
+  buildingDamage: number;
+  splashRadiusM: number;
+  empDurationSec?: number;
+  falloutDurationSec?: number;
+  falloutRadiusM?: number;
+  accentColor: string;
+  ingredients: readonly BuildingCost[];
+}
+
+export const MISSILE_WARHEAD_SPECS: Record<MissileWarheadType, MissileWarheadSpec> = {
+  he: {
+    type: 'he',
+    code: 'WH-HE',
+    name: 'HE Cluster ICBM',
+    tier: 5,
+    summary: 'Massive high-explosive warhead — levels UESC outposts & turrets',
+    unitDamage: 550,
+    buildingDamage: 1100,
+    splashRadiusM: 28,
+    accentColor: '#f97316',
+    ingredients: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'elec_compute', amount: 1 },
+      { item: 'ord_cluster', amount: 4 },
+    ],
+  },
+  emp: {
+    type: 'emp',
+    code: 'WH-EMP',
+    name: 'EMP Strategic ICBM',
+    tier: 6,
+    summary: 'Wide-area EMP surge — shuts down turrets, CIWS & bots for 45s',
+    unitDamage: 160,
+    buildingDamage: 240,
+    splashRadiusM: 55,
+    empDurationSec: 45,
+    accentColor: '#38bdf8',
+    ingredients: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'elec_compute', amount: 1 },
+      { item: 'ord_emp_chg', amount: 4 },
+    ],
+  },
+  fission: {
+    type: 'fission',
+    code: 'WH-NUC',
+    name: 'Tactical Fission ICBM',
+    tier: 7,
+    summary: 'Colossal nuclear warhead + 65m temporary fallout zone (90s)',
+    unitDamage: 1400,
+    buildingDamage: 2400,
+    splashRadiusM: 44,
+    falloutDurationSec: 90,
+    falloutRadiusM: 65,
+    accentColor: '#b8e617',
+    ingredients: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'elec_compute', amount: 1 },
+      { item: 'nuc_iso_rod', amount: 1 },
+    ],
+  },
+};
+
+export const MISSILE_WARHEAD_ORDER: readonly MissileWarheadType[] = ['he', 'emp', 'fission'];
+
+export function isMissileSiloBeltIngredient(warheadType: MissileWarheadType, itemId: ItemId): boolean {
+  return MISSILE_WARHEAD_SPECS[warheadType].ingredients.some((i) => i.item === itemId);
+}
+
+export function getMissileSiloFuelM3(b: BuildingEntity): number {
+  let total = 0;
+  for (const fid of MISSILE_PIPE_FUELS) {
+    total += b.fluidBuffers[fid] ?? 0;
+  }
+  return total;
+}
+
+export function getActiveMissileSilos(
+  state: WorldState,
+  teamId: TeamId = 'player'
+): Array<{ key: string; building: BuildingEntity; cx: number; cz: number; ready: boolean }> {
+  const out: Array<{ key: string; building: BuildingEntity; cx: number; cz: number; ready: boolean }> = [];
+  for (const [key, b] of Object.entries(state.buildings)) {
+    if (b.type !== 'missile_silo') continue;
+    if ((b.teamId ?? 'player') !== teamId) continue;
+    // 5x5 non-centered footprint: center offset is (+2, +2) along right/back
+    const rightDx = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const rightDz = b.dir === 0 ? 0 : b.dir === 1 ? 1 : b.dir === 2 ? 0 : -1;
+    const backDx = b.dir === 0 ? 0 : b.dir === 1 ? -1 : b.dir === 2 ? 0 : 1;
+    const backDz = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const cx = (b.gx + (rightDx + backDx) * 2) * 2;
+    const cz = (b.gz + (rightDz + backDz) * 2) * 2;
+    out.push({ key, building: b, cx, cz, ready: Boolean(b.missileReady && b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) });
+  }
+  return out;
+}
+
+export interface CiwsAmmoProfile {
+  itemId: ItemId;
+  fireIntervalSec: number;
+  damage: number;
+  tracerColor: string;
+}
+
+export const CIWS_AMMO_PROFILES: readonly CiwsAmmoProfile[] = [
+  { itemId: 'ammo_smart', fireIntervalSec: 0.25, damage: 2, tracerColor: '#38bdf8' },
+  { itemId: 'ammo_pulse', fireIntervalSec: 0.42, damage: 1, tracerColor: '#15d4b6' },
+];
+
+export function isCiwsAmmoAccepted(itemId: ItemId): boolean {
+  return CIWS_AMMO_PROFILES.some((p) => p.itemId === itemId);
+}
+
+export function getActiveCiwsAmmoProfile(b: BuildingEntity): CiwsAmmoProfile | null {
+  if (b.type !== 'point_defense') return null;
+  for (const p of CIWS_AMMO_PROFILES) {
+    if ((b.inputs[p.itemId] ?? 0) > 0) return p;
+  }
+  return null;
+}
+
+export function getCiwsTotalAmmo(b: BuildingEntity): number {
+  if (b.type !== 'point_defense') return 0;
+  let total = 0;
+  for (const p of CIWS_AMMO_PROFILES) {
+    total += b.inputs[p.itemId] ?? 0;
+  }
+  return total;
+}
 
 export interface ArtilleryShellProfile {
   itemId: ItemId;
@@ -390,6 +555,10 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 520;
     case 'artillery_battery':
       return 560;
+    case 'missile_silo':
+      return 900;
+    case 'point_defense':
+      return 420;
     case 'unit_fabricator':
       return 480;
     case 'radar_tower':

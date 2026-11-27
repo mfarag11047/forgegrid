@@ -15,7 +15,7 @@
 import { getBuildingCenterWorld, ITEMS } from './recipes';
 import { BuildingEntity, PlayerState, TILE_SIZE, WorldState } from './types';
 
-export type RadiationSourceKind = 'none' | 'node' | 'inventory' | 'machine' | 'reactor';
+export type RadiationSourceKind = 'none' | 'node' | 'inventory' | 'machine' | 'reactor' | 'fallout';
 
 export interface PlayerRadiationShield {
   hasSuit: boolean;
@@ -169,13 +169,28 @@ export function computePlayerRadiationExposure(
     }
   }
 
-  const rawDamagePerSec = Math.min(20.0, nodeDps + invDps + machineDps + reactorDps);
+  // 4. Temporary Tactical Fission Fallout Zones (from MS-01 Fission Warhead strikes!)
+  let falloutDps = 0;
+  for (const fz of state.falloutZones ?? []) {
+    if (fz.remainingSec <= 0) continue;
+    const dx = px - fz.x;
+    const dz = pz - fz.z;
+    if (Math.abs(dx) > fz.radius || Math.abs(dz) > fz.radius) continue;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= fz.radius) continue;
+    const falloff = Math.pow(Math.max(0, 1 - dist / fz.radius), 1.1);
+    const fade = Math.min(1, fz.remainingSec / 10);
+    falloutDps += 18.0 * falloff * fade;
+  }
+
+  const rawDamagePerSec = Math.min(24.0, nodeDps + invDps + machineDps + reactorDps + falloutDps);
   const inRadiation = rawDamagePerSec > 0.15;
 
   let primarySource: RadiationSourceKind = 'none';
   let sourceLabel = '';
   if (inRadiation) {
     const candidates: Array<{ kind: RadiationSourceKind; label: string; dps: number }> = [
+      { kind: 'fallout', label: 'FISSION FALLOUT', dps: falloutDps },
       { kind: 'inventory', label: 'INVENTORY', dps: invDps },
       { kind: 'node', label: 'ISOTOPE DEPOSIT', dps: nodeDps },
       { kind: 'machine', label: 'PRODUCTION MACHINE', dps: machineDps },

@@ -208,7 +208,8 @@ export function isFluidBuilding(type: BuildingType): boolean {
     type === 'transmuter' ||
     type === 'quantum_loom' ||
     type === 'fuel_generator' ||
-    type === 'fission_reactor'
+    type === 'fission_reactor' ||
+    type === 'missile_silo'
   );
 }
 
@@ -504,6 +505,8 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   radar_tower: { demandMW: 20, capacityMW: 0, maxConnections: 1 },
   unit_fabricator: { demandMW: 35, capacityMW: 0, maxConnections: 1 },
   artillery_battery: { demandMW: 45, capacityMW: 0, maxConnections: 1 },
+  missile_silo: { demandMW: 85, capacityMW: 0, maxConnections: 1 },
+  point_defense: { demandMW: 30, capacityMW: 0, maxConnections: 1 },
   uesc_command_core: { demandMW: 0, capacityMW: 200, maxConnections: 0 },
   uesc_power_relay: { demandMW: 0, capacityMW: 100, maxConnections: 0 },
   uesc_node_extractor: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -1185,6 +1188,39 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { item: 'part_press_cond', amount: 6 },
     ],
   },
+  missile_silo: {
+    type: 'missile_silo',
+    code: 'MS-01',
+    name: 'Strategic Missile Silo MS-01',
+    faction: 'MIDA',
+    category: 'defense',
+    tier: 5,
+    specs: '85 MW • 3 Belt + 1 Pipe • Map-Wide Strike',
+    shortDesc: 'Armored vertical ICBM launch silo fueled by piped Rocket/Ion/Hyper-Fuel and belted Hull + Guidance + HE/EMP/Fission Warheads. Launch map-wide strikes from 02 TACTICAL MAP.',
+    color: '#e62e4d',
+    costs: [
+      { item: 'part_heavy_frame', amount: 6 },
+      { item: 'elec_compute', amount: 4 },
+      { item: 'part_armor_beam', amount: 10 },
+      { item: 'part_poly_conc', amount: 20 },
+    ],
+  },
+  point_defense: {
+    type: 'point_defense',
+    code: 'CIWS-01',
+    name: 'Point-Defense Interceptor CIWS-01',
+    faction: 'CYBERACME',
+    category: 'defense',
+    tier: 5,
+    specs: '30 MW • Anti-Missile/Shell • 85m Dome',
+    shortDesc: 'High-rate-of-fire rotary flak interceptor shooting down incoming hostile artillery shells and strategic missiles within 85m. Belt in Smart or Pulse rounds.',
+    color: '#38bdf8',
+    costs: [
+      { item: 'part_clad_cet', amount: 6 },
+      { item: 'part_servo_motor', amount: 4 },
+      { item: 'elec_compute', amount: 2 },
+    ],
+  },
   uesc_command_core: {
     type: 'uesc_command_core',
     code: 'HQ-07',
@@ -1451,6 +1487,8 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   radar_tower: { width: 3, depth: 3 },
   unit_fabricator: { width: 4, depth: 5 },
   artillery_battery: { width: 4, depth: 4 },
+  missile_silo: { width: 5, depth: 5 },
+  point_defense: { width: 2, depth: 2 },
   uesc_command_core: { width: 4, depth: 4 },
   uesc_power_relay: { width: 2, depth: 2 },
   uesc_node_extractor: { width: 3, depth: 3, centered: true },
@@ -1596,6 +1634,13 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
     { side: 'back', lx: 3, kind: 'in', media: 'belt' },
   ],
   artillery_battery: [{ side: 'back', lx: 2, kind: 'in', media: 'belt' }],
+  missile_silo: [
+    { side: 'back', lx: 1, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 2, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 3, kind: 'in', media: 'belt' },
+    { side: 'back', lx: 4, kind: 'in', media: 'pipe' },
+  ],
+  point_defense: [{ side: 'back', lx: 0, kind: 'in', media: 'belt' }],
   uesc_command_core: [],
   uesc_power_relay: [],
   uesc_node_extractor: [],

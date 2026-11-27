@@ -279,6 +279,7 @@
                 <button id="map-btn-box-select" class="map-ctrl-btn wide" title="Toggle Box-Select Mode for Friendly Units">☐ Box Select</button>
                 <button id="map-btn-select-all" class="map-ctrl-btn wide" title="Select All Friendly Combat Units">★ Select All (0)</button>
                 <button id="map-btn-arty-strike" class="map-ctrl-btn wide" title="Toggle HT-155 Artillery Fire-Mission Targeting Mode">🎯 Artillery (0)</button>
+                <button id="map-btn-missile-strike" class="map-ctrl-btn wide" title="Toggle MS-01 Strategic Missile Map-Wide Strike Mode">🚀 Missile (0)</button>
                 <button id="map-btn-zoom-in" class="map-ctrl-btn" title="Zoom In">+</button>
                 <button id="map-btn-zoom-out" class="map-ctrl-btn" title="Zoom Out">&minus;</button>
                 <button id="map-btn-center" class="map-ctrl-btn wide" title="Center on Runner">◎ Center</button>
@@ -393,6 +394,22 @@
           </div>
         </div>
         <div id="recipe-list"></div>
+      </div>
+    </div>
+
+    <!-- Phase 6 Military Victory Ceremony Overlay (UESC Sector 07 Command Core Neutralized) -->
+    <div id="victory-modal" class="modal hidden">
+      <div class="modal-card" style="max-width:560px;border-top:3px solid #b8e617;text-align:center;padding:24px 26px">
+        <div style="font-size:11px;letter-spacing:2.4px;color:#15d4b6;font-weight:800;margin-bottom:6px">TAU CETI IV // STRATEGIC COMMAND</div>
+        <h2 style="margin:0 0 10px;color:#b8e617;font-size:24px;letter-spacing:1.4px">★ MILITARY VICTORY ★</h2>
+        <div style="color:#eceff2;font-size:13px;line-height:1.5;margin-bottom:16px">
+          <strong>UESC Sector 07 Command Core (HQ-07)</strong> has been destroyed.<br/>
+          All rival UESC raids and territory expansion have been permanently neutralized across the Tau Ceti IV basin.
+        </div>
+        <div id="victory-stats-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px;text-align:left"></div>
+        <div style="display:flex;justify-content:center;gap:10px">
+          <button id="victory-continue-btn" class="btn primary" style="padding:10px 22px;font-size:13px">Continue Building &amp; Exploring</button>
+        </div>
       </div>
     </div>
 

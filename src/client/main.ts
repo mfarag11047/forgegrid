@@ -590,6 +590,36 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 8, z: -125, guardLabel: 'Artillery Range Target' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 12, z: -128, guardLabel: 'Artillery Range Target' });
   transport.sendCommand({ type: 'ORDER_ARTILLERY_STRIKE', playerId: transport.localPlayerId, targetX: 10, targetZ: -126, salvoCount: 4 });
+} else if (searchParams.get('spawn') === 'missile_silo' && defaultGameMode === 'sandbox') {
+  // Phase 6 Strategic Missile Silo & CIWS-01 Dev Preview: powered, fueled, armed MS-01 Silo + CIWS-01 + RD-01 Radar!
+  const sx = 18.5;
+  const sz = 20.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.22;
+  controller.pitch = 0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'missile_silo', gx: 6, gz: 0, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'point_defense', gx: 8, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'radar_tower', gx: 12, gz: 4, dir: 0 });
+  const burnerTiles = [[10, 9], [13, 9], [16, 9], [19, 9], [22, 9]];
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk3', gx: 11, gz: 5, dir: 0 });
+  for (const [bgx, bgz] of burnerTiles) {
+    transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: bgx, gz: bgz, dir: 0 });
+    transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: bgx, gz: bgz, item: 'fuel_biocell', amount: 8 });
+    transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: bgx, fromGz: bgz, toGx: 11, toGz: 5 });
+  }
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 6, toGz: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 8, toGz: 6 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 12, toGz: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 8, gz: 6, item: 'ammo_smart', amount: 100 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'pkg_rocket_fuel', amount: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'part_heavy_frame', amount: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'elec_compute', amount: 2 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 8 });
+  // Fast-forward 10.5s of silo assembly so MS-01 starts fully ARMED and ready to launch at UESC Sector 07!
+  for (let i = 0; i < 45; i++) transport.step(0.25);
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

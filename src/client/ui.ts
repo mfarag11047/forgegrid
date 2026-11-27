@@ -71,16 +71,27 @@ import {
   ARTILLERY_MAX_SHELLS_PER_TYPE,
   ARTILLERY_MIN_RANGE_M,
   ARTILLERY_SHELL_PROFILES,
+  CIWS_AMMO_PROFILES,
+  CIWS_MAX_AMMO_PER_TYPE,
+  CIWS_RANGE_M,
   COMBAT_UNIT_SPECS,
   getActiveArtilleryBatteries,
   getActiveArtilleryShellProfile,
+  getActiveCiwsAmmoProfile,
+  getActiveMissileSilos,
   getActiveTurretAmmoProfile,
   getArtilleryTotalShells,
   getBuildingMaxHp,
+  getCiwsTotalAmmo,
+  getMissileSiloFuelM3,
   getTurretTotalAmmo,
   getUnitTeam,
   isTurretType,
   MAX_FRIENDLY_ARMY_UNITS,
+  MISSILE_FUEL_REQUIRED_M3,
+  MISSILE_PREP_TIME_SEC,
+  MISSILE_WARHEAD_ORDER,
+  MISSILE_WARHEAD_SPECS,
   RADAR_TOWER_RANGE_M,
   TURRET_SPECS,
   UNIT_BLUEPRINT_ORDER,
@@ -330,6 +341,7 @@ export class GameUI {
   private savesSessionSummaryEl = document.getElementById('saves-session-summary')!;
   private savesChannelGuideEl = document.getElementById('saves-channel-guide')!;
   private saveBridge: SaveUiBridge | null = null;
+  private victoryDismissed = false;
   private mapCanvasEl = document.getElementById('tactical-map-canvas') as HTMLCanvasElement;
   private mapHudBiomeEl = document.getElementById('map-hud-biome')!;
   private mapHudCoordsEl = document.getElementById('map-hud-coords')!;
@@ -514,8 +526,38 @@ export class GameUI {
           artyBtn.classList.toggle('active', artyMode);
         }
         this.updateMapSquadButtons();
+      },
+      (wx, wz) => {
+        const res = this.transport.sendCommand({
+          type: 'LAUNCH_MISSILE',
+          playerId: this.transport.localPlayerId,
+          targetX: wx,
+          targetZ: wz,
+        });
+        if (res.message) this.showToast(res.message);
+        if (res.ok) {
+          this.mapRenderer.setMissileTargetMode(false);
+        }
+        this.lastMapSidebarSig = '';
+        this.renderMapSidebar();
+      },
+      (missileMode) => {
+        const msBtn = document.getElementById('map-btn-missile-strike');
+        if (msBtn) {
+          msBtn.classList.toggle('active', missileMode);
+        }
+        this.updateMapSquadButtons();
       }
     );
+
+    const victoryContinueBtn = document.getElementById('victory-continue-btn');
+    if (victoryContinueBtn) {
+      victoryContinueBtn.addEventListener('click', () => {
+        this.victoryDismissed = true;
+        document.getElementById('victory-modal')?.classList.add('hidden');
+        this.onModalChange(this.isAnyModalOpen());
+      });
+    }
 
     const boxSelectBtn = document.getElementById('map-btn-box-select');
     if (boxSelectBtn) {
@@ -552,6 +594,23 @@ export class GameUI {
           next
             ? '🎯 Artillery Fire-Mission Mode ON — Left-Click inside an orange HT-155 range ring to fire a 3-round salvo (RMB to cancel)'
             : 'Artillery Fire-Mission Mode OFF'
+        );
+      });
+    }
+    const missileStrikeBtn = document.getElementById('map-btn-missile-strike');
+    if (missileStrikeBtn) {
+      missileStrikeBtn.addEventListener('click', () => {
+        const next = !this.mapRenderer.missileTargetMode;
+        this.mapRenderer.setMissileTargetMode(next);
+        if (next && boxSelectBtn) {
+          boxSelectBtn.classList.remove('active');
+          boxSelectBtn.textContent = '☐ Box Select';
+        }
+        this.updateMapSquadButtons();
+        this.showToast(
+          next
+            ? '🚀 Strategic Missile Targeting ON — Left-Click ANYWHERE on the map (auto-snaps to UESC HQ-07 / Rigs) to launch ICBM (RMB to cancel)'
+            : 'Strategic Missile Targeting OFF'
         );
       });
     }
@@ -1409,6 +1468,14 @@ export class GameUI {
         : `🎯 Artillery (${readyBatteries})`;
       artyBtn.classList.toggle('active', this.mapRenderer.artilleryTargetMode);
     }
+    const missileBtn = document.getElementById('map-btn-missile-strike');
+    if (missileBtn) {
+      const readySilos = getActiveMissileSilos(state, 'player').filter((s) => s.ready).length;
+      missileBtn.textContent = this.mapRenderer.missileTargetMode
+        ? `🚀 LAUNCH READY (${readySilos})`
+        : `🚀 Missile (${readySilos})`;
+      missileBtn.classList.toggle('active', this.mapRenderer.missileTargetMode);
+    }
   }
 
   private renderMapSidebar(): void {
@@ -1422,10 +1489,14 @@ export class GameUI {
     const assets = countUescAssets(state);
     const relay = getUescRelayEfficiency(state);
     const friendlyCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const playerNodes = Object.values(state.buildings).filter(
+      (b) => (b.teamId ?? 'player') === 'player' && (isMinerType(b.type) || b.type === 'fluid_extractor' || b.type === 'well_pressurizer')
+    ).length;
+    const armedSilos = getActiveMissileSilos(state, 'player').filter((s) => s.ready).length;
     const selectedUnits = this.mapRenderer.selectedUnitIds.size;
     this.updateMapSquadButtons(selectedUnits);
     const raidSecBucket = war ? Math.floor(war.nextRaidInSec / 5) : 0;
-    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${relay.activeRelays}|${friendlyCount}|${selectedUnits}|${raidSecBucket}`;
+    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${playerNodes}|${armedSilos}|${relay.activeRelays}|${friendlyCount}|${selectedUnits}|${raidSecBucket}`;
     if (sig === this.lastMapSidebarSig) return;
     this.lastMapSidebarSig = sig;
 
@@ -1443,11 +1514,11 @@ export class GameUI {
     // 1. Waypoint + War Effort Telemetry Card
     const warHtml = war
       ? war.uescDefeated
-        ? `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(184,230,23,0.28);color:#b8e617;font-weight:700">★ UESC SECTOR 07 NEUTRALIZED • FRIENDLY UNITS: ${friendlyCount}</div>`
+        ? `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(184,230,23,0.28);color:#b8e617;font-weight:700">★ MILITARY VICTORY — SECTOR 07 NEUTRALIZED • NODES: ${playerNodes} • ARMY: ${friendlyCount}</div>`
         : `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(230,46,77,0.32)">
              <strong style="color:#ff6b81">WAR EFFORT (T${war.escalationTier})</strong> •
              ${war.elapsedSec < war.gracePeriodSec ? `<span style="color:#15d4b6">GRACE ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}</span>` : `<span style="color:#f97316">RAID ${fmtCountdown(war.nextRaidInSec)}</span>`}<br/>
-             UESC Rigs: <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Allies: <strong style="color:#b8e617">${friendlyCount}</strong>${selectedUnits > 0 ? ` <span style="color:#b8e617;font-weight:800">[${selectedUnits} SELECTED — RMB TO ORDER]</span>` : ''}
+             Nodes: <strong style="color:#b8e617">${playerNodes}</strong> vs <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Army: <strong style="color:#b8e617">${friendlyCount}</strong> • Silos: <strong style="color:#e62e4d">${armedSilos}</strong>${selectedUnits > 0 ? ` <span style="color:#b8e617;font-weight:800">[${selectedUnits} SEL]</span>` : ''}
            </div>`
       : '';
 
@@ -1981,6 +2052,27 @@ export class GameUI {
       : `⚡ ${totalDemand} / ${totalCap} MW`;
     this.statPowerEl.className = `power-stat${anyOverload || (totalDemand > 0 && totalCap === 0) ? ' warn' : ''}`;
 
+    // Phase 6 Military Victory Ceremony trigger once UESC Sector 07 Command Core is destroyed!
+    if (state.warState?.uescDefeated && !this.victoryDismissed) {
+      const vicModal = document.getElementById('victory-modal');
+      if (vicModal && vicModal.classList.contains('hidden')) {
+        const statsEl = document.getElementById('victory-stats-grid');
+        if (statsEl) {
+          const allies = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+          const missilesFired = Object.values(state.buildings).reduce((s, b) => s + (b.missilesLaunched ?? 0), 0);
+          const artyFired = Object.values(state.buildings).reduce((s, b) => s + (b.artilleryShotsFired ?? 0), 0);
+          statsEl.innerHTML = `
+            <div class="storage-topbar"><div><div class="recipe-meta">UESC RAIDS REPELLED</div><strong>${state.warState.raidsLaunched}</strong></div></div>
+            <div class="storage-topbar"><div><div class="recipe-meta">ACTIVE FRIENDLY ARMY</div><strong style="color:#b8e617">${allies} UNITS</strong></div></div>
+            <div class="storage-topbar"><div><div class="recipe-meta">STRATEGIC MISSILES</div><strong style="color:#e62e4d">${missilesFired} LAUNCHED</strong></div></div>
+            <div class="storage-topbar"><div><div class="recipe-meta">ARTILLERY SALVOS</div><strong style="color:#f97316">${artyFired} SHELLS</strong></div></div>
+          `;
+        }
+        vicModal.classList.remove('hidden');
+        this.onModalChange(true);
+      }
+    }
+
     const activePhase = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
     const rocket = state.progression.orbitalRocket;
     if (rocket) {
@@ -2346,6 +2438,8 @@ export class GameUI {
       b.type === 'radar_tower' ||
       b.type === 'unit_fabricator' ||
       b.type === 'artillery_battery' ||
+      b.type === 'missile_silo' ||
+      b.type === 'point_defense' ||
       b.type === 'sink'
     ) {
       let baseMW = POWER_SPECS[b.type].demandMW;
@@ -2394,6 +2488,10 @@ export class GameUI {
       this.renderUnitFabricatorPanel(container, b, state);
     } else if (b.type === 'artillery_battery') {
       this.renderArtilleryPanel(container, b, state);
+    } else if (b.type === 'missile_silo') {
+      this.renderMissileSiloPanel(container, b, state);
+    } else if (b.type === 'point_defense') {
+      this.renderCiwsPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -5140,6 +5238,238 @@ export class GameUI {
       });
       btnWrap.append(load5, fillBtn);
       row.appendChild(btnWrap);
+      parent.appendChild(row);
+    }
+  }
+
+  private renderMissileSiloPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const whType = b.missileWarheadType ?? 'he';
+    const spec = MISSILE_WARHEAD_SPECS[whType];
+    const fuelM3 = getMissileSiloFuelM3(b);
+    const fuelPct = Math.min(100, Math.round((fuelM3 / MISSILE_FUEL_REQUIRED_M3) * 100));
+    const prepPct = b.missileReady
+      ? 100
+      : Math.min(99, Math.round((b.craftProgress / Math.max(0.1, MISSILE_PREP_TIME_SEC)) * 100));
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    const player = state.players[this.transport.localPlayerId];
+
+    const header = document.createElement('div');
+    header.className = 'storage-topbar';
+    header.style.marginBottom = '10px';
+    header.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          ${b.missileReady ? `🚀 ARMED &amp; READY • <strong style="color:${spec.accentColor}">${spec.name.toUpperCase()}</strong>` : `⏳ PREPARING ${spec.name.toUpperCase()} (${prepPct}%)`}
+        </div>
+        <div class="recipe-meta">
+          Range: MAP-WIDE • Fuel: <strong>${fuelM3.toFixed(1)}/${MISSILE_FUEL_REQUIRED_M3} m³</strong> • Launched: <strong>${b.missilesLaunched ?? 0}</strong> • Integrity: ${curHp}/${maxHp} HP
+        </div>
+      </div>
+    `;
+
+    const mapBtn = document.createElement('button');
+    mapBtn.className = 'btn';
+    mapBtn.textContent = b.missileReady ? '🚀 Launch on Map' : 'Open Tactical Map';
+    mapBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+      if (b.missileReady) {
+        this.mapRenderer.setMissileTargetMode(true);
+        this.updateMapSquadButtons();
+        this.showToast('🚀 Left-Click ANYWHERE on the map (snaps to UESC HQ-07 / Rigs) to launch Strategic Missile!');
+      }
+    });
+    header.appendChild(mapBtn);
+    parent.appendChild(header);
+
+    const progBar = document.createElement('div');
+    progBar.className = 'progress-bar';
+    progBar.style.marginBottom = '10px';
+    progBar.innerHTML = `<div class="progress-fill" style="width:${prepPct}%;background:${spec.accentColor}"></div>`;
+    parent.appendChild(progBar);
+
+    // 1. Select Strategic Warhead Class (HE / EMP / Tactical Fission)
+    const whLbl = document.createElement('div');
+    whLbl.className = 'section-label';
+    whLbl.textContent = 'Select Strategic Warhead Payload';
+    parent.appendChild(whLbl);
+
+    const whGrid = document.createElement('div');
+    whGrid.style.display = 'grid';
+    whGrid.style.gridTemplateColumns = '1fr 1fr 1fr';
+    whGrid.style.gap = '6px';
+    whGrid.style.marginBottom = '12px';
+    for (const wt of MISSILE_WARHEAD_ORDER) {
+      const s = MISSILE_WARHEAD_SPECS[wt];
+      const active = wt === whType;
+      const btn = document.createElement('button');
+      btn.className = `btn ${active ? '' : 'secondary'}`;
+      btn.style.textAlign = 'left';
+      btn.style.padding = '8px 9px';
+      btn.style.borderLeft = `3px solid ${s.accentColor}`;
+      btn.innerHTML = `
+        <div style="font-weight:800;font-size:11px;color:${active ? '#0d1118' : '#eceff2'}">${s.code} (T${s.tier})</div>
+        <div style="font-size:9.5px;opacity:0.85;margin-top:2px">${s.buildingDamage} BLD • ${s.splashRadiusM}m${s.empDurationSec ? ' • EMP' : s.falloutDurationSec ? ' • ☢' : ''}</div>
+      `;
+      btn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'SET_MISSILE_WARHEAD',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          warheadType: wt,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      whGrid.appendChild(btn);
+    }
+    parent.appendChild(whGrid);
+
+    // 2. Propellant Tank (Pipe P-04 Rocket/Ion/Hyper-Fuel or Manual Packaged Fuel Canisters)
+    const fuelRow = document.createElement('div');
+    fuelRow.className = 'storage-topbar';
+    fuelRow.style.marginBottom = '8px';
+    const pkgRocketInv = player?.inventory.pkg_rocket_fuel ?? 0;
+    const pkgHyperInv = player?.inventory.pkg_hyperfuel ?? 0;
+    const fuelItem: ItemId = pkgRocketInv > 0 ? 'pkg_rocket_fuel' : 'pkg_hyperfuel';
+    const fuelInv = pkgRocketInv > 0 ? pkgRocketInv : pkgHyperInv;
+    fuelRow.innerHTML = `
+      <div>
+        <div style="font-weight:700;color:#15d4b6">⛽ Propellant Tank (${fuelM3.toFixed(1)} / ${MISSILE_FUEL_REQUIRED_M3} m³ — ${fuelPct}%)</div>
+        <div class="recipe-meta">Pipe in Rocket/Ion/Hyper-Fuel (Rear Pipe Port) or inject Packaged Canisters (Inv: ${fuelInv})</div>
+      </div>
+    `;
+    const pumpBtn = document.createElement('button');
+    pumpBtn.className = 'btn';
+    pumpBtn.textContent = '+2 Canisters';
+    pumpBtn.disabled = fuelInv <= 0 || fuelM3 >= MAX_FLUID_BUFFER - 0.5;
+    pumpBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'INSERT_INTO_BUILDING',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        item: fuelItem,
+        amount: 2,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+    fuelRow.appendChild(pumpBtn);
+    parent.appendChild(fuelRow);
+
+    // 3. Belt-Fed Missile Hull, Guidance & Warhead Ingredients
+    const ingLbl = document.createElement('div');
+    ingLbl.className = 'section-label';
+    ingLbl.textContent = `Required Assembly Components (${spec.name})`;
+    parent.appendChild(ingLbl);
+
+    for (const ing of spec.ingredients) {
+      const buffered = b.inputs[ing.item] ?? 0;
+      const invCount = player?.inventory[ing.item] ?? 0;
+      const itemDef = ITEMS[ing.item];
+      const row = document.createElement('div');
+      row.className = 'storage-topbar';
+      row.style.marginBottom = '6px';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <img class="inline-item-icon" src="${getItemIcon(ing.item)}" alt="${itemDef?.name ?? ing.item}" />
+          <div>
+            <div style="font-weight:700;color:#eceff2">${itemDef?.name ?? ing.item}</div>
+            <div class="recipe-meta">Buffered: <strong style="color:${buffered >= ing.amount ? '#b8e617' : '#f97316'}">${buffered}/${ing.amount}</strong> • In Inventory: ${invCount}</div>
+          </div>
+        </div>
+      `;
+      const loadBtn = document.createElement('button');
+      loadBtn.className = 'btn';
+      loadBtn.textContent = `+${ing.amount}`;
+      loadBtn.disabled = invCount <= 0;
+      loadBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: ing.item,
+          amount: ing.amount,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      row.appendChild(loadBtn);
+      parent.appendChild(row);
+    }
+  }
+
+  private renderCiwsPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const activeAmmo = getActiveCiwsAmmoProfile(b);
+    const totalAmmo = getCiwsTotalAmmo(b);
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    const empSec = Math.ceil(b.empDisabledSec ?? 0);
+    const player = state.players[this.transport.localPlayerId];
+
+    const statBox = document.createElement('div');
+    statBox.className = 'storage-topbar';
+    statBox.style.marginBottom = '10px';
+    statBox.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          ${empSec > 0 ? `⚡ EMP OFFLINE (${empSec}s)` : activeAmmo ? `🛡 AIR DEFENSE ACTIVE • ${ITEMS[activeAmmo.itemId]?.name ?? activeAmmo.itemId}` : '🟠 OUT OF AMMO — BELT IN OR LOAD BELOW'}
+        </div>
+        <div class="recipe-meta">
+          Intercept Dome: ${CIWS_RANGE_M}m • Magazine: ${totalAmmo} rds • Intercepts: <strong style="color:#38bdf8">${b.ciwsIntercepts ?? 0}</strong> • Integrity: ${curHp}/${maxHp} HP
+        </div>
+      </div>
+    `;
+    parent.appendChild(statBox);
+
+    const lbl = document.createElement('div');
+    lbl.className = 'section-label';
+    lbl.textContent = 'Compatible Flak / Smart Interceptor Rounds (Rear Belt Port)';
+    parent.appendChild(lbl);
+
+    for (const prof of CIWS_AMMO_PROFILES) {
+      const loaded = b.inputs[prof.itemId] ?? 0;
+      const invCount = player?.inventory[prof.itemId] ?? 0;
+      const itemDef = ITEMS[prof.itemId];
+      const row = document.createElement('div');
+      row.className = 'storage-topbar';
+      row.style.marginBottom = '6px';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <img class="inline-item-icon" src="${getItemIcon(prof.itemId)}" alt="${itemDef?.name ?? prof.itemId}" />
+          <div>
+            <div style="font-weight:700;color:#eceff2">${itemDef?.name ?? prof.itemId}</div>
+            <div class="recipe-meta">Loaded: ${loaded}/${CIWS_MAX_AMMO_PER_TYPE} • ${(1 / prof.fireIntervalSec).toFixed(1)} rps • Inv: ${invCount}</div>
+          </div>
+        </div>
+      `;
+      const load25 = document.createElement('button');
+      load25.className = 'btn';
+      load25.textContent = '+25';
+      load25.disabled = invCount <= 0 || loaded >= CIWS_MAX_AMMO_PER_TYPE;
+      load25.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: prof.itemId,
+          amount: 25,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      row.appendChild(load25);
       parent.appendChild(row);
     }
   }

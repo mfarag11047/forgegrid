@@ -37,6 +37,7 @@ export const UESC_BASE_TURRET_TILES = [
   { gx: -4, gz: -151 },
   { gx: 10, gz: -151 },
 ] as const;
+export const UESC_BASE_CIWS_TILES = [{ gx: 2, gz: -148 }] as const;
 
 export const UESC_GRACE_PERIOD_SURVIVAL_SEC = 900; // 15 minutes completely safe opening in Survival
 export const UESC_GRACE_PERIOD_SANDBOX_SEC = 600;  // 10 minutes in Sandbox
@@ -118,6 +119,15 @@ export function ensureUescBaseInfrastructure(
     if (tur) {
       tur.powerStatus = 'powered';
       tur.inputs.ammo_pulse = 100;
+    }
+  }
+
+  // Phase 6: Point-Defense CIWS-01 protecting Sector 07 Command Core against solo missile/shell strikes!
+  for (const ct of UESC_BASE_CIWS_TILES) {
+    const ciws = placeIfClear('point_defense', ct.gx, ct.gz, 2);
+    if (ciws) {
+      ciws.powerStatus = 'powered';
+      ciws.inputs.ammo_smart = 120;
     }
   }
 }
@@ -384,6 +394,11 @@ export function tickUescCommander(
         // Trickle restock if relays are intact
         if (relay.activeRelays > 0 && (b.inputs.ammo_pulse ?? 0) < 40) {
           b.inputs.ammo_pulse = (b.inputs.ammo_pulse ?? 0) + 1;
+        }
+      } else if (b.type === 'point_defense') {
+        b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'unpowered';
+        if (relay.activeRelays > 0 && (b.inputs.ammo_smart ?? 0) < 60) {
+          b.inputs.ammo_smart = (b.inputs.ammo_smart ?? 0) + 1;
         }
       }
     }

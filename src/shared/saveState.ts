@@ -82,6 +82,8 @@ export function createSaveEnvelope(params: {
   const clonedState = deepCloneJson(params.worldState);
   clonedState.explosions = [];
   if (!Array.isArray(clonedState.artilleryShells)) clonedState.artilleryShells = [];
+  if (!Array.isArray(clonedState.strategicMissiles)) clonedState.strategicMissiles = [];
+  if (!Array.isArray(clonedState.falloutZones)) clonedState.falloutZones = [];
 
   const gameMode: GameMode =
     clonedState.gameMode ?? (clonedState.progression?.sandboxUnlockAll ? 'sandbox' : 'survival');
@@ -162,6 +164,8 @@ export function migrateAndValidateSaveEnvelope(
   if (!Array.isArray(state.ziplines)) state.ziplines = [];
   if (!Array.isArray(state.clusterCharges)) state.clusterCharges = [];
   if (!Array.isArray(state.artilleryShells)) state.artilleryShells = [];
+  if (!Array.isArray(state.strategicMissiles)) state.strategicMissiles = [];
+  if (!Array.isArray(state.falloutZones)) state.falloutZones = [];
   state.explosions = []; // Never replay historical transient explosions on load
   if (!state.players || typeof state.players !== 'object') state.players = {};
   if (typeof state.tick !== 'number' || !Number.isFinite(state.tick)) state.tick = 0;

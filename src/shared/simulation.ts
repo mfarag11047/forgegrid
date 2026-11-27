@@ -22,21 +22,33 @@ import {
   ARTILLERY_MAX_SHELLS_PER_TYPE,
   ARTILLERY_MIN_RANGE_M,
   ARTILLERY_MUZZLE_HEIGHT_M,
+  CIWS_MAX_AMMO_PER_TYPE,
+  CIWS_RANGE_M,
   COMBAT_UNIT_SPECS,
   computeSalvageRefund,
   getActiveArtilleryShellProfile,
+  getActiveCiwsAmmoProfile,
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getDefaultUnitMaxHp,
+  getMissileSiloFuelM3,
   getUnitDisplayName,
   getUnitTeam,
   hasSalvageItems,
   isArtilleryShellAccepted,
+  isCiwsAmmoAccepted,
+  isMissileSiloBeltIngredient,
   isPointInRadarCoverage,
   isTurretAmmoAccepted,
   isTurretType,
   isUnitFabricatorIngredient,
   MAX_FRIENDLY_ARMY_UNITS,
+  MISSILE_FUEL_REQUIRED_M3,
+  MISSILE_MIN_RANGE_M,
+  MISSILE_PACKAGED_FUEL_MAP,
+  MISSILE_PIPE_FUELS,
+  MISSILE_PREP_TIME_SEC,
+  MISSILE_WARHEAD_SPECS,
   TURRET_SPECS,
 } from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
@@ -122,6 +134,7 @@ import {
   SPIKE_GUN_MAX_AMMO,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
+  StrategicMissileEntity,
   TeamId,
   TILE_SIZE,
   tileKey,
@@ -309,6 +322,8 @@ export class FactorySimulation {
       maxHp,
       ...(type === 'unit_fabricator' ? { unitBlueprintId: 'spider_bot' as const, unitsDeployed: 0 } : {}),
       ...(type === 'artillery_battery' ? { artilleryAutoFire: true, artilleryShotsFired: 0 } : {}),
+      ...(type === 'missile_silo' ? { missileWarheadType: 'he' as const, missileReady: false, missilesLaunched: 0 } : {}),
+      ...(type === 'point_defense' ? { ciwsIntercepts: 0 } : {}),
     };
   }
 
@@ -329,6 +344,8 @@ export class FactorySimulation {
       ziplines: [],
       clusterCharges: [],
       artilleryShells: [],
+      strategicMissiles: [],
+      falloutZones: [],
       explosions: [],
       players: {},
       warState: createInitialWarState(mode),
@@ -585,6 +602,12 @@ export class FactorySimulation {
             }
             if (ITEMS.ord_emp_chg) {
               startingInventory.ord_emp_chg = 20;
+            }
+            if (ITEMS.ammo_smart) {
+              startingInventory.ammo_smart = 200;
+            }
+            if (ITEMS.pkg_rocket_fuel) {
+              startingInventory.pkg_rocket_fuel = 20;
             }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
@@ -1726,6 +1749,43 @@ export class FactorySimulation {
           return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into HT-155 Battery` };
         }
 
+        if (b.type === 'point_defense') {
+          if (!isCiwsAmmoAccepted(cmd.item)) {
+            return { ok: false, message: 'CIWS-01 requires Smart-Guidance Rounds or Pulse Rounds' };
+          }
+          const cur = b.inputs[cmd.item] ?? 0;
+          const room = Math.max(0, CIWS_MAX_AMMO_PER_TYPE - cur);
+          const loadAmt = Math.min(amt, room);
+          if (loadAmt <= 0) return { ok: false, message: 'CIWS-01 magazine full' };
+          this.removeItem(p.inventory, cmd.item, loadAmt);
+          this.addItem(b.inputs, cmd.item, loadAmt);
+          return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into CIWS-01` };
+        }
+
+        if (b.type === 'missile_silo') {
+          const pkgFuel = MISSILE_PACKAGED_FUEL_MAP[cmd.item];
+          if (pkgFuel) {
+            const curFuel = b.fluidBuffers[pkgFuel.fluidId] ?? 0;
+            const roomM3 = Math.max(0, MAX_FLUID_BUFFER - curFuel);
+            const unitsFit = Math.min(amt, Math.ceil(roomM3 / pkgFuel.m3PerUnit));
+            if (unitsFit <= 0 || roomM3 < 0.5) return { ok: false, message: 'Silo fuel tank is full' };
+            this.removeItem(p.inventory, cmd.item, unitsFit);
+            b.fluidBuffers[pkgFuel.fluidId] = Math.min(MAX_FLUID_BUFFER, curFuel + unitsFit * pkgFuel.m3PerUnit);
+            return { ok: true, message: `Pumped ${unitsFit}x ${itemLabel(cmd.item)} into MS-01 fuel tank` };
+          }
+          const wh = b.missileWarheadType ?? 'he';
+          if (!isMissileSiloBeltIngredient(wh, cmd.item)) {
+            return { ok: false, message: `Active warhead (${MISSILE_WARHEAD_SPECS[wh].name}) does not use ${itemLabel(cmd.item)}` };
+          }
+          const cur = b.inputs[cmd.item] ?? 0;
+          const room = Math.max(0, MAX_MACHINE_BUFFER - cur);
+          const loadAmt = Math.min(amt, room);
+          if (loadAmt <= 0) return { ok: false, message: 'Silo ordnance buffer full' };
+          this.removeItem(p.inventory, cmd.item, loadAmt);
+          this.addItem(b.inputs, cmd.item, loadAmt);
+          return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into MS-01 Silo` };
+        }
+
         if (
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
@@ -2545,6 +2605,136 @@ export class FactorySimulation {
             : `HT-155 Auto-Fire ${cmd.autoFire ? 'ENABLED' : 'MANUAL ONLY'}`,
         };
       }
+
+      case 'SET_MISSILE_WARHEAD': {
+        const p = this.state.players[cmd.playerId];
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!p || !b || b.type !== 'missile_silo') {
+          return { ok: false, message: 'Invalid Strategic Missile Silo' };
+        }
+        if (areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot configure hostile missile silo' };
+        }
+        if (b.missileWarheadType !== cmd.warheadType) {
+          // Refund buffered belt parts back to player cleanly when swapping warheads
+          for (const [itemId, count] of Object.entries(b.inputs)) {
+            if (count && count > 0) this.addItem(p.inventory, itemId as ItemId, count);
+          }
+          b.inputs = {};
+          b.craftProgress = 0;
+          b.missileReady = false;
+          b.missileWarheadType = cmd.warheadType;
+        }
+        return { ok: true, message: `MS-01 Warhead set to ${MISSILE_WARHEAD_SPECS[cmd.warheadType].name}` };
+      }
+
+      case 'LAUNCH_MISSILE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const myTeam = p.teamId ?? 'player';
+        const tx = Math.max(-WORLD_PLAYABLE_RADIUS + 18, Math.min(WORLD_PLAYABLE_RADIUS - 18, cmd.targetX));
+        const tz = Math.max(-WORLD_PLAYABLE_RADIUS + 18, Math.min(WORLD_PLAYABLE_RADIUS - 18, cmd.targetZ));
+
+        let chosen: BuildingEntity | null = null;
+        let sawUnready = false;
+        let sawTooClose = false;
+        let sawEmp = false;
+
+        for (const b of Object.values(this.state.buildings)) {
+          if (b.type !== 'missile_silo') continue;
+          if ((b.teamId ?? 'player') !== myTeam) continue;
+          if (cmd.siloGx !== undefined && cmd.siloGz !== undefined) {
+            if (b.gx !== cmd.siloGx || b.gz !== cmd.siloGz) continue;
+          }
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const dist = Math.hypot(tx - c.cx, tz - c.cz);
+          if (dist < MISSILE_MIN_RANGE_M) {
+            sawTooClose = true;
+            continue;
+          }
+          if ((b.empDisabledSec ?? 0) > 0) {
+            sawEmp = true;
+            continue;
+          }
+          if (b.powerStatus !== 'powered' || !b.missileReady) {
+            sawUnready = true;
+            continue;
+          }
+          chosen = b;
+          break;
+        }
+
+        if (!chosen) {
+          if (sawEmp) return { ok: false, message: 'MS-01 Silo offline due to EMP disruption' };
+          if (sawTooClose) return { ok: false, message: `Target inside ${MISSILE_MIN_RANGE_M}m safety perimeter` };
+          if (sawUnready) return { ok: false, message: 'No armed MS-01 Missile Silo ready (needs 85 MW, fuel & warhead assembly)' };
+          return { ok: false, message: 'Build an MS-01 Strategic Missile Silo first' };
+        }
+
+        const wh = chosen.missileWarheadType ?? 'he';
+        const spec = MISSILE_WARHEAD_SPECS[wh];
+        // Consume 20 m³ rocket/ion/hyper fuel from silo buffer
+        let fuelNeeded = MISSILE_FUEL_REQUIRED_M3;
+        for (const fid of MISSILE_PIPE_FUELS) {
+          const avail = chosen.fluidBuffers[fid] ?? 0;
+          if (avail <= 0) continue;
+          const take = Math.min(avail, fuelNeeded);
+          const rem = avail - take;
+          if (rem <= 0.01) delete chosen.fluidBuffers[fid];
+          else chosen.fluidBuffers[fid] = rem;
+          fuelNeeded -= take;
+          if (fuelNeeded <= 0.01) break;
+        }
+        for (const ing of spec.ingredients) {
+          this.removeItem(chosen.inputs, ing.item, ing.amount);
+        }
+
+        chosen.missileReady = false;
+        chosen.craftProgress = 0;
+        chosen.missilesLaunched = (chosen.missilesLaunched ?? 0) + 1;
+        chosen.missileLastLaunchTick = this.state.tick;
+
+        const c = getBuildingCenterWorld(chosen.type, chosen.gx, chosen.gz, chosen.dir);
+        const surf = getFactorySurfaceInfo(this.state, chosen.gx, chosen.gz);
+        const startY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY) + 4.8;
+        const targetY = getTerrainHeight(tx, tz);
+        const dist = Math.hypot(tx - c.cx, tz - c.cz);
+        const flightDurationSec = Math.max(4.5, Math.min(11.0, 2.4 + dist / 72));
+        const peakHeightM = Math.max(startY, targetY) + Math.max(95, Math.min(240, dist * 0.42));
+
+        if (!Array.isArray(this.state.strategicMissiles)) this.state.strategicMissiles = [];
+        const missile: StrategicMissileEntity = {
+          id: `icbm_${this.state.nextEntityId++}`,
+          teamId: myTeam,
+          warheadType: wh,
+          startX: c.cx,
+          startY,
+          startZ: c.cz,
+          targetX: tx,
+          targetY,
+          targetZ: tz,
+          peakHeightM,
+          elapsedSec: 0,
+          flightDurationSec,
+          x: c.cx,
+          y: startY,
+          z: c.cz,
+          splashRadius: spec.splashRadiusM,
+          unitDamage: spec.unitDamage,
+          buildingDamage: spec.buildingDamage,
+          empDurationSec: spec.empDurationSec,
+          falloutDurationSec: spec.falloutDurationSec,
+          falloutRadiusM: spec.falloutRadiusM,
+          interceptHp: 3,
+          color: spec.accentColor,
+        };
+        this.state.strategicMissiles.push(missile);
+
+        return {
+          ok: true,
+          message: `🚀 ${spec.name.toUpperCase()} LAUNCHED → (${Math.round(tx)}, ${Math.round(tz)})! ETA ${flightDurationSec.toFixed(1)}s`,
+        };
+      }
     }
   }
 
@@ -2560,8 +2750,11 @@ export class FactorySimulation {
 
     const allBuildings = Object.values(this.state.buildings);
 
-    // 3. Update Miners, Drop-Drills, Production Machines, Storage Crates & Logistics Routers (Splitters/Mergers)
+    // 3. Update Miners, Drop-Drills, Production Machines, Storage Crates, Routers, Unit Fabricators & Missile Silos
     for (const b of allBuildings) {
+      if ((b.empDisabledSec ?? 0) > 0) {
+        b.empDisabledSec = Math.max(0, (b.empDisabledSec ?? 0) - dt);
+      }
       if (isMinerType(b.type)) {
         this.tickMiner(b, dt);
       } else if (b.type === 'drop_drill') {
@@ -2578,6 +2771,8 @@ export class FactorySimulation {
         this.tryPushOutput(b);
       } else if (b.type === 'unit_fabricator') {
         this.tickUnitFabricator(b, dt);
+      } else if (b.type === 'missile_silo') {
+        this.tickMissileSilo(b, dt);
       }
     }
 
@@ -2594,9 +2789,12 @@ export class FactorySimulation {
     // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
     this.tickTurrets(dt);
 
-    // 5c. Update Long-Range Artillery Batteries (HT-155) & Airborne Parabolic Shells
+    // 5c. Update Long-Range Artillery Batteries (HT-155), Point-Defense CIWS-01, Ballistic Shells, Strategic Missiles & Fallout Zones
     this.tickArtillery(dt);
     this.tickArtilleryShells(dt);
+    this.tickPointDefense(dt);
+    this.tickStrategicMissiles(dt);
+    this.tickFalloutZones(dt);
 
     // 5d. Advance Living UESC Strategic Commander AI (Grace Period, Slow Expansion & Periodic Raids)
     tickUescCommander(this.state, dt, this.getUescCallbacks());
@@ -3446,6 +3644,7 @@ export class FactorySimulation {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
       if (b.powerStatus !== 'powered') continue;
+      if ((b.empDisabledSec ?? 0) > 0) continue;
       const ammo = getActiveTurretAmmoProfile(b);
       if (!ammo) continue;
 
@@ -3551,6 +3750,7 @@ export class FactorySimulation {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
       if (b.powerStatus !== 'powered') continue;
+      if ((b.empDisabledSec ?? 0) > 0) continue;
       const shellProf = getActiveArtilleryShellProfile(b);
       if (!shellProf) continue;
 
@@ -3775,6 +3975,257 @@ export class FactorySimulation {
       if (d > rad) continue;
       const falloff = Math.max(0.35, 1 - (d / rad) * 0.65);
       this.damagePlayer(p, Math.round(65 * falloff));
+    }
+  }
+
+  private tickMissileSilo(b: BuildingEntity, dt: number): void {
+    if (b.missileReady) return;
+    if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) return;
+
+    const wh = b.missileWarheadType ?? 'he';
+    const spec = MISSILE_WARHEAD_SPECS[wh];
+    const hasFuel = getMissileSiloFuelM3(b) >= MISSILE_FUEL_REQUIRED_M3 - 0.01;
+    const hasParts = spec.ingredients.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount);
+
+    if (!hasFuel || !hasParts) {
+      b.craftProgress = Math.min(b.craftProgress, MISSILE_PREP_TIME_SEC * 0.99);
+      return;
+    }
+
+    b.craftProgress += dt;
+    if (b.craftProgress >= MISSILE_PREP_TIME_SEC) {
+      b.craftProgress = MISSILE_PREP_TIME_SEC;
+      b.missileReady = true;
+    }
+  }
+
+  /** Point-Defense Interceptor (CIWS-01): intercepts hostile incoming artillery shells & strategic missiles within 85m! */
+  private tickPointDefense(dt: number): void {
+    const shells = this.state.artilleryShells ?? [];
+    const missiles = this.state.strategicMissiles ?? [];
+    if (shells.length === 0 && missiles.length === 0) return;
+
+    for (const b of Object.values(this.state.buildings)) {
+      if (b.type !== 'point_defense') continue;
+      if ((b.turretCooldown ?? 0) > 0) {
+        b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
+      }
+      if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) continue;
+      const ammo = getActiveCiwsAmmoProfile(b);
+      if (!ammo) continue;
+
+      const myTeam = b.teamId ?? 'player';
+      const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+
+      // Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells
+      let targetMissileIdx = -1;
+      let bestMissileDist = Infinity;
+      for (let i = 0; i < missiles.length; i++) {
+        const m = missiles[i];
+        if (!areTeamsHostile(myTeam, m.teamId)) continue;
+        const u = m.elapsedSec / Math.max(0.1, m.flightDurationSec);
+        if (u < 0.35) continue;
+        const d = Math.hypot(m.x - center.cx, m.z - center.cz);
+        if (d <= CIWS_RANGE_M && d < bestMissileDist) {
+          bestMissileDist = d;
+          targetMissileIdx = i;
+        }
+      }
+
+      let targetShellIdx = -1;
+      let bestShellDist = Infinity;
+      if (targetMissileIdx < 0) {
+        for (let i = 0; i < shells.length; i++) {
+          const sh = shells[i];
+          if (!areTeamsHostile(myTeam, sh.teamId)) continue;
+          const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
+          if (u < 0.4) continue;
+          const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
+          if (d <= CIWS_RANGE_M && d < bestShellDist) {
+            bestShellDist = d;
+            targetShellIdx = i;
+          }
+        }
+      }
+
+      if (targetMissileIdx < 0 && targetShellIdx < 0) continue;
+
+      const tx = targetMissileIdx >= 0 ? missiles[targetMissileIdx].x : shells[targetShellIdx].x;
+      const ty = targetMissileIdx >= 0 ? missiles[targetMissileIdx].y : shells[targetShellIdx].y;
+      const tz = targetMissileIdx >= 0 ? missiles[targetMissileIdx].z : shells[targetShellIdx].z;
+      b.turretYaw = Math.atan2(tx - center.cx, tz - center.cz);
+
+      if ((b.turretCooldown ?? 0) <= 0) {
+        b.turretCooldown = ammo.fireIntervalSec;
+        this.removeItem(b.inputs, ammo.itemId, 1);
+        b.turretLastShotTick = this.state.tick;
+        b.turretShotTargetX = tx;
+        b.turretShotTargetY = ty;
+        b.turretShotTargetZ = tz;
+        b.turretLastAmmo = ammo.itemId;
+
+        if (targetMissileIdx >= 0) {
+          const m = missiles[targetMissileIdx];
+          m.interceptHp -= ammo.damage;
+          if (m.interceptHp <= 0) {
+            if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+            this.state.explosions.push({
+              id: `exp_${this.state.nextEntityId++}`,
+              x: m.x,
+              y: m.y,
+              z: m.z,
+              radius: 5.5,
+              createdTick: this.state.tick,
+              color: '#38bdf8',
+            });
+            missiles.splice(targetMissileIdx, 1);
+            b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
+            b.turretKills = (b.turretKills ?? 0) + 1;
+          }
+        } else if (targetShellIdx >= 0) {
+          const sh = shells[targetShellIdx];
+          if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+          this.state.explosions.push({
+            id: `exp_${this.state.nextEntityId++}`,
+            x: sh.x,
+            y: sh.y,
+            z: sh.z,
+            radius: 3.5,
+            createdTick: this.state.tick,
+            color: '#38bdf8',
+          });
+          shells.splice(targetShellIdx, 1);
+          b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
+          b.turretKills = (b.turretKills ?? 0) + 1;
+        }
+      }
+    }
+  }
+
+  private tickStrategicMissiles(dt: number): void {
+    const missiles = this.state.strategicMissiles;
+    if (!Array.isArray(missiles) || missiles.length === 0) return;
+
+    for (let i = missiles.length - 1; i >= 0; i--) {
+      const m = missiles[i];
+      m.elapsedSec += dt;
+      const u = Math.min(1, m.elapsedSec / Math.max(0.1, m.flightDurationSec));
+      // Smooth S-curve horizontal motion so the missile climbs steeply vertical off the pad, cruises high, then dives!
+      const horizU = u < 0.18 ? Math.pow(u / 0.18, 2) * 0.08 : 0.08 + ((u - 0.18) / 0.82) * 0.92;
+      const arcLift = Math.max(80, m.peakHeightM - Math.max(m.startY, m.targetY));
+      m.x = m.startX + (m.targetX - m.startX) * horizU;
+      m.z = m.startZ + (m.targetZ - m.startZ) * horizU;
+      m.y = m.startY + (m.targetY - m.startY) * u + Math.sin(u * Math.PI) * arcLift;
+
+      if (m.elapsedSec >= m.flightDurationSec) {
+        this.detonateStrategicMissile(m);
+        missiles.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateStrategicMissile(m: StrategicMissileEntity): void {
+    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+    this.state.explosions.push({
+      id: `exp_${this.state.nextEntityId++}`,
+      x: m.targetX,
+      y: m.targetY + 1.4,
+      z: m.targetZ,
+      radius: Math.max(14, m.splashRadius * 0.65),
+      createdTick: this.state.tick,
+      color: m.color,
+    });
+
+    const rad = m.splashRadius;
+
+    // 1. Massive strategic blast against hostile combat units (+ EMP paralysis)
+    for (const [eid, e] of Object.entries(this.state.enemies)) {
+      if (!areTeamsHostile(m.teamId, getUnitTeam(e))) continue;
+      const d = Math.hypot(e.x - m.targetX, e.z - m.targetZ);
+      if (d > rad) continue;
+      const falloff = Math.max(0.4, 1 - (d / rad) * 0.6);
+      e.hp = Math.max(0, e.hp - Math.round(m.unitDamage * falloff));
+      e.hitFlash = 0.35;
+      e.perception = 1.0;
+      e.alertState = 'combat';
+      if (m.empDurationSec && m.empDurationSec > 0) {
+        e.stunTimer = Math.max(e.stunTimer ?? 0, Math.min(20, m.empDurationSec));
+      }
+      if (e.hp <= 0) {
+        delete this.state.enemies[eid];
+      }
+    }
+
+    // 2. Strategic demolition (+ 45s EMP shutdown on hostile turrets, CIWS, artillery & silos!)
+    for (const [bKey, b] of Object.entries(this.state.buildings)) {
+      if (!areTeamsHostile(m.teamId, b.teamId ?? 'player')) continue;
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const d = Math.hypot(c.cx - m.targetX, c.cz - m.targetZ);
+      if (d > rad + 4.0) continue;
+      if (m.empDurationSec && m.empDurationSec > 0) {
+        b.empDisabledSec = Math.max(b.empDisabledSec ?? 0, m.empDurationSec);
+        b.turretCooldown = Math.max(b.turretCooldown ?? 0, m.empDurationSec);
+      }
+      const falloff = Math.max(0.5, 1 - (d / (rad + 4.0)) * 0.5);
+      this.damageBuilding(bKey, Math.round(m.buildingDamage * falloff));
+    }
+
+    // 3. Strategic demolition against hostile modular structures
+    for (const [sKey, st] of Object.entries(this.state.structures)) {
+      if (!areTeamsHostile(m.teamId, st.teamId ?? 'player')) continue;
+      const c = getStructureWorldCenter(st.gx, st.gz);
+      const d = Math.hypot(c.cx - m.targetX, c.cz - m.targetZ);
+      if (d > rad + 3.0) continue;
+      const falloff = Math.max(0.5, 1 - (d / (rad + 3.0)) * 0.5);
+      this.damageStructure(sKey, Math.round(m.buildingDamage * falloff));
+    }
+
+    // 4. Spawn temporary Tactical Fission Fallout Zone (reuses src/shared/radiation.ts!)
+    if (m.falloutDurationSec && m.falloutDurationSec > 0 && m.falloutRadiusM && m.falloutRadiusM > 0) {
+      if (!Array.isArray(this.state.falloutZones)) this.state.falloutZones = [];
+      this.state.falloutZones.push({
+        id: `fallout_${this.state.nextEntityId++}`,
+        x: m.targetX,
+        z: m.targetZ,
+        radius: m.falloutRadiusM,
+        remainingSec: m.falloutDurationSec,
+        maxDurationSec: m.falloutDurationSec,
+        teamId: m.teamId,
+      });
+    }
+
+    // 5. Splash damage against hostile players (PvP-ready!)
+    for (const p of Object.values(this.state.players)) {
+      if (!areTeamsHostile(m.teamId, p.teamId ?? 'player')) continue;
+      const d = Math.hypot(p.x - m.targetX, p.z - m.targetZ);
+      if (d > rad) continue;
+      const falloff = Math.max(0.35, 1 - (d / rad) * 0.65);
+      this.damagePlayer(p, Math.round(95 * falloff));
+    }
+  }
+
+  private tickFalloutZones(dt: number): void {
+    const zones = this.state.falloutZones;
+    if (!Array.isArray(zones) || zones.length === 0) return;
+
+    for (let i = zones.length - 1; i >= 0; i--) {
+      const fz = zones[i];
+      fz.remainingSec -= dt;
+      if (fz.remainingSec <= 0) {
+        zones.splice(i, 1);
+        continue;
+      }
+
+      // Continuous ionizing radiation damage to combat units lingering inside fallout zone
+      for (const [eid, e] of Object.entries(this.state.enemies)) {
+        const d = Math.hypot(e.x - fz.x, e.z - fz.z);
+        if (d > fz.radius) continue;
+        const falloff = Math.max(0.3, 1 - d / fz.radius);
+        e.hp = Math.max(0, e.hp - 14 * falloff * dt);
+        if (e.hp <= 0) {
+          delete this.state.enemies[eid];
+        }
+      }
     }
   }
 
@@ -4131,6 +4582,7 @@ export class FactorySimulation {
   private buildingAcceptsFluid(b: BuildingEntity, fluidId: ItemId): boolean {
     if (b.type === 'coal_generator' || b.type === 'fission_reactor') return fluidId === 'fld_coolant';
     if (b.type === 'fuel_generator') return LIQUID_GENERATOR_FUELS[fluidId] !== undefined;
+    if (b.type === 'missile_silo') return MISSILE_PIPE_FUELS.includes(fluidId);
     if (isProcessorBuilding(b.type) && b.recipeId) {
       const rec = RECIPES_BY_ID[b.recipeId];
       if (!rec) return false;
@@ -4630,6 +5082,30 @@ export class FactorySimulation {
       if (!isArtilleryShellAccepted(item)) return false;
       const current = target.inputs[item] ?? 0;
       if (current >= ARTILLERY_MAX_SHELLS_PER_TYPE) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
+    }
+
+    if (target.type === 'point_defense') {
+      if (!isCiwsAmmoAccepted(item)) return false;
+      const current = target.inputs[item] ?? 0;
+      if (current >= CIWS_MAX_AMMO_PER_TYPE) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
+    }
+
+    if (target.type === 'missile_silo') {
+      const pkgFuel = MISSILE_PACKAGED_FUEL_MAP[item];
+      if (pkgFuel) {
+        const curFuel = target.fluidBuffers[pkgFuel.fluidId] ?? 0;
+        if (curFuel >= MAX_FLUID_BUFFER - 0.5) return false;
+        target.fluidBuffers[pkgFuel.fluidId] = Math.min(MAX_FLUID_BUFFER, curFuel + pkgFuel.m3PerUnit);
+        return true;
+      }
+      const wh = target.missileWarheadType ?? 'he';
+      if (!isMissileSiloBeltIngredient(wh, item)) return false;
+      const current = target.inputs[item] ?? 0;
+      if (current >= MAX_MACHINE_BUFFER) return false;
       this.addItem(target.inputs, item, 1);
       return true;
     }
