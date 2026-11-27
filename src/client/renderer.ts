@@ -99,6 +99,7 @@ import {
   createDT02PlinthFaceTexture,
   createRD01BunkerFaceTexture,
   createUF01SideWallTexture,
+  createHT155TurretPlateTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -17038,132 +17039,306 @@ export class WorldRenderer {
       animPart = gantry;
     } else if (type === 'artillery_battery') {
       // =========================================================================
-      // WAR-EFFORT PHASE 5: HEAVY ARTILLERY BATTERY (HT-155) — 4×4 footprint, ~6.8m tall
+      // WAR-EFFORT ASSET 05/15: HEAVY ARTILLERY BATTERY (HT-155) — 4×4 footprint (~6.8m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 6)
       // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
       // 1 rear belt input on back (z=+7.0) at lx=2 (x=4.0) for Breach/Cluster/EMP shells
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 3.0;
       const cz = 3.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.46, metalness: 0.58 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#161c26', roughness: 0.38, metalness: 0.78 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.28 });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: '#f97316',
-        code: 'HT-155',
-        subcode: 'MIDA // BALLISTICS',
-        stripes: true,
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1a2029', roughness: 0.48, metalness: 0.62 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#2f3845', roughness: 0.44, metalness: 0.46 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#232b36', roughness: 0.36, metalness: 0.74 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#9aa6b4', roughness: 0.24, metalness: 0.82 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.3, metalness: 0.24 });
+      const limeGlowMat = new THREE.MeshStandardMaterial({
+        color: '#cbff1c',
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 1.9,
+        roughness: 0.18,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+      const turretPlateMat = new THREE.MeshStandardMaterial({
+        map: createHT155TurretPlateTexture(),
+        roughness: 0.42,
+        metalness: 0.4,
+      });
 
-      // Heavy concrete-steel octagonal gun pit & 4 corner hydraulic recoil outriggers
-      const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.95, 7.2), darkSteelMat);
-      baseSlab.position.set(cx, 0.475, cz);
-      baseSlab.castShadow = true;
-      baseSlab.receiveShadow = true;
-      group.add(baseSlab);
+      // 1. Heavy Octagonal Armored Gun-Pit Emplacement Bunker (y = 0.00..1.90m)
+      const lowerSkirt = new THREE.Mesh(
+        createChamferedFrustumGeometry(5.96, 5.96, 5.72, 5.72, 0.3, 1.24, 1.18),
+        darkCarbonMat
+      );
+      lowerSkirt.position.set(cx, 0, cz);
+      lowerSkirt.castShadow = true;
+      lowerSkirt.receiveShadow = true;
+      group.add(lowerSkirt);
 
-      const deckRing = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.6, 0.7, 8), carbonMat);
-      deckRing.position.set(cx, 1.3, cz);
-      deckRing.castShadow = true;
-      group.add(deckRing);
+      const pitHull = new THREE.Mesh(
+        createChamferedFrustumGeometry(5.68, 5.68, 4.92, 4.92, 1.48, 1.16, 0.98),
+        slateArmorMat
+      );
+      pitHull.position.set(cx, 0.28, cz);
+      pitHull.castShadow = true;
+      pitHull.receiveShadow = true;
+      group.add(pitHull);
 
-      for (const sx of [-2.85, 2.85]) {
-        for (const sz of [-2.85, 2.85]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.35, 1.15), orangeMat);
-          leg.position.set(cx + sx, 0.72, cz + sz);
-          leg.castShadow = true;
-          group.add(leg);
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.45, 0.82), chalkMat);
-          cap.position.set(cx + sx, 1.5, cz + sz);
-          group.add(cap);
+      const pitDeck = new THREE.Mesh(
+        createChamferedFrustumGeometry(4.88, 4.88, 4.58, 4.58, 0.16, 0.96, 0.9),
+        darkCarbonMat
+      );
+      pitDeck.position.set(cx, 1.76, cz);
+      group.add(pitDeck);
+
+      // Recessed dark armored wall ribs & chalk-white lower ballast bumper pads on all 4 flat bunker sides (Page 6)
+      const pitWallSides: Array<[number, number, number]> = [
+        [0, -2.62, Math.PI],
+        [0, 2.62, 0],
+        [-2.62, 0, -Math.PI / 2],
+        [2.62, 0, Math.PI / 2],
+      ];
+      for (const [ox, oz, ry] of pitWallSides) {
+        const wallGrp = new THREE.Group();
+        wallGrp.position.set(cx + ox, 0, cz + oz);
+        wallGrp.rotation.y = ry;
+
+        for (const px of [-1.25, 0, 1.25]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.38, 0.24), darkCarbonMat);
+          rib.position.set(px, 1.02, 0.04);
+          rib.rotation.x = -0.24;
+          wallGrp.add(rib);
         }
+        for (const bx of [-0.72, 0.72]) {
+          const ballast = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.42, 0.34, 0.05, 2), chalkMat);
+          ballast.position.set(bx, 0.22, 0.16);
+          ballast.castShadow = true;
+          wallGrp.add(ballast);
+        }
+        group.add(wallGrp);
       }
 
-      // Rear conveyor belt ammunition hoist chute aligned to lx=2 (x=4.0, z=6.85)
-      const ammoChute = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.35, 0.85), darkSteelMat);
-      ammoChute.position.set(4.0, 0.88, 6.65);
-      group.add(ammoChute);
-      const chuteCollar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.26, 0.24), orangeMat);
-      chuteCollar.position.set(4.0, 1.46, 6.98);
-      group.add(chuteCollar);
+      // 2. Four Splayed Diagonal Hydraulic Recoil Outrigger Legs with Chalk-White Footpads & Orange Pistons (Page 6!)
+      const outriggerDirs: Array<[number, number, number]> = [
+        [-1, -1, Math.PI * 0.25],
+        [1, -1, -Math.PI * 0.25],
+        [1, 1, -Math.PI * 0.75],
+        [-1, 1, Math.PI * 0.75],
+      ];
+      for (const [sx, sz, ry] of outriggerDirs) {
+        const legGrp = new THREE.Group();
+        legGrp.position.set(cx + sx * 2.15, 0, cz + sz * 2.15);
+        legGrp.rotation.y = ry;
 
-      // Slewing bearing collar
-      const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.45, 0.42, 16), orangeMat);
-      slewRing.position.set(cx, 1.85, cz);
-      group.add(slewRing);
+        const shoulder = new THREE.Mesh(createRoundedBoxGeometry(0.84, 0.56, 0.72, 0.06, 2), darkCarbonMat);
+        shoulder.position.set(0, 1.28, 0.14);
+        shoulder.castShadow = true;
+        legGrp.add(shoulder);
 
-      // Rotating 155mm armored howitzer turret cupola (animPart rotates toward b.turretYaw; 0 = +Z!)
+        for (const lx of [-0.22, 0.22]) {
+          const arm = new THREE.Mesh(createRoundedBoxGeometry(0.18, 1.62, 0.24, 0.03, 2), gunmetalMat);
+          arm.position.set(lx, 0.74, -0.52);
+          arm.rotation.x = 0.66;
+          arm.castShadow = true;
+          legGrp.add(arm);
+        }
+        const pistonCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.78, 12), orangeMat);
+        pistonCyl.position.set(0, 0.88, -0.32);
+        pistonCyl.rotation.x = 0.68;
+        legGrp.add(pistonCyl);
+
+        const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.66, 10), steelMat);
+        pistonRod.position.set(0, 0.44, -0.68);
+        pistonRod.rotation.x = 0.68;
+        legGrp.add(pistonRod);
+
+        const footPad = new THREE.Mesh(createChamferedFrustumGeometry(1.18, 1.04, 0.86, 0.74, 0.24, 0.18, 0.12), chalkMat);
+        footPad.position.set(0, 0, -1.04);
+        footPad.castShadow = true;
+        footPad.receiveShadow = true;
+        legGrp.add(footPad);
+
+        const footClevis = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 0.36), darkCarbonMat);
+        footClevis.position.set(0, 0.26, -0.96);
+        legGrp.add(footClevis);
+
+        group.add(legGrp);
+      }
+
+      // 3. Rear (+Z) Signal Orange Conveyor Ammunition Intake Chute aligned cleanly to lx=2 (x = 4.0, z = 6.38..6.88)
+      const ammoChuteGrp = new THREE.Group();
+      ammoChuteGrp.position.set(4.0, 0, 6.46);
+      const chuteHousing = new THREE.Mesh(createRoundedBoxGeometry(1.48, 1.24, 0.78, 0.06, 2), darkCarbonMat);
+      chuteHousing.position.set(0, 0.82, -0.14);
+      chuteHousing.castShadow = true;
+      ammoChuteGrp.add(chuteHousing);
+      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.88, 0.64), deepVoidMat);
+      chuteVoid.position.set(0, 0.82, 0.02);
+      ammoChuteGrp.add(chuteVoid);
+      const cTop = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
+      cTop.position.set(0, 1.32, 0.26);
+      ammoChuteGrp.add(cTop);
+      const cBot = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.12, 0.22, 0.04, 2), orangeMat);
+      cBot.position.set(0, 0.34, 0.26);
+      ammoChuteGrp.add(cBot);
+      for (const sx of [-0.62, 0.62]) {
+        const cSide = new THREE.Mesh(createRoundedBoxGeometry(0.14, 1.08, 0.22, 0.04, 2), orangeMat);
+        cSide.position.set(sx, 0.83, 0.26);
+        ammoChuteGrp.add(cSide);
+      }
+      const cRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10), steelMat);
+      cRoller.rotation.z = Math.PI / 2;
+      cRoller.position.set(0, 0.52, 0.18);
+      ammoChuteGrp.add(cRoller);
+      group.add(ammoChuteGrp);
+
+      // 4. Signature Wide Beveled Signal-Orange (#f97316) Slewing Turntable Ring (y = 1.92..2.36m, Page 6!)
+      const slewDarkLip = new THREE.Mesh(new THREE.CylinderGeometry(2.14, 2.26, 0.12, 28), darkCarbonMat);
+      slewDarkLip.position.set(cx, 1.98, cz);
+      group.add(slewDarkLip);
+
+      const orangeTurntable = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 2.14, 0.32, 28), orangeMat);
+      orangeTurntable.position.set(cx, 2.2, cz);
+      orangeTurntable.castShadow = true;
+      group.add(orangeTurntable);
+
+      // 5. Rotating Low-Profile Glossy Chalk-White & Matte-Carbon 155mm Howitzer Cupola (animPart; 0 = +Z!)
       const turretPivot = new THREE.Group();
-      turretPivot.position.set(cx, 2.05, cz);
+      turretPivot.position.set(cx, 2.34, cz);
       turretPivot.userData.dynamic = true;
 
-      const cupolaHull = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.25, 4.4), panelMat);
-      cupolaHull.position.set(0, 1.25, -0.35);
-      cupolaHull.castShadow = true;
-      turretPivot.add(cupolaHull);
+      const turretBase = new THREE.Mesh(createChamferedFrustumGeometry(3.26, 3.85, 3.1, 3.55, 0.38, 0.42, 0.36), darkCarbonMat);
+      turretBase.position.set(0, 0, -0.25);
+      turretBase.castShadow = true;
+      turretPivot.add(turretBase);
 
-      const cupolaRoof = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.42, 4.1), chalkMat);
-      cupolaRoof.position.set(0, 2.52, -0.35);
-      cupolaRoof.castShadow = true;
-      turretPivot.add(cupolaRoof);
+      // Twin sculpted glossy Chalk-White cheek armor fairings wrapping the howitzer trunnion (Page 6 Hero/Side!)
+      for (const sx of [-1, 1]) {
+        const cheekGrp = new THREE.Group();
+        cheekGrp.position.set(sx * 1.12, 0.94, -0.35);
 
-      // Rear armored autoloader bustle counterweight
-      const bustle = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.55, 1.45), carbonMat);
-      bustle.position.set(0, 1.55, -2.75);
-      bustle.castShadow = true;
-      turretPivot.add(bustle);
+        const mainCheek = new THREE.Mesh(createRoundedBoxGeometry(0.88, 1.18, 2.75, 0.09, 2), chalkMat);
+        mainCheek.castShadow = true;
+        mainCheek.receiveShadow = true;
+        cheekGrp.add(mainCheek);
 
-      // Elevated 155mm Howitzer cannon assembly pitched skyward at ~42 degrees toward +Z
-      const barrelMount = new THREE.Group();
-      barrelMount.position.set(0, 1.75, 1.15);
-      barrelMount.rotation.x = -0.72; // Elevates +Z barrel steeply upward!
+        const prow = new THREE.Mesh(createRoundedBoxGeometry(0.82, 0.72, 0.95, 0.06, 2), chalkMat);
+        prow.position.set(0, -0.22, 1.48);
+        prow.rotation.x = 0.48;
+        prow.castShadow = true;
+        cheekGrp.add(prow);
 
-      const breech = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.25, 1.65), darkSteelMat);
-      breech.position.set(0, 0, 0.4);
-      barrelMount.add(breech);
+        const graphicPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.86, 1.92), turretPlateMat);
+        graphicPlaque.position.set(sx * 0.445, -0.02, -0.15);
+        cheekGrp.add(graphicPlaque);
 
-      // Twin hydraulic recoil damper cylinders
-      for (const rx of [-0.52, 0.52]) {
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 10), orangeMat);
-        cyl.rotation.x = Math.PI / 2;
-        cyl.position.set(rx, -0.35, 1.85);
-        barrelMount.add(cyl);
+        const cheekLed = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), limeGlowMat);
+        cheekLed.position.set(sx * 0.08, -0.44, 1.88);
+        cheekGrp.add(cheekLed);
+        if (sx === 1) led = cheekLed;
+
+        turretPivot.add(cheekGrp);
       }
 
-      // Colossal 155mm main howitzer barrel (5.6m long!)
-      const mainBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 5.6, 14), darkSteelMat);
-      mainBarrel.rotation.x = Math.PI / 2;
-      mainBarrel.position.set(0, 0.12, 3.2);
-      mainBarrel.castShadow = true;
-      barrelMount.add(mainBarrel);
+      // Central matte-carbon rear autoloader hull & glossy white upper cap roof
+      const rearHull = new THREE.Mesh(createRoundedBoxGeometry(1.62, 1.16, 1.72, 0.08, 2), darkCarbonMat);
+      rearHull.position.set(0, 0.92, -1.02);
+      rearHull.castShadow = true;
+      turretPivot.add(rearHull);
 
-      // Chalk-white thermal shroud sleeve
-      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.4, 2.1, 12), chalkMat);
-      shroud.rotation.x = Math.PI / 2;
-      shroud.position.set(0, 0.12, 1.85);
-      barrelMount.add(shroud);
+      const rearWhiteCap = new THREE.Mesh(createRoundedBoxGeometry(2.76, 0.28, 1.56, 0.06, 2), chalkMat);
+      rearWhiteCap.position.set(0, 1.62, -0.96);
+      rearWhiteCap.castShadow = true;
+      turretPivot.add(rearWhiteCap);
 
-      // Heavy slotted MIDA muzzle brake
-      const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.64, 1.15), orangeMat);
-      muzzleBrake.position.set(0, 0.12, 5.95);
-      barrelMount.add(muzzleBrake);
+      const rearHatch = new THREE.Mesh(createRoundedBoxGeometry(1.24, 0.78, 0.16, 0.04, 2), slateArmorMat);
+      rearHatch.position.set(0, 0.88, -1.9);
+      turretPivot.add(rearHatch);
+      const rearOrangeTrim = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.06), orangeMat);
+      rearOrangeTrim.position.set(0, 1.32, -1.94);
+      turretPivot.add(rearOrangeTrim);
 
+      // 6. Colossal Elevated 155mm Howitzer Cannon Assembly (pitched ~39° skyward toward +Z, reaching ~6.8m!)
+      const barrelMount = new THREE.Group();
+      barrelMount.position.set(0, 1.12, 0.35);
+      barrelMount.rotation.x = -0.68;
+
+      const breechBlock = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.96, 1.65, 0.07, 2), gunmetalMat);
+      breechBlock.position.set(0, 0.08, 0.42);
+      breechBlock.castShadow = true;
+      barrelMount.add(breechBlock);
+
+      for (const rx of [-0.46, 0.46]) {
+        const recCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 1.75, 12), orangeMat);
+        recCyl.rotation.x = Math.PI / 2;
+        recCyl.position.set(rx, -0.24, 1.38);
+        recCyl.castShadow = true;
+        barrelMount.add(recCyl);
+
+        const recCap = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.14, 12), darkCarbonMat);
+        recCap.rotation.x = Math.PI / 2;
+        recCap.position.set(rx, -0.24, 2.24);
+        barrelMount.add(recCap);
+      }
+
+      const rearJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 1.25, 16), chalkMat);
+      rearJacket.rotation.x = Math.PI / 2;
+      rearJacket.position.set(0, 0.16, 1.68);
+      rearJacket.castShadow = true;
+      barrelMount.add(rearJacket);
+
+      const midJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.35, 16), chalkMat);
+      midJacket.rotation.x = Math.PI / 2;
+      midJacket.position.set(0, 0.16, 2.88);
+      midJacket.castShadow = true;
+      barrelMount.add(midJacket);
+
+      const midCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.22, 16), darkCarbonMat);
+      midCollar.rotation.x = Math.PI / 2;
+      midCollar.position.set(0, 0.16, 2.28);
+      barrelMount.add(midCollar);
+
+      const frontCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.18, 16), steelMat);
+      frontCollar.rotation.x = Math.PI / 2;
+      frontCollar.position.set(0, 0.16, 3.56);
+      barrelMount.add(frontCollar);
+
+      const mainTube = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.27, 2.55, 16), gunmetalMat);
+      mainTube.rotation.x = Math.PI / 2;
+      mainTube.position.set(0, 0.16, 4.82);
+      mainTube.castShadow = true;
+      barrelMount.add(mainTube);
+
+      // Heavy Multi-Baffle Slotted Signal-Orange (#f97316) 155mm Muzzle Brake (Page 6!)
+      const brakeGrp = new THREE.Group();
+      brakeGrp.position.set(0, 0.16, 6.26);
+
+      const brakeBody = new THREE.Mesh(createRoundedBoxGeometry(0.56, 0.56, 0.96, 0.07, 2), orangeMat);
+      brakeBody.castShadow = true;
+      brakeGrp.add(brakeBody);
+
+      for (const sx of [-1, 1]) {
+        for (let bi = -1; bi <= 1; bi++) {
+          const slot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.16), deepVoidMat);
+          slot.position.set(sx * 0.26, 0, bi * 0.26);
+          brakeGrp.add(slot);
+        }
+      }
+      const brakeRing = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.24, 0.18, 14), darkCarbonMat);
+      brakeRing.rotation.x = Math.PI / 2;
+      brakeRing.position.set(0, 0, -0.52);
+      brakeGrp.add(brakeRing);
+
+      const muzzleBore = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 14), deepVoidMat);
+      muzzleBore.rotation.x = Math.PI / 2;
+      muzzleBore.position.set(0, 0, 0.47);
+      brakeGrp.add(muzzleBore);
+
+      barrelMount.add(brakeGrp);
       turretPivot.add(barrelMount);
-
-      // Status LED bar on cupola cheek
-      const artyLed = new THREE.Mesh(
-        new THREE.BoxGeometry(2.2, 0.2, 0.18),
-        new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#f97316', emissiveIntensity: 1.8 })
-      );
-      artyLed.position.set(0, 2.75, 1.55);
-      turretPivot.add(artyLed);
-
       group.add(turretPivot);
       animPart = turretPivot;
-      led = artyLed;
     } else if (type === 'missile_silo') {
       // =========================================================================
       // WAR-EFFORT PHASE 6: STRATEGIC MISSILE SILO (MS-01) — 5×5 footprint, ~8.6m tall
@@ -21312,7 +21487,7 @@ export class WorldRenderer {
       turret_rail: { azimuthDeg: -44, elev: 0.36, zoom: 1.45 },
       radar_tower: { azimuthDeg: -38, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
-      artillery_battery: { azimuthDeg: 38, elev: 0.34, zoom: 1.58 },
+      artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
       missile_silo: { azimuthDeg: 36, elev: 0.38, zoom: 1.56 },
       point_defense: { azimuthDeg: 38, elev: 0.36, zoom: 1.5 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },

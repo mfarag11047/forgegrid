@@ -3289,3 +3289,76 @@ export function createUF01SideWallTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * HT-155 Heavy Artillery Battery matte-carbon turret cheek graphic plaque
+ * ("HT-155 + MIDA // BALLISTICS" + Signal Orange diagonal hazard stripes + registration crosshairs).
+ */
+export function createHT155TurretPlateTexture(): THREE.CanvasTexture {
+  const key = 'marathon_ht155_turret_plate_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Deep matte-carbon armored side panel
+  ctx.fillStyle = '#1b222c';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, W - 12, H - 12);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 8) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(26, 26);
+  drawPlus(W - 26, 26);
+  drawPlus(26, H - 26);
+  drawPlus(W - 26, H - 26);
+
+  // Crisp bold chalk-white "HT-155" stencil
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 92px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HT-155', 28, 108);
+
+  // Monospace corporate sub-labels (Page 6 Graphic, Branding & Surface Language)
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.88)';
+  ctx.font = '700 20px Consolas, "Courier New", monospace';
+  ctx.fillText('+ MIDA // BALLISTICS', 32, 174);
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.65)';
+  ctx.font = '700 17px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // COLONY MACHINERY', 32, 202);
+
+  // Bold Signal-Orange (#f97316) vertical diagonal hazard stripe column on right flank
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(W - 118, 34, 78, H - 68);
+  ctx.clip();
+  ctx.fillStyle = '#f97316';
+  for (let y = -100; y < H + 120; y += 26) {
+    ctx.beginPath();
+    ctx.moveTo(W - 130, y + 48);
+    ctx.lineTo(W - 20, y);
+    ctx.lineTo(W - 20, y + 13);
+    ctx.lineTo(W - 130, y + 61);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
