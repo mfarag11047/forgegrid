@@ -3792,3 +3792,67 @@ export function createSB05HazardKneeTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * AM-08 Compiler Apex Mech precision glossy chalk-white ceramic chest cuirass texture
+ * (razor-sharp angular panel seams, subtle COMPILER // AM-08 micro-stencil, registration marks).
+ */
+export function createAM08ChestTexture(): THREE.CanvasTexture {
+  const key = 'marathon_am08_chest_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f5f8fb');
+  grad.addColorStop(0.65, '#e8edf2');
+  grad.addColorStop(1, '#d3dce4');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Sleek aerodynamic V-chevron armor seams (Page 10 Front & Hero 3/4)
+  ctx.strokeStyle = 'rgba(22, 29, 38, 0.25)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(20, 48);
+  ctx.lineTo(W * 0.5, 118);
+  ctx.lineTo(W - 20, 48);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(42, H - 72);
+  ctx.lineTo(W * 0.5, H - 24);
+  ctx.lineTo(W - 42, H - 72);
+  ctx.stroke();
+
+  // Subtle Acid-Lime precision telemetry ticks on collar
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillRect(54, 24, 52, 10);
+  ctx.fillRect(W - 106, 24, 52, 10);
+
+  // Clean precision corporate micro-stencils
+  ctx.fillStyle = '#1b2430';
+  ctx.font = '900 44px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('AM-08', W * 0.5, 206);
+  ctx.fillStyle = '#3b4a5c';
+  ctx.font = '800 20px Consolas, "Courier New", monospace';
+  ctx.fillText('+ COMPILER // APEX', W * 0.5, 248);
+  ctx.textAlign = 'left';
+
+  // Crisp Bio-Teal sternum indicator dash
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.fillRect(W * 0.5 - 32, 286, 64, 12);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

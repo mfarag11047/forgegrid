@@ -107,6 +107,7 @@ import {
   createSB05HazardKneeTexture,
   createSB05PauldronTexture,
   createSB05ShieldTexture,
+  createAM08ChestTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -23466,9 +23467,12 @@ export class WorldRenderer {
     if (variant === 'siege_walker') {
       return this.createSiegeWalkerMesh(enemyId, teamId);
     }
+    if (variant === 'apex_mech') {
+      return this.createApexMechMesh(enemyId, teamId);
+    }
     const isFriendly = teamId === 'player';
     const isSiege = false;
-    const isApex = variant === 'apex_mech';
+    const isApex = false;
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
 
@@ -24049,6 +24053,390 @@ export class WorldRenderer {
     return {
       group,
       kind: 'siege_walker' as const,
+      teamId,
+      eyeMat,
+      flareMesh,
+      weaponArm,
+      leftArm,
+      upperBody,
+      muzzleObj,
+      leftLeg,
+      rightLeg,
+      bodyPivot,
+      hpBarGroup,
+      hpFill,
+      hpFillMat,
+      stunBadge,
+      stunVfxGroup,
+      stunArcs,
+      stunRing,
+      stunLight,
+      armorMats,
+      renderX: 0,
+      renderY: 0,
+      renderZ: 0,
+      renderYaw: 0,
+      smoothedSpeed: 0,
+      moveBlend: 0,
+      aimAngle: 0.12,
+      stridePhase: phaseSeed,
+      phaseSeed,
+      lastRenderedShotTick: -100,
+    };
+  }
+
+  /**
+   * WAR-EFFORT ASSET 09/15: COMPILER APEX MECH (AM-08) — T4 Endgame Assault Juggernaut (~3.5m tall)
+   * Faithful Marathon Graphic Realism hero mech (Concept Sheet Page 10):
+   * sleek sculpted Chalk-White ceramic armor over matte-carbon synthetic musculature laced with glowing
+   * Bio-Teal conduits, Acid-Lime precision accents & twin dorsal thruster pods, iconic twin-antlered
+   * Compiler helm with glowing cyan V-visor, vertical dorsal quantum core, and dual forearm-mounted
+   * elongated twin-rail electromagnetic plasma cannons!
+   */
+  private createApexMechMesh(enemyId: string, teamId: TeamId = 'player') {
+    const isFriendly = teamId === 'player';
+    const group = new THREE.Group();
+    group.userData.enemyId = enemyId;
+
+    const chalkArmor = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#f0f4f8' : '#d2dae2',
+      roughness: 0.2,
+      metalness: 0.14,
+    });
+    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#141922', roughness: 0.44, metalness: 0.62 });
+    const slateFrame = new THREE.MeshStandardMaterial({ color: '#242d3a', roughness: 0.36, metalness: 0.72 });
+    const limeAccent = new THREE.MeshStandardMaterial({
+      color: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
+      emissive: isFriendly ? '#5a7308' : '#7a0d22',
+      emissiveIntensity: 0.38,
+      roughness: 0.26,
+      metalness: 0.18,
+    });
+    const cyanGlow = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#48f7e0' : '#ff3366',
+      emissive: isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d',
+      emissiveIntensity: 2.1,
+      roughness: 0.14,
+    });
+    const chestPlateMat = new THREE.MeshStandardMaterial({
+      map: createAM08ChestTexture(),
+      roughness: 0.2,
+      metalness: 0.14,
+    });
+    const armorMats = [chalkArmor, darkCarbon, slateFrame, limeAccent, chestPlateMat];
+
+    const bodyPivot = new THREE.Group();
+    group.add(bodyPivot);
+
+    // 1. Tall Athletic Articulated Exo-Mech Legs (hip at y = 1.66m, knee at y = -0.82m -> feet flush at y = 0.0!)
+    const makeApexLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.38, 1.66, 0);
+
+      // Matte-carbon synthetic thigh musculature core
+      const thighCore = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.14, 0.8, 12), darkCarbon);
+      thighCore.position.set(0, -0.4, 0);
+      thighCore.castShadow = true;
+      hip.add(thighCore);
+
+      // Sculpted aerodynamic Chalk-White outer thigh armor fairing
+      const thighArmor = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.72, 0.38, 0.08, 2), chalkArmor);
+      thighArmor.position.set(side * 0.06, -0.34, 0.04);
+      thighArmor.rotation.z = -side * 0.08;
+      thighArmor.castShadow = true;
+      hip.add(thighArmor);
+
+      // Crisp Acid-Lime vertical outer-thigh accent strip (Page 10 Front & Hero!)
+      const thighLime = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.44, 0.06), limeAccent);
+      thighLime.position.set(side * 0.22, -0.32, 0.12);
+      thighLime.rotation.z = -side * 0.08;
+      hip.add(thighLime);
+
+      // Subtle glowing Bio-Teal inner-thigh conduit strip
+      const thighCyan = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.05), cyanGlow);
+      thighCyan.position.set(-side * 0.14, -0.36, 0.08);
+      hip.add(thighCyan);
+
+      // Knee Hinge Pivot
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.82, 0.02);
+      hip.add(knee);
+
+      // Sculpted angular Chalk-White knee crest + Acid-Lime knee cap accent (Page 10 Front/Side!)
+      const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 12), darkCarbon);
+      kneeJoint.rotation.z = Math.PI / 2;
+      knee.add(kneeJoint);
+
+      const kneeCrest = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.32, 0.22, 0.06, 2), chalkArmor);
+      kneeCrest.position.set(0, 0.02, 0.14);
+      knee.add(kneeCrest);
+
+      const kneeLime = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.05), limeAccent);
+      kneeLime.position.set(0, -0.02, 0.24);
+      knee.add(kneeLime);
+
+      // Sleek tapered athletic shin & calf assembly
+      const shinCore = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.72, 12), darkCarbon);
+      shinCore.position.set(0, -0.38, -0.02);
+      shinCore.castShadow = true;
+      knee.add(shinCore);
+
+      const shinGreave = new THREE.Mesh(createRoundedBoxGeometry(0.26, 0.68, 0.3, 0.07, 2), chalkArmor);
+      shinGreave.position.set(side * 0.02, -0.38, 0.04);
+      shinGreave.castShadow = true;
+      knee.add(shinGreave);
+
+      // Rear calf Acid-Lime vent cap + glowing Bio-Teal power cell strip (Page 10 Back View!)
+      const calfLime = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.06), limeAccent);
+      calfLime.position.set(0, -0.14, -0.16);
+      knee.add(calfLime);
+
+      const calfCyan = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.06), cyanGlow);
+      calfCyan.position.set(0, -0.44, -0.15);
+      knee.add(calfCyan);
+
+      // Sleek split-toe Chalk-White & matte-carbon combat boot (rests flush at y = 0.0!)
+      const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.14, 10), darkCarbon);
+      ankle.position.set(0, -0.72, 0);
+      knee.add(ankle);
+
+      const footBase = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.14, 0.48, 0.04, 2), darkCarbon);
+      footBase.position.set(0, -0.79, 0.08);
+      footBase.castShadow = true;
+      knee.add(footBase);
+
+      const footShell = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.12, 0.34, 0.05, 2), chalkArmor);
+      footShell.position.set(0, -0.73, 0.14);
+      knee.add(footShell);
+
+      return { hip, knee };
+    };
+    const leftLeg = makeApexLeg(1);   // Unit's left leg (+X)
+    const rightLeg = makeApexLeg(-1); // Unit's right leg (-X)
+    bodyPivot.add(leftLeg.hip, rightLeg.hip);
+
+    // 2. Sculpted Athletic V-Tapered Pelvis & Waist Harness (y = 1.62..1.90m)
+    const pelvisCore = new THREE.Mesh(createChamferedFrustumGeometry(0.58, 0.44, 0.72, 0.48, 0.28, 0.12, 0.14), darkCarbon);
+    pelvisCore.position.set(0, 1.62, 0);
+    bodyPivot.add(pelvisCore);
+
+    const pelvisPlate = new THREE.Mesh(createChamferedFrustumGeometry(0.26, 0.22, 0.48, 0.26, 0.32, 0.06, 0.08), chalkArmor);
+    pelvisPlate.position.set(0, 1.56, 0.18);
+    bodyPivot.add(pelvisPlate);
+
+    // 3. Sculpted Heroic Upper Torso Pivot (y = 1.88m -> crown reaches ~3.10m, antler tips ~3.55m!)
+    const upperBody = new THREE.Group();
+    upperBody.position.set(0, 1.88, 0);
+    bodyPivot.add(upperBody);
+
+    // Narrow matte-carbon synthetic abdomen laced with glowing Bio-Teal rib conduits (Page 10 Front & Hero!)
+    const abdomen = new THREE.Mesh(createChamferedFrustumGeometry(0.54, 0.42, 0.76, 0.52, 0.42, 0.1, 0.14), darkCarbon);
+    abdomen.position.set(0, 0.02, 0);
+    upperBody.add(abdomen);
+
+    for (const sx of [-1, 1]) {
+      for (let ri = 0; ri < 2; ri++) {
+        const ribConduit = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.06), cyanGlow);
+        ribConduit.position.set(sx * 0.2, 0.12 + ri * 0.13, 0.24);
+        ribConduit.rotation.z = sx * 0.32;
+        upperBody.add(ribConduit);
+      }
+    }
+
+    // Broad V-Tapered Glossy Chalk-White Sculpted Chest Cuirass
+    const chestCore = new THREE.Mesh(createChamferedFrustumGeometry(0.76, 0.56, 1.12, 0.68, 0.62, 0.16, 0.2), darkCarbon);
+    chestCore.position.set(0, 0.4, -0.02);
+    chestCore.castShadow = true;
+    upperBody.add(chestCore);
+
+    const chestFront = new THREE.Mesh(createRoundedBoxGeometry(0.96, 0.54, 0.32, 0.09, 2), chalkArmor);
+    chestFront.position.set(0, 0.72, 0.26);
+    chestFront.rotation.x = -0.14;
+    chestFront.castShadow = true;
+    upperBody.add(chestFront);
+
+    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.44, 0.03), chestPlateMat);
+    chestDecal.position.set(0, 0.73, 0.425);
+    chestDecal.rotation.x = -0.14;
+    upperBody.add(chestDecal);
+
+    // Rear Matte-Carbon Spine with Segmented Glowing Bio-Teal Quantum Reactor Core & Twin Dorsal Acid-Lime Thruster Pods (Page 10 Back!)
+    const spineHousing = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.76, 0.3, 0.07, 2), darkCarbon);
+    spineHousing.position.set(0, 0.62, -0.34);
+    spineHousing.castShadow = true;
+    upperBody.add(spineHousing);
+
+    for (let ci = 0; ci < 5; ci++) {
+      const coreCell = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.08), cyanGlow);
+      coreCell.position.set(0, 0.38 + ci * 0.115, -0.49);
+      upperBody.add(coreCell);
+    }
+
+    // Twin elevated dorsal shoulder thruster stabilizer pods (Chalk-White shells + Acid-Lime intake louvers!)
+    for (const sx of [-1, 1]) {
+      const podGrp = new THREE.Group();
+      podGrp.position.set(sx * 0.48, 1.04, -0.34);
+      podGrp.rotation.z = -sx * 0.12;
+      podGrp.rotation.x = -0.16;
+
+      const podBody = new THREE.Mesh(createRoundedBoxGeometry(0.26, 0.46, 0.3, 0.06, 2), chalkArmor);
+      podBody.castShadow = true;
+      podGrp.add(podBody);
+
+      const podLimeTop = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.24), limeAccent);
+      podLimeTop.position.set(0, 0.22, 0);
+      podGrp.add(podLimeTop);
+
+      const podLimeBack = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.3, 0.05), limeAccent);
+      podLimeBack.position.set(0, 0.02, -0.15);
+      podGrp.add(podLimeBack);
+
+      upperBody.add(podGrp);
+    }
+
+    // Swept Flared Glossy Chalk-White Angular Shoulder Pauldrons (Page 10 Hero/Front/Back!)
+    for (const sx of [-1, 1]) {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(sx * 0.74, 0.88, 0.02);
+      pGrp.rotation.z = -sx * 0.24;
+
+      const pauldronPlate = new THREE.Mesh(createChamferedFrustumGeometry(0.68, 0.62, 0.44, 0.48, 0.24, 0.12, 0.08), chalkArmor);
+      pauldronPlate.position.set(sx * 0.08, -0.02, 0);
+      pauldronPlate.castShadow = true;
+      pGrp.add(pauldronPlate);
+
+      const pauldronTrim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.06, 0.48), limeAccent);
+      pauldronTrim.position.set(sx * 0.08, -0.04, 0);
+      pGrp.add(pauldronTrim);
+
+      upperBody.add(pGrp);
+    }
+
+    // 4. Iconic Sleek Twin-Antlered Compiler Helmet & Glowing Cyan V-Visor (y = 1.06..1.66m local -> ~3.54m total!)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.24, 10), darkCarbon);
+    neck.position.set(0, 1.06, 0.02);
+    upperBody.add(neck);
+
+    const helmGrp = new THREE.Group();
+    helmGrp.position.set(0, 1.28, 0.04);
+
+    // Sculpted aerodynamic Chalk-White helmet cranium & tapered chin
+    const cranium = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.38, 0.48, 0.09, 2), chalkArmor);
+    cranium.castShadow = true;
+    helmGrp.add(cranium);
+
+    const chinMask = new THREE.Mesh(createChamferedFrustumGeometry(0.22, 0.24, 0.32, 0.34, 0.16, 0.05, 0.06), darkCarbon);
+    chinMask.position.set(0, -0.18, 0.08);
+    helmGrp.add(chinMask);
+
+    // Glowing Electric-Cyan / Bio-Teal Full-Face V-Visor (dynamic eyeMat!)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: isFriendly ? '#34f5dc' : '#ff2255' });
+    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.08), eyeMat);
+    eyeVisor.position.set(0, -0.02, 0.22);
+    helmGrp.add(eyeVisor);
+
+    // Signature Swept-Back Twin White Compiler Antler Sensor Blades (Page 10 Hero/Front/Side!)
+    for (const sx of [-1, 1]) {
+      const horn = new THREE.Mesh(createChamferedFrustumGeometry(0.065, 0.12, 0.02, 0.04, 0.56, 0.01, 0.005), chalkArmor);
+      horn.position.set(sx * 0.22, 0.26, -0.14);
+      horn.rotation.z = -sx * 0.32;
+      horn.rotation.x = -0.52;
+      horn.castShadow = true;
+      helmGrp.add(horn);
+    }
+
+    const flareMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.8, 0.16),
+      new THREE.MeshBasicMaterial({
+        color: isFriendly ? '#15d4b6' : '#ff1a55',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    flareMesh.position.set(0, -0.02, 0.3);
+    flareMesh.visible = false;
+    helmGrp.add(flareMesh);
+
+    upperBody.add(helmGrp);
+
+    // 5. Dual Forearm-Mounted Elongated Twin-Rail Electromagnetic Plasma Cannons (Right = weaponArm at -X, Left = leftArm at +X!)
+    const buildApexCannonArm = (side: -1 | 1): { arm: THREE.Group; muzzle: THREE.Object3D } => {
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.82, 0.72, 0.02);
+
+      // Matte-carbon articulated upper arm + white bicep armor cap
+      const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.52, 10), darkCarbon);
+      bicep.position.set(side * 0.04, -0.26, 0);
+      bicep.castShadow = true;
+      arm.add(bicep);
+
+      const elbowLime = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.18), limeAccent);
+      elbowLime.position.set(side * 0.06, -0.5, 0.04);
+      arm.add(elbowLime);
+
+      // Sleek Chalk-White armored forearm vambrace angled forward
+      const forearm = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.48, 0.28, 0.06, 2), chalkArmor);
+      forearm.position.set(side * 0.06, -0.68, 0.14);
+      forearm.rotation.x = -0.38;
+      forearm.castShadow = true;
+      arm.add(forearm);
+
+      // Elongated Twin-Rail Electromagnetic Plasma Accelerator Cannon mounted cleanly to outer forearm (Page 10!)
+      const railGun = new THREE.Group();
+      railGun.position.set(side * 0.14, -0.82, 0.46);
+      railGun.rotation.x = 0.24;
+
+      // Matte-carbon receiver spine
+      const receiver = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.24, 0.62, 0.04, 2), darkCarbon);
+      receiver.position.set(0, 0, -0.18);
+      railGun.add(receiver);
+
+      // Upper & lower elongated Chalk-White twin accelerator rail shrouds
+      const topRail = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.12, 1.38, 0.03, 2), chalkArmor);
+      topRail.position.set(0, 0.12, 0.32);
+      topRail.castShadow = true;
+      railGun.add(topRail);
+
+      const botRail = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.11, 1.32, 0.03, 2), chalkArmor);
+      botRail.position.set(0, -0.11, 0.29);
+      botRail.castShadow = true;
+      railGun.add(botRail);
+
+      // Brilliantly glowing Bio-Teal / Electric Cyan plasma accelerator core strip running between the rails!
+      const coreGlow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 1.24), cyanGlow);
+      coreGlow.position.set(0, 0.005, 0.32);
+      railGun.add(coreGlow);
+
+      const muzzle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.1, 0.1),
+        new THREE.MeshBasicMaterial({ color: isFriendly ? '#34f5dc' : '#ff2255' })
+      );
+      muzzle.position.set(0, 0.005, 1.04);
+      railGun.add(muzzle);
+
+      arm.add(railGun);
+      return { arm, muzzle };
+    };
+
+    const rightBuilt = buildApexCannonArm(-1); // Unit's right arm (-X) = primary weaponArm
+    const leftBuilt = buildApexCannonArm(1);   // Unit's left arm (+X) = matching twin rail cannon leftArm
+    const weaponArm = rightBuilt.arm;
+    const muzzleObj = rightBuilt.muzzle;
+    const leftArm = leftBuilt.arm;
+    upperBody.add(weaponArm, leftArm);
+
+    // Floating HP Bar & Electrical Stun VFX
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(4.35);
+    group.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(1.05, 2.05);
+    bodyPivot.add(stunVfxGroup);
+
+    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
+    return {
+      group,
+      kind: 'apex_mech' as const,
       teamId,
       eyeMat,
       flareMesh,
