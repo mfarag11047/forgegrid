@@ -416,6 +416,8 @@ export interface BuildingEntity {
   /** Active manual fire-mission target coordinates for HT-155 Artillery Battery */
   artilleryTargetX?: number;
   artilleryTargetZ?: number;
+  /** Live barrel elevation pitch angle (radians, negative = elevated skyward) for HT-155 Artillery */
+  artilleryPitch?: number;
   /** Remaining queued rounds in current manual artillery fire mission */
   artillerySalvoRemaining?: number;
   /** When true, HT-155 automatically shells spotted hostile structures/units in range */

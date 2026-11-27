@@ -18,13 +18,18 @@ import {
   resolveEnemyMovement,
 } from './collision';
 import {
+  ARTILLERY_AIM_TOLERANCE_RAD,
+  ARTILLERY_DEFAULT_PITCH_RAD,
   ARTILLERY_MAX_RANGE_M,
   ARTILLERY_MAX_SHELLS_PER_TYPE,
   ARTILLERY_MIN_RANGE_M,
-  ARTILLERY_MUZZLE_HEIGHT_M,
+  ARTILLERY_PITCH_SPEED_RAD_S,
+  ARTILLERY_SLEW_SPEED_RAD_S,
   CIWS_MAX_AMMO_PER_TYPE,
   CIWS_RANGE_M,
   COMBAT_UNIT_SPECS,
+  computeArtilleryBallisticPitch,
+  computeArtilleryMuzzleWorldPos,
   computeSalvageRefund,
   getActiveArtilleryShellProfile,
   getActiveCiwsAmmoProfile,
@@ -321,7 +326,14 @@ export class FactorySimulation {
       hp: maxHp,
       maxHp,
       ...(type === 'unit_fabricator' ? { unitBlueprintId: 'spider_bot' as const, unitsDeployed: 0 } : {}),
-      ...(type === 'artillery_battery' ? { artilleryAutoFire: true, artilleryShotsFired: 0 } : {}),
+      ...(type === 'artillery_battery'
+        ? {
+            artilleryAutoFire: true,
+            artilleryShotsFired: 0,
+            turretYaw: -dir * (Math.PI / 2),
+            artilleryPitch: ARTILLERY_DEFAULT_PITCH_RAD,
+          }
+        : {}),
       ...(type === 'missile_silo' ? { missileWarheadType: 'he' as const, missileReady: false, missilesLaunched: 0 } : {}),
       ...(type === 'point_defense' ? { ciwsIntercepts: 0 } : {}),
     };
@@ -2564,7 +2576,13 @@ export class FactorySimulation {
           b.artilleryTargetX = tx;
           b.artilleryTargetZ = tz;
           b.artillerySalvoRemaining = salvo;
-          b.turretYaw = Math.atan2(tx - c.cx, tz - c.cz);
+          // Initialize from resting chassis bearing if never aimed yet so cupola visibly slews onto target!
+          if (b.turretYaw === undefined) {
+            b.turretYaw = -b.dir * (Math.PI / 2);
+          }
+          if (b.artilleryPitch === undefined) {
+            b.artilleryPitch = ARTILLERY_DEFAULT_PITCH_RAD;
+          }
           assigned++;
         }
 
@@ -3826,10 +3844,34 @@ export class FactorySimulation {
 
       if (targetX === null || targetZ === null) continue;
 
-      // Aim rotating 155mm howitzer cupola toward target azimuth
-      b.turretYaw = Math.atan2(targetX - center.cx, targetZ - center.cz);
+      // Smoothly slew rotating 155mm howitzer cupola & elevate barrel toward directed target before releasing shell!
+      const desiredYaw = Math.atan2(targetX - center.cx, targetZ - center.cz);
+      const targetDist = Math.hypot(targetX - center.cx, targetZ - center.cz);
+      const desiredPitch = computeArtilleryBallisticPitch(targetDist);
 
-      if ((b.turretCooldown ?? 0) <= 0) {
+      const curYaw = b.turretYaw ?? -b.dir * (Math.PI / 2);
+      let yawErr = desiredYaw - curYaw;
+      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+      const maxYawStep = ARTILLERY_SLEW_SPEED_RAD_S * dt;
+      const nextYaw = Math.abs(yawErr) <= maxYawStep ? desiredYaw : curYaw + Math.sign(yawErr) * maxYawStep;
+      b.turretYaw = nextYaw;
+
+      const curPitch = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
+      const pitchErr = desiredPitch - curPitch;
+      const maxPitchStep = ARTILLERY_PITCH_SPEED_RAD_S * dt;
+      const nextPitch =
+        Math.abs(pitchErr) <= maxPitchStep ? desiredPitch : curPitch + Math.sign(pitchErr) * maxPitchStep;
+      b.artilleryPitch = nextPitch;
+
+      const remainingYawErr = Math.abs(yawErr) <= maxYawStep ? 0 : Math.abs(yawErr) - maxYawStep;
+      const remainingPitchErr = Math.abs(pitchErr) <= maxPitchStep ? 0 : Math.abs(pitchErr) - maxPitchStep;
+
+      if (
+        remainingYawErr <= ARTILLERY_AIM_TOLERANCE_RAD &&
+        remainingPitchErr <= ARTILLERY_AIM_TOLERANCE_RAD &&
+        (b.turretCooldown ?? 0) <= 0
+      ) {
         b.turretCooldown = shellProf.reloadSec;
         this.removeItem(b.inputs, shellProf.itemId, 1);
         b.turretLastShotTick = this.state.tick;
@@ -3860,27 +3902,27 @@ export class FactorySimulation {
           Math.min(WORLD_PLAYABLE_RADIUS - 14, targetZ + Math.sin(scatterAngle) * scatterRadius)
         );
         const impactY = getTerrainHeight(impactX, impactZ);
-        const startY = baseY + ARTILLERY_MUZZLE_HEIGHT_M;
-        const dist = Math.hypot(impactX - center.cx, impactZ - center.cz);
+        const muzzle = computeArtilleryMuzzleWorldPos(center.cx, baseY, center.cz, nextYaw, nextPitch);
+        const dist = Math.hypot(impactX - muzzle.x, impactZ - muzzle.z);
         const flightDurationSec = Math.max(2.6, Math.min(7.2, dist / 62));
-        const peakHeightM = Math.max(startY, impactY) + Math.max(42, Math.min(135, dist * 0.34));
+        const peakHeightM = Math.max(muzzle.y, impactY) + Math.max(42, Math.min(135, dist * 0.34));
 
         const shellEntity: ArtilleryShellEntity = {
           id: `shell_${this.state.nextEntityId++}`,
           teamId: myTeam,
           ammoItemId: shellProf.itemId,
-          startX: center.cx,
-          startY,
-          startZ: center.cz,
+          startX: muzzle.x,
+          startY: muzzle.y,
+          startZ: muzzle.z,
           targetX: impactX,
           targetY: impactY,
           targetZ: impactZ,
           peakHeightM,
           elapsedSec: 0,
           flightDurationSec,
-          x: center.cx,
-          y: startY,
-          z: center.cz,
+          x: muzzle.x,
+          y: muzzle.y,
+          z: muzzle.z,
           splashRadius: shellProf.splashRadiusM,
           unitDamage: shellProf.unitDamage,
           buildingDamage: shellProf.buildingDamage,

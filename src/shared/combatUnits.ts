@@ -21,6 +21,41 @@ export const ARTILLERY_MIN_RANGE_M = 45;
 export const ARTILLERY_MAX_RANGE_M = 420;
 export const ARTILLERY_MAX_SHELLS_PER_TYPE = 40;
 export const ARTILLERY_MUZZLE_HEIGHT_M = 4.65;
+export const ARTILLERY_DEFAULT_PITCH_RAD = -0.68;
+export const ARTILLERY_SLEW_SPEED_RAD_S = 2.0;
+export const ARTILLERY_PITCH_SPEED_RAD_S = 0.85;
+export const ARTILLERY_AIM_TOLERANCE_RAD = 0.05;
+
+/** Maps target distance [45m..420m] to a realistic elevated 155mm howitzer barrel pitch (negative X rotation = skyward). */
+export function computeArtilleryBallisticPitch(distM: number): number {
+  const t = Math.max(0, Math.min(1, (distM - ARTILLERY_MIN_RANGE_M) / (ARTILLERY_MAX_RANGE_M - ARTILLERY_MIN_RANGE_M)));
+  // Close targets use a steeper high-angle arc (~52° / -0.90 rad); distant targets flatten to ~33° (-0.58 rad)
+  return -0.90 + t * 0.32;
+}
+
+/**
+ * Exact 3D world-space muzzle bore coordinates of the HT-155 155mm Howitzer barrel,
+ * matching the Three.js rig: turretPivot y=2.34, barrelMount (0, 1.12, 0.35), muzzleBore (0, 0.16, 6.73).
+ */
+export function computeArtilleryMuzzleWorldPos(
+  cx: number,
+  baseY: number,
+  cz: number,
+  yaw: number,
+  pitch: number = ARTILLERY_DEFAULT_PITCH_RAD
+): { x: number; y: number; z: number } {
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  // Rotate local barrel tip (0, 0.16, 6.73) around X by `pitch` (negative tilts +Z upward)
+  const localUp = 0.16 * cosP - 6.73 * sinP;
+  const localFwd = 0.16 * sinP + 6.73 * cosP;
+  const horizReach = 0.35 + localFwd;
+  return {
+    x: cx + Math.sin(yaw) * horizReach,
+    y: baseY + 3.46 + localUp,
+    z: cz + Math.cos(yaw) * horizReach,
+  };
+}
 export const MISSILE_MIN_RANGE_M = 60;
 export const MISSILE_PREP_TIME_SEC = 10;
 export const MISSILE_FUEL_REQUIRED_M3 = 20;

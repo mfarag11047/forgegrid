@@ -40,10 +40,11 @@ import {
   WALL_HEIGHT,
 } from '../shared/structures';
 import {
-  ARTILLERY_MUZZLE_HEIGHT_M,
+  ARTILLERY_DEFAULT_PITCH_RAD,
   getArtilleryTotalShells,
   getBuildingMaxHp,
   getCiwsTotalAmmo,
+  getMissileSiloFuelM3,
   getTurretTotalAmmo,
   getUnitTeam,
   isTurretType,
@@ -494,6 +495,8 @@ export class WorldRenderer {
       workbayItemId?: ItemId | null;
       workbayMesh?: THREE.Object3D | null;
       lastTurretShotTick?: number;
+      artilleryRecoilTimer?: number;
+      artilleryBlastColor?: string;
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
@@ -1868,6 +1871,295 @@ export class WorldRenderer {
             ddAnim.sparkGroup.scale.setScalar(0.85 + Math.sin(timeSec * 28) * 0.25);
           }
         }
+      } else if (
+        entry.animPart &&
+        (b.type === 'artillery_battery' ||
+          b.type === 'missile_silo' ||
+          b.type === 'point_defense' ||
+          isTurretType(b.type) ||
+          b.type === 'radar_tower' ||
+          b.type === 'unit_fabricator' ||
+          b.type === 'uesc_command_core' ||
+          b.type === 'uesc_node_extractor')
+      ) {
+        if (b.type === 'radar_tower') {
+          if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
+            entry.animPart.rotation.y = timeSec * 1.15;
+          }
+        } else if (b.type === 'uesc_command_core') {
+          entry.animPart.rotation.y = timeSec * 1.45;
+          entry.animPart.position.y = 4.6 + Math.sin(timeSec * 2.6) * 0.24;
+        } else if (b.type === 'uesc_node_extractor') {
+          entry.animPart.rotation.y = timeSec * 6.5;
+        } else if (b.type === 'unit_fabricator') {
+          if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
+            entry.animPart.position.z = 3.5 + Math.sin(timeSec * 1.45) * 1.9;
+          }
+        } else if (b.type === 'artillery_battery') {
+          const bRotY = -b.dir * (Math.PI / 2);
+          const rig = entry.animPart.userData.artilleryRig as
+            | {
+                barrelMount: THREE.Group;
+                barrelSlide: THREE.Group;
+                recoilRods: THREE.Mesh[];
+                muzzleAnchor: THREE.Object3D;
+                boreGlow: THREE.Mesh;
+                boreGlowMat: THREE.MeshBasicMaterial;
+                blastGroup: THREE.Group;
+                blastCore: THREE.Mesh;
+                blastCone: THREE.Mesh;
+                blastConeMat: THREE.MeshBasicMaterial;
+                leftJet: THREE.Mesh;
+                rightJet: THREE.Mesh;
+                baffleJetMat: THREE.MeshBasicMaterial;
+                shockRing: THREE.Mesh;
+                shockRingMat: THREE.MeshBasicMaterial;
+                smokePuffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; dir: THREE.Vector3; speed: number; baseScale: number }>;
+                flashLight: THREE.PointLight;
+              }
+            | undefined;
+
+          // 1. Rotate cupola smoothly on its orange slewing ring toward directed target bearing
+          if (b.turretYaw !== undefined) {
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
+          } else if (b.powerStatus === 'powered' && getArtilleryTotalShells(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
+            entry.animPart.rotation.y = Math.sin(timeSec * 0.35 + b.gx * 0.5) * 0.45;
+          }
+
+          // 2. Detect newly released 155mm shell -> trigger recoil, baffle blast & smoke VFX!
+          const RECOIL_DURATION_SEC = 1.65;
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100)
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            entry.artilleryRecoilTimer = RECOIL_DURATION_SEC;
+            entry.artilleryBlastColor = b.turretLastAmmo === 'ord_emp_chg' ? '#38bdf8' : '#f97316';
+
+            // Snap to exact firing azimuth & compute true 3D muzzle bore world transform
+            if (b.turretYaw !== undefined) {
+              entry.animPart.rotation.y = b.turretYaw - bRotY;
+            }
+            if (rig) {
+              rig.barrelMount.rotation.x = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
+              rig.barrelSlide.position.z = 0;
+              entry.group.updateMatrixWorld(true);
+              const muzzlePos = new THREE.Vector3();
+              const boreDir = new THREE.Vector3();
+              rig.muzzleAnchor.getWorldPosition(muzzlePos);
+              rig.muzzleAnchor.getWorldDirection(boreDir);
+              const skyBurst = muzzlePos.clone().addScaledVector(boreDir, 9.5);
+              const flashCol = entry.artilleryBlastColor;
+              this.spawnWeaponTracer(muzzlePos, skyBurst, flashCol, 0.24);
+              this.spawnImpactSparks(muzzlePos, flashCol, 22);
+              this.spawnImpactSparks(muzzlePos, '#fef08a', 14);
+            }
+          }
+
+          // 3. Animate hydraulic barrel recoil, elevation pitch, cupola rock & slotted-brake muzzle blast!
+          if (rig) {
+            const targetPitch = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
+            let recoilKickZ = 0;
+            let pitchKick = 0;
+            let cupolaDipY = 0;
+            let cupolaRockX = 0;
+
+            if ((entry.artilleryRecoilTimer ?? 0) > 0) {
+              entry.artilleryRecoilTimer = Math.max(0, (entry.artilleryRecoilTimer ?? 0) - syncDt);
+              const elapsed = RECOIL_DURATION_SEC - entry.artilleryRecoilTimer;
+              const blastHex = entry.artilleryBlastColor ?? '#f97316';
+
+              // A. Violent backward recoil (-1.28m in 0.09s) followed by heavy hydraulic recuperation (0.09s..1.20s)
+              if (elapsed < 0.09) {
+                const u = elapsed / 0.09;
+                const easeOut = 1 - Math.pow(1 - u, 3);
+                recoilKickZ = -1.28 * easeOut;
+              } else if (elapsed < 1.2) {
+                const u = (elapsed - 0.09) / 1.11;
+                // Heavy damped hydraulic slide returning smoothly forward to battery
+                const recover = 1 - Math.pow(1 - u, 2.4);
+                const settle = Math.sin(u * Math.PI) * -0.045;
+                recoilKickZ = -1.28 * (1 - recover) + settle;
+              }
+
+              // B. Barrel muzzle-whip pitch buck & armored cupola suspension rock
+              if (elapsed < 0.65) {
+                const decay = Math.exp(-elapsed * 6.5);
+                pitchKick = -0.068 * Math.sin(Math.min(1, elapsed / 0.08) * Math.PI * 0.5) * decay;
+                cupolaDipY = -0.09 * Math.sin(Math.min(1, elapsed / 0.07) * Math.PI) * decay;
+                cupolaRockX = -0.042 * Math.sin(elapsed * 16) * decay;
+              }
+
+              // C. Blazing muzzle flash cone, twin side baffle exhaust jets & concussive shockwave ring (0..0.30s)
+              const blastT = elapsed / 0.28;
+              const showBlast = blastT < 1.0;
+              rig.blastGroup.visible = elapsed < 1.5;
+
+              if (showBlast) {
+                const flashFade = Math.pow(1 - blastT, 1.8);
+                rig.blastCore.visible = true;
+                rig.blastCone.visible = true;
+                rig.leftJet.visible = true;
+                rig.rightJet.visible = true;
+                rig.shockRing.visible = true;
+
+                const coreScale = 0.65 + Math.sin(blastT * Math.PI) * 1.15;
+                rig.blastCore.scale.setScalar(coreScale);
+
+                rig.blastConeMat.color.set(blastHex);
+                rig.blastConeMat.opacity = flashFade * 0.92;
+                const coneLen = 0.55 + (1 - Math.pow(1 - blastT, 2)) * 1.35;
+                const coneRad = 0.65 + blastT * 0.85;
+                rig.blastCone.scale.set(coneRad, coneLen, coneRad);
+
+                rig.baffleJetMat.color.set(blastHex);
+                rig.baffleJetMat.opacity = flashFade * 0.86;
+                const jetLen = 0.5 + (1 - Math.pow(1 - blastT, 2)) * 1.4;
+                const jetRad = 0.55 + blastT * 0.7;
+                rig.leftJet.scale.set(jetRad, jetLen, jetRad);
+                rig.rightJet.scale.set(jetRad, jetLen, jetRad);
+
+                rig.shockRingMat.color.set(blastHex === '#38bdf8' ? '#bae6fd' : '#fde68a');
+                rig.shockRingMat.opacity = Math.pow(1 - blastT, 1.4) * 0.88;
+                const ringS = 0.45 + blastT * 3.4;
+                rig.shockRing.scale.set(ringS, ringS, 1);
+
+                rig.flashLight.color.set(blastHex === '#38bdf8' ? '#7dd3fc' : '#ffae42');
+                rig.flashLight.intensity = flashFade * 42;
+              } else {
+                rig.blastCore.visible = false;
+                rig.blastCone.visible = false;
+                rig.leftJet.visible = false;
+                rig.rightJet.visible = false;
+                rig.shockRing.visible = false;
+                rig.flashLight.intensity = 0;
+              }
+
+              // D. Glowing incandescent bore cooldown (0..1.60s)
+              const boreFade = Math.max(0, 1 - elapsed / 1.6);
+              rig.boreGlow.visible = boreFade > 0.02;
+              rig.boreGlowMat.color.set(blastHex === '#38bdf8' ? '#7dd3fc' : boreFade > 0.55 ? '#fef08a' : '#f97316');
+              rig.boreGlowMat.opacity = boreFade * 0.9;
+
+              // E. Billowing cannon smoke plumes venting forward & sideways from muzzle brake (0..1.48s)
+              const smokeU = Math.min(1, elapsed / 1.48);
+              for (const puff of rig.smokePuffs) {
+                if (smokeU >= 1) {
+                  puff.mesh.visible = false;
+                } else {
+                  puff.mesh.visible = true;
+                  const dist = (1 - Math.pow(1 - smokeU, 2.2)) * puff.speed;
+                  puff.mesh.position.set(
+                    puff.dir.x * dist,
+                    puff.dir.y * dist + smokeU * 0.65,
+                    0.52 + puff.dir.z * dist
+                  );
+                  const sc = puff.baseScale * (0.45 + smokeU * 2.1);
+                  puff.mesh.scale.setScalar(sc);
+                  puff.mat.opacity = Math.sin(smokeU * Math.PI) * 0.52 * (1 - smokeU * 0.5);
+                }
+              }
+            } else {
+              rig.blastGroup.visible = false;
+              rig.boreGlow.visible = false;
+              rig.flashLight.intensity = 0;
+            }
+
+            // Apply smooth barrel elevation pitch + recoil whip, barrel slide kick, hydraulic pistons & cupola rock
+            const curBasePitch = rig.barrelMount.userData.basePitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
+            const nextBasePitch = curBasePitch + (targetPitch - curBasePitch) * Math.min(1, syncDt * 8);
+            rig.barrelMount.userData.basePitch = nextBasePitch;
+            rig.barrelMount.rotation.x = nextBasePitch + pitchKick;
+            rig.barrelSlide.position.z = recoilKickZ;
+
+            // Compress/extend chrome recoil damper rods inside twin Signal-Orange cylinders
+            for (const rod of rig.recoilRods) {
+              rod.position.z = 2.48 + recoilKickZ * 0.62;
+            }
+
+            entry.animPart.position.y = 2.34 + cupolaDipY;
+            entry.animPart.rotation.x = cupolaRockX;
+          }
+        } else if (b.type === 'missile_silo') {
+          const targetElev = b.missileReady ? 3.2 : -1.8;
+          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
+          if (
+            b.missileLastLaunchTick !== undefined &&
+            b.missileLastLaunchTick > (entry.lastTurretShotTick ?? -100)
+          ) {
+            entry.lastTurretShotTick = b.missileLastLaunchTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const padTop = new THREE.Vector3(c.cx, baseY + 5.2, c.cz);
+            const whCol = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'].accentColor;
+            this.spawnImpactSparks(padTop, whCol, 24);
+            this.spawnImpactSparks(padTop, '#fff7ed', 14);
+          }
+        } else if (b.type === 'point_defense') {
+          const bRotY = -b.dir * (Math.PI / 2);
+          if (b.turretYaw !== undefined) {
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 14);
+          } else if (b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
+            entry.animPart.rotation.y += syncDt * 2.2;
+          }
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
+            b.turretShotTargetX !== undefined &&
+            b.turretShotTargetY !== undefined &&
+            b.turretShotTargetZ !== undefined
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const muzzlePos = new THREE.Vector3(c.cx, baseY + 3.1, c.cz);
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+            const col = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            this.spawnWeaponTracer(muzzlePos, aimTarget, col, 0.08);
+            this.spawnImpactSparks(muzzlePos, col, 6);
+          }
+        } else if (isTurretType(b.type)) {
+          const bRotY = -b.dir * (Math.PI / 2);
+          if (b.turretYaw !== undefined) {
+            // Convert world yaw (0 = +Z) to local turret head rotation (0 = +Z) relative to building rotation
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
+          } else if (b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0) {
+            entry.animPart.rotation.y = Math.sin(timeSec * 0.85 + b.gx * 0.7) * 0.75;
+          }
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
+            b.turretShotTargetX !== undefined &&
+            b.turretShotTargetY !== undefined &&
+            b.turretShotTargetZ !== undefined
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const spec = TURRET_SPECS[b.type];
+            const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+            const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
+            const shotColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : prof.tracerColor;
+            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, b.type === 'turret_rail' ? 0.095 : 0.055);
+            this.spawnImpactSparks(muzzlePos, shotColor, b.type === 'turret_rail' ? 8 : 5);
+          }
+        }
       } else if (entry.animPart && isWorking) {
         if (isMinerType(b.type)) {
           const spinSpeed = b.type === 'miner_mk3' ? 11.5 : b.type === 'miner_mk2' ? 7.8 : 5.2;
@@ -2070,129 +2362,6 @@ export class WorldRenderer {
           entry.animPart.rotation.x = timeSec * 8.0;
         } else if (b.type === 'shell_armory' || b.type === 'telemetry_lab') {
           entry.animPart.rotation.y = timeSec * 1.8;
-        } else if (b.type === 'radar_tower') {
-          if (b.powerStatus === 'powered') {
-            entry.animPart.rotation.y = timeSec * 1.15;
-          }
-        } else if (b.type === 'uesc_command_core') {
-          entry.animPart.rotation.y = timeSec * 1.45;
-          entry.animPart.position.y = 4.6 + Math.sin(timeSec * 2.6) * 0.24;
-        } else if (b.type === 'uesc_node_extractor') {
-          entry.animPart.rotation.y = timeSec * 6.5;
-        } else if (b.type === 'unit_fabricator') {
-          if (b.powerStatus === 'powered') {
-            entry.animPart.position.z = 3.5 + Math.sin(timeSec * 1.45) * 1.9;
-          }
-        } else if (b.type === 'artillery_battery') {
-          const bRotY = -b.dir * (Math.PI / 2);
-          if (b.turretYaw !== undefined) {
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 4.5);
-          } else if (b.powerStatus === 'powered' && getArtilleryTotalShells(b) > 0) {
-            entry.animPart.rotation.y = Math.sin(timeSec * 0.35 + b.gx * 0.5) * 0.45;
-          }
-          if (
-            b.turretLastShotTick !== undefined &&
-            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100)
-          ) {
-            entry.lastTurretShotTick = b.turretLastShotTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const yaw = b.turretYaw ?? bRotY;
-            const muzzlePos = new THREE.Vector3(
-              c.cx + Math.sin(yaw) * 3.2,
-              baseY + ARTILLERY_MUZZLE_HEIGHT_M + 1.15,
-              c.cz + Math.cos(yaw) * 3.2
-            );
-            const skyBurst = new THREE.Vector3(
-              muzzlePos.x + Math.sin(yaw) * 7.5,
-              muzzlePos.y + 6.8,
-              muzzlePos.z + Math.cos(yaw) * 7.5
-            );
-            const flashCol = b.turretLastAmmo === 'ord_emp_chg' ? '#38bdf8' : '#f97316';
-            this.spawnWeaponTracer(muzzlePos, skyBurst, flashCol, 0.22);
-            this.spawnImpactSparks(muzzlePos, flashCol, 16);
-            this.spawnImpactSparks(muzzlePos, '#fef08a', 10);
-          }
-        } else if (b.type === 'missile_silo') {
-          const targetElev = b.missileReady ? 3.2 : -1.8;
-          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
-          if (
-            b.missileLastLaunchTick !== undefined &&
-            b.missileLastLaunchTick > (entry.lastTurretShotTick ?? -100)
-          ) {
-            entry.lastTurretShotTick = b.missileLastLaunchTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const padTop = new THREE.Vector3(c.cx, baseY + 5.2, c.cz);
-            const whCol = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'].accentColor;
-            this.spawnImpactSparks(padTop, whCol, 24);
-            this.spawnImpactSparks(padTop, '#fff7ed', 14);
-          }
-        } else if (b.type === 'point_defense') {
-          const bRotY = -b.dir * (Math.PI / 2);
-          if (b.turretYaw !== undefined) {
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 14);
-          } else if (b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
-            entry.animPart.rotation.y += syncDt * 2.2;
-          }
-          if (
-            b.turretLastShotTick !== undefined &&
-            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
-            b.turretShotTargetX !== undefined &&
-            b.turretShotTargetY !== undefined &&
-            b.turretShotTargetZ !== undefined
-          ) {
-            entry.lastTurretShotTick = b.turretLastShotTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const muzzlePos = new THREE.Vector3(c.cx, baseY + 3.1, c.cz);
-            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
-            const col = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
-            this.spawnWeaponTracer(muzzlePos, aimTarget, col, 0.08);
-            this.spawnImpactSparks(muzzlePos, col, 6);
-          }
-        } else if (isTurretType(b.type)) {
-          const bRotY = -b.dir * (Math.PI / 2);
-          if (b.turretYaw !== undefined) {
-            // Convert world yaw (0 = +Z) to local turret head rotation (0 = +Z) relative to building rotation
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
-          } else if (b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0) {
-            entry.animPart.rotation.y = Math.sin(timeSec * 0.85 + b.gx * 0.7) * 0.75;
-          }
-          if (
-            b.turretLastShotTick !== undefined &&
-            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
-            b.turretShotTargetX !== undefined &&
-            b.turretShotTargetY !== undefined &&
-            b.turretShotTargetZ !== undefined
-          ) {
-            entry.lastTurretShotTick = b.turretLastShotTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const spec = TURRET_SPECS[b.type];
-            const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
-            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
-            const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
-            const shotColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : prof.tracerColor;
-            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, b.type === 'turret_rail' ? 0.095 : 0.055);
-            this.spawnImpactSparks(muzzlePos, shotColor, b.type === 'turret_rail' ? 8 : 5);
-          }
         } else if (b.type === 'solar_panel') {
           entry.animPart.rotation.x = 0.44 + Math.sin(timeSec * 0.45 + b.gx * 0.7 + b.gz * 0.4) * 0.03;
         }
@@ -4199,6 +4368,28 @@ export class WorldRenderer {
     if (b.type === 'orbital_uplink' || b.type === 'shell_armory' || b.type === 'telemetry_lab') return true;
     if (isMinerType(b.type) || b.type === 'fluid_extractor' || b.type === 'well_pressurizer' || b.type === 'sink') {
       return b.powerStatus === 'powered';
+    }
+    if (b.type === 'radar_tower' || b.type === 'unit_fabricator') {
+      return b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0;
+    }
+    if (b.type === 'artillery_battery') {
+      return b.powerStatus === 'powered' && getArtilleryTotalShells(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
+    }
+    if (b.type === 'point_defense') {
+      return b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
+    }
+    if (isTurretType(b.type)) {
+      return b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
+    }
+    if (b.type === 'missile_silo') {
+      return (
+        b.powerStatus === 'powered' &&
+        (Boolean(b.missileReady) || getMissileSiloFuelM3(b) > 0) &&
+        (b.empDisabledSec ?? 0) <= 0
+      );
+    }
+    if (b.type === 'uesc_command_core' || b.type === 'uesc_node_extractor') {
+      return true;
     }
     if (isProcessorBuilding(b.type)) {
       if (b.powerStatus !== 'powered') return false;
@@ -17276,16 +17467,18 @@ export class WorldRenderer {
       rearOrangeTrim.position.set(0, 1.32, -1.94);
       turretPivot.add(rearOrangeTrim);
 
-      // 6. Colossal Elevated 155mm Howitzer Cannon Assembly (pitched ~39° skyward toward +Z, reaching ~6.8m!)
+      // 6. Colossal Elevated 155mm Howitzer Cannon Assembly (pitched ~39° skyward toward +Z, articulated recoil slide!)
       const barrelMount = new THREE.Group();
       barrelMount.position.set(0, 1.12, 0.35);
-      barrelMount.rotation.x = -0.68;
+      barrelMount.rotation.x = ARTILLERY_DEFAULT_PITCH_RAD;
+      barrelMount.userData.basePitch = ARTILLERY_DEFAULT_PITCH_RAD;
 
       const breechBlock = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.96, 1.65, 0.07, 2), gunmetalMat);
       breechBlock.position.set(0, 0.08, 0.42);
       breechBlock.castShadow = true;
       barrelMount.add(breechBlock);
 
+      const recoilRods: THREE.Mesh[] = [];
       for (const rx of [-0.46, 0.46]) {
         const recCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 1.75, 12), orangeMat);
         recCyl.rotation.x = Math.PI / 2;
@@ -17297,35 +17490,45 @@ export class WorldRenderer {
         recCap.rotation.x = Math.PI / 2;
         recCap.position.set(rx, -0.24, 2.24);
         barrelMount.add(recCap);
+
+        // Telescoping chrome hydraulic damper rod compressing inside orange cylinder on recoil
+        const recRod = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.12, 10), steelMat);
+        recRod.rotation.x = Math.PI / 2;
+        recRod.position.set(rx, -0.24, 2.48);
+        barrelMount.add(recRod);
+        recoilRods.push(recRod);
       }
+
+      // Recoiling barrel slide group (slams -1.28m backward into breech on firing, then hydraulically recuperates!)
+      const barrelSlide = new THREE.Group();
 
       const rearJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 1.25, 16), chalkMat);
       rearJacket.rotation.x = Math.PI / 2;
       rearJacket.position.set(0, 0.16, 1.68);
       rearJacket.castShadow = true;
-      barrelMount.add(rearJacket);
+      barrelSlide.add(rearJacket);
 
       const midJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.35, 16), chalkMat);
       midJacket.rotation.x = Math.PI / 2;
       midJacket.position.set(0, 0.16, 2.88);
       midJacket.castShadow = true;
-      barrelMount.add(midJacket);
+      barrelSlide.add(midJacket);
 
       const midCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.22, 16), darkCarbonMat);
       midCollar.rotation.x = Math.PI / 2;
       midCollar.position.set(0, 0.16, 2.28);
-      barrelMount.add(midCollar);
+      barrelSlide.add(midCollar);
 
       const frontCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.18, 16), steelMat);
       frontCollar.rotation.x = Math.PI / 2;
       frontCollar.position.set(0, 0.16, 3.56);
-      barrelMount.add(frontCollar);
+      barrelSlide.add(frontCollar);
 
       const mainTube = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.27, 2.55, 16), gunmetalMat);
       mainTube.rotation.x = Math.PI / 2;
       mainTube.position.set(0, 0.16, 4.82);
       mainTube.castShadow = true;
-      barrelMount.add(mainTube);
+      barrelSlide.add(mainTube);
 
       // Heavy Multi-Baffle Slotted Signal-Orange (#f97316) 155mm Muzzle Brake (Page 6!)
       const brakeGrp = new THREE.Group();
@@ -17352,8 +17555,139 @@ export class WorldRenderer {
       muzzleBore.position.set(0, 0, 0.47);
       brakeGrp.add(muzzleBore);
 
-      barrelMount.add(brakeGrp);
+      // Exact muzzle bore world-space anchor (+Z axis points straight out of cannon barrel!)
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.position.set(0, 0, 0.5);
+      brakeGrp.add(muzzleAnchor);
+
+      // Incandescent hot bore disc (hidden at rest, glows & cools smoothly after firing)
+      const boreGlowMat = new THREE.MeshBasicMaterial({
+        color: '#fef08a',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const boreGlow = new THREE.Mesh(new THREE.CircleGeometry(0.19, 14), boreGlowMat);
+      boreGlow.position.set(0, 0, 0.505);
+      boreGlow.visible = false;
+      brakeGrp.add(boreGlow);
+
+      // Dynamic 155mm Muzzle Blast, Slotted Side-Baffle Exhaust Jets, Concussive Ring & Smoke Plume (hidden at rest!)
+      const blastGroup = new THREE.Group();
+      blastGroup.visible = false;
+
+      const blastCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.62, 10, 8),
+        new THREE.MeshBasicMaterial({
+          color: '#fffbeb',
+          transparent: true,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      blastCore.position.set(0, 0, 0.85);
+      blastGroup.add(blastCore);
+
+      const blastConeMat = new THREE.MeshBasicMaterial({
+        color: '#f97316',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const blastConeGeo = new THREE.ConeGeometry(0.85, 3.8, 12, 1, true);
+      blastConeGeo.translate(0, 1.9, 0);
+      const blastCone = new THREE.Mesh(blastConeGeo, blastConeMat);
+      blastCone.rotation.x = Math.PI / 2;
+      blastCone.position.set(0, 0, 0.52);
+      blastGroup.add(blastCone);
+
+      const baffleJetMat = new THREE.MeshBasicMaterial({
+        color: '#f97316',
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const jetGeo = new THREE.ConeGeometry(0.46, 2.5, 10, 1, true);
+      jetGeo.translate(0, 1.25, 0);
+      const leftJet = new THREE.Mesh(jetGeo, baffleJetMat);
+      leftJet.position.set(-0.3, 0, 0.04);
+      leftJet.rotation.set(0, -0.38, Math.PI * 0.5);
+      blastGroup.add(leftJet);
+
+      const rightJet = new THREE.Mesh(jetGeo, baffleJetMat);
+      rightJet.position.set(0.3, 0, 0.04);
+      rightJet.rotation.set(0, 0.38, -Math.PI * 0.5);
+      blastGroup.add(rightJet);
+
+      const shockRingMat = new THREE.MeshBasicMaterial({
+        color: '#fde68a',
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.38, 0.62, 20), shockRingMat);
+      shockRing.position.set(0, 0, 0.62);
+      blastGroup.add(shockRing);
+
+      const smokePuffGeo = new THREE.IcosahedronGeometry(0.55, 1);
+      const smokeDirs: Array<[number, number, number, number, number]> = [
+        [0, 0.1, 1.0, 4.4, 0.95],
+        [-0.35, 0.25, 0.88, 3.6, 0.82],
+        [0.35, 0.22, 0.88, 3.6, 0.82],
+        [-0.92, 0.18, -0.26, 3.1, 0.78],
+        [0.92, 0.18, -0.26, 3.1, 0.78],
+        [-0.78, 0.45, 0.35, 2.7, 0.72],
+        [0.78, 0.45, 0.35, 2.7, 0.72],
+      ];
+      const smokePuffs = smokeDirs.map(([dx, dy, dz, speed, baseScale]) => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: '#cbd5e1',
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(smokePuffGeo, mat);
+        mesh.visible = false;
+        blastGroup.add(mesh);
+        return { mesh, mat, dir: new THREE.Vector3(dx, dy, dz).normalize(), speed, baseScale };
+      });
+
+      const flashLight = new THREE.PointLight('#ffae42', 0, 26, 1.4);
+      flashLight.position.set(0, 0, 1.25);
+      blastGroup.add(flashLight);
+
+      brakeGrp.add(blastGroup);
+
+      barrelSlide.add(brakeGrp);
+      barrelMount.add(barrelSlide);
       turretPivot.add(barrelMount);
+      turretPivot.userData.artilleryRig = {
+        barrelMount,
+        barrelSlide,
+        recoilRods,
+        muzzleAnchor,
+        boreGlow,
+        boreGlowMat,
+        blastGroup,
+        blastCore,
+        blastCone,
+        blastConeMat,
+        leftJet,
+        rightJet,
+        baffleJetMat,
+        shockRing,
+        shockRingMat,
+        smokePuffs,
+        flashLight,
+      };
       group.add(turretPivot);
       animPart = turretPivot;
     } else if (type === 'missile_silo') {
