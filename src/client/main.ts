@@ -148,6 +148,12 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     const heroAz = Number(searchParams.get('az') ?? '-34');
     const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
+  } else if (targetSpec.startsWith('prop:')) {
+    const propKind = targetSpec.slice(5) as 'salvage_crate';
+    codeBadge = 'SLV-50';
+    titleText = '50% Salvage Recovery Crate';
+    const heroAz = Number(searchParams.get('az') ?? '-36');
+    views = renderer.renderPropTurnaround(propKind, Number.isFinite(heroAz) ? heroAz : -36);
   } else {
     const bType = targetSpec as BuildingType;
     const def = BUILDINGS[bType] ?? BUILDING_LIST.find((b) => b.type === bType);

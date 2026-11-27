@@ -4309,3 +4309,190 @@ export function createEX07SkirtTexture(variant: 'front' | 'stripes'): THREE.Canv
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * SLV-50 50% Salvage Recovery Crate front/rear glossy chalk-white inset plaque
+ * ("SLV-50 + TRAXUS // 50% RECOVERY", corner "+" marks, Signal Orange diagonal hazard footer).
+ */
+export function createSLV50FrontTexture(): THREE.CanvasTexture {
+  const key = 'marathon_slv50_front_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f4f7fa');
+  grad.addColorStop(0.75, '#e8edf2');
+  grad.addColorStop(1, '#d6dfe7');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = '#181e27';
+    ctx.fillRect(px - r, py - 2, r * 2, 4);
+    ctx.fillRect(px - 2, py - r, 4, r * 2);
+  };
+  drawPlus(32, 36);
+  drawPlus(W - 32, 36);
+  drawPlus(32, H - 96);
+  drawPlus(W - 32, H - 96);
+
+  // Bold matte-black "SLV-50" stencil
+  ctx.fillStyle = '#141922';
+  ctx.font = '900 112px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SLV-50', W * 0.5, 148);
+
+  // Corporate monospace sub-label "+ TRAXUS // 50% RECOVERY"
+  ctx.fillStyle = '#26303d';
+  ctx.font = '800 24px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // 50% RECOVERY', W * 0.5, 224);
+  ctx.textAlign = 'left';
+
+  // Micro QR/dot-matrix recovery tag at bottom-right above hazard bar
+  drawMicroDotCluster(ctx, W - 98, H - 122, 5, 3, 9, '#1a2029', 101);
+
+  // Bold Signal-Orange (#f97316) & black diagonal hazard stripe footer band (Page 16!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, H - 64, W, 64);
+  ctx.clip();
+  ctx.fillStyle = '#151a22';
+  ctx.fillRect(0, H - 64, W, 64);
+  ctx.fillStyle = '#f97316';
+  for (let x = -80; x < W + 80; x += 38) {
+    ctx.beginPath();
+    ctx.moveTo(x, H);
+    ctx.lineTo(x + 19, H);
+    ctx.lineTo(x + 19 + 44, H - 64);
+    ctx.lineTo(x + 44, H - 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SLV-50 side panel texture (vibrant Signal Orange recessed core framed by crisp Chalk-White vertical trim rails).
+ */
+export function createSLV50SideTexture(): THREE.CanvasTexture {
+  const key = 'marathon_slv50_side_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Chalk-white outer vertical border frame
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, W, H);
+
+  // Vibrant Signal-Orange central panel field (Page 16 Side & Hero!)
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(28, 12, W - 56, H - 24);
+
+  // Crisp corner "+" registration marks on white border rails
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = '#181e27';
+    ctx.fillRect(px - 6, py - 1.5, 12, 3);
+    ctx.fillRect(px - 1.5, py - 6, 3, 12);
+  };
+  drawPlus(14, 24);
+  drawPlus(W - 14, 24);
+  drawPlus(14, H - 24);
+  drawPlus(W - 14, H - 24);
+
+  // Subtle recessed dark seam trim inside orange panel
+  ctx.strokeStyle = 'rgba(20, 25, 34, 0.25)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 20, W - 72, H - 40);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SLV-50 matte-carbon top lid graphic deck ("SLV-50 + TRAXUS // 50% RECOVERY", "RELEASE HERE" Acid-Lime pointer).
+ */
+export function createSLV50TopTexture(): THREE.CanvasTexture {
+  const key = 'marathon_slv50_top_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#2a313c');
+  grad.addColorStop(0.5, '#202630');
+  grad.addColorStop(1, '#181d25');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 16, W - 32, H - 32);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+    ctx.fillRect(px - 8, py - 1.5, 16, 3);
+    ctx.fillRect(px - 1.5, py - 8, 3, 16);
+  };
+  drawPlus(44, 44);
+  drawPlus(W - 44, 44);
+  drawPlus(44, H - 44);
+  drawPlus(W - 44, H - 44);
+
+  // Stark chalk-white "SLV-50" near rear lid edge
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 48px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SLV-50', W * 0.5, 72);
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.72)';
+  ctx.font = '700 16px Consolas, "Courier New", monospace';
+  ctx.fillText('+ TRAXUS // 50% RECOVERY', W * 0.5, 104);
+
+  // Crisp Acid-Lime "RELEASE HERE" latch indicator near front edge (Page 16 Top View!)
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.font = '800 16px Consolas, "Courier New", monospace';
+  ctx.fillText('RELEASE HERE', W * 0.5, H - 42);
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5 - 12, H - 30);
+  ctx.lineTo(W * 0.5 + 12, H - 30);
+  ctx.lineTo(W * 0.5, H - 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

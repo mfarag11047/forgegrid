@@ -114,6 +114,9 @@ import {
   createHQ07PillarTexture,
   createPR07BaseFaceTexture,
   createEX07SkirtTexture,
+  createSLV50FrontTexture,
+  createSLV50SideTexture,
+  createSLV50TopTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -22714,6 +22717,118 @@ export class WorldRenderer {
     return results;
   }
 
+  /**
+   * Renders a high-resolution 4-view Marathon studio turnaround (Hero 3/4, Front, Side, Top)
+   * for world props like the SLV-50 50% Salvage Recovery Crate (`?modelInspect=prop:salvage_crate`).
+   */
+  public renderPropTurnaround(propKind: 'salvage_crate', heroAzimuthDeg = -36): Array<{ label: string; url: string }> {
+    const views = [
+      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.44, zoom: 1.92 },
+      { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 1.98 },
+      { label: 'SIDE', azDeg: -90, elev: 0.14, zoom: 1.98 },
+      { label: 'TOP', azDeg: 0, elev: 2.25, zoom: 1.56 },
+    ];
+    const width = 640;
+    const height = 420;
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    const studioScene = new THREE.Scene();
+    studioScene.background = new THREE.Color('#131820');
+
+    const built = this.createSalvageCrateMesh(propKind === 'salvage_crate' ? false : false);
+    studioScene.add(built.group);
+
+    const box = new THREE.Box3().setFromObject(built.group);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 0.9);
+
+    studioScene.environment = this.scene.environment;
+    studioScene.environmentIntensity = 0.92;
+    studioScene.add(new THREE.HemisphereLight('#eef5fc', '#3a4858', 1.42));
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.9);
+    const fillLight = new THREE.DirectionalLight('#c4dcf4', 0.65);
+    const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.65);
+    studioScene.add(keyLight, fillLight, rimLight);
+
+    const padSize = Math.max(2.4, maxDim * 2.2);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(padSize, padSize),
+      new THREE.MeshStandardMaterial({ color: '#181f29', roughness: 0.92 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(center.x, -0.01, center.z);
+    studioScene.add(floor);
+    const grid = new THREE.GridHelper(padSize, 8, 0x263240, 0x1d2633);
+    grid.position.set(center.x, 0.0, center.z);
+    studioScene.add(grid);
+
+    const cam = new THREE.PerspectiveCamera(34, width / height, 0.05, 100);
+    const srgbLut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const lin = i / 255;
+      const enc = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+      srgbLut[i] = Math.min(255, Math.max(0, Math.round(enc * 255)));
+    }
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevToneMapping = this.renderer.toneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+
+    const results: Array<{ label: string; url: string }> = [];
+    for (const v of views) {
+      const azRad = (v.azDeg * Math.PI) / 180;
+      const lightDist = 6;
+      keyLight.position.set(center.x + Math.sin(azRad + 0.6) * lightDist, center.y + lightDist * 1.15, center.z + Math.cos(azRad + 0.6) * lightDist);
+      fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.55, center.z + Math.cos(azRad - 0.9) * lightDist);
+      rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.65, center.z + Math.cos(azRad - 2.6) * lightDist);
+
+      const dist = maxDim * v.zoom;
+      if (v.label === 'TOP') {
+        cam.position.set(center.x, center.y + dist * 1.48, center.z + 0.34);
+      } else {
+        cam.position.set(
+          center.x + Math.sin(azRad) * dist * 1.15,
+          center.y + dist * v.elev,
+          center.z + Math.cos(azRad) * dist * 1.15
+        );
+      }
+      cam.lookAt(center.x, center.y * 0.96, center.z);
+
+      this.renderer.setRenderTarget(rt);
+      this.renderer.clear();
+      this.renderer.render(studioScene, cam);
+
+      const pixels = new Uint8Array(width * height * 4);
+      this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d')!;
+      const imgData = ctx.createImageData(width, height);
+      const dst = imgData.data;
+      for (let y = 0; y < height; y++) {
+        const srcRow = (height - 1 - y) * width * 4;
+        const dstRow = y * width * 4;
+        for (let x = 0; x < width * 4; x += 4) {
+          dst[dstRow + x] = srgbLut[pixels[srcRow + x]];
+          dst[dstRow + x + 1] = srgbLut[pixels[srcRow + x + 1]];
+          dst[dstRow + x + 2] = srgbLut[pixels[srcRow + x + 2]];
+          dst[dstRow + x + 3] = 255;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      results.push({ label: v.label, url: outCanvas.toDataURL('image/png') });
+    }
+
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.toneMapping = prevToneMapping;
+    rt.dispose();
+    return results;
+  }
+
   /** Raycasts against live visible AI enemies for crisp Spike Carbine / Arc Stun Baton / Chisel targeting. */
   public raycastEnemy(
     raycaster: THREE.Raycaster,
@@ -23746,6 +23861,179 @@ export class WorldRenderer {
     }
   }
 
+  /**
+   * WAR-EFFORT ASSET 15/15: 50% SALVAGE RECOVERY CRATE (SLV-50) — Ground Drop Prop (~1.10m × 0.85m × 0.90m)
+   * Faithful Marathon Graphic Realism ruggedized recovery case (Concept Sheet Page 16):
+   * heavy beveled matte-carbon exoskeleton bumpers, glossy Chalk-White front/rear "SLV-50 + TRAXUS // 50% RECOVERY"
+   * panels with Signal Orange diagonal hazard footers, vibrant Acid-Lime center snap-latch buckles,
+   * recessed Signal Orange side grip panels with white borders & flip-up carry handles,
+   * matte-carbon top graphic deck ("RELEASE HERE"), and glowing Signal-Orange holographic beacon cone projector!
+   */
+  private createSalvageCrateMesh(includeWorldBeam: boolean) {
+    const group = new THREE.Group();
+
+    const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.5, metalness: 0.56 });
+    const slateShellMat = new THREE.MeshStandardMaterial({ color: '#272f3a', roughness: 0.46, metalness: 0.44 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.28, metalness: 0.8 });
+    const limeLatchMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: '#5a7308',
+      emissiveIntensity: 0.35,
+      roughness: 0.26,
+      metalness: 0.16,
+    });
+    const orangeGlowMat = new THREE.MeshStandardMaterial({
+      color: '#ff9633',
+      emissive: '#f97316',
+      emissiveIntensity: 2.2,
+      roughness: 0.16,
+    });
+    const frontFaceMat = new THREE.MeshStandardMaterial({
+      map: createSLV50FrontTexture(),
+      roughness: 0.26,
+      metalness: 0.14,
+    });
+    const sideFaceMat = new THREE.MeshStandardMaterial({
+      map: createSLV50SideTexture(),
+      roughness: 0.34,
+      metalness: 0.22,
+    });
+    const topFaceMat = new THREE.MeshStandardMaterial({
+      map: createSLV50TopTexture(),
+      roughness: 0.44,
+      metalness: 0.38,
+    });
+
+    // 1. Ruggedized Matte-Carbon Molded Pelican Case Body & Lower Corner Skid Feet (1.10m W x 0.84m D x 0.68m H)
+    const bodyCore = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.64, 0.8, 0.06, 2), darkCarbonMat);
+    bodyCore.position.y = 0.36;
+    bodyCore.castShadow = true;
+    bodyCore.receiveShadow = true;
+    group.add(bodyCore);
+
+    // 4 Heavy molded rubberized corner bumper pillars & bottom skid pads
+    for (const sx of [-0.47, 0.47]) {
+      for (const sz of [-0.35, 0.35]) {
+        const cornerRib = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.72, 0.18, 0.04, 2), slateShellMat);
+        cornerRib.position.set(sx, 0.36, sz);
+        cornerRib.castShadow = true;
+        group.add(cornerRib);
+      }
+    }
+
+    // Thick Clamped Hinged Lid Shell with Matte-Carbon Graphic Top Deck (y = 0.68..0.88m)
+    const lidMain = new THREE.Mesh(createRoundedBoxGeometry(1.1, 0.19, 0.85, 0.055, 2), slateShellMat);
+    lidMain.position.y = 0.775;
+    lidMain.castShadow = true;
+    lidMain.receiveShadow = true;
+    group.add(lidMain);
+
+    const lidSeam = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.035, 0.83), darkCarbonMat);
+    lidSeam.position.y = 0.68;
+    group.add(lidSeam);
+
+    const topDeckPlate = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.02, 0.68), topFaceMat);
+    topDeckPlate.position.y = 0.872;
+    group.add(topDeckPlate);
+
+    // 2. Front (+Z) & Rear (-Z) Glossy Chalk-White "SLV-50 + TRAXUS // 50% RECOVERY" Plaques + Acid-Lime Snap-Latches!
+    for (const sz of [-1, 1]) {
+      const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.54, 0.03), frontFaceMat);
+      plaque.position.set(0, 0.36, sz * 0.402);
+      if (sz < 0) plaque.rotation.y = Math.PI;
+      group.add(plaque);
+
+      // Iconic Vibrant Acid-Lime (#b8e617) Center Hinged Snap-Latch Clasp bridging lid to case body! (Page 16!)
+      const latchBase = new THREE.Mesh(createRoundedBoxGeometry(0.15, 0.22, 0.08, 0.02, 2), limeLatchMat);
+      latchBase.position.set(0, 0.69, sz * 0.425);
+      latchBase.castShadow = true;
+      group.add(latchBase);
+
+      const latchGrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.05), darkCarbonMat);
+      latchGrip.position.set(0, 0.69, sz * 0.455);
+      group.add(latchGrip);
+    }
+
+    // 3. Left (-X) & Right (+X) Signal-Orange Recessed Side Grip Panels with White Trim & Heavy Carry Handles (Page 16!)
+    for (const sx of [-1, 1]) {
+      const sidePanel = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.52, 0.56), sideFaceMat);
+      sidePanel.position.set(sx * 0.532, 0.36, 0);
+      group.add(sidePanel);
+
+      // Recessed dark matte-carbon carry handle pocket + steel grab bar on upper side face
+      const handlePocket = new THREE.Mesh(createRoundedBoxGeometry(0.06, 0.17, 0.3, 0.02, 2), darkCarbonMat);
+      handlePocket.position.set(sx * 0.54, 0.47, 0);
+      group.add(handlePocket);
+
+      const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 8), steelMat);
+      handleBar.rotation.x = Math.PI / 2;
+      handleBar.position.set(sx * 0.575, 0.48, 0);
+      group.add(handleBar);
+    }
+
+    // 4. Recessed Top Holographic Signal-Orange Recovery Beacon Emitter & Inverted Holo Cone (Page 16 Hero & Top!)
+    const emitterRim = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.185, 0.05, 20), darkCarbonMat);
+    emitterRim.position.set(0, 0.895, -0.02);
+    group.add(emitterRim);
+
+    const emitterRingGlow = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.02, 10, 24), orangeGlowMat);
+    emitterRingGlow.rotation.x = Math.PI / 2;
+    emitterRingGlow.position.set(0, 0.922, -0.02);
+    group.add(emitterRingGlow);
+
+    const emitterLens = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 16), orangeGlowMat);
+    emitterLens.position.set(0, 0.91, -0.02);
+    group.add(emitterLens);
+
+    // Inverted translucent Signal-Orange holographic recovery cone & crisp top projection ring (Page 16 Hero 3/4!)
+    const holoConeMat = new THREE.MeshBasicMaterial({
+      color: '#ff8a1f',
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const holoCone = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.09, 0.28, 24, 1, true), holoConeMat);
+    holoCone.position.set(0, 1.06, -0.02);
+    group.add(holoCone);
+
+    const holoTopRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.012, 8, 28),
+      new THREE.MeshBasicMaterial({ color: '#ffae42', transparent: true, opacity: 0.92 })
+    );
+    holoTopRing.rotation.x = Math.PI / 2;
+    holoTopRing.position.set(0, 1.2, -0.02);
+    group.add(holoTopRing);
+
+    // World-space pulsing ground pickup halo & tall beacon column (shown in-game, hidden in tight studio turnaround!)
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: '#f97316',
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.92, 24), beaconMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    if (includeWorldBeam) group.add(ring);
+
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#f97316',
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 3.6, 12, 1, true), beamMat);
+    beam.position.y = 2.1;
+    if (includeWorldBeam) group.add(beam);
+
+    return { group, ring, beam, beaconMat };
+  }
+
   private syncSalvageCrates(state: WorldState, timeSec: number): void {
     const crates = state.salvageCrates ?? [];
     const activeIds = new Set<string>();
@@ -23757,71 +24045,8 @@ export class WorldRenderer {
 
       let entry = this.salvageCrateMeshes.get(c.id);
       if (!entry) {
-        const group = new THREE.Group();
+        const { group, ring, beam, beaconMat } = this.createSalvageCrateMesh(true);
         group.userData.salvageCrateId = c.id;
-
-        const panelTex = createMarathonPanelTexture({
-          bg: MARATHON_PALETTE.carbon,
-          fg: MARATHON_PALETTE.chalkWhite,
-          accent: '#f97316',
-          code: 'SLV',
-          subcode: '50% REFUND',
-          stripes: true,
-        });
-        const bodyMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 });
-        const trimMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.36, metalness: 0.25 });
-        const frameMat = new THREE.MeshStandardMaterial({ color: '#1b222c', roughness: 0.55, metalness: 0.55 });
-        const beaconMat = new THREE.MeshBasicMaterial({
-          color: MARATHON_PALETTE.acidLime,
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
-
-        // Armored Marathon drop-box chassis
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.54, 0.72), bodyMat);
-        base.position.y = 0.27;
-        base.castShadow = true;
-        base.receiveShadow = true;
-        group.add(base);
-
-        // Beveled Signal Orange hazard lid & side corner bumpers
-        const lid = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 0.76), trimMat);
-        lid.position.y = 0.57;
-        lid.castShadow = true;
-        group.add(lid);
-
-        for (const sx of [-0.46, 0.46]) {
-          const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.78), frameMat);
-          clamp.position.set(sx, 0.3, 0);
-          group.add(clamp);
-        }
-
-        // Top glowing Acid-Lime telemetry status strip
-        const led = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.12), beaconMat);
-        led.position.set(0, 0.63, 0);
-        group.add(led);
-
-        // Pulsing ground pickup halo ring
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.86, 24), beaconMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.05;
-        group.add(ring);
-
-        // Faint vertical telemetry beacon column so dropped salvage is easy to spot across factory floors
-        const beamMat = new THREE.MeshBasicMaterial({
-          color: MARATHON_PALETTE.acidLime,
-          transparent: true,
-          opacity: 0.16,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 3.8, 12, 1, true), beamMat);
-        beam.position.y = 2.0;
-        group.add(beam);
-
         const phase = (c.id.charCodeAt(c.id.length - 1) || 1) * 0.73;
         group.position.set(c.x, c.y, c.z);
         group.rotation.y = phase;
