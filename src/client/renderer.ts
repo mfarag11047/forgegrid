@@ -39,7 +39,15 @@ import {
   STRUCTURE_SPAN_TILES,
   WALL_HEIGHT,
 } from '../shared/structures';
-import { getBuildingMaxHp, getTurretTotalAmmo, getUnitTeam, isTurretType, TURRET_SPECS } from '../shared/combatUnits';
+import {
+  ARTILLERY_MUZZLE_HEIGHT_M,
+  getArtilleryTotalShells,
+  getBuildingMaxHp,
+  getTurretTotalAmmo,
+  getUnitTeam,
+  isTurretType,
+  TURRET_SPECS,
+} from '../shared/combatUnits';
 import {
   BeltBuildingType,
   BeltRunSegment,
@@ -522,6 +530,16 @@ export class WorldRenderer {
       beam: THREE.Mesh;
       beaconMat: THREE.MeshBasicMaterial;
       phase: number;
+    }
+  >();
+  private artilleryShellMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      prevX: number;
+      prevY: number;
+      prevZ: number;
+      nextSmokeAt: number;
     }
   >();
   private damagedHpBars = new Map<
@@ -1286,6 +1304,10 @@ export class WorldRenderer {
       this.scene.remove(entry.group);
     }
     this.salvageCrateMeshes.clear();
+    for (const entry of this.artilleryShellMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.artilleryShellMeshes.clear();
     for (const entry of this.damagedHpBars.values()) {
       this.scene.remove(entry.group);
     }
@@ -2006,6 +2028,41 @@ export class WorldRenderer {
           if (b.powerStatus === 'powered') {
             entry.animPart.position.z = 3.5 + Math.sin(timeSec * 1.45) * 1.9;
           }
+        } else if (b.type === 'artillery_battery') {
+          const bRotY = -b.dir * (Math.PI / 2);
+          if (b.turretYaw !== undefined) {
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 4.5);
+          } else if (b.powerStatus === 'powered' && getArtilleryTotalShells(b) > 0) {
+            entry.animPart.rotation.y = Math.sin(timeSec * 0.35 + b.gx * 0.5) * 0.45;
+          }
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100)
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const yaw = b.turretYaw ?? bRotY;
+            const muzzlePos = new THREE.Vector3(
+              c.cx + Math.sin(yaw) * 3.2,
+              baseY + ARTILLERY_MUZZLE_HEIGHT_M + 1.15,
+              c.cz + Math.cos(yaw) * 3.2
+            );
+            const skyBurst = new THREE.Vector3(
+              muzzlePos.x + Math.sin(yaw) * 7.5,
+              muzzlePos.y + 6.8,
+              muzzlePos.z + Math.cos(yaw) * 7.5
+            );
+            const flashCol = b.turretLastAmmo === 'ord_emp_chg' ? '#38bdf8' : '#f97316';
+            this.spawnWeaponTracer(muzzlePos, skyBurst, flashCol, 0.22);
+            this.spawnImpactSparks(muzzlePos, flashCol, 16);
+            this.spawnImpactSparks(muzzlePos, '#fef08a', 10);
+          }
         } else if (isTurretType(b.type)) {
           const bRotY = -b.dir * (Math.PI / 2);
           if (b.turretYaw !== undefined) {
@@ -2194,6 +2251,7 @@ export class WorldRenderer {
 
     // 4c. Sync deployed Cluster Charges + multi-stage MIDA cluster explosion VFX
     this.syncClusterCharges(state, timeSec, syncDt);
+    this.syncArtilleryShells(state, timeSec);
 
     // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
     this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
@@ -2246,6 +2304,7 @@ export class WorldRenderer {
       turret_rail: 2.95,
       radar_tower: 10.6,
       unit_fabricator: 6.05,
+      artillery_battery: 5.2,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.5,
       uesc_node_extractor: 6.1,
@@ -2836,12 +2895,13 @@ export class WorldRenderer {
     };
   }
 
-  private spawnClusterExplosionVfx(x: number, y: number, z: number, radius: number): void {
+  private spawnClusterExplosionVfx(x: number, y: number, z: number, radius: number, accentColor?: string): void {
     const group = new THREE.Group();
     group.position.set(x, y + 0.35, z);
+    const isEmp = accentColor === '#38bdf8';
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: '#fff7ed',
+      color: isEmp ? '#e0f2fe' : '#fff7ed',
       transparent: true,
       opacity: 0.98,
       blending: THREE.AdditiveBlending,
@@ -2851,7 +2911,7 @@ export class WorldRenderer {
     group.add(core);
 
     const fireballMat = new THREE.MeshBasicMaterial({
-      color: '#ff451a',
+      color: isEmp ? '#38bdf8' : '#ff451a',
       transparent: true,
       opacity: 0.88,
       blending: THREE.AdditiveBlending,
@@ -2861,7 +2921,7 @@ export class WorldRenderer {
     group.add(fireball);
 
     const shockMat = new THREE.MeshBasicMaterial({
-      color: '#ff2e4d',
+      color: isEmp ? '#06b6d4' : '#ff2e4d',
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
@@ -2873,7 +2933,7 @@ export class WorldRenderer {
     shockRing.position.y = -0.2;
     group.add(shockRing);
 
-    const light = new THREE.PointLight('#ff5522', 14, radius * 2.6);
+    const light = new THREE.PointLight(isEmp ? '#38bdf8' : '#ff5522', 14, radius * 2.6);
     light.position.set(0, 1.8, 0);
     group.add(light);
 
@@ -2885,7 +2945,7 @@ export class WorldRenderer {
       const sx = Math.cos(ang) * dist;
       const sz = Math.sin(ang) * dist;
       const subMat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#fb923c' : '#ff2e4d',
+        color: isEmp ? (i % 2 === 0 ? '#7dd3fc' : '#06b6d4') : i % 2 === 0 ? '#fb923c' : '#ff2e4d',
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -2906,8 +2966,8 @@ export class WorldRenderer {
     }
 
     this.scene.add(group);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), '#ff6b1a', 18);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), '#fef08a', 12);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), isEmp ? '#38bdf8' : '#ff6b1a', 18);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), isEmp ? '#e0f2fe' : '#fef08a', 12);
 
     this.activeExplosions.push({
       group,
@@ -2971,7 +3031,7 @@ export class WorldRenderer {
     for (const exp of state.explosions ?? []) {
       if (this.seenExplosionIds.has(exp.id)) continue;
       this.seenExplosionIds.add(exp.id);
-      this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius);
+      this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius, exp.color);
       if (this.seenExplosionIds.size > 128) {
         const oldest = this.seenExplosionIds.values().next().value;
         if (oldest) this.seenExplosionIds.delete(oldest);
@@ -3025,6 +3085,97 @@ export class WorldRenderer {
         });
         this.scene.remove(ex.group);
         this.activeExplosions.splice(i, 1);
+      }
+    }
+  }
+
+  /** Renders arcing 155mm artillery warhead darts, glowing comet tails & sky-arc tracer streaks. */
+  private syncArtilleryShells(state: WorldState, timeSec: number): void {
+    const activeIds = new Set<string>();
+    const shells = state.artilleryShells ?? [];
+
+    for (const s of shells) {
+      activeIds.add(s.id);
+      let entry = this.artilleryShellMeshes.get(s.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const col = s.color || '#f97316';
+        // Elongated glowing 155mm warhead dart pointing along +Z
+        const shellBody = new THREE.Mesh(
+          new THREE.ConeGeometry(0.32, 1.85, 8),
+          new THREE.MeshBasicMaterial({ color: '#fff7ed' })
+        );
+        shellBody.rotation.x = Math.PI / 2;
+        g.add(shellBody);
+
+        // Glowing plasma comet sheath & long sky-visible tracer tail
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.45, 7.2, 8), glowMat);
+        tail.rotation.x = -Math.PI / 2;
+        tail.position.z = -4.2;
+        g.add(tail);
+
+        const flare = new THREE.Mesh(
+          new THREE.SphereGeometry(0.68, 10, 8),
+          new THREE.MeshBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        g.add(flare);
+
+        g.position.set(s.x, s.y, s.z);
+        this.scene.add(g);
+        entry = { group: g, prevX: s.x, prevY: s.y, prevZ: s.z, nextSmokeAt: timeSec };
+        this.artilleryShellMeshes.set(s.id, entry);
+      }
+
+      const dx = s.x - entry.prevX;
+      const dy = s.y - entry.prevY;
+      const dz = s.z - entry.prevZ;
+      entry.group.position.set(s.x, s.y, s.z);
+      if (dx * dx + dy * dy + dz * dz > 1e-4) {
+        entry.group.lookAt(s.x + dx * 4, s.y + dy * 4, s.z + dz * 4);
+      }
+
+      // Periodically emit glowing sky-arc tracer segments so the full parabolic arc reads vividly from across the valley!
+      if (timeSec >= entry.nextSmokeAt) {
+        entry.nextSmokeAt = timeSec + 0.085;
+        if (Math.hypot(dx, dy, dz) > 0.25) {
+          this.spawnWeaponTracer(
+            new THREE.Vector3(entry.prevX, entry.prevY, entry.prevZ),
+            new THREE.Vector3(s.x, s.y, s.z),
+            s.color || '#f97316',
+            0.22
+          );
+        }
+        entry.prevX = s.x;
+        entry.prevY = s.y;
+        entry.prevZ = s.z;
+      }
+    }
+
+    for (const [id, entry] of this.artilleryShellMeshes) {
+      if (!activeIds.has(id)) {
+        entry.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry) m.geometry.dispose();
+          if (m.material) {
+            if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+            else m.material.dispose();
+          }
+        });
+        this.scene.remove(entry.group);
+        this.artilleryShellMeshes.delete(id);
       }
     }
   }
@@ -15580,6 +15731,134 @@ export class WorldRenderer {
       ufLed.position.set(cx, 5.9, -0.64);
       group.add(ufLed);
       led = ufLed;
+    } else if (type === 'artillery_battery') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 5: HEAVY ARTILLERY BATTERY (HT-155) — 4×4 footprint, ~6.8m tall
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
+      // 1 rear belt input on back (z=+7.0) at lx=2 (x=4.0) for Breach/Cluster/EMP shells
+      // =========================================================================
+      const cx = 3.0;
+      const cz = 3.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.46, metalness: 0.58 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#161c26', roughness: 0.38, metalness: 0.78 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.28 });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: '#f97316',
+        code: 'HT-155',
+        subcode: 'MIDA // BALLISTICS',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+
+      // Heavy concrete-steel octagonal gun pit & 4 corner hydraulic recoil outriggers
+      const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.95, 7.2), darkSteelMat);
+      baseSlab.position.set(cx, 0.475, cz);
+      baseSlab.castShadow = true;
+      baseSlab.receiveShadow = true;
+      group.add(baseSlab);
+
+      const deckRing = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.6, 0.7, 8), carbonMat);
+      deckRing.position.set(cx, 1.3, cz);
+      deckRing.castShadow = true;
+      group.add(deckRing);
+
+      for (const sx of [-2.85, 2.85]) {
+        for (const sz of [-2.85, 2.85]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.35, 1.15), orangeMat);
+          leg.position.set(cx + sx, 0.72, cz + sz);
+          leg.castShadow = true;
+          group.add(leg);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.45, 0.82), chalkMat);
+          cap.position.set(cx + sx, 1.5, cz + sz);
+          group.add(cap);
+        }
+      }
+
+      // Rear conveyor belt ammunition hoist chute aligned to lx=2 (x=4.0, z=6.85)
+      const ammoChute = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.35, 0.85), darkSteelMat);
+      ammoChute.position.set(4.0, 0.88, 6.65);
+      group.add(ammoChute);
+      const chuteCollar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.26, 0.24), orangeMat);
+      chuteCollar.position.set(4.0, 1.46, 6.98);
+      group.add(chuteCollar);
+
+      // Slewing bearing collar
+      const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.45, 0.42, 16), orangeMat);
+      slewRing.position.set(cx, 1.85, cz);
+      group.add(slewRing);
+
+      // Rotating 155mm armored howitzer turret cupola (animPart rotates toward b.turretYaw; 0 = +Z!)
+      const turretPivot = new THREE.Group();
+      turretPivot.position.set(cx, 2.05, cz);
+      turretPivot.userData.dynamic = true;
+
+      const cupolaHull = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.25, 4.4), panelMat);
+      cupolaHull.position.set(0, 1.25, -0.35);
+      cupolaHull.castShadow = true;
+      turretPivot.add(cupolaHull);
+
+      const cupolaRoof = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.42, 4.1), chalkMat);
+      cupolaRoof.position.set(0, 2.52, -0.35);
+      cupolaRoof.castShadow = true;
+      turretPivot.add(cupolaRoof);
+
+      // Rear armored autoloader bustle counterweight
+      const bustle = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.55, 1.45), carbonMat);
+      bustle.position.set(0, 1.55, -2.75);
+      bustle.castShadow = true;
+      turretPivot.add(bustle);
+
+      // Elevated 155mm Howitzer cannon assembly pitched skyward at ~42 degrees toward +Z
+      const barrelMount = new THREE.Group();
+      barrelMount.position.set(0, 1.75, 1.15);
+      barrelMount.rotation.x = -0.72; // Elevates +Z barrel steeply upward!
+
+      const breech = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.25, 1.65), darkSteelMat);
+      breech.position.set(0, 0, 0.4);
+      barrelMount.add(breech);
+
+      // Twin hydraulic recoil damper cylinders
+      for (const rx of [-0.52, 0.52]) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 10), orangeMat);
+        cyl.rotation.x = Math.PI / 2;
+        cyl.position.set(rx, -0.35, 1.85);
+        barrelMount.add(cyl);
+      }
+
+      // Colossal 155mm main howitzer barrel (5.6m long!)
+      const mainBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 5.6, 14), darkSteelMat);
+      mainBarrel.rotation.x = Math.PI / 2;
+      mainBarrel.position.set(0, 0.12, 3.2);
+      mainBarrel.castShadow = true;
+      barrelMount.add(mainBarrel);
+
+      // Chalk-white thermal shroud sleeve
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.4, 2.1, 12), chalkMat);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.12, 1.85);
+      barrelMount.add(shroud);
+
+      // Heavy slotted MIDA muzzle brake
+      const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.64, 1.15), orangeMat);
+      muzzleBrake.position.set(0, 0.12, 5.95);
+      barrelMount.add(muzzleBrake);
+
+      turretPivot.add(barrelMount);
+
+      // Status LED bar on cupola cheek
+      const artyLed = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.2, 0.18),
+        new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#f97316', emissiveIntensity: 1.8 })
+      );
+      artyLed.position.set(0, 2.75, 1.55);
+      turretPivot.add(artyLed);
+
+      group.add(turretPivot);
+      animPart = turretPivot;
+      led = artyLed;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
@@ -19546,6 +19825,7 @@ export class WorldRenderer {
       turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
+      artillery_battery: { azimuthDeg: 38, elev: 0.34, zoom: 1.58 },
       uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },

@@ -84,6 +84,7 @@ export type BuildingType =
   | 'turret_rail'
   | 'radar_tower'
   | 'unit_fabricator'
+  | 'artillery_battery'
   | 'uesc_command_core'
   | 'uesc_power_relay'
   | 'uesc_node_extractor'
@@ -164,6 +165,31 @@ export interface WorldExplosionEvent {
   z: number;
   radius: number;
   createdTick: number;
+  /** Optional accent color override (e.g. '#38bdf8' for EMP artillery blasts) */
+  color?: string;
+}
+
+export interface ArtilleryShellEntity {
+  id: string;
+  teamId: TeamId;
+  ammoItemId: ItemId;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  peakHeightM: number;
+  elapsedSec: number;
+  flightDurationSec: number;
+  x: number;
+  y: number;
+  z: number;
+  splashRadius: number;
+  unitDamage: number;
+  buildingDamage: number;
+  empDurationSec?: number;
+  color: string;
 }
 
 export interface ItemDef {
@@ -346,6 +372,15 @@ export interface BuildingEntity {
   unitRallyZ?: number;
   /** Cumulative combat units deployed by this Unit Fabricator */
   unitsDeployed?: number;
+  /** Active manual fire-mission target coordinates for HT-155 Artillery Battery */
+  artilleryTargetX?: number;
+  artilleryTargetZ?: number;
+  /** Remaining queued rounds in current manual artillery fire mission */
+  artillerySalvoRemaining?: number;
+  /** When true, HT-155 automatically shells spotted hostile structures/units in range */
+  artilleryAutoFire?: boolean;
+  /** Cumulative artillery shells fired by this HT-155 battery */
+  artilleryShotsFired?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
@@ -536,6 +571,8 @@ export interface WorldState {
   powerLines: PowerLine[];
   ziplines: ZiplineEntity[];
   clusterCharges: DeployedClusterCharge[];
+  /** Airborne ballistic artillery shells fired by HT-155 Batteries */
+  artilleryShells: ArtilleryShellEntity[];
   explosions: WorldExplosionEvent[];
   players: Record<string, PlayerState>;
   progression: ProgressionState;
@@ -649,7 +686,24 @@ export type GameCommand =
     }
   | { type: 'TRIGGER_UESC_STEP'; playerId: string; action: 'expand' | 'raid' }
   | { type: 'SET_UNIT_BLUEPRINT'; playerId: string; gx: number; gz: number; unitKind: EnemyKind }
-  | { type: 'SET_UNIT_RALLY'; playerId: string; gx: number; gz: number; rallyX: number; rallyZ: number };
+  | { type: 'SET_UNIT_RALLY'; playerId: string; gx: number; gz: number; rallyX: number; rallyZ: number }
+  | {
+      type: 'ORDER_ARTILLERY_STRIKE';
+      playerId: string;
+      targetX: number;
+      targetZ: number;
+      salvoCount?: number;
+      batteryGx?: number;
+      batteryGz?: number;
+    }
+  | {
+      type: 'SET_ARTILLERY_MODE';
+      playerId: string;
+      gx: number;
+      gz: number;
+      autoFire: boolean;
+      clearMission?: boolean;
+    };
 
 export interface CommandResult {
   ok: boolean;

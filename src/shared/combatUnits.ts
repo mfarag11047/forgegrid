@@ -7,6 +7,94 @@ import { BuildingCost, BuildingEntity, BuildingType, EnemyEntity, EnemyKind, Ite
 
 export const RADAR_TOWER_RANGE_M = 240;
 export const MAX_FRIENDLY_ARMY_UNITS = 36;
+export const ARTILLERY_MIN_RANGE_M = 45;
+export const ARTILLERY_MAX_RANGE_M = 420;
+export const ARTILLERY_MAX_SHELLS_PER_TYPE = 40;
+export const ARTILLERY_MUZZLE_HEIGHT_M = 4.65;
+
+export interface ArtilleryShellProfile {
+  itemId: ItemId;
+  label: string;
+  unitDamage: number;
+  buildingDamage: number;
+  splashRadiusM: number;
+  reloadSec: number;
+  arcColor: string;
+  empDurationSec?: number;
+}
+
+/** Compatible verified DAG ordnance shells fed into HT-155 Heavy Artillery Batteries (priority order). */
+export const ARTILLERY_SHELL_PROFILES: readonly ArtilleryShellProfile[] = [
+  {
+    itemId: 'ord_cluster',
+    label: '155mm Cluster Barrage',
+    unitDamage: 220,
+    buildingDamage: 340,
+    splashRadiusM: 16,
+    reloadSec: 7.5,
+    arcColor: '#f97316',
+  },
+  {
+    itemId: 'ord_breach_chg',
+    label: '155mm High-Explosive',
+    unitDamage: 165,
+    buildingDamage: 250,
+    splashRadiusM: 12,
+    reloadSec: 6.0,
+    arcColor: '#f59e0b',
+  },
+  {
+    itemId: 'ord_emp_chg',
+    label: '155mm EMP Disruptor',
+    unitDamage: 90,
+    buildingDamage: 120,
+    splashRadiusM: 15,
+    reloadSec: 7.0,
+    arcColor: '#38bdf8',
+    empDurationSec: 7.5,
+  },
+];
+
+export function isArtilleryShellAccepted(itemId: ItemId): boolean {
+  return ARTILLERY_SHELL_PROFILES.some((p) => p.itemId === itemId);
+}
+
+export function getActiveArtilleryShellProfile(b: BuildingEntity): ArtilleryShellProfile | null {
+  if (b.type !== 'artillery_battery') return null;
+  for (const prof of ARTILLERY_SHELL_PROFILES) {
+    if ((b.inputs[prof.itemId] ?? 0) > 0) return prof;
+  }
+  return null;
+}
+
+export function getArtilleryTotalShells(b: BuildingEntity): number {
+  if (b.type !== 'artillery_battery') return 0;
+  let total = 0;
+  for (const prof of ARTILLERY_SHELL_PROFILES) {
+    total += b.inputs[prof.itemId] ?? 0;
+  }
+  return total;
+}
+
+export function getActiveArtilleryBatteries(
+  state: WorldState,
+  teamId: TeamId = 'player'
+): Array<{ key: string; building: BuildingEntity; cx: number; cz: number; minRangeM: number; maxRangeM: number }> {
+  const out: Array<{ key: string; building: BuildingEntity; cx: number; cz: number; minRangeM: number; maxRangeM: number }> = [];
+  for (const [key, b] of Object.entries(state.buildings)) {
+    if (b.type !== 'artillery_battery') continue;
+    if ((b.teamId ?? 'player') !== teamId) continue;
+    // 4x4 non-centered footprint: center offset is (+1.5, +1.5) along right/back
+    const rightDx = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const rightDz = b.dir === 0 ? 0 : b.dir === 1 ? 1 : b.dir === 2 ? 0 : -1;
+    const backDx = b.dir === 0 ? 0 : b.dir === 1 ? -1 : b.dir === 2 ? 0 : 1;
+    const backDz = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const cx = (b.gx + (rightDx + backDx) * 1.5) * 2;
+    const cz = (b.gz + (rightDz + backDz) * 1.5) * 2;
+    out.push({ key, building: b, cx, cz, minRangeM: ARTILLERY_MIN_RANGE_M, maxRangeM: ARTILLERY_MAX_RANGE_M });
+  }
+  return out;
+}
 
 export interface CombatUnitSpec {
   kind: EnemyKind;
@@ -300,6 +388,8 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 340;
     case 'turret_rail':
       return 520;
+    case 'artillery_battery':
+      return 560;
     case 'unit_fabricator':
       return 480;
     case 'radar_tower':

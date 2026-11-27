@@ -67,8 +67,15 @@ import {
 import { StreamingStats } from './chunkStreamer';
 import { GamepadFrameState, InputMode } from './gamepad';
 import {
+  ARTILLERY_MAX_RANGE_M,
+  ARTILLERY_MAX_SHELLS_PER_TYPE,
+  ARTILLERY_MIN_RANGE_M,
+  ARTILLERY_SHELL_PROFILES,
   COMBAT_UNIT_SPECS,
+  getActiveArtilleryBatteries,
+  getActiveArtilleryShellProfile,
   getActiveTurretAmmoProfile,
+  getArtilleryTotalShells,
   getBuildingMaxHp,
   getTurretTotalAmmo,
   getUnitTeam,
@@ -488,6 +495,25 @@ export class GameUI {
         this.updateMapSquadButtons(selectedCount);
         this.lastMapSidebarSig = '';
         this.renderMapSidebar();
+      },
+      (wx, wz) => {
+        const res = this.transport.sendCommand({
+          type: 'ORDER_ARTILLERY_STRIKE',
+          playerId: this.transport.localPlayerId,
+          targetX: wx,
+          targetZ: wz,
+          salvoCount: 3,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastMapSidebarSig = '';
+        this.renderMapSidebar();
+      },
+      (artyMode) => {
+        const artyBtn = document.getElementById('map-btn-arty-strike');
+        if (artyBtn) {
+          artyBtn.classList.toggle('active', artyMode);
+        }
+        this.updateMapSquadButtons();
       }
     );
 
@@ -509,6 +535,23 @@ export class GameUI {
           count > 0
             ? `Selected ${count} friendly unit${count === 1 ? '' : 's'} — Right-Click anywhere on the map to move/attack!`
             : 'No friendly combat units deployed yet — build a UF-01 Unit Fabricator Bay!'
+        );
+      });
+    }
+    const artyStrikeBtn = document.getElementById('map-btn-arty-strike');
+    if (artyStrikeBtn) {
+      artyStrikeBtn.addEventListener('click', () => {
+        const next = !this.mapRenderer.artilleryTargetMode;
+        this.mapRenderer.setArtilleryTargetMode(next);
+        if (next && boxSelectBtn) {
+          boxSelectBtn.classList.remove('active');
+          boxSelectBtn.textContent = '☐ Box Select';
+        }
+        this.updateMapSquadButtons();
+        this.showToast(
+          next
+            ? '🎯 Artillery Fire-Mission Mode ON — Left-Click inside an orange HT-155 range ring to fire a 3-round salvo (RMB to cancel)'
+            : 'Artillery Fire-Mission Mode OFF'
         );
       });
     }
@@ -1355,6 +1398,16 @@ export class GameUI {
     if (btn) {
       btn.textContent = sel > 0 ? `★ Selected ${sel}/${totalAllies}` : `★ Select All (${totalAllies})`;
       btn.classList.toggle('active', sel > 0);
+    }
+    const artyBtn = document.getElementById('map-btn-arty-strike');
+    if (artyBtn) {
+      const readyBatteries = getActiveArtilleryBatteries(state, 'player').filter(
+        (bat) => bat.building.powerStatus === 'powered' && getActiveArtilleryShellProfile(bat.building) !== null
+      ).length;
+      artyBtn.textContent = this.mapRenderer.artilleryTargetMode
+        ? `🎯 FIRE MISSION (${readyBatteries})`
+        : `🎯 Artillery (${readyBatteries})`;
+      artyBtn.classList.toggle('active', this.mapRenderer.artilleryTargetMode);
     }
   }
 
@@ -2292,6 +2345,7 @@ export class GameUI {
       isTurretType(b.type) ||
       b.type === 'radar_tower' ||
       b.type === 'unit_fabricator' ||
+      b.type === 'artillery_battery' ||
       b.type === 'sink'
     ) {
       let baseMW = POWER_SPECS[b.type].demandMW;
@@ -2338,6 +2392,8 @@ export class GameUI {
       this.renderRadarTowerPanel(container, b, state);
     } else if (b.type === 'unit_fabricator') {
       this.renderUnitFabricatorPanel(container, b, state);
+    } else if (b.type === 'artillery_battery') {
+      this.renderArtilleryPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -4936,6 +4992,153 @@ export class GameUI {
         this.renderInspector(this.transport.getWorldState());
       });
       btnWrap.append(load1, load5);
+      row.appendChild(btnWrap);
+      parent.appendChild(row);
+    }
+  }
+
+  private renderArtilleryPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const activeShell = getActiveArtilleryShellProfile(b);
+    const totalShells = getArtilleryTotalShells(b);
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    const autoFire = b.artilleryAutoFire !== false;
+    const salvoRem = b.artillerySalvoRemaining ?? 0;
+    const player = state.players[this.transport.localPlayerId];
+
+    const statBox = document.createElement('div');
+    statBox.className = 'storage-topbar';
+    statBox.style.marginBottom = '10px';
+    statBox.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          ${activeShell ? `🎯 ARMED • ${activeShell.label.toUpperCase()} (${activeShell.buildingDamage} BLD DMG)` : '🟠 EMPTY MAGAZINE — BELT OR LOAD SHELLS BELOW'}
+        </div>
+        <div class="recipe-meta">
+          Range: ${ARTILLERY_MIN_RANGE_M}m–${ARTILLERY_MAX_RANGE_M}m &nbsp;•&nbsp; Shells: ${totalShells} &nbsp;•&nbsp; Fired: ${b.artilleryShotsFired ?? 0} &nbsp;•&nbsp; Integrity: ${curHp}/${maxHp} HP
+          ${salvoRem > 0 && b.artilleryTargetX !== undefined && b.artilleryTargetZ !== undefined ? `<br/><strong style="color:#f97316">ACTIVE SALVO: ${salvoRem} rds → (${Math.round(b.artilleryTargetX)}, ${Math.round(b.artilleryTargetZ)})</strong>` : ''}
+        </div>
+      </div>
+    `;
+
+    const actionWrap = document.createElement('div');
+    actionWrap.style.display = 'flex';
+    actionWrap.style.gap = '6px';
+    actionWrap.style.flexWrap = 'wrap';
+
+    const mapBtn = document.createElement('button');
+    mapBtn.className = 'btn';
+    mapBtn.textContent = '🎯 Target on Map';
+    mapBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+      this.mapRenderer.setArtilleryTargetMode(true);
+      this.updateMapSquadButtons();
+      this.showToast('🎯 Left-Click inside an orange HT-155 range ring to fire a 3-round salvo!');
+    });
+    actionWrap.appendChild(mapBtn);
+
+    const autoBtn = document.createElement('button');
+    autoBtn.className = `btn ${autoFire ? '' : 'secondary'}`;
+    autoBtn.textContent = autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF';
+    autoBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_ARTILLERY_MODE',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        autoFire: !autoFire,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+    actionWrap.appendChild(autoBtn);
+
+    if (salvoRem > 0) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'btn danger';
+      cancelBtn.textContent = 'Cancel Salvo';
+      cancelBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'SET_ARTILLERY_MODE',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          autoFire,
+          clearMission: true,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      actionWrap.appendChild(cancelBtn);
+    }
+
+    statBox.appendChild(actionWrap);
+    parent.appendChild(statBox);
+
+    const lbl = document.createElement('div');
+    lbl.className = 'section-label';
+    lbl.textContent = 'Compatible 155mm Ordnance Shells (Rear Belt Port or Manual Load)';
+    parent.appendChild(lbl);
+
+    for (const prof of ARTILLERY_SHELL_PROFILES) {
+      const loaded = b.inputs[prof.itemId] ?? 0;
+      const invCount = player?.inventory[prof.itemId] ?? 0;
+      const itemDef = ITEMS[prof.itemId];
+      const row = document.createElement('div');
+      row.className = 'storage-topbar';
+      row.style.marginBottom = '6px';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <img class="inline-item-icon" src="${getItemIcon(prof.itemId)}" alt="${itemDef?.name ?? prof.itemId}" />
+          <div>
+            <div style="font-weight:700;color:#eceff2">${itemDef?.name ?? prof.itemId} <span style="color:${prof.arcColor};font-size:10px">[${prof.label}]</span></div>
+            <div class="recipe-meta">Loaded: ${loaded}/${ARTILLERY_MAX_SHELLS_PER_TYPE} • ${prof.unitDamage} UNIT / ${prof.buildingDamage} BLD • ${prof.splashRadiusM}m Blast${prof.empDurationSec ? ` • ${prof.empDurationSec}s EMP` : ''} • Inv: ${invCount}</div>
+          </div>
+        </div>
+      `;
+      const btnWrap = document.createElement('div');
+      btnWrap.style.display = 'flex';
+      btnWrap.style.gap = '6px';
+      const load5 = document.createElement('button');
+      load5.className = 'btn';
+      load5.textContent = '+5';
+      load5.disabled = invCount <= 0 || loaded >= ARTILLERY_MAX_SHELLS_PER_TYPE;
+      load5.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: prof.itemId,
+          amount: 5,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      const fillBtn = document.createElement('button');
+      fillBtn.className = 'btn';
+      fillBtn.textContent = 'Fill';
+      fillBtn.disabled = invCount <= 0 || loaded >= ARTILLERY_MAX_SHELLS_PER_TYPE;
+      fillBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: prof.itemId,
+          amount: ARTILLERY_MAX_SHELLS_PER_TYPE - loaded,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      btnWrap.append(load5, fillBtn);
       row.appendChild(btnWrap);
       parent.appendChild(row);
     }

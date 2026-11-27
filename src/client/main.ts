@@ -558,6 +558,38 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 10.0, z: 16.0, guardLabel: 'FG-02 ForgeGuard Strider' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'siege_walker', teamId: 'player', x: 14.0, z: 16.0, guardLabel: 'SB-05 Siege Breacher' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'apex_mech', teamId: 'player', x: 19.0, z: 16.0, guardLabel: 'AM-08 Compiler Apex Mech' });
+} else if (searchParams.get('spawn') === 'artillery_range' && defaultGameMode === 'sandbox') {
+  // Phase 5 Artillery Dev Preview: powered, loaded HT-155 Heavy Artillery Battery + RD-01 Radar Tower + live opening barrage!
+  const sx = 17.5;
+  const sz = 18.5;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.16;
+  controller.pitch = 0.05;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'artillery_battery', gx: 6, gz: 0, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'radar_tower', gx: 12, gz: 4, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 10, gz: 9, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 13, gz: 9, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 16, gz: 9, dir: 0 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 10, gz: 9, item: 'fuel_biocell', amount: 15 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 13, gz: 9, item: 'fuel_biocell', amount: 15 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 16, gz: 9, item: 'fuel_biocell', amount: 15 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk2', gx: 11, gz: 5, dir: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 10, fromGz: 9, toGx: 11, toGz: 5 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 13, fromGz: 9, toGx: 11, toGz: 5 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 16, fromGz: 9, toGx: 11, toGz: 5 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 6, toGz: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 12, toGz: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 12 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_breach_chg', amount: 12 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_emp_chg', amount: 8 });
+  // Trigger a UESC Forward Outpost & fire a live opening barrage 135m north so shells visibly arc across the sky!
+  transport.sendCommand({ type: 'TRIGGER_UESC_STEP', playerId: transport.localPlayerId, action: 'expand' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 8, z: -125, guardLabel: 'Artillery Range Target' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 12, z: -128, guardLabel: 'Artillery Range Target' });
+  transport.sendCommand({ type: 'ORDER_ARTILLERY_STRIKE', playerId: transport.localPlayerId, targetX: 10, targetZ: -126, salvoCount: 4 });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

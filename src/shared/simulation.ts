@@ -18,14 +18,21 @@ import {
   resolveEnemyMovement,
 } from './collision';
 import {
+  ARTILLERY_MAX_RANGE_M,
+  ARTILLERY_MAX_SHELLS_PER_TYPE,
+  ARTILLERY_MIN_RANGE_M,
+  ARTILLERY_MUZZLE_HEIGHT_M,
   COMBAT_UNIT_SPECS,
   computeSalvageRefund,
+  getActiveArtilleryShellProfile,
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getDefaultUnitMaxHp,
   getUnitDisplayName,
   getUnitTeam,
   hasSalvageItems,
+  isArtilleryShellAccepted,
+  isPointInRadarCoverage,
   isTurretAmmoAccepted,
   isTurretType,
   isUnitFabricatorIngredient,
@@ -96,6 +103,7 @@ import {
 } from './recipes';
 import {
   areTeamsHostile,
+  ArtilleryShellEntity,
   BuildingEntity,
   BuildingType,
   chunkPropKey,
@@ -300,6 +308,7 @@ export class FactorySimulation {
       hp: maxHp,
       maxHp,
       ...(type === 'unit_fabricator' ? { unitBlueprintId: 'spider_bot' as const, unitsDeployed: 0 } : {}),
+      ...(type === 'artillery_battery' ? { artilleryAutoFire: true, artilleryShotsFired: 0 } : {}),
     };
   }
 
@@ -319,6 +328,7 @@ export class FactorySimulation {
       powerLines: [],
       ziplines: [],
       clusterCharges: [],
+      artilleryShells: [],
       explosions: [],
       players: {},
       warState: createInitialWarState(mode),
@@ -569,6 +579,12 @@ export class FactorySimulation {
             }
             if (ITEMS.ord_cluster) {
               startingInventory.ord_cluster = 25;
+            }
+            if (ITEMS.ord_breach_chg) {
+              startingInventory.ord_breach_chg = 30;
+            }
+            if (ITEMS.ord_emp_chg) {
+              startingInventory.ord_emp_chg = 20;
             }
             if (ITEMS.pkg_fuel) {
               startingInventory.pkg_fuel = 30;
@@ -1697,6 +1713,19 @@ export class FactorySimulation {
           return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into UF-01 Bay` };
         }
 
+        if (b.type === 'artillery_battery') {
+          if (!isArtilleryShellAccepted(cmd.item)) {
+            return { ok: false, message: 'HT-155 requires Breach Charges, Cluster Charges, or EMP Charges' };
+          }
+          const cur = b.inputs[cmd.item] ?? 0;
+          const room = Math.max(0, ARTILLERY_MAX_SHELLS_PER_TYPE - cur);
+          const loadAmt = Math.min(amt, room);
+          if (loadAmt <= 0) return { ok: false, message: 'Artillery shell magazine full' };
+          this.removeItem(p.inventory, cmd.item, loadAmt);
+          this.addItem(b.inputs, cmd.item, loadAmt);
+          return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into HT-155 Battery` };
+        }
+
         if (
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
@@ -2443,6 +2472,79 @@ export class FactorySimulation {
           message: `UF-01 Rally set to (${Math.round(b.unitRallyX)}, ${Math.round(b.unitRallyZ)})`,
         };
       }
+
+      case 'ORDER_ARTILLERY_STRIKE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const myTeam = p.teamId ?? 'player';
+        const tx = Math.max(-WORLD_PLAYABLE_RADIUS + 16, Math.min(WORLD_PLAYABLE_RADIUS - 16, cmd.targetX));
+        const tz = Math.max(-WORLD_PLAYABLE_RADIUS + 16, Math.min(WORLD_PLAYABLE_RADIUS - 16, cmd.targetZ));
+        const salvo = Math.max(1, Math.min(10, Math.floor(cmd.salvoCount ?? 3)));
+
+        let assigned = 0;
+        let outOfRangeCount = 0;
+        let unreadyCount = 0;
+
+        for (const b of Object.values(this.state.buildings)) {
+          if (b.type !== 'artillery_battery') continue;
+          if ((b.teamId ?? 'player') !== myTeam) continue;
+          if (cmd.batteryGx !== undefined && cmd.batteryGz !== undefined) {
+            if (b.gx !== cmd.batteryGx || b.gz !== cmd.batteryGz) continue;
+          }
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const dist = Math.hypot(tx - c.cx, tz - c.cz);
+          if (dist < ARTILLERY_MIN_RANGE_M || dist > ARTILLERY_MAX_RANGE_M) {
+            outOfRangeCount++;
+            continue;
+          }
+          if (b.powerStatus !== 'powered' || !getActiveArtilleryShellProfile(b)) {
+            unreadyCount++;
+            continue;
+          }
+          b.artilleryTargetX = tx;
+          b.artilleryTargetZ = tz;
+          b.artillerySalvoRemaining = salvo;
+          b.turretYaw = Math.atan2(tx - c.cx, tz - c.cz);
+          assigned++;
+        }
+
+        if (assigned > 0) {
+          return {
+            ok: true,
+            message: `🎯 Fire Mission locked (${Math.round(tx)}, ${Math.round(tz)}) — ${assigned} HT-155 batter${assigned === 1 ? 'y' : 'ies'} firing ${salvo}-round salvo!`,
+          };
+        }
+        if (unreadyCount > 0) {
+          return { ok: false, message: 'HT-155 in range needs 45 MW power & Breach/Cluster/EMP shells' };
+        }
+        if (outOfRangeCount > 0) {
+          return { ok: false, message: `Target outside HT-155 range (${ARTILLERY_MIN_RANGE_M}m–${ARTILLERY_MAX_RANGE_M}m)` };
+        }
+        return { ok: false, message: 'Build an HT-155 Heavy Artillery Battery first' };
+      }
+
+      case 'SET_ARTILLERY_MODE': {
+        const p = this.state.players[cmd.playerId];
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!p || !b || b.type !== 'artillery_battery') {
+          return { ok: false, message: 'Invalid HT-155 Artillery Battery' };
+        }
+        if (areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot configure hostile artillery' };
+        }
+        b.artilleryAutoFire = cmd.autoFire;
+        if (cmd.clearMission) {
+          b.artilleryTargetX = undefined;
+          b.artilleryTargetZ = undefined;
+          b.artillerySalvoRemaining = 0;
+        }
+        return {
+          ok: true,
+          message: cmd.clearMission
+            ? 'HT-155 Fire Mission cancelled'
+            : `HT-155 Auto-Fire ${cmd.autoFire ? 'ENABLED' : 'MANUAL ONLY'}`,
+        };
+      }
     }
   }
 
@@ -2492,7 +2594,11 @@ export class FactorySimulation {
     // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
     this.tickTurrets(dt);
 
-    // 5c. Advance Living UESC Strategic Commander AI (Grace Period, Slow Expansion & Periodic Raids)
+    // 5c. Update Long-Range Artillery Batteries (HT-155) & Airborne Parabolic Shells
+    this.tickArtillery(dt);
+    this.tickArtilleryShells(dt);
+
+    // 5d. Advance Living UESC Strategic Commander AI (Grace Period, Slow Expansion & Periodic Raids)
     tickUescCommander(this.state, dt, this.getUescCallbacks());
 
     // 6. Step airborne thrown Cluster Charges & expire transient explosion events
@@ -3434,6 +3540,244 @@ export class FactorySimulation {
     }
   }
 
+  private tickArtillery(dt: number): void {
+    const allBuildings = Object.values(this.state.buildings);
+    const allUnits = Object.values(this.state.enemies);
+    if (!Array.isArray(this.state.artilleryShells)) this.state.artilleryShells = [];
+
+    for (const b of allBuildings) {
+      if (b.type !== 'artillery_battery') continue;
+      if ((b.turretCooldown ?? 0) > 0) {
+        b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
+      }
+      if (b.powerStatus !== 'powered') continue;
+      const shellProf = getActiveArtilleryShellProfile(b);
+      if (!shellProf) continue;
+
+      const myTeam = b.teamId ?? 'player';
+      const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
+      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY);
+
+      let targetX: number | null = null;
+      let targetZ: number | null = null;
+      let isManualMission = false;
+
+      // 1. Priority: Active Manual Fire Mission ordered from Tactical Map
+      if (
+        (b.artillerySalvoRemaining ?? 0) > 0 &&
+        b.artilleryTargetX !== undefined &&
+        b.artilleryTargetZ !== undefined
+      ) {
+        const d = Math.hypot(b.artilleryTargetX - center.cx, b.artilleryTargetZ - center.cz);
+        if (d >= ARTILLERY_MIN_RANGE_M && d <= ARTILLERY_MAX_RANGE_M) {
+          targetX = b.artilleryTargetX;
+          targetZ = b.artilleryTargetZ;
+          isManualMission = true;
+        } else {
+          b.artillerySalvoRemaining = 0;
+          b.artilleryTargetX = undefined;
+          b.artilleryTargetZ = undefined;
+        }
+      }
+
+      // 2. Fallback: Auto-Fire against spotted hostile UESC infrastructure or enemy squads in range
+      if (targetX === null && b.artilleryAutoFire !== false) {
+        let bestScore = Infinity;
+        for (const hb of allBuildings) {
+          if (!areTeamsHostile(myTeam, hb.teamId ?? 'player')) continue;
+          const hc = getBuildingCenterWorld(hb.type, hb.gx, hb.gz, hb.dir);
+          const dist = Math.hypot(hc.cx - center.cx, hc.cz - center.cz);
+          if (dist < ARTILLERY_MIN_RANGE_M || dist > ARTILLERY_MAX_RANGE_M) continue;
+          const spotted = dist <= 220 || isPointInRadarCoverage(this.state, hc.cx, hc.cz, myTeam);
+          if (!spotted) continue;
+          const priorityBonus =
+            hb.type === 'uesc_node_extractor' || hb.type === 'turret_kinetic' || hb.type === 'turret_rail'
+              ? -90
+              : hb.type === 'uesc_power_relay'
+                ? -60
+                : hb.type === 'uesc_command_core'
+                  ? -40
+                  : 0;
+          const score = dist + priorityBonus;
+          if (score < bestScore) {
+            bestScore = score;
+            targetX = hc.cx;
+            targetZ = hc.cz;
+          }
+        }
+
+        if (targetX === null) {
+          let bestUnitDist = Infinity;
+          for (const u of allUnits) {
+            if (!areTeamsHostile(myTeam, getUnitTeam(u))) continue;
+            const dist = Math.hypot(u.x - center.cx, u.z - center.cz);
+            if (dist < ARTILLERY_MIN_RANGE_M || dist > ARTILLERY_MAX_RANGE_M) continue;
+            const spotted = dist <= 180 || isPointInRadarCoverage(this.state, u.x, u.z, myTeam);
+            if (!spotted) continue;
+            if (dist < bestUnitDist) {
+              bestUnitDist = dist;
+              targetX = u.x;
+              targetZ = u.z;
+            }
+          }
+        }
+      }
+
+      if (targetX === null || targetZ === null) continue;
+
+      // Aim rotating 155mm howitzer cupola toward target azimuth
+      b.turretYaw = Math.atan2(targetX - center.cx, targetZ - center.cz);
+
+      if ((b.turretCooldown ?? 0) <= 0) {
+        b.turretCooldown = shellProf.reloadSec;
+        this.removeItem(b.inputs, shellProf.itemId, 1);
+        b.turretLastShotTick = this.state.tick;
+        b.turretLastAmmo = shellProf.itemId;
+        b.artilleryShotsFired = (b.artilleryShotsFired ?? 0) + 1;
+
+        if (isManualMission) {
+          const nextRem = Math.max(0, (b.artillerySalvoRemaining ?? 1) - 1);
+          b.artillerySalvoRemaining = nextRem;
+          if (nextRem <= 0) {
+            b.artilleryTargetX = undefined;
+            b.artilleryTargetZ = undefined;
+          }
+        }
+
+        // Deterministic slight ballistic dispersion so salvos bracket the target area naturally
+        const seed = Math.sin(this.state.tick * 17.31 + b.gx * 5.7 + b.gz * 3.1) * 43758.5453;
+        const frac1 = seed - Math.floor(seed);
+        const frac2 = (seed * 1.61803) - Math.floor(seed * 1.61803);
+        const scatterAngle = frac1 * Math.PI * 2;
+        const scatterRadius = frac2 * 2.8;
+        const impactX = Math.max(
+          -WORLD_PLAYABLE_RADIUS + 14,
+          Math.min(WORLD_PLAYABLE_RADIUS - 14, targetX + Math.cos(scatterAngle) * scatterRadius)
+        );
+        const impactZ = Math.max(
+          -WORLD_PLAYABLE_RADIUS + 14,
+          Math.min(WORLD_PLAYABLE_RADIUS - 14, targetZ + Math.sin(scatterAngle) * scatterRadius)
+        );
+        const impactY = getTerrainHeight(impactX, impactZ);
+        const startY = baseY + ARTILLERY_MUZZLE_HEIGHT_M;
+        const dist = Math.hypot(impactX - center.cx, impactZ - center.cz);
+        const flightDurationSec = Math.max(2.6, Math.min(7.2, dist / 62));
+        const peakHeightM = Math.max(startY, impactY) + Math.max(42, Math.min(135, dist * 0.34));
+
+        const shellEntity: ArtilleryShellEntity = {
+          id: `shell_${this.state.nextEntityId++}`,
+          teamId: myTeam,
+          ammoItemId: shellProf.itemId,
+          startX: center.cx,
+          startY,
+          startZ: center.cz,
+          targetX: impactX,
+          targetY: impactY,
+          targetZ: impactZ,
+          peakHeightM,
+          elapsedSec: 0,
+          flightDurationSec,
+          x: center.cx,
+          y: startY,
+          z: center.cz,
+          splashRadius: shellProf.splashRadiusM,
+          unitDamage: shellProf.unitDamage,
+          buildingDamage: shellProf.buildingDamage,
+          empDurationSec: shellProf.empDurationSec,
+          color: shellProf.arcColor,
+        };
+        this.state.artilleryShells.push(shellEntity);
+      }
+    }
+  }
+
+  private tickArtilleryShells(dt: number): void {
+    const shells = this.state.artilleryShells;
+    if (!Array.isArray(shells) || shells.length === 0) return;
+
+    for (let i = shells.length - 1; i >= 0; i--) {
+      const s = shells[i];
+      s.elapsedSec += dt;
+      const u = Math.min(1, s.elapsedSec / Math.max(0.1, s.flightDurationSec));
+      const arcLift = Math.max(24, s.peakHeightM - Math.max(s.startY, s.targetY));
+      s.x = s.startX + (s.targetX - s.startX) * u;
+      s.z = s.startZ + (s.targetZ - s.startZ) * u;
+      s.y = s.startY + (s.targetY - s.startY) * u + 4 * arcLift * u * (1 - u);
+
+      if (s.elapsedSec >= s.flightDurationSec) {
+        this.detonateArtilleryShell(s);
+        shells.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateArtilleryShell(s: ArtilleryShellEntity): void {
+    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+    this.state.explosions.push({
+      id: `exp_${this.state.nextEntityId++}`,
+      x: s.targetX,
+      y: s.targetY + 0.85,
+      z: s.targetZ,
+      radius: Math.max(6.5, s.splashRadius * 0.72),
+      createdTick: this.state.tick,
+      color: s.color,
+    });
+
+    const rad = s.splashRadius;
+
+    // 1. Splash damage (+ EMP stun) against hostile combat units
+    for (const [eid, e] of Object.entries(this.state.enemies)) {
+      if (!areTeamsHostile(s.teamId, getUnitTeam(e))) continue;
+      const d = Math.hypot(e.x - s.targetX, e.z - s.targetZ);
+      if (d > rad) continue;
+      const falloff = Math.max(0.4, 1 - (d / rad) * 0.6);
+      const dmg = Math.round(s.unitDamage * falloff);
+      e.hp = Math.max(0, e.hp - dmg);
+      e.hitFlash = 0.28;
+      e.perception = 1.0;
+      e.alertState = 'combat';
+      if (s.empDurationSec && s.empDurationSec > 0) {
+        e.stunTimer = Math.max(e.stunTimer ?? 0, s.empDurationSec);
+      }
+      if (e.hp <= 0) {
+        delete this.state.enemies[eid];
+      }
+    }
+
+    // 2. Splash demolition (+ EMP turret jam) against hostile buildings
+    for (const [bKey, b] of Object.entries(this.state.buildings)) {
+      if (!areTeamsHostile(s.teamId, b.teamId ?? 'player')) continue;
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const d = Math.hypot(c.cx - s.targetX, c.cz - s.targetZ);
+      if (d > rad + 2.5) continue;
+      if (s.empDurationSec && s.empDurationSec > 0 && (isTurretType(b.type) || b.type === 'artillery_battery')) {
+        b.turretCooldown = Math.max(b.turretCooldown ?? 0, 12);
+      }
+      const falloff = Math.max(0.45, 1 - (d / (rad + 2.5)) * 0.55);
+      this.damageBuilding(bKey, Math.round(s.buildingDamage * falloff));
+    }
+
+    // 3. Splash demolition against hostile modular structures
+    for (const [sKey, st] of Object.entries(this.state.structures)) {
+      if (!areTeamsHostile(s.teamId, st.teamId ?? 'player')) continue;
+      const c = getStructureWorldCenter(st.gx, st.gz);
+      const d = Math.hypot(c.cx - s.targetX, c.cz - s.targetZ);
+      if (d > rad + 2.0) continue;
+      const falloff = Math.max(0.45, 1 - (d / (rad + 2.0)) * 0.55);
+      this.damageStructure(sKey, Math.round(s.buildingDamage * falloff));
+    }
+
+    // 4. Splash damage against hostile players (PvP-ready!)
+    for (const p of Object.values(this.state.players)) {
+      if (!areTeamsHostile(s.teamId, p.teamId ?? 'player')) continue;
+      const d = Math.hypot(p.x - s.targetX, p.z - s.targetZ);
+      if (d > rad) continue;
+      const falloff = Math.max(0.35, 1 - (d / rad) * 0.65);
+      this.damagePlayer(p, Math.round(65 * falloff));
+    }
+  }
+
   private damagePlayer(p: PlayerState, amount: number): void {
     p.hp = Math.max(0, p.hp - amount);
     p.lastDamagedTick = this.state.tick;
@@ -4278,6 +4622,14 @@ export class FactorySimulation {
       if (!isUnitFabricatorIngredient(bpKind, item)) return false;
       const current = target.inputs[item] ?? 0;
       if (current >= MAX_MACHINE_BUFFER) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
+    }
+
+    if (target.type === 'artillery_battery') {
+      if (!isArtilleryShellAccepted(item)) return false;
+      const current = target.inputs[item] ?? 0;
+      if (current >= ARTILLERY_MAX_SHELLS_PER_TYPE) return false;
       this.addItem(target.inputs, item, 1);
       return true;
     }

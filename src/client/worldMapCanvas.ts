@@ -1,4 +1,11 @@
-import { getActiveRadarTowers, getUnitTeam, isPointInRadarCoverage } from '../shared/combatUnits';
+import {
+  getActiveArtilleryBatteries,
+  getActiveArtilleryShellProfile,
+  getActiveRadarTowers,
+  getArtilleryTotalShells,
+  getUnitTeam,
+  isPointInRadarCoverage,
+} from '../shared/combatUnits';
 import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TILE_SIZE, WorldState } from '../shared/types';
@@ -187,7 +194,9 @@ export class WorldMapRenderer {
   // Phase 4 RTS Squad Selection & Move/Attack-Move Order state
   public selectedUnitIds = new Set<string>();
   public boxSelectMode = false;
+  public artilleryTargetMode = false;
   private orderPulse: { wx: number; wz: number; startedAt: number } | null = null;
+  private artilleryPulse: { wx: number; wz: number; startedAt: number } | null = null;
 
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
@@ -204,14 +213,30 @@ export class WorldMapRenderer {
     private onHoverChange: (info: MapHoverInfo | null) => void,
     private onWaypointChange: (wp: MapWaypoint | null) => void,
     private onUnitsOrdered?: (unitIds: string[], wx: number, wz: number) => void,
-    private onSelectionChange?: (selectedCount: number) => void
+    private onSelectionChange?: (selectedCount: number) => void,
+    private onArtilleryOrdered?: (wx: number, wz: number) => void,
+    private onArtilleryModeChange?: (enabled: boolean) => void
   ) {
     this.bindEvents();
   }
 
   public setBoxSelectMode(enabled: boolean): void {
     this.boxSelectMode = enabled;
+    if (enabled && this.artilleryTargetMode) {
+      this.artilleryTargetMode = false;
+      this.onArtilleryModeChange?.(false);
+    }
     this.canvas.style.cursor = enabled ? 'cell' : 'crosshair';
+  }
+
+  public setArtilleryTargetMode(enabled: boolean): void {
+    this.artilleryTargetMode = enabled;
+    if (enabled && this.boxSelectMode) {
+      this.boxSelectMode = false;
+    }
+    this.canvas.style.cursor = enabled ? 'crosshair' : 'crosshair';
+    this.onArtilleryModeChange?.(enabled);
+    this.redrawImmediate();
   }
 
   public selectAllFriendlyUnits(): number {
@@ -271,6 +296,10 @@ export class WorldMapRenderer {
 
       if (e.button === 2) {
         e.preventDefault();
+        if (this.artilleryTargetMode) {
+          this.setArtilleryTargetMode(false);
+          return;
+        }
         this.pruneDeadSelectedUnits();
         if (this.selectedUnitIds.size > 0 && this.onUnitsOrdered) {
           let { wx, wz } = this.screenToWorld(sx, sy, rect.width, rect.height);
@@ -2181,6 +2210,130 @@ export class WorldMapRenderer {
       ctx.stroke();
     }
 
+    // 1a. Friendly HT-155 Heavy Artillery Battery Range Rings (45m–420m) & Active Fire Mission Lines
+    const batteries = getActiveArtilleryBatteries(state, 'player');
+    for (const bat of batteries) {
+      const p = this.worldToScreen(bat.cx, bat.cz, viewW, viewH);
+      const maxPx = bat.maxRangeM * ppm;
+      const minPx = bat.minRangeM * ppm;
+      const powered = bat.building.powerStatus === 'powered';
+      const armed = powered && getActiveArtilleryShellProfile(bat.building) !== null;
+      const shells = getArtilleryTotalShells(bat.building);
+
+      ctx.fillStyle = this.artilleryTargetMode
+        ? armed
+          ? 'rgba(249, 115, 22, 0.11)'
+          : 'rgba(148, 163, 184, 0.05)'
+        : 'rgba(249, 115, 22, 0.045)';
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, maxPx, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = armed
+        ? this.artilleryTargetMode
+          ? 'rgba(249, 115, 22, 0.88)'
+          : 'rgba(249, 115, 22, 0.52)'
+        : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = this.artilleryTargetMode ? 1.8 : 1.25;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, maxPx, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner minimum-range deadzone ring
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, minPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Active manual fire mission vector + pulsing target crosshairs
+      if (
+        (bat.building.artillerySalvoRemaining ?? 0) > 0 &&
+        bat.building.artilleryTargetX !== undefined &&
+        bat.building.artilleryTargetZ !== undefined
+      ) {
+        const tp = this.worldToScreen(bat.building.artilleryTargetX, bat.building.artilleryTargetZ, viewW, viewH);
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p.sx, p.sy);
+        ctx.lineTo(tp.sx, tp.sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const retR = 9 + Math.sin(nowSec * 8) * 2;
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(tp.sx, tp.sy, retR, 0, Math.PI * 2);
+        ctx.moveTo(tp.sx - retR - 4, tp.sy);
+        ctx.lineTo(tp.sx + retR + 4, tp.sy);
+        ctx.moveTo(tp.sx, tp.sy - retR - 4);
+        ctx.lineTo(tp.sx, tp.sy + retR + 4);
+        ctx.stroke();
+      }
+
+      // Battery center orange icon badge
+      ctx.fillStyle = armed ? '#f97316' : '#64748b';
+      ctx.strokeStyle = '#0d1118';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (this.artilleryTargetMode || this.zoom >= 1.55) {
+        const lbl = `HT-155 [${shells}]`;
+        ctx.font = '700 8px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const tw = ctx.measureText(lbl).width + 8;
+        ctx.fillStyle = 'rgba(14, 18, 26, 0.88)';
+        ctx.fillRect(p.sx - tw * 0.5, p.sy + 7, tw, 12);
+        ctx.fillStyle = armed ? '#fb923c' : '#94a3b8';
+        ctx.fillText(lbl, p.sx, p.sy + 9);
+      }
+    }
+
+    // 1a-ii. Live In-Flight Parabolic Artillery Shells
+    for (const sh of state.artilleryShells ?? []) {
+      const sp = this.worldToScreen(sh.startX, sh.startZ, viewW, viewH);
+      const tp = this.worldToScreen(sh.targetX, sh.targetZ, viewW, viewH);
+      const cp = this.worldToScreen(sh.x, sh.z, viewW, viewH);
+      const col = sh.color || '#f97316';
+
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sp.sx, sp.sy);
+      ctx.lineTo(tp.sx, tp.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      // Splash impact zone preview circle
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(tp.sx, tp.sy, Math.max(5, sh.splashRadius * ppm), 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Moving shell comet blip
+      ctx.fillStyle = '#fff7ed';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cp.sx, cp.sy, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     // 1b. Hostile UESC Sector 07 HQ & Forward Extractor Territory Rings (Signal Crimson!)
     for (const b of Object.values(state.buildings)) {
       if ((b.teamId ?? 'player') !== 'uesc') continue;
@@ -2341,6 +2494,22 @@ export class WorldMapRenderer {
         ctx.stroke();
       } else if (age > 1.2) {
         this.orderPulse = null;
+      }
+    }
+
+    // 4b. Expanding Signal-Orange Fire Mission Confirmation Pulse
+    if (this.artilleryPulse) {
+      const age = nowSec - this.artilleryPulse.startedAt;
+      if (age >= 0 && age <= 1.4) {
+        const u = age / 1.4;
+        const p = this.worldToScreen(this.artilleryPulse.wx, this.artilleryPulse.wz, viewW, viewH);
+        ctx.strokeStyle = `rgba(249, 115, 22, ${(1 - u) * 0.95})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, 8 + u * 34, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (age > 1.4) {
+        this.artilleryPulse = null;
       }
     }
 
@@ -2609,7 +2778,31 @@ export class WorldMapRenderer {
   }
 
   private handleMapClick(sx: number, sy: number, viewW: number, viewH: number, shiftHeld = false): void {
-    // 0. Check if clicking directly on a friendly combat unit to select/toggle it!
+    // 0a. Active HT-155 Artillery Fire-Mission Targeting Mode!
+    if (this.artilleryTargetMode && this.onArtilleryOrdered) {
+      let { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
+      // Auto-snap fire mission directly onto nearby hostile UESC buildings if clicked close!
+      if (this.lastWorldState) {
+        for (const b of Object.values(this.lastWorldState.buildings)) {
+          if ((b.teamId ?? 'player') !== 'uesc') continue;
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const bp = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+          if (Math.hypot(bp.sx - sx, bp.sy - sy) <= 20) {
+            wx = c.cx;
+            wz = c.cz;
+            break;
+          }
+        }
+      }
+      const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
+      const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+      this.artilleryPulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+      this.onArtilleryOrdered(clampedX, clampedZ);
+      this.redrawImmediate();
+      return;
+    }
+
+    // 0b. Check if clicking directly on a friendly combat unit to select/toggle it!
     if (this.lastWorldState) {
       let clickedUnitId: string | null = null;
       let bestDistPx = 15;

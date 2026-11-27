@@ -1000,6 +1000,12 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 6.2;
       break;
+    case 'artillery_battery':
+      halfX = 3.55;
+      halfZ = 3.55;
+      useCustomHalfExtents = true;
+      height = 5.4;
+      break;
     case 'uesc_command_core':
       halfX = 3.65;
       halfZ = 3.65;
