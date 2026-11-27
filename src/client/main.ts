@@ -41,9 +41,20 @@ import {
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT } from '../shared/collision';
+import { getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
 import { LocalTransport } from '../shared/transport';
 import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
-import { Dir, dirDelta, GameMode, SPIKE_GUN_MAX_AMMO, StructureType, TILE_SIZE, tileKey, WorldState } from '../shared/types';
+import {
+  Dir,
+  dirDelta,
+  GameMode,
+  SalvageCrateEntity,
+  SPIKE_GUN_MAX_AMMO,
+  StructureType,
+  TILE_SIZE,
+  tileKey,
+  WorldState,
+} from '../shared/types';
 import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
 import { WorldMapTracker } from '../shared/worldMap';
 import {
@@ -485,6 +496,26 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = -0.12;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'skirmish' && defaultGameMode === 'sandbox') {
+  // Phase 1 War Effort Dev Arena: live friendly vs. UESC combat, wall cover, destructible machine & 50% Salvage Box!
+  const sx = 8.0;
+  const sz = 16.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.0;
+  controller.pitch = -0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  // Place a fortified wall & test smelter ahead, damage one to drop a 50% salvage box, and spawn opposing squads
+  transport.sendCommand({ type: 'PLACE_STRUCTURE', playerId: transport.localPlayerId, structureType: 'wall', gx: 4, gz: 4, level: 0, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'smelter', gx: 2, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 5, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 5, gz: 6, damage: 999 });
+  transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 2, gz: 6, damage: 95 });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 5.5, z: 6.5, guardLabel: 'ForgeGuard Squad Alpha' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'player', x: 10.5, z: 7.5, guardLabel: 'Recon Skitter Alpha' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 6.0, z: -6.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 11.0, z: -5.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
@@ -2155,6 +2186,32 @@ function findInteractableBlastDoor(
   return bestKey ? { key: bestKey, doorOpen: bestOpen } : null;
 }
 
+function findNearbySalvageCrate(state: WorldState): SalvageCrateEntity | null {
+  const crates = state.salvageCrates ?? [];
+  if (crates.length === 0) return null;
+  const px = controller.position.x;
+  const pz = controller.position.z;
+  const lookX = -Math.sin(controller.yaw);
+  const lookZ = -Math.cos(controller.yaw);
+  let best: SalvageCrateEntity | null = null;
+  let bestScore = Infinity;
+  for (const c of crates) {
+    const dx = c.x - px;
+    const dz = c.z - pz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 5.8) continue;
+    const dot = dist > 0.01 ? (dx * lookX + dz * lookZ) / dist : 1;
+    // Prefer crates directly in front of crosshair, while still allowing close walk-up pickup
+    if (dist > 2.8 && dot < 0.45) continue;
+    const score = dist - dot * 1.4;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
 function performInspectAction(): void {
   if (controller.ridingZipline) {
     controller.detachZipline(false);
@@ -2163,6 +2220,22 @@ function performInspectAction(): void {
   }
 
   const state = transport.getWorldState();
+
+  // Check if standing next to / aiming at a dropped 50%-refund Salvage Box
+  const nearSalvage = findNearbySalvageCrate(state);
+  if (nearSalvage) {
+    const res = transport.sendCommand({
+      type: 'COLLECT_SALVAGE_CRATE',
+      playerId: transport.localPlayerId,
+      crateId: nearSalvage.id,
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('inspect');
+      if (res.message) ui.showToast(res.message);
+    }
+    return;
+  }
+
   const target = controller.getTargetTile(renderer, true);
 
   // Check if aiming at or standing directly in front of an AR-07 Armored Blast Door button
@@ -2814,6 +2887,7 @@ function frame(now: number): void {
   const aimedEnemyHit =
     !ui.isAnyModalOpen() && activeTool === 'interact' ? controller.getAimedEnemy(renderer, 58) : null;
   const aimedEnemy = aimedEnemyHit ? state.enemies[aimedEnemyHit.enemyId] : undefined;
+  const nearbySalvageCrate = !ui.isAnyModalOpen() ? findNearbySalvageCrate(state) : null;
   const nearbyZipline =
     !ui.isAnyModalOpen() && !controller.ridingZipline
       ? findNearestZipline(
@@ -2867,40 +2941,62 @@ function frame(now: number): void {
     ui.setTargetPromptHtml(
       `<div><span style="color:#f97316;font-weight:800">RELOADING SPIKE BOLTS</span> &nbsp;•&nbsp; ${loadedNow}/${SPIKE_GUN_MAX_AMMO} → ${targetLoaded}/${SPIKE_GUN_MAX_AMMO}</div><div class="dismantle-bar-wrap"><div class="reload-bar-fill" style="width:${pct}%"></div></div>`
     );
-  } else if (aimedEnemy && aimedEnemyHit) {
-    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
-    const reloadGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
-    const spikeLoaded = state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
-    const spikeReserve = state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
-    const name = aimedEnemy.kind === 'trooper' ? 'UESC SECURITY TROOPER' : 'ARACHNE SPIDER BOT';
-    const stateBadge =
-      aimedEnemy.alertState === 'combat'
-        ? '<span style="color:#ff3366;font-weight:800">[HOSTILE]</span>'
-        : aimedEnemy.alertState === 'suspicious'
-          ? '<span style="color:#facc15;font-weight:800">[ALERT]</span>'
-          : '<span style="color:#dce4ef;font-weight:700">[PATROL]</span>';
-    const spikeHint =
-      spikeLoaded <= 0
-        ? spikeReserve > 0
-          ? `<span style="color:#ff6b81;font-weight:800">EMPTY (0/${SPIKE_GUN_MAX_AMMO})</span> • ${reloadGlyph} Reload`
-          : `<span style="color:#ff6b81;font-weight:800">NO SPIKE AMMO</span>`
-        : spikeLoaded < SPIKE_GUN_MAX_AMMO && spikeReserve > 0
-          ? `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO}) • ${reloadGlyph} Reload`
-          : `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO})`;
-    const actionHint =
-      activeHandItem === 'spike_gun'
-        ? spikeHint
-        : activeHandItem === 'pulse_rifle'
-          ? `${primaryGlyph} Fire Pulse Rifle`
-          : activeHandItem === 'arc_baton'
-          ? aimedEnemyHit.distance <= 4.4
-            ? `${primaryGlyph} Arc Stun Strike`
-            : `Close to 4m for Arc Baton (or Scroll to Spike Carbine)`
-          : `Scroll/Z to Spike Carbine or Arc Baton`;
+  } else if (nearbySalvageCrate) {
+    const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+    const lootList = Object.entries(nearbySalvageCrate.items)
+      .filter(([, n]) => (n ?? 0) > 0)
+      .map(([id, n]) => `${n}× ${ITEMS[id]?.name ?? id}`)
+      .join(', ');
     ui.setTargetPromptHtml(
-      `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
-      aimedEnemy.alertState === 'combat'
+      `${inspectGlyph} <span style="color:#f97316;font-weight:800">COLLECT SALVAGE BOX</span> (${nearbySalvageCrate.sourceBuildingName} • 50% Refund) &nbsp;•&nbsp; ${lootList}`
     );
+  } else if (aimedEnemy && aimedEnemyHit) {
+    const isFriendlyUnit = getUnitTeam(aimedEnemy) === 'player';
+    const name = getUnitDisplayName(aimedEnemy);
+    if (isFriendlyUnit) {
+      const orderTag =
+        aimedEnemy.orderX !== undefined
+          ? `<span style="color:#22d3ee;font-weight:700">[MOVING]</span>`
+          : aimedEnemy.alertState === 'combat'
+            ? `<span style="color:#b8e617;font-weight:800">[ENGAGING]</span>`
+            : `<span style="color:#15d4b6;font-weight:700">[GUARDING]</span>`;
+      ui.setTargetPromptHtml(
+        `${name} <span style="color:#b8e617;font-weight:800">[ALLY]</span> ${orderTag} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel})`
+      );
+    } else {
+      const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+      const reloadGlyph = isGp ? '<span class="xb-btn xb-x">X</span>' : '<kbd>R</kbd>';
+      const spikeLoaded = state.players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
+      const spikeReserve = state.players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
+      const stateBadge =
+        aimedEnemy.alertState === 'combat'
+          ? '<span style="color:#ff3366;font-weight:800">[HOSTILE]</span>'
+          : aimedEnemy.alertState === 'suspicious'
+            ? '<span style="color:#facc15;font-weight:800">[ALERT]</span>'
+            : '<span style="color:#dce4ef;font-weight:700">[PATROL]</span>';
+      const spikeHint =
+        spikeLoaded <= 0
+          ? spikeReserve > 0
+            ? `<span style="color:#ff6b81;font-weight:800">EMPTY (0/${SPIKE_GUN_MAX_AMMO})</span> • ${reloadGlyph} Reload`
+            : `<span style="color:#ff6b81;font-weight:800">NO SPIKE AMMO</span>`
+          : spikeLoaded < SPIKE_GUN_MAX_AMMO && spikeReserve > 0
+            ? `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO}) • ${reloadGlyph} Reload`
+            : `${primaryGlyph} Fire Spike Carbine (${spikeLoaded}/${SPIKE_GUN_MAX_AMMO})`;
+      const actionHint =
+        activeHandItem === 'spike_gun'
+          ? spikeHint
+          : activeHandItem === 'pulse_rifle'
+            ? `${primaryGlyph} Fire Pulse Rifle`
+            : activeHandItem === 'arc_baton'
+              ? aimedEnemyHit.distance <= 4.4
+                ? `${primaryGlyph} Arc Stun Strike`
+                : `Close to 4m for Arc Baton (or Scroll to Spike Carbine)`
+              : `Scroll/Z to Spike Carbine or Arc Baton`;
+      ui.setTargetPromptHtml(
+        `${name} ${stateBadge} • <strong>${aimedEnemy.hp}/${aimedEnemy.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m (${aimedEnemy.guardLabel}) &nbsp;•&nbsp; ${actionHint}`,
+        aimedEnemy.alertState === 'combat'
+      );
+    }
   } else if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&

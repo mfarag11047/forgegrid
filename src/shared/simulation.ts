@@ -17,6 +17,14 @@ import {
   raycastCombatObstacles,
   resolveEnemyMovement,
 } from './collision';
+import {
+  computeSalvageRefund,
+  getBuildingMaxHp,
+  getDefaultUnitMaxHp,
+  getUnitDisplayName,
+  getUnitTeam,
+  hasSalvageItems,
+} from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
 import {
   FLOOR_HEIGHT,
@@ -45,6 +53,7 @@ import {
   getBeltSpeedTilesPerSec,
   getBuildingAtTile,
   getBuildingBeltPortAtTile,
+  getBuildingCenterWorld,
   getBuildingOccupiedTiles,
   getBuildingPipePortAtTile,
   getBuildingWorldPorts,
@@ -70,12 +79,14 @@ import {
   THERMAL_FUEL_BURN_SECONDS,
 } from './recipes';
 import {
+  areTeamsHostile,
   BuildingEntity,
   BuildingType,
   chunkPropKey,
   CommandResult,
   Dir,
   dirDelta,
+  EnemyEntity,
   GameCommand,
   GameMode,
   ItemId,
@@ -87,6 +98,7 @@ import {
   SPIKE_GUN_MAX_AMMO,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
+  TeamId,
   TILE_SIZE,
   tileKey,
   WorldState,
@@ -183,6 +195,27 @@ export class FactorySimulation {
     if (!this.state.structures) {
       this.state.structures = {};
     }
+    if (!Array.isArray(this.state.salvageCrates)) {
+      this.state.salvageCrates = [];
+    }
+    for (const b of Object.values(this.state.buildings)) {
+      if (!b.teamId) b.teamId = 'player';
+      const defMax = getBuildingMaxHp(b.type);
+      if (typeof b.maxHp !== 'number' || !Number.isFinite(b.maxHp) || b.maxHp <= 0) b.maxHp = defMax;
+      if (typeof b.hp !== 'number' || !Number.isFinite(b.hp)) b.hp = b.maxHp;
+    }
+    for (const s of Object.values(this.state.structures)) {
+      if (!s.teamId) s.teamId = 'player';
+      const defMax = getBuildingMaxHp(s.type);
+      if (typeof s.maxHp !== 'number' || !Number.isFinite(s.maxHp) || s.maxHp <= 0) s.maxHp = defMax;
+      if (typeof s.hp !== 'number' || !Number.isFinite(s.hp)) s.hp = s.maxHp;
+    }
+    for (const p of Object.values(this.state.players)) {
+      if (!p.teamId) p.teamId = 'player';
+    }
+    for (const e of Object.values(this.state.enemies)) {
+      if (!e.teamId) e.teamId = 'uesc';
+    }
     if (!this.state.progression.orbitalRocket) {
       this.state.progression.orbitalRocket = {
         phase: 'docked',
@@ -212,9 +245,11 @@ export class FactorySimulation {
     gx: number,
     gz: number,
     dir: Dir,
-    recipeId: string | null = null
+    recipeId: string | null = null,
+    teamId: TeamId = 'player'
   ): BuildingEntity {
     const id = `bld_${state.nextEntityId++}`;
+    const maxHp = getBuildingMaxHp(type);
     return {
       id,
       type,
@@ -236,6 +271,9 @@ export class FactorySimulation {
       gridCapacityMW: 0,
       gridDemandMW: 0,
       overclockCores: 0,
+      teamId,
+      hp: maxHp,
+      maxHp,
     };
   }
 
@@ -251,6 +289,7 @@ export class FactorySimulation {
       enemies: {},
       buildings: {},
       structures: {},
+      salvageCrates: [],
       powerLines: [],
       ziplines: [],
       clusterCharges: [],
@@ -533,6 +572,7 @@ export class FactorySimulation {
           this.state.players[cmd.playerId] = {
             id: cmd.playerId,
             name: cmd.name,
+            teamId: 'player',
             x: 0,
             y: 1.7,
             z: 6,
@@ -773,13 +813,17 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const enemy = this.state.enemies[cmd.enemyId];
         if (!enemy) return { ok: false, message: 'Target already neutralized' };
+        const enemyTeam = getUnitTeam(enemy);
+        if (!areTeamsHostile(p.teamId ?? 'player', enemyTeam)) {
+          return { ok: false, message: 'Friendly combat unit — ceasefire' };
+        }
 
         const dmg = Math.max(1, Math.round(cmd.damage));
         enemy.hp = Math.max(0, enemy.hp - dmg);
         enemy.hitFlash = 0.18;
         const maxChase = enemy.patrolRadius + (enemy.kind === 'trooper' ? 12 : 10);
         const playerHomeDist = Math.hypot(p.x - enemy.homeX, p.z - enemy.homeZ);
-        if (playerHomeDist <= maxChase + (enemy.kind === 'trooper' ? 8 : 5)) {
+        if (enemy.isRaider || playerHomeDist <= maxChase + (enemy.kind === 'trooper' ? 8 : 5)) {
           enemy.returningHome = false;
           enemy.perception = 1.0;
           enemy.alertState = 'combat';
@@ -806,16 +850,16 @@ export class FactorySimulation {
           enemy.attackCooldown = Math.max(enemy.attackCooldown, appliedStunSec + 0.35);
         }
 
-        // Alert nearby squadmates within 18m so security squads react cohesively
+        // Alert nearby same-team squadmates within 18m so security squads react cohesively
         for (const ally of Object.values(this.state.enemies)) {
-          if (ally.id === enemy.id) continue;
+          if (ally.id === enemy.id || getUnitTeam(ally) !== enemyTeam) continue;
           if (Math.hypot(ally.x - enemy.x, ally.z - enemy.z) <= 18) {
             ally.perception = Math.max(ally.perception, 0.78);
             ally.alertState = ally.perception >= 1 ? 'combat' : 'suspicious';
           }
         }
 
-        const unitName = enemy.kind === 'trooper' ? 'UESC Security Trooper' : 'Arachne Spider Bot';
+        const unitName = getUnitDisplayName(enemy);
         if (enemy.hp <= 0) {
           delete this.state.enemies[cmd.enemyId];
           if (enemy.kind === 'trooper') {
@@ -1226,6 +1270,7 @@ export class FactorySimulation {
         for (const cost of def.costs) {
           this.removeItem(p.inventory, cost.item, cost.amount);
         }
+        const stMaxHp = getBuildingMaxHp(cmd.structureType);
         this.state.structures[sKey] = {
           id: `str_${this.state.nextEntityId++}`,
           type: cmd.structureType,
@@ -1234,6 +1279,9 @@ export class FactorySimulation {
           level,
           dir: cmd.dir,
           slot,
+          teamId: p.teamId ?? 'player',
+          hp: stMaxHp,
+          maxHp: stMaxHp,
           ...(cmd.structureType === 'blast_door' ? { doorOpen: false } : {}),
         };
         return { ok: true, message: `Placed ${def.name}` };
@@ -2018,8 +2066,9 @@ export class FactorySimulation {
             createdTick: this.state.tick,
           });
 
-          // 1. Damage & knock back enemies in blast radius
+          // 1. Damage & knock back hostile combat units in blast radius (never friendly fire!)
           for (const [enemyId, enemy] of Object.entries(this.state.enemies)) {
+            if (!areTeamsHostile(p.teamId ?? 'player', getUnitTeam(enemy))) continue;
             const dx = enemy.x - ex;
             const dy = enemy.y + 0.8 - ey;
             const dz = enemy.z - ez;
@@ -2153,6 +2202,106 @@ export class FactorySimulation {
         return {
           ok: true,
           message: `DETONATED ${charges.length} CLUSTER CHARGE${charges.length === 1 ? '' : 'S'}${detail}`,
+        };
+      }
+
+      case 'COLLECT_SALVAGE_CRATE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
+        const idx = this.state.salvageCrates.findIndex((c) => c.id === cmd.crateId);
+        if (idx < 0) return { ok: false, message: 'Salvage box already collected' };
+        const crate = this.state.salvageCrates[idx];
+        const dist = Math.hypot(p.x - crate.x, p.z - crate.z);
+        if (dist > 8.5) {
+          return { ok: false, message: 'Move closer to pick up Salvage Box' };
+        }
+        const summary: string[] = [];
+        for (const [itemId, count] of Object.entries(crate.items)) {
+          if (!count || count <= 0) continue;
+          this.addItem(p.inventory, itemId as ItemId, count);
+          summary.push(`+${count} ${itemLabel(itemId as ItemId)}`);
+        }
+        this.state.salvageCrates.splice(idx, 1);
+        return {
+          ok: true,
+          message:
+            summary.length > 0
+              ? `Salvaged ${crate.sourceBuildingName} (50%): ${summary.join(', ')}`
+              : `Cleared empty salvage crate`,
+        };
+      }
+
+      case 'ORDER_UNITS': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const pTeam = p.teamId ?? 'player';
+        const validUnits: EnemyEntity[] = [];
+        for (const uid of cmd.unitIds) {
+          const u = this.state.enemies[uid];
+          if (u && getUnitTeam(u) === pTeam) {
+            validUnits.push(u);
+          }
+        }
+        if (validUnits.length === 0) {
+          return { ok: false, message: 'No friendly units selected' };
+        }
+        const clampedX = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetX));
+        const clampedZ = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetZ));
+        const total = validUnits.length;
+        validUnits.forEach((u, i) => {
+          const ringRadius = total <= 1 ? 0 : 1.9 + Math.floor(i / 6) * 2.1;
+          const angle = total <= 1 ? 0 : (i / Math.min(total, 6)) * Math.PI * 2;
+          u.orderX = clampedX + Math.cos(angle) * ringRadius;
+          u.orderZ = clampedZ + Math.sin(angle) * ringRadius;
+          u.returningHome = false;
+        });
+        return {
+          ok: true,
+          message: `Ordered ${validUnits.length} unit${validUnits.length === 1 ? '' : 's'} to (${Math.round(clampedX)}, ${Math.round(clampedZ)})`,
+        };
+      }
+
+      case 'SPAWN_COMBAT_UNIT': {
+        const clampedX = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.x));
+        const clampedZ = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.z));
+        const unit = this.spawnCombatUnit({
+          kind: cmd.kind,
+          teamId: cmd.teamId,
+          x: clampedX,
+          z: clampedZ,
+          orderX: cmd.orderX,
+          orderZ: cmd.orderZ,
+          isRaider: cmd.isRaider,
+          guardLabel: cmd.guardLabel,
+        });
+        return {
+          ok: true,
+          message: `Deployed ${getUnitDisplayName(unit)} (${unit.teamId?.toUpperCase()})`,
+        };
+      }
+
+      case 'DAMAGE_BUILDING': {
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!b) return { ok: false, message: 'No building at target tile' };
+        const destroyed = this.damageBuilding(tileKey(b.gx, b.gz), Math.max(1, Math.round(cmd.damage)));
+        return {
+          ok: true,
+          message: destroyed
+            ? `${BUILDINGS[b.type].name} destroyed — 50% Salvage Box dropped`
+            : `${BUILDINGS[b.type].name} damaged (${b.hp}/${b.maxHp} HP)`,
+        };
+      }
+
+      case 'DAMAGE_STRUCTURE': {
+        const s = this.state.structures[cmd.key];
+        if (!s) return { ok: false, message: 'No structure at target key' };
+        const destroyed = this.damageStructure(cmd.key, Math.max(1, Math.round(cmd.damage)));
+        return {
+          ok: true,
+          message: destroyed
+            ? `${BUILDINGS[s.type].name} destroyed — 50% Salvage Box dropped`
+            : `${BUILDINGS[s.type].name} damaged (${s.hp}/${s.maxHp} HP)`,
         };
       }
     }
@@ -2336,9 +2485,191 @@ export class FactorySimulation {
     }
   }
 
+  public spawnCombatUnit(opts: {
+    kind: EnemyEntity['kind'];
+    teamId: TeamId;
+    x: number;
+    z: number;
+    patrolRadius?: number;
+    guardLabel?: string;
+    orderX?: number;
+    orderZ?: number;
+    isRaider?: boolean;
+  }): EnemyEntity {
+    const id = `unit_${this.state.nextEntityId++}`;
+    const maxHp = getDefaultUnitMaxHp(opts.kind);
+    const unit: EnemyEntity = {
+      id,
+      kind: opts.kind,
+      teamId: opts.teamId,
+      x: opts.x,
+      y: getTerrainHeight(opts.x, opts.z),
+      z: opts.z,
+      yaw: 0,
+      homeX: opts.x,
+      homeZ: opts.z,
+      patrolRadius: opts.patrolRadius ?? (opts.teamId === 'player' ? 4.5 : 8.5),
+      guardLabel:
+        opts.guardLabel ??
+        (opts.teamId === 'player' ? 'ForgeGrid Defense Squad' : opts.isRaider ? 'UESC Raid Squad' : 'UESC Patrol'),
+      hp: maxHp,
+      maxHp,
+      perception: opts.isRaider ? 1.0 : 0,
+      alertState: opts.isRaider ? 'combat' : 'neutral',
+      attackCooldown: 0.4,
+      hitFlash: 0,
+      attackAnim: 0,
+      stunTimer: 0,
+      patrolPhase: (this.state.nextEntityId * 1.37) % (Math.PI * 2),
+      strafeDir: this.state.nextEntityId % 2 === 0 ? 1 : -1,
+      orderX: opts.orderX,
+      orderZ: opts.orderZ,
+      isRaider: opts.isRaider,
+      lastShotTick: -100,
+    };
+    this.state.enemies[id] = unit;
+    return unit;
+  }
+
+  /**
+   * Damages a placed factory building. At 0 HP it is fully destroyed (must be rebuilt),
+   * emits an explosion event, disconnects power lines/ziplines, and drops a ground Salvage Box
+   * containing a 50% refund of its construction resources.
+   */
+  public damageBuilding(key: string, amount: number): boolean {
+    const b = this.state.buildings[key];
+    if (!b || amount <= 0) return false;
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    b.maxHp = maxHp;
+    b.hp = Math.max(0, curHp - amount);
+    if (b.hp > 0) return false;
+
+    const def = BUILDINGS[b.type];
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const groundY = getTerrainHeight(center.cx, center.cz);
+
+    // Emit crisp destruction explosion VFX
+    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+    this.state.explosions.push({
+      id: `exp_${this.state.nextEntityId++}`,
+      x: center.cx,
+      y: groundY + 1.2,
+      z: center.cz,
+      radius: 3.6,
+      createdTick: this.state.tick,
+    });
+
+    // Drop a ground Salvage Box refunding 50% of construction resources
+    const refund = computeSalvageRefund(def.costs, b.gx * 31 + b.gz * 17);
+    if (hasSalvageItems(refund)) {
+      if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
+      this.state.salvageCrates.push({
+        id: `salv_${this.state.nextEntityId++}`,
+        x: center.cx,
+        y: groundY,
+        z: center.cz,
+        sourceBuildingName: def.name,
+        teamId: b.teamId ?? 'player',
+        items: refund,
+        createdTick: this.state.tick,
+      });
+    }
+
+    // Disconnect power cables cleanly
+    this.state.powerLines = this.state.powerLines.filter((line) => line.fromKey !== key && line.toKey !== key);
+
+    // Collapse any zipline anchored directly on this destroyed building
+    const bTiles = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
+    this.state.ziplines = this.state.ziplines.filter((zl) => {
+      for (const t of bTiles) {
+        const tx = t.gx * TILE_SIZE;
+        const tz = t.gz * TILE_SIZE;
+        const gY = getTerrainHeight(tx, tz);
+        const startOn =
+          Math.abs(zl.startX - tx) <= TILE_SIZE * 0.6 &&
+          Math.abs(zl.startZ - tz) <= TILE_SIZE * 0.6 &&
+          zl.startY > gY + 0.35;
+        const endOn =
+          Math.abs(zl.endX - tx) <= TILE_SIZE * 0.6 &&
+          Math.abs(zl.endZ - tz) <= TILE_SIZE * 0.6 &&
+          zl.endY > gY + 0.35;
+        if (startOn || endOn) return false;
+      }
+      return true;
+    });
+
+    delete this.state.buildings[key];
+    this.solvePowerGrids(0);
+    return true;
+  }
+
+  /**
+   * Damages a modular 2x2 architectural structure (Wall, Foundation, Blast Door, Armored Fence).
+   * At 0 HP it is fully destroyed and drops a ground Salvage Box containing 50% of its construction costs.
+   */
+  public damageStructure(key: string, amount: number): boolean {
+    const s = this.state.structures[key];
+    if (!s || amount <= 0) return false;
+    const maxHp = s.maxHp ?? getBuildingMaxHp(s.type);
+    const curHp = s.hp ?? maxHp;
+    s.maxHp = maxHp;
+    s.hp = Math.max(0, curHp - amount);
+    if (s.hp > 0) return false;
+
+    const def = BUILDINGS[s.type];
+    const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
+    const groundY = getTerrainHeight(cx, cz);
+
+    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+    this.state.explosions.push({
+      id: `exp_${this.state.nextEntityId++}`,
+      x: cx,
+      y: Math.max(groundY, s.level * FLOOR_HEIGHT) + 1.4,
+      z: cz,
+      radius: 3.4,
+      createdTick: this.state.tick,
+    });
+
+    const refund = computeSalvageRefund(def.costs, s.gx * 29 + s.gz * 13 + s.level);
+    if (hasSalvageItems(refund)) {
+      if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
+      this.state.salvageCrates.push({
+        id: `salv_${this.state.nextEntityId++}`,
+        x: cx,
+        y: groundY,
+        z: cz,
+        sourceBuildingName: def.name,
+        teamId: s.teamId ?? 'player',
+        items: refund,
+        createdTick: this.state.tick,
+      });
+    }
+
+    // Collapse any zipline anchored on this destroyed structure
+    const stMinY = s.level * FLOOR_HEIGHT - 0.15;
+    const stMaxY = (s.level + 2) * FLOOR_HEIGHT + 0.6;
+    const stReach = STRUCTURE_HALF + 0.35;
+    this.state.ziplines = this.state.ziplines.filter((zl) => {
+      const startOn =
+        Math.abs(zl.startX - cx) <= stReach &&
+        Math.abs(zl.startZ - cz) <= stReach &&
+        zl.startY >= stMinY &&
+        zl.startY <= stMaxY;
+      const endOn =
+        Math.abs(zl.endX - cx) <= stReach &&
+        Math.abs(zl.endZ - cz) <= stReach &&
+        zl.endY >= stMinY &&
+        zl.endY <= stMaxY;
+      return !startOn && !endOn;
+    });
+
+    delete this.state.structures[key];
+    return true;
+  }
+
   private tickEnemies(dt: number): void {
     const players = Object.values(this.state.players);
-    if (players.length === 0) return;
 
     // Environmental toxic gas & ionizing radiation hazards (isotope ore nodes, carried cargo, machines & reactors)
     for (const p of players) {
@@ -2365,37 +2696,133 @@ export class FactorySimulation {
       }
     }
 
-    for (const e of Object.values(this.state.enemies)) {
+    const allUnits = Object.values(this.state.enemies);
+    const hasFriendlyUnits = allUnits.some((u) => getUnitTeam(u) === 'player');
+    const buildingEntries = Object.entries(this.state.buildings);
+    const structureEntries = Object.entries(this.state.structures);
+
+    for (const e of allUnits) {
+      // Skip if destroyed earlier in this tick by another combat unit
+      if (!this.state.enemies[e.id]) continue;
+
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       if ((e.stunTimer ?? 0) > 0) {
         e.stunTimer = Math.max(0, (e.stunTimer ?? 0) - dt);
-        // Electrically stunned enemies are briefly paralyzed: cannot move, turn, chase, or attack
+        // Electrically stunned units are briefly paralyzed: cannot move, turn, chase, or attack
         continue;
       }
 
-      // Find nearest player
-      let target: PlayerState | null = null;
-      let bestDist = Infinity;
-      for (const p of players) {
-        const d = Math.hypot(p.x - e.x, p.z - e.z);
-        if (d < bestDist) {
-          bestDist = d;
-          target = p;
-        }
-      }
-
+      const myTeam = getUnitTeam(e);
       const isTrooper = e.kind === 'trooper';
+      const hasOrder = e.orderX !== undefined && e.orderZ !== undefined;
+      const isRaider = Boolean(e.isRaider);
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
-      // Tight territorial tether: enemies stay near their guarded node/base, chase only a short distance (~17-18m),
-      // then disengage and return to patrolling their protected zone.
+
+      // Tight territorial tether for passive patrol guards; ordered squads & raiders roam freely!
       const detectRange = isTrooper ? 26 : 22;
       const maxChaseRadius = e.patrolRadius + (isTrooper ? 12 : 10);
       const zoneAggroRadius = maxChaseRadius + (isTrooper ? 8 : 5);
 
-      if (!target || (bestDist > 95 && !e.returningHome && homeDist <= e.patrolRadius + 2)) {
+      // Find nearest hostile player (for UESC units; or opposing PvP players)
+      let targetPlayer: PlayerState | null = null;
+      let bestPlayerDist = Infinity;
+      for (const p of players) {
+        if (!areTeamsHostile(myTeam, p.teamId ?? 'player')) continue;
+        const d = Math.hypot(p.x - e.x, p.z - e.z);
+        if (d < bestPlayerDist) {
+          bestPlayerDist = d;
+          targetPlayer = p;
+        }
+      }
+
+      // Fast sleep check for distant idle UESC patrol guards when no player or friendly unit is nearby
+      if (
+        myTeam === 'uesc' &&
+        !isRaider &&
+        !hasOrder &&
+        !e.returningHome &&
+        homeDist <= e.patrolRadius + 2 &&
+        bestPlayerDist > 95 &&
+        !hasFriendlyUnits
+      ) {
         continue;
+      }
+
+      // Find nearest hostile combat unit (symmetric friendly <-> hostile robot skirmishes!)
+      let targetUnit: EnemyEntity | null = null;
+      let bestUnitDist = Infinity;
+      for (const other of allUnits) {
+        if (other.id === e.id || !this.state.enemies[other.id]) continue;
+        if (!areTeamsHostile(myTeam, getUnitTeam(other))) continue;
+        const d = Math.hypot(other.x - e.x, other.z - e.z);
+        if (d < bestUnitDist) {
+          bestUnitDist = d;
+          targetUnit = other;
+        }
+      }
+
+      // Sleep distant idle patrol units if neither hostile players nor hostile units are within 95m
+      if (
+        !isRaider &&
+        !hasOrder &&
+        !e.returningHome &&
+        homeDist <= e.patrolRadius + 2 &&
+        bestPlayerDist > 95 &&
+        bestUnitDist > 95
+      ) {
+        continue;
+      }
+
+      // Find nearest hostile building or architectural structure when raiding, ordered, or friendly
+      let targetBld: {
+        kind: 'building' | 'structure';
+        key: string;
+        x: number;
+        y: number;
+        z: number;
+        radius: number;
+        dist: number;
+      } | null = null;
+
+      const scanHostileBuildings = isRaider || hasOrder || myTeam === 'player';
+      if (scanHostileBuildings) {
+        const maxBldScanDist = isRaider ? Infinity : 26;
+        for (const [bKey, b] of buildingEntries) {
+          if (!this.state.buildings[bKey]) continue;
+          if (!areTeamsHostile(myTeam, b.teamId ?? 'player')) continue;
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const d = Math.hypot(c.cx - e.x, c.cz - e.z);
+          if (d <= maxBldScanDist && (!targetBld || d < targetBld.dist)) {
+            targetBld = {
+              kind: 'building',
+              key: bKey,
+              x: c.cx,
+              y: getTerrainHeight(c.cx, c.cz) + 1.15,
+              z: c.cz,
+              radius: 1.6,
+              dist: d,
+            };
+          }
+        }
+        for (const [sKey, s] of structureEntries) {
+          if (!this.state.structures[sKey]) continue;
+          if (!areTeamsHostile(myTeam, s.teamId ?? 'player')) continue;
+          const c = getStructureWorldCenter(s.gx, s.gz);
+          const d = Math.hypot(c.cx - e.x, c.cz - e.z);
+          if (d <= maxBldScanDist && (!targetBld || d < targetBld.dist)) {
+            targetBld = {
+              kind: 'structure',
+              key: sKey,
+              x: c.cx,
+              y: Math.max(getTerrainHeight(c.cx, c.cz), s.level * FLOOR_HEIGHT) + 1.35,
+              z: c.cz,
+              radius: STRUCTURE_HALF,
+              dist: d,
+            };
+          }
+        }
       }
 
       const moveStep = (mx: number, mz: number, maxSpeed: number) => {
@@ -2421,47 +2848,85 @@ export class FactorySimulation {
         }
       };
 
-      const playerDistFromHome = Math.hypot(target.x - e.homeX, target.z - e.homeZ);
+      const enemyEyeY = e.y + (isTrooper ? 1.55 : 0.62);
 
-      // Trigger territorial tether return if enemy leaves its guarded zone OR player retreats well outside the zone
+      // Select primary mobile hostile target (hostile combat unit vs hostile player)
+      // Raiders prioritize buildings first, engaging players only if attacked or blocking closely, while always fighting hostile combat bots!
+      let mobileTargetKind: 'unit' | 'player' | null = null;
+      let mobileTargetX = 0;
+      let mobileTargetY = 0;
+      let mobileTargetZ = 0;
+      let mobileDist = Infinity;
+
+      const playerProvokedRaider = !isRaider || e.hitFlash > 0 || bestPlayerDist <= 10;
+      if (targetUnit && bestUnitDist <= detectRange) {
+        mobileTargetKind = 'unit';
+        mobileTargetX = targetUnit.x;
+        mobileTargetY = targetUnit.y + (targetUnit.kind === 'trooper' ? 1.15 : 0.45);
+        mobileTargetZ = targetUnit.z;
+        mobileDist = bestUnitDist;
+      }
       if (
-        !e.returningHome &&
-        (homeDist >= maxChaseRadius || (e.alertState !== 'neutral' && playerDistFromHome > zoneAggroRadius))
+        targetPlayer &&
+        playerProvokedRaider &&
+        bestPlayerDist <= detectRange &&
+        bestPlayerDist < mobileDist
       ) {
-        e.returningHome = true;
-        e.perception = 0;
-        e.alertState = 'neutral';
+        mobileTargetKind = 'player';
+        mobileTargetX = targetPlayer.x;
+        mobileTargetY = targetPlayer.y - 0.15;
+        mobileTargetZ = targetPlayer.z;
+        mobileDist = bestPlayerDist;
       }
 
-      if (e.returningHome) {
-        // March / skitter briskly back to the protected zone before resuming patrol
-        const hdx = e.homeX - e.x;
-        const hdz = e.homeZ - e.z;
-        if (homeDist <= e.patrolRadius + 0.8) {
-          e.returningHome = false;
-        } else {
+      // Passive patrol leash enforcement (disabled for raiders & ordered squads!)
+      if (!isRaider && !hasOrder) {
+        const mobileDistFromHome =
+          mobileTargetKind !== null ? Math.hypot(mobileTargetX - e.homeX, mobileTargetZ - e.homeZ) : Infinity;
+
+        if (
+          !e.returningHome &&
+          (homeDist >= maxChaseRadius || (e.alertState !== 'neutral' && mobileDistFromHome > zoneAggroRadius))
+        ) {
+          e.returningHome = true;
           e.perception = 0;
           e.alertState = 'neutral';
-          e.yaw = Math.atan2(hdx, hdz);
-          moveStep(hdx, hdz, isTrooper ? 3.8 : 5.4);
-          continue;
+        }
+
+        if (e.returningHome) {
+          const hdx = e.homeX - e.x;
+          const hdz = e.homeZ - e.z;
+          if (homeDist <= e.patrolRadius + 0.8) {
+            e.returningHome = false;
+          } else {
+            e.perception = 0;
+            e.alertState = 'neutral';
+            e.yaw = Math.atan2(hdx, hdz);
+            moveStep(hdx, hdz, isTrooper ? 3.8 : 5.4);
+            continue;
+          }
         }
       }
 
-      // Line-of-sight check for visual perception (opaque architectural blocks, buildings, POI walls & terrain block vision;
-      // transparent glass windows allow vision while still blocking bullets!)
-      const enemyEyeY = e.y + (isTrooper ? 1.55 : 0.62);
-      const inDetectBubble = bestDist <= detectRange && playerDistFromHome <= zoneAggroRadius;
-      const canSeePlayer =
-        inDetectBubble &&
+      // Visual line-of-sight check toward active mobile hostile target
+      const withinAggroBubble =
+        mobileTargetKind !== null &&
+        mobileDist <= detectRange &&
+        (isRaider ||
+          hasOrder ||
+          myTeam === 'player' ||
+          Math.hypot(mobileTargetX - e.homeX, mobileTargetZ - e.homeZ) <= zoneAggroRadius);
+
+      const canSeeMobile =
+        withinAggroBubble &&
         (raycastCombatObstacles(
           this.state,
           e.x,
           enemyEyeY,
           e.z,
-          target.x,
-          target.y - 0.12,
-          target.z,
+          mobileTargetX,
+          mobileTargetY,
+          mobileTargetZ,
           { ignoreGlass: true }
         ) === null ||
           raycastCombatObstacles(
@@ -2469,19 +2934,21 @@ export class FactorySimulation {
             e.x,
             enemyEyeY,
             e.z,
-            target.x,
-            target.y - 0.45,
-            target.z,
+            mobileTargetX,
+            mobileTargetY - 0.3,
+            mobileTargetZ,
             { ignoreGlass: true }
           ) === null);
 
-      // 3-Stage Marathon Perception Score (0..0.5 Neutral White -> 0.5..0.99 Suspicious Yellow -> 1.0 Combat Red + Flare)
-      if (canSeePlayer) {
-        const closeness = 1 - bestDist / detectRange;
-        const gainRate = (isTrooper ? 0.55 : 0.72) + closeness * 1.45;
+      // Perception updates (instant combat lock for raiders & friendly units spotting hostiles)
+      if (canSeeMobile) {
+        const closeness = 1 - mobileDist / detectRange;
+        const gainRate = (myTeam === 'player' || isRaider ? 2.4 : isTrooper ? 0.55 : 0.72) + closeness * 1.45;
         e.perception = Math.min(1, e.perception + gainRate * dt);
+      } else if (isRaider && targetBld) {
+        e.perception = 1;
       } else {
-        e.perception = Math.max(0, e.perception - (inDetectBubble ? 0.45 : 0.55) * dt);
+        e.perception = Math.max(0, e.perception - (withinAggroBubble ? 0.45 : 0.55) * dt);
       }
 
       if (e.perception >= 1) {
@@ -2492,17 +2959,13 @@ export class FactorySimulation {
         e.alertState = 'neutral';
       }
 
-      const dxToPlayer = target.x - e.x;
-      const dzToPlayer = target.z - e.z;
-
-      // Helper that keeps pursuit strictly bounded inside the enemy's territorial leash radius
       const moveWithinZone = (mx: number, mz: number, maxSpeed: number) => {
         const len = Math.hypot(mx, mz);
         if (len < 0.001) return;
         const step = Math.min(len, maxSpeed * dt);
         const nx = e.x + (mx / len) * step;
         const nz = e.z + (mz / len) * step;
-        if (Math.hypot(nx - e.homeX, nz - e.homeZ) > maxChaseRadius) {
+        if (!isRaider && !hasOrder && Math.hypot(nx - e.homeX, nz - e.homeZ) > maxChaseRadius) {
           e.returningHome = true;
           e.perception = 0;
           e.alertState = 'neutral';
@@ -2511,56 +2974,39 @@ export class FactorySimulation {
         moveStep(mx, mz, maxSpeed);
       };
 
-      if (e.alertState === 'neutral') {
-        // Calm orbital patrol around guarded node / outpost dock
-        e.patrolPhase += (isTrooper ? 0.34 : 0.75) * dt;
-        const goalX = e.homeX + Math.cos(e.patrolPhase) * e.patrolRadius;
-        const goalZ = e.homeZ + Math.sin(e.patrolPhase) * e.patrolRadius;
-        const pdx = goalX - e.x;
-        const pdz = goalZ - e.z;
-        if (Math.hypot(pdx, pdz) > 0.35) {
-          e.yaw = Math.atan2(pdx, pdz);
-          moveStep(pdx, pdz, isTrooper ? 1.85 : 2.9);
-        }
-      } else if (e.alertState === 'suspicious') {
-        // Lock gaze onto player & step cautiously forward within guarded zone while eye flickers yellow
-        e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
-        if (bestDist > (isTrooper ? 14 : 8)) {
-          moveWithinZone(dxToPlayer, dzToPlayer, isTrooper ? 1.6 : 2.6);
-        }
-      } else {
-        // FULL COMBAT (Red eye sigil + anamorphic lens flare!)
-        e.yaw = Math.atan2(dxToPlayer, dzToPlayer);
+      // --- COMBAT ENGAGEMENT vs. HOSTILE UNIT OR PLAYER ---
+      if (e.alertState === 'combat' && mobileTargetKind !== null && canSeeMobile) {
+        const dxToTarget = mobileTargetX - e.x;
+        const dzToTarget = mobileTargetZ - e.z;
+        e.yaw = Math.atan2(dxToTarget, dzToTarget);
 
         if (isTrooper) {
-          // Tactical ranged combatant: hold 11m–20m range while strafing inside guarded zone and firing plasma bolts
           if (this.state.tick % 90 === 0 && (e.id.charCodeAt(e.id.length - 1) + this.state.tick) % 2 === 0) {
             e.strafeDir = e.strafeDir === 1 ? -1 : 1;
           }
-          const len = Math.max(0.01, bestDist);
-          const fx = dxToPlayer / len;
-          const fz = dzToPlayer / len;
+          const len = Math.max(0.01, mobileDist);
+          const fx = dxToTarget / len;
+          const fz = dzToTarget / len;
           const rx = -fz * e.strafeDir;
           const rz = fx * e.strafeDir;
 
-          if (bestDist > 19) {
+          if (mobileDist > 19) {
             moveWithinZone(fx + rx * 0.35, fz + rz * 0.35, 4.0);
-          } else if (bestDist < 9.5) {
+          } else if (mobileDist < 9.5) {
             moveWithinZone(-fx * 0.7 + rx * 0.65, -fz * 0.7 + rz * 0.65, 3.0);
           } else {
             moveWithinZone(rx, rz, 2.35);
           }
 
-          // Fire crimson plasma rifle burst every 1.35s when within 24m AND unblocked by architectural builds/buildings/terrain
-          if (bestDist <= 24 && e.attackCooldown <= 0) {
+          if (mobileDist <= 24 && e.attackCooldown <= 0) {
             const torsoBlocked = raycastCombatObstacles(
               this.state,
               e.x,
               enemyEyeY,
               e.z,
-              target.x,
-              target.y - 0.28,
-              target.z,
+              mobileTargetX,
+              mobileTargetY - 0.1,
+              mobileTargetZ,
               { ignoreGlass: false }
             );
             const headBlocked =
@@ -2570,26 +3016,25 @@ export class FactorySimulation {
                     e.x,
                     enemyEyeY,
                     e.z,
-                    target.x,
-                    target.y - 0.06,
-                    target.z,
+                    mobileTargetX,
+                    mobileTargetY + 0.12,
+                    mobileTargetZ,
                     { ignoreGlass: false }
                   )
                 : null;
 
             if (torsoBlocked === null || headBlocked === null) {
-              e.attackCooldown = 1.35;
+              e.attackCooldown = 1.3;
               e.attackAnim = 0.28;
               e.lastShotTick = this.state.tick;
-              const spread = bestDist > 16 ? 0.55 : 0.22;
+              const spread = mobileDist > 16 ? 0.5 : 0.2;
               const hash = Math.sin(this.state.tick * 12.9898 + e.x) * 43758.5453;
               const frac = hash - Math.floor(hash);
-              const aimY = torsoBlocked === null ? target.y - 0.22 : target.y - 0.06;
-              const shotX = target.x + (frac - 0.5) * spread;
+              const aimY = torsoBlocked === null ? mobileTargetY - 0.08 : mobileTargetY + 0.1;
+              const shotX = mobileTargetX + (frac - 0.5) * spread;
               const shotY = aimY;
-              const shotZ = target.z + (0.5 - frac) * spread;
+              const shotZ = mobileTargetZ + (0.5 - frac) * spread;
 
-              // Final ballistic occlusion check on the actual spread trajectory so cover catches stray bolts too!
               const shotBlocked = raycastCombatObstacles(
                 this.state,
                 e.x,
@@ -2609,37 +3054,130 @@ export class FactorySimulation {
                 e.lastShotTargetX = shotX;
                 e.lastShotTargetY = shotY;
                 e.lastShotTargetZ = shotZ;
-                if (bestDist <= 18 || frac > 0.28) {
-                  this.damagePlayer(target, 12);
+                if (mobileTargetKind === 'player' && targetPlayer) {
+                  if (mobileDist <= 18 || frac > 0.28) {
+                    this.damagePlayer(targetPlayer, 12);
+                  }
+                } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
+                  if (mobileDist <= 20 || frac > 0.2) {
+                    targetUnit.hp = Math.max(0, targetUnit.hp - 15);
+                    targetUnit.hitFlash = 0.18;
+                    targetUnit.perception = 1.0;
+                    targetUnit.alertState = 'combat';
+                    if (targetUnit.hp <= 0) {
+                      delete this.state.enemies[targetUnit.id];
+                    }
+                  }
                 }
               }
             }
           }
         } else {
-          // Arachne Spider Bot: fast skitter rush into close melee lunge (bounded by protected zone leash!)
-          if (bestDist > 2.15) {
-            moveWithinZone(dxToPlayer, dzToPlayer, 6.2);
+          // Spider Bot / Recon Skitter Drone: rapid close-quarters rush + melee lunge
+          if (mobileDist > 2.1) {
+            moveWithinZone(dxToTarget, dzToTarget, 6.2);
           }
-          const playerFeetY = target.y - PLAYER_EYE_HEIGHT;
+          const targetFeetY =
+            mobileTargetKind === 'player' && targetPlayer
+              ? targetPlayer.y - PLAYER_EYE_HEIGHT
+              : targetUnit
+                ? targetUnit.y
+                : e.y;
           if (
-            bestDist <= 2.75 &&
-            Math.abs(playerFeetY - e.y) <= 2.1 &&
+            mobileDist <= 2.75 &&
+            Math.abs(targetFeetY - e.y) <= 2.1 &&
             e.attackCooldown <= 0 &&
             raycastCombatObstacles(
               this.state,
               e.x,
               enemyEyeY,
               e.z,
-              target.x,
-              target.y - 0.45,
-              target.z,
+              mobileTargetX,
+              mobileTargetY - 0.2,
+              mobileTargetZ,
               { ignoreGlass: false }
             ) === null
           ) {
-            e.attackCooldown = 1.05;
+            e.attackCooldown = 1.0;
             e.attackAnim = 0.32;
-            this.damagePlayer(target, 8);
+            if (mobileTargetKind === 'player' && targetPlayer) {
+              this.damagePlayer(targetPlayer, 8);
+            } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
+              targetUnit.hp = Math.max(0, targetUnit.hp - 12);
+              targetUnit.hitFlash = 0.18;
+              targetUnit.perception = 1.0;
+              targetUnit.alertState = 'combat';
+              if (targetUnit.hp <= 0) {
+                delete this.state.enemies[targetUnit.id];
+              }
+            }
           }
+        }
+        continue;
+      }
+
+      // --- ASSAULT HOSTILE BUILDINGS / STRUCTURES (Raiders & Assault Orders) ---
+      if (targetBld && (isRaider || targetBld.dist <= (isTrooper ? 20 : 12))) {
+        const bdx = targetBld.x - e.x;
+        const bdz = targetBld.z - e.z;
+        e.yaw = Math.atan2(bdx, bdz);
+        e.alertState = 'combat';
+        const fireRange = isTrooper ? 17.5 + targetBld.radius : targetBld.radius + 1.65;
+        if (targetBld.dist > fireRange) {
+          moveStep(bdx, bdz, isTrooper ? 4.1 : 6.0);
+        } else if (e.attackCooldown <= 0) {
+          e.attackCooldown = isTrooper ? 1.3 : 1.0;
+          e.attackAnim = 0.3;
+          if (isTrooper) {
+            e.lastShotTick = this.state.tick;
+            e.lastShotTargetX = targetBld.x;
+            e.lastShotTargetY = targetBld.y;
+            e.lastShotTargetZ = targetBld.z;
+          }
+          const bldDmg = isTrooper ? 18 : 15;
+          if (targetBld.kind === 'building') {
+            this.damageBuilding(targetBld.key, bldDmg);
+          } else {
+            this.damageStructure(targetBld.key, bldDmg);
+          }
+        }
+        continue;
+      }
+
+      // --- MARCH TO TACTICAL MAP ORDER WAYPOINT ---
+      if (hasOrder && e.orderX !== undefined && e.orderZ !== undefined) {
+        const odx = e.orderX - e.x;
+        const odz = e.orderZ - e.z;
+        const odist = Math.hypot(odx, odz);
+        if (odist <= 2.4) {
+          e.homeX = e.x;
+          e.homeZ = e.z;
+          e.orderX = undefined;
+          e.orderZ = undefined;
+        } else {
+          e.yaw = Math.atan2(odx, odz);
+          moveStep(odx, odz, isTrooper ? 4.4 : 6.2);
+        }
+        continue;
+      }
+
+      // --- SUSPICIOUS / PATROL IDLE STATES ---
+      if (e.alertState === 'suspicious' && mobileTargetKind !== null) {
+        const dxToTarget = mobileTargetX - e.x;
+        const dzToTarget = mobileTargetZ - e.z;
+        e.yaw = Math.atan2(dxToTarget, dzToTarget);
+        if (mobileDist > (isTrooper ? 14 : 8)) {
+          moveWithinZone(dxToTarget, dzToTarget, isTrooper ? 1.6 : 2.6);
+        }
+      } else {
+        e.patrolPhase += (isTrooper ? 0.34 : 0.75) * dt;
+        const goalX = e.homeX + Math.cos(e.patrolPhase) * e.patrolRadius;
+        const goalZ = e.homeZ + Math.sin(e.patrolPhase) * e.patrolRadius;
+        const pdx = goalX - e.x;
+        const pdz = goalZ - e.z;
+        if (Math.hypot(pdx, pdz) > 0.35) {
+          e.yaw = Math.atan2(pdx, pdz);
+          moveStep(pdx, pdz, isTrooper ? 1.85 : 2.9);
         }
       }
     }
@@ -2712,7 +3250,13 @@ export class FactorySimulation {
       else if ((delta ?? 0) < 0) this.addItem(p.inventory, itemId, -delta!);
     }
 
+    const prevMax = existing.maxHp ?? getBuildingMaxHp(existing.type);
+    const prevHp = existing.hp ?? prevMax;
+    const hpRatio = prevMax > 0 ? Math.max(0.05, Math.min(1, prevHp / prevMax)) : 1;
+    const nextMax = getBuildingMaxHp(targetType);
     existing.type = targetType;
+    existing.maxHp = nextMax;
+    existing.hp = Math.max(1, Math.round(nextMax * hpRatio));
     this.solvePowerGrids(0);
     return { ok: true, message: `Upgraded ${oldDef.name} → ${newDef.name}` };
   }

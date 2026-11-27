@@ -99,6 +99,24 @@ export type MachineCategory =
 
 export type PowerStatus = 'none' | 'powered' | 'unpowered' | 'overloaded';
 
+/** Symmetric faction/team identifier (supports Single-Player vs UESC AI and future PvP teams). */
+export type TeamId = 'player' | 'uesc';
+
+export function areTeamsHostile(a?: TeamId, b?: TeamId): boolean {
+  return (a ?? 'player') !== (b ?? 'player');
+}
+
+export interface SalvageCrateEntity {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  sourceBuildingName: string;
+  teamId: TeamId;
+  items: Partial<Record<ItemId, number>>;
+  createdTick: number;
+}
+
 export interface PowerLine {
   id: string;
   fromKey: string; // tileKey(gx, gz)
@@ -292,6 +310,12 @@ export interface BuildingEntity {
   gridDemandMW: number;
   /** Installed Sekiguchi Overclock Cores (0..3 -> 100%..250% production speed) */
   overclockCores: number;
+  /** Faction team that owns this building ('player' or 'uesc') */
+  teamId?: TeamId;
+  /** Current structural integrity HP (0 triggers destruction + 50% salvage crate drop) */
+  hp?: number;
+  /** Maximum structural integrity HP for this building class */
+  maxHp?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot';
@@ -300,6 +324,8 @@ export type EnemyAlertState = 'neutral' | 'suspicious' | 'combat';
 export interface EnemyEntity {
   id: string;
   kind: EnemyKind;
+  /** Faction team ('uesc' hostile or 'player' friendly robot); defaults to 'uesc' for legacy saves */
+  teamId?: TeamId;
   x: number;
   y: number;
   z: number;
@@ -322,11 +348,19 @@ export interface EnemyEntity {
   strafeDir: 1 | -1;
   /** True when enemy hit its territorial leash boundary and is marching back to resume patrolling its guarded zone */
   returningHome?: boolean;
+  /** Optional tactical move/attack-move destination ordered from the Tactical Map or AI Commander */
+  orderX?: number;
+  orderZ?: number;
+  /** True for raiding squads that march directly toward hostile buildings without home-leash tether */
+  isRaider?: boolean;
   lastShotTick: number;
   lastShotTargetX?: number;
   lastShotTargetY?: number;
   lastShotTargetZ?: number;
 }
+
+/** Alias reflecting symmetric friendly + hostile autonomous combat units. */
+export type CombatUnitEntity = EnemyEntity;
 
 export type BodyEquipmentSlot = 'head' | 'body' | 'back' | 'legs';
 export type EquipmentSlotType = BodyEquipmentSlot | 'hands';
@@ -344,6 +378,8 @@ export const SPIKE_GUN_MAX_AMMO = 2;
 export interface PlayerState {
   id: string;
   name: string;
+  /** Faction team ('player' by default; supports multi-team PvP) */
+  teamId?: TeamId;
   x: number;
   y: number;
   z: number;
@@ -419,6 +455,12 @@ export interface StructureEntity {
   slot: 'floor' | `edge_${Dir}`;
   /** True when an architectural `blast_door` is raised open via its wall button. */
   doorOpen?: boolean;
+  /** Faction team that owns this architectural structure */
+  teamId?: TeamId;
+  /** Current structural HP */
+  hp?: number;
+  /** Max structural HP */
+  maxHp?: number;
 }
 
 export type GameMode = 'sandbox' | 'survival';
@@ -432,9 +474,11 @@ export interface WorldState {
   flora: Record<string, FloraEntity>; // harvestable trees, bushes & regolith boulders keyed by id
   /** Sparse remaining HP map for destructible streamed chunk trees, vegetation & ground rocks (0 = destroyed) */
   chunkPropHp: Record<string, number>;
-  enemies: Record<string, EnemyEntity>; // AI combatants guarding frontier nodes & outposts
+  enemies: Record<string, EnemyEntity>; // Autonomous combat units (UESC hostiles + Player friendly bots)
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
+  /** Physical 50%-refund salvage boxes dropped when buildings/structures are destroyed in combat */
+  salvageCrates: SalvageCrateEntity[];
   powerLines: PowerLine[];
   ziplines: ZiplineEntity[];
   clusterCharges: DeployedClusterCharge[];
@@ -522,7 +566,23 @@ export type GameCommand =
       vy: number;
       vz: number;
     }
-  | { type: 'DETONATE_CLUSTER_CHARGES'; playerId: string };
+  | { type: 'DETONATE_CLUSTER_CHARGES'; playerId: string }
+  | { type: 'COLLECT_SALVAGE_CRATE'; playerId: string; crateId: string }
+  | { type: 'ORDER_UNITS'; playerId: string; unitIds: string[]; targetX: number; targetZ: number }
+  | {
+      type: 'SPAWN_COMBAT_UNIT';
+      playerId: string;
+      kind: EnemyKind;
+      teamId: TeamId;
+      x: number;
+      z: number;
+      orderX?: number;
+      orderZ?: number;
+      isRaider?: boolean;
+      guardLabel?: string;
+    }
+  | { type: 'DAMAGE_BUILDING'; playerId: string; gx: number; gz: number; damage: number }
+  | { type: 'DAMAGE_STRUCTURE'; playerId: string; key: string; damage: number };
 
 export interface CommandResult {
   ok: boolean;

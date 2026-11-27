@@ -1,3 +1,4 @@
+import { getBuildingMaxHp } from './combatUnits';
 import { createDefaultPlayerEquipment } from './equipment';
 import { GameMode, SPIKE_GUN_MAX_AMMO, tileKey, WorldState } from './types';
 import { getWorldOreNodes } from './worldGen';
@@ -9,7 +10,7 @@ import { WorldMapSnapshot, WorldMapTracker } from './worldMap';
  */
 
 export const SAVE_STATE_FORMAT = 'forgegrid_save' as const;
-export const CURRENT_SAVE_VERSION = 1;
+export const CURRENT_SAVE_VERSION = 2;
 
 export type AppChannel = 'dev' | 'stable';
 
@@ -154,6 +155,7 @@ export function migrateAndValidateSaveEnvelope(
   if (!state.enemies || typeof state.enemies !== 'object') state.enemies = {};
   if (!state.buildings || typeof state.buildings !== 'object') state.buildings = {};
   if (!state.structures || typeof state.structures !== 'object') state.structures = {};
+  if (!Array.isArray(state.salvageCrates)) state.salvageCrates = [];
   if (!Array.isArray(state.powerLines)) state.powerLines = [];
   if (!Array.isArray(state.ziplines)) state.ziplines = [];
   if (!Array.isArray(state.clusterCharges)) state.clusterCharges = [];
@@ -162,6 +164,23 @@ export function migrateAndValidateSaveEnvelope(
   if (typeof state.tick !== 'number' || !Number.isFinite(state.tick)) state.tick = 0;
   if (typeof state.nextEntityId !== 'number' || !Number.isFinite(state.nextEntityId)) {
     state.nextEntityId = 10000;
+  }
+
+  // Phase 1 War Effort migration: backfill symmetric teamId & building/structure HP on v1 saves
+  for (const b of Object.values(state.buildings)) {
+    if (!b.teamId) b.teamId = 'player';
+    const defMax = getBuildingMaxHp(b.type);
+    if (typeof b.maxHp !== 'number' || !Number.isFinite(b.maxHp) || b.maxHp <= 0) b.maxHp = defMax;
+    if (typeof b.hp !== 'number' || !Number.isFinite(b.hp)) b.hp = b.maxHp;
+  }
+  for (const s of Object.values(state.structures)) {
+    if (!s.teamId) s.teamId = 'player';
+    const defMax = getBuildingMaxHp(s.type);
+    if (typeof s.maxHp !== 'number' || !Number.isFinite(s.maxHp) || s.maxHp <= 0) s.maxHp = defMax;
+    if (typeof s.hp !== 'number' || !Number.isFinite(s.hp)) s.hp = s.maxHp;
+  }
+  for (const e of Object.values(state.enemies)) {
+    if (!e.teamId) e.teamId = 'uesc';
   }
 
   // Progression & Orbital Rocket backfill
@@ -222,6 +241,7 @@ export function migrateAndValidateSaveEnvelope(
 
   // Reconcile player equipment / HP fields for forward compatibility
   for (const p of Object.values(state.players)) {
+    if (!p.teamId) p.teamId = 'player';
     if (!p.inventory || typeof p.inventory !== 'object') p.inventory = {};
     if (!p.equipment || typeof p.equipment !== 'object') {
       p.equipment = createDefaultPlayerEquipment();

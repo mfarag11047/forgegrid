@@ -39,6 +39,7 @@ import {
   STRUCTURE_SPAN_TILES,
   WALL_HEIGHT,
 } from '../shared/structures';
+import { getBuildingMaxHp, getUnitTeam } from '../shared/combatUnits';
 import {
   BeltBuildingType,
   BeltRunSegment,
@@ -55,6 +56,7 @@ import {
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   StructureType,
+  TeamId,
   TILE_SIZE,
   tileKey,
   WorldState,
@@ -473,6 +475,7 @@ export class WorldRenderer {
     {
       group: THREE.Group;
       kind: EnemyEntity['kind'];
+      teamId: TeamId;
       eyeMat: THREE.MeshBasicMaterial;
       flareMesh?: THREE.Mesh;
       weaponArm?: THREE.Object3D;
@@ -508,6 +511,25 @@ export class WorldRenderer {
       stridePhase: number;
       phaseSeed: number;
       lastRenderedShotTick: number;
+    }
+  >();
+  private salvageCrateMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      ring: THREE.Mesh;
+      beam: THREE.Mesh;
+      beaconMat: THREE.MeshBasicMaterial;
+      phase: number;
+    }
+  >();
+  private damagedHpBars = new Map<
+    string,
+    {
+      group: THREE.Group;
+      fill: THREE.Mesh;
+      fillMat: THREE.MeshBasicMaterial;
+      nextSmokeTime: number;
     }
   >();
   private combatVfx: Array<{
@@ -1259,6 +1281,14 @@ export class WorldRenderer {
       ex.shockMat.dispose();
     }
     this.activeExplosions.length = 0;
+    for (const entry of this.salvageCrateMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.salvageCrateMeshes.clear();
+    for (const entry of this.damagedHpBars.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.damagedHpBars.clear();
   }
 
   public sync(
@@ -2105,8 +2135,10 @@ export class WorldRenderer {
       }
     }
 
-    // 3b. Sync AI Enemies (UESC Security Troopers & Arachne Spider Bots) + Combat VFX
+    // 3b. Sync Autonomous Combat Units (UESC Hostiles + Player Friendly Bots) + Combat VFX
     this.syncEnemies(state, timeSec, syncDt, viewFrustum);
+    this.syncSalvageCrates(state, timeSec);
+    this.syncDamagedBuildingHpBars(state, timeSec);
     this.updateCombatVfx(syncDt);
 
     // 4. Sync 3D catenary power cables + live wire drag preview
@@ -19705,9 +19737,15 @@ export class WorldRenderer {
       if (dist > 125) continue;
       activeIds.add(id);
 
+      const teamId = getUnitTeam(e);
       let entry = this.enemyMeshes.get(id);
+      if (entry && entry.teamId !== teamId) {
+        this.scene.remove(entry.group);
+        this.enemyMeshes.delete(id);
+        entry = undefined;
+      }
       if (!entry) {
-        entry = e.kind === 'trooper' ? this.createTrooperMesh(id) : this.createSpiderBotMesh(id);
+        entry = e.kind === 'trooper' ? this.createTrooperMesh(id, teamId) : this.createSpiderBotMesh(id, teamId);
         entry.renderX = e.x;
         entry.renderY = e.y;
         entry.renderZ = e.z;
@@ -19762,10 +19800,20 @@ export class WorldRenderer {
       const shockStep = Math.floor(timeSec * 24);
       const shockFlicker = Math.sin(timeSec * 46 + entry.phaseSeed) * 0.5 + 0.5;
 
-      // 3-Stage Marathon Eye Sigil Color + Anamorphic Crimson Lens Flare Pop (overridden by electric stun flicker!)
+      // 3-Stage Marathon Eye Sigil Color + Anamorphic Lens Flare (Player bots glow Bio-Teal/Acid-Lime!)
+      const isFriendly = teamId === 'player';
       if (isStunned) {
         entry.eyeMat.color.set(shockStep % 2 === 0 ? '#67e8f9' : '#f0abfc');
         if (entry.flareMesh) entry.flareMesh.visible = false;
+      } else if (isFriendly) {
+        entry.eyeMat.color.set(e.alertState === 'combat' ? '#b8e617' : '#15d4b6');
+        if (entry.flareMesh) {
+          entry.flareMesh.visible = e.alertState === 'combat';
+          if (entry.flareMesh.visible) {
+            const pulse = 0.85 + Math.sin(timeSec * 14) * 0.12;
+            entry.flareMesh.scale.set(pulse, 0.85, 1);
+          }
+        }
       } else if (e.alertState === 'combat') {
         entry.eyeMat.color.set('#ff1e4d');
         if (entry.flareMesh) {
@@ -19916,7 +19964,7 @@ export class WorldRenderer {
           this.spawnWeaponTracer(
             muzzlePos,
             new THREE.Vector3(e.lastShotTargetX, e.lastShotTargetY, e.lastShotTargetZ),
-            '#ff2255',
+            isFriendly ? '#15d4b6' : '#ff2255',
             0.055
           );
         }
@@ -19985,8 +20033,8 @@ export class WorldRenderer {
         }
       }
 
-      // Floating compact HP bar (+ ⚡ STUNNED indicator) above damaged, stunned, or alerted enemies
-      const showBar = isStunned || e.hp < e.maxHp || e.alertState !== 'neutral';
+      // Floating compact HP bar (+ ⚡ STUNNED indicator) above damaged, stunned, alerted, or friendly units
+      const showBar = isStunned || isFriendly || e.hp < e.maxHp || e.alertState !== 'neutral';
       entry.hpBarGroup.visible = showBar && dist < 52;
       if (entry.hpBarGroup.visible) {
         entry.hpBarGroup.lookAt(this.camera.position);
@@ -19994,7 +20042,17 @@ export class WorldRenderer {
         entry.hpFill.scale.x = pct;
         entry.hpFill.position.x = -(1 - pct) * 0.52;
         entry.hpFillMat.color.set(
-          isStunned ? '#38bdf8' : e.alertState === 'combat' ? '#ff2a55' : e.alertState === 'suspicious' ? '#facc15' : '#b8e617'
+          isStunned
+            ? '#38bdf8'
+            : isFriendly
+              ? pct < 0.35
+                ? '#f97316'
+                : '#b8e617'
+              : e.alertState === 'combat'
+                ? '#ff2a55'
+                : e.alertState === 'suspicious'
+                  ? '#facc15'
+                  : '#b8e617'
         );
         entry.stunBadge.visible = isStunned;
       }
@@ -20016,37 +20074,222 @@ export class WorldRenderer {
     }
   }
 
+  private syncSalvageCrates(state: WorldState, timeSec: number): void {
+    const crates = state.salvageCrates ?? [];
+    const activeIds = new Set<string>();
+
+    for (const c of crates) {
+      const dist = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z);
+      if (dist > 140) continue;
+      activeIds.add(c.id);
+
+      let entry = this.salvageCrateMeshes.get(c.id);
+      if (!entry) {
+        const group = new THREE.Group();
+        group.userData.salvageCrateId = c.id;
+
+        const panelTex = createMarathonPanelTexture({
+          bg: MARATHON_PALETTE.carbon,
+          fg: MARATHON_PALETTE.chalkWhite,
+          accent: '#f97316',
+          code: 'SLV',
+          subcode: '50% REFUND',
+          stripes: true,
+        });
+        const bodyMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.42, metalness: 0.35 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.36, metalness: 0.25 });
+        const frameMat = new THREE.MeshStandardMaterial({ color: '#1b222c', roughness: 0.55, metalness: 0.55 });
+        const beaconMat = new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+
+        // Armored Marathon drop-box chassis
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.54, 0.72), bodyMat);
+        base.position.y = 0.27;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        group.add(base);
+
+        // Beveled Signal Orange hazard lid & side corner bumpers
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 0.76), trimMat);
+        lid.position.y = 0.57;
+        lid.castShadow = true;
+        group.add(lid);
+
+        for (const sx of [-0.46, 0.46]) {
+          const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.78), frameMat);
+          clamp.position.set(sx, 0.3, 0);
+          group.add(clamp);
+        }
+
+        // Top glowing Acid-Lime telemetry status strip
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.12), beaconMat);
+        led.position.set(0, 0.63, 0);
+        group.add(led);
+
+        // Pulsing ground pickup halo ring
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.86, 24), beaconMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.05;
+        group.add(ring);
+
+        // Faint vertical telemetry beacon column so dropped salvage is easy to spot across factory floors
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 3.8, 12, 1, true), beamMat);
+        beam.position.y = 2.0;
+        group.add(beam);
+
+        const phase = (c.id.charCodeAt(c.id.length - 1) || 1) * 0.73;
+        group.position.set(c.x, c.y, c.z);
+        group.rotation.y = phase;
+        this.scene.add(group);
+        entry = { group, ring, beam, beaconMat, phase };
+        this.salvageCrateMeshes.set(c.id, entry);
+      }
+
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.2 + entry.phase);
+      entry.ring.scale.setScalar(0.92 + pulse * 0.18);
+      entry.beaconMat.opacity = 0.55 + pulse * 0.4;
+      entry.beam.rotation.y = timeSec * 0.9;
+    }
+
+    for (const [id, entry] of this.salvageCrateMeshes) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(entry.group);
+        this.salvageCrateMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Renders lightweight floating world-space HP bars + occasional smoke sparks over damaged buildings & structures. */
+  private syncDamagedBuildingHpBars(state: WorldState, timeSec: number): void {
+    const activeKeys = new Set<string>();
+
+    const upsertBar = (
+      barKey: string,
+      wx: number,
+      wy: number,
+      wz: number,
+      hp: number,
+      maxHp: number,
+      teamId: TeamId
+    ) => {
+      if (hp >= maxHp || maxHp <= 0) return;
+      const dist = Math.hypot(wx - this.camera.position.x, wz - this.camera.position.z);
+      if (dist > 58) return;
+      activeKeys.add(barKey);
+
+      let entry = this.damagedHpBars.get(barKey);
+      if (!entry) {
+        const group = new THREE.Group();
+        const bg = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.56, 0.2),
+          new THREE.MeshBasicMaterial({ color: '#0f141c', transparent: true, opacity: 0.88, side: THREE.DoubleSide })
+        );
+        group.add(bg);
+        const fillMat = new THREE.MeshBasicMaterial({ color: '#f97316', side: THREE.DoubleSide });
+        const fill = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.12), fillMat);
+        fill.position.z = 0.01;
+        group.add(fill);
+        this.scene.add(group);
+        entry = { group, fill, fillMat, nextSmokeTime: timeSec + 0.4 };
+        this.damagedHpBars.set(barKey, entry);
+      }
+
+      entry.group.position.set(wx, wy, wz);
+      entry.group.lookAt(this.camera.position);
+      const pct = Math.max(0.02, Math.min(1, hp / maxHp));
+      entry.fill.scale.x = pct;
+      entry.fill.position.x = -(1 - pct) * 0.74;
+      entry.fillMat.color.set(
+        teamId === 'uesc' ? '#ff2a55' : pct > 0.55 ? '#b8e617' : pct > 0.25 ? '#f97316' : '#ff2a55'
+      );
+
+      // Subtle orange damage sparks when structural integrity drops below 65%
+      if (pct < 0.65 && dist < 44 && timeSec >= entry.nextSmokeTime) {
+        entry.nextSmokeTime = timeSec + 0.55 + Math.random() * 0.65;
+        this.spawnImpactSparks(new THREE.Vector3(wx, wy - 1.1, wz), pct < 0.3 ? '#ff3b30' : '#f97316', 5);
+      }
+    };
+
+    for (const [bKey, b] of Object.entries(state.buildings)) {
+      const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+      const hp = b.hp ?? maxHp;
+      if (hp >= maxHp) continue;
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const gy = getTerrainHeight(c.cx, c.cz);
+      upsertBar(`b:${bKey}`, c.cx, gy + 3.4, c.cz, hp, maxHp, b.teamId ?? 'player');
+    }
+
+    for (const [sKey, s] of Object.entries(state.structures)) {
+      const maxHp = s.maxHp ?? getBuildingMaxHp(s.type);
+      const hp = s.hp ?? maxHp;
+      if (hp >= maxHp) continue;
+      const c = getStructureWorldCenter(s.gx, s.gz);
+      const baseY = Math.max(getTerrainHeight(c.cx, c.cz), s.level * FLOOR_HEIGHT);
+      upsertBar(`s:${sKey}`, c.cx, baseY + 4.3, c.cz, hp, maxHp, s.teamId ?? 'player');
+    }
+
+    for (const [k, entry] of this.damagedHpBars) {
+      if (!activeKeys.has(k)) {
+        this.scene.remove(entry.group);
+        this.damagedHpBars.delete(k);
+      }
+    }
+  }
+
   /**
-   * Builds the UESC Security Trooper (strong humanoid Marathon combatant):
-   * deep tactical navy-blue & carbon-black heavy armor, white crosshair stencils, broad pauldrons,
-   * articulated hip + knee joints & waist torso pivot, cantilevered boxy `UESC` head block with
-   * 3-state White/Yellow/Red pixel eye sigil + Crimson Lens Flare pop!
+   * Builds the UESC Security Trooper (or Chalk-White / Acid-Lime ForgeGuard Strider when teamId === 'player'):
+   * articulated hip + knee joints & waist torso pivot, cantilevered boxy head block with
+   * 3-state optical eye sigil + Lens Flare pop!
    */
-  private createTrooperMesh(enemyId: string) {
+  private createTrooperMesh(enemyId: string, teamId: TeamId = 'uesc') {
+    const isFriendly = teamId === 'player';
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
 
     const chestTex = createMarathonPanelTexture({
-      bg: '#1c2c54',
-      fg: '#eceff2',
-      accent: '#3b5ba5',
-      code: 'R',
-      subcode: 'UESC // SEC',
+      bg: isFriendly ? '#eceff2' : '#1c2c54',
+      fg: isFriendly ? '#14181f' : '#eceff2',
+      accent: isFriendly ? '#b8e617' : '#3b5ba5',
+      code: isFriendly ? 'FG' : 'R',
+      subcode: isFriendly ? 'FORGE // ALLY' : 'UESC // SEC',
       dotGrid: true,
     });
     const headTex = createMarathonPanelTexture({
-      bg: '#161b24',
+      bg: isFriendly ? '#1d2430' : '#161b24',
       fg: '#eceff2',
-      accent: '#1c2c54',
-      code: 'UESC',
-      subcode: 'UNIT-06',
+      accent: isFriendly ? '#15d4b6' : '#1c2c54',
+      code: isFriendly ? 'ALLY' : 'UESC',
+      subcode: isFriendly ? 'STRIDER-01' : 'UNIT-06',
     });
 
-    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.42, metalness: 0.38 });
-    const navySolid = new THREE.MeshStandardMaterial({ color: '#1b2c52', roughness: 0.45, metalness: 0.35 });
+    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.38, metalness: isFriendly ? 0.22 : 0.38 });
+    const navySolid = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#dce2e8' : '#1b2c52',
+      roughness: 0.42,
+      metalness: isFriendly ? 0.2 : 0.35,
+    });
     const darkCarbon = new THREE.MeshStandardMaterial({ color: '#12161e', roughness: 0.55, metalness: 0.45 });
     const slateJoint = new THREE.MeshStandardMaterial({ color: '#2b3340', roughness: 0.65, metalness: 0.35 });
-    const whiteTrim = new THREE.MeshStandardMaterial({ color: '#dce4ef', roughness: 0.45, metalness: 0.15 });
+    const whiteTrim = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#b8e617' : '#dce4ef',
+      emissive: isFriendly ? '#b8e617' : '#000000',
+      emissiveIntensity: isFriendly ? 0.22 : 0,
+      roughness: 0.42,
+      metalness: 0.15,
+    });
     const headMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.42, metalness: 0.35 });
     const armorMats = [navyArmor, navySolid, darkCarbon, headMat];
 
@@ -20162,7 +20405,7 @@ export class WorldRenderer {
 
     const muzzleObj = new THREE.Mesh(
       new THREE.BoxGeometry(0.08, 0.08, 0.14),
-      new THREE.MeshBasicMaterial({ color: '#ff3366' })
+      new THREE.MeshBasicMaterial({ color: isFriendly ? '#15d4b6' : '#ff3366' })
     );
     muzzleObj.position.set(-0.08, -0.28, 1.06);
     weaponArm.add(muzzleObj);
@@ -20209,6 +20452,7 @@ export class WorldRenderer {
     return {
       group,
       kind: 'trooper' as const,
+      teamId,
       eyeMat,
       flareMesh,
       weaponArm,
@@ -20246,13 +20490,28 @@ export class WorldRenderer {
    * carbon-black inner core, glowing status eye, and 6 independently articulated
    * 2-joint (hip + knee) mechanical spider legs driven by a staggered wave gait!
    */
-  private createSpiderBotMesh(enemyId: string) {
+  private createSpiderBotMesh(enemyId: string, teamId: TeamId = 'uesc') {
+    const isFriendly = teamId === 'player';
     const group = new THREE.Group();
     group.userData.enemyId = enemyId;
 
-    const whiteArmor = new THREE.MeshStandardMaterial({ color: '#e6eaef', roughness: 0.42, metalness: 0.22 });
-    const carbonCore = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.55, metalness: 0.48 });
-    const steelJoint = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.45, metalness: 0.65 });
+    const whiteArmor = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#eceff2' : '#e6eaef',
+      roughness: 0.4,
+      metalness: 0.22,
+    });
+    const carbonCore = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#1b2620' : '#181d25',
+      roughness: 0.55,
+      metalness: 0.48,
+    });
+    const steelJoint = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#b8e617' : '#475569',
+      emissive: isFriendly ? '#b8e617' : '#000000',
+      emissiveIntensity: isFriendly ? 0.25 : 0,
+      roughness: 0.45,
+      metalness: 0.6,
+    });
     const armorMats = [whiteArmor, carbonCore];
 
     const bodyPivot = new THREE.Group();
@@ -20367,6 +20626,7 @@ export class WorldRenderer {
     return {
       group,
       kind: 'spider_bot' as const,
+      teamId,
       eyeMat,
       bodyPivot,
       spiderLegs,
