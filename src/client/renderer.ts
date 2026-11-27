@@ -97,6 +97,7 @@ import {
   createDT01SideCradleTexture,
   createDT02BreechCheekTexture,
   createDT02PlinthFaceTexture,
+  createRD01BunkerFaceTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -16343,99 +16344,339 @@ export class WorldRenderer {
       animPart = headPivot;
     } else if (type === 'radar_tower') {
       // =========================================================================
-      // WAR-EFFORT PHASE 2: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~12.5m tall
+      // WAR-EFFORT ASSET 03/15: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~12.5m tall
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 4)
       // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
       // =========================================================================
       const cx = 2.0;
       const cz = 2.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a222d', roughness: 0.42, metalness: 0.72 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.14 });
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b222c', roughness: 0.48, metalness: 0.58 });
+      const slateMat = new THREE.MeshStandardMaterial({ color: '#303946', roughness: 0.44, metalness: 0.46 });
+      const trussSteelMat = new THREE.MeshStandardMaterial({ color: '#262f3b', roughness: 0.38, metalness: 0.7 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.12 });
+      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.3, metalness: 0.16 });
       const tealGlowMat = new THREE.MeshStandardMaterial({
-        color: MARATHON_PALETTE.bioTeal,
+        color: '#22ebd0',
         emissive: MARATHON_PALETTE.bioTeal,
-        emissiveIntensity: 1.5,
-        roughness: 0.2,
+        emissiveIntensity: 1.9,
+        roughness: 0.18,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: MARATHON_PALETTE.carbon,
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: MARATHON_PALETTE.bioTeal,
-        code: 'RD-01',
-        subcode: 'CYBERACME // RADAR',
-        stripes: true,
+      const bunkerFaceMat = new THREE.MeshStandardMaterial({
+        map: createRD01BunkerFaceTexture(),
+        roughness: 0.42,
+        metalness: 0.34,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.28 });
 
-      // Ground telemetry bunker base
-      const bunker = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 4.8), panelMat);
-      bunker.position.set(cx, 1.1, cz);
-      bunker.castShadow = true;
-      bunker.receiveShadow = true;
-      group.add(bunker);
+      // Helper to place a crisp 3D steel truss strut between any two exact points
+      const addStrut = (
+        parent: THREE.Object3D,
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        radius: number,
+        mat: THREE.Material,
+        radialSegs = 6
+      ) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        if (len < 1e-4) return;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, radialSegs), mat);
+        cyl.position.copy(a).addScaledVector(dir, 0.5);
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        cyl.castShadow = true;
+        parent.add(cyl);
+      };
 
-      // 4 tapered steel lattice corner legs rising to y = 9.4m
-      const corners: Array<[number, number]> = [
-        [-1.35, -1.35],
-        [1.35, -1.35],
-        [1.35, 1.35],
-        [-1.35, 1.35],
+      // 1. Armored Telemetry Server Bunker Base (y = 0.00..2.74m)
+      const baseFoot = new THREE.Mesh(
+        createChamferedFrustumGeometry(5.26, 5.26, 5.0, 5.0, 0.28, 0.46, 0.42),
+        darkCarbonMat
+      );
+      baseFoot.position.set(cx, 0, cz);
+      baseFoot.castShadow = true;
+      baseFoot.receiveShadow = true;
+      group.add(baseFoot);
+
+      const bunkerCore = new THREE.Mesh(
+        createChamferedFrustumGeometry(4.84, 4.84, 4.62, 4.62, 2.26, 0.38, 0.34),
+        slateMat
+      );
+      bunkerCore.position.set(cx, 0.28, cz);
+      bunkerCore.castShadow = true;
+      bunkerCore.receiveShadow = true;
+      group.add(bunkerCore);
+
+      const bunkerRoof = new THREE.Mesh(
+        createChamferedFrustumGeometry(4.56, 4.56, 4.16, 4.16, 0.22, 0.34, 0.3),
+        darkCarbonMat
+      );
+      bunkerRoof.position.set(cx, 2.54, cz);
+      group.add(bunkerRoof);
+
+      // Front (+Z) & Rear (-Z) crisp Swiss stencil bunker faceplates ("RD-01 + CYBERACME // RECON")
+      for (const sz of [-1, 1]) {
+        const facePlate = new THREE.Mesh(new THREE.BoxGeometry(3.72, 2.02, 0.06), bunkerFaceMat);
+        facePlate.position.set(cx, 1.4, cz + sz * 2.38);
+        if (sz < 0) facePlate.rotation.y = Math.PI;
+        group.add(facePlate);
+
+        // Upper recessed Bio-Teal telemetry indicator strip on bunker crown
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.1, 0.08), tealGlowMat);
+        bar.position.set(cx, 2.52, cz + sz * 2.32);
+        group.add(bar);
+        if (sz === 1) led = bar;
+      }
+
+      // Left (-X) & Right (+X) flanks: 3 glossy Chalk-White vertical modular server blade pods!
+      for (const sx of [-1, 1]) {
+        // Recessed dark bay trim frame
+        const bayTrim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.08, 3.68), darkCarbonMat);
+        bayTrim.position.set(cx + sx * 2.36, 1.38, cz);
+        group.add(bayTrim);
+
+        for (const bz of [-1.08, 0, 1.08]) {
+          // Sculpted chalk-white server cabinet blade module
+          const blade = new THREE.Mesh(createRoundedBoxGeometry(0.46, 1.72, 0.88, 0.08, 2), chalkMat);
+          blade.position.set(cx + sx * 2.46, 1.24, cz + bz);
+          blade.castShadow = true;
+          blade.receiveShadow = true;
+          group.add(blade);
+
+          // Fine dark vertical service seam + glowing Bio-Teal status pill on upper shoulder
+          const bladeSeam = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.18, 0.04), darkCarbonMat);
+          bladeSeam.position.set(cx + sx * 2.68, 1.18, cz + bz);
+          group.add(bladeSeam);
+
+          const bladeLed = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.42), tealGlowMat);
+          bladeLed.position.set(cx + sx * 2.42, 2.32, cz + bz);
+          group.add(bladeLed);
+        }
+      }
+
+      // 2. Three-Stage Tapered Matte-Carbon Steel Lattice Mast (y = 2.74..10.30m)
+      // Base mount pedestal collar on bunker roof
+      const mastMount = new THREE.Mesh(
+        createChamferedFrustumGeometry(2.42, 2.42, 2.08, 2.08, 0.3, 0.24, 0.2),
+        darkCarbonMat
+      );
+      mastMount.position.set(cx, 2.74, cz);
+      group.add(mastMount);
+
+      const bayYs = [2.98, 5.42, 7.86, 10.28];
+      const bayHalfs = [0.92, 0.76, 0.62, 0.5];
+      const cornerSigns: Array<[number, number]> = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
       ];
-      for (const [lx, lz] of corners) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 7.6, 0.28), darkSteelMat);
-        leg.position.set(cx + lx * 0.72, 5.8, cz + lz * 0.72);
-        leg.rotation.z = lx > 0 ? 0.08 : -0.08;
-        leg.rotation.x = lz > 0 ? -0.08 : 0.08;
-        leg.castShadow = true;
-        group.add(leg);
-      }
-      // Horizontal mast brace rings
-      for (const by of [4.2, 6.6, 9.0]) {
-        const span = by === 4.2 ? 2.4 : by === 6.6 ? 1.95 : 1.55;
-        const ring = new THREE.Mesh(new THREE.BoxGeometry(span, 0.24, span), carbonMat);
-        ring.position.set(cx, by, cz);
-        group.add(ring);
+
+      // 4 continuous tapered steel corner legs + 3 full bays of crisp X-bracing struts
+      for (let bi = 0; bi < 3; bi++) {
+        const y0 = bayYs[bi];
+        const y1 = bayYs[bi + 1];
+        const h0 = bayHalfs[bi];
+        const h1 = bayHalfs[bi + 1];
+
+        for (let ci = 0; ci < 4; ci++) {
+          const [sx0, sz0] = cornerSigns[ci];
+          const [sx1, sz1] = cornerSigns[(ci + 1) % 4];
+
+          const p00 = new THREE.Vector3(cx + sx0 * h0, y0, cz + sz0 * h0);
+          const p01 = new THREE.Vector3(cx + sx0 * h1, y1, cz + sz0 * h1);
+          const p10 = new THREE.Vector3(cx + sx1 * h0, y0, cz + sz1 * h0);
+          const p11 = new THREE.Vector3(cx + sx1 * h1, y1, cz + sz1 * h1);
+
+          // Primary corner leg beam
+          addStrut(group, p00, p01, 0.095, trussSteelMat, 8);
+          // Crisp double X-bracing (split each bay into 2 stacked X-frames for sleek aerospace density)
+          const pm0 = new THREE.Vector3().lerpVectors(p00, p01, 0.5);
+          const pm1 = new THREE.Vector3().lerpVectors(p10, p11, 0.5);
+          // Horizontal mid-bay crossbar
+          addStrut(group, pm0, pm1, 0.042, trussSteelMat, 6);
+          // Lower half X
+          addStrut(group, p00, pm1, 0.045, trussSteelMat, 6);
+          addStrut(group, p10, pm0, 0.045, trussSteelMat, 6);
+          // Upper half X
+          addStrut(group, pm0, p11, 0.045, trussSteelMat, 6);
+          addStrut(group, pm1, p01, 0.045, trussSteelMat, 6);
+        }
       }
 
-      // Upper rotating radar phased-array dish assembly (dynamic pivot!)
+      // 3 Bold Acid-Lime (#b8e617) Horizontal Structural Collar Brace Rings (y = 5.42, 7.86, 10.22m)
+      const collarSpecs: Array<[number, number, number]> = [
+        [5.42, 1.72, 0.24],
+        [7.86, 1.44, 0.22],
+        [10.22, 1.24, 0.26],
+      ];
+      for (const [ry, span, thick] of collarSpecs) {
+        // Hollow 4-bar Acid-Lime rectangular collar frame wrapping cleanly around the lattice
+        const barW = 0.16;
+        for (const sz of [-1, 1]) {
+          const barZ = new THREE.Mesh(new THREE.BoxGeometry(span, thick, barW), limeMat);
+          barZ.position.set(cx, ry, cz + sz * (span * 0.5 - barW * 0.5));
+          barZ.castShadow = true;
+          group.add(barZ);
+        }
+        for (const sx of [-1, 1]) {
+          const barX = new THREE.Mesh(new THREE.BoxGeometry(barW, thick, span - barW * 2), limeMat);
+          barX.position.set(cx + sx * (span * 0.5 - barW * 0.5), ry, cz);
+          barX.castShadow = true;
+          group.add(barX);
+        }
+      }
+
+      // Central Glowing Bio-Teal Fiber-Optic Waveguide Conduit Core rising through the lattice!
+      const centralSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 7.42, 10), darkCarbonMat);
+      centralSpine.position.set(cx, 6.65, cz);
+      group.add(centralSpine);
+      for (const [ox, oz] of [
+        [-0.22, -0.22],
+        [0.22, -0.22],
+        [0.22, 0.22],
+        [-0.22, 0.22],
+      ]) {
+        const fiber = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 7.36, 8), tealGlowMat);
+        fiber.position.set(cx + ox, 6.64, cz + oz);
+        group.add(fiber);
+      }
+
+      // 3. Rotating Faceted Chalk-White Parabolic Phased-Array Radar Dish (dynamic pivot at y = 10.36m!)
       const dishPivot = new THREE.Group();
-      dishPivot.position.set(cx, 9.8, cz);
+      dishPivot.position.set(cx, 10.36, cz);
       dishPivot.userData.dynamic = true;
 
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 1.05, 12), chalkMat);
-      hub.position.y = 0.45;
-      dishPivot.add(hub);
+      // Azimuth motor turntable & elevation actuator pedestal
+      const slewNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.36, 16), darkCarbonMat);
+      slewNeck.position.set(0, 0.18, 0);
+      dishPivot.add(slewNeck);
 
-      // Wide sweeping parabolic bar array
-      const dishWing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.45, 0.34), chalkMat);
-      dishWing.position.set(0, 1.25, 0.15);
-      dishWing.rotation.x = -0.18;
-      dishWing.castShadow = true;
-      dishPivot.add(dishWing);
+      const driveHousing = new THREE.Mesh(createRoundedBoxGeometry(0.86, 0.92, 0.92, 0.08, 2), slateMat);
+      driveHousing.position.set(0, 0.78, -0.14);
+      driveHousing.castShadow = true;
+      dishPivot.add(driveHousing);
 
-      const dishStripe = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.22, 0.38), tealGlowMat);
-      dishStripe.position.set(0, 1.25, 0.18);
-      dishStripe.rotation.x = -0.18;
-      dishPivot.add(dishStripe);
+      // Rear glowing Bio-Teal telemetry diagnostic bar on actuator housing (Page 4 Rear view)
+      const rearTelemetry = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.06), tealGlowMat);
+      rearTelemetry.position.set(0, 0.82, -0.6);
+      dishPivot.add(rearTelemetry);
 
-      const emitterBoom = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 1.35), darkSteelMat);
-      emitterBoom.position.set(0, 1.32, 0.82);
-      dishPivot.add(emitterBoom);
+      // Tilted Parabolic Dish Assembly (angled upward ~36° facing +Z!)
+      const dishTilt = new THREE.Group();
+      dishTilt.position.set(0, 1.38, 0.24);
+      dishTilt.rotation.x = -0.66; // Tilts dish skyward ~38° toward orbit (matches Page 4 Side & Hero views!)
 
-      const emitterTip = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), tealGlowMat);
-      emitterTip.position.set(0, 1.32, 1.52);
-      dishPivot.add(emitterTip);
+      // Build genuine 8-faceted elliptical concave parabolic dish geometry (wide 5.2m × 3.2m saucer!)
+      const rxOuter = 2.62;
+      const ryOuter = 1.62;
+      const rxInner = 0.56;
+      const ryInner = 0.42;
+      const bowlDepth = 0.58;
+      const segs = 8;
 
+      const buildDishSurface = (zOffset: number, flipNormal: boolean): THREE.BufferGeometry => {
+        const pos: number[] = [];
+        const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+          if (flipNormal) pos.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2]);
+          else pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+        };
+        const centerPt: [number, number, number] = [0, 0, zOffset];
+        for (let i = 0; i < segs; i++) {
+          const a0 = (i / segs) * Math.PI * 2 + Math.PI / segs;
+          const a1 = ((i + 1) / segs) * Math.PI * 2 + Math.PI / segs;
+          const i0: [number, number, number] = [Math.cos(a0) * rxInner, Math.sin(a0) * ryInner, zOffset + 0.06];
+          const i1: [number, number, number] = [Math.cos(a1) * rxInner, Math.sin(a1) * ryInner, zOffset + 0.06];
+          const o0: [number, number, number] = [Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, zOffset + bowlDepth];
+          const o1: [number, number, number] = [Math.cos(a1) * rxOuter, Math.sin(a1) * ryOuter, zOffset + bowlDepth];
+          pushTri(centerPt, i0, i1);
+          pushTri(i0, o0, o1);
+          pushTri(i0, o1, i1);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.computeVertexNormals();
+        return g;
+      };
+
+      // Concave glossy stark Chalk-White inner parabolic reflector facets
+      const frontDish = new THREE.Mesh(buildDishSurface(0.02, false), chalkMat);
+      frontDish.castShadow = true;
+      frontDish.receiveShadow = true;
+      dishTilt.add(frontDish);
+
+      // Matte light-ceramic armored rear parabolic backing shell framed by dark carbon radial ribs (Page 4 Rear view)
+      const backDishMat = new THREE.MeshStandardMaterial({ color: '#c4cdd6', roughness: 0.34, metalness: 0.22 });
+      const backDish = new THREE.Mesh(buildDishSurface(-0.14, true), backDishMat);
+      backDish.castShadow = true;
+      dishTilt.add(backDish);
+
+      // Thick dark matte-carbon perimeter rim beams + 8 crisp front & rear radial seam ribs!
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2 + Math.PI / segs;
+        const a1 = ((i + 1) / segs) * Math.PI * 2 + Math.PI / segs;
+        const o0 = new THREE.Vector3(Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, bowlDepth - 0.04);
+        const o1 = new THREE.Vector3(Math.cos(a1) * rxOuter, Math.sin(a1) * ryOuter, bowlDepth - 0.04);
+        const i0 = new THREE.Vector3(Math.cos(a0) * rxInner, Math.sin(a0) * ryInner, 0.08);
+        const i0Back = new THREE.Vector3(Math.cos(a0) * rxInner, Math.sin(a0) * ryInner, -0.14);
+        const o0Back = new THREE.Vector3(Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, bowlDepth - 0.16);
+        // Perimeter outer rim frame
+        addStrut(dishTilt, o0, o1, 0.095, darkCarbonMat, 6);
+        // Dark radial facet divider seam rib (front + back)
+        addStrut(dishTilt, i0, o0, 0.032, darkCarbonMat, 6);
+        addStrut(dishTilt, i0Back, o0Back, 0.038, darkCarbonMat, 6);
+      }
+
+      // Rear dark backing structural crossbar frame
+      const backHub = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 0.24, 12), darkCarbonMat);
+      backHub.rotation.x = Math.PI / 2;
+      backHub.position.set(0, 0, -0.22);
+      dishTilt.add(backHub);
+
+      // Central Glowing Bio-Teal Flared Waveguide Feed Horn & Tripod Struts (Page 4 Hero/Front!)
+      const hornBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.34, 14), darkCarbonMat);
+      hornBase.rotation.x = Math.PI / 2;
+      hornBase.position.set(0, 0, 0.24);
+      dishTilt.add(hornBase);
+
+      const hornGlowCore = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.26, 0.44, 16), tealGlowMat);
+      hornGlowCore.rotation.x = Math.PI / 2;
+      hornGlowCore.position.set(0, 0, 0.56);
+      dishTilt.add(hornGlowCore);
+
+      const hornCap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.14, 16), darkCarbonMat);
+      hornCap.rotation.x = Math.PI / 2;
+      hornCap.position.set(0, 0, 0.82);
+      dishTilt.add(hornCap);
+
+      const hornEmitter = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), tealGlowMat);
+      hornEmitter.position.set(0, 0, 0.94);
+      dishTilt.add(hornEmitter);
+
+      // 3 angled dark carbon tripod struts supporting the feed horn collar
+      for (let ti = 0; ti < 3; ti++) {
+        const ang = (ti / 3) * Math.PI * 2 + Math.PI / 6;
+        const anchor = new THREE.Vector3(Math.cos(ang) * 1.45, Math.sin(ang) * 0.95, 0.34);
+        const tip = new THREE.Vector3(Math.cos(ang) * 0.28, Math.sin(ang) * 0.28, 0.74);
+        addStrut(dishTilt, anchor, tip, 0.042, darkCarbonMat, 6);
+      }
+
+      // 3 Glowing Bio-Teal Rim Calibration Beacon Pods (left wingtip, right wingtip, top crest)
+      for (const [bx, by] of [
+        [-rxOuter - 0.04, 0],
+        [rxOuter + 0.04, 0],
+        [0, ryOuter + 0.04],
+      ]) {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), darkCarbonMat);
+        pod.position.set(bx, by, bowlDepth - 0.04);
+        dishTilt.add(pod);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), tealGlowMat);
+        beacon.position.set(bx, by, bowlDepth + 0.08);
+        dishTilt.add(beacon);
+      }
+
+      dishPivot.add(dishTilt);
       group.add(dishPivot);
       animPart = dishPivot;
-
-      const rdLed = new THREE.Mesh(
-        new THREE.BoxGeometry(1.8, 0.16, 0.16),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.6 })
-      );
-      rdLed.position.set(cx, 2.25, cz - 2.42);
-      group.add(rdLed);
-      led = rdLed;
     } else if (type === 'unit_fabricator') {
       // =========================================================================
       // WAR-EFFORT PHASE 4: UNIT FABRICATOR BAY (UF-01) — 4×5 footprint, ~6.2m tall
@@ -20802,7 +21043,7 @@ export class WorldRenderer {
       // Defense / War
       turret_kinetic: { azimuthDeg: -42, elev: 0.38, zoom: 1.38 },
       turret_rail: { azimuthDeg: -44, elev: 0.36, zoom: 1.45 },
-      radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
+      radar_tower: { azimuthDeg: -38, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: 38, elev: 0.34, zoom: 1.58 },
       missile_silo: { azimuthDeg: 36, elev: 0.38, zoom: 1.56 },
@@ -21016,13 +21257,17 @@ export class WorldRenderer {
       fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.55, center.z + Math.cos(azRad - 0.9) * lightDist);
       rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.65, center.z + Math.cos(azRad - 2.6) * lightDist);
 
-      const dist = maxDim * v.zoom;
+      const baseDist = maxDim * v.zoom;
+      const tallFitDist = (size.y * 0.62) / Math.tan((17 * Math.PI) / 180);
+      const dist = Math.max(baseDist, tallFitDist);
+      const isTall = size.y > Math.max(size.x, size.z) * 1.15;
+      const elevScale = isTall ? v.elev * 0.52 : v.elev;
       cam.position.set(
-        center.x + Math.sin(azRad) * dist * 1.15,
-        center.y + dist * v.elev,
-        center.z + Math.cos(azRad) * dist * 1.15
+        center.x + Math.sin(azRad) * dist * 1.12,
+        center.y + dist * elevScale,
+        center.z + Math.cos(azRad) * dist * 1.12
       );
-      cam.lookAt(center.x, center.y * 0.96, center.z);
+      cam.lookAt(center.x, center.y * (isTall ? 1.0 : 0.96), center.z);
 
       this.renderer.setRenderTarget(rt);
       this.renderer.clear();

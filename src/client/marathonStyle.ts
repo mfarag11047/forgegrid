@@ -3120,3 +3120,81 @@ export function createDT02PlinthFaceTexture(variant: 'vent' | 'rear'): THREE.Can
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * RD-01 Tactical Radar Tower matte-carbon bunker faceplate ("RD-01 + CYBERACME // RECON" + Bio-Teal stripes/dot-grid).
+ */
+export function createRD01BunkerFaceTexture(): THREE.CanvasTexture {
+  const key = 'marathon_rd01_bunker_face_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 320;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte dark-carbon bunker armor finish
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#2a323e');
+  grad.addColorStop(0.55, '#202731');
+  grad.addColorStop(1, '#181e26');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.12)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  // Corner "+" registration crosshairs (Page 4 Graphic & Surface Language)
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(32, 32, 8);
+  drawPlus(W - 32, 32, 8);
+  drawPlus(32, H - 32, 8);
+  drawPlus(W - 32, H - 32, 8);
+
+  // Oversized stark chalk-white "RD-01"
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 112px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('RD-01', W * 0.5, H * 0.42);
+
+  // Monospace corporate sub-label "+ CYBERACME // RECON"
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.86)';
+  ctx.font = '700 24px Consolas, "Courier New", monospace';
+  ctx.fillText('+ CYBERACME // RECON', W * 0.5, H * 0.66);
+  ctx.textAlign = 'left';
+
+  // Crisp diagonal Bio-Teal (#15d4b6) slash stripes at bottom-left
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(68, H - 64, 152, 34);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  for (let x = 20; x < 260; x += 22) {
+    ctx.beginPath();
+    ctx.moveTo(x, H - 30);
+    ctx.lineTo(x + 11, H - 30);
+    ctx.lineTo(x + 28, H - 64);
+    ctx.lineTo(x + 17, H - 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Micro Bio-Teal & chalk dot-matrix telemetry glyph at bottom-right
+  drawMicroDotCluster(ctx, W - 126, H - 64, 6, 3, 11, MARATHON_PALETTE.bioTeal, 67);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
