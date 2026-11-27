@@ -4021,3 +4021,120 @@ export function createFG02ChestTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * HQ-07 UESC Sector 07 Command Core towering corner pillar graphic wrap
+ * (strictly hostile deep navy-carbon, stark white "UESC // SECTOR 07 CORE", vertical "HQ-07", Signal Crimson hazard slashes).
+ */
+export function createHQ07PillarTexture(): THREE.CanvasTexture {
+  const key = 'marathon_hq07_pillar_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Hostile deep UESC navy-carbon armor slab
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#243045');
+  grad.addColorStop(0.5, '#1b2435');
+  grad.addColorStop(1, '#141b28');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(34, 42);
+  drawPlus(W - 34, 42);
+  drawPlus(34, H - 42);
+  drawPlus(W - 34, H - 42);
+
+  // Upper hostile UESC corporate code block
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 44px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('UESC', W * 0.5, 168);
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+  ctx.font = '700 20px Consolas, "Courier New", monospace';
+  ctx.fillText('// SECTOR', W * 0.5, 206);
+  ctx.fillText('07 CORE', W * 0.5, 232);
+
+  // Oversized rotated vertical stark white "HQ-07" stencil running down the monolith pier (Page 13!)
+  ctx.save();
+  ctx.translate(W * 0.5, H * 0.54);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HQ-07', 0, 0);
+  ctx.restore();
+
+  // Bold Signal-Crimson (#e62e4d) diagonal hazard stripe block below HQ-07
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(34, H - 248, W - 68, 134);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.crimson;
+  for (let y = H - 340; y < H; y += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 66);
+    ctx.lineTo(W, y);
+    ctx.lineTo(W, y + 18);
+    ctx.lineTo(0, y + 84);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * HQ-07 upper crown beam fascia ("+ UESC // SECTOR 07 COMMAND").
+ */
+export function createHQ07CrownBeamTexture(): THREE.CanvasTexture {
+  const key = 'marathon_hq07_crown_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1d2739';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = MARATHON_PALETTE.crimson;
+  ctx.fillRect(16, 12, W - 32, 10);
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 46px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('UESC', W * 0.5, 74);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

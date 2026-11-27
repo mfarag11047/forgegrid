@@ -110,6 +110,8 @@ import {
   createAM08ChestTexture,
   createSK01CarapaceTexture,
   createFG02ChestTexture,
+  createHQ07CrownBeamTexture,
+  createHQ07PillarTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -17903,75 +17905,221 @@ export class WorldRenderer {
       animPart = headPivot;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
-      // WAR-EFFORT PHASE 3: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint, ~9.5m tall
+      // WAR-EFFORT ASSET 12/15: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint (~9.5m tall)
+      // Faithful Marathon Graphic Realism hostile monolith (Concept Sheet Page 13)
       // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
       // =========================================================================
       const cx = 3.0;
       const cz = 3.0;
-      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
-      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
-      const crimsonGlow = new THREE.MeshStandardMaterial({
-        color: '#ff2255',
+
+      const uescDarkMat = new THREE.MeshStandardMaterial({ color: '#141a25', roughness: 0.48, metalness: 0.62 });
+      const uescNavyMat = new THREE.MeshStandardMaterial({ color: '#1e2a3f', roughness: 0.42, metalness: 0.46 });
+      const uescSlateMat = new THREE.MeshStandardMaterial({ color: '#2b3648', roughness: 0.52, metalness: 0.36 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#202836', roughness: 0.36, metalness: 0.76 });
+      const crimsonGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff2b59',
         emissive: '#e62e4d',
-        emissiveIntensity: 2.0,
-        roughness: 0.18,
+        emissiveIntensity: 2.2,
+        roughness: 0.16,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#161c28',
-        fg: '#eceff2',
-        accent: '#e62e4d',
-        code: 'HQ-07',
-        subcode: 'UESC // CORE',
-        stripes: true,
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: '#ff1f4c',
+        emissive: '#d6183d',
+        emissiveIntensity: 1.75,
+        roughness: 0.14,
+        metalness: 0.24,
+        flatShading: true,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
+      const pillarGraphicMat = new THREE.MeshStandardMaterial({
+        map: createHQ07PillarTexture(),
+        roughness: 0.4,
+        metalness: 0.4,
+      });
+      const crownBeamMat = new THREE.MeshStandardMaterial({
+        map: createHQ07CrownBeamTexture(),
+        roughness: 0.4,
+        metalness: 0.42,
+      });
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.35, 7.2), uescDark);
-      plinth.position.set(cx, 0.675, cz);
-      plinth.castShadow = true;
-      plinth.receiveShadow = true;
-      group.add(plinth);
+      // 1. Stepped Brutalist Military-Slate & Navy-Carbon Base Plinth (y = 0.00..1.38m, Page 13!)
+      const lowerBase = new THREE.Mesh(
+        createChamferedFrustumGeometry(7.85, 7.85, 7.12, 7.12, 0.96, 0.36, 0.28),
+        uescSlateMat
+      );
+      lowerBase.position.set(cx, 0, cz);
+      lowerBase.castShadow = true;
+      lowerBase.receiveShadow = true;
+      group.add(lowerBase);
 
-      // Four monumental corner armored buttresses framing the central crimson AI prism
-      for (const sx of [-2.4, 2.4]) {
-        for (const sz of [-2.4, 2.4]) {
-          const buttress = new THREE.Mesh(new THREE.BoxGeometry(1.75, 6.2, 1.75), panelMat);
-          buttress.position.set(cx + sx, 4.1, cz + sz);
-          buttress.castShadow = true;
-          group.add(buttress);
+      const upperDeck = new THREE.Mesh(
+        createChamferedFrustumGeometry(6.95, 6.95, 6.65, 6.65, 0.42, 0.26, 0.24),
+        uescDarkMat
+      );
+      upperDeck.position.set(cx, 0.96, cz);
+      upperDeck.receiveShadow = true;
+      group.add(upperDeck);
+
+      // Segmented dark armored bumper ribs flanking all 4 plinth slopes
+      for (const [ox, oz, ry] of [
+        [0, 3.68, 0],
+        [0, -3.68, Math.PI],
+        [3.68, 0, Math.PI / 2],
+        [-3.68, 0, -Math.PI / 2],
+      ] as Array<[number, number, number]>) {
+        const bGrp = new THREE.Group();
+        bGrp.position.set(cx + ox, 0.48, cz + oz);
+        bGrp.rotation.y = ry;
+        for (const px of [-1.45, 0, 1.45]) {
+          const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.96, 0.26), uescDarkMat);
+          bumper.rotation.x = -0.34;
+          bumper.position.x = px;
+          bGrp.add(bumper);
+        }
+        group.add(bGrp);
+      }
+
+      // Recessed Circular Glowing Crimson Emitter Well centered on plinth floor (y = 1.38..1.66m)
+      const wellRim = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.22, 0.26, 24), gunmetalMat);
+      wellRim.position.set(cx, 1.48, cz);
+      group.add(wellRim);
+      const wellCoreRing = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.09, 10, 28), crimsonGlowMat);
+      wellCoreRing.rotation.x = Math.PI / 2;
+      wellCoreRing.position.set(cx, 1.63, cz);
+      group.add(wellCoreRing);
+      const wellInnerGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.06, 20), crimsonGlowMat);
+      wellInnerGlow.position.set(cx, 1.6, cz);
+      group.add(wellInnerGlow);
+
+      // 2. Four Towering Monolithic Deep Navy-Carbon Corner Containment Pillars (y = 1.25..8.35m, Page 13!)
+      for (const sx of [-2.75, 2.75]) {
+        for (const sz of [-2.75, 2.75]) {
+          const pillar = new THREE.Mesh(createRoundedBoxGeometry(1.18, 7.12, 1.18, 0.06, 2), uescNavyMat);
+          pillar.position.set(cx + sx, 4.82, cz + sz);
+          pillar.castShadow = true;
+          pillar.receiveShadow = true;
+          group.add(pillar);
+
+          // Crisp Swiss-Brutalist outer graphic plaques ("UESC // HQ-07" + Crimson hazard slashes) on both outer faces!
+          const plateZ = new THREE.Mesh(new THREE.BoxGeometry(1.06, 6.72, 0.04), pillarGraphicMat);
+          plateZ.position.set(cx + sx, 4.82, cz + sz + (sz > 0 ? 0.595 : -0.595));
+          if (sz < 0) plateZ.rotation.y = Math.PI;
+          group.add(plateZ);
+
+          const plateX = new THREE.Mesh(new THREE.BoxGeometry(0.04, 6.72, 1.06), pillarGraphicMat);
+          plateX.position.set(cx + sx + (sx > 0 ? 0.595 : -0.595), 4.82, cz + sz);
+          group.add(plateX);
+
+          // Corner crimson warning beacon perched atop each monolith pillar (y = 8.40..8.72m)
+          const capPad = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.16, 1.26), uescDarkMat);
+          capPad.position.set(cx + sx, 8.4, cz + sz);
+          group.add(capPad);
+
+          const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.34, 12), crimsonGlowMat);
+          beacon.position.set(cx + sx, 8.64, cz + sz);
+          group.add(beacon);
+          if (sx > 0 && sz > 0) led = beacon;
         }
       }
 
-      // Upper crown collar + antenna spire
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 6.4), uescNavy);
-      crown.position.set(cx, 7.5, cz);
-      crown.castShadow = true;
-      group.add(crown);
+      // 3. Open-Frame Upper Armored Crown Bridge & Splayed Hostile Comm Blade Spires (y = 7.45..9.55m, Page 13!)
+      for (const sz of [-2.75, 2.75]) {
+        const beamZ = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.78, 0.88), uescNavyMat);
+        beamZ.position.set(cx, 7.82, cz + sz);
+        beamZ.castShadow = true;
+        group.add(beamZ);
 
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 3.2, 8), uescDark);
-      spire.position.set(cx, 9.2, cz);
-      group.add(spire);
+        const beamDecal = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.64, 0.04), crownBeamMat);
+        beamDecal.position.set(cx, 7.82, cz + sz + (sz > 0 ? 0.45 : -0.45));
+        if (sz < 0) beamDecal.rotation.y = Math.PI;
+        group.add(beamDecal);
+      }
+      for (const sx of [-2.75, 2.75]) {
+        const beamX = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.78, 4.4), uescNavyMat);
+        beamX.position.set(cx + sx, 7.82, cz);
+        beamX.castShadow = true;
+        group.add(beamX);
 
-      const beaconOrb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 12), crimsonGlow);
-      beaconOrb.position.set(cx, 10.9, cz);
-      group.add(beaconOrb);
+        const beamDecalX = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.64, 4.2), crownBeamMat);
+        beamDecalX.position.set(cx + sx + (sx > 0 ? 0.45 : -0.45), 7.82, cz);
+        group.add(beamDecalX);
+      }
 
-      // Rotating levitating crimson AI Command Prism (dynamic pivot!)
+      // Upper central emitter hub & 4 swept hostile matte-carbon radar blade fins reaching y = ~9.55m!
+      const crossBeamA = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.42, 0.64), uescDarkMat);
+      crossBeamA.position.set(cx, 7.86, cz);
+      group.add(crossBeamA);
+      const crossBeamB = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.42, 5.6), uescDarkMat);
+      crossBeamB.position.set(cx, 7.86, cz);
+      group.add(crossBeamB);
+
+      const upperEmitter = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.52, 0.56, 16), gunmetalMat);
+      upperEmitter.position.set(cx, 7.98, cz);
+      group.add(upperEmitter);
+
+      for (let fi = 0; fi < 4; fi++) {
+        const ang = (fi * Math.PI) / 2 + Math.PI / 4;
+        const finPivot = new THREE.Group();
+        finPivot.position.set(cx, 8.22, cz);
+        finPivot.rotation.y = ang;
+
+        const blade = new THREE.Mesh(createChamferedFrustumGeometry(0.14, 0.58, 0.04, 0.14, 1.48, 0.02, 0.01), uescDarkMat);
+        blade.position.set(0, 0, 0.78);
+        blade.rotation.x = 0.28;
+        blade.castShadow = true;
+        finPivot.add(blade);
+        group.add(finPivot);
+      }
+
+      // 4. Open Containment Cage: 4 Vertical Glowing Crimson Laser Rods + Twin Horizontal Steel Containment Rings (Page 13!)
+      for (const [rx, rz] of [
+        [-1.48, -1.48],
+        [1.48, -1.48],
+        [1.48, 1.48],
+        [-1.48, 1.48],
+      ]) {
+        const laserRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 6.0, 10), crimsonGlowMat);
+        laserRod.position.set(cx + rx, 4.65, cz + rz);
+        group.add(laserRod);
+
+        for (const capY of [1.66, 7.64]) {
+          const capSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 10), gunmetalMat);
+          capSocket.position.set(cx + rx, capY, cz + rz);
+          group.add(capSocket);
+        }
+      }
+
+      // Twin horizontal matte-carbon/gunmetal containment rings bracketing the levitating crimson crystal
+      for (const ringY of [4.38, 4.92]) {
+        const cageRing = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.11, 10, 32), gunmetalMat);
+        cageRing.rotation.x = Math.PI / 2;
+        cageRing.position.set(cx, ringY, cz);
+        group.add(cageRing);
+      }
+      // 4 radial struts anchoring the containment rings to the corner pillars
+      for (let si = 0; si < 4; si++) {
+        const ang = (si * Math.PI) / 2 + Math.PI / 4;
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.68, 1.45), uescDarkMat);
+        strut.position.set(cx + Math.sin(ang) * 2.55, 4.65, cz + Math.cos(ang) * 2.55);
+        strut.rotation.y = ang;
+        group.add(strut);
+      }
+
+      // 5. Levitating Faceted Signal-Crimson AI Command Octahedron Crystal (dynamic animPart at y = 4.6m!)
       const corePrism = new THREE.Group();
       corePrism.position.set(cx, 4.6, cz);
       corePrism.userData.dynamic = true;
-      const oct = new THREE.Mesh(new THREE.OctahedronGeometry(1.55, 0), crimsonGlow);
-      corePrism.add(oct);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.14, 10, 24), uescNavy);
-      ring.rotation.x = Math.PI * 0.35;
-      corePrism.add(ring);
+
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.48, 0), crystalMat);
+      crystal.scale.set(0.86, 1.42, 0.86);
+      corePrism.add(crystal);
+
+      // Subtle floating equatorial crimson plasma halo right around the crystal waist
+      const crystalHalo = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.045, 8, 28), crimsonGlowMat);
+      crystalHalo.rotation.x = Math.PI * 0.42;
+      corePrism.add(crystalHalo);
+
       group.add(corePrism);
       animPart = corePrism;
-
-      const hqLed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 0.2), crimsonGlow);
-      hqLed.position.set(cx, 7.5, cz + 3.25);
-      group.add(hqLed);
-      led = hqLed;
     } else if (type === 'uesc_power_relay') {
       // =========================================================================
       // WAR-EFFORT PHASE 3: UESC POWER RELAY (PR-07) — 2×2 footprint, ~5.8m tall
@@ -21870,7 +22018,7 @@ export class WorldRenderer {
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
       missile_silo: { azimuthDeg: 142, elev: 0.48, zoom: 1.54 },
       point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
-      uesc_command_core: { azimuthDeg: 34, elev: 0.34, zoom: 1.55 },
+      uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
       uesc_power_relay: { azimuthDeg: 34, elev: 0.36, zoom: 1.55 },
       uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },
       // Architecture
