@@ -4214,3 +4214,98 @@ export function createPR07BaseFaceTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * EX-07 UESC Forward Node Extractor sloped navy-carbon upper armor skirt faceplate
+ * (bold stark white "EX-07", "UESC // SEIZURE RIG", corner "+" marks, Signal Crimson 45° hazard flanks).
+ */
+export function createEX07SkirtTexture(variant: 'front' | 'stripes'): THREE.CanvasTexture {
+  const key = `marathon_ex07_skirt_${variant}_v1`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 224;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#2a374d');
+  grad.addColorStop(0.55, '#1f2a3d');
+  grad.addColorStop(1, '#161f2e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, W - 12, H - 12);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 8) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(26, 28);
+  drawPlus(W - 26, 28);
+
+  if (variant === 'front') {
+    // Crisp Signal-Crimson 45° diagonal hazard slash flanks on far left & far right edges
+    const drawCrimsonEdge = (bx: number, bw: number) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx, 118, bw, 76);
+      ctx.clip();
+      ctx.fillStyle = MARATHON_PALETTE.crimson;
+      for (let x = bx - 90; x < bx + bw + 90; x += 26) {
+        ctx.beginPath();
+        ctx.moveTo(x, 194);
+        ctx.lineTo(x + 13, 194);
+        ctx.lineTo(x + 13 + 46, 118);
+        ctx.lineTo(x + 46, 118);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    drawCrimsonEdge(14, 72);
+    drawCrimsonEdge(W - 86, 72);
+
+    // Bold stark white "EX-07" + "UESC // SEIZURE RIG" centered (Page 15!)
+    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+    ctx.font = '900 84px "Segoe UI", "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EX-07', W * 0.5, 96);
+
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.86)';
+    ctx.font = '800 22px Consolas, "Courier New", monospace';
+    ctx.fillText('UESC // SEIZURE RIG', W * 0.5, 162);
+    ctx.textAlign = 'left';
+  } else {
+    // Full-width Signal-Crimson diagonal hazard stripe band for rear/side beveled skirts (Page 15 Back View!)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(18, 92, W - 36, 86);
+    ctx.clip();
+    ctx.fillStyle = MARATHON_PALETTE.crimson;
+    for (let x = -120; x < W + 120; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 178);
+      ctx.lineTo(x + 16, 178);
+      ctx.lineTo(x + 16 + 56, 92);
+      ctx.lineTo(x + 56, 92);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

@@ -113,6 +113,7 @@ import {
   createHQ07CrownBeamTexture,
   createHQ07PillarTexture,
   createPR07BaseFaceTexture,
+  createEX07SkirtTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -18325,71 +18326,233 @@ export class WorldRenderer {
       }
     } else if (type === 'uesc_node_extractor') {
       // =========================================================================
-      // WAR-EFFORT PHASE 3: UESC FORWARD NODE EXTRACTOR (EX-07) — 3×3 centered footprint
+      // WAR-EFFORT ASSET 14/15: UESC FORWARD NODE EXTRACTOR (EX-07) — 3×3 centered (~6.4m tall)
+      // Faithful Marathon Graphic Realism hostile drop-drill seizure rig (Concept Sheet Page 15)
       // Local X: [-3.0..+3.0] (cx = 0), Local Z: [-3.0..+3.0] (cz = 0)
       // =========================================================================
-      const uescDark = new THREE.MeshStandardMaterial({ color: '#141925', roughness: 0.48, metalness: 0.58 });
-      const uescNavy = new THREE.MeshStandardMaterial({ color: '#1d2d52', roughness: 0.42, metalness: 0.42 });
-      const crimsonGlow = new THREE.MeshStandardMaterial({
-        color: '#ff2255',
+      const uescDarkMat = new THREE.MeshStandardMaterial({ color: '#141a25', roughness: 0.48, metalness: 0.64 });
+      const uescNavyMat = new THREE.MeshStandardMaterial({ color: '#212d42', roughness: 0.42, metalness: 0.48 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b3544', roughness: 0.34, metalness: 0.78 });
+      const augerSteelMat = new THREE.MeshStandardMaterial({ color: '#616d7c', roughness: 0.28, metalness: 0.84 });
+      const chromeMatLocal = new THREE.MeshStandardMaterial({ color: '#a8b4c2', roughness: 0.2, metalness: 0.88 });
+      const crimsonGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ff2b59',
         emissive: '#e62e4d',
-        emissiveIntensity: 1.85,
-        roughness: 0.2,
+        emissiveIntensity: 2.3,
+        roughness: 0.14,
       });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#161c28',
-        fg: '#eceff2',
-        accent: '#e62e4d',
-        code: 'EX-07',
-        subcode: 'UESC // RIG',
-        stripes: true,
+      const skirtFrontMat = new THREE.MeshStandardMaterial({
+        map: createEX07SkirtTexture('front'),
+        roughness: 0.4,
+        metalness: 0.42,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.3 });
+      const skirtStripeMat = new THREE.MeshStandardMaterial({
+        map: createEX07SkirtTexture('stripes'),
+        roughness: 0.4,
+        metalness: 0.42,
+      });
 
-      // 4 heavy splayed drop-pod legs straddling the contested ore node
-      for (const sx of [-1.85, 1.85]) {
-        for (const sz of [-1.85, 1.85]) {
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.45, 1.05), uescDark);
-          foot.position.set(sx, 0.225, sz);
-          group.add(foot);
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.6, 0.55), uescNavy);
-          leg.position.set(sx * 0.76, 1.9, sz * 0.76);
-          leg.rotation.z = sx > 0 ? 0.24 : -0.24;
-          leg.rotation.x = sz > 0 ? -0.24 : 0.24;
-          leg.castShadow = true;
-          group.add(leg);
+      // Helper for crisp 3D diagonal hydraulic struts
+      const addRigStrut = (
+        parent: THREE.Object3D,
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        rTop: number,
+        rBot: number,
+        mat: THREE.Material,
+        segs = 8
+      ) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        if (len < 1e-4) return;
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, segs), mat);
+        m.position.copy(a).addScaledVector(dir, 0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        m.castShadow = true;
+        parent.add(m);
+      };
+
+      // 1. Four Tall Splayed Articulated Hydraulic Seizure Legs straddling the ore deposit (Page 15!)
+      for (let li = 0; li < 4; li++) {
+        const ang = (li * Math.PI) / 2 + Math.PI / 4;
+        const legGrp = new THREE.Group();
+        legGrp.rotation.y = ang;
+
+        // Heavy clamping steel ground anchor footpad at r = 2.55m
+        const footBase = new THREE.Mesh(createChamferedFrustumGeometry(0.76, 0.94, 0.56, 0.68, 0.22, 0.1, 0.08), uescDarkMat);
+        footBase.position.set(0, 0, 2.56);
+        footBase.castShadow = true;
+        footBase.receiveShadow = true;
+        legGrp.add(footBase);
+
+        // Twin forward anchor claws biting into the soil
+        for (const cxOff of [-0.22, 0.22]) {
+          const claw = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.34), gunmetalMat);
+          claw.position.set(cxOff, 0.08, 3.02);
+          legGrp.add(claw);
         }
+
+        const ankleJoint = new THREE.Vector3(0, 0.24, 2.52);
+        const kneeJoint = new THREE.Vector3(0, 2.38, 1.82);
+        const hipMount = new THREE.Vector3(0, 3.48, 1.38);
+
+        // Main heavy lower navy-carbon armored leg beam (ankle -> knee)
+        addRigStrut(legGrp, ankleJoint, kneeJoint, 0.21, 0.24, uescNavyMat, 6);
+        // Parallel outer hydraulic recoil damper cylinder & chrome piston rod (Page 15 Hero!)
+        const pTop = new THREE.Vector3(0, 2.28, 2.08);
+        const pMid = new THREE.Vector3(0, 1.32, 2.42);
+        const pBot = new THREE.Vector3(0, 0.36, 2.74);
+        addRigStrut(legGrp, pTop, pMid, 0.09, 0.09, gunmetalMat, 10);
+        addRigStrut(legGrp, pMid, pBot, 0.05, 0.05, chromeMatLocal, 10);
+
+        // Heavy cylindrical articulated knee drum
+        const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.56, 12), uescDarkMat);
+        kneeDrum.rotation.z = Math.PI / 2;
+        kneeDrum.position.copy(kneeJoint);
+        legGrp.add(kneeDrum);
+
+        // Upper armored hip strut angling sharply into suspended hull underside (knee -> hip)
+        addRigStrut(legGrp, kneeJoint, hipMount, 0.23, 0.21, uescNavyMat, 6);
+        // Inner dark bracing link strut
+        addRigStrut(legGrp, new THREE.Vector3(0, 2.18, 1.56), new THREE.Vector3(0, 3.22, 1.02), 0.08, 0.08, uescDarkMat, 8);
+
+        group.add(legGrp);
       }
 
-      // Upper armored extractor chassis
-      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 3.4), panelMat);
-      upperBody.position.set(0, 4.4, 0);
-      upperBody.castShadow = true;
-      group.add(upperBody);
+      // 2. Suspended Aggressive Faceted Octagonal Armored Seizure Hull (y = 3.45..4.88m, Page 15!)
+      const lowerHull = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.2, 3.2, 3.74, 3.74, 0.44, 0.78, 0.9),
+        uescDarkMat
+      );
+      lowerHull.position.set(0, 3.45, 0);
+      lowerHull.castShadow = true;
+      group.add(lowerHull);
 
-      const topBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 1.2, 8), crimsonGlow);
-      topBeacon.position.set(0, 6.0, 0);
-      group.add(topBeacon);
+      const skirtH = 0.88;
+      const upperSkirt = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.74, 3.74, 3.16, 3.16, skirtH, 0.9, 0.74),
+        uescNavyMat
+      );
+      upperSkirt.position.set(0, 3.88, 0);
+      upperSkirt.castShadow = true;
+      upperSkirt.receiveShadow = true;
+      group.add(upperSkirt);
 
-      // Spinning central bore drill auger driving straight down into the deposit (dynamic pivot!)
+      // Sloped Swiss-brutalist hostile faceplates around the octagonal skirt ("EX-07 UESC // SEIZURE RIG" + Crimson stripes!)
+      const skirtSlope = Math.atan2(0.29, skirtH);
+      const skirtMidDist = (3.74 + 3.16) * 0.25 + 0.02;
+      const skirtMidY = 3.88 + skirtH * 0.5;
+      const skirtSlantH = Math.hypot(0.29, skirtH) - 0.04;
+
+      const skirtFaces: Array<[number, number, number, THREE.Material]> = [
+        [0, skirtMidDist, 0, skirtFrontMat],              // Front (+Z): EX-07 UESC // SEIZURE RIG
+        [0, -skirtMidDist, Math.PI, skirtStripeMat],      // Rear (-Z): Full crimson diagonal stripes (Page 15 Back!)
+        [-skirtMidDist, 0, -Math.PI / 2, skirtFrontMat],  // Left (-X): EX-07 UESC // SEIZURE RIG
+        [skirtMidDist, 0, Math.PI / 2, skirtStripeMat],   // Right (+X): Full crimson diagonal stripes
+      ];
+      for (const [ox, oz, ry, mat] of skirtFaces) {
+        const sGrp = new THREE.Group();
+        sGrp.position.set(ox, skirtMidY, oz);
+        sGrp.rotation.y = ry;
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(1.94, skirtSlantH, 0.04), mat);
+        plate.rotation.x = -skirtSlope;
+        sGrp.add(plate);
+        group.add(sGrp);
+      }
+
+      // Roof deck cap (y = 4.74..4.98m)
+      const roofDeck = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.1, 3.1, 2.55, 2.55, 0.24, 0.72, 0.6),
+        uescDarkMat
+      );
+      roofDeck.position.set(0, 4.74, 0);
+      group.add(roofDeck);
+
+      // 3. Ominous Underside Drive Housing & Glowing Signal-Crimson Containment Halo Ring (y = 2.95..3.48m, Page 15!)
+      const driveHub = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 0.88, 0.56, 20), gunmetalMat);
+      driveHub.position.set(0, 3.22, 0);
+      group.add(driveHub);
+
+      const coreHalo = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.095, 10, 28), crimsonGlowMat);
+      coreHalo.rotation.x = Math.PI / 2;
+      coreHalo.position.set(0, 3.14, 0);
+      group.add(coreHalo);
+      led = coreHalo;
+
+      // 4. Rooftop Dual Angled Drop-Pod Retro-Thruster Cans & Tall Glowing Crimson Beacon Mast (y = 4.88..6.42m, Page 15!)
+      for (const [tx, tz, rz] of [
+        [-0.86, -0.32, 0.42],
+        [0.86, -0.32, -0.42],
+      ]) {
+        const podGrp = new THREE.Group();
+        podGrp.position.set(tx, 5.12, tz);
+        podGrp.rotation.z = rz;
+        podGrp.rotation.x = -0.22;
+
+        const podCan = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.76, 14), uescNavyMat);
+        podCan.castShadow = true;
+        podGrp.add(podCan);
+
+        const podNozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.16, 14), uescDarkMat);
+        podNozzle.position.y = 0.42;
+        podGrp.add(podNozzle);
+
+        group.add(podGrp);
+      }
+
+      // Central sensor dome + tall vertical crimson telemetry beacon mast reaching ~6.42m!
+      const roofHub = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.68, 0.34, 14), gunmetalMat);
+      roofHub.position.set(0, 5.1, 0.18);
+      group.add(roofHub);
+
+      const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.92, 10), uescDarkMat);
+      mastPole.position.set(0, 5.66, 0.18);
+      group.add(mastPole);
+
+      const mastBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.38, 12), crimsonGlowMat);
+      mastBeacon.position.set(0, 6.24, 0.18);
+      group.add(mastBeacon);
+
+      // 5. Massive Central Spinning Helical Steel Corkscrew Drill Auger (dynamic animPart! y = 0.25..3.05m)
       const auger = new THREE.Group();
-      auger.position.set(0, 1.8, 0);
+      auger.position.set(0, 0, 0);
       auger.userData.dynamic = true;
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.22, 3.2, 8), uescDark);
-      auger.add(shaft);
-      for (const ay of [-1.0, -0.35, 0.3, 0.95]) {
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 0.3), crimsonGlow);
-        fin.position.y = ay;
-        fin.rotation.y = ay * 1.4;
-        auger.add(fin);
+
+      // Upper cylindrical drill drive chuck & tapered hardened steel auger core
+      const upperShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 1.05, 14), gunmetalMat);
+      upperShaft.position.y = 2.52;
+      upperShaft.castShadow = true;
+      auger.add(upperShaft);
+
+      const coreCone = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.05, 1.85, 16), uescDarkMat);
+      coreCone.position.y = 1.2;
+      coreCone.castShadow = true;
+      auger.add(coreCone);
+
+      // True 3D Helical Tapering Steel Corkscrew Screw Flighting (3.5 turns from tip y=0.35 up to y=2.18!)
+      const helixPts: THREE.Vector3[] = [];
+      const helixSteps = 64;
+      const turns = 3.5;
+      for (let hi = 0; hi <= helixSteps; hi++) {
+        const t = hi / helixSteps; // 0 = bottom drill point, 1 = top wide blade
+        const theta = t * Math.PI * 2 * turns;
+        const rad = 0.1 + t * 0.62;
+        const hy = 0.38 + t * 1.78;
+        helixPts.push(new THREE.Vector3(Math.cos(theta) * rad, hy, Math.sin(theta) * rad));
       }
+      const helixCurve = new THREE.CatmullRomCurve3(helixPts);
+      const helixTube = new THREE.Mesh(new THREE.TubeGeometry(helixCurve, 72, 0.085, 8, false), augerSteelMat);
+      helixTube.castShadow = true;
+      auger.add(helixTube);
+
+      // Secondary inner bevel ridge giving the auger blade unmistakable industrial bite
+      const innerHelixPts = helixPts.map((p) => new THREE.Vector3(p.x * 0.72, p.y - 0.04, p.z * 0.72));
+      const innerCurve = new THREE.CatmullRomCurve3(innerHelixPts);
+      const innerBlade = new THREE.Mesh(new THREE.TubeGeometry(innerCurve, 56, 0.065, 6, false), gunmetalMat);
+      auger.add(innerBlade);
+
       group.add(auger);
       animPart = auger;
-
-      const exLed = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.18, 0.18), crimsonGlow);
-      exLed.position.set(0, 4.4, 1.72);
-      group.add(exLed);
-      led = exLed;
     } else if (type === 'refinery') {
       // =========================================================================
       // 2.6 PETRO-BIO SEPARATOR (PB-30) — ~14m tall, 7.5m wide, 9m long (4x5 footprint)
@@ -22174,7 +22337,7 @@ export class WorldRenderer {
       point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
       uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
       uesc_power_relay: { azimuthDeg: -38, elev: 0.24, zoom: 1.52 },
-      uesc_node_extractor: { azimuthDeg: 34, elev: 0.38, zoom: 1.55 },
+      uesc_node_extractor: { azimuthDeg: -38, elev: 0.24, zoom: 1.48 },
       // Architecture
       foundation: { azimuthDeg: 38, elev: 0.68, zoom: 1.5 },
       ramp: { azimuthDeg: 52, elev: 0.48, zoom: 1.54 },
