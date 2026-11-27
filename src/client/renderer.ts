@@ -95,6 +95,8 @@ import {
   createDT01BaseFaceTexture,
   createDT01CowlTexture,
   createDT01SideCradleTexture,
+  createDT02BreechCheekTexture,
+  createDT02PlinthFaceTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -15962,91 +15964,383 @@ export class WorldRenderer {
       animPart = headPivot;
     } else if (type === 'turret_rail') {
       // =========================================================================
-      // WAR-EFFORT PHASE 2: HEAVY RAIL TURRET (DT-02) — 3×3 footprint
+      // WAR-EFFORT ASSET 02/15: HEAVY RAIL TURRET (DT-02) — 3×3 footprint (~4.3m tall)
+      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 3)
       // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
-      // Back belt IN port at (lx=1 -> x=2.0, z=+5.0)
+      // Back belt IN port at (lx=1 -> x=+2.0, z=+5.0) dead-center on rear armor wall
       // =========================================================================
+      hasCustomBeltPorts = true;
       const cx = 2.0;
       const cz = 2.0;
-      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.45, metalness: 0.58 });
-      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.38, metalness: 0.75 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
-      const cyanGlowMat = new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
-        emissive: '#0284c7',
-        emissiveIntensity: 1.5,
-        roughness: 0.2,
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1a2029', roughness: 0.48, metalness: 0.6 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#333d4a', roughness: 0.44, metalness: 0.44 });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#242c38', roughness: 0.36, metalness: 0.72 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#8e9ba9', roughness: 0.25, metalness: 0.8 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.22 });
+      const bioGlowMat = new THREE.MeshStandardMaterial({
+        color: '#22ebd0',
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.9,
+        roughness: 0.18,
       });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
-      const panelTex = createMarathonPanelTexture({
-        bg: '#1c2330',
-        fg: MARATHON_PALETTE.chalkWhite,
-        accent: '#38bdf8',
-        code: 'DT-02',
-        subcode: 'CYBERACME // RAIL',
-        stripes: true,
+      const cyanRailGlowMat = new THREE.MeshStandardMaterial({
+        color: '#5eead4',
+        emissive: '#14b8a6',
+        emissiveIntensity: 2.1,
+        roughness: 0.15,
       });
-      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+      const breechCheekMat = new THREE.MeshStandardMaterial({
+        map: createDT02BreechCheekTexture(),
+        roughness: 0.24,
+        metalness: 0.12,
+      });
+      const plinthVentMat = new THREE.MeshStandardMaterial({
+        map: createDT02PlinthFaceTexture('vent'),
+        roughness: 0.44,
+        metalness: 0.38,
+      });
+      const plinthRearMat = new THREE.MeshStandardMaterial({
+        map: createDT02PlinthFaceTexture('rear'),
+        roughness: 0.44,
+        metalness: 0.38,
+      });
 
-      const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.85, 5.1), carbonMat);
-      baseSlab.position.set(cx, 0.425, cz);
-      baseSlab.castShadow = true;
-      baseSlab.receiveShadow = true;
-      group.add(baseSlab);
+      // 1. Heavy flared matte-carbon octagonal base apron (y = 0.00..0.30m)
+      const baseApron = new THREE.Mesh(
+        createChamferedFrustumGeometry(5.55, 5.55, 5.22, 5.22, 0.3, 1.15, 1.05),
+        darkCarbonMat
+      );
+      baseApron.position.set(cx, 0, cz);
+      baseApron.castShadow = true;
+      baseApron.receiveShadow = true;
+      group.add(baseApron);
 
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 2.05, 1.35, 8), panelMat);
-      collar.position.set(cx, 1.5, cz);
-      collar.castShadow = true;
-      group.add(collar);
+      // 2. Main sloped heavy octagonal armored pedestal bunker (y = 0.28..1.58m)
+      const plinthH = 1.3;
+      const plinthBody = new THREE.Mesh(
+        createChamferedFrustumGeometry(5.1, 5.1, 3.88, 3.88, plinthH, 1.04, 0.78),
+        slateArmorMat
+      );
+      plinthBody.position.set(cx, 0.28, cz);
+      plinthBody.castShadow = true;
+      plinthBody.receiveShadow = true;
+      group.add(plinthBody);
 
-      // Rear belt ammo feed chute aligned to back lx=1 (x = 2.0, z = 4.6)
-      const feedChute = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 0.88), darkSteelMat);
-      feedChute.position.set(cx, 0.85, 4.54);
-      group.add(feedChute);
-      const feedLip = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.24, 0.24), orangeMat);
-      feedLip.position.set(cx, 1.38, 4.92);
-      group.add(feedLip);
+      // 3. Four heavy structural diagonal corner buttress legs & lock-tab pylons (Page 3 Hero 3/4)
+      const buttressCorners: Array<[number, number, number]> = [
+        [-1, -1, Math.PI * 0.25],
+        [1, -1, -Math.PI * 0.25],
+        [1, 1, -Math.PI * 0.75],
+        [-1, 1, Math.PI * 0.75],
+      ];
+      for (const [sx, sz, ry] of buttressCorners) {
+        const legGrp = new THREE.Group();
+        legGrp.position.set(cx + sx * 2.02, 0, cz + sz * 2.02);
+        legGrp.rotation.y = ry;
 
-      // Rotating Heavy Electromagnetic Railgun Head (dynamic pivot!)
-      const headPivot = new THREE.Group();
-      headPivot.position.set(cx, 2.55, cz);
-      headPivot.userData.dynamic = true;
+        // Ground stabilizer foot pad
+        const foot = new THREE.Mesh(createChamferedFrustumGeometry(0.92, 0.92, 0.72, 0.74, 0.28, 0.14, 0.1), darkCarbonMat);
+        foot.position.set(0, 0, -0.18);
+        foot.castShadow = true;
+        legGrp.add(foot);
 
-      const breech = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.25, 2.45), chalkMat);
-      breech.position.set(0, 0.45, -0.3);
-      breech.castShadow = true;
-      headPivot.add(breech);
+        // Angled heavy armored leg rib leaning inward into bunker corner
+        const rib = new THREE.Mesh(createRoundedBoxGeometry(0.68, 1.24, 0.54, 0.06, 2), slateArmorMat);
+        rib.position.set(0, 0.72, 0.04);
+        rib.rotation.x = 0.34;
+        rib.castShadow = true;
+        legGrp.add(rib);
 
-      const capacitorBack = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.95, 0.85), darkSteelMat);
-      capacitorBack.position.set(0, 0.52, -1.68);
-      headPivot.add(capacitorBack);
+        // Recessed dark vertical spine channel + metallic lock-tab badge on outer face
+        const spine = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.06, 0.1), darkCarbonMat);
+        spine.position.set(0, 0.72, -0.22);
+        spine.rotation.x = 0.34;
+        legGrp.add(spine);
 
-      // Twin long electromagnetic accelerator rails pointing +Z
-      for (const rx of [-0.36, 0.36]) {
-        const railBody = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.46, 3.45), darkSteelMat);
-        railBody.position.set(rx, 0.5, 1.85);
-        railBody.castShadow = true;
-        headPivot.add(railBody);
+        const capClamp = new THREE.Mesh(createRoundedBoxGeometry(0.56, 0.22, 0.44, 0.04, 2), gunmetalMat);
+        capClamp.position.set(0, 1.38, 0.22);
+        legGrp.add(capClamp);
 
-        const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 3.25), cyanGlowMat);
-        railGlow.position.set(rx * 0.62, 0.5, 1.88);
-        headPivot.add(railGlow);
+        group.add(legGrp);
       }
 
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.24, 1.5), orangeMat);
-      crown.position.set(0, 1.18, -0.2);
-      headPivot.add(crown);
+      // 4. Sloped armor wall faceplates + Glowing Bio-Teal Capacitor Status Vent Bays (-X, +X, -Z)
+      const wallSlope = Math.atan2(0.61, plinthH); // ~0.438 rad
+      const wallMidDist = (5.1 + 3.88) * 0.25 + 0.02; // ~2.265m
+      const wallMidY = 0.28 + plinthH * 0.5;
+      const wallSlantH = Math.hypot(0.61, plinthH) - 0.08;
+
+      const ventSides: Array<[number, number, number]> = [
+        [-wallMidDist, 0, -Math.PI / 2], // -X face (Hero 3/4 left face!)
+        [wallMidDist, 0, Math.PI / 2],   // +X face
+        [0, -wallMidDist, Math.PI],      // -Z face
+      ];
+      for (const [ox, oz, ry] of ventSides) {
+        const sideGrp = new THREE.Group();
+        sideGrp.position.set(cx + ox, wallMidY, cz + oz);
+        sideGrp.rotation.y = ry;
+
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.58, wallSlantH, 0.04), plinthVentMat);
+        plate.rotation.x = -wallSlope;
+        sideGrp.add(plate);
+
+        // Recessed Bio-Teal illuminated louvered capacitor vent housing (clean depth separation, zero z-fighting)
+        const ventPivot = new THREE.Group();
+        ventPivot.rotation.x = -wallSlope;
+        ventPivot.position.set(0, -0.04, 0.055);
+
+        const ventFrame = new THREE.Mesh(createRoundedBoxGeometry(1.54, 0.72, 0.1, 0.04, 2), darkCarbonMat);
+        ventPivot.add(ventFrame);
+        const ventGlowBack = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.5, 0.02), bioGlowMat);
+        ventGlowBack.position.set(0, 0, 0.062);
+        ventPivot.add(ventGlowBack);
+        // Horizontal dark cooling louver slats sitting cleanly proud of the glowing capacitor core
+        for (let li = -2; li <= 2; li++) {
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.042, 0.04), darkCarbonMat);
+          slat.position.set(0, li * 0.092, 0.092);
+          ventPivot.add(slat);
+        }
+        // Vertical outer trim posts framing the louver slats cleanly
+        for (const vx of [-0.68, 0.68]) {
+          const vPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.06), darkCarbonMat);
+          vPost.position.set(vx, 0, 0.085);
+          ventPivot.add(vPost);
+        }
+        sideGrp.add(ventPivot);
+        group.add(sideGrp);
+      }
+
+      // Rear (+Z) armor wall framing the centered conveyor belt intake
+      const rearWallGrp = new THREE.Group();
+      rearWallGrp.position.set(cx, wallMidY, cz + wallMidDist);
+      const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(2.58, wallSlantH, 0.04), plinthRearMat);
+      rearPlate.rotation.x = -wallSlope;
+      rearWallGrp.add(rearPlate);
+      group.add(rearWallGrp);
+
+      // 5. Centered Rear (+Z) Signal Orange Conveyor Belt Ordnance Intake Chute (lx=1 -> x=2.0, z=4.55..4.95)
+      const chuteGrp = new THREE.Group();
+      chuteGrp.position.set(cx, 0, 4.46);
+      const chuteBody = new THREE.Mesh(createRoundedBoxGeometry(1.66, 1.24, 0.86, 0.07, 2), darkCarbonMat);
+      chuteBody.position.set(0, 0.84, -0.08);
+      chuteBody.castShadow = true;
+      chuteGrp.add(chuteBody);
+      // Sloped armored fairing hood tying chute into sloped plinth wall
+      const chuteHood = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.28, 0.56), slateArmorMat);
+      chuteHood.position.set(0, 1.44, -0.34);
+      chuteHood.rotation.x = 0.42;
+      chuteGrp.add(chuteHood);
+      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.92, 0.72), deepVoidMat);
+      chuteVoid.position.set(0, 0.84, 0.06);
+      chuteGrp.add(chuteVoid);
+      // Bold Signal Orange (#f97316) chamfered U-collar bezel
+      const chuteTop = new THREE.Mesh(createRoundedBoxGeometry(1.52, 0.14, 0.24, 0.04, 2), orangeMat);
+      chuteTop.position.set(0, 1.36, 0.32);
+      chuteGrp.add(chuteTop);
+      const chuteBot = new THREE.Mesh(createRoundedBoxGeometry(1.52, 0.12, 0.24, 0.04, 2), orangeMat);
+      chuteBot.position.set(0, 0.34, 0.32);
+      chuteGrp.add(chuteBot);
+      for (const sx of [-0.69, 0.69]) {
+        const chuteSide = new THREE.Mesh(createRoundedBoxGeometry(0.15, 1.12, 0.24, 0.04, 2), orangeMat);
+        chuteSide.position.set(sx, 0.85, 0.32);
+        chuteGrp.add(chuteSide);
+      }
+      // Internal chrome transfer roller
+      const chuteRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.22, 12), steelMat);
+      chuteRoller.rotation.z = Math.PI / 2;
+      chuteRoller.position.set(0, 0.54, 0.24);
+      chuteGrp.add(chuteRoller);
+      group.add(chuteGrp);
+
+      // 6. Upper Bunker Deck Cap with Glowing Bio-Teal Perimeter Accent Strips & Lock-Tabs (y = 1.56..1.76m)
+      const topDeck = new THREE.Mesh(
+        createChamferedFrustumGeometry(3.84, 3.84, 3.6, 3.6, 0.14, 0.76, 0.72),
+        darkCarbonMat
+      );
+      topDeck.position.set(cx, 1.56, cz);
+      group.add(topDeck);
+
+      // Crisp glowing Bio-Teal edge accent light bars along the 4 deck edges
+      const deckStripOffsets: Array<[number, number, number]> = [
+        [0, -1.86, 0],
+        [0, 1.86, 0],
+        [-1.86, 0, Math.PI / 2],
+        [1.86, 0, Math.PI / 2],
+      ];
+      for (const [dx, dz, ry] of deckStripOffsets) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.055, 0.06), bioGlowMat);
+        strip.position.set(cx + dx, 1.62, cz + dz);
+        strip.rotation.y = ry;
+        group.add(strip);
+      }
+
+      // 7. Heavy Machined Precision Slewing Bearing Ring & Turntable Collar (y = 1.68..2.34m)
+      const slewFlange = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.68, 0.18, 28), darkCarbonMat);
+      slewFlange.position.set(cx, 1.77, cz);
+      slewFlange.castShadow = true;
+      group.add(slewFlange);
+
+      const slewGear = new THREE.Mesh(new THREE.CylinderGeometry(1.46, 1.5, 0.2, 28), steelMat);
+      slewGear.position.set(cx, 1.96, cz);
+      group.add(slewGear);
+
+      const slewCrown = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.44, 0.26, 24), gunmetalMat);
+      slewCrown.position.set(cx, 2.18, cz);
+      slewCrown.castShadow = true;
+      group.add(slewCrown);
+
+      // 8. Rotating Heavy Electromagnetic Railgun Head (dynamic pivot at y = 2.34m, barrels point +Z!)
+      const headPivot = new THREE.Group();
+      headPivot.position.set(cx, 2.34, cz);
+      headPivot.userData.dynamic = true;
+
+      // Dark matte-carbon yoke cradle & trunnion base
+      const yokeBase = new THREE.Mesh(createChamferedFrustumGeometry(2.08, 2.38, 1.88, 2.12, 0.42, 0.24, 0.2), darkCarbonMat);
+      yokeBase.position.set(0, 0, -0.18);
+      yokeBase.castShadow = true;
+      headPivot.add(yokeBase);
+
+      // Central matte-carbon breech block housing the rail accelerator core
+      const coreBreech = new THREE.Mesh(createRoundedBoxGeometry(1.16, 1.24, 2.32, 0.08, 2), gunmetalMat);
+      coreBreech.position.set(0, 0.92, -0.22);
+      coreBreech.castShadow = true;
+      headPivot.add(coreBreech);
+
+      // Twin sculpted glossy Chalk-White ceramic armored breech cheek pods ("DT-02 + CYBERACME // RAIL")
+      for (const sx of [-1, 1]) {
+        const cheekGrp = new THREE.Group();
+        cheekGrp.position.set(sx * 0.86, 0.96, -0.28);
+
+        // Main angular chalk-white ceramic armor housing
+        const cheekShell = new THREE.Mesh(createRoundedBoxGeometry(0.62, 1.28, 2.28, 0.09, 2), chalkMat);
+        cheekShell.castShadow = true;
+        cheekShell.receiveShadow = true;
+        cheekGrp.add(cheekShell);
+
+        // Sloped forward nose bevel on each cheek shroud
+        const cheekNose = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.96, 0.56, 0.06, 2), chalkMat);
+        cheekNose.position.set(-sx * 0.04, -0.06, 1.16);
+        cheekNose.rotation.x = 0.28;
+        cheekGrp.add(cheekNose);
+
+        // Outer Swiss stencil graphic plate ("DT-02 + CYBERACME // RAIL")
+        const stencilPlate = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.06, 1.72), breechCheekMat);
+        stencilPlate.position.set(sx * 0.315, 0.02, -0.04);
+        cheekGrp.add(stencilPlate);
+
+        // Dark recessed rear cooling louvers cleanly positioned behind the cheek stencil plaque
+        for (let vi = 0; vi < 4; vi++) {
+          const vent = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.055), darkCarbonMat);
+          vent.position.set(sx * 0.31, -0.44, -0.96 + vi * 0.11);
+          cheekGrp.add(vent);
+        }
+        headPivot.add(cheekGrp);
+      }
+
+      // Glossy Chalk-White upper bridge arch / overhead recoil spine connecting both cheeks
+      const topArch = new THREE.Mesh(createRoundedBoxGeometry(1.88, 0.34, 1.98, 0.07, 2), chalkMat);
+      topArch.position.set(0, 1.66, -0.24);
+      topArch.castShadow = true;
+      headPivot.add(topArch);
+
+      // Dark carbon central dorsal cooling spine & carry handle rail
+      const dorsalSpine = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.16, 1.62, 0.04, 2), darkCarbonMat);
+      dorsalSpine.position.set(0, 1.84, -0.18);
+      headPivot.add(dorsalSpine);
+
+      // Rear twin cylindrical high-voltage capacitor canisters with glowing Bio-Teal charge end-caps
+      for (const cxOff of [-0.46, 0.46]) {
+        const capDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.92, 16), gunmetalMat);
+        capDrum.rotation.x = Math.PI / 2;
+        capDrum.position.set(cxOff, 1.04, -1.72);
+        capDrum.castShadow = true;
+        headPivot.add(capDrum);
+
+        const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.14, 16), chalkMat);
+        capBand.rotation.x = Math.PI / 2;
+        capBand.position.set(cxOff, 1.04, -1.58);
+        headPivot.add(capBand);
+
+        const capGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), bioGlowMat);
+        capGlow.rotation.x = Math.PI / 2;
+        capGlow.position.set(cxOff, 1.04, -2.18);
+        headPivot.add(capGlow);
+      }
+
+      // Vertical telemetry whip antenna rising from rear-left cheek (matches Page 3 Hero/Rear silhouette!)
+      const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.18, 10), darkCarbonMat);
+      antBase.position.set(-0.92, 1.72, -1.08);
+      headPivot.add(antBase);
+      const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.86, 8), darkCarbonMat);
+      antMast.position.set(-0.92, 2.2, -1.08);
+      headPivot.add(antMast);
+      const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), bioGlowMat);
+      antTip.position.set(-0.92, 2.64, -1.08);
+      headPivot.add(antTip);
+
+      // 9. Iconic Long Stacked Electromagnetic Railgun Accelerator Assembly (z = +0.55..+4.15m pointing +Z!)
+      // Upper & Lower glossy Chalk-White outer ceramic rail shrouds
+      const upperShroud = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.34, 3.35, 0.05, 2), chalkMat);
+      upperShroud.position.set(0, 1.38, 2.38);
+      upperShroud.castShadow = true;
+      headPivot.add(upperShroud);
+
+      const lowerShroud = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.28, 3.25, 0.05, 2), chalkMat);
+      lowerShroud.position.set(0, 0.64, 2.32);
+      lowerShroud.castShadow = true;
+      headPivot.add(lowerShroud);
+
+      // Dark carbon heavy side rail clamp frames & muzzle cooling vent hashes
+      for (const sx of [-1, 1]) {
+        const sideRailBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 3.12), darkCarbonMat);
+        sideRailBar.position.set(sx * 0.32, 1.34, 2.34);
+        headPivot.add(sideRailBar);
+
+        const lowerRailBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 3.02), darkCarbonMat);
+        lowerRailBar.position.set(sx * 0.31, 0.68, 2.28);
+        headPivot.add(lowerRailBar);
+
+        // Twin glowing Bio-Teal / Electric Cyan electromagnetic accelerator coil rails along the open channel!
+        const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.16, 3.18), cyanRailGlowMat);
+        railGlow.position.set(sx * 0.26, 1.01, 2.36);
+        headPivot.add(railGlow);
+
+        // Precision machined muzzle fork tips
+        const muzzleFork = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.88, 0.24, 0.03, 2), gunmetalMat);
+        muzzleFork.position.set(sx * 0.26, 1.01, 4.02);
+        headPivot.add(muzzleFork);
+      }
+
+      // Dark central electromagnetic accelerator bore core + glowing interior flux strip
+      const railCoreSpine = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 3.1), darkCarbonMat);
+      railCoreSpine.position.set(0, 1.01, 2.22);
+      headPivot.add(railCoreSpine);
+
+      // Machined steel electromagnetic coil ribs spaced down the barrel length
+      for (let ci = 0; ci < 5; ci++) {
+        const coilRib = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, 0.12), gunmetalMat);
+        coilRib.position.set(0, 1.48, 1.12 + ci * 0.62);
+        headPivot.add(coilRib);
+      }
+
+      // Glowing Bio-Teal front railgun targeting optic / status LED
+      const railLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.14, 0.14),
+        new THREE.MeshStandardMaterial({
+          color: '#22ebd0',
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 2.0,
+          roughness: 0.18,
+        })
+      );
+      railLed.position.set(0, 1.01, 3.82);
+      headPivot.add(railLed);
+      led = railLed;
 
       group.add(headPivot);
       animPart = headPivot;
-
-      const railLed = new THREE.Mesh(
-        new THREE.BoxGeometry(1.6, 0.14, 0.14),
-        new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 1.6 })
-      );
-      railLed.position.set(cx, 2.08, cz - 1.82);
-      group.add(railLed);
-      led = railLed;
     } else if (type === 'radar_tower') {
       // =========================================================================
       // WAR-EFFORT PHASE 2: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~12.5m tall
@@ -20507,7 +20801,7 @@ export class WorldRenderer {
       telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },
       // Defense / War
       turret_kinetic: { azimuthDeg: -42, elev: 0.38, zoom: 1.38 },
-      turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
+      turret_rail: { azimuthDeg: -44, elev: 0.36, zoom: 1.45 },
       radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: 38, elev: 0.34, zoom: 1.58 },

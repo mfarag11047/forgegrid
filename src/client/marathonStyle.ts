@@ -209,6 +209,7 @@ export function createNaturalTerrainTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+
 /**
  * Radial-faded holographic placement snap grid shown ONLY under the build cursor when placing units.
  */
@@ -317,6 +318,7 @@ export function createMarathonDeckTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
 
 /**
  * AR-01 Foundation Deck top surface texture (Marathon 2025 Graphic Realism):
@@ -1784,6 +1786,7 @@ export function createSolarCellTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+
 /**
  * Generates a transparent tempered-glass surface overlay texture for the Solar Array (`SP-12`):
  * crystal-clear center with subtle anti-reflective edge bevel highlights, soft diagonal sky-sheen
@@ -2954,6 +2957,165 @@ export function createPerforatedBarrelTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * DT-02 Heavy Rail Turret glossy chalk-white armored breech cheek texture ("DT-02 + CYBERACME // RAIL").
+ */
+export function createDT02BreechCheekTexture(): THREE.CanvasTexture {
+  const key = 'marathon_dt02_breech_cheek_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Glossy stark chalk-white ceramic armor base
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#f3f6f9');
+  grad.addColorStop(0.7, '#e6ebf0');
+  grad.addColorStop(1, '#d3dbe3');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle ceramic panel seam lines & chamfer bevel line
+  ctx.strokeStyle = 'rgba(30, 38, 48, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, W - 20, H - 20);
+  ctx.beginPath();
+  ctx.moveTo(10, H * 0.72);
+  ctx.lineTo(W - 10, H * 0.72);
+  ctx.stroke();
+
+  // Registration "+" crosshairs
+  const drawPlus = (px: number, py: number, r = 9) => {
+    ctx.fillStyle = '#1d242e';
+    ctx.fillRect(px - r, py - 2, r * 2, 4);
+    ctx.fillRect(px - 2, py - r, 4, r * 2);
+  };
+  drawPlus(38, 42, 8);
+  drawPlus(W - 38, 42, 8);
+  drawPlus(38, H - 42, 8);
+  drawPlus(W - 38, H - 42, 8);
+
+  // Oversized bold matte-carbon Swiss stencil "DT-02"
+  ctx.fillStyle = '#151b23';
+  ctx.font = '900 108px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('DT-02', W * 0.5, H * 0.38);
+
+  // Corporate monospace sub-label "+ CYBERACME // RAIL"
+  ctx.fillStyle = '#2c3745';
+  ctx.font = '800 24px Consolas, "Courier New", monospace';
+  ctx.fillText('+ CYBERACME // RAIL', W * 0.5, H * 0.61);
+  ctx.textAlign = 'left';
+
+  // Crisp Bio-Teal accent bar & dark diagonal slash stripes in bottom band
+  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+  ctx.fillRect(72, H * 0.79, 130, 14);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(W - 172, H * 0.76, 110, 44);
+  ctx.clip();
+  ctx.fillStyle = '#1d242e';
+  for (let x = W - 240; x < W; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, H * 0.76 + 44);
+    ctx.lineTo(x + 9, H * 0.76 + 44);
+    ctx.lineTo(x + 28, H * 0.76);
+    ctx.lineTo(x + 19, H * 0.76);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * DT-02 Heavy Rail Turret dark armored plinth faceplate texture (vent louvers + white slash hazard graphics).
+ */
+export function createDT02PlinthFaceTexture(variant: 'vent' | 'rear'): THREE.CanvasTexture {
+  const key = `marathon_dt02_plinth_${variant}_v1`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#37414e');
+  grad.addColorStop(0.55, '#2b333f');
+  grad.addColorStop(1, '#202731');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(236, 239, 242, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, W - 12, H - 12);
+
+  // Corner "+" registration marks
+  const drawPlus = (px: number, py: number, r = 7) => {
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+    ctx.fillRect(px - r, py - 1.5, r * 2, 3);
+    ctx.fillRect(px - 1.5, py - r, 3, r * 2);
+  };
+  drawPlus(26, 26);
+  drawPlus(W - 26, 26);
+  drawPlus(26, H - 26);
+  drawPlus(W - 26, H - 26);
+
+  // Top diagonal white hazard chevron strip
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(W * 0.34, 18, W * 0.32, 22);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  for (let x = W * 0.28; x < W * 0.72; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, 40);
+    ctx.lineTo(x + 9, 40);
+    ctx.lineTo(x + 21, 18);
+    ctx.lineTo(x + 12, 18);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  if (variant === 'vent') {
+    // Micro technical stencils flanking the recessed bio-teal capacitor vent bay
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.65)';
+    ctx.font = '700 16px Consolas, "Courier New", monospace';
+    ctx.fillText('HV-CAP // 28MW', 28, H - 46);
+    drawMicroDotCluster(ctx, W - 82, H - 64, 5, 3, 9, 'rgba(21, 212, 182, 0.7)', 43);
+  } else {
+    // Flanking ordnance intake markings on rear plinth face
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.7)';
+    ctx.font = '700 16px Consolas, "Courier New", monospace';
+    ctx.fillText('RAIL FEED', 24, 96);
+    ctx.fillText('IN-02 //', 24, 118);
+    drawMicroDotCluster(ctx, W - 86, 86, 5, 4, 10, 'rgba(236, 239, 242, 0.55)', 51);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   textureCache.set(key, tex);
   return tex;
