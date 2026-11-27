@@ -1,21 +1,29 @@
 ---
 trigger: always_on
-description: "Core ForgeGrid (Project Tau Ceti) game vision, Satisfactory-style loop, Marathon (2025) Graphic Realism art direction, implemented systems summary, and Windows/repo workflow conventions."
+description: "Core ForgeGrid (Project Tau Ceti) game vision (Satisfactory-style automation + automated industrial warfare vs expanding UESC AI / PvP), Marathon (2025) Graphic Realism art direction, implemented systems summary, dual-channel Dev/Stable workflow, and Windows/repo conventions."
 ---
 
 # ForgeGrid (Project Tau Ceti) — Project Context & Style Guide
 
-## 1. Game Vision & Core Gameplay Loop (Satisfactory-Inspired)
-**ForgeGrid** is a 3D first-person factory automation, exploration, and frontier-survival game set on **Tau Ceti IV**, built with **Three.js + TypeScript + Vite** (`C:\Users\meric farag\.gemini\antigravity\scratch\factory-fps`).
+## 1. Game Vision & Core Gameplay Loop (Satisfactory × Automated Industrial Warfare)
+**ForgeGrid** is a 3D first-person factory automation, exploration, frontier-survival, and **automated industrial warfare** game set on **Tau Ceti IV**, built with **Three.js + TypeScript + Vite** (`C:\Users\meric farag\.gemini\antigravity\scratch\factory-fps`).
 
-The core gameplay loop follows the *Satisfactory* progression model:
+The core gameplay loop evolves the *Satisfactory* progression model by giving factory production a live military & territorial **War Effort** objective:
 1. **Explore & Scan:** Traverse a 1.5 km alien basin, uncover Fog of War on the Tactical World Map, and fire **Telemetry Pulse Scans (`V` / `R3`)** to locate Solid, Liquid, and Gas resource deposits.
 2. **Extract & Route:** Place Miners (`Mk1–Mk3`), tripod Drop-Drills, Fluid Extractors, and Resource Well Pressurizers; connect machines via tiered Conveyor Belts (`Mk1–Mk5`), Splitters/Mergers, and Fluid Pipes (`300 m³/min`), powered by connected Biomass, Coal, Fuel, Solar, and Fission power grids.
-3. **Automate & Scale:** Process materials through a 9-layer (`layer_0`–`layer_8`, 155 items / 150 recipes) production DAG into advanced parts, Runner equipment, and Orbital DCON Phase submissions toward the Slipspace Charter.
-4. **Build & Fortify:** Construct multi-story industrial complexes using `4m × 4m` modular architectural blocks (`AR-01`–`AR-08`) that provide real player traversal, factory flooring, and enemy gunfire/LOS cover.
-5. **Survive & Traverse:** Use handheld tools, weapons, mobility gear (Thruster Pack jetpack, `75 m` Line-Zipper ziplines), and protective equipment (Gas Mask, Hazard Suit) to navigate hazardous biomes and fight hostile UESC Security Troopers and Arachne Spider Bots.
+3. **Automate & Scale:** Process materials through a 9-layer (`layer_0`–`layer_8`, 155 items / 150 recipes) production DAG into advanced parts, Runner equipment, munitions, autonomous combat units, and Orbital DCON Phase submissions.
+4. **Build & Fortify:** Construct multi-story industrial complexes and defended perimeters using `4m × 4m` modular architectural blocks (`AR-01`–`AR-08`) that provide real player traversal, factory flooring, and enemy gunfire/LOS cover.
+5. **Wage Automated Industrial War (Strategic Objective — Planned / In Design):**
+   - **Rival Faction & Expanding AI Opponent (PvP-Ready):** The hostile **UESC** operates its own rival production base far from player spawn (anchored at **UESC Sector 07** in the North) and progressively expands outward to claim unclaimed resource nodes and establish fortified forward extractors/outposts. To secure contested map resources and win, the player must dismantle enemy units and manufacturing capabilities. Designing all combat/building/unit ownership around symmetric `factionId` teams keeps the headless simulation ready for both **vs. AI UESC** and future **PvP** multiplayer.
+   - **Factory-Fed Warfare (Not Solo FPS Only):** Production lines directly manufacture war materiel — munitions, fuel, warheads, frames, and guidance electronics — feeding escalating automated military systems:
+     - **Base Defense:** Belt-fed automated turrets & point-defense interceptors integrated with `AR-01`–`AR-08` walls/blast doors.
+     - **Autonomous Robot Armies:** Belt-fed Unit Fabricators / Drone Bays that manufacture friendly robot soldiers (light swarmers → assault striders → siege breachers → endgame heavy mechs) dispatched via macro orders (e.g., Tactical Map rally/attack waypoints or laser designator).
+     - **Long-Range Artillery Batteries:** Belt-fed howitzers shelling fortified UESC outposts, turrets, and resource rigs across the basin.
+     - **Strategic Missile Silos:** Belt- and pipe-fed silos consuming rocket/ion fuel, guidance chips, and escalating warheads (HE/Cluster, EMP, Tactical Fission) to strike enemy industrial hubs map-wide.
+   - **Economic Warfare:** Destroying enemy extractors, power plants, and war-factories starves their expansion and unit output, rewarding strategic targeting as well as direct assaults.
+6. **Survive & Traverse:** Use handheld tools, weapons, mobility gear (Thruster Pack jetpack, `75 m` Line-Zipper ziplines), and protective equipment (Gas Mask, Hazard Suit) to scout, fight alongside your forces, and navigate hazardous biomes (toxic gas spires, isotope radiation).
 
-> During active iteration, `UNLOCK_ALL_PROGRESSION = true` (`sandboxUnlockAll: true`) stays enabled so every building and recipe is immediately testable while keeping progression state functional.
+> **Dual-Channel Workflow:** **Dev (`:5173`, `npm.cmd run dev`)** runs in **Sandbox Mode** (`UNLOCK_ALL_PROGRESSION = true`, `sandboxUnlockAll: true`) for immediate live iteration. **Stable (`:5174`, `npm.cmd run stable`, served from `dist-stable/`)** runs a frozen **Survival Mode** snapshot (`sandboxUnlockAll: false`, limited drop-pod kit, isolated `localStorage` Save States & `.forgegrid.json` export/import) and is only updated when explicitly promoted via `npm.cmd run promote:stable`.
 
 ---
 
