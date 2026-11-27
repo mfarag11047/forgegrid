@@ -1,3 +1,4 @@
+import { getActiveRadarTowers, getUnitTeam, isPointInRadarCoverage } from '../shared/combatUnits';
 import { BUILDINGS } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TILE_SIZE, WorldState } from '../shared/types';
@@ -1612,6 +1613,9 @@ export class WorldMapRenderer {
       this.drawScannedNodesOverlay(ctx, viewW, viewH, nowSec);
     }
 
+    // 7b. Active Tactical Radar Coverage Rings (RD-01), Live Combat Units & Dropped Salvage Boxes
+    this.drawTacticalWarOverlay(ctx, state, playerX, playerZ, viewW, viewH, ppm, nowSec);
+
     // 8. Active Tactical Waypoint + dashed heading vector from Runner
     this.drawWaypointOverlay(ctx, playerX, playerZ, viewW, viewH, nowSec);
 
@@ -1996,6 +2000,126 @@ export class WorldMapRenderer {
         ctx.fillText(label, p.sx, p.sy + r + 4);
       }
     }
+    ctx.restore();
+  }
+
+  private drawTacticalWarOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    playerX: number,
+    playerZ: number,
+    viewW: number,
+    viewH: number,
+    ppm: number,
+    nowSec: number
+  ): void {
+    ctx.save();
+
+    // 1. Powered RD-01 Tactical Radar Tower 240m coverage rings + rotating sweep beam
+    const radars = getActiveRadarTowers(state, 'player');
+    for (const r of radars) {
+      const p = this.worldToScreen(r.cx, r.cz, viewW, viewH);
+      const radPx = r.rangeM * ppm;
+
+      ctx.fillStyle = 'rgba(21, 212, 182, 0.065)';
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, radPx, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(21, 212, 182, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, radPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating radar sweep line
+      const angle = (nowSec * 1.15) % (Math.PI * 2);
+      ctx.strokeStyle = 'rgba(21, 212, 182, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy);
+      ctx.lineTo(p.sx + Math.cos(angle) * radPx, p.sy + Math.sin(angle) * radPx);
+      ctx.stroke();
+
+      // Tower center diamond badge
+      ctx.fillStyle = '#15d4b6';
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0d1118';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // 2. Dropped 50% Salvage Boxes (Signal Orange square markers)
+    for (const crate of state.salvageCrates ?? []) {
+      const p = this.worldToScreen(crate.x, crate.z, viewW, viewH);
+      if (p.sx < -12 || p.sx > viewW + 12 || p.sy < -12 || p.sy > viewH + 12) continue;
+      ctx.fillStyle = '#f97316';
+      ctx.strokeStyle = '#0d1118';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(p.sx - 4, p.sy - 4, 8, 8);
+      ctx.strokeRect(p.sx - 4, p.sy - 4, 8, 8);
+    }
+
+    // 3. Live Combat Units: Friendly units ALWAYS visible; UESC units visible in Radar coverage or within 68m of Runner
+    for (const u of Object.values(state.enemies)) {
+      const team = getUnitTeam(u);
+      const isFriendly = team === 'player';
+      const nearPlayer = Math.hypot(u.x - playerX, u.z - playerZ) <= 68;
+      const inRadar = isFriendly || nearPlayer || isPointInRadarCoverage(state, u.x, u.z, 'player');
+      if (!inRadar) continue;
+
+      const p = this.worldToScreen(u.x, u.z, viewW, viewH);
+      if (p.sx < -16 || p.sx > viewW + 16 || p.sy < -16 || p.sy > viewH + 16) continue;
+
+      if (isFriendly) {
+        // Draw active order vector if marching to a waypoint
+        if (u.orderX !== undefined && u.orderZ !== undefined) {
+          const dest = this.worldToScreen(u.orderX, u.orderZ, viewW, viewH);
+          ctx.strokeStyle = 'rgba(184, 230, 23, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(p.sx, p.sy);
+          ctx.lineTo(dest.sx, dest.sy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.fillStyle = '#b8e617';
+        ctx.strokeStyle = '#0d1118';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, u.kind === 'trooper' ? 4.8 : 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Hostile UESC diamond blip (pulses when in combat)
+        const r = u.kind === 'trooper' ? 5.2 : 4.1;
+        if (u.alertState === 'combat') {
+          const pulse = 1 + 0.35 * Math.sin(nowSec * 7.5);
+          ctx.strokeStyle = 'rgba(255, 42, 85, 0.6)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, r * 1.6 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#ff2a55';
+        ctx.strokeStyle = '#0d1118';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(p.sx, p.sy - r);
+        ctx.lineTo(p.sx + r, p.sy);
+        ctx.lineTo(p.sx, p.sy + r);
+        ctx.lineTo(p.sx - r, p.sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
   }
 

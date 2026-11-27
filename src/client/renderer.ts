@@ -39,7 +39,7 @@ import {
   STRUCTURE_SPAN_TILES,
   WALL_HEIGHT,
 } from '../shared/structures';
-import { getBuildingMaxHp, getUnitTeam } from '../shared/combatUnits';
+import { getBuildingMaxHp, getTurretTotalAmmo, getUnitTeam, isTurretType, TURRET_SPECS } from '../shared/combatUnits';
 import {
   BeltBuildingType,
   BeltRunSegment,
@@ -456,6 +456,7 @@ export class WorldRenderer {
       workbayAnchor?: THREE.Group;
       workbayItemId?: ItemId | null;
       workbayMesh?: THREE.Object3D | null;
+      lastTurretShotTick?: number;
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
@@ -1992,6 +1993,40 @@ export class WorldRenderer {
           entry.animPart.rotation.x = timeSec * 8.0;
         } else if (b.type === 'shell_armory' || b.type === 'telemetry_lab') {
           entry.animPart.rotation.y = timeSec * 1.8;
+        } else if (b.type === 'radar_tower') {
+          if (b.powerStatus === 'powered') {
+            entry.animPart.rotation.y = timeSec * 1.15;
+          }
+        } else if (isTurretType(b.type)) {
+          const bRotY = -b.dir * (Math.PI / 2);
+          if (b.turretYaw !== undefined) {
+            // Convert world yaw (0 = +Z) to local turret head rotation (0 = +Z) relative to building rotation
+            const targetLocal = b.turretYaw - bRotY;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
+          } else if (b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0) {
+            entry.animPart.rotation.y = Math.sin(timeSec * 0.85 + b.gx * 0.7) * 0.75;
+          }
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
+            b.turretShotTargetX !== undefined &&
+            b.turretShotTargetY !== undefined &&
+            b.turretShotTargetZ !== undefined
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const spec = TURRET_SPECS[b.type];
+            const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+            const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
+            this.spawnWeaponTracer(muzzlePos, aimTarget, prof.tracerColor, b.type === 'turret_rail' ? 0.095 : 0.055);
+            this.spawnImpactSparks(muzzlePos, prof.tracerColor, b.type === 'turret_rail' ? 8 : 5);
+          }
         } else if (b.type === 'solar_panel') {
           entry.animPart.rotation.x = 0.44 + Math.sin(timeSec * 0.45 + b.gx * 0.7 + b.gz * 0.4) * 0.03;
         }
@@ -2197,6 +2232,9 @@ export class WorldRenderer {
       sink: 6.52,
       shell_armory: 4.05,
       telemetry_lab: 4.65,
+      turret_kinetic: 2.15,
+      turret_rail: 2.95,
+      radar_tower: 10.6,
       foundation: FLOOR_HEIGHT,
       ramp: FLOOR_HEIGHT,
       glass_foundation: FLOOR_HEIGHT,
@@ -15146,6 +15184,296 @@ export class WorldRenderer {
       ctlLed.position.set(cx, 3.52, 0.06);
       group.add(ctlLed);
       led = ctlLed;
+    } else if (type === 'turret_kinetic') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 2: KINETIC AUTO-TURRET (DT-01) — 2×2 footprint
+      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
+      // Back belt IN port at (lx=0, z=+3.0)
+      // =========================================================================
+      const cx = 1.0;
+      const cz = 1.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#181e28', roughness: 0.42, metalness: 0.7 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.14 });
+      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.28, metalness: 0.15 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.acidLime,
+        code: 'DT-01',
+        subcode: 'MIDA // AUTO-TURRET',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.25 });
+
+      // Armored octagonal plinth & corner anchor clamps
+      const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.58, 3.3), carbonMat);
+      basePlinth.position.set(cx, 0.29, cz);
+      basePlinth.castShadow = true;
+      basePlinth.receiveShadow = true;
+      group.add(basePlinth);
+
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.38, 1.05, 8), panelMat);
+      pedestal.position.set(cx, 1.08, cz);
+      pedestal.castShadow = true;
+      group.add(pedestal);
+
+      // Rear conveyor belt ammo intake collar (aligned to back lx=0 -> x=0, z=2.92)
+      const intakeBox = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.15, 0.72), darkSteelMat);
+      intakeBox.position.set(0, 0.72, 2.62);
+      intakeBox.castShadow = true;
+      group.add(intakeBox);
+      const intakeLip = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.22, 0.22), orangeMat);
+      intakeLip.position.set(0, 1.18, 2.94);
+      group.add(intakeLip);
+
+      // Power connector pylon on right flank
+      const pwrPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.9, 8), darkSteelMat);
+      pwrPost.position.set(cx + 1.35, 1.2, cz + 1.15);
+      group.add(pwrPost);
+
+      // Rotating Twin-Barrel Kinetic Turret Head (dynamic pivot!)
+      const headPivot = new THREE.Group();
+      headPivot.position.set(cx, 1.92, cz);
+      headPivot.userData.dynamic = true;
+
+      const turretCore = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.92, 1.65), chalkMat);
+      turretCore.position.set(0, 0.35, -0.05);
+      turretCore.castShadow = true;
+      headPivot.add(turretCore);
+
+      const cowlCap = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 1.35), limeMat);
+      cowlCap.position.set(0, 0.86, -0.1);
+      headPivot.add(cowlCap);
+
+      // Side ammo drum pods
+      for (const sx of [-0.88, 0.88]) {
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.42, 14), carbonMat);
+        drum.rotation.z = Math.PI / 2;
+        drum.position.set(sx, 0.32, -0.18);
+        drum.castShadow = true;
+        headPivot.add(drum);
+      }
+
+      // Twin parallel rapid-fire barrels pointing +Z (matching Math.atan2(dx, dz) world yaw!)
+      for (const bx of [-0.28, 0.28]) {
+        const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 1.45), darkSteelMat);
+        shroud.position.set(bx, 0.34, 1.05);
+        shroud.castShadow = true;
+        headPivot.add(shroud);
+
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.85, 10), darkSteelMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(bx, 0.34, 1.55);
+        headPivot.add(barrel);
+
+        const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 10), orangeMat);
+        muzzleRing.rotation.x = Math.PI / 2;
+        muzzleRing.position.set(bx, 0.34, 2.42);
+        headPivot.add(muzzleRing);
+      }
+
+      // Glowing targeting optic visor
+      const optic = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.2, 0.12),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.5 })
+      );
+      optic.position.set(0, 0.66, 0.78);
+      headPivot.add(optic);
+
+      group.add(headPivot);
+      animPart = headPivot;
+
+      const dtLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.12, 0.12),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, emissive: MARATHON_PALETTE.acidLime, emissiveIntensity: 1.6 })
+      );
+      dtLed.position.set(cx, 1.56, cz - 1.18);
+      group.add(dtLed);
+      led = dtLed;
+    } else if (type === 'turret_rail') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 2: HEAVY RAIL TURRET (DT-02) — 3×3 footprint
+      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
+      // Back belt IN port at (lx=1 -> x=2.0, z=+5.0)
+      // =========================================================================
+      const cx = 2.0;
+      const cz = 2.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.45, metalness: 0.58 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.38, metalness: 0.75 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.28, metalness: 0.16 });
+      const cyanGlowMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0284c7',
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.34, metalness: 0.25 });
+      const panelTex = createMarathonPanelTexture({
+        bg: '#1c2330',
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: '#38bdf8',
+        code: 'DT-02',
+        subcode: 'CYBERACME // RAIL',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.38, metalness: 0.3 });
+
+      const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.85, 5.1), carbonMat);
+      baseSlab.position.set(cx, 0.425, cz);
+      baseSlab.castShadow = true;
+      baseSlab.receiveShadow = true;
+      group.add(baseSlab);
+
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 2.05, 1.35, 8), panelMat);
+      collar.position.set(cx, 1.5, cz);
+      collar.castShadow = true;
+      group.add(collar);
+
+      // Rear belt ammo feed chute aligned to back lx=1 (x = 2.0, z = 4.6)
+      const feedChute = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 0.88), darkSteelMat);
+      feedChute.position.set(cx, 0.85, 4.54);
+      group.add(feedChute);
+      const feedLip = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.24, 0.24), orangeMat);
+      feedLip.position.set(cx, 1.38, 4.92);
+      group.add(feedLip);
+
+      // Rotating Heavy Electromagnetic Railgun Head (dynamic pivot!)
+      const headPivot = new THREE.Group();
+      headPivot.position.set(cx, 2.55, cz);
+      headPivot.userData.dynamic = true;
+
+      const breech = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.25, 2.45), chalkMat);
+      breech.position.set(0, 0.45, -0.3);
+      breech.castShadow = true;
+      headPivot.add(breech);
+
+      const capacitorBack = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.95, 0.85), darkSteelMat);
+      capacitorBack.position.set(0, 0.52, -1.68);
+      headPivot.add(capacitorBack);
+
+      // Twin long electromagnetic accelerator rails pointing +Z
+      for (const rx of [-0.36, 0.36]) {
+        const railBody = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.46, 3.45), darkSteelMat);
+        railBody.position.set(rx, 0.5, 1.85);
+        railBody.castShadow = true;
+        headPivot.add(railBody);
+
+        const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 3.25), cyanGlowMat);
+        railGlow.position.set(rx * 0.62, 0.5, 1.88);
+        headPivot.add(railGlow);
+      }
+
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.24, 1.5), orangeMat);
+      crown.position.set(0, 1.18, -0.2);
+      headPivot.add(crown);
+
+      group.add(headPivot);
+      animPart = headPivot;
+
+      const railLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.6, 0.14, 0.14),
+        new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 1.6 })
+      );
+      railLed.position.set(cx, 2.08, cz - 1.82);
+      group.add(railLed);
+      led = railLed;
+    } else if (type === 'radar_tower') {
+      // =========================================================================
+      // WAR-EFFORT PHASE 2: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~12.5m tall
+      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
+      // =========================================================================
+      const cx = 2.0;
+      const cz = 2.0;
+      const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.48, metalness: 0.55 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1a222d', roughness: 0.42, metalness: 0.72 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.14 });
+      const tealGlowMat = new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+      const panelTex = createMarathonPanelTexture({
+        bg: MARATHON_PALETTE.carbon,
+        fg: MARATHON_PALETTE.chalkWhite,
+        accent: MARATHON_PALETTE.bioTeal,
+        code: 'RD-01',
+        subcode: 'CYBERACME // RADAR',
+        stripes: true,
+      });
+      const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.4, metalness: 0.28 });
+
+      // Ground telemetry bunker base
+      const bunker = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 4.8), panelMat);
+      bunker.position.set(cx, 1.1, cz);
+      bunker.castShadow = true;
+      bunker.receiveShadow = true;
+      group.add(bunker);
+
+      // 4 tapered steel lattice corner legs rising to y = 9.4m
+      const corners: Array<[number, number]> = [
+        [-1.35, -1.35],
+        [1.35, -1.35],
+        [1.35, 1.35],
+        [-1.35, 1.35],
+      ];
+      for (const [lx, lz] of corners) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 7.6, 0.28), darkSteelMat);
+        leg.position.set(cx + lx * 0.72, 5.8, cz + lz * 0.72);
+        leg.rotation.z = lx > 0 ? 0.08 : -0.08;
+        leg.rotation.x = lz > 0 ? -0.08 : 0.08;
+        leg.castShadow = true;
+        group.add(leg);
+      }
+      // Horizontal mast brace rings
+      for (const by of [4.2, 6.6, 9.0]) {
+        const span = by === 4.2 ? 2.4 : by === 6.6 ? 1.95 : 1.55;
+        const ring = new THREE.Mesh(new THREE.BoxGeometry(span, 0.24, span), carbonMat);
+        ring.position.set(cx, by, cz);
+        group.add(ring);
+      }
+
+      // Upper rotating radar phased-array dish assembly (dynamic pivot!)
+      const dishPivot = new THREE.Group();
+      dishPivot.position.set(cx, 9.8, cz);
+      dishPivot.userData.dynamic = true;
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 1.05, 12), chalkMat);
+      hub.position.y = 0.45;
+      dishPivot.add(hub);
+
+      // Wide sweeping parabolic bar array
+      const dishWing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.45, 0.34), chalkMat);
+      dishWing.position.set(0, 1.25, 0.15);
+      dishWing.rotation.x = -0.18;
+      dishWing.castShadow = true;
+      dishPivot.add(dishWing);
+
+      const dishStripe = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.22, 0.38), tealGlowMat);
+      dishStripe.position.set(0, 1.25, 0.18);
+      dishStripe.rotation.x = -0.18;
+      dishPivot.add(dishStripe);
+
+      const emitterBoom = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 1.35), darkSteelMat);
+      emitterBoom.position.set(0, 1.32, 0.82);
+      dishPivot.add(emitterBoom);
+
+      const emitterTip = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), tealGlowMat);
+      emitterTip.position.set(0, 1.32, 1.52);
+      dishPivot.add(emitterTip);
+
+      group.add(dishPivot);
+      animPart = dishPivot;
+
+      const rdLed = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 0.16, 0.16),
+        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.6 })
+      );
+      rdLed.position.set(cx, 2.25, cz - 2.42);
+      group.add(rdLed);
+      led = rdLed;
     } else if (type === 'refinery') {
       // =========================================================================
       // 2.6 PETRO-BIO SEPARATOR (PB-30) — ~14m tall, 7.5m wide, 9m long (4x5 footprint)
@@ -18920,6 +19248,10 @@ export class WorldRenderer {
       sink: { azimuthDeg: 146, elev: 0.48, zoom: 1.54 },
       shell_armory: { azimuthDeg: 152, elev: 0.34, zoom: 1.5 },
       telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },
+      // Defense / War
+      turret_kinetic: { azimuthDeg: 38, elev: 0.42, zoom: 1.48 },
+      turret_rail: { azimuthDeg: 36, elev: 0.38, zoom: 1.55 },
+      radar_tower: { azimuthDeg: 34, elev: 0.28, zoom: 1.65, lookY: 0.96 },
       // Architecture
       foundation: { azimuthDeg: 38, elev: 0.68, zoom: 1.5 },
       ramp: { azimuthDeg: 52, elev: 0.48, zoom: 1.54 },

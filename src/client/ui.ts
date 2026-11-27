@@ -66,6 +66,16 @@ import {
 } from '../shared/types';
 import { StreamingStats } from './chunkStreamer';
 import { GamepadFrameState, InputMode } from './gamepad';
+import {
+  getActiveTurretAmmoProfile,
+  getBuildingMaxHp,
+  getTurretTotalAmmo,
+  getUnitTeam,
+  isTurretType,
+  RADAR_TOWER_RANGE_M,
+  TURRET_SPECS,
+} from '../shared/combatUnits';
+import { getBuildingCenterWorld } from '../shared/recipes';
 import { getItemIcon } from './itemIcons';
 import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
 import { computePlayerRadiationExposure, getPlayerRadiationShield } from '../shared/radiation';
@@ -2192,12 +2202,14 @@ export class GameUI {
 
     const container = document.createElement('div');
 
-    // Power status banner for powered production/extraction/sink machines
+    // Power status banner for powered production/extraction/defense/sink machines
     if (
       isMinerType(b.type) ||
       b.type === 'fluid_extractor' ||
       b.type === 'well_pressurizer' ||
       isProcessorBuilding(b.type) ||
+      isTurretType(b.type) ||
+      b.type === 'radar_tower' ||
       b.type === 'sink'
     ) {
       let baseMW = POWER_SPECS[b.type].demandMW;
@@ -2238,6 +2250,10 @@ export class GameUI {
       this.renderShellArmoryPanel(container, state);
     } else if (b.type === 'telemetry_lab') {
       this.renderTelemetryLabPanel(container, state);
+    } else if (isTurretType(b.type)) {
+      this.renderTurretPanel(container, b, state);
+    } else if (b.type === 'radar_tower') {
+      this.renderRadarTowerPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -4564,6 +4580,139 @@ export class GameUI {
     actions.appendChild(plusBtn);
     bar.appendChild(actions);
     parent.appendChild(bar);
+  }
+
+  private renderTurretPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    if (!isTurretType(b.type)) return;
+    const spec = TURRET_SPECS[b.type];
+    const activeAmmo = getActiveTurretAmmoProfile(b);
+    const totalAmmo = getTurretTotalAmmo(b);
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    const player = state.players[this.transport.localPlayerId];
+
+    const statBox = document.createElement('div');
+    statBox.className = 'storage-topbar';
+    statBox.style.marginBottom = '10px';
+    statBox.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          ${activeAmmo ? `🟢 ARMED • ${ITEMS[activeAmmo.itemId]?.name ?? activeAmmo.itemId} (${activeAmmo.damage} DMG)` : '🟠 OUT OF AMMO — BELT IN OR LOAD BELOW'}
+        </div>
+        <div class="recipe-meta">
+          Range: ${spec.rangeM}m &nbsp;•&nbsp; Magazine: ${totalAmmo} rds &nbsp;•&nbsp; Integrity: ${curHp}/${maxHp} HP &nbsp;•&nbsp; Kills: ${b.turretKills ?? 0}
+        </div>
+      </div>
+    `;
+    parent.appendChild(statBox);
+
+    const lbl = document.createElement('div');
+    lbl.className = 'section-label';
+    lbl.textContent = 'Compatible Ammunition (Belt-Fed Rear Port or Manual Load)';
+    parent.appendChild(lbl);
+
+    for (const prof of spec.ammoProfiles) {
+      const loaded = b.inputs[prof.itemId] ?? 0;
+      const invCount = player?.inventory[prof.itemId] ?? 0;
+      const itemDef = ITEMS[prof.itemId];
+      const row = document.createElement('div');
+      row.className = 'storage-topbar';
+      row.style.marginBottom = '6px';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <img class="inline-item-icon" src="${getItemIcon(prof.itemId)}" alt="${itemDef?.name ?? prof.itemId}" />
+          <div>
+            <div style="font-weight:700;color:#eceff2">${itemDef?.name ?? prof.itemId}</div>
+            <div class="recipe-meta">Loaded: ${loaded}/${spec.maxAmmoPerType} • ${prof.damage} DMG / ${(1 / prof.fireIntervalSec).toFixed(1)} rps • Inv: ${invCount}</div>
+          </div>
+        </div>
+      `;
+      const btnWrap = document.createElement('div');
+      btnWrap.style.display = 'flex';
+      btnWrap.style.gap = '6px';
+      const load10 = document.createElement('button');
+      load10.className = 'btn';
+      load10.textContent = '+10';
+      load10.disabled = invCount <= 0 || loaded >= spec.maxAmmoPerType;
+      load10.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: prof.itemId,
+          amount: 10,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      const loadAll = document.createElement('button');
+      loadAll.className = 'btn';
+      loadAll.textContent = 'Fill';
+      loadAll.disabled = invCount <= 0 || loaded >= spec.maxAmmoPerType;
+      loadAll.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'INSERT_INTO_BUILDING',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          item: prof.itemId,
+          amount: spec.maxAmmoPerType - loaded,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      btnWrap.append(load10, loadAll);
+      row.appendChild(btnWrap);
+      parent.appendChild(row);
+    }
+  }
+
+  private renderRadarTowerPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    let hostilesInRange = 0;
+    let alliesInRange = 0;
+    for (const u of Object.values(state.enemies)) {
+      if (Math.hypot(u.x - center.cx, u.z - center.cz) <= RADAR_TOWER_RANGE_M) {
+        if (getUnitTeam(u) === 'player') alliesInRange++;
+        else hostilesInRange++;
+      }
+    }
+
+    const card = document.createElement('div');
+    card.className = 'storage-topbar';
+    card.style.marginBottom = '10px';
+    card.innerHTML = `
+      <div>
+        <div class="section-label" style="margin-bottom:2px">
+          ${b.powerStatus === 'powered' ? `📡 ACTIVE SWEEP • ${RADAR_TOWER_RANGE_M}m RADIUS` : '⚠ RADAR OFFLINE — CONNECT 20 MW POWER'}
+        </div>
+        <div class="recipe-meta">
+          Hostiles Tracked: <strong style="color:#ff3366">${hostilesInRange}</strong> &nbsp;•&nbsp; Friendly Units: <strong style="color:#b8e617">${alliesInRange}</strong> &nbsp;•&nbsp; Integrity: ${curHp}/${maxHp} HP
+        </div>
+      </div>
+    `;
+    const openMapBtn = document.createElement('button');
+    openMapBtn.className = 'btn';
+    openMapBtn.textContent = 'Open Tactical Map';
+    openMapBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+    });
+    card.appendChild(openMapBtn);
+    parent.appendChild(card);
+
+    const note = document.createElement('p');
+    note.className = 'recipe-meta';
+    note.textContent =
+      'Powered RD-01 Radar Towers project live hostile squad telemetry and coverage rings onto 02 TACTICAL MAP — even through unexplored Fog of War.';
+    parent.appendChild(note);
   }
 
   private renderTelemetryLabPanel(parent: HTMLElement, state: WorldState): void {

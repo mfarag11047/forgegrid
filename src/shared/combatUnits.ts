@@ -1,9 +1,109 @@
-import { BuildingCost, BuildingType, EnemyEntity, EnemyKind, ItemId, TeamId } from './types';
+import { BuildingCost, BuildingEntity, BuildingType, EnemyEntity, EnemyKind, ItemId, TeamId, WorldState } from './types';
 
 /**
- * Headless War-Effort Phase 1 Combat, Building Durability & 50% Salvage Helpers.
+ * Headless War-Effort Phase 1–2 Combat, Turret, Radar, Building Durability & 50% Salvage Helpers.
  * Zero Three.js or browser DOM dependencies — runs identically on browser client or authoritative server.
  */
+
+export const RADAR_TOWER_RANGE_M = 240;
+
+export interface TurretAmmoProfile {
+  itemId: ItemId;
+  damage: number;
+  fireIntervalSec: number;
+  tracerColor: string;
+  stunSec?: number;
+}
+
+export interface TurretSpec {
+  rangeM: number;
+  muzzleHeightM: number;
+  maxAmmoPerType: number;
+  /** Accepted ammo profiles in firing priority order (best DPS/tier first) */
+  ammoProfiles: readonly TurretAmmoProfile[];
+}
+
+export const TURRET_SPECS: Record<'turret_kinetic' | 'turret_rail', TurretSpec> = {
+  turret_kinetic: {
+    rangeM: 38,
+    muzzleHeightM: 2.55,
+    maxAmmoPerType: 100,
+    ammoProfiles: [
+      { itemId: 'ammo_pulse', damage: 14, fireIntervalSec: 0.28, tracerColor: '#15d4b6' },
+      { itemId: 'ammo_kin_spike', damage: 22, fireIntervalSec: 0.58, tracerColor: '#f97316' },
+    ],
+  },
+  turret_rail: {
+    rangeM: 60,
+    muzzleHeightM: 3.35,
+    maxAmmoPerType: 100,
+    ammoProfiles: [
+      { itemId: 'ord_cluster', damage: 75, fireIntervalSec: 1.75, tracerColor: '#f43f5e', stunSec: 0.9 },
+      { itemId: 'ammo_kin_spike', damage: 46, fireIntervalSec: 1.35, tracerColor: '#38bdf8', stunSec: 0.5 },
+      { itemId: 'ammo_pulse', damage: 34, fireIntervalSec: 1.0, tracerColor: '#38bdf8', stunSec: 0.25 },
+    ],
+  },
+};
+
+export function isTurretType(type: BuildingType): type is 'turret_kinetic' | 'turret_rail' {
+  return type === 'turret_kinetic' || type === 'turret_rail';
+}
+
+export function isTurretAmmoAccepted(type: BuildingType, itemId: ItemId): boolean {
+  if (!isTurretType(type)) return false;
+  return TURRET_SPECS[type].ammoProfiles.some((p) => p.itemId === itemId);
+}
+
+export function getActiveTurretAmmoProfile(b: BuildingEntity): TurretAmmoProfile | null {
+  if (!isTurretType(b.type)) return null;
+  for (const prof of TURRET_SPECS[b.type].ammoProfiles) {
+    if ((b.inputs[prof.itemId] ?? 0) > 0) return prof;
+  }
+  return null;
+}
+
+export function getTurretTotalAmmo(b: BuildingEntity): number {
+  if (!isTurretType(b.type)) return 0;
+  let total = 0;
+  for (const prof of TURRET_SPECS[b.type].ammoProfiles) {
+    total += b.inputs[prof.itemId] ?? 0;
+  }
+  return total;
+}
+
+export function getActiveRadarTowers(
+  state: WorldState,
+  teamId: TeamId = 'player'
+): Array<{ key: string; building: BuildingEntity; cx: number; cz: number; rangeM: number }> {
+  const out: Array<{ key: string; building: BuildingEntity; cx: number; cz: number; rangeM: number }> = [];
+  for (const [key, b] of Object.entries(state.buildings)) {
+    if (b.type !== 'radar_tower') continue;
+    if ((b.teamId ?? 'player') !== teamId) continue;
+    if (b.powerStatus !== 'powered') continue;
+    // 3x3 non-centered footprint: center offset is (+1, +1) along right/back
+    const rightDx = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const rightDz = b.dir === 0 ? 0 : b.dir === 1 ? 1 : b.dir === 2 ? 0 : -1;
+    const backDx = b.dir === 0 ? 0 : b.dir === 1 ? -1 : b.dir === 2 ? 0 : 1;
+    const backDz = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+    const cx = (b.gx + rightDx + backDx) * 2;
+    const cz = (b.gz + rightDz + backDz) * 2;
+    out.push({ key, building: b, cx, cz, rangeM: RADAR_TOWER_RANGE_M });
+  }
+  return out;
+}
+
+export function isPointInRadarCoverage(
+  state: WorldState,
+  wx: number,
+  wz: number,
+  teamId: TeamId = 'player'
+): boolean {
+  const towers = getActiveRadarTowers(state, teamId);
+  for (const t of towers) {
+    if (Math.hypot(wx - t.cx, wz - t.cz) <= t.rangeM) return true;
+  }
+  return false;
+}
 
 export function getUnitTeam(unit: Pick<EnemyEntity, 'teamId'>): TeamId {
   return unit.teamId ?? 'uesc';
@@ -65,6 +165,12 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 360;
     case 'refinery':
       return 340;
+    case 'turret_rail':
+      return 520;
+    case 'radar_tower':
+      return 380;
+    case 'turret_kinetic':
+      return 320;
 
     // Extraction & Standard Production
     case 'miner_mk3':

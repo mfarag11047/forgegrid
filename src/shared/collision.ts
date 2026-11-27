@@ -976,6 +976,24 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       useCustomHalfExtents = true;
       height = 4.65;
       break;
+    case 'turret_kinetic':
+      halfX = 1.48;
+      halfZ = 1.48;
+      useCustomHalfExtents = true;
+      height = 3.2;
+      break;
+    case 'turret_rail':
+      halfX = 2.35;
+      halfZ = 2.35;
+      useCustomHalfExtents = true;
+      height = 4.25;
+      break;
+    case 'radar_tower':
+      halfX = 2.25;
+      halfZ = 2.25;
+      useCustomHalfExtents = true;
+      height = 12.6;
+      break;
   }
 
   const finalHalfX = isMultiTile && !useCustomHalfExtents ? (fp.width * TILE_SIZE) / 2 - 0.06 : halfX;

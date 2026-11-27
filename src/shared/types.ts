@@ -80,6 +80,9 @@ export type BuildingType =
   | 'sink'
   | 'shell_armory'
   | 'telemetry_lab'
+  | 'turret_kinetic'
+  | 'turret_rail'
+  | 'radar_tower'
   | StructureType;
 
 export type MachineCategory =
@@ -210,6 +213,7 @@ export type BuildingCategory =
   | 'architecture'
   | 'storage'
   | 'power'
+  | 'defense'
   | 'special';
 
 export interface BuildingCost {
@@ -316,6 +320,19 @@ export interface BuildingEntity {
   hp?: number;
   /** Maximum structural integrity HP for this building class */
   maxHp?: number;
+  /** Live world-space turret head aim yaw (radians) for automated defense turrets */
+  turretYaw?: number;
+  /** Seconds remaining before next automated turret shot */
+  turretCooldown?: number;
+  /** Simulation tick when this turret last fired (drives 3D tracer FX) */
+  turretLastShotTick?: number;
+  turretShotTargetX?: number;
+  turretShotTargetY?: number;
+  turretShotTargetZ?: number;
+  /** Ammo item ID used on last shot (drives tracer color) */
+  turretLastAmmo?: ItemId;
+  /** Cumulative hostile units neutralized by this turret */
+  turretKills?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot';

@@ -497,25 +497,31 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'skirmish' && defaultGameMode === 'sandbox') {
-  // Phase 1 War Effort Dev Arena: live friendly vs. UESC combat, wall cover, destructible machine & 50% Salvage Box!
-  const sx = 8.0;
-  const sz = 16.0;
+  // Phase 1–2 War Effort Dev Arena: belt-fed DT-01 Kinetic Auto-Turret, RD-01 Radar Tower, friendly vs. UESC combat & 50% Salvage Box!
+  const sx = 9.0;
+  const sz = 18.0;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 0.0;
+  controller.yaw = 0.05;
   controller.pitch = -0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
-  // Place a fortified wall & test smelter ahead, damage one to drop a 50% salvage box, and spawn opposing squads
+  // Place fortified wall, powered & belt-fed DT-01 Auto-Turret, powered RD-01 Radar Tower, and a dropped Salvage Box
   transport.sendCommand({ type: 'PLACE_STRUCTURE', playerId: transport.localPlayerId, structureType: 'wall', gx: 4, gz: 4, level: 0, dir: 0 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'smelter', gx: 2, gz: 6, dir: 0 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 5, gz: 6, dir: 0 });
-  transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 5, gz: 6, damage: 999 });
-  transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 2, gz: 6, damage: 95 });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 5.5, z: 6.5, guardLabel: 'ForgeGuard Squad Alpha' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'player', x: 10.5, z: 7.5, guardLabel: 'Recon Skitter Alpha' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 6.0, z: -6.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 11.0, z: -5.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 8, gz: 8, dir: 0 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 8, gz: 8, item: 'fuel_biocell', amount: 10 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole', gx: 6, gz: 7, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'turret_kinetic', gx: 3, gz: 5, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'radar_tower', gx: 9, gz: 4, dir: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 8, fromGz: 8, toGx: 6, toGz: 7 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 6, fromGz: 7, toGx: 3, toGz: 5 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 6, fromGz: 7, toGx: 9, toGz: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 3, gz: 5, item: 'ammo_pulse', amount: 40 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 6, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 6, damage: 999 });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 5.0, z: 7.0, guardLabel: 'ForgeGuard Squad Alpha' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 4.5, z: -8.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 8.5, z: -7.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 

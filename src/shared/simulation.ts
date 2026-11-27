@@ -19,11 +19,15 @@ import {
 } from './collision';
 import {
   computeSalvageRefund,
+  getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getDefaultUnitMaxHp,
   getUnitDisplayName,
   getUnitTeam,
   hasSalvageItems,
+  isTurretAmmoAccepted,
+  isTurretType,
+  TURRET_SPECS,
 } from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
 import {
@@ -1635,6 +1639,20 @@ export class FactorySimulation {
           return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
 
+        if (isTurretType(b.type)) {
+          if (!isTurretAmmoAccepted(b.type, cmd.item)) {
+            return { ok: false, message: `${BUILDINGS[b.type].name} requires compatible turret ammunition` };
+          }
+          const maxPerType = TURRET_SPECS[b.type].maxAmmoPerType;
+          const cur = b.inputs[cmd.item] ?? 0;
+          const room = Math.max(0, maxPerType - cur);
+          const loadAmt = Math.min(amt, room);
+          if (loadAmt <= 0) return { ok: false, message: 'Turret magazine full' };
+          this.removeItem(p.inventory, cmd.item, loadAmt);
+          this.addItem(b.inputs, cmd.item, loadAmt);
+          return { ok: true, message: `Loaded ${loadAmt}x ${itemLabel(cmd.item)} into ${BUILDINGS[b.type].name}` };
+        }
+
         if (
           b.type === 'biomass_burner' ||
           b.type === 'coal_generator' ||
@@ -2347,6 +2365,9 @@ export class FactorySimulation {
 
     // 5. Update Frontier AI Enemies (UESC Troopers + Spider Bots) & Player Health Regen
     this.tickEnemies(dt);
+
+    // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
+    this.tickTurrets(dt);
 
     // 6. Step airborne thrown Cluster Charges & expire transient explosion events
     this.tickClusterCharges(dt);
@@ -3183,6 +3204,77 @@ export class FactorySimulation {
     }
   }
 
+  private tickTurrets(dt: number): void {
+    const units = Object.values(this.state.enemies);
+    for (const b of Object.values(this.state.buildings)) {
+      if (!isTurretType(b.type)) continue;
+      if ((b.turretCooldown ?? 0) > 0) {
+        b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
+      }
+      if (b.powerStatus !== 'powered') continue;
+      const ammo = getActiveTurretAmmoProfile(b);
+      if (!ammo) continue;
+
+      const spec = TURRET_SPECS[b.type];
+      const myTeam = b.teamId ?? 'player';
+      const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
+      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY);
+      const muzzleY = baseY + spec.muzzleHeightM;
+      const selfClearDist = b.type === 'turret_rail' ? 3.55 : 2.3;
+
+      let bestTarget: EnemyEntity | null = null;
+      let bestDist = Infinity;
+      let bestTargetY = 0;
+
+      for (const u of units) {
+        if (!this.state.enemies[u.id]) continue;
+        if (!areTeamsHostile(myTeam, getUnitTeam(u))) continue;
+        const dx = u.x - center.cx;
+        const dz = u.z - center.cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist > spec.rangeM || dist >= bestDist) continue;
+        const aimY = u.y + (u.kind === 'trooper' ? 1.15 : 0.45);
+        // Start LOS ray just outside turret's own OBB so it never self-occludes while still respecting walls & terrain
+        const startRatio = dist > selfClearDist + 0.25 ? selfClearDist / dist : 0;
+        const sx = center.cx + dx * startRatio;
+        const sy = muzzleY + (aimY - muzzleY) * startRatio;
+        const sz = center.cz + dz * startRatio;
+        const blocked = raycastCombatObstacles(this.state, sx, sy, sz, u.x, aimY, u.z, { ignoreGlass: false });
+        if (blocked !== null) continue;
+        bestDist = dist;
+        bestTarget = u;
+        bestTargetY = aimY;
+      }
+
+      if (!bestTarget) continue;
+
+      b.turretYaw = Math.atan2(bestTarget.x - center.cx, bestTarget.z - center.cz);
+
+      if ((b.turretCooldown ?? 0) <= 0) {
+        b.turretCooldown = ammo.fireIntervalSec;
+        this.removeItem(b.inputs, ammo.itemId, 1);
+        b.turretLastShotTick = this.state.tick;
+        b.turretShotTargetX = bestTarget.x;
+        b.turretShotTargetY = bestTargetY;
+        b.turretShotTargetZ = bestTarget.z;
+        b.turretLastAmmo = ammo.itemId;
+
+        bestTarget.hp = Math.max(0, bestTarget.hp - ammo.damage);
+        bestTarget.hitFlash = 0.2;
+        bestTarget.perception = 1.0;
+        bestTarget.alertState = 'combat';
+        if (ammo.stunSec && ammo.stunSec > 0) {
+          bestTarget.stunTimer = Math.max(bestTarget.stunTimer ?? 0, ammo.stunSec);
+        }
+        if (bestTarget.hp <= 0) {
+          delete this.state.enemies[bestTarget.id];
+          b.turretKills = (b.turretKills ?? 0) + 1;
+        }
+      }
+    }
+  }
+
   private damagePlayer(p: PlayerState, amount: number): void {
     p.hp = Math.max(0, p.hp - amount);
     p.lastDamagedTick = this.state.tick;
@@ -3956,6 +4048,15 @@ export class FactorySimulation {
       const def = ITEMS[item];
       if (!def || def.sinkPoints === null || def.sinkPoints <= 0) return false;
       this.recordSinkPoints(def.sinkPoints);
+      return true;
+    }
+
+    if (isTurretType(target.type)) {
+      if (!isTurretAmmoAccepted(target.type, item)) return false;
+      const maxPerType = TURRET_SPECS[target.type].maxAmmoPerType;
+      const current = target.inputs[item] ?? 0;
+      if (current >= maxPerType) return false;
+      this.addItem(target.inputs, item, 1);
       return true;
     }
 
