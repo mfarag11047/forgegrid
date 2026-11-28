@@ -606,29 +606,38 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   transport.sendCommand({ type: 'TRIGGER_UESC_STEP', playerId: transport.localPlayerId, action: 'expand' });
 } else if (searchParams.get('spawn') === 'army_bay' && defaultGameMode === 'sandbox') {
-  // Phase 4 Army Bay Dev Preview: UF-01 Unit Fabricator Bay + all 4 friendly combat robot tiers lined up in front!
-  const sx = 12.0;
-  const sz = 26.0;
+  // Phase 4 Army Bay Dev Preview: UF-01 Unit Fabricator Bay actively 3D-printing an SB-05 Walker + friendly robot squad!
+  const sx = 13.0;
+  const sz = 25.5;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.0;
-  controller.pitch = -0.12;
+  controller.pitch = -0.04;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'unit_fabricator', gx: 4, gz: 4, dir: 2 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'coal_generator', gx: 12, gz: 5, dir: 0 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 10, gz: 10, dir: 0 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 13, gz: 10, dir: 0 });
-  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 10, gz: 10, item: 'fuel_biocell', amount: 10 });
-  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 13, gz: 10, item: 'fuel_biocell', amount: 10 });
-  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole', gx: 9, gz: 8, dir: 0 });
-  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 10, fromGz: 10, toGx: 9, toGz: 8 });
-  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 13, fromGz: 10, toGx: 9, toGz: 8 });
-  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 9, fromGz: 8, toGx: 4, toGz: 4 });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'player', x: 6.0, z: 16.0, guardLabel: 'SK-01 Recon Skitter' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 10.0, z: 16.0, guardLabel: 'FG-02 ForgeGuard Strider' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'siege_walker', teamId: 'player', x: 14.0, z: 16.0, guardLabel: 'SB-05 Siege Breacher' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'apex_mech', teamId: 'player', x: 19.0, z: 16.0, guardLabel: 'AM-08 Compiler Apex Mech' });
+  // Clear foreground trees in the bay yard so the open glowing Acid-Lime hangar portal is completely unobstructed
+  const baySt = transport.getWorldState();
+  for (const [fid, fl] of Object.entries(baySt.flora)) {
+    if (Math.hypot(fl.x - 13, fl.z - 16) < 15) delete baySt.flora[fid];
+  }
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'unit_fabricator', gx: 8, gz: 8, dir: 2 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 12, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 15, gz: 6, dir: 0 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 12, gz: 6, item: 'fuel_biocell', amount: 10 });
+  transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: 15, gz: 6, item: 'fuel_biocell', amount: 10 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole', gx: 11, gz: 8, dir: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 12, fromGz: 6, toGx: 11, toGz: 8 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 15, fromGz: 6, toGx: 11, toGz: 8 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 8, toGx: 8, toGz: 8 });
+  // Stock UF-01 with Siege Breacher Walker blueprint & ingredients and step mid-way so live 3D welding animation plays immediately!
+  transport.sendCommand({ type: 'SET_UNIT_BLUEPRINT', playerId: transport.localPlayerId, gx: 8, gz: 8, unitKind: 'siege_walker' });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 8, gz: 8, item: 'part_heavy_frame', amount: 8 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 8, gz: 8, item: 'part_servo_motor', amount: 16 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 8, gz: 8, item: 'ord_cluster', amount: 12 });
+  for (let i = 0; i < 42; i++) transport.step(0.25);
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'player', x: 5.5, z: 20.5, guardLabel: 'SK-01 Recon Skitter' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 19.5, z: 20.5, guardLabel: 'FG-02 ForgeGuard Strider' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'apex_mech', teamId: 'player', x: 23.0, z: 18.0, guardLabel: 'AM-08 Compiler Apex Mech' });
 } else if (searchParams.get('spawn') === 'artillery_range' && defaultGameMode === 'sandbox') {
   // Phase 5 Artillery Dev Preview: powered, loaded HT-155 Heavy Artillery Battery + RD-01 Radar Tower + live opening barrage!
   const sx = 17.5;

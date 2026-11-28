@@ -41,6 +41,7 @@ import {
 } from '../shared/structures';
 import {
   ARTILLERY_DEFAULT_PITCH_RAD,
+  COMBAT_UNIT_SPECS,
   getArtilleryTotalShells,
   getBuildingMaxHp,
   getCiwsTotalAmmo,
@@ -59,6 +60,7 @@ import {
   Dir,
   dirDelta,
   EnemyEntity,
+  EnemyKind,
   FloraEntity,
   FloraKind,
   ItemId,
@@ -503,6 +505,16 @@ export class WorldRenderer {
       ciwsBurstShotIdx?: number;
       ciwsTargetPos?: THREE.Vector3;
       ciwsTracerColor?: string;
+      fabBlueprintId?: EnemyKind;
+      fabSolidPreview?: THREE.Group;
+      fabHoloPreview?: THREE.Group;
+      fabUnitHeight?: number;
+      fabUnitRadius?: number;
+      fabSolidClipPlane?: THREE.Plane;
+      fabHoloClipPlane?: THREE.Plane;
+      fabLastUnitsDeployed?: number;
+      fabDeployFlashTimer?: number;
+      fabSparkAcc?: number;
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
@@ -748,6 +760,7 @@ export class WorldRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
+    this.renderer.localClippingEnabled = true;
 
     // Moody high-contrast Tau Ceti IV PBR Environment Map (IBL): feeds crisp metallic & dark-carbon
     // specular/Fresnel edge reflections without flooding forest shadows with milky diffuse wash!
@@ -1914,7 +1927,283 @@ export class WorldRenderer {
         } else if (b.type === 'uesc_node_extractor') {
           entry.animPart.rotation.y = timeSec * 6.5;
         } else if (b.type === 'unit_fabricator') {
-          if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
+          const rig = entry.animPart.userData.fabRig as
+            | {
+                arms: Array<{
+                  side: -1 | 1;
+                  trolley: THREE.Group;
+                  shoulder: THREE.Group;
+                  elbow: THREE.Group;
+                  torchTip: THREE.Mesh;
+                  torchMat: THREE.MeshStandardMaterial;
+                }>;
+                bayFabGroup: THREE.Group;
+                unitHolder: THREE.Group;
+                scanRing: THREE.Group;
+                scanRingMat: THREE.MeshBasicMaterial;
+                scanPlaneMat: THREE.MeshBasicMaterial;
+                weldBeams: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; arcFlare: THREE.Mesh; arcMat: THREE.MeshBasicMaterial }>;
+                weldLight: THREE.PointLight;
+              }
+            | undefined;
+
+          const powered = b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0;
+          const bpKind: EnemyKind = b.unitBlueprintId ?? 'spider_bot';
+          const spec = COMBAT_UNIT_SPECS[bpKind];
+          const hasInputs = spec ? spec.ingredients.every((ing) => (b.inputs[ing.item] ?? 0) >= ing.amount) : false;
+          const buildFrac = spec ? Math.max(0, Math.min(1, b.craftProgress / Math.max(0.1, spec.buildTimeSec))) : 0;
+          const isFabricating = powered && hasInputs;
+
+          // Detect completed unit deployment -> trigger rollout flash & bay steam sparks!
+          const deployedNow = b.unitsDeployed ?? 0;
+          if (entry.fabLastUnitsDeployed === undefined) {
+            entry.fabLastUnitsDeployed = deployedNow;
+          } else if (deployedNow > entry.fabLastUnitsDeployed) {
+            entry.fabLastUnitsDeployed = deployedNow;
+            entry.fabDeployFlashTimer = 1.15;
+            if (rig) {
+              entry.group.updateMatrixWorld(true);
+              const rampPos = new THREE.Vector3(3.0, 1.35, -0.5);
+              entry.group.localToWorld(rampPos);
+              this.spawnImpactSparks(rampPos, spec?.accentColor ?? MARATHON_PALETTE.acidLime, 18);
+              this.spawnImpactSparks(rampPos, '#e0f2fe', 10);
+            }
+          }
+          if ((entry.fabDeployFlashTimer ?? 0) > 0) {
+            entry.fabDeployFlashTimer = Math.max(0, (entry.fabDeployFlashTimer ?? 0) - syncDt);
+          }
+
+          if (rig) {
+            // 1. Lazily instantiate (or swap on blueprint change) real 3D robot + hologram wireframe preview on the front bay jig!
+            if (entry.fabBlueprintId !== bpKind || !entry.fabSolidPreview || !entry.fabHoloPreview) {
+              if (entry.fabSolidPreview) rig.unitHolder.remove(entry.fabSolidPreview);
+              if (entry.fabHoloPreview) rig.unitHolder.remove(entry.fabHoloPreview);
+              entry.fabBlueprintId = bpKind;
+
+              const solidPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 100);
+              const holoPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -100);
+              entry.fabSolidClipPlane = solidPlane;
+              entry.fabHoloClipPlane = holoPlane;
+
+              const buildHeroModel = (): THREE.Group => {
+                if (bpKind === 'spider_bot') return this.createReconSkitterMesh('fab_preview', 'player').group;
+                if (bpKind === 'siege_walker') return this.createSiegeWalkerMesh('fab_preview', 'player').group;
+                if (bpKind === 'apex_mech') return this.createApexMechMesh('fab_preview', 'player').group;
+                return this.createForgeGuardStriderMesh('fab_preview', 'player').group;
+              };
+
+              const solidRoot = buildHeroModel();
+              const box = new THREE.Box3().setFromObject(solidRoot);
+              const rawH = Math.max(0.5, box.max.y - box.min.y);
+              const rawW = Math.max(0.5, Math.max(box.max.x - box.min.x, box.max.z - box.min.z));
+              const fitScale = Math.min(1.0, 2.55 / rawH);
+              solidRoot.scale.setScalar(fitScale);
+              solidRoot.position.y = -box.min.y * fitScale;
+              // Face straight out the glowing Acid-Lime front portal (-Z local)!
+              solidRoot.rotation.y = Math.PI;
+              solidRoot.traverse((obj) => {
+                const m = obj as THREE.Mesh;
+                if (!m.isMesh || !m.material) return;
+                const applyClip = (mat: THREE.Material) => {
+                  const cloned = mat.clone();
+                  cloned.clippingPlanes = [solidPlane];
+                  cloned.clipShadows = true;
+                  return cloned;
+                };
+                m.material = Array.isArray(m.material) ? m.material.map(applyClip) : applyClip(m.material);
+              });
+
+              const holoRoot = buildHeroModel();
+              holoRoot.scale.setScalar(fitScale);
+              holoRoot.position.y = -box.min.y * fitScale;
+              holoRoot.rotation.y = Math.PI;
+              const holoCol = spec?.accentColor ?? MARATHON_PALETTE.bioTeal;
+              const holoMat = new THREE.MeshBasicMaterial({
+                color: holoCol,
+                transparent: true,
+                opacity: 0.34,
+                wireframe: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                clippingPlanes: [holoPlane],
+              });
+              holoRoot.traverse((obj) => {
+                const m = obj as THREE.Mesh;
+                if (!m.isMesh) return;
+                m.castShadow = false;
+                m.receiveShadow = false;
+                m.material = holoMat;
+              });
+
+              rig.unitHolder.add(solidRoot);
+              rig.unitHolder.add(holoRoot);
+              entry.fabSolidPreview = solidRoot;
+              entry.fabHoloPreview = holoRoot;
+              entry.fabUnitHeight = rawH * fitScale;
+              entry.fabUnitRadius = Math.max(0.55, Math.min(1.35, rawW * fitScale * 0.48));
+            }
+
+            const unitH = entry.fabUnitHeight ?? 1.9;
+            const unitR = entry.fabUnitRadius ?? 0.9;
+            const accentHex = spec?.accentColor ?? MARATHON_PALETTE.acidLime;
+            const deployFlash = entry.fabDeployFlashTimer ?? 0;
+
+            rig.bayFabGroup.visible = powered;
+
+            if (powered) {
+              // Compute exact world-space vertical clipping height for the layer-by-layer 3D printing seam!
+              const jigTopWorldY = entry.group.position.y + 0.76;
+              const seamFrac = isFabricating ? Math.max(0.04, buildFrac) : 0;
+              const seamLocalY = 0.76 + seamFrac * unitH;
+              const seamWorldY = jigTopWorldY + seamFrac * unitH;
+
+              if (entry.fabSolidClipPlane && entry.fabHoloClipPlane) {
+                entry.fabSolidClipPlane.constant = seamWorldY;
+                entry.fabHoloClipPlane.constant = -seamWorldY;
+              }
+              if (entry.fabSolidPreview) {
+                entry.fabSolidPreview.visible = isFabricating && buildFrac > 0.01;
+              }
+              if (entry.fabHoloPreview) {
+                entry.fabHoloPreview.visible = true;
+                const holoOpacity = isFabricating
+                  ? 0.34 + Math.sin(timeSec * 14) * 0.08
+                  : 0.16 + Math.sin(timeSec * 2.6) * 0.06;
+                entry.fabHoloPreview.traverse((o) => {
+                  const m = o as THREE.Mesh;
+                  if (m.isMesh && m.material && 'opacity' in m.material) {
+                    (m.material as THREE.MeshBasicMaterial).opacity = holoOpacity;
+                  }
+                });
+              }
+
+              // 2. Drive traveling overhead Signal-Orange gantry crane, articulated welder arms & crackling plasma beams!
+              const jigCenterZ = 2.15;
+              if (isFabricating) {
+                // Sweep gantry slowly forward & aft across the robot chassis being fabricated
+                const gantryTargetZ = jigCenterZ + Math.sin(timeSec * 1.35) * Math.min(1.05, unitR * 0.85);
+                entry.animPart.position.z += (gantryTargetZ - entry.animPart.position.z) * Math.min(1, syncDt * 5.5);
+
+                // Hover glowing horizontal laser fabrication scan ring right at the rising build seam!
+                rig.scanRing.visible = true;
+                rig.scanRing.position.set(3.0, seamLocalY, jigCenterZ);
+                const ringScale = Math.max(0.65, unitR * 1.15);
+                rig.scanRing.scale.set(ringScale, 1, ringScale);
+                rig.scanRingMat.color.set(accentHex);
+                rig.scanRingMat.opacity = 0.78 + Math.sin(timeSec * 28) * 0.18;
+                rig.scanPlaneMat.color.set(accentHex);
+                rig.scanPlaneMat.opacity = 0.16 + Math.sin(timeSec * 22) * 0.06;
+
+                // Articulate both left & right robotic welder arms to aim directly at opposite sides of the active weld seam!
+                const weldTargetY = Math.max(0.85, Math.min(3.15, seamLocalY));
+                const armReachX = Math.max(0.82, Math.min(1.65, unitR + 0.55));
+
+                for (let ai = 0; ai < rig.arms.length; ai++) {
+                  const arm = rig.arms[ai];
+                  const side = arm.side;
+                  const phase = timeSec * (4.2 + ai * 1.1) + ai * 2.1;
+                  const trolleyX = side * (armReachX + Math.sin(phase) * 0.22);
+                  arm.trolley.position.x += (trolleyX - arm.trolley.position.x) * Math.min(1, syncDt * 8);
+
+                  // Dip shoulder/elbow dynamically based on seam elevation so torches track bottom-to-top!
+                  const heightNorm = Math.max(0, Math.min(1, (weldTargetY - 0.8) / 2.2));
+                  const desiredShoulderZ = side * (0.22 + heightNorm * 0.42 + Math.sin(phase * 1.7) * 0.12);
+                  const desiredShoulderX = Math.sin(phase * 1.3) * 0.22;
+                  const desiredElbowZ = -side * (0.28 + (1 - heightNorm) * 0.35 + Math.cos(phase * 2.1) * 0.14);
+                  arm.shoulder.rotation.z += (desiredShoulderZ - arm.shoulder.rotation.z) * Math.min(1, syncDt * 10);
+                  arm.shoulder.rotation.x += (desiredShoulderX - arm.shoulder.rotation.x) * Math.min(1, syncDt * 10);
+                  arm.elbow.rotation.z += (desiredElbowZ - arm.elbow.rotation.z) * Math.min(1, syncDt * 12);
+
+                  const strobe = 0.55 + Math.sin(timeSec * (62 + ai * 19)) * 0.45;
+                  arm.torchMat.emissive.set(strobe > 0.72 ? '#fef08a' : accentHex);
+                  arm.torchMat.emissiveIntensity = 2.4 + strobe * 2.6;
+                }
+
+                // Update crackling plasma welding beams directly from each torch tip to the active seam on the robot!
+                entry.group.updateMatrixWorld(true);
+                const invBayMat = new THREE.Matrix4().copy(rig.bayFabGroup.matrixWorld).invert();
+                let sparkWorldPos: THREE.Vector3 | null = null;
+
+                for (let ai = 0; ai < rig.arms.length; ai++) {
+                  const arm = rig.arms[ai];
+                  const beam = rig.weldBeams[ai];
+                  const torchWorld = new THREE.Vector3();
+                  arm.torchTip.getWorldPosition(torchWorld);
+                  const torchLocal = torchWorld.clone().applyMatrix4(invBayMat);
+
+                  const seamAngle = timeSec * (3.1 + ai * 0.8) + ai * Math.PI;
+                  const contactLocal = new THREE.Vector3(
+                    3.0 + Math.cos(seamAngle) * unitR * 0.65,
+                    seamLocalY,
+                    jigCenterZ + Math.sin(seamAngle) * unitR * 0.55
+                  );
+                  const delta = new THREE.Vector3().subVectors(contactLocal, torchLocal);
+                  const len = delta.length();
+                  const arcOn = Math.sin(timeSec * (54 + ai * 23)) > -0.35;
+                  beam.mesh.visible = arcOn && len > 0.1;
+                  beam.arcFlare.visible = arcOn;
+
+                  if (arcOn && len > 0.1) {
+                    beam.mesh.position.copy(torchLocal).addScaledVector(delta, 0.5);
+                    beam.mesh.lookAt(contactLocal.clone().applyMatrix4(rig.bayFabGroup.matrixWorld));
+                    beam.mesh.scale.set(0.85 + Math.random() * 0.55, 0.85 + Math.random() * 0.55, len);
+                    beam.mat.color.set(Math.random() > 0.35 ? accentHex : '#fef08a');
+                    beam.mat.opacity = 0.78 + Math.random() * 0.22;
+
+                    beam.arcFlare.position.copy(contactLocal);
+                    beam.arcFlare.scale.setScalar(0.55 + Math.random() * 0.75);
+                    beam.arcMat.color.set(Math.random() > 0.45 ? '#fffbeb' : accentHex);
+
+                    if (ai === 0) {
+                      sparkWorldPos = contactLocal.clone().applyMatrix4(rig.bayFabGroup.matrixWorld);
+                    }
+                  }
+                }
+
+                // Dynamic strobing interior welding light casting dramatic industrial glow inside the hangar bay!
+                rig.weldLight.position.set(3.0, seamLocalY + 0.35, jigCenterZ);
+                rig.weldLight.color.set(Math.sin(timeSec * 48) > 0.3 ? '#fef08a' : accentHex);
+                rig.weldLight.intensity = 10 + Math.sin(timeSec * 68) * 6 + Math.cos(timeSec * 37) * 4;
+
+                // Periodic golden-amber + accent welding spark showers dropping off the active seam!
+                entry.fabSparkAcc = (entry.fabSparkAcc ?? 0) + syncDt;
+                if (entry.fabSparkAcc >= 0.11 && sparkWorldPos) {
+                  entry.fabSparkAcc = 0;
+                  this.spawnImpactSparks(sparkWorldPos, '#fbbf24', 4);
+                  if (Math.random() > 0.45) {
+                    this.spawnImpactSparks(sparkWorldPos, accentHex, 2);
+                  }
+                }
+              } else {
+                // Powered standby (or rollout salute): park crane smoothly, retract arms, turn off weld beams
+                const parkZ = deployFlash > 0 ? 4.8 : 3.5;
+                entry.animPart.position.z += (parkZ - entry.animPart.position.z) * Math.min(1, syncDt * 3.5);
+                rig.scanRing.visible = deployFlash > 0;
+                if (deployFlash > 0) {
+                  rig.scanRing.position.set(3.0, 0.82 + (1 - deployFlash / 1.15) * 1.4, jigCenterZ);
+                  rig.scanRing.scale.setScalar(1.35);
+                  rig.scanRingMat.color.set(accentHex);
+                  rig.scanRingMat.opacity = (deployFlash / 1.15) * 0.85;
+                  rig.scanPlaneMat.opacity = (deployFlash / 1.15) * 0.25;
+                }
+                for (let ai = 0; ai < rig.arms.length; ai++) {
+                  const arm = rig.arms[ai];
+                  const beam = rig.weldBeams[ai];
+                  arm.trolley.position.x += (arm.side * 1.15 - arm.trolley.position.x) * Math.min(1, syncDt * 4);
+                  const liftAngle = deployFlash > 0 ? arm.side * 0.65 : arm.side * 0.36;
+                  arm.shoulder.rotation.z += (liftAngle - arm.shoulder.rotation.z) * Math.min(1, syncDt * 5);
+                  arm.shoulder.rotation.x += (0 - arm.shoulder.rotation.x) * Math.min(1, syncDt * 5);
+                  arm.elbow.rotation.z += (-arm.side * 0.54 - arm.elbow.rotation.z) * Math.min(1, syncDt * 5);
+                  arm.torchMat.emissive.set(MARATHON_PALETTE.acidLime);
+                  arm.torchMat.emissiveIntensity = deployFlash > 0 ? 3.2 : 1.1;
+                  beam.mesh.visible = false;
+                  beam.arcFlare.visible = false;
+                }
+                rig.weldLight.intensity = deployFlash > 0 ? (deployFlash / 1.15) * 18 : 0;
+                rig.weldLight.color.set(accentHex);
+              }
+            }
+          } else if (powered) {
             entry.animPart.position.z = 3.5 + Math.sin(timeSec * 1.45) * 1.9;
           }
         } else if (b.type === 'artillery_battery') {
@@ -17363,36 +17652,152 @@ export class WorldRenderer {
         truck.position.set(sx, 0, 0);
         gantry.add(truck);
       }
-      // Dual articulated industrial robot welder arms hanging from orange trolleys
-      for (const armX of [-1.15, 1.15]) {
+      // Dual articulated industrial robot welder arms hanging from orange trolleys (hierarchical joints!)
+      const fabArms: Array<{
+        side: -1 | 1;
+        trolley: THREE.Group;
+        shoulder: THREE.Group;
+        elbow: THREE.Group;
+        torchTip: THREE.Mesh;
+        torchMat: THREE.MeshStandardMaterial;
+      }> = [];
+      for (const side of [-1, 1] as const) {
+        const trolleyGrp = new THREE.Group();
+        trolleyGrp.position.set(side * 1.15, -0.18, 0);
+
         const trolley = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.38, 0.74, 0.04, 2), orangeMat);
-        trolley.position.set(armX, -0.18, 0);
-        gantry.add(trolley);
+        trolleyGrp.add(trolley);
+
+        const shoulderPivot = new THREE.Group();
+        shoulderPivot.position.set(0, -0.34, 0);
+        shoulderPivot.rotation.z = side * 0.36;
 
         const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.34, 12), darkCarbonMat);
-        shoulder.position.set(armX, -0.52, 0);
-        gantry.add(shoulder);
+        shoulderPivot.add(shoulder);
 
         const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.92, 0.2), darkCarbonMat);
-        upperArm.position.set(armX * 0.84, -0.96, 0);
-        upperArm.rotation.z = armX > 0 ? 0.36 : -0.36;
-        gantry.add(upperArm);
+        upperArm.position.set(0, -0.46, 0);
+        shoulderPivot.add(upperArm);
+
+        const elbowPivot = new THREE.Group();
+        elbowPivot.position.set(0, -0.92, 0);
+        elbowPivot.rotation.z = -side * 0.54;
 
         const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.24, 10), orangeMat);
         elbow.rotation.x = Math.PI / 2;
-        elbow.position.set(armX * 0.68, -1.36, 0);
-        gantry.add(elbow);
+        elbowPivot.add(elbow);
 
         const foreArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.15), steelMat);
-        foreArm.position.set(armX * 0.74, -1.7, 0);
-        foreArm.rotation.z = armX > 0 ? -0.18 : 0.18;
-        gantry.add(foreArm);
+        foreArm.position.set(0, -0.39, 0);
+        elbowPivot.add(foreArm);
 
-        const torchTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), limeGlowMat);
-        torchTip.position.set(armX * 0.8, -2.12, 0);
-        gantry.add(torchTip);
+        const torchMat = limeGlowMat.clone();
+        const torchTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), torchMat);
+        torchTip.position.set(0, -0.82, 0);
+        elbowPivot.add(torchTip);
+
+        shoulderPivot.add(elbowPivot);
+        trolleyGrp.add(shoulderPivot);
+        gantry.add(trolleyGrp);
+
+        fabArms.push({
+          side,
+          trolley: trolleyGrp,
+          shoulder: shoulderPivot,
+          elbow: elbowPivot,
+          torchTip,
+          torchMat,
+        });
       }
 
+      // Dynamic In-Bay Fabrication Stage (Robot 3D-Print Holder + Rising Laser Scan Ring + Plasma Welding Beams; hidden at rest!)
+      const bayFabGroup = new THREE.Group();
+      bayFabGroup.userData.dynamic = true;
+      bayFabGroup.visible = false;
+
+      const unitHolder = new THREE.Group();
+      unitHolder.position.set(cx, 0.76, 2.15);
+      bayFabGroup.add(unitHolder);
+
+      // Rising Horizontal Laser Fabrication Scan Ring framing the active print seam
+      const scanRing = new THREE.Group();
+      scanRing.visible = false;
+      const scanRingMat = new THREE.MeshBasicMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ringEdges: Array<[number, number, number, number]> = [
+        [0, -1.0, 2.08, 0.08],
+        [0, 1.0, 2.08, 0.08],
+        [-1.0, 0, 0.08, 2.08],
+        [1.0, 0, 0.08, 2.08],
+      ];
+      for (const [ex, ez, ew, ed] of ringEdges) {
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.05, ed), scanRingMat);
+        edge.position.set(ex, 0, ez);
+        scanRing.add(edge);
+      }
+      const scanPlaneMat = new THREE.MeshBasicMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const scanPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 1.96), scanPlaneMat);
+      scanPlane.rotation.x = -Math.PI / 2;
+      scanRing.add(scanPlane);
+      bayFabGroup.add(scanRing);
+
+      // Dual Plasma-Arc Welding Beams + Contact Arc Flares connecting each articulated torch tip to the rising seam
+      const weldBeamGeo = new THREE.CylinderGeometry(0.036, 0.024, 1.0, 6);
+      weldBeamGeo.rotateX(Math.PI / 2);
+      const arcFlareGeo = new THREE.SphereGeometry(0.22, 8, 6);
+      const weldBeams = [0, 1].map(() => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(weldBeamGeo, mat);
+        mesh.visible = false;
+        bayFabGroup.add(mesh);
+
+        const arcMat = new THREE.MeshBasicMaterial({
+          color: '#fffbeb',
+          transparent: true,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const arcFlare = new THREE.Mesh(arcFlareGeo, arcMat);
+        arcFlare.visible = false;
+        bayFabGroup.add(arcFlare);
+
+        return { mesh, mat, arcFlare, arcMat };
+      });
+
+      const weldLight = new THREE.PointLight(MARATHON_PALETTE.acidLime, 0, 14, 1.4);
+      weldLight.position.set(cx, 2.0, 2.15);
+      bayFabGroup.add(weldLight);
+
+      group.add(bayFabGroup);
+      gantry.userData.fabRig = {
+        arms: fabArms,
+        bayFabGroup,
+        unitHolder,
+        scanRing,
+        scanRingMat,
+        scanPlaneMat,
+        weldBeams,
+        weldLight,
+      };
       group.add(gantry);
       animPart = gantry;
     } else if (type === 'artillery_battery') {
