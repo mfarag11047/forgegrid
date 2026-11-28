@@ -69,6 +69,7 @@ import {
 import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
+  getStructureHitPoint,
   getStructureSlot,
   getStructureWorldCenter,
   isStructureType,
@@ -249,8 +250,17 @@ export class FactorySimulation {
     for (const s of Object.values(this.state.structures)) {
       if (!s.teamId) s.teamId = 'player';
       const defMax = getBuildingMaxHp(s.type);
-      if (typeof s.maxHp !== 'number' || !Number.isFinite(s.maxHp) || s.maxHp <= 0) s.maxHp = defMax;
-      if (typeof s.hp !== 'number' || !Number.isFinite(s.hp)) s.hp = s.maxHp;
+      if (typeof s.maxHp !== 'number' || !Number.isFinite(s.maxHp) || s.maxHp <= 0) {
+        s.maxHp = defMax;
+        if (typeof s.hp !== 'number' || !Number.isFinite(s.hp)) s.hp = defMax;
+      } else if (s.maxHp !== defMax) {
+        const ratio =
+          typeof s.hp === 'number' && Number.isFinite(s.hp) ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 1;
+        s.maxHp = defMax;
+        s.hp = Math.max(1, Math.round(defMax * ratio));
+      } else if (typeof s.hp !== 'number' || !Number.isFinite(s.hp)) {
+        s.hp = s.maxHp;
+      }
     }
     for (const p of Object.values(this.state.players)) {
       if (!p.teamId) p.teamId = 'player';
@@ -2281,6 +2291,16 @@ export class FactorySimulation {
             this.damageBuilding(bKey, bDmg);
           }
 
+          // 1c. Damage hostile architectural structures in Cluster Charge blast radius
+          for (const [sKey, st] of Object.entries(this.state.structures)) {
+            if (!areTeamsHostile(p.teamId ?? 'player', st.teamId ?? 'player')) continue;
+            const hit = getStructureHitPoint(st);
+            const dist = Math.hypot(hit.x - ex, hit.z - ez);
+            if (dist > CLUSTER_BLAST_RADIUS + 2.0) continue;
+            const falloff = Math.max(0.35, 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.0)) * 0.6);
+            this.damageStructure(sKey, Math.round(220 * falloff));
+          }
+
           // 2. Blast destructible state.flora (trees, bushes, stone boulders — keep rare collectibles safe!)
           for (const [floraId, flora] of Object.entries(this.state.flora)) {
             if (flora.kind !== 'tree' && flora.kind !== 'bush' && flora.kind !== 'stone') continue;
@@ -2476,6 +2496,26 @@ export class FactorySimulation {
           message: destroyed
             ? `${BUILDINGS[s.type].name} destroyed — 50% Salvage Box dropped`
             : `${BUILDINGS[s.type].name} damaged (${s.hp}/${s.maxHp} HP)`,
+        };
+      }
+
+      case 'REPAIR_STRUCTURE': {
+        const p = this.state.players[cmd.playerId];
+        const s = this.state.structures[cmd.key];
+        if (!p || !s) return { ok: false, message: 'No structure found to repair' };
+        if (areTeamsHostile(p.teamId ?? 'player', s.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot repair hostile fortification' };
+        }
+        const maxHp = s.maxHp ?? getBuildingMaxHp(s.type);
+        const curHp = s.hp ?? maxHp;
+        if (curHp >= maxHp) {
+          return { ok: false, message: `${BUILDINGS[s.type].name} is already at full integrity` };
+        }
+        s.maxHp = maxHp;
+        s.hp = maxHp;
+        return {
+          ok: true,
+          message: `Repaired ${BUILDINGS[s.type].name} (${maxHp}/${maxHp} HP)`,
         };
       }
 
@@ -3279,16 +3319,16 @@ export class FactorySimulation {
         for (const [sKey, s] of structureEntries) {
           if (!this.state.structures[sKey]) continue;
           if (!areTeamsHostile(myTeam, s.teamId ?? 'player')) continue;
-          const c = getStructureWorldCenter(s.gx, s.gz);
-          const d = Math.hypot(c.cx - e.x, c.cz - e.z);
+          const hit = getStructureHitPoint(s);
+          const d = Math.hypot(hit.x - e.x, hit.z - e.z);
           if (d <= maxBldScanDist && (!targetBld || d < targetBld.dist)) {
             targetBld = {
               kind: 'structure',
               key: sKey,
-              x: c.cx,
-              y: Math.max(getTerrainHeight(c.cx, c.cz), s.level * FLOOR_HEIGHT) + 1.35,
-              z: c.cz,
-              radius: STRUCTURE_HALF,
+              x: hit.x,
+              y: hit.y,
+              z: hit.z,
+              radius: hit.radius,
               dist: d,
             };
           }

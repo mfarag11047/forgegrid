@@ -548,23 +548,25 @@ export function getDefaultUnitMaxHp(kind: EnemyKind, teamId: TeamId = 'uesc'): n
  */
 export function getBuildingMaxHp(type: BuildingType): number {
   switch (type) {
-    // Fortified 2x2 Architecture (AR-01 .. AR-08)
+    // Fortified Military Perimeter Architecture (AR-07 Blast Door & AR-08 Armored Fence = 4×–5× standard blocks!)
     case 'blast_door':
-      return 450;
-    case 'wall':
-      return 380;
+      return 1500;
     case 'armored_fence':
-      return 340;
+      return 1200;
+
+    // Regular Modular 2x2 Architectural Blocks (AR-01 .. AR-06)
+    case 'wall':
+      return 300;
     case 'foundation':
-      return 320;
-    case 'ramp':
-      return 280;
-    case 'ramp_wall':
       return 260;
+    case 'ramp':
+      return 220;
+    case 'ramp_wall':
+      return 200;
     case 'window_wall':
-      return 240;
+      return 160;
     case 'glass_foundation':
-      return 240;
+      return 160;
 
     // Monumental & Endgame Infrastructure
     case 'orbital_uplink':

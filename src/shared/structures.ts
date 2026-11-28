@@ -33,6 +33,30 @@ export function getStructureWorldCenter(gx: number, gz: number): { cx: number; c
   };
 }
 
+/**
+ * Returns the exact world-space target/anchor point for combat, splash damage, and HP bars on a structure:
+ * - Floor blocks (AR-01, AR-02, AR-03) anchor at their 4m×4m cell center.
+ * - Wall/Fence/Door blocks (AR-04..AR-08) anchor directly on their actual 4m edge line so enemies and HP bars align flush!
+ */
+export function getStructureHitPoint(s: StructureEntity): {
+  x: number;
+  y: number;
+  z: number;
+  baseY: number;
+  radius: number;
+} {
+  const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
+  if (isFloorStructure(s.type)) {
+    const baseY = Math.max(getTerrainHeight(cx, cz), s.level * FLOOR_HEIGHT);
+    return { x: cx, y: baseY + 1.15, z: cz, baseY, radius: STRUCTURE_HALF };
+  }
+  const { dx, dz } = dirDelta(s.dir);
+  const wx = cx + dx * STRUCTURE_HALF;
+  const wz = cz + dz * STRUCTURE_HALF;
+  const baseY = Math.max(getTerrainHeight(wx, wz), s.level * FLOOR_HEIGHT);
+  return { x: wx, y: baseY + 1.85, z: wz, baseY, radius: 1.15 };
+}
+
 /** Computes the snapped world-grid elevation level for placing a structure on natural terrain at `(gx, gz)`. */
 export function getGroundStructureLevel(gx: number, gz: number): number {
   const { cx, cz } = getStructureWorldCenter(snapStructureGrid(gx), snapStructureGrid(gz));

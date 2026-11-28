@@ -31,7 +31,9 @@ import {
   FLOOR_HEIGHT,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
+  getStructureHitPoint,
   getStructureWorldCenter,
+  isFloorStructure,
   isStructureType,
   RAMP_HYPOT_SCALE,
   RAMP_PITCH_RAD,
@@ -25189,9 +25191,9 @@ export class WorldRenderer {
       const maxHp = s.maxHp ?? getBuildingMaxHp(s.type);
       const hp = s.hp ?? maxHp;
       if (hp >= maxHp) continue;
-      const c = getStructureWorldCenter(s.gx, s.gz);
-      const baseY = Math.max(getTerrainHeight(c.cx, c.cz), s.level * FLOOR_HEIGHT);
-      upsertBar(`s:${sKey}`, c.cx, baseY + 4.3, c.cz, hp, maxHp, s.teamId ?? 'player');
+      const hit = getStructureHitPoint(s);
+      const barY = hit.baseY + (isFloorStructure(s.type) ? 2.35 : 4.35);
+      upsertBar(`s:${sKey}`, hit.x, barY, hit.z, hp, maxHp, s.teamId ?? 'player');
     }
 
     for (const [k, entry] of this.damagedHpBars) {

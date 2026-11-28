@@ -743,6 +743,7 @@ export type GameCommand =
     }
   | { type: 'DAMAGE_BUILDING'; playerId: string; gx: number; gz: number; damage: number }
   | { type: 'DAMAGE_STRUCTURE'; playerId: string; key: string; damage: number }
+  | { type: 'REPAIR_STRUCTURE'; playerId: string; key: string }
   | {
       type: 'ATTACK_BUILDING';
       playerId: string;

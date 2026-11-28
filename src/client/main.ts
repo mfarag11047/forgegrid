@@ -41,7 +41,7 @@ import {
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT } from '../shared/collision';
-import { getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
+import { getBuildingMaxHp, getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
 import { LocalTransport } from '../shared/transport';
 import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
 import {
@@ -2527,6 +2527,27 @@ function performInspectAction(): void {
     return;
   }
 
+  // Repair damaged non-door architectural block when looking directly at it with [E]
+  if (target?.structureKey && target.distance <= 7.5) {
+    const st = state.structures[target.structureKey];
+    if (st && st.type !== 'blast_door') {
+      const maxHp = st.maxHp ?? getBuildingMaxHp(st.type);
+      const curHp = st.hp ?? maxHp;
+      if (curHp < maxHp) {
+        const res = transport.sendCommand({
+          type: 'REPAIR_STRUCTURE',
+          playerId: transport.localPlayerId,
+          key: target.structureKey,
+        });
+        if (res.ok) {
+          renderer.viewmodel.triggerAction('inspect');
+          if (res.message) ui.showToast(res.message);
+        }
+        return;
+      }
+    }
+  }
+
   // Check if aiming directly at a close zipline OR standing within grab radius of any deployed zipline
   const lookDirX = -Math.sin(controller.yaw);
   const lookDirZ = -Math.cos(controller.yaw);
@@ -2704,7 +2725,23 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyV') {
     performScannerPing(transport.getWorldState());
   } else if (e.code === 'KeyR') {
-    if (activeTool === 'interact' && activeHandItem === 'spike_gun') {
+    const state = transport.getWorldState();
+    const target = activeTool === 'interact' ? controller.getTargetTile(renderer, true) : null;
+    const aimedStruct =
+      target?.structureKey && target.distance <= 7.5 ? state.structures[target.structureKey] : undefined;
+    const aimedStructDamaged =
+      aimedStruct && (aimedStruct.hp ?? getBuildingMaxHp(aimedStruct.type)) < (aimedStruct.maxHp ?? getBuildingMaxHp(aimedStruct.type));
+    if (activeTool === 'interact' && aimedStructDamaged && target?.structureKey) {
+      const res = transport.sendCommand({
+        type: 'REPAIR_STRUCTURE',
+        playerId: transport.localPlayerId,
+        key: target.structureKey,
+      });
+      if (res.ok) {
+        renderer.viewmodel.triggerAction('inspect');
+        if (res.message) ui.showToast(res.message);
+      }
+    } else if (activeTool === 'interact' && activeHandItem === 'spike_gun') {
       startSpikeReload();
     } else {
       rotateBuildDir();
@@ -3380,8 +3417,11 @@ function frame(now: number): void {
         );
       } else if (target.structureKey && state.structures[target.structureKey]) {
         const st = state.structures[target.structureKey];
+        const stMaxHp = st.maxHp ?? getBuildingMaxHp(st.type);
+        const stHp = st.hp ?? stMaxHp;
+        const hpCol = stHp >= stMaxHp * 0.65 ? '#b8e617' : stHp >= stMaxHp * 0.3 ? '#f97316' : '#ff3b5c';
         ui.setTargetPromptHtml(
-          `${primaryGlyph} Dismantle ${BUILDINGS[st.type].name} (Lvl ${st.level} • 100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          `${primaryGlyph} Dismantle ${BUILDINGS[st.type].name} (<span style="color:${hpCol};font-weight:700">${stHp}/${stMaxHp} HP</span> • Lvl ${st.level} • 100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
           true
         );
       } else {
@@ -3740,15 +3780,29 @@ function frame(now: number): void {
       }
     } else if (target.structureKey && state.structures[target.structureKey]) {
       const st = state.structures[target.structureKey];
+      const stMaxHp = st.maxHp ?? getBuildingMaxHp(st.type);
+      const stHp = st.hp ?? stMaxHp;
+      const stPct = stMaxHp > 0 ? stHp / stMaxHp : 1;
+      const hpCol = stPct >= 0.65 ? '#b8e617' : stPct >= 0.3 ? '#f97316' : '#ff3b5c';
+      const hpBadge = `<span style="color:${hpCol};font-weight:800">${stHp} / ${stMaxHp} HP</span>`;
+      const isDamaged = stHp < stMaxHp && target.distance <= 7.5;
       if (st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
         const doorAction = st.doorOpen
           ? `<span style="color:#f97316;font-weight:800">Close</span>`
           : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+        const repairPart = isDamaged
+          ? ` &nbsp;•&nbsp; <kbd>R</kbd> <span style="color:#15d4b6;font-weight:800">Repair</span>`
+          : '';
         ui.setTargetPromptHtml(
-          `${inspectGlyph} ${doorAction} ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+          `${inspectGlyph} ${doorAction} ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${hpBadge}${repairPart} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
         );
       } else {
-        ui.setTargetPromptHtml(`${BUILDINGS[st.type].name} (Lvl ${st.level}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+        const repairPart = isDamaged
+          ? ` &nbsp;•&nbsp; ${inspectGlyph} <span style="color:#15d4b6;font-weight:800">Repair</span>`
+          : '';
+        ui.setTargetPromptHtml(
+          `${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${hpBadge}${repairPart} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+        );
       }
     } else if (node) {
       const holdGlyph = isGp ? '<span class="xb-shoulder">HOLD RT</span>' : '<kbd>HOLD LMB</kbd>';

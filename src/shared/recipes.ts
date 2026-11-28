@@ -1279,7 +1279,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 2m × 4m • Heavy 2×2 Floor Deck',
+    specs: '260 HP • 4m × 2m × 4m • Heavy 2×2 Floor Deck',
     shortDesc: 'Monumental ribbed poly-concrete 2×2 floor block. Snap flat factory levels across uneven terrain and stack multi-story floors.',
     color: '#525b66',
     costs: [{ item: 'part_poly_conc', amount: 2 }],
@@ -1291,7 +1291,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 2m • 26.6° Incline • Belt & Pipe Snap',
+    specs: '220 HP • 4m × 2m • 26.6° Incline • Belt & Pipe Snap',
     shortDesc: 'Wide 2×2 industrial incline ramp with traction treads. Belts and pipes automatically tilt to hug the ramp slope.',
     color: '#6b7280',
     costs: [{ item: 'part_poly_conc', amount: 2 }],
@@ -1303,7 +1303,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'CYBERACME',
     category: 'architecture',
     tier: 1,
-    specs: '4m × 2m × 4m • Structural Observation Deck',
+    specs: '160 HP • 4m × 2m × 4m • Observation Deck',
     shortDesc: 'Steel-framed 2×2 armored glass floor deck with amber truss underside for multi-level factory skybridges.',
     color: '#38bdf8',
     costs: [
@@ -1318,7 +1318,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 4m • Heavy Edge-Snapped Wall',
+    specs: '300 HP • 4m × 4m • Standard Edge-Snapped Wall',
     shortDesc: 'Monumental amber-orange structural factory wall that snaps flush to 2×2 foundation edges and stacks vertically.',
     color: '#f59e0b',
     costs: [
@@ -1333,7 +1333,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'CYBERACME',
     category: 'architecture',
     tier: 1,
-    specs: '4m × 4m • Mullioned Panoramic Glass',
+    specs: '160 HP • 4m × 4m • Mullioned Panoramic Glass',
     shortDesc: 'Full-scale dark-framed architectural glass wall panel for enclosed observation halls, catwalks, and skyboxes.',
     color: '#60a5fa',
     costs: [
@@ -1348,7 +1348,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 2m • Sloped Ramp Side Enclosure',
+    specs: '200 HP • 4m × 2m • Sloped Ramp Side Enclosure',
     shortDesc: 'Angled side-wall and railing wedge matching the 4m × 2m ramp incline to seal stairwells and elevated ramps.',
     color: '#f59e0b',
     costs: [{ item: 'part_deimos_plate', amount: 1 }],
@@ -1360,9 +1360,9 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 4m • Vertical-Lift Bulkhead • [E] Button',
+    specs: '1,500 HP • 4m × 4m • Fortified Bulkhead • [E]',
     shortDesc:
-      'Monumental Traxus vertical-lift armored bulkhead door with wall-mounted actuator button. Seals out enemy fire when closed and raises cleanly overhead when opened.',
+      'Heavy military vertical-lift armored bulkhead door with 5× standard wall integrity. Seals out enemy fire when closed and raises cleanly overhead when opened.',
     color: '#b8e617',
     costs: [
       { item: 'part_deimos_plate', amount: 3 },
@@ -1377,9 +1377,9 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'architecture',
     tier: 0,
-    specs: '4m × 4m • Full-Height Armored Glass Barrier',
+    specs: '1,200 HP • 4m × 4m • Heavy Ballistic Perimeter',
     shortDesc:
-      'Full wall-height fortified Traxus armored-glass perimeter barrier with matte-carbon stanchions, Acid-Lime clamps, and amber crown light bar. Blocks enemy movement and ballistic fire.',
+      'Fortified full wall-height ballistic-glass perimeter barrier with 4× standard wall integrity. Soaks heavy UESC fire while preserving sightlines.',
     color: '#15d4b6',
     costs: [
       { item: 'part_deimos_plate', amount: 2 },
