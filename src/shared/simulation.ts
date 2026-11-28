@@ -31,6 +31,7 @@ import {
   computeArtilleryBallisticPitch,
   computeArtilleryMuzzleWorldPos,
   computeSalvageRefund,
+  evaluateStrategicMissileArc,
   getActiveArtilleryShellProfile,
   getActiveCiwsAmmoProfile,
   getActiveTurretAmmoProfile,
@@ -49,6 +50,7 @@ import {
   isUnitFabricatorIngredient,
   MAX_FRIENDLY_ARMY_UNITS,
   MISSILE_FUEL_REQUIRED_M3,
+  MISSILE_LAUNCH_PREP_SEC,
   MISSILE_MIN_RANGE_M,
   MISSILE_PACKAGED_FUEL_MAP,
   MISSILE_PIPE_FUELS,
@@ -2757,8 +2759,9 @@ export class FactorySimulation {
         const startY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY) + 4.8;
         const targetY = getTerrainHeight(tx, tz);
         const dist = Math.hypot(tx - c.cx, tz - c.cz);
-        const flightDurationSec = Math.max(4.5, Math.min(11.0, 2.4 + dist / 72));
-        const peakHeightM = Math.max(startY, targetY) + Math.max(95, Math.min(240, dist * 0.42));
+        const launchPrepSec = MISSILE_LAUNCH_PREP_SEC;
+        const flightDurationSec = Math.max(4.5, Math.min(8.6, 2.2 + dist / 78));
+        const peakHeightM = Math.max(startY, targetY) + Math.max(95, Math.min(230, dist * 0.42));
 
         if (!Array.isArray(this.state.strategicMissiles)) this.state.strategicMissiles = [];
         const missile: StrategicMissileEntity = {
@@ -2773,9 +2776,10 @@ export class FactorySimulation {
           targetZ: tz,
           peakHeightM,
           elapsedSec: 0,
+          launchPrepSec,
           flightDurationSec,
           x: c.cx,
-          y: startY,
+          y: startY - 1.2,
           z: c.cz,
           splashRadius: spec.splashRadiusM,
           unitDamage: spec.unitDamage,
@@ -2788,9 +2792,10 @@ export class FactorySimulation {
         };
         this.state.strategicMissiles.push(missile);
 
+        const totalEta = launchPrepSec + flightDurationSec;
         return {
           ok: true,
-          message: `🚀 ${spec.name.toUpperCase()} LAUNCHED → (${Math.round(tx)}, ${Math.round(tz)})! ETA ${flightDurationSec.toFixed(1)}s`,
+          message: `🚀 ${spec.name.toUpperCase()} LAUNCH SEQUENCE INITIATED → (${Math.round(tx)}, ${Math.round(tz)})! ETA ${totalEta.toFixed(1)}s`,
         };
       }
     }
@@ -4119,7 +4124,8 @@ export class FactorySimulation {
       for (let i = 0; i < missiles.length; i++) {
         const m = missiles[i];
         if (!areTeamsHostile(myTeam, m.teamId)) continue;
-        const u = m.elapsedSec / Math.max(0.1, m.flightDurationSec);
+        const prep = m.launchPrepSec ?? 0;
+        const u = (m.elapsedSec - prep) / Math.max(0.1, m.flightDurationSec);
         if (u < 0.35) continue;
         const d = Math.hypot(m.x - center.cx, m.z - center.cz);
         if (d <= CIWS_RANGE_M && d < bestMissileDist) {
@@ -4166,7 +4172,8 @@ export class FactorySimulation {
         let bestTrackDist = Infinity;
         for (const m of missiles) {
           if (!areTeamsHostile(myTeam, m.teamId)) continue;
-          const u = m.elapsedSec / Math.max(0.1, m.flightDurationSec);
+          const prep = m.launchPrepSec ?? 0;
+          const u = (m.elapsedSec - prep) / Math.max(0.1, m.flightDurationSec);
           if (u < 0.1) continue;
           const d = Math.hypot(m.x - center.cx, m.z - center.cz);
           if (d <= CIWS_RADAR_TRACK_RANGE_M && d < bestTrackDist) {
@@ -4268,15 +4275,13 @@ export class FactorySimulation {
     for (let i = missiles.length - 1; i >= 0; i--) {
       const m = missiles[i];
       m.elapsedSec += dt;
-      const u = Math.min(1, m.elapsedSec / Math.max(0.1, m.flightDurationSec));
-      // Smooth S-curve horizontal motion so the missile climbs steeply vertical off the pad, cruises high, then dives!
-      const horizU = u < 0.18 ? Math.pow(u / 0.18, 2) * 0.08 : 0.08 + ((u - 0.18) / 0.82) * 0.92;
-      const arcLift = Math.max(80, m.peakHeightM - Math.max(m.startY, m.targetY));
-      m.x = m.startX + (m.targetX - m.startX) * horizU;
-      m.z = m.startZ + (m.targetZ - m.startZ) * horizU;
-      m.y = m.startY + (m.targetY - m.startY) * u + Math.sin(u * Math.PI) * arcLift;
+      const prep = m.launchPrepSec ?? 0;
+      const pose = evaluateStrategicMissileArc(m, m.elapsedSec);
+      m.x = pose.x;
+      m.y = pose.y;
+      m.z = pose.z;
 
-      if (m.elapsedSec >= m.flightDurationSec) {
+      if (m.elapsedSec >= prep + m.flightDurationSec) {
         this.detonateStrategicMissile(m);
         missiles.splice(i, 1);
       }

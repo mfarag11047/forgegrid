@@ -183,6 +183,8 @@ export interface ArtilleryShellEntity {
   targetZ: number;
   peakHeightM: number;
   elapsedSec: number;
+  /** Duration of pre-flight silo blast-door opening, ignition & vertical shaft liftoff sequence (sec) */
+  launchPrepSec?: number;
   flightDurationSec: number;
   x: number;
   y: number;
@@ -208,6 +210,8 @@ export interface StrategicMissileEntity {
   targetZ: number;
   peakHeightM: number;
   elapsedSec: number;
+  /** Duration of pre-flight silo blast-door opening, ignition & vertical shaft liftoff sequence (sec) */
+  launchPrepSec?: number;
   flightDurationSec: number;
   x: number;
   y: number;

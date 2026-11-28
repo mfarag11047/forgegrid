@@ -700,6 +700,58 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 8 });
   // Fast-forward 10.5s of silo assembly so MS-01 starts fully ARMED and ready to launch at UESC Sector 07!
   for (let i = 0; i < 45; i++) transport.step(0.25);
+} else if (searchParams.get('spawn') === 'missile_launch' && defaultGameMode === 'sandbox') {
+  // Live ICBM Launch Sequence & Physical 3D Ballistic Arc Preview (Friendly MS-01 launch + Hostile UESC incoming arc!)
+  const sx = 24.0;
+  const sz = 25.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.28;
+  controller.pitch = 0.26;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  const mSt = transport.getWorldState();
+  for (const [fid, fl] of Object.entries(mSt.flora)) {
+    if (Math.hypot(fl.x - 16, fl.z - 8) < 22) delete mSt.flora[fid];
+  }
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'missile_silo', gx: 6, gz: 0, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk3', gx: 11, gz: 5, dir: 0 });
+  for (const [bgx, bgz] of [[10, 9], [13, 9], [16, 9], [19, 9]]) {
+    transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: bgx, gz: bgz, dir: 0 });
+    transport.sendCommand({ type: 'ADD_FUEL', playerId: transport.localPlayerId, gx: bgx, gz: bgz, item: 'fuel_biocell', amount: 8 });
+    transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: bgx, fromGz: bgz, toGx: 11, toGz: 5 });
+  }
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: 11, fromGz: 5, toGx: 6, toGz: 0 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'pkg_rocket_fuel', amount: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'part_heavy_frame', amount: 4 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'elec_compute', amount: 2 });
+  transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 8 });
+  for (let i = 0; i < 45; i++) transport.step(0.25);
+  // Immediately launch friendly HE ICBM north at (-40, -240) AND queue a hostile UESC missile arcing across the northern sky!
+  transport.sendCommand({ type: 'LAUNCH_MISSILE', playerId: transport.localPlayerId, targetX: -40, targetZ: -240 });
+  mSt.strategicMissiles.push({
+    id: 'uesc_preview_icbm_1',
+    teamId: 'uesc',
+    warheadType: 'he',
+    startX: 110,
+    startY: 12,
+    startZ: -260,
+    targetX: -55,
+    targetY: getTerrainHeight(-55, -20),
+    targetZ: -20,
+    peakHeightM: 148,
+    elapsedSec: 0.4,
+    launchPrepSec: 1.6,
+    flightDurationSec: 8.5,
+    x: 110,
+    y: 10.8,
+    z: -260,
+    splashRadius: 24,
+    unitDamage: 350,
+    buildingDamage: 700,
+    interceptHp: 4,
+    color: '#ff2255',
+  });
 } else if (searchParams.get('spawn') === 'ciws_range' && defaultGameMode === 'sandbox') {
   // CIWS-01 Air-Defense Live Intercept Preview: powered CIWS-01 engaging incoming hostile UESC missiles & shells!
   const sx = 20.5;

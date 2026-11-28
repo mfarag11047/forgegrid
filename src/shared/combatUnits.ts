@@ -58,7 +58,113 @@ export function computeArtilleryMuzzleWorldPos(
 }
 export const MISSILE_MIN_RANGE_M = 60;
 export const MISSILE_PREP_TIME_SEC = 10;
+export const MISSILE_LAUNCH_PREP_SEC = 2.0;
 export const MISSILE_FUEL_REQUIRED_M3 = 20;
+
+export interface StrategicMissilePose {
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  phase: 'ignition' | 'liftoff' | 'flight';
+  /** Normalized progress in [0..1] along the airborne ballistic arc after silo liftoff */
+  flightU: number;
+  /** Rocket engine thrust level in [0..1] for exhaust plume & silo flame-trench VFX */
+  thrust: number;
+}
+
+/**
+ * Deterministic 3-stage strategic ICBM launch & parabolic arc evaluator shared by
+ * headless simulation, 3D missile orientation, and physical sky-arc ribbon rendering:
+ *  - Stage 1 (0 .. 0.38 * prep): Blast doors retract & main booster spools up in shaft
+ *  - Stage 2 (0.38 * prep .. prep): Heavy vertical silo liftoff straight upward (+13.5m)
+ *  - Stage 3 (prep .. prep + flightDuration): Smooth vertical pitchover -> stratospheric apogee -> terminal dive!
+ */
+export function evaluateStrategicMissileArc(
+  m: {
+    startX: number;
+    startY: number;
+    startZ: number;
+    targetX: number;
+    targetY: number;
+    targetZ: number;
+    peakHeightM: number;
+    flightDurationSec: number;
+    launchPrepSec?: number;
+  },
+  tSec: number
+): StrategicMissilePose {
+  const prep = Math.max(0, m.launchPrepSec ?? 0);
+  const flightDur = Math.max(0.1, m.flightDurationSec);
+  const liftOffsetY = prep > 0 ? 12.5 : 0;
+  const padY = m.startY - (prep > 0 ? 1.2 : 0);
+
+  if (prep > 0 && tSec < prep) {
+    const igniteEnd = prep * 0.38;
+    if (tSec < igniteEnd) {
+      const p = Math.max(0, tSec / Math.max(0.01, igniteEnd));
+      return {
+        x: m.startX,
+        y: padY,
+        z: m.startZ,
+        dirX: 0,
+        dirY: 1,
+        dirZ: 0,
+        phase: 'ignition',
+        flightU: 0,
+        thrust: 0.18 + p * 0.72,
+      };
+    }
+    const v = Math.max(0, Math.min(1, (tSec - igniteEnd) / Math.max(0.01, prep - igniteEnd)));
+    return {
+      x: m.startX,
+      y: padY + v * v * (liftOffsetY + 1.2),
+      z: m.startZ,
+      dirX: 0,
+      dirY: 1,
+      dirZ: 0,
+      phase: 'liftoff',
+      flightU: 0,
+      thrust: 1.0,
+    };
+  }
+
+  const u = Math.max(0, Math.min(1, (tSec - prep) / flightDur));
+  const liftTopY = m.startY + liftOffsetY;
+  const arcLift = Math.max(72, m.peakHeightM - Math.max(liftTopY, m.targetY));
+
+  const samplePoint = (su: number) => {
+    const hu = su < 0.2 ? Math.pow(su / 0.2, 2) * 0.09 : 0.09 + ((su - 0.2) / 0.8) * 0.91;
+    return {
+      x: m.startX + (m.targetX - m.startX) * hu,
+      y: liftTopY + (m.targetY - liftTopY) * su + Math.sin(su * Math.PI) * arcLift,
+      z: m.startZ + (m.targetZ - m.startZ) * hu,
+    };
+  };
+
+  const pos = samplePoint(u);
+  const eps = 0.004;
+  const pPrev = samplePoint(Math.max(0, u - eps));
+  const pNext = samplePoint(Math.min(1, u + eps));
+  const vx = pNext.x - pPrev.x;
+  const vy = pNext.y - pPrev.y;
+  const vz = pNext.z - pPrev.z;
+  const vLen = Math.hypot(vx, vy, vz) || 1;
+
+  return {
+    x: pos.x,
+    y: pos.y,
+    z: pos.z,
+    dirX: vx / vLen,
+    dirY: vy / vLen,
+    dirZ: vz / vLen,
+    phase: 'flight',
+    flightU: u,
+    thrust: u < 0.72 ? 1.0 : 0.72,
+  };
+}
 export const CIWS_RANGE_M = 85;
 export const CIWS_MAX_AMMO_PER_TYPE = 150;
 

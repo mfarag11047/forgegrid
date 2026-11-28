@@ -44,6 +44,7 @@ import {
 import {
   ARTILLERY_DEFAULT_PITCH_RAD,
   COMBAT_UNIT_SPECS,
+  evaluateStrategicMissileArc,
   getArtilleryTotalShells,
   getBuildingMaxHp,
   getCiwsTotalAmmo,
@@ -501,6 +502,8 @@ export class WorldRenderer {
       lastTurretShotTick?: number;
       artilleryRecoilTimer?: number;
       artilleryBlastColor?: string;
+      siloLaunchTimer?: number;
+      siloLaunchColor?: string;
       ciwsSpinSpeed?: number;
       ciwsFireTimer?: number;
       ciwsTracerAcc?: number;
@@ -598,10 +601,17 @@ export class WorldRenderer {
     string,
     {
       group: THREE.Group;
-      prevX: number;
-      prevY: number;
-      prevZ: number;
-      nextTrailAt: number;
+      plumeInner: THREE.Mesh;
+      plumeOuter: THREE.Mesh;
+      plumeLight: THREE.PointLight;
+      arcGroup: THREE.Group;
+      arcTubeMat: THREE.MeshBasicMaterial;
+      contrailGeo: THREE.BufferGeometry;
+      contrailTotalCount: number;
+      reticleGroup: THREE.Group;
+      reticleOuter: THREE.Mesh;
+      reticleMat: THREE.MeshBasicMaterial;
+      nextSmokeAt: number;
     }
   >();
   private falloutZoneMeshes = new Map<
@@ -2398,20 +2408,128 @@ export class WorldRenderer {
             entry.animPart.rotation.x = cupolaRockX;
           }
         } else if (b.type === 'missile_silo') {
-          const targetElev = b.missileReady ? 3.2 : -1.8;
-          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
+          const rig = entry.animPart.userData.siloRig as
+            | {
+                blastDoorL: THREE.Group;
+                blastDoorR: THREE.Group;
+                localBeaconMat: THREE.MeshStandardMaterial;
+                localWarheadMat: THREE.MeshStandardMaterial;
+                siloLaunchFx: THREE.Group;
+                shaftFlame: THREE.Mesh;
+                shaftFlameMat: THREE.MeshBasicMaterial;
+                shaftLight: THREE.PointLight;
+                steamPuffs: Array<{
+                  mesh: THREE.Mesh;
+                  mat: THREE.MeshBasicMaterial;
+                  angle: number;
+                  baseR: number;
+                  phase: number;
+                }>;
+              }
+            | undefined;
+
+          const SILO_SEQ_SEC = 5.4;
+          const whSpec = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'];
+
           if (
             b.missileLastLaunchTick !== undefined &&
             b.missileLastLaunchTick > (entry.lastTurretShotTick ?? -100)
           ) {
             entry.lastTurretShotTick = b.missileLastLaunchTick;
+            entry.siloLaunchTimer = SILO_SEQ_SEC;
+            entry.siloLaunchColor = whSpec.accentColor;
             const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
             const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
             const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const padTop = new THREE.Vector3(c.cx, baseY + 5.2, c.cz);
-            const whCol = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'].accentColor;
-            this.spawnImpactSparks(padTop, whCol, 24);
-            this.spawnImpactSparks(padTop, '#fff7ed', 14);
+            const padTop = new THREE.Vector3(c.cx, baseY + 6.4, c.cz);
+            this.spawnImpactSparks(padTop, whSpec.accentColor, 26);
+            this.spawnImpactSparks(padTop, '#fff7ed', 16);
+          }
+
+          if ((entry.siloLaunchTimer ?? 0) > 0) {
+            entry.siloLaunchTimer = Math.max(0, (entry.siloLaunchTimer ?? 0) - syncDt);
+          }
+          const launchActive = (entry.siloLaunchTimer ?? 0) > 0;
+          const launchElapsed = launchActive ? SILO_SEQ_SEC - (entry.siloLaunchTimer ?? 0) : 99;
+
+          // Hide static shaft missile during active liftoff because the live StrategicMissileEntity IS lifting out of the shaft!
+          const hideStaticForLiftoff = launchActive && launchElapsed < 3.4;
+          entry.animPart.visible = !hideStaticForLiftoff;
+          const targetElev = b.missileReady ? 3.2 : -1.9;
+          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
+
+          if (rig) {
+            rig.localWarheadMat.color.set(whSpec.accentColor);
+            rig.localWarheadMat.emissive.set(whSpec.accentColor);
+
+            // Split Glossy Chalk-White Blast Doors: closed (±1.46) when unarmed/reloading, wide open (±2.32) when armed or launching!
+            const doorsOpen = Boolean(b.missileReady) || (launchActive && launchElapsed < 4.2);
+            const targetDoorX = doorsOpen ? 2.32 : 1.46;
+            const doorLerp = Math.min(1, syncDt * (launchActive ? 6.5 : 3.2));
+            rig.blastDoorL.position.x += (4.0 - targetDoorX - rig.blastDoorL.position.x) * doorLerp;
+            rig.blastDoorR.position.x += (4.0 + targetDoorX - rig.blastDoorR.position.x) * doorLerp;
+
+            // 4 Corner Signal-Crimson Launch Warning Beacons strobe intensely during launch sequence
+            if (launchActive && launchElapsed < 4.0) {
+              const strobe = 0.5 + 0.5 * Math.sin(timeSec * 22);
+              rig.localBeaconMat.emissive.set('#ff1f4b');
+              rig.localBeaconMat.emissiveIntensity = 1.4 + strobe * 4.4;
+            } else if (b.missileReady) {
+              rig.localBeaconMat.emissive.set('#e62e4d');
+              rig.localBeaconMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 5.2) * 0.7;
+            } else {
+              rig.localBeaconMat.emissive.set('#7f1d1d');
+              rig.localBeaconMat.emissiveIntensity = b.powerStatus === 'powered' ? 0.65 : 0.15;
+            }
+
+            // Shaft Flame Trench Ignition & Billowing Radial Exhaust Smoke Clouds during launch sequence!
+            if (launchActive && launchElapsed < 4.8) {
+              rig.siloLaunchFx.visible = true;
+              const colHex = entry.siloLaunchColor ?? '#f97316';
+
+              // Main booster flame peaks during ignition + silo liftoff (0.45s .. 2.35s)
+              let flameStrength = 0;
+              if (launchElapsed >= 0.35 && launchElapsed < 0.85) {
+                flameStrength = (launchElapsed - 0.35) / 0.5;
+              } else if (launchElapsed >= 0.85 && launchElapsed < 2.25) {
+                flameStrength = 1.0;
+              } else if (launchElapsed >= 2.25 && launchElapsed < 3.1) {
+                flameStrength = Math.max(0, 1 - (launchElapsed - 2.25) / 0.85);
+              }
+
+              const flicker = 0.88 + Math.sin(timeSec * 56) * 0.14;
+              rig.shaftFlame.visible = flameStrength > 0.02;
+              rig.shaftFlameMat.color.set(flameStrength > 0.7 ? '#ffedd5' : colHex);
+              rig.shaftFlameMat.opacity = flameStrength * 0.92;
+              rig.shaftFlame.scale.set(
+                0.75 + flameStrength * 0.65,
+                0.6 + flameStrength * 1.45 * flicker,
+                0.75 + flameStrength * 0.65
+              );
+
+              rig.shaftLight.color.set(colHex === '#38bdf8' ? '#7dd3fc' : '#ff9e2c');
+              rig.shaftLight.intensity = flameStrength * (44 + Math.sin(timeSec * 44) * 8);
+
+              // Billowing exhaust steam & smoke erupting out of the shaft and rolling across the bunker roof
+              const steamStrength =
+                launchElapsed < 0.7
+                  ? launchElapsed / 0.7
+                  : launchElapsed < 2.8
+                    ? 1.0
+                    : Math.max(0, 1 - (launchElapsed - 2.8) / 2.0);
+              for (const puff of rig.steamPuffs) {
+                const cyc = (timeSec * 1.45 + puff.phase) % 1;
+                const rad = puff.baseR + cyc * 6.8 * (0.45 + steamStrength * 0.65);
+                const rise = cyc * 3.8 + Math.sin(cyc * Math.PI) * 1.2;
+                const sc = (0.75 + cyc * 2.4) * (0.55 + steamStrength * 0.6);
+                puff.mesh.position.set(Math.cos(puff.angle) * rad, rise, Math.sin(puff.angle) * rad);
+                puff.mesh.scale.setScalar(sc);
+                puff.mat.opacity = Math.sin(cyc * Math.PI) * steamStrength * 0.56;
+              }
+            } else {
+              rig.siloLaunchFx.visible = false;
+              rig.shaftLight.intensity = 0;
+            }
           }
         } else if (b.type === 'point_defense') {
           const bRotY = -b.dir * (Math.PI / 2);
@@ -3904,103 +4022,308 @@ export class WorldRenderer {
     }
   }
 
-  /** Renders towering 3D Strategic Missiles climbing, cruising across the stratosphere, and diving onto Sector 07. */
+  /** Renders hero 3D Strategic ICBMs (friendly & enemy), live silo liftoff plumes, physical 3D sky ballistic arcs & impact reticles. */
   private syncStrategicMissiles(state: WorldState, timeSec: number): void {
     const activeIds = new Set<string>();
     const missiles = state.strategicMissiles ?? [];
 
     for (const m of missiles) {
       activeIds.add(m.id);
+      const isHostile = m.teamId === 'uesc';
+      const accentCol = isHostile ? '#ff2255' : m.color || '#f97316';
       let entry = this.strategicMissileMeshes.get(m.id);
+
       if (!entry) {
+        // 1. Detailed Hero 3D ICBM Mesh pointing along local +Z (so lookAt aligns nosecone cleanly along flight tangent!)
         const g = new THREE.Group();
-        const col = m.color || '#f97316';
-        // Towering 6m white-carbon Marathon ICBM fuselage pointing along +Z
-        const fuselage = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.45, 0.52, 4.8, 12),
-          new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.3, metalness: 0.25 })
-        );
-        fuselage.rotation.x = Math.PI / 2;
-        g.add(fuselage);
+        const hullPrimaryMat = new THREE.MeshStandardMaterial({
+          color: isHostile ? '#262d37' : MARATHON_PALETTE.chalkWhite,
+          roughness: isHostile ? 0.42 : 0.24,
+          metalness: isHostile ? 0.52 : 0.18,
+        });
+        const hullSecondaryMat = new THREE.MeshStandardMaterial({
+          color: isHostile ? '#161b22' : '#d2dae2',
+          roughness: 0.34,
+          metalness: 0.35,
+        });
+        const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#171d25', roughness: 0.46, metalness: 0.6 });
+        const finMat = new THREE.MeshStandardMaterial({
+          color: isHostile ? '#e62e4d' : '#f97316',
+          emissive: isHostile ? '#66081a' : '#4a1b04',
+          emissiveIntensity: isHostile ? 0.45 : 0.2,
+          roughness: 0.3,
+          metalness: 0.25,
+        });
+        const noseMat = new THREE.MeshStandardMaterial({
+          color: accentCol,
+          emissive: accentCol,
+          emissiveIntensity: 0.55,
+          roughness: 0.24,
+          metalness: 0.28,
+        });
 
-        // Warhead nosecone tinted by warhead type (Orange HE, Cyan EMP, Acid-Lime Fission)
-        const nose = new THREE.Mesh(
-          new THREE.ConeGeometry(0.45, 1.8, 12),
-          new THREE.MeshBasicMaterial({ color: col })
-        );
-        nose.rotation.x = Math.PI / 2;
-        nose.position.z = 3.3;
-        g.add(nose);
+        // Two-stage Marathon ICBM booster fuselage aligned along +Z (nozzle at z=-2.9, nosecone tip at z=+4.6)
+        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.66, 0.72, 14), darkCarbonMat);
+        nozzle.rotation.x = Math.PI / 2;
+        nozzle.position.z = -2.55;
+        g.add(nozzle);
 
-        // Blazing rocket engine plume trailing behind (-Z)
-        const plume = new THREE.Mesh(
-          new THREE.ConeGeometry(0.85, 11.5, 10),
+        const lowerStage = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.82, 2.75, 16), hullSecondaryMat);
+        lowerStage.rotation.x = Math.PI / 2;
+        lowerStage.position.z = -0.82;
+        g.add(lowerStage);
+
+        const interstageBand = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.34, 16), darkCarbonMat);
+        interstageBand.rotation.x = Math.PI / 2;
+        interstageBand.position.z = 0.72;
+        g.add(interstageBand);
+
+        const upperStage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 1.8, 16), hullPrimaryMat);
+        upperStage.rotation.x = Math.PI / 2;
+        upperStage.position.z = 1.78;
+        g.add(upperStage);
+
+        const noseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.71, 0.71, 0.18, 16), darkCarbonMat);
+        noseCollar.rotation.x = Math.PI / 2;
+        noseCollar.position.z = 2.76;
+        g.add(noseCollar);
+
+        const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 2.0, 16), noseMat);
+        warheadCone.rotation.x = Math.PI / 2;
+        warheadCone.position.z = 3.84;
+        g.add(warheadCone);
+
+        // 4 Swept Cruciform Stabilizer Tail Fins
+        for (let f = 0; f < 4; f++) {
+          const ang = (f * Math.PI) / 2 + Math.PI / 4;
+          const finPivot = new THREE.Group();
+          finPivot.rotation.z = ang;
+          const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.98, 1.56), finMat);
+          fin.position.set(0, 0.96, -1.55);
+          fin.rotation.x = -0.22;
+          finPivot.add(fin);
+          g.add(finPivot);
+        }
+
+        // Dual-layer animated incandescent rocket engine exhaust plume trailing behind (-Z)
+        const plumeInnerGeo = new THREE.ConeGeometry(0.56, 7.6, 10);
+        plumeInnerGeo.rotateX(-Math.PI / 2);
+        plumeInnerGeo.translate(0, 0, -3.8);
+        const plumeInner = new THREE.Mesh(
+          plumeInnerGeo,
           new THREE.MeshBasicMaterial({
-            color: col,
+            color: '#fffbeb',
             transparent: true,
-            opacity: 0.88,
+            opacity: 0.95,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
         );
-        plume.rotation.x = -Math.PI / 2;
-        plume.position.z = -7.8;
-        g.add(plume);
+        plumeInner.position.z = -2.85;
+        g.add(plumeInner);
 
-        const coreGlow = new THREE.Mesh(
-          new THREE.SphereGeometry(1.15, 10, 8),
+        const plumeOuterGeo = new THREE.ConeGeometry(1.12, 14.5, 12);
+        plumeOuterGeo.rotateX(-Math.PI / 2);
+        plumeOuterGeo.translate(0, 0, -7.25);
+        const plumeOuter = new THREE.Mesh(
+          plumeOuterGeo,
           new THREE.MeshBasicMaterial({
-            color: '#fff7ed',
+            color: accentCol,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.78,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
         );
-        coreGlow.position.z = -2.6;
-        g.add(coreGlow);
+        plumeOuter.position.z = -2.85;
+        g.add(plumeOuter);
+
+        const plumeLight = new THREE.PointLight(accentCol === '#38bdf8' ? '#7dd3fc' : '#ff9e2c', 24, 38, 1.3);
+        plumeLight.position.z = -3.8;
+        g.add(plumeLight);
 
         g.position.set(m.x, m.y, m.z);
         this.scene.add(g);
-        entry = { group: g, prevX: m.x, prevY: m.y, prevZ: m.z, nextTrailAt: timeSec };
+
+        // 2. Physical 3D Ballistic Trajectory Arc + Growing Exhaust Contrail Ribbon + Target Ground Impact Reticle!
+        const arcGroup = new THREE.Group();
+        const prep = Math.max(0, m.launchPrepSec ?? 0);
+        const totalDur = prep + Math.max(0.1, m.flightDurationSec);
+        const samplePoints: THREE.Vector3[] = [];
+        const ARC_SAMPLES = 52;
+        for (let si = 0; si <= ARC_SAMPLES; si++) {
+          const frac = si / ARC_SAMPLES;
+          // Sample from liftoff start to impact so the physical arc rises cleanly out of the launch pad and curves to target!
+          const tSample = prep * 0.4 + frac * (totalDur - prep * 0.4);
+          const p = evaluateStrategicMissileArc(m, tSample);
+          samplePoints.push(new THREE.Vector3(p.x, p.y, p.z));
+        }
+        const curve = new THREE.CatmullRomCurve3(samplePoints);
+
+        // Translucent projected trajectory corridor showing the full soaring physical arc across the sky
+        const arcTubeGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.55 : 0.42, 6, false);
+        const arcTubeMat = new THREE.MeshBasicMaterial({
+          color: accentCol,
+          transparent: true,
+          opacity: isHostile ? 0.42 : 0.34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const arcTube = new THREE.Mesh(arcTubeGeo, arcTubeMat);
+        arcGroup.add(arcTube);
+
+        // Bright solid exhaust contrail ribbon that physically grows behind the missile along the exact flown arc!
+        const contrailGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.86 : 0.76, 6, false);
+        const contrailTotalCount = contrailGeo.index ? contrailGeo.index.count : contrailGeo.attributes.position.count;
+        contrailGeo.setDrawRange(0, 0);
+        const contrailMat = new THREE.MeshBasicMaterial({
+          color: isHostile ? '#fda4af' : '#fef3c7',
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const contrailTube = new THREE.Mesh(contrailGeo, contrailMat);
+        arcGroup.add(contrailTube);
+
+        // Pulsing Target Ground Impact Reticle on terrain so players see exact strike point!
+        const reticleGroup = new THREE.Group();
+        reticleGroup.position.set(m.targetX, m.targetY + 0.35, m.targetZ);
+        const retRad = Math.max(6, Math.min(22, m.splashRadius * 0.45));
+        const reticleMat = new THREE.MeshBasicMaterial({
+          color: accentCol,
+          transparent: true,
+          opacity: 0.75,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const reticleOuter = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.86, retRad, 32), reticleMat);
+        reticleOuter.rotation.x = -Math.PI / 2;
+        reticleGroup.add(reticleOuter);
+
+        const reticleInner = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.28, retRad * 0.36, 24), reticleMat);
+        reticleInner.rotation.x = -Math.PI / 2;
+        reticleGroup.add(reticleInner);
+
+        // Vertical targeting beacon pin rising from the impact zone
+        const pinMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.55, 22, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: accentCol,
+            transparent: true,
+            opacity: 0.36,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        pinMesh.position.y = 11;
+        reticleGroup.add(pinMesh);
+        arcGroup.add(reticleGroup);
+
+        this.scene.add(arcGroup);
+
+        entry = {
+          group: g,
+          plumeInner,
+          plumeOuter,
+          plumeLight,
+          arcGroup,
+          arcTubeMat,
+          contrailGeo,
+          contrailTotalCount,
+          reticleGroup,
+          reticleOuter,
+          reticleMat,
+          nextSmokeAt: timeSec,
+        };
         this.strategicMissileMeshes.set(m.id, entry);
       }
 
-      const dx = m.x - entry.prevX;
-      const dy = m.y - entry.prevY;
-      const dz = m.z - entry.prevZ;
-      entry.group.position.set(m.x, m.y, m.z);
-      if (dx * dx + dy * dy + dz * dz > 1e-4) {
-        entry.group.lookAt(m.x + dx * 4, m.y + dy * 4, m.z + dz * 4);
-      }
+      // 3. Evaluate exact smooth 3-stage pose (Ignition -> Vertical Liftoff -> Smooth Parabolic Arc Dive!)
+      const pose = evaluateStrategicMissileArc(m, m.elapsedSec);
+      const jitter = pose.phase === 'ignition' ? 0.14 * pose.thrust : pose.phase === 'liftoff' ? 0.08 : 0;
+      const jx = jitter > 0 ? Math.sin(timeSec * 68) * jitter : 0;
+      const jz = jitter > 0 ? Math.cos(timeSec * 59) * jitter : 0;
+      entry.group.position.set(pose.x + jx, pose.y, pose.z + jz);
 
-      if (timeSec >= entry.nextTrailAt) {
-        entry.nextTrailAt = timeSec + 0.08;
-        if (Math.hypot(dx, dy, dz) > 0.3) {
-          this.spawnWeaponTracer(
-            new THREE.Vector3(entry.prevX, entry.prevY, entry.prevZ),
-            new THREE.Vector3(m.x, m.y, m.z),
-            m.color || '#f97316',
-            0.38
-          );
-        }
-        entry.prevX = m.x;
-        entry.prevY = m.y;
-        entry.prevZ = m.z;
+      // Align nosecone (+Z) cleanly along exact vertical liftoff or parabolic velocity tangent!
+      const lookTarget = new THREE.Vector3(
+        pose.x + pose.dirX * 10,
+        pose.y + pose.dirY * 10,
+        pose.z + pose.dirZ * 10
+      );
+      if (Math.abs(pose.dirY) > 0.995) {
+        entry.group.up.set(0, 0, 1);
+      } else {
+        entry.group.up.set(0, 1, 0);
+      }
+      entry.group.lookAt(lookTarget);
+
+      // Flickering dual-layer rocket exhaust plume & dynamic light
+      const flicker = 0.86 + Math.sin(timeSec * 58) * 0.14 + Math.cos(timeSec * 37) * 0.06;
+      const thrustScale = Math.max(0.2, pose.thrust * flicker);
+      entry.plumeInner.scale.set(0.8 + pose.thrust * 0.35, 0.8 + pose.thrust * 0.35, thrustScale);
+      entry.plumeOuter.scale.set(0.85 + pose.thrust * 0.4, 0.85 + pose.thrust * 0.4, thrustScale * 1.1);
+      entry.plumeLight.intensity = pose.thrust * (26 + Math.sin(timeSec * 45) * 6);
+
+      // Grow illuminated exhaust contrail ribbon strictly up to the missile's current position along the arc!
+      const prep = Math.max(0, m.launchPrepSec ?? 0);
+      const totalDur = prep + Math.max(0.1, m.flightDurationSec);
+      const arcFrac = Math.max(0, Math.min(1, (m.elapsedSec - prep * 0.4) / Math.max(0.1, totalDur - prep * 0.4)));
+      // Round draw count down to multiple of 3 triangles
+      const drawCount = Math.floor((entry.contrailTotalCount * arcFrac) / 3) * 3;
+      entry.contrailGeo.setDrawRange(0, drawCount);
+
+      // Pulse projected trajectory arc & ground impact reticle
+      entry.arcTubeMat.opacity = (isHostile ? 0.38 : 0.28) + Math.sin(timeSec * (isHostile ? 10 : 5)) * 0.12;
+      const retPulse = 0.92 + Math.sin(timeSec * (isHostile ? 12 : 6)) * 0.12;
+      entry.reticleOuter.scale.set(retPulse, retPulse, 1);
+      entry.reticleGroup.rotation.y = timeSec * (isHostile ? 2.2 : 1.1);
+      entry.reticleMat.opacity = 0.62 + Math.sin(timeSec * 9) * 0.22;
+
+      // Billowing expanding white-grey rocket contrail smoke puffs behind the booster during liftoff & climb
+      if (timeSec >= entry.nextSmokeAt && (pose.phase === 'liftoff' || pose.flightU < 0.72)) {
+        entry.nextSmokeAt = timeSec + (pose.phase === 'liftoff' ? 0.055 : 0.09);
+        const puffMat = new THREE.MeshBasicMaterial({
+          color: isHostile ? '#fca5a5' : '#e2e8f0',
+          transparent: true,
+          opacity: pose.phase === 'liftoff' ? 0.65 : 0.48,
+          depthWrite: false,
+        });
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(pose.phase === 'liftoff' ? 1.1 : 0.85, 1), puffMat);
+        puff.position.set(
+          pose.x - pose.dirX * 3.4 + (Math.random() - 0.5) * 0.8,
+          pose.y - pose.dirY * 3.4 + (Math.random() - 0.5) * 0.8,
+          pose.z - pose.dirZ * 3.4 + (Math.random() - 0.5) * 0.8
+        );
+        this.scene.add(puff);
+        this.combatVfx.push({
+          mesh: puff,
+          expandRate: 2.2,
+          age: 0,
+          maxAge: pose.phase === 'liftoff' ? 1.65 : 1.15,
+          fadeMat: puffMat,
+        });
       }
     }
 
     for (const [id, entry] of this.strategicMissileMeshes) {
       if (!activeIds.has(id)) {
-        entry.group.traverse((o) => {
-          const obj = o as THREE.Mesh;
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) {
-            if (Array.isArray(obj.material)) obj.material.forEach((mm) => mm.dispose());
-            else obj.material.dispose();
-          }
-        });
-        this.scene.remove(entry.group);
+        const disposeGroup = (grp: THREE.Group) => {
+          grp.traverse((o) => {
+            const obj = o as THREE.Mesh;
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+              if (Array.isArray(obj.material)) obj.material.forEach((mm) => mm.dispose());
+              else obj.material.dispose();
+            }
+          });
+          this.scene.remove(grp);
+        };
+        disposeGroup(entry.group);
+        disposeGroup(entry.arcGroup);
         this.strategicMissileMeshes.delete(id);
       }
     }
@@ -18311,6 +18634,7 @@ export class WorldRenderer {
 
       // 2. Hollow Open-Top Armored Fortification Bunker Walls (y = 1.18..6.72m) surrounding a deep 5.0m x 5.0m launch shaft!
       // Four corner bastion towers rising to y = 6.72m with iconic Glossy Chalk-White Capstones + Crimson Warning Beacons!
+      const localBeaconMat = crimsonGlowMat.clone();
       for (const sx of [-3.68, 3.68]) {
         for (const sz of [-3.68, 3.68]) {
           // Tall dark carbon bastion corner pier
@@ -18336,7 +18660,7 @@ export class WorldRenderer {
           beaconBase.position.set(cx + sx, 8.02, cz + sz);
           group.add(beaconBase);
 
-          const beaconLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 14), crimsonGlowMat);
+          const beaconLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 14), localBeaconMat);
           beaconLamp.position.set(cx + sx, 8.3, cz + sz);
           group.add(beaconLamp);
 
@@ -18449,22 +18773,31 @@ export class WorldRenderer {
       flameRing.position.set(cx, 1.42, cz);
       group.add(flameRing);
 
-      // Thick beveled Glossy Chalk-White split retractable blast-door housings flanking the open circular launch tube!
-      for (const sx of [-1, 1]) {
+      // Articulated Split Glossy Chalk-White Retractable Blast-Door Leaves (dynamic groups that seal & slide open on launch!)
+      const makeBlastDoorLeaf = (side: -1 | 1): THREE.Group => {
+        const leafGrp = new THREE.Group();
+        leafGrp.position.set(cx + side * 2.32, 6.46, cz);
+        leafGrp.userData.dynamic = true;
+
         const doorCasing = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.88, 5.65, 0.1, 2), chalkMat);
-        doorCasing.position.set(cx + sx * 2.32, 6.46, cz);
         doorCasing.castShadow = true;
-        group.add(doorCasing);
+        leafGrp.add(doorCasing);
 
         // Inner armored dark carbon blast lip & Signal Orange locking clamp
         const innerLip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 4.4), darkCarbonMat);
-        innerLip.position.set(cx + sx * 1.56, 6.44, cz);
-        group.add(innerLip);
+        innerLip.position.set(-side * 0.76, -0.02, 0);
+        leafGrp.add(innerLip);
 
         const clampLug = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.85), orangeMat);
-        clampLug.position.set(cx + sx * 1.66, 6.86, cz);
-        group.add(clampLug);
-      }
+        clampLug.position.set(-side * 0.66, 0.4, 0);
+        leafGrp.add(clampLug);
+
+        group.add(leafGrp);
+        return leafGrp;
+      };
+      const blastDoorL = makeBlastDoorLeaf(-1);
+      const blastDoorR = makeBlastDoorLeaf(1);
+
       // Front & rear white blast-collar end beams completing the framed open launch well
       for (const sz of [-1, 1]) {
         const endBeam = new THREE.Mesh(createRoundedBoxGeometry(3.25, 0.78, 1.18, 0.08, 2), chalkMat);
@@ -18472,6 +18805,47 @@ export class WorldRenderer {
         endBeam.castShadow = true;
         group.add(endBeam);
       }
+
+      // Dynamic Launch Ignition Flame-Trench & Radial Exhaust Steam Plume Rig (hidden at rest so studio shots stay crisp!)
+      const siloLaunchFx = new THREE.Group();
+      siloLaunchFx.position.set(cx, 6.1, cz);
+      siloLaunchFx.userData.dynamic = true;
+      siloLaunchFx.visible = false;
+
+      const shaftFlameMat = new THREE.MeshBasicMaterial({
+        color: '#ffedd5',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const shaftFlame = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.65, 4.8, 14), shaftFlameMat);
+      shaftFlame.position.y = -1.6;
+      siloLaunchFx.add(shaftFlame);
+
+      const shaftLight = new THREE.PointLight('#ff9e2c', 0, 32, 1.3);
+      shaftLight.position.y = 1.6;
+      siloLaunchFx.add(shaftLight);
+
+      const steamGeo = new THREE.IcosahedronGeometry(0.95, 1);
+      const steamPuffs = Array.from({ length: 10 }, (_, idx) => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: '#e2e8f0',
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(steamGeo, mat);
+        siloLaunchFx.add(mesh);
+        return {
+          mesh,
+          mat,
+          angle: (idx / 10) * Math.PI * 2,
+          baseR: 1.45 + (idx % 2) * 0.45,
+          phase: (idx / 10) * 0.95,
+        };
+      });
+      group.add(siloLaunchFx);
 
       // 4. Upright Strategic ICBM inside Open Launch Shaft (dynamic animPart rises to y = 3.2 when armed!)
       const missileRig = new THREE.Group();
@@ -18510,7 +18884,8 @@ export class WorldRenderer {
       noseCollar.position.y = 3.1;
       missileRig.add(noseCollar);
 
-      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.85, 20), crimsonNoseMat);
+      const localWarheadMat = crimsonNoseMat.clone();
+      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.85, 20), localWarheadMat);
       warheadCone.position.y = 4.1;
       warheadCone.castShadow = true;
       missileRig.add(warheadCone);
@@ -18527,6 +18902,17 @@ export class WorldRenderer {
         missileRig.add(finPivot);
       }
 
+      missileRig.userData.siloRig = {
+        blastDoorL,
+        blastDoorR,
+        localBeaconMat,
+        localWarheadMat,
+        siloLaunchFx,
+        shaftFlame,
+        shaftFlameMat,
+        shaftLight,
+        steamPuffs,
+      };
       group.add(missileRig);
       animPart = missileRig;
     } else if (type === 'point_defense') {
