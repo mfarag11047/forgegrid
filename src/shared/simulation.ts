@@ -2756,11 +2756,11 @@ export class FactorySimulation {
 
         const c = getBuildingCenterWorld(chosen.type, chosen.gx, chosen.gz, chosen.dir);
         const surf = getFactorySurfaceInfo(this.state, chosen.gx, chosen.gz);
-        const startY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY) + 4.8;
+        const startY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY) + 1.2;
         const targetY = getTerrainHeight(tx, tz);
         const dist = Math.hypot(tx - c.cx, tz - c.cz);
         const launchPrepSec = MISSILE_LAUNCH_PREP_SEC;
-        const flightDurationSec = Math.max(4.5, Math.min(8.6, 2.2 + dist / 78));
+        const flightDurationSec = Math.max(4.0, Math.min(7.2, 2.0 + dist / 90));
         const peakHeightM = Math.max(startY, targetY) + Math.max(95, Math.min(230, dist * 0.42));
 
         if (!Array.isArray(this.state.strategicMissiles)) this.state.strategicMissiles = [];
@@ -2779,7 +2779,7 @@ export class FactorySimulation {
           launchPrepSec,
           flightDurationSec,
           x: c.cx,
-          y: startY - 1.2,
+          y: startY - 3.8,
           z: c.cz,
           splashRadius: spec.splashRadiusM,
           unitDamage: spec.unitDamage,

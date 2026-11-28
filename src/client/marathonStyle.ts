@@ -4496,3 +4496,196 @@ export function createSLV50TopTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+
+/**
+ * Generates high-contrast Marathon (2025) Graphic Realism top-surface decals for the
+ * redesigned subterranean MS-01 Strategic Missile Silo twin sliding armored blast doors:
+ * - 'left': Chalk-white slab with bold "MS-", diagonal black zebra stripes, corner "+" & dot-matrix glyph
+ * - 'right': Chalk-white slab with bold "01", blazing Safety-Orange "M I D A / STRATEGIC" block, "+" & dots
+ */
+export function createMS01HatchDoorTexture(side: 'left' | 'right'): THREE.CanvasTexture {
+  const key = `ms01_hatch_door_v2_${side}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Glossy Chalk-White monolithic Marathon hatch slab base
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle recessed architectural panel border seam
+  ctx.strokeStyle = 'rgba(24, 28, 34, 0.22)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+
+  // Crisp Swiss corner "+" registration crosshairs (outer corners only so paired doors frame symmetrically!)
+  const drawCross = (cx: number, cy: number) => {
+    ctx.fillStyle = '#181c22';
+    ctx.fillRect(cx - 22, cy - 5, 44, 10);
+    ctx.fillRect(cx - 5, cy - 22, 10, 44);
+  };
+  const crossX = side === 'left' ? 78 : W - 78;
+  drawCross(crossX, 78);
+  drawCross(crossX, H - 78);
+
+  // Crisp technical dot-matrix cluster glyph near lower-left of each door slab
+  const drawDotGrid = (ox: number, oy: number) => {
+    ctx.fillStyle = '#181c22';
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4 - Math.floor(r / 2); c++) {
+        ctx.fillRect(ox + c * 15, oy + r * 15, 7, 7);
+      }
+    }
+  };
+
+  if (side === 'left') {
+    // Huge bold "MS-" spanning upper half right up to center door seam
+    ctx.fillStyle = '#181c22';
+    ctx.font = '900 184px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MS-', W - 18, H * 0.235);
+
+    // Bold black-on-white diagonal zebra stripe band across middle (matching 03 // TOP-DOWN 1:1!)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(22, H * 0.365, W - 44, H * 0.345);
+    ctx.clip();
+    ctx.fillStyle = '#eceff2';
+    ctx.fillRect(22, H * 0.365, W - 44, H * 0.345);
+    ctx.fillStyle = '#181c22';
+    for (let sx = -H; sx < W + H; sx += 58) {
+      ctx.beginPath();
+      ctx.moveTo(sx, H * 0.72);
+      ctx.lineTo(sx + 26, H * 0.72);
+      ctx.lineTo(sx + 340, H * 0.36);
+      ctx.lineTo(sx + 314, H * 0.36);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle crisp lower seam rule & dot-matrix glyph
+    ctx.fillStyle = 'rgba(24, 28, 34, 0.16)';
+    ctx.fillRect(22, H * 0.71, W - 44, 4);
+    drawDotGrid(58, H * 0.765);
+  } else {
+    // Huge bold "01" continuing cleanly from the left door's "MS-" across the center seam
+    ctx.fillStyle = '#181c22';
+    ctx.font = '900 184px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('01', 26, H * 0.235);
+
+    // Blazing Marathon Safety-Orange (#ff6a13) monolithic color-block stamped with M I D A // STRATEGIC!
+    const bx = 22;
+    const by = H * 0.365;
+    const bw = W - 44;
+    const bh = H * 0.345;
+    ctx.fillStyle = '#ff6a13';
+    ctx.fillRect(bx, by, bw, bh);
+
+    // Subtle hairline inside orange panel
+    ctx.fillStyle = 'rgba(24, 28, 34, 0.22)';
+    ctx.fillRect(bx + 26, by + 118, bw - 52, 4);
+
+    ctx.fillStyle = '#181c22';
+    ctx.font = '900 72px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('M I D A', W * 0.5, by + 64);
+
+    ctx.font = '900 50px Consolas, "Courier New", monospace';
+    ctx.fillText('STRATEGIC', W * 0.5, by + bh - 68);
+
+    // Subtle tiny technical micro-text in orange center
+    ctx.fillStyle = 'rgba(24, 28, 34, 0.65)';
+    ctx.font = '700 18px Consolas, monospace';
+    ctx.fillText('SUBTERRANEAN SILO // CLASS-A', W * 0.5, by + 158);
+
+    drawDotGrid(58, H * 0.765);
+  }
+
+  // Subtle Marathon tactical seam wear (clean, high-craft satin finish)
+  ctx.fillStyle = 'rgba(24, 28, 34, 0.08)';
+  ctx.fillRect(0, 0, W, 10);
+  ctx.fillRect(0, H - 10, W, 10);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the smooth pale-grey concrete sloped front blast apron ramp texture for MS-01,
+ * bordered cleanly on its left, front, and right edges by bold diagonal Signal-Crimson & Acid-Lime
+ * Marathon hazard chevrons (Concept Sheet 01/02/03).
+ */
+export function createMS01ChevronRampTexture(): THREE.CanvasTexture {
+  const key = 'ms01_chevron_ramp_v2';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Smooth pale architectural concrete deck
+  ctx.fillStyle = '#cfd5dc';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle brushed concrete expansion joint lines
+  ctx.fillStyle = 'rgba(40, 48, 58, 0.12)';
+  ctx.fillRect(0, H * 0.35, W, 3);
+  ctx.fillRect(0, H * 0.68, W, 3);
+
+  // Bold Signal-Crimson (#e62e4d) + Acid-Lime (#b8e617) diagonal hazard stripes along left, right, and front (bottom) edges
+  const drawChevronStrip = (x: number, y: number, w: number, h: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = '#b8e617';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#e62e4d';
+    const step = 36;
+    for (let s = -Math.max(w, h) - 100; s < w + h + 100; s += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + s, y + h);
+      ctx.lineTo(x + s + step * 0.5, y + h);
+      ctx.lineTo(x + s + step * 0.5 + h, y);
+      ctx.lineTo(x + s + h, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const borderW = 34;
+  drawChevronStrip(0, 0, borderW, H); // Left ramp curb
+  drawChevronStrip(W - borderW, 0, borderW, H); // Right ramp curb
+  drawChevronStrip(0, 0, W, borderW + 14); // Front ground lip (canvas top = -Z front edge!)
+
+  // Crisp inner dark hairline separating concrete from hazard border
+  ctx.strokeStyle = 'rgba(24, 28, 34, 0.45)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(borderW, borderW + 14, W - borderW * 2, H - borderW - 14);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

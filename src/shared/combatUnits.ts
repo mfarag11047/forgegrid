@@ -58,7 +58,7 @@ export function computeArtilleryMuzzleWorldPos(
 }
 export const MISSILE_MIN_RANGE_M = 60;
 export const MISSILE_PREP_TIME_SEC = 10;
-export const MISSILE_LAUNCH_PREP_SEC = 2.0;
+export const MISSILE_LAUNCH_PREP_SEC = 4.0;
 export const MISSILE_FUEL_REQUIRED_M3 = 20;
 
 export interface StrategicMissilePose {
@@ -78,8 +78,8 @@ export interface StrategicMissilePose {
 /**
  * Deterministic 3-stage strategic ICBM launch & parabolic arc evaluator shared by
  * headless simulation, 3D missile orientation, and physical sky-arc ribbon rendering:
- *  - Stage 1 (0 .. 0.38 * prep): Blast doors retract & main booster spools up in shaft
- *  - Stage 2 (0.38 * prep .. prep): Heavy vertical silo liftoff straight upward (+13.5m)
+ *  - Stage 1 (0 .. 0.58 * prep): Heavy twin blast doors slowly & dramatically grind open while booster spools underground
+ *  - Stage 2 (0.58 * prep .. prep): Blinding subterranean ignition & heavy vertical shaft liftoff straight out of the ground (+16.5m)
  *  - Stage 3 (prep .. prep + flightDuration): Smooth vertical pitchover -> stratospheric apogee -> terminal dive!
  */
 export function evaluateStrategicMissileArc(
@@ -98,29 +98,30 @@ export function evaluateStrategicMissileArc(
 ): StrategicMissilePose {
   const prep = Math.max(0, m.launchPrepSec ?? 0);
   const flightDur = Math.max(0.1, m.flightDurationSec);
-  const liftOffsetY = prep > 0 ? 12.5 : 0;
-  const padY = m.startY - (prep > 0 ? 1.2 : 0);
+  const liftOffsetY = prep > 0 ? 15.5 : 0;
+  const padY = m.startY - (prep > 0 ? 3.8 : 0);
 
   if (prep > 0 && tSec < prep) {
-    const igniteEnd = prep * 0.38;
+    const igniteEnd = prep * 0.58;
     if (tSec < igniteEnd) {
       const p = Math.max(0, tSec / Math.max(0.01, igniteEnd));
       return {
         x: m.startX,
-        y: padY,
+        y: padY + p * 0.85,
         z: m.startZ,
         dirX: 0,
         dirY: 1,
         dirZ: 0,
         phase: 'ignition',
         flightU: 0,
-        thrust: 0.18 + p * 0.72,
+        thrust: p < 0.55 ? 0.08 : 0.12 + ((p - 0.55) / 0.45) * 0.78,
       };
     }
     const v = Math.max(0, Math.min(1, (tSec - igniteEnd) / Math.max(0.01, prep - igniteEnd)));
+    const startLiftoffY = padY + 0.85;
     return {
       x: m.startX,
-      y: padY + v * v * (liftOffsetY + 1.2),
+      y: startLiftoffY + v * v * (m.startY + liftOffsetY - startLiftoffY),
       z: m.startZ,
       dirX: 0,
       dirY: 1,

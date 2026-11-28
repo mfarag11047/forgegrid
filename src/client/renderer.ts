@@ -106,7 +106,8 @@ import {
   createRD01BunkerFaceTexture,
   createUF01SideWallTexture,
   createHT155TurretPlateTexture,
-  createMS01WallTexture,
+  createMS01ChevronRampTexture,
+  createMS01HatchDoorTexture,
   createCIWS01BaseFaceTexture,
   createCIWS01RadomeTexture,
   createSB05ChestTexture,
@@ -504,6 +505,7 @@ export class WorldRenderer {
       artilleryBlastColor?: string;
       siloLaunchTimer?: number;
       siloLaunchColor?: string;
+      siloDoorOpenFrac?: number;
       ciwsSpinSpeed?: number;
       ciwsFireTimer?: number;
       ciwsTracerAcc?: number;
@@ -2413,6 +2415,7 @@ export class WorldRenderer {
                 blastDoorL: THREE.Group;
                 blastDoorR: THREE.Group;
                 localBeaconMat: THREE.MeshStandardMaterial;
+                shaftRingMat: THREE.MeshStandardMaterial;
                 localWarheadMat: THREE.MeshStandardMaterial;
                 siloLaunchFx: THREE.Group;
                 shaftFlame: THREE.Mesh;
@@ -2428,22 +2431,26 @@ export class WorldRenderer {
               }
             | undefined;
 
-          const SILO_SEQ_SEC = 5.4;
+          const SILO_SEQ_SEC = 7.6;
           const whSpec = MISSILE_WARHEAD_SPECS[b.missileWarheadType ?? 'he'];
+
+          // Initialize door state cleanly: sealed shut when empty/assembling, open if already armed on first frame
+          if (entry.siloDoorOpenFrac === undefined) {
+            entry.siloDoorOpenFrac = b.missileReady ? 1 : 0;
+          }
 
           if (
             b.missileLastLaunchTick !== undefined &&
             b.missileLastLaunchTick > (entry.lastTurretShotTick ?? -100)
           ) {
+            const wasFirstInit = entry.lastTurretShotTick === undefined;
             entry.lastTurretShotTick = b.missileLastLaunchTick;
             entry.siloLaunchTimer = SILO_SEQ_SEC;
             entry.siloLaunchColor = whSpec.accentColor;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
-            const padTop = new THREE.Vector3(c.cx, baseY + 6.4, c.cz);
-            this.spawnImpactSparks(padTop, whSpec.accentColor, 26);
-            this.spawnImpactSparks(padTop, '#fff7ed', 16);
+            // If a launch just started on fresh scene load (e.g. ?spawn=missile_launch), start sealed shut so the slow dramatic opening plays in full!
+            if (wasFirstInit) {
+              entry.siloDoorOpenFrac = 0;
+            }
           }
 
           if ((entry.siloLaunchTimer ?? 0) > 0) {
@@ -2452,76 +2459,123 @@ export class WorldRenderer {
           const launchActive = (entry.siloLaunchTimer ?? 0) > 0;
           const launchElapsed = launchActive ? SILO_SEQ_SEC - (entry.siloLaunchTimer ?? 0) : 99;
 
-          // Hide static shaft missile during active liftoff because the live StrategicMissileEntity IS lifting out of the shaft!
-          const hideStaticForLiftoff = launchActive && launchElapsed < 3.4;
-          entry.animPart.visible = !hideStaticForLiftoff;
-          const targetElev = b.missileReady ? 3.2 : -1.9;
-          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 3.5);
+          // Determine desired hatch state:
+          // - Opens slowly & dramatically during final arming (craftProgress >= 68%) OR during active launch (0..4.6s)
+          // - Seals slowly & heavily back shut once unarmed / after launch cooldown (> 4.6s)
+          const armingFinalStage =
+            !b.missileReady &&
+            b.powerStatus === 'powered' &&
+            (b.empDisabledSec ?? 0) <= 0 &&
+            b.craftProgress >= 6.8;
+          const wantDoorsOpen = Boolean(b.missileReady) || armingFinalStage || (launchActive && launchElapsed < 4.7);
+
+          // Slow, heavy, dramatic hydraulic blast-door travel (~2.5 seconds full open/close!)
+          const DOOR_SPEED = 0.4; // full 0->1 travel takes 2.5 seconds
+          const prevOpen = entry.siloDoorOpenFrac;
+          const targetOpen = wantDoorsOpen ? 1 : 0;
+          if (prevOpen < targetOpen) {
+            entry.siloDoorOpenFrac = Math.min(targetOpen, prevOpen + syncDt * DOOR_SPEED);
+          } else if (prevOpen > targetOpen) {
+            entry.siloDoorOpenFrac = Math.max(targetOpen, prevOpen - syncDt * (DOOR_SPEED * 0.85));
+          }
+          const doorMoving = Math.abs(entry.siloDoorOpenFrac - targetOpen) > 0.005;
+          // Smooth S-curve acceleration & heavy hydraulic deceleration at stops
+          const uOpen = entry.siloDoorOpenFrac;
+          const easedOpen = uOpen * uOpen * (3 - 2 * uOpen);
+
+          // Hide static underground missile during active liftoff because the live StrategicMissileEntity IS rising straight out of the pit!
+          const hideStaticForLiftoff = launchActive && launchElapsed < 5.2;
+          entry.animPart.visible = !hideStaticForLiftoff && uOpen > 0.14;
+          // When armed & open, warhead tip peeks dramatically up out of the dark subterranean pit (matching 01 // HATCH OPEN!)
+          const targetElev = b.missileReady ? 0.12 : armingFinalStage ? -0.35 : -0.75;
+          entry.animPart.position.y += (targetElev - entry.animPart.position.y) * Math.min(1, syncDt * 2.2);
 
           if (rig) {
             rig.localWarheadMat.color.set(whSpec.accentColor);
             rig.localWarheadMat.emissive.set(whSpec.accentColor);
 
-            // Split Glossy Chalk-White Blast Doors: closed (±1.46) when unarmed/reloading, wide open (±2.32) when armed or launching!
-            const doorsOpen = Boolean(b.missileReady) || (launchActive && launchElapsed < 4.2);
-            const targetDoorX = doorsOpen ? 2.32 : 1.46;
-            const doorLerp = Math.min(1, syncDt * (launchActive ? 6.5 : 3.2));
-            rig.blastDoorL.position.x += (4.0 - targetDoorX - rig.blastDoorL.position.x) * doorLerp;
-            rig.blastDoorR.position.x += (4.0 + targetDoorX - rig.blastDoorR.position.x) * doorLerp;
+            // Massive twin sliding armored slabs: closed = ±1.46m (seamless MS-01 graphic), wide open = ±2.96m!
+            const doorOffset = 1.46 + easedOpen * 1.5;
+            const rumbleZ = doorMoving ? Math.sin(timeSec * 48) * 0.016 : 0;
+            const rumbleY = doorMoving ? Math.cos(timeSec * 62) * 0.008 : 0;
+            rig.blastDoorL.position.set(4.0 - doorOffset, 1.15 + rumbleY, 4.05 + rumbleZ);
+            rig.blastDoorR.position.set(4.0 + doorOffset, 1.15 - rumbleY, 4.05 - rumbleZ);
 
-            // 4 Corner Signal-Crimson Launch Warning Beacons strobe intensely during launch sequence
-            if (launchActive && launchElapsed < 4.0) {
-              const strobe = 0.5 + 0.5 * Math.sin(timeSec * 22);
+            // 4 Corner Signal-Crimson Launch Warning Pods & Segmented Circular Underground Pit LED Ring!
+            if (launchActive && launchElapsed < 5.2) {
+              const strobe = 0.5 + 0.5 * Math.sin(timeSec * 20);
               rig.localBeaconMat.emissive.set('#ff1f4b');
-              rig.localBeaconMat.emissiveIntensity = 1.4 + strobe * 4.4;
+              rig.localBeaconMat.emissiveIntensity = 1.5 + strobe * 4.5;
+              rig.shaftRingMat.emissiveIntensity = 2.4 + strobe * 2.8;
+            } else if (doorMoving || armingFinalStage) {
+              const strobe = 0.5 + 0.5 * Math.sin(timeSec * 12);
+              rig.localBeaconMat.emissive.set('#ff244e');
+              rig.localBeaconMat.emissiveIntensity = 1.2 + strobe * 3.4;
+              rig.shaftRingMat.emissiveIntensity = 1.6 + easedOpen * 2.0 + strobe * 0.8;
             } else if (b.missileReady) {
               rig.localBeaconMat.emissive.set('#e62e4d');
-              rig.localBeaconMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 5.2) * 0.7;
+              rig.localBeaconMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 4.5) * 0.65;
+              rig.shaftRingMat.emissiveIntensity = 2.6 + Math.sin(timeSec * 3.6) * 0.5;
             } else {
               rig.localBeaconMat.emissive.set('#7f1d1d');
-              rig.localBeaconMat.emissiveIntensity = b.powerStatus === 'powered' ? 0.65 : 0.15;
+              rig.localBeaconMat.emissiveIntensity = b.powerStatus === 'powered' ? 0.55 : 0.15;
+              rig.shaftRingMat.emissiveIntensity = 0.25;
             }
 
-            // Shaft Flame Trench Ignition & Billowing Radial Exhaust Smoke Clouds during launch sequence!
-            if (launchActive && launchElapsed < 4.8) {
+            // Hydraulic Door-Vent Steam (while opening) + Subterranean Flame-Trench Ignition & Exhaust Billows (during launch)!
+            const showIgnitionFx = launchActive && launchElapsed < 6.4;
+            const showDoorSteam = doorMoving && wantDoorsOpen && uOpen > 0.06 && uOpen < 0.94;
+            if (showIgnitionFx || showDoorSteam) {
               rig.siloLaunchFx.visible = true;
-              const colHex = entry.siloLaunchColor ?? '#f97316';
+              const colHex = entry.siloLaunchColor ?? whSpec.accentColor;
 
-              // Main booster flame peaks during ignition + silo liftoff (0.45s .. 2.35s)
+              // Subterranean booster ignition builds once doors pass ~65% open (t = 1.8s..4.3s)!
               let flameStrength = 0;
-              if (launchElapsed >= 0.35 && launchElapsed < 0.85) {
-                flameStrength = (launchElapsed - 0.35) / 0.5;
-              } else if (launchElapsed >= 0.85 && launchElapsed < 2.25) {
-                flameStrength = 1.0;
-              } else if (launchElapsed >= 2.25 && launchElapsed < 3.1) {
-                flameStrength = Math.max(0, 1 - (launchElapsed - 2.25) / 0.85);
+              if (showIgnitionFx) {
+                if (launchElapsed >= 1.65 && launchElapsed < 2.4) {
+                  flameStrength = (launchElapsed - 1.65) / 0.75;
+                } else if (launchElapsed >= 2.4 && launchElapsed < 4.25) {
+                  flameStrength = 1.0;
+                } else if (launchElapsed >= 4.25 && launchElapsed < 5.3) {
+                  flameStrength = Math.max(0, 1 - (launchElapsed - 4.25) / 1.05);
+                }
               }
 
               const flicker = 0.88 + Math.sin(timeSec * 56) * 0.14;
               rig.shaftFlame.visible = flameStrength > 0.02;
-              rig.shaftFlameMat.color.set(flameStrength > 0.7 ? '#ffedd5' : colHex);
-              rig.shaftFlameMat.opacity = flameStrength * 0.92;
+              rig.shaftFlameMat.color.set(flameStrength > 0.72 ? '#ffedd5' : colHex);
+              rig.shaftFlameMat.opacity = flameStrength * 0.94;
               rig.shaftFlame.scale.set(
-                0.75 + flameStrength * 0.65,
-                0.6 + flameStrength * 1.45 * flicker,
-                0.75 + flameStrength * 0.65
+                0.82 + flameStrength * 0.68,
+                0.6 + flameStrength * 1.65 * flicker,
+                0.82 + flameStrength * 0.68
               );
 
               rig.shaftLight.color.set(colHex === '#38bdf8' ? '#7dd3fc' : '#ff9e2c');
-              rig.shaftLight.intensity = flameStrength * (44 + Math.sin(timeSec * 44) * 8);
+              rig.shaftLight.intensity = flameStrength * (46 + Math.sin(timeSec * 44) * 8);
 
-              // Billowing exhaust steam & smoke erupting out of the shaft and rolling across the bunker roof
-              const steamStrength =
-                launchElapsed < 0.7
-                  ? launchElapsed / 0.7
-                  : launchElapsed < 2.8
-                    ? 1.0
-                    : Math.max(0, 1 - (launchElapsed - 2.8) / 2.0);
+              // Periodic golden ignition sparks erupting out of the subterranean pit during full burn
+              if (flameStrength > 0.65 && Math.random() < syncDt * 10) {
+                const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+                const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
+                const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+                this.spawnImpactSparks(new THREE.Vector3(c.cx, baseY + 1.4, c.cz), colHex, 5);
+              }
+
+              // Radial pressurized steam & rocket exhaust smoke sweeping outward across the concrete apron & wedges
+              const steamStrength = showIgnitionFx
+                ? launchElapsed < 1.2
+                  ? 0.42 * (launchElapsed / 1.2)
+                  : launchElapsed < 4.5
+                    ? 0.42 + 0.58 * Math.min(1, (launchElapsed - 1.2) / 1.1)
+                    : Math.max(0, 1 - (launchElapsed - 4.5) / 1.9)
+                : 0.45 * Math.sin(uOpen * Math.PI);
+
               for (const puff of rig.steamPuffs) {
-                const cyc = (timeSec * 1.45 + puff.phase) % 1;
-                const rad = puff.baseR + cyc * 6.8 * (0.45 + steamStrength * 0.65);
-                const rise = cyc * 3.8 + Math.sin(cyc * Math.PI) * 1.2;
-                const sc = (0.75 + cyc * 2.4) * (0.55 + steamStrength * 0.6);
+                const cyc = (timeSec * (flameStrength > 0.3 ? 1.55 : 0.95) + puff.phase) % 1;
+                const rad = puff.baseR + cyc * (flameStrength > 0.3 ? 7.2 : 3.2) * (0.45 + steamStrength * 0.65);
+                const rise = cyc * (flameStrength > 0.3 ? 4.2 : 2.1) + Math.sin(cyc * Math.PI) * 0.85;
+                const sc = (0.65 + cyc * (flameStrength > 0.3 ? 2.5 : 1.35)) * (0.55 + steamStrength * 0.55);
                 puff.mesh.position.set(Math.cos(puff.angle) * rad, rise, Math.sin(puff.angle) * rad);
                 puff.mesh.scale.setScalar(sc);
                 puff.mat.opacity = Math.sin(cyc * Math.PI) * steamStrength * 0.56;
@@ -3134,7 +3188,7 @@ export class WorldRenderer {
       radar_tower: 10.6,
       unit_fabricator: 6.05,
       artillery_battery: 5.2,
-      missile_silo: 8.2,
+      missile_silo: 3.1,
       point_defense: 3.4,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.5,
@@ -18572,259 +18626,349 @@ export class WorldRenderer {
       animPart = turretPivot;
     } else if (type === 'missile_silo') {
       // =========================================================================
-      // WAR-EFFORT ASSET 06/15: STRATEGIC MISSILE SILO (MS-01) — 5×5 footprint (~8.6m tall)
-      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 7)
+      // WAR-EFFORT ASSET 06/15 (REDESIGN): SUBTERRANEAN STRATEGIC MISSILE SILO (MS-01)
+      // Faithful Marathon (2025) Graphic Realism buried bunker cap (5×5 footprint, ~1.52m tall!)
       // Local X: [-1.0..+9.0] (cx = +4.0), Local Z: [-1.0..+9.0] (cz = +4.0)
       // 3 rear belt inputs (lx=1,2,3 -> x=2,4,6; z=9.0) + 1 rear pipe input (lx=4 -> x=8; z=9.0)
       // =========================================================================
       hasCustomBeltPorts = true;
       const cx = 4.0;
-      const cz = 4.0;
+      const cz = 4.05;
 
-      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.48, metalness: 0.58 });
-      const bunkerWallMat = new THREE.MeshStandardMaterial({ color: '#262d37', roughness: 0.5, metalness: 0.44 });
-      const concreteMat = new THREE.MeshStandardMaterial({ color: '#6b747e', roughness: 0.72, metalness: 0.14 });
-      const concreteDarkMat = new THREE.MeshStandardMaterial({ color: '#4d555e', roughness: 0.76, metalness: 0.18 });
-      const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.78 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
-      const missileBodyMat = new THREE.MeshStandardMaterial({ color: '#d7dde4', roughness: 0.26, metalness: 0.22 });
-      const crimsonGlowMat = new THREE.MeshStandardMaterial({
-        color: '#ff3658',
+      const matteBlackMat = new THREE.MeshStandardMaterial({ color: '#181c22', roughness: 0.46, metalness: 0.42 });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#2a313b', roughness: 0.4, metalness: 0.62 });
+      const paleConcreteMat = new THREE.MeshStandardMaterial({ color: '#cfd5dc', roughness: 0.62, metalness: 0.08 });
+      const concreteTrimMat = new THREE.MeshStandardMaterial({ color: '#9ca5b0', roughness: 0.56, metalness: 0.14 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.2, metalness: 0.1 });
+      const acidLimeMat = new THREE.MeshStandardMaterial({ color: '#b8e617', roughness: 0.28, metalness: 0.14 });
+      const safetyOrangeMat = new THREE.MeshStandardMaterial({ color: '#ff6a13', roughness: 0.28, metalness: 0.18 });
+      const bioTealCapsuleMat = new THREE.MeshStandardMaterial({ color: '#18d8c0', roughness: 0.22, metalness: 0.18 });
+      const localBeaconMat = new THREE.MeshStandardMaterial({
+        color: '#ff2b52',
         emissive: '#e62e4d',
-        emissiveIntensity: 1.9,
-        roughness: 0.2,
+        emissiveIntensity: 2.1,
+        roughness: 0.18,
       });
-      const crimsonNoseMat = new THREE.MeshStandardMaterial({
-        color: '#d92140',
-        emissive: '#590817',
-        emissiveIntensity: 0.35,
+      const shaftRingMat = new THREE.MeshStandardMaterial({
+        color: '#ff2b52',
+        emissive: '#e62e4d',
+        emissiveIntensity: 2.6,
+        roughness: 0.18,
+      });
+      const localWarheadMat = new THREE.MeshStandardMaterial({
+        color: '#ff6a13',
+        emissive: '#591804',
+        emissiveIntensity: 0.4,
         roughness: 0.24,
-        metalness: 0.28,
+        metalness: 0.22,
       });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.24 });
-      const tealPipeMat = new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.3, metalness: 0.42 });
-      const sideGraphicMat = new THREE.MeshStandardMaterial({
-        map: createMS01WallTexture('side'),
-        roughness: 0.44,
-        metalness: 0.36,
+      const rampTexMat = new THREE.MeshStandardMaterial({
+        map: createMS01ChevronRampTexture(),
+        roughness: 0.58,
+        metalness: 0.08,
       });
-      const rearGraphicMat = new THREE.MeshStandardMaterial({
-        map: createMS01WallTexture('rear'),
-        roughness: 0.44,
-        metalness: 0.36,
+      const doorLeftTexMat = new THREE.MeshStandardMaterial({
+        map: createMS01HatchDoorTexture('left'),
+        roughness: 0.22,
+        metalness: 0.1,
+      });
+      const doorRightTexMat = new THREE.MeshStandardMaterial({
+        map: createMS01HatchDoorTexture('right'),
+        roughness: 0.22,
+        metalness: 0.1,
       });
 
-      // 1. Monumental Stepped Brutalist Concrete Foundation Plinth (y = 0.00..1.18m, Page 7!)
-      const concreteBase = new THREE.Mesh(
-        createChamferedFrustumGeometry(9.65, 9.65, 9.3, 9.3, 0.72, 0.45, 0.4),
-        concreteMat
-      );
-      concreteBase.position.set(cx, 0, cz);
-      concreteBase.castShadow = true;
-      concreteBase.receiveShadow = true;
-      group.add(concreteBase);
+      // 1. Ultra-Low-Profile Buried Matte Charcoal-Black Rounded-Corner Armored Foundation Collar (y = 0.00..1.16m)
+      // Built as a hollow 4-sided frame around the recessed pale-concrete well & deep circular underground pit!
+      const collarH = 1.16;
+      const leftCollar = new THREE.Mesh(createRoundedBoxGeometry(1.18, collarH, 8.35, 0.08, 2), matteBlackMat);
+      leftCollar.position.set(0.32, collarH * 0.5, cz);
+      leftCollar.castShadow = true;
+      leftCollar.receiveShadow = true;
+      group.add(leftCollar);
 
-      const upperLedge = new THREE.Mesh(
-        createChamferedFrustumGeometry(9.2, 9.2, 8.92, 8.92, 0.48, 0.38, 0.34),
-        concreteDarkMat
-      );
-      upperLedge.position.set(cx, 0.72, cz);
-      upperLedge.receiveShadow = true;
-      group.add(upperLedge);
+      const rightCollar = new THREE.Mesh(createRoundedBoxGeometry(1.18, collarH, 8.35, 0.08, 2), matteBlackMat);
+      rightCollar.position.set(7.68, collarH * 0.5, cz);
+      rightCollar.castShadow = true;
+      rightCollar.receiveShadow = true;
+      group.add(rightCollar);
 
-      // 2. Hollow Open-Top Armored Fortification Bunker Walls (y = 1.18..6.72m) surrounding a deep 5.0m x 5.0m launch shaft!
-      // Four corner bastion towers rising to y = 6.72m with iconic Glossy Chalk-White Capstones + Crimson Warning Beacons!
-      const localBeaconMat = crimsonGlowMat.clone();
-      for (const sx of [-3.68, 3.68]) {
-        for (const sz of [-3.68, 3.68]) {
-          // Tall dark carbon bastion corner pier
-          const cornerPier = new THREE.Mesh(createRoundedBoxGeometry(1.52, 5.95, 1.52, 0.08, 2), darkCarbonMat);
-          cornerPier.position.set(cx + sx, 3.74, cz + sz);
-          cornerPier.castShadow = true;
-          cornerPier.receiveShadow = true;
-          group.add(cornerPier);
+      const rearCollar = new THREE.Mesh(createRoundedBoxGeometry(8.15, collarH, 1.38, 0.08, 2), matteBlackMat);
+      rearCollar.position.set(cx, collarH * 0.5, 7.72);
+      rearCollar.castShadow = true;
+      rearCollar.receiveShadow = true;
+      group.add(rearCollar);
 
-          // Lower concrete corner buttress foot
-          const footButtress = new THREE.Mesh(createChamferedFrustumGeometry(1.74, 1.74, 1.54, 1.54, 1.15, 0.14, 0.1), concreteMat);
-          footButtress.position.set(cx + sx, 0.02, cz + sz);
-          group.add(footButtress);
-
-          // Glossy Chalk-White beveled capstone head (y = 6.72..7.98m, Page 7!)
-          const capHead = new THREE.Mesh(createChamferedFrustumGeometry(1.5, 1.5, 1.06, 1.06, 1.24, 0.16, 0.12), chalkMat);
-          capHead.position.set(cx + sx, 6.72, cz + sz);
-          capHead.castShadow = true;
-          group.add(capHead);
-
-          // Glowing Signal-Crimson cylindrical launch warning beacon perched atop each white capstone (y = 7.96..8.56m!)
-          const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 14), darkCarbonMat);
-          beaconBase.position.set(cx + sx, 8.02, cz + sz);
-          group.add(beaconBase);
-
-          const beaconLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 14), localBeaconMat);
-          beaconLamp.position.set(cx + sx, 8.3, cz + sz);
-          group.add(beaconLamp);
-
-          if (sx < 0 && sz < 0) led = beaconLamp;
-        }
-      }
-
-      // 4 Thick Hollow Bunker Curtain Walls framing the open 5.2m x 5.2m central launch shaft!
-      // Left (-X) and Right (+X) walls with bold MS-01 + MIDA // STRATEGIC Swiss graphic panels
+      // Front left & right armored shoulder piers flanking the sloped pale-concrete chevron apron ramp
       for (const sx of [-1, 1]) {
-        const wallCore = new THREE.Mesh(new THREE.BoxGeometry(1.48, 5.56, 6.0), bunkerWallMat);
-        wallCore.position.set(cx + sx * 3.68, 3.94, cz);
-        wallCore.castShadow = true;
-        wallCore.receiveShadow = true;
-        group.add(wallCore);
+        const frontPier = new THREE.Mesh(createRoundedBoxGeometry(1.62, collarH, 1.36, 0.08, 2), matteBlackMat);
+        frontPier.position.set(cx + sx * 3.46, collarH * 0.5, 0.42);
+        frontPier.castShadow = true;
+        frontPier.receiveShadow = true;
+        group.add(frontPier);
+      }
+      // Front sill crossbeam beneath the ramp top lip
+      const frontSill = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.96, 0.72), matteBlackMat);
+      frontSill.position.set(cx, 0.48, 0.85);
+      group.add(frontSill);
 
-        const wallGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.05, 5.38, 5.82), sideGraphicMat);
-        wallGraphic.position.set(cx + sx * 4.44, 3.96, cz);
-        group.add(wallGraphic);
+      // Rounded corner bolster drums at all 4 outer corners + 4 Compact Chunky Signal-Crimson Warning Beacon Pods!
+      const cornerCoords: Array<[number, number]> = [
+        [0.36, 0.44],
+        [7.64, 0.44],
+        [0.36, 7.72],
+        [7.64, 7.72],
+      ];
+      for (let ci = 0; ci < cornerCoords.length; ci++) {
+        const [bx, bz] = cornerCoords[ci];
+        const cornerDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, collarH, 16), matteBlackMat);
+        cornerDrum.position.set(bx, collarH * 0.5, bz);
+        cornerDrum.castShadow = true;
+        cornerDrum.receiveShadow = true;
+        group.add(cornerDrum);
+
+        // Dark recessed beacon bezel base + chunky rounded-box Signal-Crimson warning pod (Concept 01/02/03!)
+        const podBase = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.14, 0.96, 0.05, 2), darkSteelMat);
+        podBase.position.set(bx, collarH + 0.05, bz);
+        group.add(podBase);
+
+        const podLamp = new THREE.Mesh(createRoundedBoxGeometry(0.62, 0.34, 0.82, 0.09, 2), localBeaconMat);
+        podLamp.position.set(bx, collarH + 0.24, bz);
+        podLamp.castShadow = true;
+        group.add(podLamp);
+        if (ci === 0) led = podLamp;
       }
 
-      // Front (-Z) Bunker Wall with split vertical Chalk-White armored blast service doors & crimson hazard header (Page 7 02_FRONT!)
-      const frontWall = new THREE.Mesh(new THREE.BoxGeometry(6.0, 5.56, 1.48), bunkerWallMat);
-      frontWall.position.set(cx, 3.94, cz - 3.68);
-      frontWall.castShadow = true;
-      frontWall.receiveShadow = true;
-      group.add(frontWall);
+      // 2. Iconic Blazing Acid-Lime (#b8e617) Sloped Outer Side Armor Wedge Bumpers + Top Trim Bars (01/02/03!)
+      const wedgeShape = new THREE.Shape();
+      wedgeShape.moveTo(0, 0);
+      wedgeShape.lineTo(0.88, 0);
+      wedgeShape.lineTo(0.88, 0.12);
+      wedgeShape.lineTo(0.18, 0.86);
+      wedgeShape.lineTo(0, 0.86);
+      wedgeShape.closePath();
+      const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: 5.55,
+        bevelEnabled: true,
+        bevelThickness: 0.04,
+        bevelSize: 0.03,
+        bevelSegments: 2,
+      });
+      // Right (+X) Acid-Lime wedge bumper
+      const rightWedge = new THREE.Mesh(wedgeGeo, acidLimeMat);
+      rightWedge.position.set(8.22, 0.02, 1.32);
+      rightWedge.castShadow = true;
+      rightWedge.receiveShadow = true;
+      group.add(rightWedge);
+      // Left (-X) Acid-Lime wedge bumper (mirrored cleanly along X)
+      const leftWedge = new THREE.Mesh(wedgeGeo, acidLimeMat);
+      leftWedge.scale.x = -1;
+      leftWedge.position.set(-0.22, 0.02, 1.32);
+      leftWedge.castShadow = true;
+      leftWedge.receiveShadow = true;
+      group.add(leftWedge);
 
-      const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(5.84, 1.35, 0.06), rearGraphicMat);
-      frontHeader.position.set(cx, 5.96, cz - 4.44);
-      frontHeader.rotation.y = Math.PI;
-      group.add(frontHeader);
+      // Crisp Acid-Lime flush perimeter top accent trim bars along Left, Right, and Rear collar top edges (03 // TOP-DOWN!)
+      for (const tx of [0.02, 7.98]) {
+        const sideTrim = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.09, 5.55, 0.02, 1), acidLimeMat);
+        sideTrim.position.set(tx, collarH + 0.03, cz);
+        group.add(sideTrim);
+      }
+      const rearTrim = new THREE.Mesh(createRoundedBoxGeometry(5.55, 0.09, 0.22, 0.02, 1), acidLimeMat);
+      rearTrim.position.set(cx, collarH + 0.03, 8.22);
+      group.add(rearTrim);
 
-      // Twin massive vertical glossy Chalk-White blast access doors on front (-Z) wall
-      const doorRecess = new THREE.Mesh(new THREE.BoxGeometry(3.45, 4.18, 0.22), darkCarbonMat);
-      doorRecess.position.set(cx, 3.16, cz - 4.38);
-      group.add(doorRecess);
-      for (const dx of [-0.82, 0.82]) {
-        const blastLeaf = new THREE.Mesh(createRoundedBoxGeometry(1.46, 3.92, 0.24, 0.06, 2), chalkMat);
-        blastLeaf.position.set(cx + dx, 3.16, cz - 4.46);
-        blastLeaf.castShadow = true;
-        group.add(blastLeaf);
-        const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.06), darkCarbonMat);
-        doorSeam.position.set(cx + dx, 3.16, cz - 4.58);
-        group.add(doorSeam);
+      // 3. Smooth Pale-Grey Concrete Sloped Front Blast Apron Ramp with Signal-Crimson & Acid-Lime Chevrons (-Z, 01/02/03!)
+      const rampSlopeLen = 2.55;
+      const rampTopZ = 0.92;
+      const rampBotZ = rampTopZ - Math.cos(0.42) * rampSlopeLen; // extends cleanly out to z ≈ -1.4m
+      const rampW = 5.45;
+      const rampAngle = Math.atan2(1.06, rampTopZ - rampBotZ);
+
+      // Solid concrete wedge undercarriage so ramp sits flush on any terrain
+      const rampSideShape = new THREE.Shape();
+      rampSideShape.moveTo(0, 0);
+      rampSideShape.lineTo(rampTopZ - rampBotZ, 0);
+      rampSideShape.lineTo(rampTopZ - rampBotZ, 1.04);
+      rampSideShape.lineTo(0, 0.04);
+      rampSideShape.closePath();
+      const rampBodyGeo = new THREE.ExtrudeGeometry(rampSideShape, { depth: rampW, bevelEnabled: false });
+      rampBodyGeo.rotateY(-Math.PI / 2);
+      const rampBody = new THREE.Mesh(rampBodyGeo, concreteTrimMat);
+      rampBody.position.set(cx + rampW * 0.5, 0.0, rampBotZ);
+      rampBody.castShadow = true;
+      rampBody.receiveShadow = true;
+      group.add(rampBody);
+
+      // Crisp UV-mapped chevron-bordered concrete ramp top surface sitting cleanly proud of the concrete wedge
+      const rampDeckLen = Math.hypot(rampTopZ - rampBotZ, 1.0);
+      const rampTopPlane = new THREE.Mesh(new THREE.PlaneGeometry(rampW, rampDeckLen), rampTexMat);
+      rampTopPlane.position.set(cx, 0.565, (rampTopZ + rampBotZ) * 0.5 - 0.01);
+      rampTopPlane.rotation.x = -Math.PI / 2 - rampAngle;
+      rampTopPlane.receiveShadow = true;
+      group.add(rampTopPlane);
+
+      // 4. Recessed Pale-Grey Concrete Hatch Track Well with REAL Hollow Circular Subterranean Launch Pit!
+      const deckShape = new THREE.Shape();
+      deckShape.moveTo(-3.16, -3.05);
+      deckShape.lineTo(3.16, -3.05);
+      deckShape.lineTo(3.16, 3.05);
+      deckShape.lineTo(-3.16, 3.05);
+      deckShape.closePath();
+      const pitHole = new THREE.Path();
+      pitHole.absarc(0, 0, 2.02, 0, Math.PI * 2, true);
+      deckShape.holes.push(pitHole);
+
+      const deckWellGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.16, bevelEnabled: false });
+      deckWellGeo.rotateX(-Math.PI / 2);
+      const deckWell = new THREE.Mesh(deckWellGeo, paleConcreteMat);
+      deckWell.position.set(cx, 0.88, cz);
+      deckWell.receiveShadow = true;
+      group.add(deckWell);
+
+      // Dark-steel recessed lateral blast-door guide tracks along front & rear of well
+      for (const rz of [1.14, 6.96]) {
+        const trackRail = new THREE.Mesh(new THREE.BoxGeometry(6.15, 0.08, 0.22), darkSteelMat);
+        trackRail.position.set(cx, 1.04, rz);
+        group.add(trackRail);
       }
 
-      // Rear (+Z) Bunker Wall with upper MIDA // STRATEGIC graphic + concrete intake podium + 3 Orange belt chutes + 1 Bio-Teal fuel pipe!
-      const rearWall = new THREE.Mesh(new THREE.BoxGeometry(6.0, 5.56, 1.48), bunkerWallMat);
-      rearWall.position.set(cx, 3.94, cz + 3.68);
-      rearWall.castShadow = true;
-      rearWall.receiveShadow = true;
-      group.add(rearWall);
+      // Deep Pitch-Black Subterranean Circular Launch Shaft (seated cleanly above y=0 terrain so grass never clips inside!)
+      const shaftRim = new THREE.Mesh(new THREE.TorusGeometry(2.04, 0.11, 10, 32), darkSteelMat);
+      shaftRim.rotation.x = Math.PI / 2;
+      shaftRim.position.set(cx, 0.96, cz);
+      group.add(shaftRim);
 
-      const rearUpperGraphic = new THREE.Mesh(new THREE.BoxGeometry(5.84, 3.25, 0.06), rearGraphicMat);
-      rearUpperGraphic.position.set(cx, 5.02, cz + 4.44);
-      group.add(rearUpperGraphic);
+      const shaftWallMat = new THREE.MeshBasicMaterial({
+        color: '#06080c',
+        side: THREE.BackSide,
+      });
+      const shaftTube = new THREE.Mesh(new THREE.CylinderGeometry(2.03, 2.03, 0.92, 28, 1, true), shaftWallMat);
+      shaftTube.position.set(cx, 0.51, cz);
+      group.add(shaftTube);
 
-      // Lower concrete intake bulkhead shelf housing the 3 belt ports & pipe manifold (Page 7 04_REAR!)
-      const intakeShelf = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.15, 0.56), concreteDarkMat);
-      intakeShelf.position.set(cx, 1.75, 8.46);
-      group.add(intakeShelf);
+      const shaftFloor = new THREE.Mesh(
+        new THREE.CircleGeometry(2.06, 24),
+        new THREE.MeshBasicMaterial({ color: '#040609' })
+      );
+      shaftFloor.rotation.x = -Math.PI / 2;
+      shaftFloor.position.set(cx, 0.06, cz);
+      group.add(shaftFloor);
 
-      // 3 Rear Signal-Orange conveyor belt intake chutes aligned to lx = 1, 2, 3 (x = 2.0, 4.0, 6.0; z = 8.68..8.98)
+      // Iconic Segmented Glowing Signal-Crimson Interior Circular Launch Ring (Concept 01 // HATCH OPEN!)
+      const shaftRingGrp = new THREE.Group();
+      shaftRingGrp.position.set(cx, 0.58, cz);
+      shaftRingGrp.userData.dynamic = true;
+      for (let si = 0; si < 8; si++) {
+        const ang = (si / 8) * Math.PI * 2;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 1.12), shaftRingMat);
+        seg.position.set(Math.cos(ang) * 1.94, 0, Math.sin(ang) * 1.94);
+        seg.rotation.y = -ang;
+        shaftRingGrp.add(seg);
+      }
+      group.add(shaftRingGrp);
+
+      // 5. Massive Heavy Twin-Leaf Sliding Armored Blast Hatch Doors (dynamic groups! Closed = ±1.46, Open = ±2.96)
+      // Standing in front of the chevron ramp (-Z looking toward +Z), +X is LEFT ("MS-" + zebra) and -X is RIGHT ("01" + orange MIDA)!
+      const makeHatchSlab = (side: -1 | 1): THREE.Group => {
+        const doorGrp = new THREE.Group();
+        doorGrp.position.set(cx + side * 2.82, 1.15, cz);
+        doorGrp.userData.dynamic = true;
+
+        const slabW = 2.9;
+        const slabD = 5.74;
+        const slabH = 0.24;
+
+        // Heavy beveled Chalk-White armored structural door slab
+        const slabBody = new THREE.Mesh(createRoundedBoxGeometry(slabW, slabH, slabD, 0.05, 2), chalkMat);
+        slabBody.castShadow = true;
+        slabBody.receiveShadow = true;
+        doorGrp.add(slabBody);
+
+        // Dark armored inner mating seam bumper lip along center edge
+        const seamLip = new THREE.Mesh(new THREE.BoxGeometry(0.08, slabH * 0.78, slabD - 0.2), darkSteelMat);
+        seamLip.position.set(-side * (slabW * 0.5 - 0.02), -0.01, 0);
+        doorGrp.add(seamLip);
+
+        // Crisp high-res Marathon supergraphic top face oriented right-side-up when facing from the front chevron ramp!
+        const topDecal = new THREE.Mesh(
+          new THREE.PlaneGeometry(slabW - 0.08, slabD - 0.08),
+          side > 0 ? doorLeftTexMat : doorRightTexMat
+        );
+        topDecal.rotation.order = 'YXZ';
+        topDecal.rotation.set(-Math.PI / 2, Math.PI, 0);
+        topDecal.position.y = slabH * 0.5 + 0.004;
+        doorGrp.add(topDecal);
+
+        group.add(doorGrp);
+        return doorGrp;
+      };
+      const blastDoorL = makeHatchSlab(-1);
+      const blastDoorR = makeHatchSlab(1);
+
+      // 6. Rear (+Z) Smooth Pale-Grey Concrete Utility Bulkhead with 3 Safety-Orange Belt Chutes + 1 Bio-Teal Fuel Capsule (04 // REAR!)
+      const rearPlinth = new THREE.Mesh(createRoundedBoxGeometry(7.25, 1.08, 0.62, 0.05, 2), paleConcreteMat);
+      rearPlinth.position.set(4.5, 0.54, 8.58);
+      rearPlinth.castShadow = true;
+      rearPlinth.receiveShadow = true;
+      group.add(rearPlinth);
+
+      // 3 Flush Boxy Safety-Orange (#ff6a13) Conveyor Belt Intake Chutes aligned authoritatively to lx = 1, 2, 3 (x = 2.0, 4.0, 6.0)
       for (const bx of [2.0, 4.0, 6.0]) {
         const cGrp = new THREE.Group();
-        cGrp.position.set(bx, 0, 8.74);
-        const housing = new THREE.Mesh(createRoundedBoxGeometry(1.48, 1.48, 0.52, 0.06, 2), darkCarbonMat);
-        housing.position.set(0, 1.0, -0.04);
-        cGrp.add(housing);
-        const voidBox = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.12, 0.44), deepVoidMat);
-        voidBox.position.set(0, 1.0, 0.06);
-        cGrp.add(voidBox);
-        const topLip = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
-        topLip.position.set(0, 1.62, 0.18);
-        cGrp.add(topLip);
-        const botLip = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
-        botLip.position.set(0, 0.38, 0.18);
-        cGrp.add(botLip);
-        for (const ox of [-0.62, 0.62]) {
-          const sLip = new THREE.Mesh(createRoundedBoxGeometry(0.14, 1.34, 0.22, 0.04, 2), orangeMat);
-          sLip.position.set(ox, 1.0, 0.18);
-          cGrp.add(sLip);
-        }
-        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10), steelMat);
-        roller.rotation.z = Math.PI / 2;
-        roller.position.set(0, 0.56, 0.16);
-        cGrp.add(roller);
+        cGrp.position.set(bx, 0, 8.76);
+        const bezel = new THREE.Mesh(createRoundedBoxGeometry(1.26, 0.88, 0.34, 0.05, 2), safetyOrangeMat);
+        bezel.position.set(0, 0.56, 0.06);
+        bezel.castShadow = true;
+        cGrp.add(bezel);
+        const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.56, 0.28), deepVoidMat);
+        chuteVoid.position.set(0, 0.56, 0.14);
+        cGrp.add(chuteVoid);
+        const lipBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.14), darkSteelMat);
+        lipBar.position.set(0, 0.34, 0.2);
+        cGrp.add(lipBar);
         group.add(cGrp);
       }
 
-      // Vertical pressurized Bio-Teal fuel riser manifold backing the rear pipe socket at lx = 4 (x = 8.0, z = 8.65)
-      const pipeRiser = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.35, 14), tealPipeMat);
-      pipeRiser.position.set(8.0, 1.65, 8.62);
-      group.add(pipeRiser);
-      for (const py of [1.1, 2.2]) {
-        const pRing = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 14), darkCarbonMat);
-        pRing.position.set(8.0, py, 8.62);
-        group.add(pRing);
+      // Chunky Horizontal Rounded Bio-Teal (#18d8c0) Capsule Fuel-Pipe Manifold aligned to lx = 4 (x = 8.0, Concept 04 // REAR!)
+      const capGrp = new THREE.Group();
+      capGrp.position.set(7.65, 0.56, 8.86);
+      const capBody = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 1.32, 16), bioTealCapsuleMat);
+      capBody.rotation.z = Math.PI / 2;
+      capBody.castShadow = true;
+      capGrp.add(capBody);
+      for (const sx of [-0.66, 0.66]) {
+        const capDome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 12), bioTealCapsuleMat);
+        capDome.position.x = sx;
+        capGrp.add(capDome);
       }
-
-      // 3. Deep Armored Launch Shaft Interior & Heavy Split Glossy Chalk-White Retracted Blast Doors (y = 5.9..7.15m, Page 7!)
-      // Dark interior pit floor & circular launch flame-trench guide collar
-      const pitFloor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.3, 5.8), deepVoidMat);
-      pitFloor.position.set(cx, 1.18, cz);
-      group.add(pitFloor);
-
-      const flameRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 10, 24), orangeMat);
-      flameRing.rotation.x = Math.PI / 2;
-      flameRing.position.set(cx, 1.42, cz);
-      group.add(flameRing);
-
-      // Articulated Split Glossy Chalk-White Retractable Blast-Door Leaves (dynamic groups that seal & slide open on launch!)
-      const makeBlastDoorLeaf = (side: -1 | 1): THREE.Group => {
-        const leafGrp = new THREE.Group();
-        leafGrp.position.set(cx + side * 2.32, 6.46, cz);
-        leafGrp.userData.dynamic = true;
-
-        const doorCasing = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.88, 5.65, 0.1, 2), chalkMat);
-        doorCasing.castShadow = true;
-        leafGrp.add(doorCasing);
-
-        // Inner armored dark carbon blast lip & Signal Orange locking clamp
-        const innerLip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 4.4), darkCarbonMat);
-        innerLip.position.set(-side * 0.76, -0.02, 0);
-        leafGrp.add(innerLip);
-
-        const clampLug = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.85), orangeMat);
-        clampLug.position.set(-side * 0.66, 0.4, 0);
-        leafGrp.add(clampLug);
-
-        group.add(leafGrp);
-        return leafGrp;
-      };
-      const blastDoorL = makeBlastDoorLeaf(-1);
-      const blastDoorR = makeBlastDoorLeaf(1);
-
-      // Front & rear white blast-collar end beams completing the framed open launch well
-      for (const sz of [-1, 1]) {
-        const endBeam = new THREE.Mesh(createRoundedBoxGeometry(3.25, 0.78, 1.18, 0.08, 2), chalkMat);
-        endBeam.position.set(cx, 6.42, cz + sz * 2.48);
-        endBeam.castShadow = true;
-        group.add(endBeam);
+      for (const sx of [-0.42, 0.42]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.14, 16), darkSteelMat);
+        band.rotation.z = Math.PI / 2;
+        band.position.x = sx;
+        capGrp.add(band);
       }
+      group.add(capGrp);
 
-      // Dynamic Launch Ignition Flame-Trench & Radial Exhaust Steam Plume Rig (hidden at rest so studio shots stay crisp!)
+      // 7. Dynamic Subterranean Flame-Trench Ignition & Radial Exhaust Steam Plume Rig (hidden at rest!)
       const siloLaunchFx = new THREE.Group();
-      siloLaunchFx.position.set(cx, 6.1, cz);
+      siloLaunchFx.position.set(cx, 1.12, cz);
       siloLaunchFx.userData.dynamic = true;
       siloLaunchFx.visible = false;
 
       const shaftFlameMat = new THREE.MeshBasicMaterial({
         color: '#ffedd5',
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const shaftFlame = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.65, 4.8, 14), shaftFlameMat);
-      shaftFlame.position.y = -1.6;
+      const shaftFlame = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.75, 4.4, 14), shaftFlameMat);
+      shaftFlame.position.y = -0.5;
       siloLaunchFx.add(shaftFlame);
 
-      const shaftLight = new THREE.PointLight('#ff9e2c', 0, 32, 1.3);
-      shaftLight.position.y = 1.6;
+      const shaftLight = new THREE.PointLight('#ff9e2c', 0, 34, 1.3);
+      shaftLight.position.y = 1.8;
       siloLaunchFx.add(shaftLight);
 
       const steamGeo = new THREE.IcosahedronGeometry(0.95, 1);
@@ -18841,71 +18985,35 @@ export class WorldRenderer {
           mesh,
           mat,
           angle: (idx / 10) * Math.PI * 2,
-          baseR: 1.45 + (idx % 2) * 0.45,
+          baseR: 1.35 + (idx % 2) * 0.45,
           phase: (idx / 10) * 0.95,
         };
       });
       group.add(siloLaunchFx);
 
-      // 4. Upright Strategic ICBM inside Open Launch Shaft (dynamic animPart rises to y = 3.2 when armed!)
+      // 8. Upright Subterranean Strategic ICBM Warhead Peeking Up from Deep Pit (y = 0.12..1.42m cleanly above y=0!)
       const missileRig = new THREE.Group();
-      missileRig.position.set(cx, 3.2, cz);
+      missileRig.position.set(cx, 0.12, cz);
       missileRig.userData.dynamic = true;
 
-      // Dark thruster bell nozzle at base
-      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.65, 16), darkCarbonMat);
-      nozzle.position.y = -1.65;
-      missileRig.add(nozzle);
+      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.28, 18), acidLimeMat);
+      limeBand.position.y = 0.18;
+      missileRig.add(limeBand);
 
-      // Main chalk/silver cylindrical ICBM booster fuselage (y = -1.35..+2.95m local -> 1.85..6.15m world)
-      const lowerStage = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.82, 2.55, 20), missileBodyMat);
-      lowerStage.position.y = -0.1;
-      lowerStage.castShadow = true;
-      missileRig.add(lowerStage);
-
-      const interstageBand = new THREE.Mesh(new THREE.CylinderGeometry(0.79, 0.79, 0.32, 20), darkCarbonMat);
-      interstageBand.position.y = 1.25;
-      missileRig.add(interstageBand);
-
-      const upperStage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 1.7, 20), chalkMat);
-      upperStage.position.y = 2.2;
-      upperStage.castShadow = true;
-      missileRig.add(upperStage);
-
-      // Vertical dark cable raceway spines on missile hull
-      for (const ang of [0, Math.PI]) {
-        const raceway = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.85, 0.14), darkCarbonMat);
-        raceway.position.set(Math.sin(ang) * 0.76, 0.85, Math.cos(ang) * 0.76);
-        missileRig.add(raceway);
-      }
-
-      // Iconic Glossy Signal-Crimson (#d92140) Strategic Warhead Nosecone (peaks prominently at y = 8.05m!)
-      const noseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.16, 20), darkCarbonMat);
-      noseCollar.position.y = 3.1;
-      missileRig.add(noseCollar);
-
-      const localWarheadMat = crimsonNoseMat.clone();
-      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.85, 20), localWarheadMat);
-      warheadCone.position.y = 4.1;
+      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.56, 1.15, 18), localWarheadMat);
+      warheadCone.position.y = 0.88;
       warheadCone.castShadow = true;
       missileRig.add(warheadCone);
 
-      // Four swept Signal-Orange (#f97316) cruciform stabilizer tail fins (Page 7 Perspective!)
-      for (let f = 0; f < 4; f++) {
-        const ang = (f * Math.PI) / 2 + Math.PI / 4;
-        const finPivot = new THREE.Group();
-        finPivot.rotation.y = ang;
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.48, 0.92), orangeMat);
-        fin.position.set(0, -0.78, 0.94);
-        fin.rotation.x = 0.22;
-        finPivot.add(fin);
-        missileRig.add(finPivot);
-      }
+      const noseTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.54, 16), matteBlackMat);
+      noseTip.position.y = 1.24;
+      missileRig.add(noseTip);
 
       missileRig.userData.siloRig = {
         blastDoorL,
         blastDoorR,
         localBeaconMat,
+        shaftRingMat,
         localWarheadMat,
         siloLaunchFx,
         shaftFlame,
@@ -23687,7 +23795,7 @@ export class WorldRenderer {
       radar_tower: { azimuthDeg: -38, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
-      missile_silo: { azimuthDeg: 142, elev: 0.48, zoom: 1.54 },
+      missile_silo: { azimuthDeg: 144, elev: 0.62, zoom: 1.44, maxBoxY: 2.2 },
       point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
       uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
       uesc_power_relay: { azimuthDeg: -38, elev: 0.24, zoom: 1.52 },
