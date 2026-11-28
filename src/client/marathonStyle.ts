@@ -4689,3 +4689,332 @@ export function createMS01ChevronRampTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+
+/**
+ * Generates the Marathon (2025) Graphic Realism cylindrical fuselage wrap texture for the
+ * Friendly MIDA-01 / MS-01 Strategic Missile:
+ * - Upper glossy Chalk-White band with recessed hatch seam, cyan telemetry slit, "+" marks & "MIDA"
+ * - Middle blazing Acid-Lime (#b8e617) + bold black diagonal zebra hazard collar
+ * - Lower matte Charcoal-Black booster with giant vertical "MS-01", "M I D A  0 1", MIDA crest & dot-matrix glyph
+ */
+export function createMidaMissileHullTexture(): THREE.CanvasTexture {
+  const key = 'ms01_mida_missile_hull_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // 1. Upper Chalk-White stage (y = 0 .. 310)
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, 315);
+
+  // Subtle vertical panel seam lines & rectangular service hatches on Chalk-White stage
+  ctx.strokeStyle = 'rgba(24, 28, 34, 0.22)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 2; i++) {
+    const ox = i * 512;
+    // Recessed rectangular telemetry hatch panel
+    ctx.strokeRect(ox + 54, 48, 128, 224);
+    ctx.fillStyle = 'rgba(24, 28, 34, 0.06)';
+    ctx.fillRect(ox + 56, 50, 124, 220);
+
+    // Glowing vertical Bio-Teal / Electric Cyan telemetry slit
+    ctx.fillStyle = '#181c22';
+    ctx.fillRect(ox + 266, 74, 22, 118);
+    ctx.fillStyle = '#18d8c0';
+    ctx.fillRect(ox + 271, 80, 12, 106);
+
+    // Crisp "+" registration mark & bold "MIDA" label above the zebra band
+    ctx.fillStyle = '#181c22';
+    ctx.fillRect(ox + 372, 92, 20, 4);
+    ctx.fillRect(ox + 380, 84, 4, 20);
+    ctx.font = '900 44px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MIDA', ox + 392, 268);
+  }
+
+  // 2. Acid-Lime (#b8e617) + Bold Black Diagonal Zebra Interstage Collar (y = 315 .. 405)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 315, W, 90);
+  ctx.clip();
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(0, 315, W, 90);
+  ctx.fillStyle = '#16191e';
+  const step = 46;
+  for (let x = -120; x < W + 160; x += step) {
+    ctx.beginPath();
+    ctx.moveTo(x, 408);
+    ctx.lineTo(x + 22, 408);
+    ctx.lineTo(x + 76, 312);
+    ctx.lineTo(x + 54, 312);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Crisp black separator lines framing zebra band
+  ctx.fillStyle = '#16191e';
+  ctx.fillRect(0, 312, W, 6);
+  ctx.fillRect(0, 402, W, 6);
+
+  // 3. Lower Matte Charcoal-Black Booster Hull (y = 408 .. 975)
+  ctx.fillStyle = '#16191e';
+  ctx.fillRect(0, 408, W, H - 408);
+
+  // Repeat crisp Swiss supergraphics on both sides (0° & 180°) so every camera angle reads boldly!
+  for (let i = 0; i < 2; i++) {
+    const ox = i * 512;
+
+    // Giant vertical stark white "MS-01" reading bottom-to-top up the black booster
+    ctx.save();
+    ctx.translate(ox + 150, 685);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#eceff2';
+    ctx.font = '900 108px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MS-01', 0, 0);
+    ctx.restore();
+
+    // Widely-spaced vertical stacked "M I D A  0 1" telemetry column
+    const colChars = ['M', 'I', 'D', 'A', '', '0', '1'];
+    ctx.fillStyle = '#d4dce4';
+    ctx.font = '700 34px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    colChars.forEach((ch, idx) => {
+      if (ch) ctx.fillText(ch, ox + 256, 466 + idx * 54);
+    });
+
+    // Geometric MIDA triangular chevron crest + "MIDA" + dot-matrix code block on right
+    const mx = ox + 382;
+    ctx.fillStyle = '#eceff2';
+    ctx.beginPath();
+    ctx.moveTo(mx - 34, 524);
+    ctx.lineTo(mx - 12, 460);
+    ctx.lineTo(mx, 496);
+    ctx.lineTo(mx + 12, 460);
+    ctx.lineTo(mx + 34, 524);
+    ctx.lineTo(mx + 18, 524);
+    ctx.lineTo(mx + 10, 494);
+    ctx.lineTo(mx, 522);
+    ctx.lineTo(mx - 10, 494);
+    ctx.lineTo(mx - 18, 524);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.font = '800 28px Consolas, monospace';
+    ctx.fillText('MIDA', mx, 554);
+
+    // Registration "+" crosshairs
+    ctx.fillStyle = 'rgba(236, 239, 242, 0.8)';
+    ctx.fillRect(mx - 10, 650, 20, 4);
+    ctx.fillRect(mx - 2, 642, 4, 20);
+    ctx.fillRect(ox + 68, 560, 18, 4);
+    ctx.fillRect(ox + 75, 553, 4, 18);
+
+    // Crisp dot-matrix tactical block
+    for (let r = 0; r < 6; r++) {
+      for (let c = 0; c < 4; c++) {
+        if ((r + c * 2) % 3 !== 0) {
+          ctx.fillRect(mx - 24 + c * 14, 738 + r * 14, 8, 8);
+        }
+      }
+    }
+  }
+
+  // 4. Lower Blazing Acid-Lime (#b8e617) Engine Skirt Ring (y = 974 .. 1024)
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(0, 974, W, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the Marathon (2025) Graphic Realism cylindrical fuselage wrap texture for the
+ * Hostile UESC Enemy Strategic Missile:
+ * - Saturated Cobalt Ultramarine Blue (#1638d8) upper & mid fuselage with crisp white UESC emblem
+ * - Glowing Signal-Crimson "DISPERSE ///" recessed LED telemetry slit collar
+ * - Bold Cobalt Blue + Signal-Crimson (#e02446) vertical color-block split lower stage with giant white "UESC"
+ */
+export function createUescMissileHullTexture(): THREE.CanvasTexture {
+  const key = 'ms01_uesc_missile_hull_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // 1. Saturated Cobalt Ultramarine Blue base
+  ctx.fillStyle = '#183cd8';
+  ctx.fillRect(0, 0, W, H);
+
+  // 2. Bold Signal-Crimson (#e02446) lower vertical split panels wrapping both sides (matching Right View!)
+  ctx.fillStyle = '#e02446';
+  ctx.fillRect(0, 560, W, H - 560);
+  // Crisp Cobalt Blue vertical stripes cutting straight down through the crimson lower stage
+  ctx.fillStyle = '#183cd8';
+  ctx.fillRect(190, 540, 140, H - 540);
+  ctx.fillRect(702, 540, 140, H - 540);
+
+  // 3. Recessed dark-carbon interstage telemetry band with glowing crimson "DISPERSE ///" LED bars (y = 320 .. 392)
+  ctx.fillStyle = '#141820';
+  ctx.fillRect(0, 326, W, 62);
+  for (let i = 0; i < 4; i++) {
+    const bx = i * 256 + 26;
+    ctx.fillStyle = '#b91c38';
+    ctx.fillRect(bx, 336, 204, 42);
+    ctx.fillStyle = '#ff2b52';
+    ctx.fillRect(bx + 6, 340, 192, 34);
+    ctx.fillStyle = '#fff5f7';
+    ctx.font = '900 22px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DISPERSE ///', bx + 102, 357);
+  }
+
+  // 4. Upper Cobalt Blue emblems, sensor recess & giant vertical white "UESC" supergraphics on both sides
+  for (let i = 0; i < 2; i++) {
+    const ox = i * 512;
+
+    // Stylized crisp white UESC orbital wreath crest on upper blue hull
+    const cx = ox + 135;
+    const cy = 186;
+    ctx.strokeStyle = '#eceff2';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 48, 0.25 * Math.PI, 1.75 * Math.PI);
+    ctx.stroke();
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 28, cy);
+    ctx.lineTo(cx + 28, cy);
+    ctx.moveTo(cx, cy - 32);
+    ctx.lineTo(cx, cy + 32);
+    ctx.stroke();
+
+    // Recessed vertical dark sensor slot on upper blue flank
+    ctx.fillStyle = '#0e1736';
+    ctx.fillRect(ox + 345, 72, 22, 210);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 352, 86, 8, 62);
+
+    // Giant stark white vertical "UESC" block lettering spanning across blue + crimson lower stage!
+    ctx.save();
+    ctx.translate(ox + 372, 680);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#eceff2';
+    ctx.font = '900 124px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('UESC', 0, 0);
+    ctx.restore();
+  }
+
+  // Dark matte base ring above thruster bell
+  ctx.fillStyle = '#141820';
+  ctx.fillRect(0, 976, W, 48);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the recessed dark warhead status visor decal:
+ * - Friendly MIDA-01: glowing amber "ARMED ///" on matte carbon
+ * - Hostile UESC: glowing crimson "DISPERSE ///" on matte carbon
+ */
+export function createMissileVisorTexture(isHostile: boolean): THREE.CanvasTexture {
+  const key = isHostile ? 'ms01_visor_uesc_v1' : 'ms01_visor_mida_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#12151a';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = isHostile ? '#e02446' : '#f59e0b';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 10, 240, 76);
+
+  ctx.fillStyle = isHostile ? '#ff335c' : '#fbbf24';
+  ctx.font = '900 32px Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(isHostile ? 'DISPERSE ///' : 'ARMED ///', 128, 49);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the Marathon UESC missile tail-fin panel texture:
+ * Bold Signal-Crimson (#e02446) slab with blazing Acid-Lime (#b8e617) + black diagonal hazard chevrons along the bottom edge.
+ */
+export function createUescFinTexture(): THREE.CanvasTexture {
+  const key = 'ms01_uesc_fin_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte black outer border + bold Signal-Crimson inner slab
+  ctx.fillStyle = '#e02446';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Lower Acid-Lime + black diagonal hazard strip along bottom edge
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 194, 256, 62);
+  ctx.clip();
+  ctx.fillStyle = '#16191e';
+  ctx.fillRect(0, 194, 256, 62);
+  ctx.fillStyle = '#b8e617';
+  for (let x = -64; x < 320; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, 258);
+    ctx.lineTo(x + 18, 258);
+    ctx.lineTo(x + 48, 192);
+    ctx.lineTo(x + 30, 192);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

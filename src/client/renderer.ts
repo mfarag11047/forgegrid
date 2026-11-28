@@ -67,6 +67,7 @@ import {
   FloraEntity,
   FloraKind,
   ItemId,
+  MissileWarheadType,
   ORBITAL_ROCKET_TIMING,
   ResourceNode,
   STORAGE_SLOT_COUNT,
@@ -108,6 +109,9 @@ import {
   createHT155TurretPlateTexture,
   createMS01ChevronRampTexture,
   createMS01HatchDoorTexture,
+  createMidaMissileHullTexture,
+  createMissileVisorTexture,
+  createUescMissileHullTexture,
   createCIWS01BaseFaceTexture,
   createCIWS01RadomeTexture,
   createSB05ChestTexture,
@@ -603,9 +607,16 @@ export class WorldRenderer {
     string,
     {
       group: THREE.Group;
+      rollGroup: THREE.Group;
+      finHinges: THREE.Group[];
       plumeInner: THREE.Mesh;
       plumeOuter: THREE.Mesh;
       plumeLight: THREE.PointLight;
+      reentrySheath: THREE.Mesh;
+      reentryMat: THREE.MeshBasicMaterial;
+      clipPlane: THREE.Plane | null;
+      clipMaterials: THREE.Material[];
+      bodyRoll: number;
       arcGroup: THREE.Group;
       arcTubeMat: THREE.MeshBasicMaterial;
       contrailGeo: THREE.BufferGeometry;
@@ -4076,7 +4087,369 @@ export class WorldRenderer {
     }
   }
 
-  /** Renders hero 3D Strategic ICBMs (friendly & enemy), live silo liftoff plumes, physical 3D sky ballistic arcs & impact reticles. */
+  /**
+   * Builds the Marathon (2025) Graphic Realism Hero 3D Strategic Missile (MIDA-01 / UESC-01),
+   * aligned upright along local +Y (nozzle at y = 0.0m, faceted warhead tip at y = 8.40m).
+   * Matches the 3D Asset Concept Sheet 1:1 for both Friendly MIDA (HE Orange / EMP Cyan / Fission Lime)
+   * and Hostile UESC (Chalk-White faceted stealth nose + Cobalt Blue & Signal-Crimson hull + hazard-striped fins).
+   */
+  private createStrategicMissileHeroMesh(
+    teamId: TeamId,
+    warheadType: MissileWarheadType = 'he',
+    options?: { clipPlane?: THREE.Plane | null; includeEffects?: boolean }
+  ): {
+    root: THREE.Group;
+    warheadMat: THREE.MeshStandardMaterial;
+    finHinges: THREE.Group[];
+    clipMaterials: THREE.Material[];
+    plumeInner: THREE.Mesh | null;
+    plumeOuter: THREE.Mesh | null;
+    plumeLight: THREE.PointLight | null;
+    reentrySheath: THREE.Mesh | null;
+    reentryMat: THREE.MeshBasicMaterial | null;
+  } {
+    const isHostile = teamId === 'uesc';
+    const root = new THREE.Group();
+    const clipPlanes = options?.clipPlane ? [options.clipPlane] : [];
+    const clipMaterials: THREE.Material[] = [];
+
+    const regMat = <T extends THREE.Material>(mat: T): T => {
+      if (clipPlanes.length > 0) {
+        mat.clippingPlanes = clipPlanes;
+      }
+      clipMaterials.push(mat);
+      return mat;
+    };
+
+    const warheadHex = isHostile
+      ? MARATHON_PALETTE.chalkWhite
+      : warheadType === 'emp'
+        ? '#18d8c0'
+        : warheadType === 'fission'
+          ? '#b8e617'
+          : '#ff6a13';
+    const warheadEmissive = isHostile
+      ? '#1a2433'
+      : warheadType === 'emp'
+        ? '#0a5e54'
+        : warheadType === 'fission'
+          ? '#465c06'
+          : '#8a2b04';
+
+    const warheadMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: warheadHex,
+        emissive: warheadEmissive,
+        emissiveIntensity: isHostile ? 0.08 : 0.24,
+        roughness: 0.24,
+        metalness: 0.14,
+        flatShading: true,
+      })
+    );
+    const shoulderMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: isHostile ? '#183cd8' : MARATHON_PALETTE.chalkWhite,
+        roughness: isHostile ? 0.28 : 0.2,
+        metalness: isHostile ? 0.18 : 0.08,
+      })
+    );
+    const hullMat = regMat(
+      new THREE.MeshStandardMaterial({
+        map: isHostile ? createUescMissileHullTexture() : createMidaMissileHullTexture(),
+        roughness: 0.28,
+        metalness: 0.16,
+      })
+    );
+    const matteBlackMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: '#16191e',
+        roughness: 0.44,
+        metalness: 0.34,
+      })
+    );
+    const graphiteNozzleMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2c333d',
+        roughness: 0.36,
+        metalness: 0.72,
+      })
+    );
+    const acidLimeMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: '#b8e617',
+        emissive: '#3f5205',
+        emissiveIntensity: 0.22,
+        roughness: 0.28,
+        metalness: 0.1,
+      })
+    );
+    const crimsonFinMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e02446',
+        emissive: '#590b1a',
+        emissiveIntensity: 0.18,
+        roughness: 0.3,
+        metalness: 0.14,
+      })
+    );
+    const visorMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: createMissileVisorTexture(isHostile),
+      })
+    );
+    const telemetrySlitMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: isHostile ? '#ff335c' : '#2ef5dc',
+        emissive: isHostile ? '#ff1f4b' : '#18d8c0',
+        emissiveIntensity: 2.2,
+        roughness: 0.16,
+      })
+    );
+
+    // 1. Dark-Graphite Flared Thruster Bell Nozzle (y = 0.00 .. 0.46)
+    const nozzleBell = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.56, 0.46, 18), graphiteNozzleMat);
+    nozzleBell.position.y = 0.23;
+    nozzleBell.castShadow = true;
+    root.add(nozzleBell);
+
+    const nozzleThroat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.06, 16),
+      regMat(
+        new THREE.MeshBasicMaterial({
+          color: isHostile ? '#ff4d6d' : warheadType === 'emp' ? '#38f5e0' : '#ffb347',
+        })
+      )
+    );
+    nozzleThroat.position.y = 0.05;
+    root.add(nozzleThroat);
+
+    // 2. Tapered Aft Engine Skirt Collar (y = 0.46 .. 0.84) + Blazing Acid-Lime Engine Skirt Ring (Friendly)
+    const aftSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.56, 0.38, 24), matteBlackMat);
+    aftSkirt.position.y = 0.65;
+    aftSkirt.castShadow = true;
+    root.add(aftSkirt);
+
+    if (!isHostile) {
+      const skirtLimeRing = new THREE.Mesh(new THREE.CylinderGeometry(0.79, 0.71, 0.16, 24), acidLimeMat);
+      skirtLimeRing.position.y = 0.74;
+      root.add(skirtLimeRing);
+    }
+
+    // 3. Main Cylindrical Booster & Upper Stage (y = 0.84 .. 6.24, height 5.40m, radius 0.78m)
+    const mainBody = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.78, 5.4, 24), hullMat);
+    mainBody.position.y = 3.54;
+    mainBody.castShadow = true;
+    mainBody.receiveShadow = true;
+    root.add(mainBody);
+
+    // Crisp 3D Emissive Telemetry Accents on Fuselage
+    if (!isHostile) {
+      // Glowing vertical Bio-Teal / Electric Cyan telemetry slits aligned cleanly over the recessed Chalk-White slots (u = 0.27 & 0.77)
+      for (const ang of [1.7, 1.7 + Math.PI]) {
+        const slitFrame = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.58, 0.05), matteBlackMat);
+        slitFrame.position.set(Math.sin(ang) * 0.77, 5.42, Math.cos(ang) * 0.77);
+        slitFrame.rotation.y = ang;
+        root.add(slitFrame);
+        const slitGlow = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.48, 0.058), telemetrySlitMat);
+        slitGlow.position.set(Math.sin(ang) * 0.775, 5.42, Math.cos(ang) * 0.775);
+        slitGlow.rotation.y = ang;
+        root.add(slitGlow);
+      }
+    } else {
+      // 4 Glowing Signal-Crimson LED bar windows wrapping the UESC interstage band
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2;
+        const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.05), telemetrySlitMat);
+        ledBar.position.set(Math.sin(ang) * 0.775, 4.38, Math.cos(ang) * 0.775);
+        ledBar.rotation.y = ang;
+        root.add(ledBar);
+      }
+    }
+
+    // 4. Tapered Upper Shoulder Frustum (y = 6.24 .. 6.84)
+    const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 0.6, 24), shoulderMat);
+    shoulder.position.y = 6.54;
+    shoulder.castShadow = true;
+    root.add(shoulder);
+
+    // 5. 8-Sided Low-Poly Faceted Stealth Warhead Nosecone (y = 6.84 .. 8.40, flatShading = true!)
+    const whBase = new THREE.Mesh(new THREE.CylinderGeometry(0.61, 0.65, 0.52, 8), warheadMat);
+    whBase.position.y = 7.1;
+    whBase.castShadow = true;
+    root.add(whBase);
+
+    const whMid = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.61, 0.74, 8), warheadMat);
+    whMid.position.y = 7.73;
+    whMid.castShadow = true;
+    root.add(whMid);
+
+    const whTip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.32, 0.3, 8), warheadMat);
+    whTip.position.y = 8.25;
+    whTip.castShadow = true;
+    root.add(whTip);
+
+    // Recessed Dark Status Visor ("ARMED ///" or "DISPERSE ///") mounted cleanly onto opposing flat facets of the warhead base
+    for (let vi = 0; vi < 2; vi++) {
+      const ang = Math.PI / 8 + vi * Math.PI;
+      const visorGrp = new THREE.Group();
+      visorGrp.position.set(Math.sin(ang) * 0.59, 7.06, Math.cos(ang) * 0.59);
+      visorGrp.rotation.y = ang;
+      visorGrp.rotation.x = -0.075;
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.2, 0.05), matteBlackMat);
+      visorGrp.add(bezel);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.41, 0.155), visorMat);
+      face.position.z = 0.028;
+      visorGrp.add(face);
+      root.add(visorGrp);
+    }
+
+    // 6. Four Articulated Flat-Slab Swept Trapezoidal Cruciform Tail Fins (hinged for shaft-clear unfolding!)
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0.0, -0.78);
+    finShape.lineTo(1.06, -1.36);
+    finShape.lineTo(1.06, -0.52);
+    finShape.lineTo(0.0, 0.72);
+    finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.11, bevelEnabled: false });
+    finGeo.translate(0, 0, -0.055);
+
+    let uescInnerFinGeo: THREE.ExtrudeGeometry | null = null;
+    if (isHostile) {
+      const innerShape = new THREE.Shape();
+      innerShape.moveTo(0.05, -0.72);
+      innerShape.lineTo(0.98, -1.24);
+      innerShape.lineTo(0.98, -0.58);
+      innerShape.lineTo(0.05, 0.54);
+      innerShape.closePath();
+      uescInnerFinGeo = new THREE.ExtrudeGeometry(innerShape, { depth: 0.126, bevelEnabled: false });
+      uescInnerFinGeo.translate(0, 0, -0.063);
+    }
+
+    const finHinges: THREE.Group[] = [];
+    for (let f = 0; f < 4; f++) {
+      const finSlot = new THREE.Group();
+      finSlot.rotation.y = (f * Math.PI) / 2 + Math.PI / 4;
+      const finHinge = new THREE.Group();
+      finHinge.position.set(0.74, 1.55, 0);
+
+      const mainSlab = new THREE.Mesh(finGeo, matteBlackMat);
+      mainSlab.castShadow = true;
+      finHinge.add(mainSlab);
+
+      if (!isHostile) {
+        // Blazing Acid-Lime solid vertical tip block capping the outer vertical fin edge (MIDA-01 signature!)
+        const limeTip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.9, 0.132), acidLimeMat);
+        limeTip.position.set(1.05, -0.94, 0);
+        limeTip.castShadow = true;
+        finHinge.add(limeTip);
+      } else {
+        // Bold Signal-Crimson recessed slab framed in black + 4 Acid-Lime diagonal hazard blocks along bottom edge!
+        const crimsonSlab = new THREE.Mesh(uescInnerFinGeo!, crimsonFinMat);
+        crimsonSlab.castShadow = true;
+        finHinge.add(crimsonSlab);
+        for (let hi = 0; hi < 4; hi++) {
+          const u = (hi + 0.5) / 4;
+          const hx = 0.14 + u * 0.78;
+          const hy = -0.76 - u * 0.42;
+          const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.23, 0.138), acidLimeMat);
+          hBar.position.set(hx, hy, 0);
+          hBar.rotation.z = -0.34;
+          finHinge.add(hBar);
+        }
+      }
+
+      finSlot.add(finHinge);
+      root.add(finSlot);
+      finHinges.push(finHinge);
+    }
+
+    // 7. Optional Flight VFX (Dual-layer rocket exhaust plume + PointLight + Terminal Dive Re-Entry Plasma Sheath)
+    let plumeInner: THREE.Mesh | null = null;
+    let plumeOuter: THREE.Mesh | null = null;
+    let plumeLight: THREE.PointLight | null = null;
+    let reentrySheath: THREE.Mesh | null = null;
+    let reentryMat: THREE.MeshBasicMaterial | null = null;
+
+    if (options?.includeEffects) {
+      const exhaustCol = isHostile
+        ? '#ff2b55'
+        : warheadType === 'emp'
+          ? '#22d3ee'
+          : warheadType === 'fission'
+            ? '#bef264'
+            : '#ff7a18';
+
+      // Plumes sit below nozzle (y = 0) pointing downward along -Y (tip at -len)
+      const plumeInnerGeo = new THREE.ConeGeometry(0.56, 8.2, 10);
+      plumeInnerGeo.rotateX(Math.PI);
+      plumeInnerGeo.translate(0, -4.1, 0);
+      plumeInner = new THREE.Mesh(
+        plumeInnerGeo,
+        regMat(
+          new THREE.MeshBasicMaterial({
+            color: '#fffbeb',
+            transparent: true,
+            opacity: 0.96,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        )
+      );
+      plumeInner.position.y = 0.04;
+      root.add(plumeInner);
+
+      const plumeOuterGeo = new THREE.ConeGeometry(1.18, 15.8, 12);
+      plumeOuterGeo.rotateX(Math.PI);
+      plumeOuterGeo.translate(0, -7.9, 0);
+      plumeOuter = new THREE.Mesh(
+        plumeOuterGeo,
+        regMat(
+          new THREE.MeshBasicMaterial({
+            color: exhaustCol,
+            transparent: true,
+            opacity: 0.78,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        )
+      );
+      plumeOuter.position.y = 0.04;
+      root.add(plumeOuter);
+
+      plumeLight = new THREE.PointLight(warheadType === 'emp' && !isHostile ? '#7dd3fc' : '#ff9e2c', 26, 40, 1.3);
+      plumeLight.position.y = -1.6;
+      root.add(plumeLight);
+
+      // Supersonic Terminal-Dive Re-Entry Plasma Bow-Shock Sheath enveloping the faceted warhead nosecone!
+      reentryMat = new THREE.MeshBasicMaterial({
+        color: isHostile ? '#ff4d6d' : warheadType === 'emp' ? '#67e8f9' : '#fed7aa',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const reentryGeo = new THREE.ConeGeometry(1.02, 2.75, 8, 1, true);
+      reentrySheath = new THREE.Mesh(reentryGeo, reentryMat);
+      reentrySheath.position.y = 7.45;
+      reentrySheath.visible = false;
+      root.add(reentrySheath);
+    }
+
+    return {
+      root,
+      warheadMat,
+      finHinges,
+      clipMaterials,
+      plumeInner,
+      plumeOuter,
+      plumeLight,
+      reentrySheath,
+      reentryMat,
+    };
+  }
+
+  /** Renders hero 3D Strategic ICBMs (friendly MIDA-01 & hostile UESC-01), subterranean pit rise with unfolding fins, physical 3D sky ballistic arcs & re-entry plasma dives. */
   private syncStrategicMissiles(state: WorldState, timeSec: number): void {
     const activeIds = new Set<string>();
     const missiles = state.strategicMissiles ?? [];
@@ -4084,131 +4457,39 @@ export class WorldRenderer {
     for (const m of missiles) {
       activeIds.add(m.id);
       const isHostile = m.teamId === 'uesc';
-      const accentCol = isHostile ? '#ff2255' : m.color || '#f97316';
+      const accentCol = isHostile ? '#ff2255' : m.color || '#ff6a13';
+      const prep = Math.max(0, m.launchPrepSec ?? 0);
       let entry = this.strategicMissileMeshes.get(m.id);
 
       if (!entry) {
-        // 1. Detailed Hero 3D ICBM Mesh pointing along local +Z (so lookAt aligns nosecone cleanly along flight tangent!)
+        // 1. Hero 3D Marathon ICBM oriented along local +Z (so lookAt aligns faceted warhead nosecone cleanly along flight tangent!)
         const g = new THREE.Group();
-        const hullPrimaryMat = new THREE.MeshStandardMaterial({
-          color: isHostile ? '#262d37' : MARATHON_PALETTE.chalkWhite,
-          roughness: isHostile ? 0.42 : 0.24,
-          metalness: isHostile ? 0.52 : 0.18,
+        const rollGroup = new THREE.Group();
+        g.add(rollGroup);
+
+        // World-space subterranean pit clipping plane so the 8.4m booster emerges cleanly out of the dark underground shaft without ever poking beneath terrain!
+        const clipPlane = prep > 0 ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -(m.startY - 1.1)) : null;
+
+        const hero = this.createStrategicMissileHeroMesh(m.teamId, m.warheadType ?? 'he', {
+          clipPlane,
+          includeEffects: true,
         });
-        const hullSecondaryMat = new THREE.MeshStandardMaterial({
-          color: isHostile ? '#161b22' : '#d2dae2',
-          roughness: 0.34,
-          metalness: 0.35,
-        });
-        const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#171d25', roughness: 0.46, metalness: 0.6 });
-        const finMat = new THREE.MeshStandardMaterial({
-          color: isHostile ? '#e62e4d' : '#f97316',
-          emissive: isHostile ? '#66081a' : '#4a1b04',
-          emissiveIntensity: isHostile ? 0.45 : 0.2,
-          roughness: 0.3,
-          metalness: 0.25,
-        });
-        const noseMat = new THREE.MeshStandardMaterial({
-          color: accentCol,
-          emissive: accentCol,
-          emissiveIntensity: 0.55,
-          roughness: 0.24,
-          metalness: 0.28,
-        });
-
-        // Two-stage Marathon ICBM booster fuselage aligned along +Z (nozzle at z=-2.9, nosecone tip at z=+4.6)
-        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.66, 0.72, 14), darkCarbonMat);
-        nozzle.rotation.x = Math.PI / 2;
-        nozzle.position.z = -2.55;
-        g.add(nozzle);
-
-        const lowerStage = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.82, 2.75, 16), hullSecondaryMat);
-        lowerStage.rotation.x = Math.PI / 2;
-        lowerStage.position.z = -0.82;
-        g.add(lowerStage);
-
-        const interstageBand = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.34, 16), darkCarbonMat);
-        interstageBand.rotation.x = Math.PI / 2;
-        interstageBand.position.z = 0.72;
-        g.add(interstageBand);
-
-        const upperStage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 1.8, 16), hullPrimaryMat);
-        upperStage.rotation.x = Math.PI / 2;
-        upperStage.position.z = 1.78;
-        g.add(upperStage);
-
-        const noseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.71, 0.71, 0.18, 16), darkCarbonMat);
-        noseCollar.rotation.x = Math.PI / 2;
-        noseCollar.position.z = 2.76;
-        g.add(noseCollar);
-
-        const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 2.0, 16), noseMat);
-        warheadCone.rotation.x = Math.PI / 2;
-        warheadCone.position.z = 3.84;
-        g.add(warheadCone);
-
-        // 4 Swept Cruciform Stabilizer Tail Fins
-        for (let f = 0; f < 4; f++) {
-          const ang = (f * Math.PI) / 2 + Math.PI / 4;
-          const finPivot = new THREE.Group();
-          finPivot.rotation.z = ang;
-          const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.98, 1.56), finMat);
-          fin.position.set(0, 0.96, -1.55);
-          fin.rotation.x = -0.22;
-          finPivot.add(fin);
-          g.add(finPivot);
-        }
-
-        // Dual-layer animated incandescent rocket engine exhaust plume trailing behind (-Z)
-        const plumeInnerGeo = new THREE.ConeGeometry(0.56, 7.6, 10);
-        plumeInnerGeo.rotateX(-Math.PI / 2);
-        plumeInnerGeo.translate(0, 0, -3.8);
-        const plumeInner = new THREE.Mesh(
-          plumeInnerGeo,
-          new THREE.MeshBasicMaterial({
-            color: '#fffbeb',
-            transparent: true,
-            opacity: 0.95,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
-        );
-        plumeInner.position.z = -2.85;
-        g.add(plumeInner);
-
-        const plumeOuterGeo = new THREE.ConeGeometry(1.12, 14.5, 12);
-        plumeOuterGeo.rotateX(-Math.PI / 2);
-        plumeOuterGeo.translate(0, 0, -7.25);
-        const plumeOuter = new THREE.Mesh(
-          plumeOuterGeo,
-          new THREE.MeshBasicMaterial({
-            color: accentCol,
-            transparent: true,
-            opacity: 0.78,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
-        );
-        plumeOuter.position.z = -2.85;
-        g.add(plumeOuter);
-
-        const plumeLight = new THREE.PointLight(accentCol === '#38bdf8' ? '#7dd3fc' : '#ff9e2c', 24, 38, 1.3);
-        plumeLight.position.z = -3.8;
-        g.add(plumeLight);
+        // Rotate upright (+Y) hero missile onto +Z (nozzle at z = -4.2, nosecone tip at z = +4.2)
+        hero.root.rotation.x = Math.PI / 2;
+        hero.root.position.z = -4.2;
+        rollGroup.add(hero.root);
 
         g.position.set(m.x, m.y, m.z);
         this.scene.add(g);
 
         // 2. Physical 3D Ballistic Trajectory Arc + Growing Exhaust Contrail Ribbon + Target Ground Impact Reticle!
         const arcGroup = new THREE.Group();
-        const prep = Math.max(0, m.launchPrepSec ?? 0);
         const totalDur = prep + Math.max(0.1, m.flightDurationSec);
         const samplePoints: THREE.Vector3[] = [];
-        const ARC_SAMPLES = 52;
+        const ARC_SAMPLES = 56;
         for (let si = 0; si <= ARC_SAMPLES; si++) {
           const frac = si / ARC_SAMPLES;
-          // Sample from liftoff start to impact so the physical arc rises cleanly out of the launch pad and curves to target!
-          const tSample = prep * 0.4 + frac * (totalDur - prep * 0.4);
+          const tSample = prep * 0.56 + frac * (totalDur - prep * 0.56);
           const p = evaluateStrategicMissileArc(m, tSample);
           samplePoints.push(new THREE.Vector3(p.x, p.y, p.z));
         }
@@ -4227,13 +4508,13 @@ export class WorldRenderer {
         arcGroup.add(arcTube);
 
         // Bright solid exhaust contrail ribbon that physically grows behind the missile along the exact flown arc!
-        const contrailGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.86 : 0.76, 6, false);
+        const contrailGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.88 : 0.78, 6, false);
         const contrailTotalCount = contrailGeo.index ? contrailGeo.index.count : contrailGeo.attributes.position.count;
         contrailGeo.setDrawRange(0, 0);
         const contrailMat = new THREE.MeshBasicMaterial({
           color: isHostile ? '#fda4af' : '#fef3c7',
           transparent: true,
-          opacity: 0.62,
+          opacity: 0.64,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -4280,9 +4561,16 @@ export class WorldRenderer {
 
         entry = {
           group: g,
-          plumeInner,
-          plumeOuter,
-          plumeLight,
+          rollGroup,
+          finHinges: hero.finHinges,
+          plumeInner: hero.plumeInner!,
+          plumeOuter: hero.plumeOuter!,
+          plumeLight: hero.plumeLight!,
+          reentrySheath: hero.reentrySheath!,
+          reentryMat: hero.reentryMat!,
+          clipPlane,
+          clipMaterials: hero.clipMaterials,
+          bodyRoll: 0,
           arcGroup,
           arcTubeMat,
           contrailGeo,
@@ -4295,17 +4583,35 @@ export class WorldRenderer {
         this.strategicMissileMeshes.set(m.id, entry);
       }
 
-      // 3. Evaluate exact smooth 3-stage pose (Ignition -> Vertical Liftoff -> Smooth Parabolic Arc Dive!)
+      // 3. Evaluate exact smooth 3-stage pose (Subterranean Door Open & Ignition -> Vertical Liftoff + Fin Deploy -> Parabolic Flight & Re-Entry Dive!)
       const pose = evaluateStrategicMissileArc(m, m.elapsedSec);
-      const jitter = pose.phase === 'ignition' ? 0.14 * pose.thrust : pose.phase === 'liftoff' ? 0.08 : 0;
+
+      // Keep missile cleanly hidden inside subterranean silo until twin heavy blast doors have cracked wide enough (0.30 * prep)
+      const doorCleared = prep <= 0 || m.elapsedSec >= prep * 0.3;
+      entry.group.visible = doorCleared;
+
+      // Smooth C0-continuous subterranean elevator rise during ignition so faceted warhead peeks dramatically out of the open circular pit before liftoff!
+      const igniteEnd = prep * 0.58;
+      const igniteP = prep > 0 ? Math.max(0, Math.min(1, m.elapsedSec / Math.max(0.01, igniteEnd))) : 1;
+      const subOffset = pose.phase === 'ignition' ? -0.78 * (1 - igniteP) : 0;
+
+      // Release subterranean clipping plane once the nozzle clears the shaft rim so airborne flight has zero clipping overhead
+      if (entry.clipPlane && pose.y > m.startY + 4.4) {
+        for (const cm of entry.clipMaterials) {
+          cm.clippingPlanes = null;
+        }
+        entry.clipPlane = null;
+      }
+
+      const jitter = pose.phase === 'ignition' ? 0.12 * pose.thrust : pose.phase === 'liftoff' ? 0.08 : 0;
       const jx = jitter > 0 ? Math.sin(timeSec * 68) * jitter : 0;
       const jz = jitter > 0 ? Math.cos(timeSec * 59) * jitter : 0;
-      entry.group.position.set(pose.x + jx, pose.y, pose.z + jz);
+      entry.group.position.set(pose.x + jx, pose.y + subOffset, pose.z + jz);
 
       // Align nosecone (+Z) cleanly along exact vertical liftoff or parabolic velocity tangent!
       const lookTarget = new THREE.Vector3(
         pose.x + pose.dirX * 10,
-        pose.y + pose.dirY * 10,
+        pose.y + subOffset + pose.dirY * 10,
         pose.z + pose.dirZ * 10
       );
       if (Math.abs(pose.dirY) > 0.995) {
@@ -4315,18 +4621,58 @@ export class WorldRenderer {
       }
       entry.group.lookAt(lookTarget);
 
-      // Flickering dual-layer rocket exhaust plume & dynamic light
-      const flicker = 0.86 + Math.sin(timeSec * 58) * 0.14 + Math.cos(timeSec * 37) * 0.06;
-      const thrustScale = Math.max(0.2, pose.thrust * flicker);
-      entry.plumeInner.scale.set(0.8 + pose.thrust * 0.35, 0.8 + pose.thrust * 0.35, thrustScale);
-      entry.plumeOuter.scale.set(0.85 + pose.thrust * 0.4, 0.85 + pose.thrust * 0.4, thrustScale * 1.1);
-      entry.plumeLight.intensity = pose.thrust * (26 + Math.sin(timeSec * 45) * 6);
+      // Gentle aerodynamic axial spin during cruise & terminal dive so giant MS-01 / UESC supergraphics catch the light!
+      const flightElapsed = Math.max(0, m.elapsedSec - prep);
+      entry.bodyRoll = flightElapsed > 0 ? flightElapsed * 1.1 : 0;
+      entry.rollGroup.rotation.z = entry.bodyRoll;
+
+      // Animated Cruciform Tail-Fin Deployment: tucked inside subterranean shaft (-0.68 rad), snapping dramatically outward as lower booster clears deck!
+      let finAngle = 0;
+      if (prep > 0) {
+        if (pose.phase === 'ignition') {
+          finAngle = -0.68;
+        } else if (pose.phase === 'liftoff') {
+          const uDeploy = Math.max(0, Math.min(1, (pose.y - (m.startY + 2.2)) / 5.4));
+          // Crisp hydraulic snap-out with subtle mechanical ease-out settle
+          const eased = 1 - Math.pow(1 - uDeploy, 3);
+          finAngle = -0.68 * (1 - eased);
+        }
+      }
+      for (const fh of entry.finHinges) {
+        fh.rotation.z = finAngle;
+      }
+
+      // Multi-stage flickering dual-layer rocket exhaust plume & dynamic light (suppressed until ignition ramps up)
+      const showPlume = doorCleared && (prep <= 0 || m.elapsedSec >= prep * 0.44);
+      entry.plumeInner.visible = showPlume;
+      entry.plumeOuter.visible = showPlume;
+      if (showPlume) {
+        const flicker = 0.86 + Math.sin(timeSec * 58) * 0.14 + Math.cos(timeSec * 37) * 0.06;
+        const stageBoost = pose.phase === 'liftoff' ? 1.28 : pose.flightU > 0.72 ? 0.82 : 1.04;
+        const thrustScale = Math.max(0.22, pose.thrust * stageBoost * flicker);
+        entry.plumeInner.scale.set(0.82 + pose.thrust * 0.36, thrustScale, 0.82 + pose.thrust * 0.36);
+        entry.plumeOuter.scale.set(0.88 + pose.thrust * 0.44, thrustScale * 1.12, 0.88 + pose.thrust * 0.44);
+        entry.plumeLight.intensity = pose.thrust * (28 + Math.sin(timeSec * 45) * 6);
+      } else {
+        entry.plumeLight.intensity = 0;
+      }
+
+      // Incandescent Re-Entry Plasma Bow-Shock Sheath igniting around the 8-sided faceted warhead during supersonic terminal dive!
+      if (pose.phase === 'flight' && pose.flightU > 0.64) {
+        const reU = Math.min(1, (pose.flightU - 0.64) / 0.32);
+        const plasmaPulse = 0.88 + Math.sin(timeSec * 64) * 0.12;
+        entry.reentrySheath.visible = true;
+        entry.reentryMat.opacity = reU * 0.72 * plasmaPulse;
+        const sc = 0.96 + reU * 0.24 * plasmaPulse;
+        entry.reentrySheath.scale.set(sc, 0.94 + reU * 0.28, sc);
+      } else {
+        entry.reentrySheath.visible = false;
+        entry.reentryMat.opacity = 0;
+      }
 
       // Grow illuminated exhaust contrail ribbon strictly up to the missile's current position along the arc!
-      const prep = Math.max(0, m.launchPrepSec ?? 0);
       const totalDur = prep + Math.max(0.1, m.flightDurationSec);
-      const arcFrac = Math.max(0, Math.min(1, (m.elapsedSec - prep * 0.4) / Math.max(0.1, totalDur - prep * 0.4)));
-      // Round draw count down to multiple of 3 triangles
+      const arcFrac = Math.max(0, Math.min(1, (m.elapsedSec - prep * 0.56) / Math.max(0.1, totalDur - prep * 0.56)));
       const drawCount = Math.floor((entry.contrailTotalCount * arcFrac) / 3) * 3;
       entry.contrailGeo.setDrawRange(0, drawCount);
 
@@ -4338,26 +4684,26 @@ export class WorldRenderer {
       entry.reticleMat.opacity = 0.62 + Math.sin(timeSec * 9) * 0.22;
 
       // Billowing expanding white-grey rocket contrail smoke puffs behind the booster during liftoff & climb
-      if (timeSec >= entry.nextSmokeAt && (pose.phase === 'liftoff' || pose.flightU < 0.72)) {
-        entry.nextSmokeAt = timeSec + (pose.phase === 'liftoff' ? 0.055 : 0.09);
+      if (timeSec >= entry.nextSmokeAt && (pose.phase === 'liftoff' || (pose.phase === 'flight' && pose.flightU < 0.72))) {
+        entry.nextSmokeAt = timeSec + (pose.phase === 'liftoff' ? 0.05 : 0.085);
         const puffMat = new THREE.MeshBasicMaterial({
           color: isHostile ? '#fca5a5' : '#e2e8f0',
           transparent: true,
-          opacity: pose.phase === 'liftoff' ? 0.65 : 0.48,
+          opacity: pose.phase === 'liftoff' ? 0.68 : 0.48,
           depthWrite: false,
         });
-        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(pose.phase === 'liftoff' ? 1.1 : 0.85, 1), puffMat);
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(pose.phase === 'liftoff' ? 1.15 : 0.85, 1), puffMat);
         puff.position.set(
-          pose.x - pose.dirX * 3.4 + (Math.random() - 0.5) * 0.8,
-          pose.y - pose.dirY * 3.4 + (Math.random() - 0.5) * 0.8,
-          pose.z - pose.dirZ * 3.4 + (Math.random() - 0.5) * 0.8
+          pose.x - pose.dirX * 4.4 + (Math.random() - 0.5) * 0.8,
+          pose.y - pose.dirY * 4.4 + (Math.random() - 0.5) * 0.8,
+          pose.z - pose.dirZ * 4.4 + (Math.random() - 0.5) * 0.8
         );
         this.scene.add(puff);
         this.combatVfx.push({
           mesh: puff,
-          expandRate: 2.2,
+          expandRate: 2.35,
           age: 0,
-          maxAge: pose.phase === 'liftoff' ? 1.65 : 1.15,
+          maxAge: pose.phase === 'liftoff' ? 1.75 : 1.15,
           fadeMat: puffMat,
         });
       }
@@ -18991,23 +19337,49 @@ export class WorldRenderer {
       });
       group.add(siloLaunchFx);
 
-      // 8. Upright Subterranean Strategic ICBM Warhead Peeking Up from Deep Pit (y = 0.12..1.42m cleanly above y=0!)
+      // 8. Upright Subterranean MIDA-01 Faceted Stealth Warhead Peeking Up from Deep Pit (y = 0.10..1.52m cleanly above y=0!)
+      localWarheadMat.flatShading = true;
+      localWarheadMat.needsUpdate = true;
+
       const missileRig = new THREE.Group();
       missileRig.position.set(cx, 0.12, cz);
       missileRig.userData.dynamic = true;
 
-      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.28, 18), acidLimeMat);
-      limeBand.position.y = 0.18;
-      missileRig.add(limeBand);
+      // Chalk-White MIDA upper shoulder peeking out of the dark subterranean red-lit pit
+      const pitShoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.68, 0.34, 20), chalkMat);
+      pitShoulder.position.y = 0.17;
+      missileRig.add(pitShoulder);
 
-      const warheadCone = new THREE.Mesh(new THREE.ConeGeometry(0.56, 1.15, 18), localWarheadMat);
-      warheadCone.position.y = 0.88;
-      warheadCone.castShadow = true;
-      missileRig.add(warheadCone);
+      // 8-Sided Low-Poly Faceted Stealth Warhead Nosecone matching MIDA-01 Hero Missile 1:1!
+      const pitWhBase = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.56, 0.38, 8), localWarheadMat);
+      pitWhBase.position.y = 0.53;
+      pitWhBase.castShadow = true;
+      missileRig.add(pitWhBase);
 
-      const noseTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.54, 16), matteBlackMat);
-      noseTip.position.y = 1.24;
-      missileRig.add(noseTip);
+      const pitWhMid = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.52, 0.52, 8), localWarheadMat);
+      pitWhMid.position.y = 0.98;
+      pitWhMid.castShadow = true;
+      missileRig.add(pitWhMid);
+
+      const pitWhTip = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.26, 0.2, 8), localWarheadMat);
+      pitWhTip.position.y = 1.34;
+      pitWhTip.castShadow = true;
+      missileRig.add(pitWhTip);
+
+      // Glowing amber "ARMED ///" recessed status visors facing front & rear!
+      const pitVisorMat = new THREE.MeshBasicMaterial({ map: createMissileVisorTexture(false) });
+      for (let vi = 0; vi < 2; vi++) {
+        const ang = Math.PI / 8 + vi * Math.PI;
+        const vGrp = new THREE.Group();
+        vGrp.position.set(Math.sin(ang) * 0.51, 0.5, Math.cos(ang) * 0.51);
+        vGrp.rotation.y = ang;
+        vGrp.rotation.x = -0.08;
+        vGrp.add(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.045), matteBlackMat));
+        const vFace = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.12), pitVisorMat);
+        vFace.position.z = 0.025;
+        vGrp.add(vFace);
+        missileRig.add(vGrp);
+      }
 
       missileRig.userData.siloRig = {
         blastDoorL,
@@ -24178,15 +24550,27 @@ export class WorldRenderer {
 
   /**
    * Renders a high-resolution 4-view Marathon studio turnaround (Hero 3/4, Front, Side, Top)
-   * for world props like the SLV-50 50% Salvage Recovery Crate (`?modelInspect=prop:salvage_crate`).
+   * for world props (`?modelInspect=prop:salvage_crate`, `prop:missile_friendly`, `prop:missile_uesc`).
    */
-  public renderPropTurnaround(propKind: 'salvage_crate', heroAzimuthDeg = -36): Array<{ label: string; url: string }> {
-    const views = [
-      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.44, zoom: 1.92 },
-      { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 1.98 },
-      { label: 'SIDE', azDeg: -90, elev: 0.14, zoom: 1.98 },
-      { label: 'TOP', azDeg: 0, elev: 2.25, zoom: 1.56 },
-    ];
+  public renderPropTurnaround(
+    propKind: 'salvage_crate' | 'missile_friendly' | 'missile_uesc',
+    heroAzimuthDeg = -36,
+    warheadType: MissileWarheadType = 'he'
+  ): Array<{ label: string; url: string }> {
+    const isTallMissile = propKind === 'missile_friendly' || propKind === 'missile_uesc';
+    const views = isTallMissile
+      ? [
+          { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.14, zoom: 1.84 },
+          { label: 'FRONT', azDeg: 0, elev: 0.04, zoom: 1.88 },
+          { label: 'SIDE', azDeg: -90, elev: 0.04, zoom: 1.88 },
+          { label: 'REAR 3/4', azDeg: 145, elev: 0.18, zoom: 1.84 },
+        ]
+      : [
+          { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.44, zoom: 1.92 },
+          { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 1.98 },
+          { label: 'SIDE', azDeg: -90, elev: 0.14, zoom: 1.98 },
+          { label: 'TOP', azDeg: 0, elev: 2.25, zoom: 1.56 },
+        ];
     const width = 640;
     const height = 420;
     const rt = new THREE.WebGLRenderTarget(width, height, {
@@ -24196,10 +24580,17 @@ export class WorldRenderer {
     const studioScene = new THREE.Scene();
     studioScene.background = new THREE.Color('#131820');
 
-    const built = this.createSalvageCrateMesh(propKind === 'salvage_crate' ? false : false);
-    studioScene.add(built.group);
+    let propObj: THREE.Object3D;
+    if (propKind === 'missile_friendly') {
+      propObj = this.createStrategicMissileHeroMesh('player', warheadType, { includeEffects: false }).root;
+    } else if (propKind === 'missile_uesc') {
+      propObj = this.createStrategicMissileHeroMesh('uesc', warheadType, { includeEffects: false }).root;
+    } else {
+      propObj = this.createSalvageCrateMesh(false).group;
+    }
+    studioScene.add(propObj);
 
-    const box = new THREE.Box3().setFromObject(built.group);
+    const box = new THREE.Box3().setFromObject(propObj);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z, 0.9);

@@ -149,11 +149,17 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
   } else if (targetSpec.startsWith('prop:')) {
-    const propKind = targetSpec.slice(5) as 'salvage_crate';
-    codeBadge = 'SLV-50';
-    titleText = '50% Salvage Recovery Crate';
+    const propKind = targetSpec.slice(5) as 'salvage_crate' | 'missile_friendly' | 'missile_uesc';
+    const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
+    const propMeta: Record<string, { code: string; name: string }> = {
+      salvage_crate: { code: 'SLV-50', name: '50% Salvage Recovery Crate' },
+      missile_friendly: { code: 'MIDA-01', name: `MIDA Strategic Missile (${warheadParam.toUpperCase()})` },
+      missile_uesc: { code: 'UESC-01', name: 'UESC Hostile Strategic Missile' },
+    };
+    codeBadge = propMeta[propKind]?.code ?? 'PROP';
+    titleText = propMeta[propKind]?.name ?? propKind;
     const heroAz = Number(searchParams.get('az') ?? '-36');
-    views = renderer.renderPropTurnaround(propKind, Number.isFinite(heroAz) ? heroAz : -36);
+    views = renderer.renderPropTurnaround(propKind, Number.isFinite(heroAz) ? heroAz : -36, warheadParam);
   } else {
     const bType = targetSpec as BuildingType;
     const def = BUILDINGS[bType] ?? BUILDING_LIST.find((b) => b.type === bType);
@@ -701,18 +707,18 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   // Fast-forward 10.5s of silo assembly so MS-01 starts fully ARMED and ready to launch at UESC Sector 07!
   for (let i = 0; i < 45; i++) transport.step(0.25);
 } else if (searchParams.get('spawn') === 'missile_launch' && defaultGameMode === 'sandbox') {
-  // Live Subterranean MS-01 Slow Heavy Blast-Door Opening + ICBM Launch Sequence Preview!
-  const sx = 12.0;
-  const sz = -7.5;
-  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT + 2.2;
+  // Live Subterranean MS-01 Slow Heavy Blast-Door Opening + New Marathon MIDA-01 Liftoff + Hostile UESC Arc Preview!
+  const sx = 10.5;
+  const sz = -10.5;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT + 3.2;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 2.74; // looking SE directly down onto the front chevron ramp & massive twin MS-01 blast doors!
-  controller.pitch = -0.18;
+  controller.yaw = 2.74; // looking SE directly down onto the chevron ramp, opening twin blast doors & northern sky arc!
+  controller.pitch = -0.06;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   const mSt = transport.getWorldState();
   for (const [fid, fl] of Object.entries(mSt.flora)) {
-    if (Math.hypot(fl.x - 16, fl.z - 2) < 22) delete mSt.flora[fid];
+    if (Math.hypot(fl.x - 16, fl.z - 2) < 26) delete mSt.flora[fid];
   }
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'missile_silo', gx: 6, gz: 0, dir: 0 });
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk3', gx: 11, gz: 5, dir: 0 });
@@ -727,8 +733,31 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'elec_compute', amount: 2 });
   transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_cluster', amount: 8 });
   for (let i = 0; i < 45; i++) transport.step(0.25);
-  // Launch friendly HE ICBM so we immediately witness the slow 2.5s heavy blast-door opening -> underground flame -> vertical liftoff!
-  transport.sendCommand({ type: 'LAUNCH_MISSILE', playerId: transport.localPlayerId, targetX: -40, targetZ: -240 });
+  // Launch friendly MIDA-01 HE ICBM eastward/southward so the entire slow hatch opening -> vertical liftoff -> sky arc stays in camera view!
+  transport.sendCommand({ type: 'LAUNCH_MISSILE', playerId: transport.localPlayerId, targetX: 175, targetZ: 195 });
+  // Also spawn a crossing hostile UESC missile in mid-flight across the distant sky so both Marathon missile designs can be seen live!
+  mSt.strategicMissiles.push({
+    id: 'preview_uesc_arc_1',
+    teamId: 'uesc',
+    warheadType: 'he',
+    startX: 210,
+    startY: 16,
+    startZ: 120,
+    targetX: -55,
+    targetY: getTerrainHeight(-55, 195),
+    targetZ: 195,
+    peakHeightM: 108,
+    elapsedSec: 1.6,
+    flightDurationSec: 9.5,
+    x: 165,
+    y: 52,
+    z: 132,
+    splashRadius: 24,
+    unitDamage: 400,
+    buildingDamage: 800,
+    interceptHp: 14,
+    color: '#ff2255',
+  });
 } else if (searchParams.get('spawn') === 'ciws_range' && defaultGameMode === 'sandbox') {
   // CIWS-01 Air-Defense Live Intercept Preview: powered CIWS-01 engaging incoming hostile UESC missiles & shells!
   const sx = 20.5;
