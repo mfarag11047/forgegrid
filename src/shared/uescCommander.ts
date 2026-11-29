@@ -1,6 +1,11 @@
 import { getBuildingMaxHp } from './combatUnits';
 import { getBuildingAtTile, getBuildingCenterWorld, getBuildingOccupiedTiles } from './recipes';
 import {
+  getStructureWorldCenter,
+  STRUCTURE_SPAN_TILES,
+  structureKey,
+} from './structures';
+import {
   BuildingEntity,
   BuildingType,
   Dir,
@@ -12,7 +17,7 @@ import {
   WarEffortState,
   WorldState,
 } from './types';
-import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
+import { isPointInUescConcrete, UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
 
 /**
  * Headless UESC Strategic Commander AI (Phase 3 War Effort).
@@ -90,45 +95,104 @@ export interface UescCommanderCallbacks {
   }) => EnemyEntity;
 }
 
-/** Seeds the destructible UESC Sector 07 Command Core, twin Power Relays, and perimeter defense turrets. */
+/**
+ * Computes the complete closed ring of 4m grid-aligned `armored_fence` segments enclosing
+ * the entire UESC Sector 07 concrete compound apron (`UESC_CONCRETE_POLYGON`).
+ * Every cell inside the apron emits fences strictly on its outer boundary edges so the
+ * perimeter is 100% water-tight, flush on flat concrete (`y = 0`), and merges seamlessly
+ * along all straight stretches via `getArmoredFenceJoinState`.
+ */
+export function computeUescPerimeterFenceSlots(): Array<{ gx: number; gz: number; dir: Dir }> {
+  const minGx = -42;
+  const maxGx = 66;
+  const minGz = -372;
+  const maxGz = -278;
+
+  const isInside = (gx: number, gz: number): boolean => {
+    const { cx, cz } = getStructureWorldCenter(gx, gz);
+    // Keep fence footprints 1.2m inside the outer concrete curb so every segment seats flush on flat concrete
+    return isPointInUescConcrete(cx, cz, -1.2);
+  };
+
+  const out: Array<{ gx: number; gz: number; dir: Dir }> = [];
+  const step = STRUCTURE_SPAN_TILES;
+  for (let gz = minGz; gz <= maxGz; gz += step) {
+    for (let gx = minGx; gx <= maxGx; gx += step) {
+      if (!isInside(gx, gz)) continue;
+      if (!isInside(gx, gz - step)) out.push({ gx, gz, dir: 0 });
+      if (!isInside(gx + step, gz)) out.push({ gx, gz, dir: 1 });
+      if (!isInside(gx, gz + step)) out.push({ gx, gz, dir: 2 });
+      if (!isInside(gx - step, gz)) out.push({ gx, gz, dir: 3 });
+    }
+  }
+  return out;
+}
+
+/** Seeds the destructible UESC Sector 07 Command Core, twin Power Relays, perimeter defense turrets, and full armored perimeter fence. */
 export function ensureUescBaseInfrastructure(
   state: WorldState,
   cb: UescCommanderCallbacks
 ): void {
+  if (state.warState?.uescDefeated) return;
+
   const hasCore = Object.values(state.buildings).some((b) => b.type === 'uesc_command_core');
-  if (hasCore || state.warState?.uescDefeated) return;
+  if (!hasCore) {
+    const placeIfClear = (type: BuildingType, gx: number, gz: number, dir: Dir): BuildingEntity | null => {
+      const tiles = getBuildingOccupiedTiles(type, gx, gz, dir);
+      for (const t of tiles) {
+        if (getBuildingAtTile(state.buildings, t.gx, t.gz)) return null;
+      }
+      const ent = cb.createBuilding(type, gx, gz, dir, 'uesc');
+      state.buildings[tileKey(gx, gz)] = ent;
+      return ent;
+    };
 
-  const placeIfClear = (type: BuildingType, gx: number, gz: number, dir: Dir): BuildingEntity | null => {
-    const tiles = getBuildingOccupiedTiles(type, gx, gz, dir);
-    for (const t of tiles) {
-      if (getBuildingAtTile(state.buildings, t.gx, t.gz)) return null;
+    placeIfClear('uesc_command_core', UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 2);
+
+    for (const rt of UESC_RELAY_TILES) {
+      placeIfClear('uesc_power_relay', rt.gx, rt.gz, 2);
     }
-    const ent = cb.createBuilding(type, gx, gz, dir, 'uesc');
-    state.buildings[tileKey(gx, gz)] = ent;
-    return ent;
-  };
 
-  placeIfClear('uesc_command_core', UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 2);
+    for (const tt of UESC_BASE_TURRET_TILES) {
+      const tur = placeIfClear('turret_kinetic', tt.gx, tt.gz, 2);
+      if (tur) {
+        tur.powerStatus = 'powered';
+        tur.inputs.ammo_pulse = 100;
+      }
+    }
 
-  for (const rt of UESC_RELAY_TILES) {
-    placeIfClear('uesc_power_relay', rt.gx, rt.gz, 2);
+    // Phase 6: Point-Defense CIWS-01 protecting Sector 07 Command Core against solo missile/shell strikes!
+    for (const ct of UESC_BASE_CIWS_TILES) {
+      const ciws = placeIfClear('point_defense', ct.gx, ct.gz, 2);
+      if (ciws) {
+        ciws.powerStatus = 'powered';
+        ciws.inputs.ammo_smart = 120;
+      }
+    }
   }
 
-  for (const tt of UESC_BASE_TURRET_TILES) {
-    const tur = placeIfClear('turret_kinetic', tt.gx, tt.gz, 2);
-    if (tur) {
-      tur.powerStatus = 'powered';
-      tur.inputs.ammo_pulse = 100;
+  // Seed the full UESC Sector 07 armored perimeter fence ring once (never respawns player-breached sections!)
+  if (state.warState && !state.warState.uescPerimeterSeeded) {
+    const fenceMaxHp = getBuildingMaxHp('armored_fence');
+    const slots = computeUescPerimeterFenceSlots();
+    for (const f of slots) {
+      const slot = `edge_${f.dir}` as const;
+      const key = structureKey(f.gx, f.gz, 0, slot);
+      if (state.structures[key]) continue;
+      state.structures[key] = {
+        id: `str_${state.nextEntityId++}`,
+        type: 'armored_fence',
+        gx: f.gx,
+        gz: f.gz,
+        level: 0,
+        dir: f.dir,
+        slot,
+        teamId: 'uesc',
+        hp: fenceMaxHp,
+        maxHp: fenceMaxHp,
+      };
     }
-  }
-
-  // Phase 6: Point-Defense CIWS-01 protecting Sector 07 Command Core against solo missile/shell strikes!
-  for (const ct of UESC_BASE_CIWS_TILES) {
-    const ciws = placeIfClear('point_defense', ct.gx, ct.gz, 2);
-    if (ciws) {
-      ciws.powerStatus = 'powered';
-      ciws.inputs.ammo_smart = 120;
-    }
+    state.warState.uescPerimeterSeeded = true;
   }
 }
 
@@ -312,9 +376,9 @@ export function executeUescPeriodicRaid(
     }
   }
 
-  // Spawn raid squad from a staging edge ~85m north of the target (feels like an approaching column from UESC Sector 07!)
+  // Spawn raid squad from a staging edge just outside the south perimeter fence (~85m north of target)
   const spawnBaseX = targetX;
-  const spawnBaseZ = Math.max(UESC_BASE_CENTER_Z + 48, targetZ - 85);
+  const spawnBaseZ = Math.max(UESC_BASE_CENTER_Z + 98, targetZ - 85);
 
   const tier = war.escalationTier;
   const trooperCount = tier <= 1 ? 0 : tier === 2 ? 1 : tier === 3 ? 2 : 3;

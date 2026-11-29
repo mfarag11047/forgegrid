@@ -276,19 +276,30 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
 } else if (searchParams.get('spawn') === 'uesc_base' || searchParams.get('spawn') === 'uesc_pinwheel') {
-  // Dramatic SW hero ground-level view framing the colossal 14m-clearance / 30.5m-tall 3-pronged Pinwheel over HQ-07 & PR-07!
-  const sx = -54;
-  const sz = -576;
+  // Dramatic SW hero ground-level view inside the SW perimeter apron looking NE up at the colossal 3-pronged Pinwheel!
+  const sx = -40;
+  const sz = -584;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = -0.8;
-  controller.pitch = 0.18;
+  controller.yaw = -0.82;
+  controller.pitch = 0.16;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   // Disable aggression in pure architectural showcase mode so player can walk freely around & under the Pinwheel wings
   if (searchParams.get('spawn') === 'uesc_pinwheel') {
     transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
   }
+} else if (searchParams.get('spawn') === 'uesc_fence') {
+  // Approach right outside the continuous South UESC armored perimeter fence looking through the slight-gray glass at the Pinwheel!
+  const sx = -10;
+  const sz = -552;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -0.34;
+  controller.pitch = 0.08;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
 } else if (searchParams.get('spawn') === 'uesc_cranes') {
   // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables
   const sx = -33.5;
@@ -3987,7 +3998,12 @@ function frame(now: number): void {
       const hpCol = stPct >= 0.65 ? '#b8e617' : stPct >= 0.3 ? '#f97316' : '#ff3b5c';
       const hpBadge = `<span style="color:${hpCol};font-weight:800">${stHp} / ${stMaxHp} HP</span>`;
       const isDamaged = stHp < stMaxHp && target.distance <= 7.5;
-      if (st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
+      const isHostileStruct = (st.teamId ?? 'player') !== 'player';
+      if (isHostileStruct) {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff4d6d;font-weight:800">UESC</span> ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${hpBadge} &nbsp;•&nbsp; <span style="color:#94a3b8">BREACH WITH WEAPONS</span>`
+        );
+      } else if (st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
         const doorAction = st.doorOpen
           ? `<span style="color:#f97316;font-weight:800">Close</span>`
           : `<span style="color:#b8e617;font-weight:800">Open</span>`;

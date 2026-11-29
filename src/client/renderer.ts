@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BUILDING_TRAVERSAL } from '../shared/buildingTraversal';
 import {
   BELT_TIERS,
@@ -29,6 +30,7 @@ import {
 import {
   FENCE_HEIGHT,
   FLOOR_HEIGHT,
+  getArmoredFenceJoinState,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
   getStructureHitPoint,
@@ -96,6 +98,7 @@ import {
   applyUescBuildingTheme,
   BELT_PORT_COLORS,
   createArmoredFenceGlassTexture,
+  createUescArmoredFenceGlassTexture,
   createBeltPortBadgeTexture,
   createBlastDoorFasciaTexture,
   createBlastDoorLowerHazardTexture,
@@ -534,6 +537,10 @@ export class WorldRenderer {
     }
   >();
   private structureMeshes = new Map<string, THREE.Group>();
+  private armoredFenceTemplateCache = new Map<
+    string,
+    Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean }>
+  >();
   private structureGhostGroup: THREE.Group | null = null;
   private structureGhostType: StructureType | null = null;
   private beltItemMeshes = new Map<string, THREE.Object3D>();
@@ -1992,9 +1999,14 @@ export class WorldRenderer {
         }
       }
       const sTeam: TeamId = s.teamId ?? 'player';
+      const fenceJoinMask =
+        s.type === 'armored_fence'
+          ? getArmoredFenceJoinState(state.structures, s.gx, s.gz, s.level, s.dir).joinMask
+          : 0;
       if (
         sGroup &&
         ((s.type === 'ramp_wall' && Boolean(sGroup.userData.mirrorRampWall) !== mirrorRampWall) ||
+          (s.type === 'armored_fence' && (sGroup.userData.fenceJoinMask ?? 0) !== fenceJoinMask) ||
           (sGroup.userData.teamId ?? 'player') !== sTeam)
       ) {
         this.scene.remove(sGroup);
@@ -2002,10 +2014,11 @@ export class WorldRenderer {
         sGroup = undefined;
       }
       if (!sGroup) {
-        sGroup = this.createStructureMesh(s.type, mirrorRampWall, sTeam);
+        sGroup = this.createStructureMesh(s.type, mirrorRampWall, sTeam, fenceJoinMask);
         sGroup.position.set(swx, sBaseY, swz);
         sGroup.rotation.y = -s.dir * (Math.PI / 2);
         sGroup.userData.mirrorRampWall = mirrorRampWall;
+        sGroup.userData.fenceJoinMask = fenceJoinMask;
         sGroup.userData.teamId = sTeam;
         sGroup.userData.structureKey = sKey;
         sGroup.userData.structureMeta = {
@@ -6583,14 +6596,21 @@ export class WorldRenderer {
         mirrorRampWall = true;
       }
     }
+    const fenceJoinMask =
+      ghost.structureType === 'armored_fence'
+        ? getArmoredFenceJoinState(state.structures, ghost.gx, ghost.gz, ghost.level, ghost.dir).joinMask
+        : 0;
     if (
       this.structureGhostType !== ghost.structureType ||
       !this.structureGhostGroup ||
-      Boolean(this.structureGhostGroup.userData.mirrorRampWall) !== mirrorRampWall
+      Boolean(this.structureGhostGroup.userData.mirrorRampWall) !== mirrorRampWall ||
+      (ghost.structureType === 'armored_fence' &&
+        (this.structureGhostGroup.userData.fenceJoinMask ?? 0) !== fenceJoinMask)
     ) {
       if (this.structureGhostGroup) this.scene.remove(this.structureGhostGroup);
-      this.structureGhostGroup = this.createStructureMesh(ghost.structureType, mirrorRampWall);
+      this.structureGhostGroup = this.createStructureMesh(ghost.structureType, mirrorRampWall, 'player', fenceJoinMask);
       this.structureGhostGroup.userData.mirrorRampWall = mirrorRampWall;
+      this.structureGhostGroup.userData.fenceJoinMask = fenceJoinMask;
       this.structureGhostGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
@@ -9118,7 +9138,15 @@ export class WorldRenderer {
    * - `window_wall` (2m×2m×0.20m dark-mullioned panoramic glass wall)
    * - `ramp_wall` (2m×1m sloped amber-orange side wedge + angled glass railing)
    */
-  private createStructureMesh(type: StructureType, mirrorX = false, teamId: TeamId = 'player'): THREE.Group {
+  private createStructureMesh(
+    type: StructureType,
+    mirrorX = false,
+    teamId: TeamId = 'player',
+    fenceJoinMask = 0
+  ): THREE.Group {
+    if (type === 'armored_fence') {
+      return this.createArmoredFenceMesh(teamId, fenceJoinMask);
+    }
     const root = new THREE.Group();
     const inner = this.buildStructureMeshCanonical(type, mirrorX);
     inner.scale.setScalar(STRUCTURE_SPAN_TILES);
@@ -9134,6 +9162,245 @@ export class WorldRenderer {
       if (doorRig?.statusLedMat) skip.add(doorRig.statusLedMat);
       if (doorRig?.buttonMat) skip.add(doorRig.buttonMat);
       applyUescBuildingTheme(root, skip);
+    }
+    return root;
+  }
+
+  /**
+   * Builds (and caches by `${teamId}_${joinMask}`) a merged-geometry AR-08 Armored Perimeter Fence mesh:
+   * - `joinMask` bit 0 (`1`) = left (`-X`) inline fence neighbor joined -> hides left stanchion & collars,
+   *   extends armored glass & rails to edge, leaving only a slim dark-metal vertical seam line.
+   * - `joinMask` bit 1 (`2`) = right (`+X`) inline fence neighbor joined -> hides right stanchion & collars,
+   *   extends armored glass & rails to edge, leaving only a slim dark-metal vertical seam line.
+   * - `teamId === 'uesc'` uses the UESC bluish-gray slate chassis + Signal Crimson crown beacon +
+   *   slight grayish-tinted ballistic glass (`createUescArmoredFenceGlassTexture`).
+   */
+  private createArmoredFenceMesh(teamId: TeamId, joinMask = 0): THREE.Group {
+    const cleanMask = joinMask & 3;
+    const cacheKey = `${teamId}_${cleanMask}`;
+    let template = this.armoredFenceTemplateCache.get(cacheKey);
+    if (!template) {
+      const leftJoined = (cleanMask & 1) !== 0;
+      const rightJoined = (cleanMask & 2) !== 0;
+      const isUesc = teamId === 'uesc';
+      const zEdge = -(TILE_SIZE * 0.5 - 0.12);
+      const fh = 2.0; // canonical 2.0m -> scaled x2 = 4.0m world height
+
+      const frameCarbonMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#2f3e54' : '#222832',
+        roughness: 0.44,
+        metalness: 0.42,
+      });
+      const darkSteelMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#182230' : '#161b22',
+        roughness: 0.54,
+        metalness: 0.5,
+      });
+      const chromeBoltMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#98a9be' : '#cdd8e4',
+        roughness: 0.22,
+        metalness: 0.86,
+      });
+      const collarMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#4b6688' : MARATHON_PALETTE.acidLime,
+        roughness: isUesc ? 0.34 : 0.22,
+        metalness: isUesc ? 0.32 : 0.08,
+        emissive: isUesc ? '#000000' : '#3a4d06',
+        emissiveIntensity: isUesc ? 0 : 0.18,
+      });
+      const crownLedMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#ff2b4e' : '#ff6a1a',
+        emissive: isUesc ? '#e62446' : '#ff4810',
+        emissiveIntensity: 2.0,
+        roughness: 0.16,
+      });
+      const fenceGlassMat = new THREE.MeshPhysicalMaterial({
+        map: isUesc ? createUescArmoredFenceGlassTexture() : createArmoredFenceGlassTexture(),
+        color: isUesc ? '#d4dae2' : '#9ee8ee',
+        transparent: true,
+        opacity: isUesc ? 0.78 : 0.88,
+        roughness: 0.08,
+        metalness: 0.14,
+        reflectivity: 0.92,
+        depthWrite: false,
+      });
+
+      const buckets = new Map<
+        THREE.Material,
+        { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+      >();
+      const pushGeo = (
+        mat: THREE.Material,
+        rawGeo: THREE.BufferGeometry,
+        px: number,
+        py: number,
+        pz: number,
+        rotY = 0,
+        castShadow = true,
+        receiveShadow = true
+      ) => {
+        const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+        if (rotY !== 0) g.rotateY(rotY);
+        g.translate(px, py, pz);
+        g.scale(STRUCTURE_SPAN_TILES, STRUCTURE_SPAN_TILES, STRUCTURE_SPAN_TILES);
+        // Strip extra attributes so mergeGeometries always succeeds cleanly
+        for (const attr of Object.keys(g.attributes)) {
+          if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+            g.deleteAttribute(attr);
+          }
+        }
+        let b = buckets.get(mat);
+        if (!b) {
+          b = { geos: [], castShadow, receiveShadow };
+          buckets.set(mat, b);
+        }
+        b.geos.push(g);
+        rawGeo.dispose();
+      };
+
+      // 1. Continuous Bolted Base Plinth & lower foot blocks
+      pushGeo(frameCarbonMat, new THREE.BoxGeometry(TILE_SIZE, 0.075, 0.25), 0, 0.105, zEdge, 0, true, true);
+      pushGeo(darkSteelMat, new THREE.BoxGeometry(0.92, 0.072, 0.24), 0, 0.036, zEdge, 0, true, true);
+      for (const sx of [-1, 1] as const) {
+        pushGeo(darkSteelMat, new THREE.BoxGeometry(0.32, 0.072, 0.24), sx * 0.84, 0.036, zEdge, 0, true, true);
+        pushGeo(darkSteelMat, new THREE.BoxGeometry(0.11, 0.055, 0.145), sx * 0.56, 0.16, zEdge, 0, false, true);
+      }
+
+      // 2. End Stanchions (ONLY on non-joined ends!) vs. Slim Metal Separation Line (on joined ends!)
+      const glassCenterY = 0.165 + (fh - 0.115 - 0.165) * 0.5;
+      const glassH = fh - 0.3;
+      const collarGeoSrc = createRoundedBoxGeometry(0.215, 0.125, 0.225, 0.018, 2);
+
+      for (const side of [-1, 1] as const) {
+        const joined = side < 0 ? leftJoined : rightJoined;
+        if (!joined) {
+          const postX = side * 0.89;
+          pushGeo(
+            frameCarbonMat,
+            createRoundedBoxGeometry(0.18, fh - 0.11, 0.2, 0.016, 2),
+            postX,
+            0.11 + (fh - 0.11) * 0.5,
+            zEdge,
+            0,
+            true,
+            true
+          );
+          pushGeo(
+            darkSteelMat,
+            new THREE.BoxGeometry(0.025, fh - 0.24, 0.095),
+            side * 0.975,
+            0.12 + (fh - 0.24) * 0.5,
+            zEdge,
+            0,
+            false,
+            true
+          );
+          for (const cy of [0.34, fh - 0.19]) {
+            pushGeo(collarMat, collarGeoSrc.clone(), postX, cy, zEdge, 0, true, true);
+          }
+          for (const bz of [-0.09, 0.09]) {
+            for (const bxOff of [-0.055, 0.055]) {
+              pushGeo(
+                chromeBoltMat,
+                new THREE.CylinderGeometry(0.016, 0.016, 0.022, 6),
+                side * 0.87 + bxOff,
+                0.15,
+                zEdge + bz,
+                0,
+                false,
+                false
+              );
+            }
+          }
+          // Recessed inner glass retaining channel against end stanchion
+          pushGeo(darkSteelMat, new THREE.BoxGeometry(0.03, glassH + 0.04, 0.09), side * 0.79, glassCenterY, zEdge, 0, false, true);
+        } else {
+          // Slim machined metal separation line between adjacent seamless armored glass panels (~6.4cm combined!)
+          pushGeo(
+            darkSteelMat,
+            new THREE.BoxGeometry(0.016, glassH + 0.05, 0.068),
+            side * 0.992,
+            glassCenterY,
+            zEdge,
+            0,
+            false,
+            true
+          );
+        }
+      }
+      collarGeoSrc.dispose();
+
+      // 3. Continuous Heavy Top Rail, Bottom Sill & Centered Crown LED Housing
+      const railLeft = leftJoined ? -1.0 : -0.83;
+      const railRight = rightJoined ? 1.0 : 0.83;
+      const railW = railRight - railLeft;
+      const railCenterX = (railLeft + railRight) * 0.5;
+      pushGeo(frameCarbonMat, new THREE.BoxGeometry(railW, 0.088, 0.165), railCenterX, fh - 0.075, zEdge, 0, true, true);
+      pushGeo(darkSteelMat, new THREE.BoxGeometry(railW, 0.052, 0.13), railCenterX, 0.165, zEdge, 0, false, true);
+
+      pushGeo(
+        darkSteelMat,
+        createRoundedBoxGeometry(0.68, 0.076, 0.145, 0.014, 2),
+        0,
+        fh - 0.012,
+        zEdge,
+        0,
+        false,
+        true
+      );
+      for (const faceSign of [-1, 1] as const) {
+        pushGeo(
+          crownLedMat,
+          new THREE.BoxGeometry(0.6, 0.036, 0.022),
+          0,
+          fh - 0.012,
+          zEdge + faceSign * 0.072,
+          0,
+          false,
+          false
+        );
+      }
+
+      // 4. Seamless Dual-Face Armored Glass Pane extending right up to the slim metal separation line!
+      const glassLeft = leftJoined ? -0.992 : -0.795;
+      const glassRight = rightJoined ? 0.992 : 0.795;
+      const glassW = glassRight - glassLeft;
+      const glassCenterX = (glassLeft + glassRight) * 0.5;
+      for (const faceSign of [-1, 1] as const) {
+        pushGeo(
+          fenceGlassMat,
+          new THREE.PlaneGeometry(glassW, glassH),
+          glassCenterX,
+          glassCenterY,
+          zEdge + faceSign * 0.012,
+          faceSign < 0 ? Math.PI : 0,
+          false,
+          false
+        );
+      }
+
+      template = [];
+      for (const [mat, bucket] of buckets) {
+        if (bucket.geos.length === 0) continue;
+        const merged = mergeGeometries(bucket.geos, false);
+        for (const g of bucket.geos) g.dispose();
+        if (!merged) continue;
+        template.push({
+          geo: merged,
+          mat,
+          castShadow: bucket.castShadow,
+          receiveShadow: bucket.receiveShadow,
+        });
+      }
+      this.armoredFenceTemplateCache.set(cacheKey, template);
+    }
+
+    const root = new THREE.Group();
+    for (const part of template) {
+      const m = new THREE.Mesh(part.geo, part.mat);
+      m.castShadow = part.castShadow;
+      m.receiveShadow = part.receiveShadow;
+      root.add(m);
     }
     return root;
   }

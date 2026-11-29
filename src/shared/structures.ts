@@ -107,6 +107,48 @@ export function getStructureSlot(type: StructureType, dir: Dir): 'floor' | `edge
   return isFloorStructure(type) ? 'floor' : `edge_${dir}`;
 }
 
+/**
+ * Computes inline neighbor join flags (`leftJoined`, `rightJoined`) for an `armored_fence`
+ * at `(gx, gz, level, dir)` so directly adjacent inline fences hide their interior vertical
+ * stanchions and merge into one continuous armored glass wall separated only by a slim metal seam.
+ */
+export function getArmoredFenceJoinState(
+  structures: Record<string, StructureEntity>,
+  gx: number,
+  gz: number,
+  level: number,
+  dir: Dir
+): { leftJoined: boolean; rightJoined: boolean; joinMask: number } {
+  const rightDelta = dirDelta(((dir + 1) % 4) as Dir);
+  const leftDelta = dirDelta(((dir + 3) % 4) as Dir);
+  const slot = `edge_${dir}` as const;
+  const rightNeighbor =
+    structures[
+      structureKey(
+        gx + rightDelta.dx * STRUCTURE_SPAN_TILES,
+        gz + rightDelta.dz * STRUCTURE_SPAN_TILES,
+        level,
+        slot
+      )
+    ];
+  const leftNeighbor =
+    structures[
+      structureKey(
+        gx + leftDelta.dx * STRUCTURE_SPAN_TILES,
+        gz + leftDelta.dz * STRUCTURE_SPAN_TILES,
+        level,
+        slot
+      )
+    ];
+  const leftJoined = leftNeighbor?.type === 'armored_fence';
+  const rightJoined = rightNeighbor?.type === 'armored_fence';
+  return {
+    leftJoined,
+    rightJoined,
+    joinMask: (leftJoined ? 1 : 0) | (rightJoined ? 2 : 0),
+  };
+}
+
 export interface FactorySurfaceInfo {
   /** World Y at the center of tile `(gx, gz)` (where buildings, belts & pipes seat). */
   centerY: number;

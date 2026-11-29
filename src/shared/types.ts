@@ -635,6 +635,8 @@ export interface WarEffortState {
   uescClaimedNodes: number;
   /** True once UESC Sector 07 Command Core is destroyed */
   uescDefeated: boolean;
+  /** True once the UESC Sector 07 perimeter armored fence ring has been seeded (prevents respawning breached walls) */
+  uescPerimeterSeeded?: boolean;
   /** Latest strategic alert banner for client toast / tactical log */
   lastAlertMessage?: string;
   lastAlertTick?: number;

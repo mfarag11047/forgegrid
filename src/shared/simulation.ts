@@ -1442,6 +1442,9 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const s = this.state.structures[cmd.key];
         if (!s) return { ok: false, message: 'Nothing to dismantle' };
+        if ((s.teamId ?? 'player') !== (p.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot dismantle hostile UESC fortifications — breach with weapons or artillery' };
+        }
         const def = BUILDINGS[s.type];
         for (const cost of def.costs) {
           this.addItem(p.inventory, cost.item, cost.amount);

@@ -1145,10 +1145,125 @@ export function createArmoredFenceGlassTexture(): THREE.CanvasTexture {
   }
   ctx.restore();
 
-  // Crisp inner beveled glass edge rim highlight
-  ctx.strokeStyle = 'rgba(230, 250, 252, 0.42)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(4, 4, w - 8, h - 8);
+  // Crisp top & bottom beveled glass edge rim highlights (side edges stay cleanly seamless when joined!)
+  ctx.fillStyle = 'rgba(230, 250, 252, 0.36)';
+  ctx.fillRect(0, 0, w, 4);
+  ctx.fillRect(0, h - 4, w, 4);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * UESC AR-08 Armored Perimeter Fence ballistic glazing texture:
+ * Clean transparent armored glass with a subtle slight grayish tint (`#9aa2ac` smoky tint),
+ * fine etched micro-grid, subtle diagonal glass specular sheen, crisp frosted-gray
+ * "AR-08 / UESC // PERIMETER" markings, and borderless side edges so adjacent joined panels
+ * read as one continuous giant sheet of armored glass separated only by a slim metal seam line.
+ */
+export function createUescArmoredFenceGlassTexture(): THREE.CanvasTexture {
+  const key = 'ar08_armored_fence_glass_uesc_gray_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Subtle slight grayish ballistic glass tint with gentle vertical depth gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(154, 160, 168, 0.38)');
+  grad.addColorStop(0.5, 'rgba(132, 138, 146, 0.30)');
+  grad.addColorStop(1, 'rgba(116, 122, 132, 0.42)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle etched technical micro-grid across the ballistic glass
+  ctx.strokeStyle = 'rgba(220, 226, 234, 0.09)';
+  ctx.lineWidth = 1;
+  for (let x = 32; x < w; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 12);
+    ctx.lineTo(x, h - 12);
+    ctx.stroke();
+  }
+  for (let y = 32; y < h; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  // Soft diagonal specular reflection sheen across the glass face
+  const sheen = ctx.createLinearGradient(w * 0.35, 0, w * 0.92, h);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  sheen.addColorStop(0.44, 'rgba(235, 240, 246, 0.22)');
+  sheen.addColorStop(0.56, 'rgba(235, 240, 246, 0.06)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.46, 0);
+  ctx.lineTo(w * 0.74, 0);
+  ctx.lineTo(w, h * 0.72);
+  ctx.lineTo(w, h);
+  ctx.lineTo(w * 0.68, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Faint etched hexagonal ballistic honeycomb cluster
+  const drawHex = (cx: number, cy: number, r: number) => {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i + Math.PI / 6;
+      const hx = cx + Math.cos(a) * r;
+      const hy = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = 'rgba(222, 228, 236, 0.22)';
+  ctx.lineWidth = 1.4;
+  for (const [cx, cy] of [
+    [68, 272],
+    [94, 256],
+    [94, 288],
+    [430, 108],
+    [454, 94],
+    [454, 122],
+  ]) {
+    drawHex(cx, cy, 14);
+  }
+
+  // Subtle etched UESC perimeter technical stencil
+  ctx.fillStyle = 'rgba(234, 238, 244, 0.62)';
+  ctx.textAlign = 'left';
+  ctx.font = '900 44px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('UESC', 28, 66);
+  ctx.font = '700 14px Consolas, "Courier New", monospace';
+  ctx.fillStyle = 'rgba(224, 230, 238, 0.52)';
+  ctx.fillText('SEC-07 // AR-08 PERIMETER', 30, 88);
+
+  // Subtle "+" registration crosshairs
+  const drawCross = (cx: number, cy: number) => {
+    ctx.fillStyle = 'rgba(232, 238, 244, 0.48)';
+    ctx.fillRect(cx - 6, cy - 1.2, 12, 2.4);
+    ctx.fillRect(cx - 1.2, cy - 6, 2.4, 12);
+  };
+  drawCross(w * 0.5, h * 0.48);
+  drawCross(w * 0.5, h * 0.78);
+
+  // Top & bottom subtle beveled glazing edge reflections only (side edges stay seamlessly open!)
+  ctx.fillStyle = 'rgba(232, 238, 246, 0.28)';
+  ctx.fillRect(0, 0, w, 4);
+  ctx.fillRect(0, h - 4, w, 4);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
