@@ -28,16 +28,16 @@ import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
  *    outward toward distant / high-value nodes only later as escalation advances.
  */
 
-export const UESC_COMMAND_CORE_TILE = { gx: 2, gz: -158 } as const; // World ~(6, -314) on flat Sector 07 south apron
+export const UESC_COMMAND_CORE_TILE = { gx: 11, gz: -304 } as const; // World ~(22, -608) on flat relocated Sector 07 south apron
 export const UESC_RELAY_TILES = [
-  { gx: -12, gz: -162 },
-  { gx: 18, gz: -162 },
+  { gx: -3, gz: -308 },
+  { gx: 27, gz: -308 },
 ] as const;
 export const UESC_BASE_TURRET_TILES = [
-  { gx: -4, gz: -151 },
-  { gx: 10, gz: -151 },
+  { gx: 5, gz: -297 },
+  { gx: 19, gz: -297 },
 ] as const;
-export const UESC_BASE_CIWS_TILES = [{ gx: 2, gz: -148 }] as const;
+export const UESC_BASE_CIWS_TILES = [{ gx: 11, gz: -295 }] as const;
 
 export const UESC_GRACE_PERIOD_SURVIVAL_SEC = 900; // 15 minutes completely safe opening in Survival
 export const UESC_GRACE_PERIOD_SANDBOX_SEC = 600;  // 10 minutes in Sandbox

@@ -6,8 +6,8 @@
  * enemy navigation, and client 3D rendering all share identical geometry.
  */
 
-export const SPIRE_COMPLEX_X = 0;
-export const SPIRE_COMPLEX_Z = -388;
+export const SPIRE_COMPLEX_X = 18;
+export const SPIRE_COMPLEX_Z = -681;
 
 export interface SpireLocalBox {
   lx: number;

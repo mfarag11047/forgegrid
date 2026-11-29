@@ -5083,7 +5083,9 @@ export class WorldChunkStreamer {
       buildBrokenRamp(r);
     }
 
-    // Washed-Up / Tumbled Bio-Teal Buoyant Pontoons & Salvage Debris strewn outside the destroyed concrete edges (Image 1!)
+    // Washed-Up / Tumbled Bio-Teal Buoyant Pontoons & Salvage Debris strewn outside the destroyed concrete edges
+    const uescShiftX = UESC_BASE_CENTER_X - 6;
+    const uescShiftZ = UESC_BASE_CENTER_Z - -362;
     const debrisPodGeo = new THREE.CapsuleGeometry(0.85, 2.2, 6, 10);
     const perimeterDebrisPods: Array<[number, number, number]> = [
       [-28, -298, 0.42],
@@ -5100,7 +5102,9 @@ export class WorldChunkStreamer {
       [78, -379, -0.7],
       [97, -322, 1.3],
     ];
-    for (const [px, pz, ry] of perimeterDebrisPods) {
+    for (const [ox, oz, ry] of perimeterDebrisPods) {
+      const px = ox + uescShiftX;
+      const pz = oz + uescShiftZ;
       const py = getTerrainHeight(px, pz);
       const pod = new THREE.Mesh(debrisPodGeo, this.tealMat);
       pod.position.set(px, py + 0.62, pz);
@@ -5110,7 +5114,7 @@ export class WorldChunkStreamer {
       tarmacGroup.add(pod);
     }
 
-    // Crisp Marathon painted white tactical lane markings along the shrunken Southern Loading Finger
+    // Crisp Marathon painted white tactical lane markings along the Southern Loading Finger
     const paintWhiteMat = new THREE.MeshStandardMaterial({
       color: '#cfd6de',
       roughness: 0.82,
@@ -5124,14 +5128,14 @@ export class WorldChunkStreamer {
     for (const lx of [-8.5, 8.5]) {
       const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 56), paintWhiteMat);
       lane.rotation.x = -Math.PI / 2;
-      lane.position.set(lx, 0.052, -325);
+      lane.position.set(lx + uescShiftX, 0.052, -325 + uescShiftZ);
       lane.receiveShadow = true;
       tarmacGroup.add(lane);
     }
     for (let z = -298; z >= -352; z -= 10) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 4.6), paintOrangeMat);
       dash.rotation.x = -Math.PI / 2;
-      dash.position.set(0, 0.054, z);
+      dash.position.set(uescShiftX, 0.054, z + uescShiftZ);
       tarmacGroup.add(dash);
     }
 

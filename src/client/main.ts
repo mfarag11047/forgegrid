@@ -275,17 +275,17 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
 } else if (searchParams.get('spawn') === 'uesc_base') {
-  const sx = 2;
-  const sz = -286;
+  const sx = 24;
+  const sz = -548;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
 } else if (searchParams.get('spawn') === 'uesc_cranes') {
-  // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables (Image 2!)
-  const sx = -51.5;
-  const sz = -364.5;
+  // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables
+  const sx = -33.5;
+  const sz = -657.5;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -1.25;
@@ -293,8 +293,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.28 });
 } else if (searchParams.get('spawn') === 'uesc_spire') {
   // Close-up inside the South Cable-Trench Canyon looking north straight into the S-03 clamp & Central Spire Complex!
-  const sx = 4.2;
-  const sz = -356;
+  const sx = 22.2;
+  const sz = -649;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.12;
@@ -302,8 +302,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.08 });
 } else if (searchParams.get('spawn') === 'uesc_corridor') {
   // Close-up inside the West Overgrown Gantry Corridor looking at the yellow 'A' door, RDR boom & hanging cables!
-  const sx = -12.8;
-  const sz = -372;
+  const sx = 5.2;
+  const sz = -665;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.28;
@@ -311,8 +311,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.12 });
 } else if (searchParams.get('spawn') === 'uesc_drn') {
   // Elevated view right on the Main Signal-Orange Catwalk Spine looking NE at the '2 // DRN STN' building, upper stairs, catwalks & lower buildings!
-  const sx = 54.0;
-  const sz = -325.0;
+  const sx = 72.0;
+  const sz = -618.0;
   const sy = 3.6 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -0.34;
@@ -602,10 +602,10 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 4.5, z: -8.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 8.5, z: -7.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
 } else if (searchParams.get('spawn') === 'uesc_war' && defaultGameMode === 'sandbox') {
-  // Phase 3 UESC Sector 07 War Preview: stands on the southern concrete approach looking straight at HQ-07 Command Core,
+  // Phase 3 UESC Sector 07 War Preview: stands on the southern approach just outside turret range looking straight at HQ-07 Command Core,
   // flanking PR-07 Power Relays, perimeter turrets, and triggers 1 slow northern UESC node expansion!
-  const sx = 6.0;
-  const sz = -282.0;
+  const sx = 24.0;
+  const sz = -548.0;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.0;

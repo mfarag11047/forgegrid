@@ -7,8 +7,8 @@
  * Tactical Map rendering, and 3D meshes stay 100% synchronized.
  */
 
-export const DRN_COMPLEX_X = 62;
-export const DRN_COMPLEX_Z = -344;
+export const DRN_COMPLEX_X = 80;
+export const DRN_COMPLEX_Z = -637;
 
 export interface DrnLocalBox {
   lx: number;
