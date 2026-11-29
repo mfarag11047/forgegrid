@@ -13,6 +13,12 @@ import {
   HAND_EQUIPMENT_SLOT_COUNT,
 } from './equipment';
 import {
+  computeStationBuiltInRail,
+  getRailSegmentLength,
+  isTrainCarType,
+  resolveTrainCarPlacement,
+} from './trainSystem';
+import {
   PLAYER_EYE_HEIGHT,
   raycastCombatObstacles,
   resolveEnemyMovement,
@@ -250,6 +256,12 @@ export class FactorySimulation {
     if (!Array.isArray(this.state.salvageCrates)) {
       this.state.salvageCrates = [];
     }
+    if (!Array.isArray(this.state.railSegments)) {
+      this.state.railSegments = [];
+    }
+    if (!Array.isArray(this.state.trainCars)) {
+      this.state.trainCars = [];
+    }
     for (const b of Object.values(this.state.buildings)) {
       if (!b.teamId) b.teamId = 'player';
       const defMax = getBuildingMaxHp(b.type);
@@ -383,6 +395,8 @@ export class FactorySimulation {
       salvageCrates: [],
       powerLines: [],
       ziplines: [],
+      railSegments: [],
+      trainCars: [],
       clusterCharges: [],
       artilleryShells: [],
       strategicMissiles: [],
@@ -1115,7 +1129,71 @@ export class FactorySimulation {
             placed.fluidBuffers.gas_rocket_fuel = 30;
           }
         }
+        if (cmd.baseYOverride !== undefined) {
+          placed.baseYOverride = cmd.baseYOverride;
+        }
         this.state.buildings[key] = placed;
+        // TS-01 Maglev Freight Station automatically registers its built-in 18m snap-ready TR-00 guideway rail!
+        if (placed.type === 'train_station') {
+          if (!Array.isArray(this.state.railSegments)) this.state.railSegments = [];
+          this.state.railSegments = this.state.railSegments.filter((r) => r.stationKey !== key);
+          const builtInRail = computeStationBuiltInRail(
+            this.state,
+            placed.gx,
+            placed.gz,
+            placed.dir,
+            key,
+            pTeam,
+            placed.baseYOverride
+          );
+          // Seamlessly mate any adjacent open TR-00 rail endpoint (within 1.55m & aligned tangent) flush onto TS-01's built-in rail socket!
+          for (const seg of this.state.railSegments) {
+            if (seg.style === 'station') continue;
+            const endToStStart = Math.hypot(seg.endX - builtInRail.startX, seg.endZ - builtInRail.startZ);
+            const endToStEnd = Math.hypot(seg.endX - builtInRail.endX, seg.endZ - builtInRail.endZ);
+            if (
+              endToStStart <= 1.55 &&
+              Math.abs(seg.endTx * builtInRail.startTx + seg.endTz * builtInRail.startTz) > 0.92
+            ) {
+              seg.endX = builtInRail.startX;
+              seg.endY = builtInRail.startY;
+              seg.endZ = builtInRail.startZ;
+              seg.endTx = builtInRail.startTx;
+              seg.endTz = builtInRail.startTz;
+            } else if (
+              endToStEnd <= 1.55 &&
+              Math.abs(seg.endTx * builtInRail.endTx + seg.endTz * builtInRail.endTz) > 0.92
+            ) {
+              seg.endX = builtInRail.endX;
+              seg.endY = builtInRail.endY;
+              seg.endZ = builtInRail.endZ;
+              seg.endTx = -builtInRail.endTx;
+              seg.endTz = -builtInRail.endTz;
+            }
+            const startToStStart = Math.hypot(seg.startX - builtInRail.startX, seg.startZ - builtInRail.startZ);
+            const startToStEnd = Math.hypot(seg.startX - builtInRail.endX, seg.startZ - builtInRail.endZ);
+            if (
+              startToStStart <= 1.55 &&
+              Math.abs(seg.startTx * builtInRail.startTx + seg.startTz * builtInRail.startTz) > 0.92
+            ) {
+              seg.startX = builtInRail.startX;
+              seg.startY = builtInRail.startY;
+              seg.startZ = builtInRail.startZ;
+              seg.startTx = -builtInRail.startTx;
+              seg.startTz = -builtInRail.startTz;
+            } else if (
+              startToStEnd <= 1.55 &&
+              Math.abs(seg.startTx * builtInRail.endTx + seg.startTz * builtInRail.endTz) > 0.92
+            ) {
+              seg.startX = builtInRail.endX;
+              seg.startY = builtInRail.endY;
+              seg.startZ = builtInRail.endZ;
+              seg.startTx = builtInRail.endTx;
+              seg.startTz = builtInRail.endTz;
+            }
+          }
+          this.state.railSegments.push(builtInRail);
+        }
         this.solvePowerGrids(0);
         return { ok: true, message: `Placed ${def.name}${pTeam === 'uesc' ? ' [UESC]' : ''}` };
       }
@@ -1556,6 +1634,16 @@ export class FactorySimulation {
         }
 
         delete this.state.buildings[key];
+        // Remove TS-01 Freight Station's built-in rail segment (and any cars stranded on it)
+        if (b.type === 'train_station' && Array.isArray(this.state.railSegments)) {
+          const removedIds = new Set(
+            this.state.railSegments.filter((r) => r.stationKey === key).map((r) => r.id)
+          );
+          this.state.railSegments = this.state.railSegments.filter((r) => r.stationKey !== key);
+          if (Array.isArray(this.state.trainCars) && removedIds.size > 0) {
+            this.state.trainCars = this.state.trainCars.filter((c) => !removedIds.has(c.railSegId));
+          }
+        }
         // Collapse any zipline anchored directly atop this dismantled building footprint
         const bTiles = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
         this.state.ziplines = this.state.ziplines.filter((zl) => {
@@ -2232,6 +2320,138 @@ export class FactorySimulation {
         if (idx === -1) return { ok: false, message: 'Zipline not found' };
         this.state.ziplines.splice(idx, 1);
         return { ok: true, message: 'Dismantled Zipline' };
+      }
+
+      case 'PLACE_RAIL_SEGMENT': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.railSegments)) this.state.railSegments = [];
+        const id = `rail_${this.state.nextEntityId++}`;
+        const seg = {
+          id,
+          startX: cmd.startX,
+          startY: cmd.startY,
+          startZ: cmd.startZ,
+          startTx: cmd.startTx,
+          startTz: cmd.startTz,
+          endX: cmd.endX,
+          endY: cmd.endY,
+          endZ: cmd.endZ,
+          endTx: cmd.endTx,
+          endTz: cmd.endTz,
+          style: cmd.style,
+          teamId: p.teamId ?? 'player',
+        };
+        const lenM = getRailSegmentLength(seg, 16);
+        if (lenM < 5.5 || lenM > 70) {
+          return { ok: false, message: 'Invalid TR-00 Maglev Rail span length' };
+        }
+        const units = Math.max(1, Math.ceil(lenM / 8));
+        if (!this.state.progression.sandboxUnlockAll) {
+          const needBeam = units * 2;
+          const needPlate = units * 2;
+          if ((p.inventory.part_traxus_beam ?? 0) < needBeam || (p.inventory.part_deimos_plate ?? 0) < needPlate) {
+            return { ok: false, message: `Requires ${needBeam} Traxus Beam & ${needPlate} Deimosite Plate` };
+          }
+          this.removeItem(p.inventory, 'part_traxus_beam', needBeam);
+          this.removeItem(p.inventory, 'part_deimos_plate', needPlate);
+        }
+        this.state.railSegments.push(seg);
+        return {
+          ok: true,
+          message: `Built ${Math.round(lenM)}m TR-00 Maglev ${cmd.style === 'viaduct' ? 'Viaduct' : 'Unirail'}`,
+        };
+      }
+
+      case 'REMOVE_RAIL_SEGMENT': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.railSegments)) return { ok: false, message: 'Rail segment not found' };
+        const idx = this.state.railSegments.findIndex((r) => r.id === cmd.railId);
+        if (idx < 0) return { ok: false, message: 'Rail segment not found' };
+        const seg = this.state.railSegments[idx];
+        if (seg.style === 'station') {
+          return { ok: false, message: 'Dismantle the TS-01 Freight Station to remove its built-in rail' };
+        }
+        const lenM = getRailSegmentLength(seg, 12);
+        const units = Math.max(1, Math.ceil(lenM / 8));
+        this.addItem(p.inventory, 'part_traxus_beam', units * 2);
+        this.addItem(p.inventory, 'part_deimos_plate', units * 2);
+        this.state.railSegments.splice(idx, 1);
+        if (Array.isArray(this.state.trainCars)) {
+          this.state.trainCars = this.state.trainCars.filter((c) => c.railSegId !== seg.id);
+        }
+        return { ok: true, message: 'Dismantled TR-00 Maglev Unirail' };
+      }
+
+      case 'PLACE_TRAIN_CAR': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!isTrainCarType(cmd.carType)) return { ok: false, message: 'Invalid train car type' };
+        const snap = resolveTrainCarPlacement(
+          this.state,
+          cmd.carType,
+          cmd.worldX,
+          cmd.worldY,
+          cmd.worldZ,
+          cmd.facingSign
+        );
+        if (!snap.valid) {
+          return { ok: false, message: snap.reason ?? 'Cannot place train car here' };
+        }
+        const def = BUILDINGS[cmd.carType];
+        if (!this.state.progression.sandboxUnlockAll) {
+          for (const cost of def.costs) {
+            if ((p.inventory[cost.item] ?? 0) < cost.amount) {
+              return { ok: false, message: `Insufficient materials for ${def.name}` };
+            }
+          }
+          for (const cost of def.costs) {
+            this.removeItem(p.inventory, cost.item, cost.amount);
+          }
+        }
+        if (!Array.isArray(this.state.trainCars)) this.state.trainCars = [];
+        const coupledCar = snap.coupledToCarId
+          ? this.state.trainCars.find((c) => c.id === snap.coupledToCarId)
+          : undefined;
+        const consistId = coupledCar?.consistId ?? `consist_${this.state.nextEntityId++}`;
+        if (coupledCar && !coupledCar.consistId) coupledCar.consistId = consistId;
+        const carId = `train_${this.state.nextEntityId++}`;
+        this.state.trainCars.push({
+          id: carId,
+          carType: cmd.carType,
+          railSegId: snap.railSegId,
+          t: snap.t,
+          x: snap.x,
+          y: snap.y,
+          z: snap.z,
+          yaw: snap.yaw,
+          pitch: snap.pitch,
+          facingSign: snap.facingSign,
+          teamId: p.teamId ?? 'player',
+          consistId,
+        });
+        return {
+          ok: true,
+          message: snap.coupledToCarId
+            ? `Placed ${def.name} — Coupled to Maglev Consist`
+            : `Placed ${def.name} on ${snap.onStation ? 'TS-01 Station Rail' : 'TR-00 Maglev Rail'}`,
+        };
+      }
+
+      case 'REMOVE_TRAIN_CAR': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        if (!Array.isArray(this.state.trainCars)) return { ok: false, message: 'Train car not found' };
+        const idx = this.state.trainCars.findIndex((c) => c.id === cmd.carId);
+        if (idx < 0) return { ok: false, message: 'Train car not found' };
+        const car = this.state.trainCars[idx];
+        const def = BUILDINGS[car.carType];
+        for (const cost of def.costs) {
+          this.addItem(p.inventory, cost.item, cost.amount);
+        }
+        this.state.trainCars.splice(idx, 1);
+        return { ok: true, message: `Dismantled ${def.name}` };
       }
 
       case 'THROW_CLUSTER_CHARGE': {
@@ -3323,6 +3543,13 @@ export class FactorySimulation {
     });
 
     delete this.state.buildings[key];
+    if (b.type === 'train_station' && Array.isArray(this.state.railSegments)) {
+      const removedIds = new Set(this.state.railSegments.filter((r) => r.stationKey === key).map((r) => r.id));
+      this.state.railSegments = this.state.railSegments.filter((r) => r.stationKey !== key);
+      if (Array.isArray(this.state.trainCars) && removedIds.size > 0) {
+        this.state.trainCars = this.state.trainCars.filter((c) => !removedIds.has(c.railSegId));
+      }
+    }
     if (!opts?.deferPowerSolve) {
       this.solvePowerGrids(0);
     }

@@ -48,6 +48,7 @@ export type StructureType =
 export type MinerBuildingType = 'miner' | 'miner_mk2' | 'miner_mk3';
 export type BeltBuildingType = 'belt' | 'belt_mk2' | 'belt_mk3' | 'belt_mk4' | 'belt_mk5';
 export type PowerPoleBuildingType = 'power_pole' | 'power_pole_mk2' | 'power_pole_mk3';
+export type TrainCarType = 'train_locomotive' | 'train_solid_car' | 'train_liquid_car';
 
 export type BuildingType =
   | MinerBuildingType
@@ -58,6 +59,9 @@ export type BuildingType =
   | 'splitter'
   | 'merger'
   | 'pipe'
+  | 'train_track'
+  | 'train_station'
+  | TrainCarType
   | 'smelter'
   | 'foundry'
   | 'constructor'
@@ -145,6 +149,41 @@ export interface ZiplineEntity {
   endY: number;
   endZ: number;
   ownerId?: string;
+}
+
+/** Smooth C1 Hermite spline segment for TR-00 Maglev Unirail tracks and TS-01 Station built-in rails. */
+export interface RailSegmentEntity {
+  id: string;
+  startX: number;
+  startY: number;
+  startZ: number;
+  startTx: number;
+  startTz: number;
+  endX: number;
+  endY: number;
+  endZ: number;
+  endTx: number;
+  endTz: number;
+  style: 'ground' | 'viaduct' | 'station';
+  /** Present when this rail segment is the built-in 18m guideway of a placed TS-01 Freight Station */
+  stationKey?: string;
+  teamId?: TeamId;
+}
+
+/** Placed TR-01 Locomotive, TR-02 Solid Cargo Car, or TR-03 Liquid Tanker Car snapped onto a Maglev Rail segment. */
+export interface TrainCarEntity {
+  id: string;
+  carType: TrainCarType;
+  railSegId: string;
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  facingSign: 1 | -1;
+  teamId?: TeamId;
+  consistId?: string;
 }
 
 export interface DeployedClusterCharge {
@@ -674,6 +713,10 @@ export interface WorldState {
   salvageCrates: SalvageCrateEntity[];
   powerLines: PowerLine[];
   ziplines: ZiplineEntity[];
+  /** Placed TR-00 Maglev Unirail spline segments + TS-01 Freight Station built-in rails */
+  railSegments: RailSegmentEntity[];
+  /** Placed TR-01 / TR-02 / TR-03 Maglev Train cars snapped onto the rail network */
+  trainCars: TrainCarEntity[];
   clusterCharges: DeployedClusterCharge[];
   /** Airborne ballistic artillery shells fired by HT-155 Batteries */
   artilleryShells: ArtilleryShellEntity[];
@@ -718,7 +761,41 @@ export type GameCommand =
       knockbackX?: number;
       knockbackZ?: number;
     }
-  | { type: 'PLACE_BUILDING'; playerId: string; buildingType: BuildingType; gx: number; gz: number; dir: Dir }
+  | {
+      type: 'PLACE_BUILDING';
+      playerId: string;
+      buildingType: BuildingType;
+      gx: number;
+      gz: number;
+      dir: Dir;
+      baseYOverride?: number;
+    }
+  | {
+      type: 'PLACE_RAIL_SEGMENT';
+      playerId: string;
+      startX: number;
+      startY: number;
+      startZ: number;
+      startTx: number;
+      startTz: number;
+      endX: number;
+      endY: number;
+      endZ: number;
+      endTx: number;
+      endTz: number;
+      style: 'ground' | 'viaduct';
+    }
+  | { type: 'REMOVE_RAIL_SEGMENT'; playerId: string; railId: string }
+  | {
+      type: 'PLACE_TRAIN_CAR';
+      playerId: string;
+      carType: TrainCarType;
+      worldX: number;
+      worldY: number;
+      worldZ: number;
+      facingSign: 1 | -1;
+    }
+  | { type: 'REMOVE_TRAIN_CAR'; playerId: string; carId: string }
   | { type: 'PLACE_BELT_RUN'; playerId: string; segments: BeltRunSegment[]; beltType?: BeltBuildingType }
   | { type: 'UPGRADE_BUILDING'; playerId: string; gx: number; gz: number; targetType: BuildingType; network?: boolean }
   | { type: 'PLACE_PIPE_RUN'; playerId: string; segments: Array<{ gx: number; gz: number; dir: Dir }> }

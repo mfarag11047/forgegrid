@@ -841,6 +841,17 @@ export function getBuildingMaxHp(type: BuildingType): number {
     case 'drop_drill':
       return 140;
 
+    // Maglev Unirail Logistics Infrastructure
+    case 'train_station':
+      return 900;
+    case 'train_locomotive':
+      return 600;
+    case 'train_solid_car':
+    case 'train_liquid_car':
+      return 450;
+    case 'train_track':
+      return 320;
+
     // Logistics & Power Distribution
     case 'power_pole_mk3':
       return 150;

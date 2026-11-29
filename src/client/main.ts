@@ -66,6 +66,15 @@ import {
   ZIPLINE_MAX_LENGTH,
   ZIPLINE_POST_HEIGHT,
 } from '../shared/zipline';
+import {
+  computeRailPlan,
+  computeStationBuiltInRail,
+  isTrainCarType,
+  RailAnchorSnap,
+  resolveRailAnchor,
+  resolveStationRailSnap,
+  resolveTrainCarPlacement,
+} from '../shared/trainSystem';
 import { ChunkPropHitMeta } from './chunkStreamer';
 import { FirstPersonController, TargetTile } from './controller';
 import { audioEngine } from './audio';
@@ -75,7 +84,9 @@ import {
   BeltRunPreview,
   GhostPreview,
   PipeRunPreview,
+  RailRunPreview,
   StructureGhostPreview,
+  TrainCarGhostPreview,
   WirePreview,
   WorldRenderer,
   ZiplinePreview,
@@ -923,6 +934,138 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     isRaider: true,
     guardLabel: 'UESC RAID TEST 02',
   });
+} else if (searchParams.get('spawn') === 'train_yard' && defaultGameMode === 'sandbox') {
+  // TR-00 / TS-01 / TR-01..03 Maglev Unirail Showcase (glass-flat western starter meadow):
+  // Full-scale TS-01 Freight Station with seamlessly snapped TR-00 ground rail + curved viaduct
+  // and a magnetically coupled 3-car consist (TR-01 Locomotive + TR-02 Solid Cargo + TR-03 Liquid Tanker)!
+  const stGx = -19;
+  const stGz = -6;
+  const yardState = transport.getWorldState();
+  for (const [fId, f] of Object.entries(yardState.flora)) {
+    if (f.x >= -56 && f.x <= 18 && f.z >= -60 && f.z <= 75) {
+      delete yardState.flora[fId];
+    }
+  }
+  const stBaseY = getTerrainHeight(stGx * TILE_SIZE, stGz * TILE_SIZE);
+  transport.sendCommand({
+    type: 'PLACE_BUILDING',
+    playerId: transport.localPlayerId,
+    buildingType: 'train_station',
+    gx: stGx,
+    gz: stGz,
+    dir: 0,
+    baseYOverride: stBaseY,
+  });
+  const builtIn = computeStationBuiltInRail(
+    transport.getWorldState(),
+    stGx,
+    stGz,
+    0,
+    tileKey(stGx, stGz),
+    'player',
+    stBaseY
+  );
+  // North ground rail extending cleanly from station north end (start -> -Z)
+  transport.sendCommand({
+    type: 'PLACE_RAIL_SEGMENT',
+    playerId: transport.localPlayerId,
+    startX: builtIn.startX,
+    startY: builtIn.startY,
+    startZ: builtIn.startZ,
+    startTx: 0,
+    startTz: -1,
+    endX: builtIn.startX,
+    endY: getTerrainHeight(builtIn.startX, builtIn.startZ - 32),
+    endZ: builtIn.startZ - 32,
+    endTx: 0,
+    endTz: -1,
+    style: 'ground',
+  });
+  // South ground rail extending cleanly from station south end (end -> +Z)
+  const southMidZ = builtIn.endZ + 22;
+  const southMidY = getTerrainHeight(builtIn.endX, southMidZ);
+  transport.sendCommand({
+    type: 'PLACE_RAIL_SEGMENT',
+    playerId: transport.localPlayerId,
+    startX: builtIn.endX,
+    startY: builtIn.endY,
+    startZ: builtIn.endZ,
+    startTx: 0,
+    startTz: 1,
+    endX: builtIn.endX,
+    endY: southMidY,
+    endZ: southMidZ,
+    endTx: 0,
+    endTz: 1,
+    style: 'ground',
+  });
+  // Sweeping elevated TR-00 curved viaduct continuing off the south ground rail curving east (+X)
+  const curveEndX = builtIn.endX + 28;
+  const curveEndZ = southMidZ + 26;
+  const curveEndY = Math.max(southMidY + 3.4, getTerrainHeight(curveEndX, curveEndZ) + 4.4);
+  transport.sendCommand({
+    type: 'PLACE_RAIL_SEGMENT',
+    playerId: transport.localPlayerId,
+    startX: builtIn.endX,
+    startY: southMidY,
+    startZ: southMidZ,
+    startTx: 0,
+    startTz: 1,
+    endX: curveEndX,
+    endY: curveEndY,
+    endZ: curveEndZ,
+    endTx: 1,
+    endTz: 0,
+    style: 'viaduct',
+  });
+  // Snap TR-02 Solid Cargo Car dead-center inside TS-01 under the overhead loading crane
+  const stationMidZ = (builtIn.startZ + builtIn.endZ) * 0.5;
+  transport.sendCommand({
+    type: 'PLACE_TRAIN_CAR',
+    playerId: transport.localPlayerId,
+    carType: 'train_solid_car',
+    worldX: builtIn.startX,
+    worldY: builtIn.startY,
+    worldZ: stationMidZ,
+    facingSign: 1,
+  });
+  // Auto-couple TR-01 Locomotive right in front (south/+Z exit of TS-01 onto the joined TR-00 ground rail)
+  transport.sendCommand({
+    type: 'PLACE_TRAIN_CAR',
+    playerId: transport.localPlayerId,
+    carType: 'train_locomotive',
+    worldX: builtIn.startX,
+    worldY: builtIn.startY,
+    worldZ: stationMidZ + 11.2,
+    facingSign: 1,
+  });
+  // Auto-couple TR-03 Liquid Tanker Car right behind (north/-Z entrance of TS-01 onto the joined TR-00 rail)
+  transport.sendCommand({
+    type: 'PLACE_TRAIN_CAR',
+    playerId: transport.localPlayerId,
+    carType: 'train_liquid_car',
+    worldX: builtIn.startX,
+    worldY: builtIn.startY,
+    worldZ: stationMidZ - 11.2,
+    facingSign: 1,
+  });
+  // Hero 3/4 vantage point looking right into the TS-01 portal, crane, coupled 3-car consist & TR-00 viaduct!
+  const vx = builtIn.startX + 13.5;
+  const vz = builtIn.endZ + 12.5;
+  const vy = getTerrainHeight(vx, vz) + PLAYER_EYE_HEIGHT + 1.4;
+  controller.position.set(vx, vy, vz);
+  controller.yaw = 0.62;
+  controller.pitch = -0.10;
+  renderer.chunkStreamer.preloadTerrainAround(vx, vz);
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: vx,
+    y: vy,
+    z: vz,
+    yaw: controller.yaw,
+    pitch: controller.pitch,
+  });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
@@ -937,6 +1080,9 @@ let beltDragStart: BeltAnchor | null = null;
 let beltCurveFlip: 0 | 1 = 0;
 let pipeDragStart: BeltAnchor | null = null;
 let pipeCurveFlip: 0 | 1 = 0;
+let railDragStart: RailAnchorSnap | null = null;
+let railStyleOverride: 'auto' | 'ground' | 'viaduct' = 'auto';
+let trainCarFacingSign: 1 | -1 = 1;
 let wireStartTile: { gx: number; gz: number } | null = null;
 let mousePrimaryHeld = false;
 let mineRepeatTimer = 0;
@@ -971,7 +1117,7 @@ let rmbDownPos: { x: number; y: number } | null = null;
 const DISMANTLE_HOLD_DURATION = 0.65; // seconds required to hold X / LT
 let dismantleKeyHeld = false;
 let dismantleTargetKey: string | null = null;
-let dismantleTargetKind: 'building' | 'structure' | 'zipline' | null = null;
+let dismantleTargetKind: 'building' | 'structure' | 'zipline' | 'rail' | 'train_car' | null = null;
 let dismantleProgress = 0;
 let dismantleWaitRelease = false;
 let lastSeenDamageTick = -1000;
@@ -986,6 +1132,8 @@ function exitBuildMode(silent = false): void {
   beltCurveFlip = 0;
   pipeDragStart = null;
   pipeCurveFlip = 0;
+  railDragStart = null;
+  railStyleOverride = 'auto';
   lastBeltPreviewTileKey = null;
   beltManualRotateTileKey = null;
   ui.renderHotbar(activeTool);
@@ -1089,6 +1237,10 @@ function selectTool(tool: ToolSelection): void {
   if (tool !== 'pipe') {
     pipeDragStart = null;
     pipeCurveFlip = 0;
+  }
+  if (tool !== 'train_track') {
+    railDragStart = null;
+    railStyleOverride = 'auto';
   }
   lastBeltPreviewTileKey = null;
   beltManualRotateTileKey = null;
@@ -1223,6 +1375,8 @@ function applyLoadedEnvelope(envelope: SaveStateEnvelope, opts?: { silent?: bool
   // Cancel any in-flight drag or reload animations cleanly
   beltDragStart = null;
   pipeDragStart = null;
+  railDragStart = null;
+  railStyleOverride = 'auto';
   wireStartTile = null;
   spikeReloadState = null;
   exitBuildMode();
@@ -1453,6 +1607,19 @@ function rotateBuildDir(): void {
     renderer.viewmodel.triggerAction('rotate');
     return;
   }
+  if (activeTool === 'train_track' && railDragStart) {
+    railStyleOverride =
+      railStyleOverride === 'auto' ? 'ground' : railStyleOverride === 'ground' ? 'viaduct' : 'auto';
+    ui.showToast(`TR-00 Guideway Mode: ${railStyleOverride.toUpperCase()}`);
+    renderer.viewmodel.triggerAction('rotate');
+    return;
+  }
+  if (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isTrainCarType(activeTool)) {
+    trainCarFacingSign = trainCarFacingSign > 0 ? -1 : 1;
+    ui.showToast(trainCarFacingSign > 0 ? 'Train Facing: Forward (+)' : 'Train Facing: Reversed (−)');
+    renderer.viewmodel.triggerAction('rotate');
+    return;
+  }
   if (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isBeltType(activeTool) && lastBeltPreviewTileKey) {
     if (beltManualRotateTileKey !== lastBeltPreviewTileKey) {
       buildDir = lastBeltPreviewDir;
@@ -1532,7 +1699,12 @@ function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
     activeTool !== 'interact' &&
     activeTool !== 'dismantle' &&
     activeTool !== 'wire' &&
-    (isBeltType(activeTool) || activeTool === 'pipe' || isPowerPoleType(activeTool))
+    (isBeltType(activeTool) ||
+      activeTool === 'pipe' ||
+      isPowerPoleType(activeTool) ||
+      activeTool === 'train_track' ||
+      activeTool === 'train_station' ||
+      isTrainCarType(activeTool))
   ) {
     return 'buildings';
   }
@@ -2422,11 +2594,19 @@ function performPrimaryAction(): void {
     return;
   }
 
-  // Dedicated Build Gun: Dismantle Mode ([F]) — instant 1-click removal of any Building, Structure, or Zipline
+  // Dedicated Build Gun: Dismantle Mode ([F]) — instant 1-click removal of any Building, Structure, Zipline, Rail, or Train Car
   if (activeTool === 'dismantle') {
-    const target = controller.getTargetTile(renderer, true);
+    const target = controller.getTargetTile(renderer, true, 42);
     if (!target) {
-      ui.showToast('Aim at a Building, Structure, or Zipline to dismantle (F / ESC to exit)');
+      ui.showToast('Aim at a Building, Structure, Rail, Train, or Zipline to dismantle (F / ESC to exit)');
+      return;
+    }
+    if (target.trainCarId) {
+      performTrainCarDismantleAction(target.trainCarId);
+      return;
+    }
+    if (target.railSegId) {
+      performRailDismantleAction(target.railSegId);
       return;
     }
     if (target.ziplineId) {
@@ -2439,12 +2619,14 @@ function performPrimaryAction(): void {
     } else if (target.structureKey && state.structures[target.structureKey]) {
       performStructureDismantleAction(target.structureKey);
     } else {
-      ui.showToast('Aim at a Building, Structure, or Zipline to dismantle (F / ESC to exit)');
+      ui.showToast('Aim at a Building, Structure, Rail, Train, or Zipline to dismantle (F / ESC to exit)');
     }
     return;
   }
 
-  const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
+  const isTrainTool =
+    activeTool === 'train_track' || activeTool === 'train_station' || isTrainCarType(activeTool);
+  const buildReach = isTrainTool || railDragStart ? 56 : beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
   const target = controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach);
 
   // Architectural structures can snap magnetically to elevated blocks even when aiming against open sky (target === null)!
@@ -2615,16 +2797,93 @@ function performPrimaryAction(): void {
       beltManualRotateTileKey = null;
     }
     if (res.message) ui.showToast(res.message);
+  } else if (activeTool === 'train_track') {
+    const wx = target.hitX ?? target.gx * TILE_SIZE;
+    const wz = target.hitZ ?? target.gz * TILE_SIZE;
+    const wy = target.hitY ?? getTerrainHeight(wx, wz);
+    if (!railDragStart) {
+      const anchor = resolveRailAnchor(state, wx, wy, wz, buildDir);
+      railDragStart = anchor;
+      railStyleOverride = 'auto';
+      renderer.viewmodel.triggerAction('rotate');
+      audioEngine.play('sfx_build_snap');
+      const snapTxt = anchor.snapped
+        ? anchor.snapLabel || 'MAGLEV RAIL'
+        : `(${Math.round(anchor.x)}, ${Math.round(anchor.z)})`;
+      ui.showToast(`TR-00 anchored at ${snapTxt} — aim & click to lay track (R style • ESC cancel)`);
+      return;
+    }
+    const endAnchor = resolveRailAnchor(state, wx, wy, wz, buildDir, railDragStart.snappedSegId);
+    const plan = computeRailPlan(state, railDragStart, endAnchor, railStyleOverride, 'player');
+    if (!plan.valid || !plan.segment) {
+      ui.showToast(plan.reason ?? 'Invalid TR-00 Maglev rail span');
+      return;
+    }
+    const seg = plan.segment;
+    const res = transport.sendCommand({
+      type: 'PLACE_RAIL_SEGMENT',
+      playerId: transport.localPlayerId,
+      startX: seg.startX,
+      startY: seg.startY,
+      startZ: seg.startZ,
+      startTx: seg.startTx,
+      startTz: seg.startTz,
+      endX: seg.endX,
+      endY: seg.endY,
+      endZ: seg.endZ,
+      endTx: seg.endTx,
+      endTz: seg.endTz,
+      style: seg.style === 'viaduct' ? 'viaduct' : 'ground',
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      audioEngine.play('sfx_build_snap');
+      railDragStart = null;
+      railStyleOverride = 'auto';
+    }
+    if (res.message) ui.showToast(res.message);
+  } else if (isTrainCarType(activeTool)) {
+    const wx = target.hitX ?? target.gx * TILE_SIZE;
+    const wz = target.hitZ ?? target.gz * TILE_SIZE;
+    const wy = target.hitY ?? getTerrainHeight(wx, wz);
+    const res = transport.sendCommand({
+      type: 'PLACE_TRAIN_CAR',
+      playerId: transport.localPlayerId,
+      carType: activeTool,
+      worldX: wx,
+      worldY: wy,
+      worldZ: wz,
+      facingSign: trainCarFacingSign,
+    });
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      audioEngine.play('sfx_build_place');
+    }
+    if (res.message) ui.showToast(res.message);
   } else {
     const existingForUpgrade = getBuildingAtTile(state.buildings, target.gx, target.gz);
     const isUpgrade = Boolean(existingForUpgrade && canUpgradeBuildingInPlace(existingForUpgrade.type, activeTool));
+    let placeGx = target.gx;
+    let placeGz = target.gz;
+    let placeDir = buildDir;
+    let baseYOverride: number | undefined;
+    if (activeTool === 'train_station' && !isUpgrade) {
+      const stationSnap = resolveStationRailSnap(state, target.gx, target.gz, buildDir);
+      placeGx = stationSnap.gx;
+      placeGz = stationSnap.gz;
+      placeDir = stationSnap.dir;
+      if (stationSnap.snapped) {
+        baseYOverride = stationSnap.baseYOverride;
+      }
+    }
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
       playerId: transport.localPlayerId,
       buildingType: activeTool,
-      gx: target.gx,
-      gz: target.gz,
-      dir: buildDir,
+      gx: placeGx,
+      gz: placeGz,
+      dir: placeDir,
+      baseYOverride,
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('place');
@@ -2862,6 +3121,32 @@ function performZiplineDismantleAction(ziplineId: string): void {
   if (res.message) ui.showToast(res.message);
 }
 
+function performRailDismantleAction(railId: string): void {
+  const res = transport.sendCommand({
+    type: 'REMOVE_RAIL_SEGMENT',
+    playerId: transport.localPlayerId,
+    railId,
+  });
+  if (res.ok) {
+    renderer.viewmodel.triggerAction('dismantle');
+    audioEngine.play('sfx_build_dismantle');
+  }
+  if (res.message) ui.showToast(res.message);
+}
+
+function performTrainCarDismantleAction(carId: string): void {
+  const res = transport.sendCommand({
+    type: 'REMOVE_TRAIN_CAR',
+    playerId: transport.localPlayerId,
+    carId,
+  });
+  if (res.ok) {
+    renderer.viewmodel.triggerAction('dismantle');
+    audioEngine.play('sfx_build_dismantle');
+  }
+  if (res.message) ui.showToast(res.message);
+}
+
 function performClusterDetonate(): void {
   if (clusterDetonateCooldown > 0) return;
   const res = transport.sendCommand({
@@ -2894,6 +3179,10 @@ window.addEventListener('keydown', (e) => {
       pipeDragStart = null;
       pipeCurveFlip = 0;
       ui.showToast('Pipe drag cancelled');
+    } else if (railDragStart) {
+      railDragStart = null;
+      railStyleOverride = 'auto';
+      ui.showToast('Maglev rail drag cancelled');
     } else if (wireStartTile) {
       wireStartTile = null;
       ui.showToast('Cable cancelled');
@@ -3035,6 +3324,10 @@ canvas.addEventListener('mousedown', (e) => {
         pipeDragStart = null;
         pipeCurveFlip = 0;
         ui.showToast('Pipe drag cancelled');
+      } else if (railDragStart) {
+        railDragStart = null;
+        railStyleOverride = 'auto';
+        ui.showToast('Maglev rail drag cancelled');
       } else if (wireStartTile) {
         wireStartTile = null;
         ui.showToast('Cable cancelled');
@@ -3167,6 +3460,10 @@ function frame(now: number): void {
           pipeDragStart = null;
           pipeCurveFlip = 0;
           ui.showToast('Pipe drag cancelled');
+        } else if (railDragStart) {
+          railDragStart = null;
+          railStyleOverride = 'auto';
+          ui.showToast('Maglev rail drag cancelled');
         } else if (wireStartTile) {
           wireStartTile = null;
           ui.showToast('Cable cancelled');
@@ -3390,24 +3687,42 @@ function frame(now: number): void {
     dismantleTargetKey = null;
     dismantleTargetKind = null;
   } else if (!dismantleWaitRelease) {
-    const dTarget = controller.getTargetTile(renderer, true);
+    const dTarget = controller.getTargetTile(renderer, true, 40);
+    const dTrainCarId =
+      dTarget?.trainCarId && (state.trainCars ?? []).some((c) => c.id === dTarget.trainCarId)
+        ? dTarget.trainCarId
+        : null;
+    const dRailSegId =
+      !dTrainCarId &&
+      dTarget?.railSegId &&
+      (state.railSegments ?? []).some((r) => r.id === dTarget.railSegId && r.style !== 'station')
+        ? dTarget.railSegId
+        : null;
     const dZiplineId =
-      dTarget?.ziplineId && (state.ziplines ?? []).some((z) => z.id === dTarget.ziplineId) ? dTarget.ziplineId : null;
+      !dTrainCarId && !dRailSegId && dTarget?.ziplineId && (state.ziplines ?? []).some((z) => z.id === dTarget.ziplineId)
+        ? dTarget.ziplineId
+        : null;
     const dBuildingKey =
-      dTarget && !dZiplineId && !dTarget.floraId && !dTarget.chunkProp && !dTarget.structureKey
+      dTarget && !dTrainCarId && !dRailSegId && !dZiplineId && !dTarget.floraId && !dTarget.chunkProp && !dTarget.structureKey
         ? tileKey(dTarget.gx, dTarget.gz)
         : null;
     const dBuilding = dBuildingKey ? state.buildings[dBuildingKey] : undefined;
     const dStructureKey =
-      !dZiplineId && dTarget?.structureKey && state.structures[dTarget.structureKey] ? dTarget.structureKey : null;
-    const activeDKey = dZiplineId ?? (dBuilding ? dBuildingKey : dStructureKey);
-    const activeDKind: 'building' | 'structure' | 'zipline' | null = dZiplineId
-      ? 'zipline'
-      : dBuilding
-        ? 'building'
-        : dStructureKey
-          ? 'structure'
-          : null;
+      !dTrainCarId && !dRailSegId && !dZiplineId && dTarget?.structureKey && state.structures[dTarget.structureKey]
+        ? dTarget.structureKey
+        : null;
+    const activeDKey = dTrainCarId ?? dRailSegId ?? dZiplineId ?? (dBuilding ? dBuildingKey : dStructureKey);
+    const activeDKind: 'building' | 'structure' | 'zipline' | 'rail' | 'train_car' | null = dTrainCarId
+      ? 'train_car'
+      : dRailSegId
+        ? 'rail'
+        : dZiplineId
+          ? 'zipline'
+          : dBuilding
+            ? 'building'
+            : dStructureKey
+              ? 'structure'
+              : null;
     if (dTarget && activeDKey && activeDKind) {
       if (dismantleTargetKey !== activeDKey || dismantleTargetKind !== activeDKind) {
         dismantleTargetKey = activeDKey;
@@ -3416,7 +3731,11 @@ function frame(now: number): void {
       }
       dismantleProgress = Math.min(1, dismantleProgress + dt / DISMANTLE_HOLD_DURATION);
       if (dismantleProgress >= 1) {
-        if (activeDKind === 'zipline') {
+        if (activeDKind === 'train_car') {
+          performTrainCarDismantleAction(activeDKey);
+        } else if (activeDKind === 'rail') {
+          performRailDismantleAction(activeDKey);
+        } else if (activeDKind === 'zipline') {
           performZiplineDismantleAction(activeDKey);
         } else if (activeDKind === 'building') {
           performDismantleAction(dTarget.gx, dTarget.gz);
@@ -3437,12 +3756,14 @@ function frame(now: number): void {
   }
   ui.setDismantleRingProgress(dismantleProgress);
 
-  // 4. Compute raycast target + ghost/structure/wire/belt-drag/pipe-drag/zipline preview + input-aware HUD prompt
+  // 4. Compute raycast target + ghost/structure/wire/belt-drag/pipe-drag/rail-drag/train-car/zipline preview + input-aware HUD prompt
   let ghost: GhostPreview | null = null;
   let structureGhost: StructureGhostPreview | null = null;
   let wirePreview: WirePreview | null = null;
   let beltRunPreview: BeltRunPreview | null = null;
   let pipeRunPreview: PipeRunPreview | null = null;
+  let railRunPreview: RailRunPreview | null = null;
+  let trainCarGhost: TrainCarGhostPreview | null = null;
   const ziplinePreview: ZiplinePreview | null =
     !ui.isAnyModalOpen() && activeTool === 'interact' && activeHandItem === 'zipline' && !controller.ridingZipline
       ? computeLiveZiplinePreview()
@@ -3453,7 +3774,12 @@ function frame(now: number): void {
     controller.currentZiplineSpeed
   );
 
-  const buildReach = beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
+  const isTrainToolNow =
+    activeTool === 'train_track' ||
+    activeTool === 'train_station' ||
+    (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isTrainCarType(activeTool));
+  const buildReach =
+    isTrainToolNow || railDragStart ? 56 : beltDragStart || pipeDragStart || wireStartTile ? 46 : 28;
   const target = !ui.isAnyModalOpen()
     ? controller.getTargetTile(renderer, shouldHitEntitiesForActiveTool(), buildReach)
     : null;
@@ -3479,14 +3805,24 @@ function frame(now: number): void {
     dismantleTargetKind === 'building' && dismantleTargetKey ? state.buildings[dismantleTargetKey] : undefined;
   const activeDismantleStructure =
     dismantleTargetKind === 'structure' && dismantleTargetKey ? state.structures[dismantleTargetKey] : undefined;
+  const activeDismantleTrainCar =
+    dismantleTargetKind === 'train_car' && dismantleTargetKey
+      ? (state.trainCars ?? []).find((c) => c.id === dismantleTargetKey)
+      : undefined;
   const activeDismantleName =
-    dismantleTargetKind === 'zipline'
-      ? 'Zipline'
-      : activeDismantleBuilding
-        ? BUILDINGS[activeDismantleBuilding.type].name
-        : activeDismantleStructure
-          ? BUILDINGS[activeDismantleStructure.type].name
-          : null;
+    dismantleTargetKind === 'train_car'
+      ? activeDismantleTrainCar
+        ? BUILDINGS[activeDismantleTrainCar.carType].name
+        : 'Maglev Train Car'
+      : dismantleTargetKind === 'rail'
+        ? 'Maglev Unirail TR-00'
+        : dismantleTargetKind === 'zipline'
+          ? 'Zipline'
+          : activeDismantleBuilding
+            ? BUILDINGS[activeDismantleBuilding.type].name
+            : activeDismantleStructure
+              ? BUILDINGS[activeDismantleStructure.type].name
+              : null;
 
   if (controller.ridingZipline) {
     const rideHint = isGp
@@ -3657,7 +3993,19 @@ function frame(now: number): void {
 
     if (activeTool === 'dismantle') {
       const returnName = HAND_EQUIPMENT_BY_ID[activeHandItem].shortName;
-      if (target.ziplineId) {
+      if (target.trainCarId) {
+        const aimedCar = (state.trainCars ?? []).find((c) => c.id === target.trainCarId);
+        const carName = aimedCar ? BUILDINGS[aimedCar.carType].name : 'Maglev Train Car';
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Dismantle ${carName} (100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      } else if (target.railSegId) {
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Dismantle Maglev Unirail TR-00 (100% Refund) &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
+          true
+        );
+      } else if (target.ziplineId) {
         ui.setTargetPromptHtml(
           `${primaryGlyph} Dismantle Zipline &nbsp;•&nbsp; <kbd>F</kbd> / ${cancelGlyph} Return to ${returnName}`,
           true
@@ -3775,6 +4123,76 @@ function frame(now: number): void {
           `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid pipeline shape'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Bend &nbsp;•&nbsp; ${cancelGlyph} Cancel`
         );
       }
+    } else if (activeTool === 'train_track') {
+      const wx = target.hitX ?? target.gx * TILE_SIZE;
+      const wz = target.hitZ ?? target.gz * TILE_SIZE;
+      const wy = target.hitY ?? getTerrainHeight(wx, wz);
+      if (!railDragStart) {
+        const anchor = resolveRailAnchor(state, wx, wy, wz, buildDir);
+        railRunPreview = {
+          segment: null,
+          anchorPos: { x: anchor.x, y: anchor.y, z: anchor.z, snapped: anchor.snapped },
+          valid: true,
+        };
+        const snapTag = anchor.snapped
+          ? ` <span style="color:#b8e617;font-weight:800">⚡ SNAPPED: ${anchor.snapLabel || 'MAGLEV RAIL'}</span>`
+          : ` (${Math.round(anchor.x)}, ${Math.round(anchor.z)})`;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Start Maglev Unirail TR-00${snapTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate Heading`
+        );
+      } else {
+        const endAnchor = resolveRailAnchor(state, wx, wy, wz, buildDir, railDragStart.snappedSegId);
+        const plan = computeRailPlan(state, railDragStart, endAnchor, railStyleOverride, 'player');
+        railRunPreview = {
+          segment: plan.segment,
+          anchorPos: { x: endAnchor.x, y: endAnchor.y, z: endAnchor.z, snapped: endAnchor.snapped },
+          valid: plan.valid,
+        };
+        if (plan.valid && plan.segment) {
+          const styleTag =
+            plan.segment.style === 'viaduct'
+              ? '<span style="color:#ff6a13;font-weight:800">VIADUCT</span>'
+              : '<span style="color:#15d4b6;font-weight:800">GROUND</span>';
+          const endSnapTag = endAnchor.snapped
+            ? ` • <span style="color:#b8e617;font-weight:800">⚡ SNAP ${endAnchor.snapLabel || 'RAIL'}</span>`
+            : '';
+          ui.setTargetPromptHtml(
+            `${primaryGlyph} Build TR-00 ${styleTag} (${plan.lengthM.toFixed(1)}m${endSnapTag}) &nbsp;•&nbsp; ${rotateGlyph} Mode [${railStyleOverride.toUpperCase()}] &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+          );
+        } else {
+          ui.setTargetPromptHtml(
+            `<span style="color:#ff6b81;font-weight:700">${plan.reason ?? 'Invalid TR-00 Maglev rail span'}</span> &nbsp;•&nbsp; ${rotateGlyph} Mode [${railStyleOverride.toUpperCase()}] &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+          );
+        }
+      }
+    } else if (activeTool !== 'interact' && isTrainCarType(activeTool)) {
+      const wx = target.hitX ?? target.gx * TILE_SIZE;
+      const wz = target.hitZ ?? target.gz * TILE_SIZE;
+      const wy = target.hitY ?? getTerrainHeight(wx, wz);
+      const snap = resolveTrainCarPlacement(state, activeTool, wx, wy, wz, trainCarFacingSign);
+      trainCarGhost = {
+        carType: activeTool,
+        x: snap.x,
+        y: snap.y,
+        z: snap.z,
+        yaw: snap.yaw,
+        pitch: snap.pitch,
+        valid: snap.valid,
+        coupled: Boolean(snap.coupledToCarId),
+      };
+      const def = BUILDINGS[activeTool];
+      if (snap.valid) {
+        const badge = snap.coupledToCarId
+          ? `<span style="color:#b8e617;font-weight:800">⚡ COUPLED TO CONSIST</span>`
+          : `<span style="color:#15d4b6;font-weight:800">⚡ SNAPPED TO ${snap.snapLabel || 'TR-00 RAIL'}</span>`;
+        ui.setTargetPromptHtml(
+          `${primaryGlyph} Place ${def.name} • ${badge} &nbsp;•&nbsp; ${rotateGlyph} Flip Facing`
+        );
+      } else {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff6b81;font-weight:700">${snap.reason ?? 'Aim at a TR-00 Maglev Rail or TS-01 Station'}</span> &nbsp;•&nbsp; ${rotateGlyph} Flip Facing`
+        );
+      }
     } else if (activeTool !== 'interact') {
       const def = BUILDINGS[activeTool];
       const directExisting = getBuildingAtTile(state.buildings, target.gx, target.gz);
@@ -3801,6 +4219,9 @@ function frame(now: number): void {
         let placeGz = target.gz;
         let placeDir = buildDir;
         let beltSnap: BeltSnapTarget | null = null;
+        let stationRailSnapped = false;
+        let stationSnapLabel: string | undefined;
+        let stationBaseYOverride: number | undefined;
         if (isBeltType(activeTool)) {
           const resolved = resolveBeltPlacement(state, target);
           placeGx = resolved.gx;
@@ -3813,6 +4234,16 @@ function frame(now: number): void {
           placeGz = resolved.gz;
           placeDir = resolved.dir;
           beltSnap = resolved.snap;
+        } else if (activeTool === 'train_station') {
+          const stSnap = resolveStationRailSnap(state, target.gx, target.gz, buildDir);
+          placeGx = stSnap.gx;
+          placeGz = stSnap.gz;
+          placeDir = stSnap.dir;
+          if (stSnap.snapped) {
+            stationRailSnapped = true;
+            stationSnapLabel = stSnap.snapLabel;
+            stationBaseYOverride = stSnap.baseYOverride;
+          }
         }
 
         const footprintTiles = getBuildingOccupiedTiles(activeTool, placeGx, placeGz, placeDir);
@@ -3889,11 +4320,15 @@ function frame(now: number): void {
             gz: placeGz,
             dir: placeDir,
             valid,
+            baseYOverride: stationBaseYOverride,
           };
         }
         const fp = BUILDING_FOOTPRINTS[activeTool];
         const sizeTag = fp && (fp.width > 1 || fp.depth > 1) ? ` [${fp.width}×${fp.depth}]` : '';
         const rampTag = isRampSnap ? ` <span style="color:#15d4b6;font-weight:700">↗ RAMP SNAP (26.6°)</span>` : '';
+        const stationSnapTag = stationRailSnapped
+          ? ` <span style="color:#b8e617;font-weight:800">⚡ ${stationSnapLabel ?? 'SNAPPED TO TR-00 RAIL'}</span>`
+          : '';
         const portSlots = BUILDING_PORTS[activeTool];
         const hasPortLegend = isBeltType(activeTool) || activeTool === 'pipe' || (portSlots && portSlots.length > 0);
         const portLegend = hasPortLegend
@@ -3909,7 +4344,7 @@ function frame(now: number): void {
                 ? `${primaryGlyph} Start Pipe at ${BUILDINGS[beltSnap.sourceBuilding.type].name} <span style="color:${beltSnap.kind === 'out' ? '#22e568' : '#ff8a00'};font-weight:700">[${beltSnap.kind.toUpperCase()}]</span> (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate`
                 : valid && activeTool === 'pipe'
                   ? `${primaryGlyph} Start Pipe (${placeGx}, ${placeGz}) (Click &amp; Drag)${rampTag} &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`
-                  : `${primaryGlyph} Place ${def.name}${sizeTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
+                  : `${primaryGlyph} Place ${def.name}${sizeTag}${stationSnapTag} (${placeGx}, ${placeGz}) &nbsp;•&nbsp; ${rotateGlyph} Rotate${portLegend}`;
         ui.setTargetPromptHtml(
           valid
             ? snapLabel
@@ -3930,6 +4365,24 @@ function frame(now: number): void {
                         : 'Cannot place here (Resource Node in footprint)'
         );
       }
+    } else if (target.trainCarId) {
+      const aimedCar = (state.trainCars ?? []).find((c) => c.id === target.trainCarId);
+      const carDef = aimedCar ? BUILDINGS[aimedCar.carType] : null;
+      const carTitle = carDef ? `${carDef.name} <span style="color:#15d4b6;font-weight:800">[${carDef.code}]</span>` : 'Maglev Train Car';
+      const consistCount = aimedCar?.consistId
+        ? (state.trainCars ?? []).filter((c) => c.consistId === aimedCar.consistId).length
+        : 1;
+      const coupleTag =
+        consistCount > 1
+          ? ` • <span style="color:#b8e617;font-weight:700">CONSIST (${consistCount} CARS)</span>`
+          : '';
+      ui.setTargetPromptHtml(`${carTitle}${coupleTag} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+    } else if (target.railSegId) {
+      const aimedRail = (state.railSegments ?? []).find((r) => r.id === target.railSegId);
+      const styleLabel = aimedRail?.style === 'viaduct' ? 'Elevated Viaduct' : 'Ground Guideway';
+      ui.setTargetPromptHtml(
+        `Maglev Unirail <span style="color:#15d4b6;font-weight:800">[TR-00]</span> (${styleLabel}) &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
+      );
     } else if (target.ziplineId) {
       const aimedZl = (state.ziplines ?? []).find((z) => z.id === target.ziplineId);
       const lenStr = aimedZl ? ` (${getZiplineCableEndpoints(aimedZl).length.toFixed(1)}m)` : '';
@@ -4153,7 +4606,9 @@ function frame(now: number): void {
     beltRunPreview,
     pipeRunPreview,
     structureGhost,
-    ziplinePreview
+    ziplinePreview,
+    railRunPreview,
+    trainCarGhost
   );
   renderer.updateWaterInteractionVfx(
     controller.waterState,

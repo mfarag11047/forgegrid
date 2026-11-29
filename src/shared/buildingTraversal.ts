@@ -482,8 +482,27 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
   },
 
   // =========================================================================
-  // LOGISTICS / STORAGE
+  // LOGISTICS / STORAGE & MAGLEV RAIL
   // =========================================================================
+  train_station: {
+    // TS-01 Maglev Freight Station (8×9 tiles = 16m wide × 18m long, ~11.6m tall):
+    // Central drive-through unirail portal (lx: 4.5..11.5, y: 0..8.6) stays completely OPEN for trains & players!
+    colliders: [
+      // Left concrete apron deck (walkable at y=0.72)
+      boxFromBounds(-1.0, 6.4, -1.0, 17.0, 0, 0.72),
+      // Right concrete apron deck (walkable at y=0.72, BAY-01)
+      boxFromBounds(9.6, 15.0, -1.0, 17.0, 0, 0.72),
+      // Left monolithic portal pillar leg (x around railX - 4.35 = 3.65, z around midZ = 8.0)
+      boxFromBounds(2.6, 4.7, 6.6, 9.4, 0.72, 11.2),
+      // Right monolithic portal pillar leg (x around railX + 4.35 = 12.35, z around midZ = 8.0)
+      boxFromBounds(11.3, 13.4, 6.6, 9.4, 0.72, 11.2),
+      // Overhead portal crossbeam arch (clears 8.6m high above rail!)
+      boxFromBounds(2.6, 13.4, 6.6, 9.4, 8.6, 11.2),
+      // Side logistics cargo buffer vault on outer left (-X) apron
+      boxFromBounds(-0.8, 3.0, 1.2, 10.8, 0.72, 5.4),
+    ],
+    ladders: [],
+  },
   storage: {
     // ST-08 Storage Crate (2x3): walkable rooftop deck (y=4.02) inside the overhead Acid-Lime crane frame
     colliders: [boxFromBounds(-1.02, 3.02, -0.96, 4.96, 0, 4.02)],

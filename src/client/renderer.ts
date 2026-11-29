@@ -60,9 +60,19 @@ import {
   TURRET_SPECS,
 } from '../shared/combatUnits';
 import {
+  evaluateRailSegment,
+  getRailSegmentLength,
+  RAIL_BEAM_OFFSET_Y,
+  TRAIN_STATION_LENGTH_M,
+  TRAIN_STATION_RAIL_LOCAL_X,
+} from '../shared/trainSystem';
+import {
   BeltBuildingType,
   BeltRunSegment,
   BuildingEntity,
+  RailSegmentEntity,
+  TrainCarEntity,
+  TrainCarType,
   BuildingType,
   Dir,
   dirDelta,
@@ -208,6 +218,24 @@ export interface GhostPreview {
   gz: number;
   dir: Dir;
   valid: boolean;
+  baseYOverride?: number;
+}
+
+export interface RailRunPreview {
+  segment: RailSegmentEntity | null;
+  anchorPos?: { x: number; y: number; z: number; snapped: boolean };
+  valid: boolean;
+}
+
+export interface TrainCarGhostPreview {
+  carType: TrainCarType;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  valid: boolean;
+  coupled?: boolean;
 }
 
 export interface WirePreview {
@@ -750,6 +778,12 @@ export class WorldRenderer {
   private ghostType: BuildingType | null = null;
   private ghostBeltSig = 'flat';
   private ziplineMeshes = new Map<string, THREE.Group>();
+  private railSegmentMeshes = new Map<string, THREE.Group>();
+  private trainCarMeshes = new Map<string, { group: THREE.Group; carType: TrainCarType }>();
+  private railRunPreviewGroup: THREE.Group | null = null;
+  private lastRailPreviewSig = '';
+  private trainCarGhostGroup: THREE.Group | null = null;
+  private trainCarGhostType: TrainCarType | null = null;
   private shieldDomeMeshes = new Map<
     string,
     {
@@ -2002,6 +2036,14 @@ export class WorldRenderer {
       this.scene.remove(entry.group);
     }
     this.damagedHpBars.clear();
+    for (const grp of this.railSegmentMeshes.values()) {
+      this.scene.remove(grp);
+    }
+    this.railSegmentMeshes.clear();
+    for (const entry of this.trainCarMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.trainCarMeshes.clear();
   }
 
   public sync(
@@ -2014,7 +2056,9 @@ export class WorldRenderer {
     beltRunPreview: BeltRunPreview | null = null,
     pipeRunPreview: PipeRunPreview | null = null,
     structureGhost: StructureGhostPreview | null = null,
-    ziplinePreview: ZiplinePreview | null = null
+    ziplinePreview: ZiplinePreview | null = null,
+    railRunPreview: RailRunPreview | null = null,
+    trainCarGhost: TrainCarGhostPreview | null = null
   ): void {
     this.beginDynamicLightFrame();
     // Animate scrolling Marathon chevron belt textures proportionally to each tier's physical speed!
@@ -3847,6 +3891,10 @@ export class WorldRenderer {
     // 4b. Sync persistent world ziplines + live 25m Line-Zipper preview hologram
     this.syncZiplines(state, ziplinePreview, timeSec, dismantleTarget);
 
+    // 4b2. Sync Maglev Unirail spline tracks & snapped TR-01 / TR-02 / TR-03 train cars
+    this.syncRailSegments(state, timeSec, dismantleTarget);
+    this.syncTrainCars(state, timeSec, dismantleTarget);
+
     // 4c. Sync deployed Cluster Charges + multi-stage MIDA cluster explosion VFX
     this.syncClusterCharges(state, timeSec, syncDt);
     this.syncArtilleryShells(state, timeSec);
@@ -3854,11 +3902,16 @@ export class WorldRenderer {
     this.syncFalloutZones(state, timeSec);
     this.syncShieldDomes(state, timeSec, syncDt);
 
-    // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
-    this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
+    // 5. Sync ghost placement holograms + live multi-segment curved belt, pipe, rail & train car holograms
+    this.syncGhost(
+      state,
+      beltRunPreview || pipeRunPreview || structureGhost || railRunPreview || trainCarGhost ? null : ghost
+    );
     this.syncStructureGhost(state, structureGhost);
     this.syncBeltRunPreview(state, beltRunPreview);
     this.syncPipeRunPreview(state, pipeRunPreview);
+    this.syncRailRunPreview(railRunPreview);
+    this.syncTrainCarGhost(trainCarGhost);
 
     // 6. Commit dynamic VFX PointLight pool assignments (constant light count -> zero GLSL shader recompiles!)
     this.commitDynamicLights();
@@ -3899,6 +3952,11 @@ export class WorldRenderer {
       splitter: 2.02,
       merger: 2.02,
       pipe: 1.12,
+      train_track: 1.66,
+      train_station: 4.95,
+      train_locomotive: 4.1,
+      train_solid_car: 4.1,
+      train_liquid_car: 4.4,
       storage: 4.5,
       orbital_uplink: 44.5,
       sink: 6.52,
@@ -6251,6 +6309,8 @@ export class WorldRenderer {
     floraId?: string;
     chunkProp?: ChunkPropHitMeta;
     ziplineId?: string;
+    railSegId?: string;
+    trainCarId?: string;
     structureKey?: string;
     structureHit?: StructureHitInfo;
     hitX?: number;
@@ -6263,6 +6323,8 @@ export class WorldRenderer {
     if (includeEntities) {
       for (const entry of this.buildingMeshes.values()) targets.push(entry.group);
       for (const zGroup of this.ziplineMeshes.values()) targets.push(zGroup);
+      for (const rGroup of this.railSegmentMeshes.values()) targets.push(rGroup);
+      for (const tEntry of this.trainCarMeshes.values()) targets.push(tEntry.group);
       if (includeEntities === true) {
         for (const nodeMesh of this.nodeMeshes.values()) targets.push(nodeMesh);
         for (const floraEntry of this.floraMeshes.values()) targets.push(floraEntry.group);
@@ -6299,6 +6361,28 @@ export class WorldRenderer {
         }
         let cur: THREE.Object3D | null = hit.object;
         while (cur) {
+          if (cur.userData?.trainCarId) {
+            return {
+              gx: Math.round(hit.point.x / TILE_SIZE),
+              gz: Math.round(hit.point.z / TILE_SIZE),
+              distance: hit.distance,
+              trainCarId: cur.userData.trainCarId as string,
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
+          }
+          if (cur.userData?.railSegId) {
+            return {
+              gx: Math.round(hit.point.x / TILE_SIZE),
+              gz: Math.round(hit.point.z / TILE_SIZE),
+              distance: hit.distance,
+              railSegId: cur.userData.railSegId as string,
+              hitX: hit.point.x,
+              hitY: hit.point.y,
+              hitZ: hit.point.z,
+            };
+          }
           if (cur.userData?.ziplineId) {
             return {
               gx: Math.round(hit.point.x / TILE_SIZE),
@@ -6848,7 +6932,7 @@ export class WorldRenderer {
 
     const wx = ghost.gx * TILE_SIZE;
     const wz = ghost.gz * TILE_SIZE;
-    const gy = ghostSurf.centerY;
+    const gy = ghost.baseYOverride !== undefined ? ghost.baseYOverride : ghostSurf.centerY;
     const center = getBuildingCenterWorld(ghost.buildingType, ghost.gx, ghost.gz, ghost.dir);
     const fp = BUILDING_FOOTPRINTS[ghost.buildingType] ?? { width: 1, depth: 1 };
 
@@ -11406,6 +11490,38 @@ export class WorldRenderer {
   } {
     if (isStructureType(type)) {
       return { group: this.createStructureMesh(type, false, teamId), type, teamId };
+    }
+    if (type === 'train_station') {
+      const stationWrap = new THREE.Group();
+      const stationMesh = this.createMaglevStationMesh({ craneState: 'loading', castShadows: true });
+      // Align TS-01's built-in 18m rail dead-center on tile column lx=4 (x=+8.0) spanning lz=0..8 (z=-1.0..+17.0)!
+      stationMesh.position.set(TRAIN_STATION_RAIL_LOCAL_X, 0, TRAIN_STATION_LENGTH_M * 0.5 - 1.0);
+      stationWrap.add(stationMesh);
+      return { group: stationWrap, type, teamId };
+    }
+    if (type === 'train_track') {
+      return { group: this.createMaglevTrackMesh({ variant: 'ground', length: 8.0, castShadows: true }), type, teamId };
+    }
+    if (type === 'train_locomotive') {
+      return {
+        group: this.createMaglevLocomotiveMesh({ includeCutawayBeam: true, castShadows: true }),
+        type,
+        teamId,
+      };
+    }
+    if (type === 'train_solid_car') {
+      return {
+        group: this.createMaglevSolidCarMesh({ includeCutawayBeam: true, castShadows: true, hatchOpen: 0 }),
+        type,
+        teamId,
+      };
+    }
+    if (type === 'train_liquid_car') {
+      return {
+        group: this.createMaglevLiquidCarMesh({ includeCutawayBeam: true, castShadows: true }),
+        type,
+        teamId,
+      };
     }
     const group = new THREE.Group();
     const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
@@ -26055,6 +26171,11 @@ export class WorldRenderer {
       splitter: { azimuthDeg: 45, elev: 0.54, zoom: 1.74 },
       merger: { azimuthDeg: 135, elev: 0.54, zoom: 1.74 },
       pipe: { azimuthDeg: 36, elev: 0.54, zoom: 1.48 },
+      train_track: { azimuthDeg: 38, elev: 0.42, zoom: 1.42 },
+      train_station: { azimuthDeg: 36, elev: 0.36, zoom: 1.44 },
+      train_locomotive: { azimuthDeg: -38, elev: 0.36, zoom: 1.28 },
+      train_solid_car: { azimuthDeg: -38, elev: 0.36, zoom: 1.28 },
+      train_liquid_car: { azimuthDeg: -38, elev: 0.36, zoom: 1.28 },
       storage: { azimuthDeg: 124, elev: 0.44, zoom: 1.48 },
       // Production (hero front faces -Z for standard machines)
       smelter: { azimuthDeg: 146, elev: 0.48, zoom: 1.54 },
@@ -27588,274 +27709,290 @@ export class WorldRenderer {
     };
 
     // =========================================================================
-    // 1. SPLIT CONCRETE & MATTE-BLACK FOUNDATION PLATFORM + CENTRAL UNIRAIL I-BEAM
+    // 1. MONUMENTAL 16m × 18m SPLIT CONCRETE PLATFORM + BUILT-IN 18m TR-00 UNIRAIL (y = 0.42..1.66m!)
+    // Exact millimeter alignment with normal TR-00 ground/viaduct rails at z = ±9.0m!
     // =========================================================================
-    // Recessed Matte-Black central trench floor (x = -1.35 .. +1.35, z = -6.8 .. +6.8)
-    const trenchFloor = addShadowMesh(new THREE.BoxGeometry(2.85, 0.20, 13.6), matteBlackMat);
-    trenchFloor.position.set(0, 0.10, 0);
+    const halfLen = TRAIN_STATION_LENGTH_M * 0.5; // 9.0m -> total 18.0m built-in rail!
 
-    // Monolithic Concrete Unirail I-Beam running cleanly through the center of the station (identical profile to TR-01/TR-02!)
+    // Recessed Matte-Black central trench floor (x = -1.92 .. +1.92, clears 3.56m-wide train C-clamps cleanly!)
+    const trenchFloor = addShadowMesh(new THREE.BoxGeometry(3.96, 0.42, TRAIN_STATION_LENGTH_M), matteBlackMat);
+    trenchFloor.position.set(0, 0.21, 0);
+
+    // Built-in 18.0m TR-00 Concrete Unirail I-Beam sitting at EXACT RAIL_BEAM_OFFSET_Y (0.42m .. 1.66m)!
     const ibeam = new THREE.Shape();
-    ibeam.moveTo(-0.54, 0.0);
-    ibeam.lineTo(0.54, 0.0);
-    ibeam.lineTo(0.54, 0.22);
+    ibeam.moveTo(-0.48, 0.0);
+    ibeam.lineTo(0.48, 0.0);
+    ibeam.lineTo(0.50, 0.06);
+    ibeam.lineTo(0.50, 0.20);
     ibeam.lineTo(0.24, 0.30);
     ibeam.lineTo(0.24, 0.94);
-    ibeam.lineTo(0.54, 1.02);
-    ibeam.lineTo(0.54, 1.24);
-    ibeam.lineTo(-0.54, 1.24);
-    ibeam.lineTo(-0.54, 1.02);
+    ibeam.lineTo(0.54, 1.04);
+    ibeam.lineTo(0.54, 1.20);
+    ibeam.lineTo(0.48, 1.24);
+    ibeam.lineTo(-0.48, 1.24);
+    ibeam.lineTo(-0.54, 1.20);
+    ibeam.lineTo(-0.54, 1.04);
     ibeam.lineTo(-0.24, 0.94);
     ibeam.lineTo(-0.24, 0.30);
-    ibeam.lineTo(-0.54, 0.22);
+    ibeam.lineTo(-0.50, 0.20);
+    ibeam.lineTo(-0.50, 0.06);
     ibeam.closePath();
     const beamGeo = new THREE.ExtrudeGeometry(ibeam, {
-      depth: 14.6,
+      depth: TRAIN_STATION_LENGTH_M,
       bevelEnabled: true,
-      bevelThickness: 0.03,
-      bevelSize: 0.02,
+      bevelThickness: 0.02,
+      bevelSize: 0.015,
       bevelSegments: 1,
     });
-    beamGeo.translate(0, 0.16, -7.3);
+    beamGeo.translate(0, RAIL_BEAM_OFFSET_Y, -halfLen);
     addShadowMesh(beamGeo, concreteMat);
 
-    // Right Platform Slab (+X: x = +1.32 .. +5.15, z = -6.8 .. +6.8)
-    const rightBaseSkirt = addShadowMesh(createRoundedBoxGeometry(3.92, 0.28, 13.7, 0.05, 1), matteBlackMat);
-    rightBaseSkirt.position.set(3.26, 0.14, 0);
-    const rightDeck = addShadowMesh(createRoundedBoxGeometry(3.76, 0.42, 13.4, 0.06, 1), concreteMat);
-    rightDeck.position.set(3.22, 0.42, 0);
+    // Built-in TR-00 top glowing Bio-Teal power spine, dark stator web, side cyan levitation rails & end-cap plugs!
+    const stationTopSpine = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.05, TRAIN_STATION_LENGTH_M), bioTealGlowMat);
+    stationTopSpine.position.set(0, RAIL_BEAM_OFFSET_Y + 1.255, 0);
+    root.add(stationTopSpine);
+    for (const sx of [-1, 1]) {
+      const webBar = addShadowMesh(new THREE.BoxGeometry(0.12, 0.66, TRAIN_STATION_LENGTH_M - 0.04), darkSlateMat);
+      webBar.position.set(sx * 0.28, RAIL_BEAM_OFFSET_Y + 0.62, 0);
+      const sideCyan = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.075, TRAIN_STATION_LENGTH_M), bioTealGlowMat);
+      sideCyan.position.set(sx * 0.40, RAIL_BEAM_OFFSET_Y + 0.94, 0);
+      root.add(sideCyan);
+    }
+    for (const sz of [-1, 1]) {
+      const endPlug = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.08), bioTealGlowMat);
+      endPlug.position.set(0, RAIL_BEAM_OFFSET_Y + 0.62, sz * halfLen);
+      root.add(endPlug);
+    }
 
-    // Left Platform Slab (-X: x = -6.90 .. -1.32, z = -6.8 .. +6.8 — wider to seat the Side Logistics Buffer Vault!)
-    const leftBaseSkirt = addShadowMesh(createRoundedBoxGeometry(5.68, 0.28, 13.7, 0.05, 1), matteBlackMat);
-    leftBaseSkirt.position.set(-4.12, 0.14, 0);
-    const leftDeck = addShadowMesh(createRoundedBoxGeometry(5.52, 0.42, 13.4, 0.06, 1), concreteMat);
-    leftDeck.position.set(-4.08, 0.42, 0);
+    // Right Platform Slab (+X: x = +1.92 .. +6.95, z = -9.0 .. +9.0)
+    const rightBaseSkirt = addShadowMesh(createRoundedBoxGeometry(5.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
+    rightBaseSkirt.position.set(4.48, 0.17, 0);
+    const rightDeck = addShadowMesh(createRoundedBoxGeometry(5.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
+    rightDeck.position.set(4.44, 0.50, 0);
+
+    // Left Platform Slab (-X: x = -8.95 .. -1.92, z = -9.0 .. +9.0 — seats Side Logistics Buffer Vault!)
+    const leftBaseSkirt = addShadowMesh(createRoundedBoxGeometry(7.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
+    leftBaseSkirt.position.set(-5.48, 0.17, 0);
+    const leftDeck = addShadowMesh(createRoundedBoxGeometry(7.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
+    leftDeck.position.set(-5.44, 0.50, 0);
 
     // Twin glowing Bio-Teal trench alignment light strips + Acid-Lime diagonal hazard safety bands along both deck edges!
     for (const sx of [-1, 1]) {
-      const curbLip = addShadowMesh(new THREE.BoxGeometry(0.32, 0.06, 13.1), matteBlackMat);
-      curbLip.position.set(sx * 1.48, 0.64, 0);
+      const curbLip = addShadowMesh(new THREE.BoxGeometry(0.36, 0.07, TRAIN_STATION_LENGTH_M - 0.5), matteBlackMat);
+      curbLip.position.set(sx * 2.10, 0.72, 0);
 
-      const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 12.6), bioTealGlowMat);
-      glowStrip.position.set(sx * 1.46, 0.66, 0);
+      const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.055, TRAIN_STATION_LENGTH_M - 1.0), bioTealGlowMat);
+      glowStrip.position.set(sx * 2.08, 0.75, 0);
       root.add(glowStrip);
 
-      // Acid-Lime diagonal hazard stripe bands on both front & rear halves of the deck
-      for (const hz of [-3.35, 3.35]) {
-        const hazStrip = new THREE.Mesh(new THREE.PlaneGeometry(5.9, 0.62), hazardMat);
+      for (const hz of [-4.45, 4.45]) {
+        const hazStrip = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 0.74), hazardMat);
         hazStrip.rotation.x = -Math.PI / 2;
         hazStrip.rotation.z = Math.PI / 2;
-        hazStrip.position.set(sx * 2.08, 0.642, hz);
+        hazStrip.position.set(sx * 2.74, 0.732, hz);
         root.add(hazStrip);
       }
     }
 
-    // Crisp "BAY-01" stencil plaque embedded flush into the outer right concrete apron (Panel 01 & 04 Top-Down!)
-    const bayDecal = new THREE.Mesh(new THREE.PlaneGeometry(2.65, 1.32), bayDeckMat);
+    // Crisp "BAY-01" stencil plaque embedded flush into the outer right concrete apron
+    const bayDecal = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), bayDeckMat);
     bayDecal.rotation.x = -Math.PI / 2;
     bayDecal.rotation.z = -Math.PI / 2;
-    bayDecal.position.set(3.85, 0.638, 3.85);
+    bayDecal.position.set(5.15, 0.728, 5.15);
     root.add(bayDecal);
 
     // =========================================================================
-    // 2. MONUMENTAL CANTILEVERED GLOSSY CHALK-WHITE PORTAL ARCH (y = 0.62 .. 8.55, z = -1.1 .. +1.1)
+    // 2. MONUMENTAL CANTILEVERED CHALK-WHITE PORTAL ARCH (6.6m wide × 8.6m clear height, 11.2m crown!)
+    // Fits full 11.2m × 4.5m maglev train cars + 1.55m suspended cargo crate + operating crane arm with room to spare!
     // =========================================================================
-    // Exact hollow brutalist portal silhouette in (X, Y) matching Panel 01, 02 & 04 Front 1:1!
     const archShape = new THREE.Shape();
-    archShape.moveTo(-4.52, 0.62);
-    archShape.lineTo(-2.72, 0.62);
-    archShape.lineTo(-2.72, 6.22);
-    archShape.lineTo(-2.22, 6.72);
-    archShape.lineTo(2.22, 6.72);
-    archShape.lineTo(2.72, 6.22);
-    archShape.lineTo(2.72, 0.62);
-    archShape.lineTo(4.52, 0.62);
-    archShape.lineTo(4.52, 1.32);
-    archShape.lineTo(4.12, 1.92);
-    archShape.lineTo(4.12, 8.18);
-    archShape.lineTo(3.72, 8.56);
-    archShape.lineTo(-3.72, 8.56);
-    archShape.lineTo(-4.12, 8.18);
-    archShape.lineTo(-4.12, 1.92);
-    archShape.lineTo(-4.52, 1.32);
+    archShape.moveTo(-5.55, 0.72);
+    archShape.lineTo(-3.36, 0.72);
+    archShape.lineTo(-3.36, 8.20);
+    archShape.lineTo(-2.76, 8.80);
+    archShape.lineTo(2.76, 8.80);
+    archShape.lineTo(3.36, 8.20);
+    archShape.lineTo(3.36, 0.72);
+    archShape.lineTo(5.55, 0.72);
+    archShape.lineTo(5.55, 1.58);
+    archShape.lineTo(5.05, 2.30);
+    archShape.lineTo(5.05, 10.68);
+    archShape.lineTo(4.56, 11.16);
+    archShape.lineTo(-4.56, 11.16);
+    archShape.lineTo(-5.05, 10.68);
+    archShape.lineTo(-5.05, 2.30);
+    archShape.lineTo(-5.55, 1.58);
     archShape.closePath();
 
     const archGeo = new THREE.ExtrudeGeometry(archShape, {
-      depth: 2.04,
+      depth: 2.52,
       bevelEnabled: true,
-      bevelThickness: 0.14,
-      bevelSize: 0.12,
+      bevelThickness: 0.16,
+      bevelSize: 0.14,
       bevelSegments: 2,
     });
-    archGeo.translate(0, 0, -1.02);
+    archGeo.translate(0, 0, -1.26);
     addShadowMesh(archGeo, chalkWhiteMat);
 
-    // Inner Matte-Black architectural frame liner tracing the entire inside of the drive-through tunnel (Panel 01, 02 & 04!)
+    // Inner Matte-Black architectural frame liner tracing the entire inside of the drive-through tunnel
     const innerLinerShape = new THREE.Shape();
-    innerLinerShape.moveTo(-3.04, 0.62);
-    innerLinerShape.lineTo(-2.62, 0.62);
-    innerLinerShape.lineTo(-2.62, 6.18);
-    innerLinerShape.lineTo(-2.14, 6.66);
-    innerLinerShape.lineTo(2.14, 6.66);
-    innerLinerShape.lineTo(2.62, 6.18);
-    innerLinerShape.lineTo(2.62, 0.62);
-    innerLinerShape.lineTo(3.04, 0.62);
-    innerLinerShape.lineTo(3.04, 6.38);
-    innerLinerShape.lineTo(2.38, 7.02);
-    innerLinerShape.lineTo(-2.38, 7.02);
-    innerLinerShape.lineTo(-3.04, 6.38);
+    innerLinerShape.moveTo(-3.76, 0.72);
+    innerLinerShape.lineTo(-3.26, 0.72);
+    innerLinerShape.lineTo(-3.26, 8.15);
+    innerLinerShape.lineTo(-2.68, 8.74);
+    innerLinerShape.lineTo(2.68, 8.74);
+    innerLinerShape.lineTo(3.26, 8.15);
+    innerLinerShape.lineTo(3.26, 0.72);
+    innerLinerShape.lineTo(3.76, 0.72);
+    innerLinerShape.lineTo(3.76, 8.40);
+    innerLinerShape.lineTo(2.96, 9.16);
+    innerLinerShape.lineTo(-2.96, 9.16);
+    innerLinerShape.lineTo(-3.76, 8.40);
     innerLinerShape.closePath();
 
     const innerLinerGeo = new THREE.ExtrudeGeometry(innerLinerShape, {
-      depth: 2.18,
+      depth: 2.68,
       bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.04,
+      bevelThickness: 0.06,
+      bevelSize: 0.05,
       bevelSegments: 1,
     });
-    innerLinerGeo.translate(0, 0, -1.09);
+    innerLinerGeo.translate(0, 0, -1.34);
     addShadowMesh(innerLinerGeo, matteBlackMat);
 
     // Front (+Z) & Rear (-Z) giant "TS-01" overhead fascia decals + illuminated Bio-Teal / Crimson brow status bar!
     for (const sz of [-1, 1]) {
-      const headerPlaque = new THREE.Mesh(new THREE.PlaneGeometry(5.85, 1.32), portalHeaderMat);
-      headerPlaque.position.set(0, 7.78, sz * 1.175);
+      const headerPlaque = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.66), portalHeaderMat);
+      headerPlaque.position.set(0, 10.14, sz * 1.435);
       if (sz < 0) headerPlaque.rotation.y = Math.PI;
       root.add(headerPlaque);
 
-      // Recessed dark bezel holding the glowing Bio-Teal horizontal portal status bar + Signal-Crimson end ticks!
-      const statusBezel = addShadowMesh(new THREE.BoxGeometry(2.58, 0.22, 0.08), matteBlackMat);
-      statusBezel.position.set(0, 6.94, sz * 1.16);
-      const statusBar = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.11, 0.09), bioTealGlowMat);
-      statusBar.position.set(0, 6.94, sz * 1.18);
+      const statusBezel = addShadowMesh(new THREE.BoxGeometry(3.2, 0.28, 0.10), matteBlackMat);
+      statusBezel.position.set(0, 9.08, sz * 1.41);
+      const statusBar = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.14, 0.11), bioTealGlowMat);
+      statusBar.position.set(0, 9.08, sz * 1.43);
       root.add(statusBar);
-      for (const tx of [-1.14, 1.14]) {
-        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.09), crimsonBeaconMat);
-        tick.position.set(tx, 6.94, sz * 1.18);
+      for (const tx of [-1.42, 1.42]) {
+        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.11), crimsonBeaconMat);
+        tick.position.set(tx, 9.08, sz * 1.43);
         root.add(tick);
       }
     }
 
-    // Outer left & right vertical "TRAXUS // RAIL TERMINAL" emblem badges on the portal legs (Panels 01, 02 & 03!)
+    // Outer left & right vertical "TRAXUS // RAIL TERMINAL" emblem badges on the portal legs
     for (const sx of [-1, 1]) {
-      const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 3.12), pillarEmblemMat);
-      badge.position.set(sx * 4.25, 5.28, 0);
+      const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 3.92), pillarEmblemMat);
+      badge.position.set(sx * 5.21, 6.72, 0);
       badge.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
       root.add(badge);
     }
 
-    // Twin Rounded Signal-Crimson (#e02446) Rooftop Arrival Beacon Pods (Panels 01–04!)
+    // Twin Rounded Signal-Crimson (#e02446) Rooftop Arrival Beacon Pods (y = 11.30 .. 11.88m)
     for (const sx of [-1, 1]) {
-      const baseCollar = addShadowMesh(createRoundedBoxGeometry(1.42, 0.16, 0.88, 0.04, 1), matteBlackMat);
-      baseCollar.position.set(sx * 2.52, 8.70, 0);
-      const crimsonPod = new THREE.Mesh(createRoundedBoxGeometry(1.26, 0.44, 0.72, 0.18, 2), crimsonBeaconMat);
-      crimsonPod.position.set(sx * 2.52, 8.94, 0);
+      const baseCollar = addShadowMesh(createRoundedBoxGeometry(1.76, 0.20, 1.08, 0.05, 1), matteBlackMat);
+      baseCollar.position.set(sx * 3.12, 11.34, 0);
+      const crimsonPod = new THREE.Mesh(createRoundedBoxGeometry(1.56, 0.54, 0.88, 0.22, 2), crimsonBeaconMat);
+      crimsonPod.position.set(sx * 3.12, 11.64, 0);
       root.add(crimsonPod);
     }
 
     // =========================================================================
-    // 3. ACID-LIME OVERHEAD GANTRY BRIDGE RAIL + ARTICULATED CARGO LIFTING ARM (Panels 01–04!)
+    // 3. ACID-LIME OVERHEAD GANTRY BRIDGE RAIL + ARTICULATED CARGO LIFTING ARM (y = 8.45m!)
+    // Plenty of overhead clearance so a 4.5m train car parks beneath the actively operating crane arm!
     // =========================================================================
-    // Longitudinal overhead Acid-Lime & Matte-Black bridge crane beam spanning from the rear vault through the portal!
-    const bridgeCore = addShadowMesh(createRoundedBoxGeometry(1.42, 0.62, 8.45, 0.08, 1), matteBlackMat);
-    bridgeCore.position.set(0, 6.56, -1.65);
+    const bridgeCore = addShadowMesh(createRoundedBoxGeometry(1.72, 0.72, 11.4, 0.09, 1), matteBlackMat);
+    bridgeCore.position.set(0, 8.56, -2.0);
 
     for (const sx of [-1, 1]) {
-      const limeRail = addShadowMesh(createRoundedBoxGeometry(0.28, 0.56, 8.58, 0.07, 1), acidLimeMat);
-      limeRail.position.set(sx * 0.78, 6.58, -1.65);
+      const limeRail = addShadowMesh(createRoundedBoxGeometry(0.32, 0.64, 11.55, 0.08, 1), acidLimeMat);
+      limeRail.position.set(sx * 0.94, 8.58, -2.0);
     }
 
-    // Rear matte-black structural stanchion truss tying the rear end of the overhead crane rail down onto the left buffer roof
-    const rearBeamBrace = addShadowMesh(createRoundedBoxGeometry(4.4, 0.42, 0.52, 0.06, 1), matteBlackMat);
-    rearBeamBrace.position.set(-2.15, 6.56, -4.65);
-    const rearLimeTrim = addShadowMesh(createRoundedBoxGeometry(4.45, 0.18, 0.58, 0.04, 1), acidLimeMat);
-    rearLimeTrim.position.set(-2.15, 6.82, -4.65);
-    const rearStanchion = addShadowMesh(createRoundedBoxGeometry(0.42, 2.55, 0.46, 0.05, 1), darkSlateMat);
-    rearStanchion.position.set(-4.25, 5.42, -4.65);
+    // Rear matte-black structural stanchion truss tying the rear crane rail down onto the left buffer vault roof
+    const rearBeamBrace = addShadowMesh(createRoundedBoxGeometry(6.2, 0.50, 0.62, 0.07, 1), matteBlackMat);
+    rearBeamBrace.position.set(-3.1, 8.56, -5.9);
+    const rearLimeTrim = addShadowMesh(createRoundedBoxGeometry(6.28, 0.22, 0.68, 0.05, 1), acidLimeMat);
+    rearLimeTrim.position.set(-3.1, 8.86, -5.9);
+    const rearStanchion = addShadowMesh(createRoundedBoxGeometry(0.52, 3.65, 0.56, 0.06, 1), darkSlateMat);
+    rearStanchion.position.set(-6.0, 6.82, -5.9);
 
     // Traveling Acid-Lime & Matte-Black Overhead Crane Trolley Carriage
     const trolley = new THREE.Group();
-    trolley.position.set(0, 6.52, craneState === 'loading' ? 0.55 : -1.55);
+    trolley.position.set(0, 8.50, craneState === 'loading' ? 0.65 : -2.1);
 
-    const trolleyBody = addShadowMesh(createRoundedBoxGeometry(1.96, 0.78, 1.38, 0.08, 1), acidLimeMat, trolley);
-    trolleyBody.position.y = 0.06;
-    const trolleyCore = addShadowMesh(createRoundedBoxGeometry(1.24, 0.62, 1.52, 0.06, 1), matteBlackMat, trolley);
+    const trolleyBody = addShadowMesh(createRoundedBoxGeometry(2.34, 0.88, 1.62, 0.09, 1), acidLimeMat, trolley);
+    trolleyBody.position.y = 0.08;
+    const trolleyCore = addShadowMesh(createRoundedBoxGeometry(1.48, 0.72, 1.78, 0.07, 1), matteBlackMat, trolley);
     trolleyCore.position.y = -0.06;
 
-    // Glowing Bio-Teal underside laser docking alignment emitter on trolley
-    const trolleyLaser = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.24), bioTealGlowMat);
-    trolleyLaser.position.set(0, -0.39, 0);
+    const trolleyLaser = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.07, 0.28), bioTealGlowMat);
+    trolleyLaser.position.set(0, -0.45, 0);
     trolley.add(trolleyLaser);
 
     // Articulated Telescopic Cargo-Lifting Robotic Arm + Iconic Safety-Orange C-Claw Spreader Grapple!
     const armPivot = new THREE.Group();
-    armPivot.position.set(0, -0.38, 0);
+    armPivot.position.set(0, -0.44, 0);
     trolley.add(armPivot);
 
     const isLoading = craneState === 'loading';
-    // Upper hydraulic boom linkage
-    const upperBoomLen = isLoading ? 1.25 : 0.65;
-    const upperBoom = addShadowMesh(createRoundedBoxGeometry(0.32, upperBoomLen, 0.34, 0.05, 1), darkSlateMat, armPivot);
-    upperBoom.position.set(0, -upperBoomLen * 0.5, isLoading ? -0.16 : 0);
-    upperBoom.rotation.x = isLoading ? 0.26 : 0;
+    // Even in active loading pose, crate underside hovers at y ≈ 5.10m — clearing a parked 4.5m TR-02 car roof!
+    const upperBoomLen = isLoading ? 1.05 : 0.62;
+    const upperBoom = addShadowMesh(createRoundedBoxGeometry(0.36, upperBoomLen, 0.38, 0.05, 1), darkSlateMat, armPivot);
+    upperBoom.position.set(0, -upperBoomLen * 0.5, isLoading ? -0.15 : 0);
+    upperBoom.rotation.x = isLoading ? 0.24 : 0;
 
-    // Articulated elbow knuckle drum + chrome piston rod
-    const elbowJoint = addShadowMesh(new THREE.CylinderGeometry(0.22, 0.22, 0.46, 14), steelMat, armPivot);
+    const elbowJoint = addShadowMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.52, 14), steelMat, armPivot);
     elbowJoint.rotation.z = Math.PI / 2;
-    elbowJoint.position.set(0, -upperBoomLen, isLoading ? -0.32 : 0);
+    elbowJoint.position.set(0, -upperBoomLen, isLoading ? -0.30 : 0);
 
     const forearm = new THREE.Group();
-    forearm.position.set(0, -upperBoomLen, isLoading ? -0.32 : 0);
+    forearm.position.set(0, -upperBoomLen, isLoading ? -0.30 : 0);
     armPivot.add(forearm);
 
-    const lowerLen = isLoading ? 1.12 : 0.48;
-    const lowerBoom = addShadowMesh(createRoundedBoxGeometry(0.26, lowerLen, 0.28, 0.04, 1), steelMat, forearm);
-    lowerBoom.position.set(0, -lowerLen * 0.5, isLoading ? 0.16 : 0);
-    lowerBoom.rotation.x = isLoading ? -0.28 : 0;
+    const lowerLen = isLoading ? 0.96 : 0.46;
+    const lowerBoom = addShadowMesh(createRoundedBoxGeometry(0.28, lowerLen, 0.30, 0.04, 1), steelMat, forearm);
+    lowerBoom.position.set(0, -lowerLen * 0.5, isLoading ? 0.15 : 0);
+    lowerBoom.rotation.x = isLoading ? -0.26 : 0;
 
-    // Iconic Safety-Orange (#ff6a13) Armored C-Claw Magnetic Cargo Grapple Spreader (Panel 01 & Panel 04 Front!)
+    // Iconic Safety-Orange (#ff6a13) Armored C-Claw Magnetic Cargo Grapple Spreader
     const clawGroup = new THREE.Group();
-    clawGroup.position.set(0, -lowerLen, isLoading ? 0.32 : 0);
+    clawGroup.position.set(0, -lowerLen, isLoading ? 0.30 : 0);
     forearm.add(clawGroup);
 
-    const spreaderHead = addShadowMesh(createRoundedBoxGeometry(0.58, 0.30, 0.58, 0.05, 1), matteBlackMat, clawGroup);
+    const spreaderHead = addShadowMesh(createRoundedBoxGeometry(0.68, 0.34, 0.68, 0.05, 1), matteBlackMat, clawGroup);
     spreaderHead.position.y = -0.10;
 
-    const spreaderBar = addShadowMesh(createRoundedBoxGeometry(1.92, 0.22, 0.52, 0.05, 1), safetyOrangeMat, clawGroup);
-    spreaderBar.position.y = -0.28;
+    const spreaderBar = addShadowMesh(createRoundedBoxGeometry(2.12, 0.24, 0.58, 0.05, 1), safetyOrangeMat, clawGroup);
+    spreaderBar.position.y = -0.30;
 
-    // Left & right chunky curved Safety-Orange armored clamp claws (exact Panel 04 Front C-claw silhouette!)
     for (const sx of [-1, 1]) {
-      const clawArm = addShadowMesh(createRoundedBoxGeometry(0.26, 0.72, 0.46, 0.05, 1), safetyOrangeMat, clawGroup);
-      clawArm.position.set(sx * 0.94, -0.62, 0);
-      const clawTip = addShadowMesh(createRoundedBoxGeometry(0.32, 0.20, 0.44, 0.04, 1), safetyOrangeMat, clawGroup);
-      clawTip.position.set(sx * 0.80, -0.92, 0);
+      const clawArm = addShadowMesh(createRoundedBoxGeometry(0.28, 0.78, 0.52, 0.05, 1), safetyOrangeMat, clawGroup);
+      clawArm.position.set(sx * 1.04, -0.66, 0);
+      const clawTip = addShadowMesh(createRoundedBoxGeometry(0.34, 0.22, 0.48, 0.04, 1), safetyOrangeMat, clawGroup);
+      clawTip.position.set(sx * 0.88, -0.98, 0);
     }
 
-    // Active Loading Modular Chalk-White & Safety-Orange Cargo Container gripped by the C-claw (Panel 01!)
+    // Active Loading Modular Chalk-White & Safety-Orange Cargo Container gripped by the C-claw (hovers at y = 5.1..6.6m!)
     const cargoCrate = new THREE.Group();
-    cargoCrate.position.set(0, -1.24, 0);
+    cargoCrate.position.set(0, -1.28, 0);
     cargoCrate.visible = isLoading;
 
-    const crateWhiteCore = addShadowMesh(createRoundedBoxGeometry(1.72, 1.38, 2.86, 0.06, 1), chalkWhiteMat, cargoCrate);
+    const crateWhiteCore = addShadowMesh(createRoundedBoxGeometry(1.88, 1.44, 3.10, 0.06, 1), chalkWhiteMat, cargoCrate);
     crateWhiteCore.position.y = 0;
-    // Safety-Orange perimeter end frames matching Panel 01's lifted container!
-    for (const sz of [-1.28, 1.28]) {
-      const endFrame = addShadowMesh(createRoundedBoxGeometry(1.88, 1.52, 0.36, 0.06, 1), safetyOrangeMat, cargoCrate);
+    for (const sz of [-1.38, 1.38]) {
+      const endFrame = addShadowMesh(createRoundedBoxGeometry(2.04, 1.58, 0.38, 0.06, 1), safetyOrangeMat, cargoCrate);
       endFrame.position.set(0, 0, sz);
     }
-    // Top & bottom orange longitudinal corner rails
-    for (const sx of [-0.84, 0.84]) {
-      const topRail = addShadowMesh(createRoundedBoxGeometry(0.18, 0.20, 2.92, 0.04, 1), safetyOrangeMat, cargoCrate);
-      topRail.position.set(sx, 0.68, 0);
-      const botRail = addShadowMesh(createRoundedBoxGeometry(0.18, 0.20, 2.92, 0.04, 1), safetyOrangeMat, cargoCrate);
-      botRail.position.set(sx, -0.68, 0);
+    for (const sx of [-0.92, 0.92]) {
+      const topRail = addShadowMesh(createRoundedBoxGeometry(0.18, 0.22, 3.16, 0.04, 1), safetyOrangeMat, cargoCrate);
+      topRail.position.set(sx, 0.72, 0);
+      const botRail = addShadowMesh(createRoundedBoxGeometry(0.18, 0.22, 3.16, 0.04, 1), safetyOrangeMat, cargoCrate);
+      botRail.position.set(sx, -0.72, 0);
     }
-    // Crisp dark slate vertical corrugated cargo ribs on container sides
-    for (const sx of [-0.87, 0.87]) {
+    for (const sx of [-0.95, 0.95]) {
       for (let ri = -3; ri <= 3; ri++) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.10, 0.08), darkSlateMat);
-        rib.position.set(sx, 0, ri * 0.32);
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.16, 0.08), darkSlateMat);
+        rib.position.set(sx, 0, ri * 0.35);
         cargoCrate.add(rib);
       }
     }
@@ -27865,81 +28002,74 @@ export class WorldRenderer {
     root.userData.stationCraneRig = { trolley, armPivot, forearm, clawGroup, cargoCrate };
 
     // =========================================================================
-    // 4. SIDE LOGISTICS CARGO BUFFER VAULT + REAR BELT, PIPE & POWER I/O DOCK (Panel 01, 02 & 03!)
+    // 4. SIDE LOGISTICS CARGO BUFFER VAULT + REAR BELT, PIPE & POWER I/O DOCK (x = -8.6 .. -5.0)
     // =========================================================================
-    // Rear Glossy Chalk-White logistics vault section (x = -6.58 .. -3.52, z = -5.85 .. -1.45, y = 0.62 .. 4.35)
-    const vaultWhite = addShadowMesh(createRoundedBoxGeometry(3.04, 3.68, 4.42, 0.22, 2), chalkWhiteMat);
-    vaultWhite.position.set(-5.06, 2.46, -3.65);
+    const vaultWhite = addShadowMesh(createRoundedBoxGeometry(3.65, 4.55, 5.6, 0.24, 2), chalkWhiteMat);
+    vaultWhite.position.set(-6.82, 2.98, -4.45);
 
-    // Front Matte Charcoal-Black armored sloped hood annex (x = -6.54 .. -3.56, z = -1.65 .. +1.25, y = 0.62 .. 4.22, Panel 01 & 03!)
-    const vaultBlack = addShadowMesh(createRoundedBoxGeometry(2.96, 3.54, 2.86, 0.20, 2), matteBlackMat);
-    vaultBlack.position.set(-5.06, 2.38, -0.18);
+    const vaultBlack = addShadowMesh(createRoundedBoxGeometry(3.55, 4.38, 3.5, 0.22, 2), matteBlackMat);
+    vaultBlack.position.set(-6.82, 2.90, -0.05);
 
-    // Clean Chalk-White lower side trim insert on the front dark hood (Panel 01 detail)
-    const hoodWhiteSkirt = addShadowMesh(createRoundedBoxGeometry(3.02, 0.92, 2.32, 0.06, 1), chalkWhiteMat);
-    hoodWhiteSkirt.position.set(-5.06, 1.18, -0.14);
+    const hoodWhiteSkirt = addShadowMesh(createRoundedBoxGeometry(3.62, 1.12, 2.85, 0.06, 1), chalkWhiteMat);
+    hoodWhiteSkirt.position.set(-6.82, 1.38, 0.0);
 
-    // Side "TS-01 // TRAXUS // RAIL TERMINAL" supergraphic plaque facing the rail bay & outer elevation (Panel 03!)
-    const bufPlaqueInner = new THREE.Mesh(new THREE.PlaneGeometry(3.62, 1.82), bufferWallMat);
-    bufPlaqueInner.position.set(-3.52, 2.48, -3.65);
+    const bufPlaqueInner = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), bufferWallMat);
+    bufPlaqueInner.position.set(-4.98, 3.04, -4.45);
     bufPlaqueInner.rotation.y = Math.PI / 2;
     root.add(bufPlaqueInner);
 
-    // 4a. TWO RECESSED SAFETY-ORANGE CONVEYOR BELT INTAKE/OUTPUT CHUTES on outer -X wall (Panel 02!)
-    for (const cz of [-2.45, -0.95]) {
+    // 4a. TWO RECESSED SAFETY-ORANGE CONVEYOR BELT INTAKE/OUTPUT CHUTES on outer -X wall (aligned to lz=2, 3!)
+    for (const cz of [-4.0, -2.0]) {
       const chuteGrp = new THREE.Group();
-      chuteGrp.position.set(-6.60, 2.08, cz);
+      chuteGrp.position.set(-8.66, 2.35, cz);
 
-      // Chunky Safety-Orange outer chute frame & sloped lower lip tray
-      const chuteHood = addShadowMesh(createRoundedBoxGeometry(0.68, 1.24, 1.18, 0.08, 1), safetyOrangeMat, chuteGrp);
-      chuteHood.position.set(-0.24, 0, 0);
-      const chuteThroat = addShadowMesh(new THREE.BoxGeometry(0.54, 0.84, 0.82), matteBlackMat, chuteGrp);
-      chuteThroat.position.set(-0.34, 0.02, 0);
-      const chuteRamp = addShadowMesh(createRoundedBoxGeometry(0.52, 0.16, 0.88, 0.04, 1), darkSlateMat, chuteGrp);
-      chuteRamp.position.set(-0.42, -0.34, 0);
+      const chuteHood = addShadowMesh(createRoundedBoxGeometry(0.76, 1.44, 1.36, 0.08, 1), safetyOrangeMat, chuteGrp);
+      chuteHood.position.set(-0.28, 0, 0);
+      const chuteThroat = addShadowMesh(new THREE.BoxGeometry(0.62, 0.98, 0.96), matteBlackMat, chuteGrp);
+      chuteThroat.position.set(-0.38, 0.02, 0);
+      const chuteRamp = addShadowMesh(createRoundedBoxGeometry(0.58, 0.18, 1.02, 0.04, 1), darkSlateMat, chuteGrp);
+      chuteRamp.position.set(-0.48, -0.40, 0);
       chuteRamp.rotation.z = 0.34;
       root.add(chuteGrp);
     }
 
-    // 4b. TWO CURVED GLOSSY BIO-TEAL PRESSURIZED FLUID PIPE MANIFOLDS on outer -X wall (Panel 02!)
-    for (const pz of [-4.08, -4.92]) {
+    // 4b. TWO CURVED GLOSSY BIO-TEAL PRESSURIZED FLUID PIPE MANIFOLDS on outer -X wall (aligned to lz=5, 6!)
+    for (const pz of [-5.5, -6.6]) {
       const pipeGrp = new THREE.Group();
-      pipeGrp.position.set(-6.58, 0.62, pz);
+      pipeGrp.position.set(-8.64, 0.72, pz);
 
-      // Smooth 90-degree bent cylindrical pressurized fluid pipe rising from foundation deck into the white vault
       const pipeCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.38, 0.0, 0),
-        new THREE.Vector3(-0.38, 1.28, 0),
-        new THREE.Vector3(-0.26, 1.66, 0),
-        new THREE.Vector3(0.14, 1.66, 0),
+        new THREE.Vector3(-0.42, 0.0, 0),
+        new THREE.Vector3(-0.42, 1.56, 0),
+        new THREE.Vector3(-0.28, 2.04, 0),
+        new THREE.Vector3(0.16, 2.04, 0),
       ]);
-      const pipeMesh = addShadowMesh(new THREE.TubeGeometry(pipeCurve, 18, 0.24, 14, false), bioTealPipeMat, pipeGrp);
+      const pipeMesh = addShadowMesh(new THREE.TubeGeometry(pipeCurve, 18, 0.28, 14, false), bioTealPipeMat, pipeGrp);
       pipeMesh.position.set(0, 0, 0);
 
-      // Matte-Black bolted flange collars at floor base & wall entry
-      const baseFlange = addShadowMesh(new THREE.CylinderGeometry(0.32, 0.34, 0.14, 14), matteBlackMat, pipeGrp);
-      baseFlange.position.set(-0.38, 0.07, 0);
-      const wallFlange = addShadowMesh(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 14), matteBlackMat, pipeGrp);
+      const baseFlange = addShadowMesh(new THREE.CylinderGeometry(0.36, 0.38, 0.16, 14), matteBlackMat, pipeGrp);
+      baseFlange.position.set(-0.42, 0.08, 0);
+      const wallFlange = addShadowMesh(new THREE.CylinderGeometry(0.35, 0.35, 0.16, 14), matteBlackMat, pipeGrp);
       wallFlange.rotation.z = Math.PI / 2;
-      wallFlange.position.set(0.02, 1.66, 0);
+      wallFlange.position.set(0.02, 2.04, 0);
 
       root.add(pipeGrp);
     }
 
-    // 4c. TALL SAFETY-ORANGE HIGH-VOLTAGE POWER TERMINAL MAST at rear-outer corner (Panel 02!)
+    // 4c. TALL SAFETY-ORANGE HIGH-VOLTAGE POWER TERMINAL MAST at rear-outer corner
     const pwrGrp = new THREE.Group();
-    pwrGrp.position.set(-6.56, 0.62, -5.82);
+    pwrGrp.position.set(-8.62, 0.72, -7.45);
 
-    const pwrBase = addShadowMesh(createRoundedBoxGeometry(0.68, 0.96, 0.62, 0.06, 1), safetyOrangeMat, pwrGrp);
-    pwrBase.position.set(-0.18, 0.48, 0);
-    const pwrShaft = addShadowMesh(createRoundedBoxGeometry(0.32, 2.25, 0.36, 0.04, 1), darkSlateMat, pwrGrp);
-    pwrShaft.position.set(-0.16, 1.88, 0);
-    const pwrConduit = addShadowMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.0, 10), safetyOrangeMat, pwrGrp);
-    pwrConduit.position.set(-0.32, 1.88, 0);
-    const pwrHead = addShadowMesh(createRoundedBoxGeometry(0.56, 0.62, 0.56, 0.06, 1), safetyOrangeMat, pwrGrp);
-    pwrHead.position.set(-0.18, 3.12, 0);
-    const pwrPin = addShadowMesh(new THREE.CylinderGeometry(0.11, 0.14, 0.24, 10), steelMat, pwrGrp);
-    pwrPin.position.set(-0.18, 3.52, 0);
+    const pwrBase = addShadowMesh(createRoundedBoxGeometry(0.76, 1.12, 0.72, 0.06, 1), safetyOrangeMat, pwrGrp);
+    pwrBase.position.set(-0.22, 0.56, 0);
+    const pwrShaft = addShadowMesh(createRoundedBoxGeometry(0.38, 2.85, 0.42, 0.04, 1), darkSlateMat, pwrGrp);
+    pwrShaft.position.set(-0.20, 2.28, 0);
+    const pwrConduit = addShadowMesh(new THREE.CylinderGeometry(0.075, 0.075, 2.55, 10), safetyOrangeMat, pwrGrp);
+    pwrConduit.position.set(-0.38, 2.28, 0);
+    const pwrHead = addShadowMesh(createRoundedBoxGeometry(0.64, 0.72, 0.64, 0.06, 1), safetyOrangeMat, pwrGrp);
+    pwrHead.position.set(-0.22, 3.82, 0);
+    const pwrPin = addShadowMesh(new THREE.CylinderGeometry(0.12, 0.16, 0.28, 10), steelMat, pwrGrp);
+    pwrPin.position.set(-0.22, 4.26, 0);
     root.add(pwrGrp);
 
     return root;
@@ -28866,6 +28996,448 @@ export class WorldRenderer {
     }
 
     return root;
+  }
+
+  /**
+   * Builds a live world-space TR-00 Maglev Unirail spline mesh matching any `RailSegmentEntity`
+   * (straight, curved, or sloped; ground plinth with Acid-Lime clamps OR elevated viaduct on tapered T-pylons!).
+   * Exact millimeter cross-section alignment with TS-01 built-in station rail and TR-01/TR-02/TR-03 C-clamps.
+   */
+  private createSplineRailMesh(seg: RailSegmentEntity, ghostColor?: string): THREE.Group {
+    const group = new THREE.Group();
+    const isGhost = Boolean(ghostColor);
+    const lenM = Math.max(1.0, getRailSegmentLength(seg, 16));
+    const steps = Math.max(10, Math.min(48, Math.ceil(lenM / 1.45)));
+
+    const ghostMat = isGhost
+      ? new THREE.MeshStandardMaterial({
+          color: ghostColor,
+          emissive: ghostColor,
+          emissiveIntensity: 0.7,
+          transparent: true,
+          opacity: 0.54,
+          depthWrite: false,
+        })
+      : null;
+
+    const concreteMat =
+      ghostMat ?? new THREE.MeshStandardMaterial({ color: '#a7b1bc', roughness: 0.56, metalness: 0.1 });
+    const matteBlackMat =
+      ghostMat ?? new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.48, metalness: 0.36 });
+    const acidLimeMat =
+      ghostMat ??
+      new THREE.MeshStandardMaterial({
+        color: MARATHON_PALETTE.acidLime,
+        emissive: '#3e5206',
+        emissiveIntensity: 0.22,
+        roughness: 0.26,
+        metalness: 0.1,
+      });
+    const safetyOrangeMat =
+      ghostMat ?? new THREE.MeshStandardMaterial({ color: '#ff6a13', roughness: 0.28, metalness: 0.14 });
+    const bioTealGlowMat =
+      ghostMat ??
+      new THREE.MeshStandardMaterial({
+        color: '#6efff4',
+        emissive: '#18d8c0',
+        emissiveIntensity: 2.5,
+        roughness: 0.12,
+      });
+    const pylonChevronMat =
+      ghostMat ??
+      new THREE.MeshStandardMaterial({
+        map: createTR00PylonChevronTexture(),
+        roughness: 0.42,
+        metalness: 0.2,
+      });
+
+    // Sample frames directly from the authoritative headless `evaluateRailSegment(seg, t)` Hermite evaluator!
+    const up = new THREE.Vector3(0, 1, 0);
+    const frames: Array<{ pos: THREE.Vector3; right: THREE.Vector3; upVec: THREE.Vector3; tan: THREE.Vector3 }> = [];
+    for (let s = 0; s <= steps; s++) {
+      const p = evaluateRailSegment(seg, s / steps);
+      const pos = new THREE.Vector3(p.x, p.y, p.z);
+      const tan = new THREE.Vector3(p.tx, p.ty, p.tz).normalize();
+      const right = new THREE.Vector3().crossVectors(up, tan);
+      if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
+      else right.normalize();
+      const upVec = new THREE.Vector3().crossVectors(tan, right).normalize();
+      frames.push({ pos, right, upVec, tan });
+    }
+
+    const sweepLoop = (loop: Array<[number, number]>, mat: THREE.Material, yOff = 0, castShadow = !isGhost) => {
+      const n = loop.length;
+      const positions: number[] = [];
+      const toW = (f: (typeof frames)[number], lx: number, ly: number): [number, number, number] => [
+        f.pos.x + f.right.x * lx + f.upVec.x * (ly + yOff),
+        f.pos.y + f.right.y * lx + f.upVec.y * (ly + yOff),
+        f.pos.z + f.right.z * lx + f.upVec.z * (ly + yOff),
+      ];
+      const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+        positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      };
+      for (let s = 0; s < steps; s++) {
+        const fA = frames[s];
+        const fB = frames[s + 1];
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const pA0 = toW(fA, loop[i][0], loop[i][1]);
+          const pA1 = toW(fA, loop[j][0], loop[j][1]);
+          const pB0 = toW(fB, loop[i][0], loop[i][1]);
+          const pB1 = toW(fB, loop[j][0], loop[j][1]);
+          pushTri(pA0, pA1, pB1);
+          pushTri(pA0, pB1, pB0);
+        }
+      }
+      // Cap both ends cleanly
+      let cx = 0;
+      let cy = 0;
+      for (const [x, y] of loop) {
+        cx += x;
+        cy += y;
+      }
+      cx /= n;
+      cy /= n;
+      const f0 = frames[0];
+      const fN = frames[steps];
+      const c0 = toW(f0, cx, cy);
+      const cN = toW(fN, cx, cy);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        pushTri(c0, toW(f0, loop[j][0], loop[j][1]), toW(f0, loop[i][0], loop[i][1]));
+        pushTri(cN, toW(fN, loop[i][0], loop[i][1]), toW(fN, loop[j][0], loop[j][1]));
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = !isGhost;
+      group.add(mesh);
+    };
+
+    // 1. Concrete TR-00 I-Beam Core (exact RAIL_BEAM_OFFSET_Y = 0.42m .. 1.66m!)
+    const iBeamLoop: Array<[number, number]> = [
+      [-0.48, 0.0],
+      [0.48, 0.0],
+      [0.50, 0.06],
+      [0.50, 0.20],
+      [0.24, 0.30],
+      [0.24, 0.94],
+      [0.54, 1.04],
+      [0.54, 1.20],
+      [0.48, 1.24],
+      [-0.48, 1.24],
+      [-0.54, 1.20],
+      [-0.54, 1.04],
+      [-0.24, 0.94],
+      [-0.24, 0.30],
+      [-0.50, 0.20],
+      [-0.50, 0.06],
+    ];
+    sweepLoop(iBeamLoop, concreteMat, RAIL_BEAM_OFFSET_Y);
+
+    // 2. Dark Matte-Black Stator Webs + Glowing Bio-Teal Top Spine & Twin Side Levitation Rails
+    for (const sx of [-1, 1] as const) {
+      const webLoop: Array<[number, number]> =
+        sx > 0
+          ? [
+              [0.23, 0.28],
+              [0.34, 0.28],
+              [0.34, 0.94],
+              [0.23, 0.94],
+            ]
+          : [
+              [-0.34, 0.28],
+              [-0.23, 0.28],
+              [-0.23, 0.94],
+              [-0.34, 0.94],
+            ];
+      sweepLoop(webLoop, matteBlackMat, RAIL_BEAM_OFFSET_Y, false);
+
+      const sideCyanLoop: Array<[number, number]> =
+        sx > 0
+          ? [
+              [0.34, 0.90],
+              [0.44, 0.90],
+              [0.44, 0.97],
+              [0.34, 0.97],
+            ]
+          : [
+              [-0.44, 0.90],
+              [-0.34, 0.90],
+              [-0.34, 0.97],
+              [-0.44, 0.97],
+            ];
+      sweepLoop(sideCyanLoop, bioTealGlowMat, RAIL_BEAM_OFFSET_Y, false);
+    }
+
+    const topSpineLoop: Array<[number, number]> = [
+      [-0.12, 1.22],
+      [0.12, 1.22],
+      [0.12, 1.27],
+      [-0.12, 1.27],
+    ];
+    sweepLoop(topSpineLoop, bioTealGlowMat, RAIL_BEAM_OFFSET_Y, false);
+
+    // 3. Ground Anchor Plinth + Low-Profile Acid-Lime Stator Clamps OR Elevated Viaduct T-Pylons!
+    if (seg.style === 'ground') {
+      // Swept beveled Matte-Black ground anchor plinth with subterranean skirt (-0.8m) so hilly ground never gaps
+      const plinthLoop: Array<[number, number]> = [
+        [-1.88, -0.8],
+        [1.88, -0.8],
+        [1.88, 0.22],
+        [1.66, 0.42],
+        [-1.66, 0.42],
+        [-1.88, 0.22],
+      ];
+      sweepLoop(plinthLoop, matteBlackMat, 0);
+
+      if (!isGhost) {
+        const clampCount = Math.max(2, Math.round(lenM / 6.0));
+        for (let ci = 0; ci < clampCount; ci++) {
+          const u = (ci + 0.5) / clampCount;
+          const p = evaluateRailSegment(seg, u);
+          const cg = new THREE.Group();
+          cg.position.set(p.x, p.y + RAIL_BEAM_OFFSET_Y, p.z);
+          cg.rotation.y = p.yaw;
+          for (const sx of [-1, 1]) {
+            const shoe = new THREE.Mesh(createRoundedBoxGeometry(0.62, 0.13, 0.86, 0.03, 1), acidLimeMat);
+            shoe.position.set(sx * 0.76, 0.065, 0);
+            cg.add(shoe);
+            const jaw = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.17, 0.72, 0.03, 1), acidLimeMat);
+            jaw.position.set(sx * 0.50, 0.095, 0);
+            cg.add(jaw);
+          }
+          group.add(cg);
+        }
+      }
+    } else if (seg.style === 'viaduct') {
+      // Tapered brutalist concrete/black viaduct T-pylons dropping straight to terrain with Safety-Orange collars!
+      const pierCount = Math.max(2, Math.round(lenM / 11.5) + 1);
+      for (let pi = 0; pi < pierCount; pi++) {
+        const u = pierCount === 1 ? 0.5 : 0.12 + (pi / (pierCount - 1)) * 0.76;
+        const p = evaluateRailSegment(seg, u);
+        const terrainY = getTerrainHeight(p.x, p.z) - 1.2;
+        const pierH = Math.max(1.2, p.y + RAIL_BEAM_OFFSET_Y - terrainY);
+        const pierGrp = new THREE.Group();
+        pierGrp.position.set(p.x, terrainY, p.z);
+        pierGrp.rotation.y = p.yaw;
+
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 1.32, pierH, 4), matteBlackMat);
+        shaft.rotation.y = Math.PI / 4;
+        shaft.scale.set(1.02, 1, 0.72);
+        shaft.position.y = pierH * 0.5;
+        shaft.castShadow = !isGhost;
+        pierGrp.add(shaft);
+
+        const spine = new THREE.Mesh(createRoundedBoxGeometry(0.54, Math.max(0.6, pierH - 0.35), 1.12, 0.05, 1), concreteMat);
+        spine.position.y = pierH * 0.5;
+        pierGrp.add(spine);
+
+        // Safety-Orange load-bearing saddle collar (strictly below train C-clamp underside!)
+        const saddle = new THREE.Mesh(createRoundedBoxGeometry(1.56, 0.34, 1.20, 0.05, 1), safetyOrangeMat);
+        saddle.position.y = pierH - 0.14;
+        pierGrp.add(saddle);
+
+        if (!isGhost) {
+          const footY = Math.max(0.28, getTerrainHeight(p.x, p.z) - terrainY + 0.24);
+          const chev = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.44, 1.44), pylonChevronMat);
+          chev.position.y = footY;
+          pierGrp.add(chev);
+        }
+        group.add(pierGrp);
+      }
+    }
+
+    if (!isGhost) {
+      group.userData.railSegId = seg.id;
+      optimizeStaticGroup(group, false);
+      group.userData.railSegId = seg.id;
+    }
+    return group;
+  }
+
+  private syncRailSegments(
+    state: WorldState,
+    timeSec: number,
+    dismantleTarget: { key: string; progress: number } | null
+  ): void {
+    const segs = state.railSegments ?? [];
+    const activeIds = new Set<string>();
+    for (const seg of segs) {
+      if (seg.style === 'station') continue; // TS-01 renders its own built-in TR-00 rail
+      activeIds.add(seg.id);
+      const geomSig = `${seg.startX.toFixed(2)},${seg.startY.toFixed(2)},${seg.startZ.toFixed(2)}_${seg.endX.toFixed(2)},${seg.endY.toFixed(2)},${seg.endZ.toFixed(2)}_${seg.style}`;
+      let grp = this.railSegmentMeshes.get(seg.id);
+      if (grp && grp.userData.geomSig !== geomSig) {
+        this.scene.remove(grp);
+        grp = undefined;
+      }
+      if (!grp) {
+        grp = this.createSplineRailMesh(seg);
+        grp.userData.geomSig = geomSig;
+        this.scene.add(grp);
+        this.railSegmentMeshes.set(seg.id, grp);
+      }
+      if (
+        dismantleTarget &&
+        (dismantleTarget.key === seg.id || dismantleTarget.key === `rail:${seg.id}`) &&
+        dismantleTarget.progress > 0.01
+      ) {
+        const amp = 0.02 + dismantleTarget.progress * 0.05;
+        grp.position.set(Math.sin(timeSec * 58) * amp, 0, Math.cos(timeSec * 52) * amp);
+      } else {
+        grp.position.set(0, 0, 0);
+      }
+    }
+    for (const [id, grp] of this.railSegmentMeshes) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(grp);
+        this.railSegmentMeshes.delete(id);
+      }
+    }
+  }
+
+  private syncTrainCars(
+    state: WorldState,
+    timeSec: number,
+    dismantleTarget: { key: string; progress: number } | null
+  ): void {
+    const cars = state.trainCars ?? [];
+    const activeIds = new Set<string>();
+    for (const car of cars) {
+      activeIds.add(car.id);
+      let entry = this.trainCarMeshes.get(car.id);
+      if (!entry || entry.carType !== car.carType) {
+        if (entry) this.scene.remove(entry.group);
+        const grp =
+          car.carType === 'train_locomotive'
+            ? this.createMaglevLocomotiveMesh({ includeCutawayBeam: false, castShadows: true })
+            : car.carType === 'train_solid_car'
+              ? this.createMaglevSolidCarMesh({ includeCutawayBeam: false, castShadows: true, hatchOpen: 0 })
+              : this.createMaglevLiquidCarMesh({ includeCutawayBeam: false, castShadows: true });
+        grp.userData.trainCarId = car.id;
+        grp.rotation.order = 'YXZ';
+        this.scene.add(grp);
+        entry = { group: grp, carType: car.carType };
+        this.trainCarMeshes.set(car.id, entry);
+      }
+      let jx = 0;
+      let jz = 0;
+      if (dismantleTarget && dismantleTarget.key === `train:${car.id}` && dismantleTarget.progress > 0.01) {
+        const amp = 0.025 + dismantleTarget.progress * 0.06;
+        jx = Math.sin(timeSec * 58) * amp;
+        jz = Math.cos(timeSec * 52) * amp;
+      }
+      entry.group.position.set(car.x + jx, car.y + RAIL_BEAM_OFFSET_Y, car.z + jz);
+      entry.group.rotation.y = car.yaw;
+      entry.group.rotation.x = car.pitch;
+    }
+    for (const [id, entry] of this.trainCarMeshes) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(entry.group);
+        this.trainCarMeshes.delete(id);
+      }
+    }
+  }
+
+  private syncRailRunPreview(preview: RailRunPreview | null): void {
+    if (!preview || (!preview.segment && !preview.anchorPos)) {
+      if (this.railRunPreviewGroup) {
+        this.railRunPreviewGroup.visible = false;
+      }
+      this.lastRailPreviewSig = '';
+      return;
+    }
+    const s = preview.segment;
+    const a = preview.anchorPos;
+    const sig = s
+      ? `seg:${s.startX.toFixed(2)},${s.startY.toFixed(2)},${s.startZ.toFixed(2)}->${s.endX.toFixed(2)},${s.endY.toFixed(2)},${s.endZ.toFixed(2)}:${s.style}:${preview.valid}`
+      : `anc:${a!.x.toFixed(2)},${a!.y.toFixed(2)},${a!.z.toFixed(2)}:${a!.snapped}:${preview.valid}`;
+    if (sig !== this.lastRailPreviewSig) {
+      this.lastRailPreviewSig = sig;
+      if (this.railRunPreviewGroup) {
+        this.scene.remove(this.railRunPreviewGroup);
+      }
+      const grp = new THREE.Group();
+      const tint = preview.valid ? MARATHON_PALETTE.bioTeal : MARATHON_PALETTE.crimson;
+      if (s) {
+        grp.add(this.createSplineRailMesh(s, tint));
+      }
+      if (a) {
+        const ringColor = a.snapped ? MARATHON_PALETTE.acidLime : tint;
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.95, 1.35, 24),
+          new THREE.MeshBasicMaterial({
+            color: ringColor,
+            transparent: true,
+            opacity: 0.9,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(a.x, a.y + RAIL_BEAM_OFFSET_Y + 0.65, a.z);
+        grp.add(ring);
+      }
+      this.railRunPreviewGroup = grp;
+      this.scene.add(grp);
+    }
+    if (this.railRunPreviewGroup) {
+      this.railRunPreviewGroup.visible = true;
+    }
+  }
+
+  private syncTrainCarGhost(ghost: TrainCarGhostPreview | null): void {
+    if (!ghost) {
+      if (this.trainCarGhostGroup) this.trainCarGhostGroup.visible = false;
+      return;
+    }
+    if (!this.trainCarGhostGroup || this.trainCarGhostType !== ghost.carType) {
+      if (this.trainCarGhostGroup) this.scene.remove(this.trainCarGhostGroup);
+      const grp =
+        ghost.carType === 'train_locomotive'
+          ? this.createMaglevLocomotiveMesh({ includeCutawayBeam: false, castShadows: false })
+          : ghost.carType === 'train_solid_car'
+            ? this.createMaglevSolidCarMesh({ includeCutawayBeam: false, castShadows: false, hatchOpen: 0 })
+            : this.createMaglevLiquidCarMesh({ includeCutawayBeam: false, castShadows: false });
+      grp.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          const m = o as THREE.Mesh;
+          m.castShadow = false;
+          m.receiveShadow = false;
+          m.material = new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.bioTeal,
+            emissive: MARATHON_PALETTE.bioTeal,
+            emissiveIntensity: 0.65,
+            transparent: true,
+            opacity: 0.52,
+            depthWrite: false,
+          });
+        }
+      });
+      grp.rotation.order = 'YXZ';
+      this.trainCarGhostGroup = grp;
+      this.trainCarGhostType = ghost.carType;
+      this.scene.add(grp);
+    }
+    const tint = !ghost.valid
+      ? MARATHON_PALETTE.crimson
+      : ghost.coupled
+        ? MARATHON_PALETTE.acidLime
+        : MARATHON_PALETTE.bioTeal;
+    this.trainCarGhostGroup.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        mat.color.set(tint);
+        mat.emissive.set(tint);
+      }
+    });
+    this.trainCarGhostGroup.visible = true;
+    this.trainCarGhostGroup.position.set(ghost.x, ghost.y + RAIL_BEAM_OFFSET_Y, ghost.z);
+    this.trainCarGhostGroup.rotation.y = ghost.yaw;
+    this.trainCarGhostGroup.rotation.x = ghost.pitch;
   }
 
   /**

@@ -45,6 +45,8 @@ export interface TargetTile {
   floraId?: string;
   chunkProp?: ChunkPropHitMeta;
   ziplineId?: string;
+  railSegId?: string;
+  trainCarId?: string;
   structureKey?: string;
   structureHit?: StructureHitInfo;
   hitX?: number;
