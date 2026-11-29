@@ -77,8 +77,8 @@ export const SFX_MANIFEST = {
   sfx_structure_repair: { file: 'audio/sfx_structure_repair.mp3', bus: 'sfx', gain: 0.72, refDist: 10, maxDist: 40, minIntervalSec: 0.18, pitchJitter: 0.05 },
 
   // 2. Player Movement, Suit & Survival
-  sfx_footstep_dirt: { file: 'audio/sfx_footstep_dirt.mp3', bus: 'sfx', gain: 0.28, minIntervalSec: 0.16, pitchJitter: 0.1 },
-  sfx_footstep_metal: { file: 'audio/sfx_footstep_metal.mp3', bus: 'sfx', gain: 0.3, minIntervalSec: 0.16, pitchJitter: 0.09 },
+  sfx_footstep_dirt: { file: 'audio/sfx_footstep_dirt.mp3', bus: 'sfx', gain: 0.28, minIntervalSec: 0.3, pitchJitter: 0.1 },
+  sfx_footstep_metal: { file: 'audio/sfx_footstep_metal.mp3', bus: 'sfx', gain: 0.3, minIntervalSec: 0.3, pitchJitter: 0.09 },
   sfx_player_jump: { file: 'audio/sfx_player_jump.mp3', bus: 'sfx', gain: 0.42, minIntervalSec: 0.15, pitchJitter: 0.05 },
   sfx_player_land: { file: 'audio/sfx_player_land.mp3', bus: 'sfx', gain: 0.52, minIntervalSec: 0.14, pitchJitter: 0.06 },
   sfx_ladder_step: { file: 'audio/sfx_ladder_step.mp3', bus: 'sfx', gain: 0.36, minIntervalSec: 0.16, pitchJitter: 0.08 },
@@ -841,10 +841,10 @@ export class ForgeGridAudioEngine {
         this.footstepDist = 0;
       }
 
-      // Footsteps on terrain vs factory metal decks
+      // Footsteps on terrain vs factory metal decks (calibrated to 7.5 m/s walk ~1.9 steps/s & 13 m/s sprint ~2.65 steps/s)
       if (move.onGround && !move.climbingLadder && !move.ridingZipline && horizStep > 0.002 && horizStep < 2.5) {
         this.footstepDist += horizStep;
-        const stepStride = move.moveSpeed > 9.5 ? 2.45 : 1.95;
+        const stepStride = move.moveSpeed > 9.5 ? 4.9 : 3.9;
         if (this.footstepDist >= stepStride) {
           this.footstepDist = 0;
           const feetY = py - 1.65;
@@ -858,10 +858,10 @@ export class ForgeGridAudioEngine {
         }
       }
 
-      // Industrial ladder rungs
+      // Industrial ladder rungs (5.0 m/s climb ~3.0 rungs/s)
       if (move.climbingLadder && vertStep > 0.003 && vertStep < 1.5) {
         this.ladderDist += vertStep;
-        if (this.ladderDist >= 0.72) {
+        if (this.ladderDist >= 1.65) {
           this.ladderDist = 0;
           this.play('sfx_ladder_step');
         }
