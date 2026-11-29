@@ -6326,3 +6326,204 @@ export function createTR02FillBarTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+// ============================================================================
+// MAGLEV UNIRAIL LOGISTICS — TS-01 FREIGHT STATION SUPERGRAPHIC TEXTURES
+// Matches .agents/style-references/concept_ts01_maglev_station.jpg 1:1
+// ============================================================================
+
+/**
+ * Generates the overhead Chalk-White portal crossbeam fascia with oversized "TS-01" Swiss lettering
+ * and subtle registration marks (Panels 01 & 04 Front).
+ */
+export function createTS01PortalHeaderTexture(): THREE.CanvasTexture {
+  const key = 'ts01_portal_header_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Crisp subtle framing line
+  ctx.strokeStyle = 'rgba(24, 28, 36, 0.16)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+
+  // Giant bold geometric "TS-01" centered cleanly across the header fascia
+  ctx.fillStyle = '#181c23';
+  ctx.font = '900 156px "Arial Black", Impact, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TS-01', W * 0.5, H * 0.52);
+
+  // Subtle corner registration "+" & micro dots
+  ctx.fillStyle = 'rgba(24, 28, 36, 0.45)';
+  for (const px of [44, W - 44]) {
+    ctx.fillRect(px - 10, 34 - 2, 20, 4);
+    ctx.fillRect(px - 2, 34 - 10, 4, 20);
+  }
+  drawMicroDotCluster(ctx, W - 128, H - 46, 6, 2, 8, 'rgba(24, 28, 36, 0.4)', 23);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the iconic vertical TRAXUS // RAIL TERMINAL dark graphic badge with angled rail emblem
+ * mounted on both outer flanks of the TS-01 Chalk-White portal legs (Panels 01, 02 & 03).
+ */
+export function createTS01PillarEmblemTexture(): THREE.CanvasTexture {
+  const key = 'ts01_pillar_emblem_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Bold Matte-Black vertical emblem block with crisp white angled track stripes (exact Panel 01–03 graphic!)
+  const bx = 34;
+  const by = 40;
+  const bw = W - 68;
+  const bh = 250;
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(bx, by, bw, bh);
+
+  // White diagonal split-rail emblem inside the dark rectangle
+  ctx.fillStyle = '#eceff2';
+  ctx.beginPath();
+  ctx.moveTo(bx + 26, by + bh - 18);
+  ctx.lineTo(bx + 62, by + bh - 18);
+  ctx.lineTo(bx + bw - 68, by + 18);
+  ctx.lineTo(bx + bw - 104, by + 18);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(bx + 84, by + bh - 18);
+  ctx.lineTo(bx + 114, by + bh - 18);
+  ctx.lineTo(bx + bw - 18, by + 18);
+  ctx.lineTo(bx + bw - 48, by + 18);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp vertical accent bar on left inside emblem
+  ctx.fillRect(bx + 18, by + 18, 18, 128);
+
+  // Crisp Swiss typography underneath: "TRAXUS" + "// RAIL TERMINAL"
+  ctx.fillStyle = '#181c23';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 44px "Arial Black", Impact, sans-serif';
+  ctx.fillText('TRAXUS', W * 0.5, by + bh + 54);
+  ctx.font = '800 18px Consolas, "Courier New", monospace';
+  ctx.fillStyle = '#343e4c';
+  ctx.fillText('// RAIL TERMINAL', W * 0.5, by + bh + 98);
+
+  // Subtle bottom registration line & micro dots
+  ctx.fillStyle = 'rgba(24, 28, 36, 0.35)';
+  ctx.fillRect(bx, H - 56, bw, 4);
+  drawMicroDotCluster(ctx, bx, H - 40, 8, 2, 7, 'rgba(24, 28, 36, 0.42)', 17);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the side Chalk-White logistics buffer vault fascia ("TS-01 // TRAXUS // RAIL TERMINAL", Panel 03).
+ */
+export function createTS01BufferWallTexture(): THREE.CanvasTexture {
+  const key = 'ts01_buffer_wall_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(24, 28, 36, 0.2)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, W - 4, H - 4);
+
+  ctx.fillStyle = '#181c23';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 112px "Arial Black", Impact, sans-serif';
+  ctx.fillText('TS-01', W * 0.5, H * 0.44);
+
+  ctx.font = '800 24px Consolas, "Courier New", monospace';
+  ctx.fillStyle = '#2d3744';
+  ctx.fillText('TRAXUS // RAIL TERMINAL', W * 0.5, H * 0.77);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the smooth Brutalist Concrete platform apron decal bearing bold "BAY-01" stencil (Panel 01 & 04 Top-Down).
+ */
+export function createTS01BayDeckTexture(): THREE.CanvasTexture {
+  const key = 'ts01_bay_deck_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#9aa4ae';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle expansion slab seams
+  ctx.strokeStyle = 'rgba(26, 32, 40, 0.24)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+
+  // Giant stark charcoal-black "BAY-01" platform stencil
+  ctx.fillStyle = '#242c36';
+  ctx.font = '900 118px "Arial Black", Impact, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BAY-01', W * 0.5, H * 0.52);
+
+  // Crisp directional indicator line
+  ctx.fillStyle = '#242c36';
+  ctx.fillRect(42, H - 30, W - 84, 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

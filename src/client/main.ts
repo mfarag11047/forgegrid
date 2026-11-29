@@ -150,13 +150,19 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     const heroAz = Number(searchParams.get('az') ?? '-34');
     const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
-  } else if (targetSpec.startsWith('prop:') || targetSpec === 'train_locomotive' || targetSpec === 'train_solid_car') {
+  } else if (
+    targetSpec.startsWith('prop:') ||
+    targetSpec === 'train_locomotive' ||
+    targetSpec === 'train_solid_car' ||
+    targetSpec === 'train_station'
+  ) {
     const propKind = (targetSpec.startsWith('prop:') ? targetSpec.slice(5) : targetSpec) as
       | 'salvage_crate'
       | 'missile_friendly'
       | 'missile_uesc'
       | 'train_locomotive'
-      | 'train_solid_car';
+      | 'train_solid_car'
+      | 'train_station';
     const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
     const propMeta: Record<string, { code: string; name: string }> = {
       salvage_crate: { code: 'SLV-50', name: '50% Salvage Recovery Crate' },
@@ -164,6 +170,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       missile_uesc: { code: 'UESC-01', name: 'UESC Hostile Strategic Missile' },
       train_locomotive: { code: 'TR-01', name: 'TRAXUS Maglev Unirail Locomotive' },
       train_solid_car: { code: 'TR-02', name: 'TRAXUS Maglev Solid Cargo Car' },
+      train_station: { code: 'TS-01', name: 'TRAXUS Maglev Freight Station' },
     };
     codeBadge = propMeta[propKind]?.code ?? 'PROP';
     titleText = propMeta[propKind]?.name ?? propKind;
