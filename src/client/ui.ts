@@ -121,6 +121,7 @@ import {
   WorldMapTracker,
 } from '../shared/worldMap';
 import { MapHoverInfo, MapLayerVisibility, WorldMapRenderer } from './worldMapCanvas';
+import { AudioBus, audioEngine } from './audio';
 
 export type RunnerHubTab = 'inventory' | 'map' | 'saves';
 
@@ -524,11 +525,13 @@ export class GameUI {
           targetX: wx,
           targetZ: wz,
         });
+        if (res.ok) audioEngine.play('sfx_unit_select_order');
         if (res.message) this.showToast(res.message);
         this.lastMapSidebarSig = '';
         this.renderMapSidebar();
       },
       (selectedCount) => {
+        if (selectedCount > 0) audioEngine.play('sfx_unit_select_order', { volume: 0.72, rate: 1.08 });
         this.updateMapSquadButtons(selectedCount);
         this.lastMapSidebarSig = '';
         this.renderMapSidebar();
@@ -541,6 +544,7 @@ export class GameUI {
           targetZ: wz,
           salvoCount: 3,
         });
+        if (res.ok) audioEngine.play('sfx_map_waypoint');
         if (res.message) this.showToast(res.message);
         this.lastMapSidebarSig = '';
         this.renderMapSidebar();
@@ -561,6 +565,7 @@ export class GameUI {
         });
         if (res.message) this.showToast(res.message);
         if (res.ok) {
+          audioEngine.play('sfx_map_waypoint');
           this.mapRenderer.setMissileTargetMode(false);
         }
         this.lastMapSidebarSig = '';
@@ -583,6 +588,20 @@ export class GameUI {
         this.onModalChange(this.isAnyModalOpen());
       });
     }
+
+    // Compact Marathon Top-Bar Audio Mixer + Delegated UI Button Click Audio
+    this.initAudioMixerUi();
+    document.addEventListener(
+      'click',
+      (ev) => {
+        const target = ev.target as HTMLElement | null;
+        if (!target) return;
+        const btn = target.closest('button, .hotbar-slot, .hand-eq-slot, .hub-tab-btn') as HTMLElement | null;
+        if (!btn || btn.hasAttribute('disabled') || btn.classList.contains('recipe-action-btn')) return;
+        audioEngine.play('sfx_ui_click');
+      },
+      { passive: true }
+    );
 
     const boxSelectBtn = document.getElementById('map-btn-box-select');
     if (boxSelectBtn) {
@@ -1472,7 +1491,85 @@ export class GameUI {
     this.mapHudExploredEl.textContent = `RECON ${pct}%`;
   }
 
+  private initAudioMixerUi(): void {
+    const btn = document.getElementById('audio-mixer-btn');
+    const pop = document.getElementById('audio-popover');
+    const muteBtn = document.getElementById('audio-mute-toggle');
+    const masterEl = document.getElementById('vol-master') as HTMLInputElement | null;
+    const masterVal = document.getElementById('vol-master-val');
+    const busConfigs: Array<{ bus: AudioBus; inputId: string; valId: string }> = [
+      { bus: 'sfx', inputId: 'vol-sfx', valId: 'vol-sfx-val' },
+      { bus: 'machines', inputId: 'vol-machines', valId: 'vol-machines-val' },
+      { bus: 'ambience', inputId: 'vol-ambience', valId: 'vol-ambience-val' },
+      { bus: 'ui', inputId: 'vol-ui', valId: 'vol-ui-val' },
+    ];
+
+    const syncUi = () => {
+      const s = audioEngine.getSettings();
+      const masterPct = Math.round(s.master * 100);
+      if (btn) {
+        btn.textContent = s.muted ? '🔇 MUTE' : `🔊 ${masterPct}%`;
+        btn.classList.toggle('muted', s.muted);
+      }
+      if (muteBtn) {
+        muteBtn.textContent = s.muted ? 'UNMUTE [M]' : 'MUTE [M]';
+        muteBtn.classList.toggle('muted', s.muted);
+      }
+      if (masterEl) masterEl.value = String(masterPct);
+      if (masterVal) masterVal.textContent = `${masterPct}%`;
+      for (const cfg of busConfigs) {
+        const pct = Math.round(s[cfg.bus] * 100);
+        const inp = document.getElementById(cfg.inputId) as HTMLInputElement | null;
+        const val = document.getElementById(cfg.valId);
+        if (inp) inp.value = String(pct);
+        if (val) val.textContent = `${pct}%`;
+      }
+    };
+
+    syncUi();
+    audioEngine.onSettingsChange(syncUi);
+
+    if (btn && pop) {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        audioEngine.unlock();
+        pop.classList.toggle('hidden');
+      });
+      pop.addEventListener('click', (ev) => ev.stopPropagation());
+      document.addEventListener('click', (ev) => {
+        if (pop.classList.contains('hidden')) return;
+        const t = ev.target as Node | null;
+        if (t && !pop.contains(t) && t !== btn) {
+          pop.classList.add('hidden');
+        }
+      });
+    }
+
+    if (muteBtn) {
+      muteBtn.addEventListener('click', () => {
+        audioEngine.unlock();
+        audioEngine.toggleMute();
+      });
+    }
+    if (masterEl) {
+      masterEl.addEventListener('input', () => {
+        audioEngine.unlock();
+        audioEngine.setMasterVolume(Number(masterEl.value) / 100);
+      });
+    }
+    for (const cfg of busConfigs) {
+      const inp = document.getElementById(cfg.inputId) as HTMLInputElement | null;
+      if (inp) {
+        inp.addEventListener('input', () => {
+          audioEngine.unlock();
+          audioEngine.setBusVolume(cfg.bus, Number(inp.value) / 100);
+        });
+      }
+    }
+  }
+
   private onMapWaypointChanged(wp: MapWaypoint | null): void {
+    audioEngine.play('sfx_map_waypoint');
     this.lastMapSidebarSig = '';
     this.renderMapSidebar();
     if (wp) {
@@ -4135,6 +4232,7 @@ export class GameUI {
             playerId: this.transport.localPlayerId,
             recipeId: r.id,
           });
+          if (res.ok) audioEngine.play('sfx_hand_craft');
           if (res.message) this.showToast(res.message);
           this.lastDirectorySig = '';
           this.renderDirectoryModal(this.transport.getWorldState());
@@ -4395,6 +4493,7 @@ export class GameUI {
           playerId: this.transport.localPlayerId,
           recipeId: r.id,
         });
+        if (res.ok) audioEngine.play('sfx_hand_craft');
         if (res.message) this.showToast(res.message);
         this.lastInspectorSig = '';
         this.renderInspector(this.transport.getWorldState());

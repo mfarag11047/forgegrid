@@ -21,6 +21,20 @@
           <span id="dev-faction-pill" class="badge dev-pill-uesc hidden">☠ ACTING AS: UESC</span>
           <span class="badge">LOCAL SIM • 20Hz</span>
           <span id="input-mode-badge" class="badge input-badge kbm">KB/M</span>
+          <button id="audio-mixer-btn" class="badge audio-mixer-btn" type="button" title="Audio Mixer & Volume [M to Mute]">
+            🔊 78%
+          </button>
+        </div>
+        <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Audio Mixer">
+          <div class="audio-pop-head">
+            <span>// AUDIO MIXER</span>
+            <button id="audio-mute-toggle" class="audio-mute-btn" type="button">MUTE [M]</button>
+          </div>
+          <label class="audio-row"><span>MASTER</span><input id="vol-master" type="range" min="0" max="100" value="78" /><em id="vol-master-val">78%</em></label>
+          <label class="audio-row"><span>SFX / COMBAT</span><input id="vol-sfx" type="range" min="0" max="100" value="85" /><em id="vol-sfx-val">85%</em></label>
+          <label class="audio-row"><span>MACHINES</span><input id="vol-machines" type="range" min="0" max="100" value="55" /><em id="vol-machines-val">55%</em></label>
+          <label class="audio-row"><span>AMBIENCE</span><input id="vol-ambience" type="range" min="0" max="100" value="50" /><em id="vol-ambience-val">50%</em></label>
+          <label class="audio-row"><span>UI / ALERTS</span><input id="vol-ui" type="range" min="0" max="100" value="70" /><em id="vol-ui-val">70%</em></label>
         </div>
         <div id="stats-bar">
           <span id="stat-gas" class="badge hidden" style="background:#263014;color:#d9f99d;border-color:#a3e635">☣ TOXIC GAS</span>

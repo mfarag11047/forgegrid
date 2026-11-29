@@ -164,6 +164,10 @@ export class FirstPersonController {
     return this.onGround;
   }
 
+  public get verticalVelocity(): number {
+    return this.velocityY;
+  }
+
   public get climbingLadder(): boolean {
     return this.activeLadder !== null;
   }

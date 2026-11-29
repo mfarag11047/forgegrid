@@ -42,6 +42,7 @@ import {
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT } from '../shared/collision';
 import { getBuildingMaxHp, getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
+import { computePlayerRadiationExposure } from '../shared/radiation';
 import { LocalTransport } from '../shared/transport';
 import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
 import {
@@ -67,6 +68,7 @@ import {
 } from '../shared/zipline';
 import { ChunkPropHitMeta } from './chunkStreamer';
 import { FirstPersonController, TargetTile } from './controller';
+import { audioEngine } from './audio';
 import { InputDeviceManager } from './gamepad';
 import { mountItemShowcase } from './itemMeshes';
 import {
@@ -1143,6 +1145,7 @@ function saveToSlot(opts: {
     return false;
   }
   if (!opts.silent) {
+    audioEngine.play('sfx_save_confirm');
     ui.showToast(`💾 Saved "${envelope.meta.name}" (P${envelope.meta.orbitalPhase} • ${envelope.meta.buildingCount} Bldgs)`);
   }
   return true;
@@ -1152,6 +1155,7 @@ function applyLoadedEnvelope(envelope: SaveStateEnvelope, opts?: { silent?: bool
   transport.loadWorldState(envelope.worldState);
   worldMap.importSnapshot(envelope.mapState);
   renderer.resetForWorldReload();
+  audioEngine.resetWorldTracking();
 
   const nextState = transport.getWorldState();
   const lp = nextState.players[transport.localPlayerId];
@@ -1208,6 +1212,7 @@ function startFreshRun(mode: GameMode): void {
   transport.resetWorld(mode, 'Pioneer');
   worldMap.reset();
   renderer.resetForWorldReload();
+  audioEngine.resetWorldTracking();
 
   const nextState = transport.getWorldState();
   const lp = nextState.players[transport.localPlayerId];
@@ -1385,6 +1390,7 @@ function cycleTool(delta: -1 | 1): void {
 }
 
 function rotateBuildDir(): void {
+  audioEngine.play('sfx_build_snap');
   if (activeTool !== 'interact' && activeTool !== 'dismantle' && activeTool !== 'wire' && isBeltType(activeTool) && beltDragStart) {
     beltCurveFlip = beltCurveFlip === 0 ? 1 : 0;
     ui.showToast(beltCurveFlip === 0 ? 'Belt curve: Default' : 'Belt curve: Flipped');
@@ -1411,6 +1417,7 @@ function rotateBuildDir(): void {
 
 function performMineStrike(gx: number, gz: number): void {
   renderer.viewmodel.triggerAction('mine');
+  audioEngine.play('sfx_chisel_mine_rock');
   const res = transport.sendCommand({
     type: 'HAND_MINE',
     playerId: transport.localPlayerId,
@@ -1434,6 +1441,9 @@ function performMineStrike(gx: number, gz: number): void {
 
 function performFloraStrike(floraId: string): void {
   renderer.viewmodel.triggerAction('mine');
+  const fl = transport.getWorldState().flora[floraId];
+  const isWood = !fl || fl.kind === 'tree' || fl.kind === 'bush';
+  audioEngine.play(isWood ? 'sfx_chisel_chop_wood' : 'sfx_chisel_mine_rock');
   const res = transport.sendCommand({
     type: 'HARVEST_FLORA',
     playerId: transport.localPlayerId,
@@ -1444,6 +1454,7 @@ function performFloraStrike(floraId: string): void {
 
 function performChunkPropStrike(prop: ChunkPropHitMeta, hitX?: number, hitY?: number, hitZ?: number): void {
   renderer.viewmodel.triggerAction('mine');
+  audioEngine.play(prop.kind === 'boulder' ? 'sfx_chisel_mine_rock' : 'sfx_chisel_chop_wood');
   const sparkColor =
     prop.kind === 'boulder'
       ? '#cbd5e1'
@@ -1483,6 +1494,7 @@ function shouldHitEntitiesForActiveTool(): boolean | 'buildings' {
 
 function performScannerPing(state: WorldState): void {
   renderer.viewmodel.triggerAction('scan');
+  audioEngine.play('sfx_telemetry_scan');
   const origin = renderer.viewmodel.getScannerOriginWorldPos();
   const px = origin.x;
   const pz = origin.z;
@@ -1933,6 +1945,7 @@ function performPrimaryAction(): void {
         .clone()
         .set(preview.endX, preview.endY + ZIPLINE_POST_HEIGHT, preview.endZ);
       renderer.viewmodel.triggerAction('zipline_deploy');
+      audioEngine.play('sfx_zipline_deploy');
       renderer.spawnWeaponTracer(muzzlePos, endHead, '#22d3ee', 0.036);
       renderer.spawnWeaponTracer(muzzlePos, endHead, '#ecfeff', 0.014);
       renderer.spawnImpactSparks(endHead, '#38e4f5', 9);
@@ -1979,6 +1992,7 @@ function performPrimaryAction(): void {
       renderer.viewmodel.triggerAction('drop_deploy');
       const wx = target.gx * TILE_SIZE;
       const wz = target.gz * TILE_SIZE;
+      audioEngine.play3D('sfx_drop_drill_deploy', wx, getTerrainHeight(wx, wz) + 0.5, wz);
       const impactPt = controller.position.clone().set(wx, getTerrainHeight(wx, wz) + 0.35, wz);
       renderer.spawnImpactSparks(impactPt, '#ee6e1e', 10);
       const oreName = ITEMS[node.resource]?.name ?? node.resource;
@@ -2011,6 +2025,7 @@ function performPrimaryAction(): void {
       }
       clusterThrowCooldown = CLUSTER_THROW_COOLDOWN;
       renderer.viewmodel.triggerAction('cluster_throw');
+      audioEngine.play('sfx_cluster_throw');
       const nextState = transport.getWorldState();
       const left = nextState.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0;
       renderer.viewmodel.setClusterChargeState(left > 0, (nextState.clusterCharges ?? []).length);
@@ -2033,6 +2048,7 @@ function performPrimaryAction(): void {
       }
       patchKitCooldown = PATCH_KIT_COOLDOWN;
       renderer.viewmodel.triggerAction('heal');
+      audioEngine.play('sfx_patch_heal');
       ui.triggerHealFlash();
       const remainingKits =
         transport.getWorldState().players[transport.localPlayerId]?.inventory.eq_patch_kit ?? 0;
@@ -2067,6 +2083,7 @@ function performPrimaryAction(): void {
 
       const muzzlePos = renderer.viewmodel.getPulseMuzzleWorldPos();
       renderer.viewmodel.triggerAction('pulse_fire');
+      audioEngine.play('sfx_pulse_fire');
       const ray = controller.getAimRay();
 
       const enemyHit = controller.getAimedEnemy(renderer, 75);
@@ -2145,6 +2162,7 @@ function performPrimaryAction(): void {
       if (!fireRes.ok) {
         renderer.viewmodel.setSpikeLoadedCount(0);
         renderer.viewmodel.triggerSpikeDryFire();
+        audioEngine.play('sfx_spike_dry_fire');
         spikeFireCooldown = 0.22;
         const reloadGlyph = inputManager.mode === 'gamepad' ? '[X]' : '[R]';
         const reserveSpikes = transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_kin_spike ?? 0;
@@ -2164,6 +2182,7 @@ function performPrimaryAction(): void {
 
       const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos(firedBarrel);
       renderer.viewmodel.triggerSpikeFire(firedBarrel);
+      audioEngine.play('sfx_spike_fire');
       const ray = controller.getAimRay();
 
       const enemyHit = controller.getAimedEnemy(renderer, 58);
@@ -2179,6 +2198,8 @@ function performPrimaryAction(): void {
           hasImpactSurface: true,
           stickEnemyId: enemyHit.enemyId,
         });
+        const impPt = enemyHit.hitPoint.clone();
+        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(220, enemyHit.distance * 4));
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
@@ -2203,6 +2224,10 @@ function performPrimaryAction(): void {
         end: endPoint,
         hasImpactSurface: Boolean(target),
       });
+      if (target) {
+        const impPt = endPoint.clone();
+        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(240, target.distance * 4));
+      }
 
       const aimedBld = target ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
       if (aimedBld && (aimedBld.teamId ?? 'player') === 'uesc') {
@@ -2239,6 +2264,7 @@ function performPrimaryAction(): void {
       if (batonSwingCooldown > 0) return;
       batonSwingCooldown = BATON_SWING_COOLDOWN;
       renderer.viewmodel.triggerAction('baton_swing');
+      audioEngine.play('sfx_baton_swing');
       const ray = controller.getAimRay();
       // Check direct raycast OR forgiving close-range melee cone (4.4m) so rushing Spider Bots are fun to smash!
       let hitEnemyId: string | null = null;
@@ -2271,6 +2297,7 @@ function performPrimaryAction(): void {
         renderer.spawnElectricArc(batonTipPos, hitPoint);
         renderer.spawnImpactSparks(hitPoint, '#e879f9', 12);
         renderer.spawnImpactSparks(hitPoint, '#67e8f9', 8);
+        audioEngine.play3D('sfx_baton_shock_hit', hitPoint.x, hitPoint.y, hitPoint.z);
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
@@ -2308,6 +2335,7 @@ function performPrimaryAction(): void {
     const chiselEnemy = controller.getAimedEnemy(renderer, 3.6);
     if (chiselEnemy && state.enemies[chiselEnemy.enemyId]) {
       renderer.viewmodel.triggerAction('mine');
+      audioEngine.play('sfx_chisel_mine_rock');
       renderer.spawnImpactSparks(chiselEnemy.hitPoint, '#b8e617', 6);
       const res = transport.sendCommand({
         type: 'ATTACK_ENEMY',
@@ -2386,7 +2414,10 @@ function performPrimaryAction(): void {
       level: placed.level,
       dir: placed.dir,
     });
-    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      audioEngine.play('sfx_build_place');
+    }
     if (res.message) ui.showToast(res.message);
     return;
   }
@@ -2415,6 +2446,7 @@ function performPrimaryAction(): void {
       }
       wireStartTile = { gx: target.gx, gz: target.gz };
       renderer.viewmodel.triggerAction('rotate');
+      audioEngine.play('sfx_build_snap');
       ui.showToast(`Cable anchored on ${BUILDINGS[b.type].code} — select target unit`);
     } else {
       const res = transport.sendCommand({
@@ -2427,6 +2459,7 @@ function performPrimaryAction(): void {
       });
       if (res.ok) {
         renderer.viewmodel.triggerAction('place');
+        audioEngine.play('sfx_power_connect');
         wireStartTile = null;
       }
       if (res.message) ui.showToast(res.message);
@@ -2442,7 +2475,10 @@ function performPrimaryAction(): void {
         gz: aimedDirect.gz,
         targetType: activeTool,
       });
-      if (res.ok) renderer.viewmodel.triggerAction('place');
+      if (res.ok) {
+        renderer.viewmodel.triggerAction('place');
+        audioEngine.play('sfx_build_upgrade');
+      }
       if (res.message) ui.showToast(res.message);
       return;
     }
@@ -2458,6 +2494,7 @@ function performPrimaryAction(): void {
       beltCurveFlip = 0;
       buildDir = anchor.dir;
       renderer.viewmodel.triggerAction('rotate');
+      audioEngine.play('sfx_build_snap');
       ui.showToast(
         `${BUILDINGS[activeTool].name} anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip curve • ESC cancel)`
       );
@@ -2478,6 +2515,7 @@ function performPrimaryAction(): void {
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('place');
+      audioEngine.play('sfx_build_snap');
       const lastSeg = plan.segments[plan.segments.length - 1];
       if (lastSeg) buildDir = lastSeg.dir;
       beltDragStart = null;
@@ -2498,6 +2536,7 @@ function performPrimaryAction(): void {
       pipeCurveFlip = 0;
       buildDir = anchor.dir;
       renderer.viewmodel.triggerAction('rotate');
+      audioEngine.play('sfx_build_snap');
       ui.showToast(
         `Pipe anchored at ${anchor.label ?? `(${anchor.gx}, ${anchor.gz})`} — drag & click to build (R flip bend • ESC cancel)`
       );
@@ -2517,6 +2556,7 @@ function performPrimaryAction(): void {
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('place');
+      audioEngine.play('sfx_build_snap');
       const lastSeg = plan.segments[plan.segments.length - 1];
       if (lastSeg) buildDir = lastSeg.dir;
       pipeDragStart = null;
@@ -2526,6 +2566,8 @@ function performPrimaryAction(): void {
     }
     if (res.message) ui.showToast(res.message);
   } else {
+    const existingForUpgrade = getBuildingAtTile(state.buildings, target.gx, target.gz);
+    const isUpgrade = Boolean(existingForUpgrade && canUpgradeBuildingInPlace(existingForUpgrade.type, activeTool));
     const res = transport.sendCommand({
       type: 'PLACE_BUILDING',
       playerId: transport.localPlayerId,
@@ -2534,7 +2576,10 @@ function performPrimaryAction(): void {
       gz: target.gz,
       dir: buildDir,
     });
-    if (res.ok) renderer.viewmodel.triggerAction('place');
+    if (res.ok) {
+      renderer.viewmodel.triggerAction('place');
+      audioEngine.play(isUpgrade ? 'sfx_build_upgrade' : 'sfx_build_place');
+    }
     if (res.message) ui.showToast(res.message);
   }
 }
@@ -2623,6 +2668,7 @@ function performInspectAction(): void {
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('inspect');
+      audioEngine.play('sfx_salvage_pickup');
       if (res.message) ui.showToast(res.message);
     }
     return;
@@ -2640,6 +2686,14 @@ function performInspectAction(): void {
     });
     if (res.ok) {
       renderer.viewmodel.triggerAction('inspect');
+      const doorSt = state.structures[doorHit.key];
+      const doorCenter = doorSt ? getStructureWorldCenter(doorSt.gx, doorSt.gz) : { cx: controller.position.x, cz: controller.position.z };
+      audioEngine.play3D(
+        doorHit.doorOpen ? 'sfx_blast_door_close' : 'sfx_blast_door_open',
+        doorCenter.cx,
+        controller.position.y,
+        doorCenter.cz
+      );
       if (res.message) ui.showToast(res.message);
     }
     return;
@@ -2659,6 +2713,7 @@ function performInspectAction(): void {
         });
         if (res.ok) {
           renderer.viewmodel.triggerAction('inspect');
+          audioEngine.play('sfx_structure_repair');
           if (res.message) ui.showToast(res.message);
         }
         return;
@@ -2716,7 +2771,10 @@ function performDismantleAction(gx: number, gz: number): void {
     gx,
     gz,
   });
-  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.ok) {
+    renderer.viewmodel.triggerAction('dismantle');
+    audioEngine.play('sfx_build_dismantle');
+  }
   if (res.message) ui.showToast(res.message);
 }
 
@@ -2726,7 +2784,10 @@ function performStructureDismantleAction(key: string): void {
     playerId: transport.localPlayerId,
     key,
   });
-  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.ok) {
+    renderer.viewmodel.triggerAction('dismantle');
+    audioEngine.play('sfx_build_dismantle');
+  }
   if (res.message) ui.showToast(res.message);
 }
 
@@ -2736,7 +2797,10 @@ function performZiplineDismantleAction(ziplineId: string): void {
     playerId: transport.localPlayerId,
     ziplineId,
   });
-  if (res.ok) renderer.viewmodel.triggerAction('dismantle');
+  if (res.ok) {
+    renderer.viewmodel.triggerAction('dismantle');
+    audioEngine.play('sfx_build_dismantle');
+  }
   if (res.message) ui.showToast(res.message);
 }
 
@@ -2752,6 +2816,7 @@ function performClusterDetonate(): void {
   }
   clusterDetonateCooldown = CLUSTER_DETONATE_COOLDOWN;
   renderer.viewmodel.triggerAction('cluster_detonate');
+  audioEngine.play('sfx_cluster_detonator');
   const nextState = transport.getWorldState();
   const left = nextState.players[transport.localPlayerId]?.inventory.ord_cluster ?? 0;
   renderer.viewmodel.setClusterChargeState(left > 0, (nextState.clusterCharges ?? []).length);
@@ -2863,6 +2928,7 @@ window.addEventListener('keydown', (e) => {
       });
       if (res.ok) {
         renderer.viewmodel.triggerAction('inspect');
+        audioEngine.play('sfx_structure_repair');
         if (res.message) ui.showToast(res.message);
       }
     } else if (activeTool === 'interact' && activeHandItem === 'spike_gun') {
@@ -2870,6 +2936,9 @@ window.addEventListener('keydown', (e) => {
     } else {
       rotateBuildDir();
     }
+  } else if (e.code === 'KeyM') {
+    const muted = audioEngine.toggleMute();
+    ui.showToast(muted ? '🔇 Audio Muted [M]' : '🔊 Audio Unmuted [M]');
   } else if (e.code === 'KeyE') {
     performInspectAction();
   } else if (e.code === 'KeyX') {
@@ -3078,6 +3147,7 @@ function frame(now: number): void {
         });
         spikeReloadState.seatedCount += 1;
         if (res.ok) {
+          audioEngine.play('sfx_spike_reload_seat');
           const loadedNow = transport.getWorldState().players[transport.localPlayerId]?.spikeGunLoaded ?? 0;
           renderer.viewmodel.setSpikeLoadedCount(loadedNow);
           ui.renderHandEquipment(activeHandItem, activeTool);
@@ -4007,6 +4077,28 @@ function frame(now: number): void {
     ziplinePreview
   );
   renderer.render();
+
+  // 5b. Sync 3D Spatial Audio listener, player movement foley, factory loops & War Effort combat audio
+  audioEngine.updateListener(renderer.camera);
+  const radExposure = localSimPlayer ? computePlayerRadiationExposure(state, localSimPlayer) : null;
+  audioEngine.syncWorldAudio(
+    state,
+    transport.localPlayerId,
+    {
+      x: controller.position.x,
+      y: controller.position.y,
+      z: controller.position.z,
+      onGround: controller.grounded,
+      velocityY: controller.verticalVelocity,
+      moveSpeed: controller.lastMoveSpeed,
+      climbingLadder: controller.climbingLadder,
+      ridingZipline: controller.ridingZipline,
+      ziplineSpeed: controller.currentZiplineSpeed,
+      jetpackThrusting: jpHud.isThrusting,
+      radiationIntensity: radExposure?.intensity ?? 0,
+    },
+    dt
+  );
 
   // 6. Update fog-of-war exploration, directional compass & live Tactical Map canvas at 60 FPS
   worldMap.revealAround(controller.position.x, controller.position.z);

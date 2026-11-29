@@ -3999,3 +3999,91 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
   border-radius: 2px;
   user-select: text;
 }
+
+/* Marathon Compact Top-Bar Audio Mixer Button & Popover */
+.audio-mixer-btn {
+  cursor: pointer;
+  pointer-events: auto;
+  background: rgba(20, 24, 31, 0.92);
+  color: #15d4b6;
+  border: 1px solid rgba(21, 212, 182, 0.55);
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.audio-mixer-btn:hover {
+  border-color: #b8e617;
+  color: #b8e617;
+}
+.audio-mixer-btn.muted {
+  color: #ff6b81;
+  border-color: rgba(230, 46, 77, 0.65);
+}
+.audio-popover {
+  position: fixed;
+  top: 44px;
+  left: 340px;
+  z-index: 420;
+  width: 248px;
+  padding: 10px 12px;
+  background: rgba(16, 20, 27, 0.96);
+  border: 1px solid rgba(21, 212, 182, 0.55);
+  border-top: 2px solid #b8e617;
+  border-radius: 2px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: Consolas, monospace;
+  color: #eceff2;
+}
+.audio-popover.hidden {
+  display: none;
+}
+.audio-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #b8e617;
+  border-bottom: 1px solid rgba(236, 239, 242, 0.12);
+  padding-bottom: 6px;
+}
+.audio-mute-btn {
+  cursor: pointer;
+  background: rgba(230, 46, 77, 0.18);
+  color: #ff6b81;
+  border: 1px solid rgba(230, 46, 77, 0.55);
+  border-radius: 2px;
+  padding: 2px 7px;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+}
+.audio-mute-btn.muted {
+  background: #e62e4d;
+  color: #fff;
+}
+.audio-row {
+  display: grid;
+  grid-template-columns: 82px 1fr 34px;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #c5ccd3;
+}
+.audio-row input[type='range'] {
+  width: 100%;
+  accent-color: #b8e617;
+  cursor: pointer;
+}
+.audio-row em {
+  font-style: normal;
+  text-align: right;
+  color: #15d4b6;
+}
