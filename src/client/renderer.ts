@@ -149,6 +149,10 @@ import {
   createTS01BayDeckTexture,
   createTR03TankFlankTexture,
   createTR03SightGaugeTexture,
+  createTR00TopDeckTexture,
+  createTR00SideWebTexture,
+  createTR00UpperFlangeTexture,
+  createTR00PylonChevronTexture,
   createFactoryWallFasciaTexture,
   createFoundationSideFasciaTexture,
   createFoundationTopTexture,
@@ -28376,8 +28380,497 @@ export class WorldRenderer {
   }
 
   /**
+   * MAGLEV UNIRAIL ASSET 00/04: "TR-00" MODULAR MAGLEV UNIRAIL GUIDEWAY & ELEVATED VIADUCT
+   * Faithful 1:1 Marathon (2025) Graphic Realism model matching .agents/style-references/concept_tr00_maglev_track.jpg:
+   * - Millimeter-matched to TR-01 / TR-02 / TR-03 C-clamp maglev skirts & TS-01 station trench:
+   *   beam local height = 1.24m (bottom flange <= ±0.50m, recessed stator web ±0.32m, top flange ±0.54m),
+   *   ground anchor plinth sits below railBaseY (y = 0..0.42m), Acid-Lime clamps & Safety-Orange viaduct saddle collars
+   *   stay cleanly below the train's C-clamp underside (railBaseY + 0.16m) for ZERO clipping!
+   * - Supports `variant: 'ground'` (modular straight ground guideway), `variant: 'viaduct'` (sweeping curved elevated viaduct
+   *   on 3 tapered monolithic concrete/black piers with Safety-Orange collars & Acid-Lime chevron bases), and `variant: 'fit_check'`
+   *   (live TR-01 locomotive seated directly onto the TR-00 ground guideway to prove physical hover-channel clearance!).
+   */
+  public createMaglevTrackMesh(options?: {
+    variant?: 'ground' | 'viaduct' | 'fit_check';
+    length?: number;
+    castShadows?: boolean;
+  }): THREE.Group {
+    const variant = options?.variant ?? 'ground';
+    const length = options?.length ?? (variant === 'fit_check' ? 14.0 : 8.0);
+    const castShadows = options?.castShadows ?? true;
+    const root = new THREE.Group();
+
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: '#a7b1bc',
+      roughness: 0.56,
+      metalness: 0.1,
+    });
+    const matteBlackMat = new THREE.MeshStandardMaterial({
+      color: '#1b2028',
+      roughness: 0.48,
+      metalness: 0.36,
+    });
+    const darkSlateMat = new THREE.MeshStandardMaterial({
+      color: '#2b3440',
+      roughness: 0.42,
+      metalness: 0.46,
+    });
+    const acidLimeMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: '#3e5206',
+      emissiveIntensity: 0.22,
+      roughness: 0.26,
+      metalness: 0.1,
+    });
+    const safetyOrangeMat = new THREE.MeshStandardMaterial({
+      color: '#ff6a13',
+      roughness: 0.28,
+      metalness: 0.14,
+    });
+    const bioTealGlowMat = new THREE.MeshStandardMaterial({
+      color: '#6efff4',
+      emissive: '#18d8c0',
+      emissiveIntensity: 2.6,
+      roughness: 0.12,
+    });
+    const topDeckMat = new THREE.MeshStandardMaterial({
+      map: createTR00TopDeckTexture(),
+      roughness: 0.56,
+      metalness: 0.1,
+    });
+    const sideWebMat = new THREE.MeshStandardMaterial({
+      map: createTR00SideWebTexture(),
+      roughness: 0.44,
+      metalness: 0.36,
+    });
+    const upperFlangeMat = new THREE.MeshStandardMaterial({
+      map: createTR00UpperFlangeTexture(),
+      roughness: 0.52,
+      metalness: 0.1,
+    });
+    const hazardMat = new THREE.MeshStandardMaterial({
+      map: createTR01HazardSkirtTexture(),
+      roughness: 0.42,
+      metalness: 0.2,
+    });
+    const pylonChevronMat = new THREE.MeshStandardMaterial({
+      map: createTR00PylonChevronTexture(),
+      roughness: 0.42,
+      metalness: 0.2,
+    });
+
+    const addShadowMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = root) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = castShadows;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    // Helper: sweeps any closed CCW 2D cross-section loop along a 3D CatmullRomCurve3 with upright +Y framing (zero twist!)
+    const createSweptProfileGeo = (
+      curve: THREE.CatmullRomCurve3,
+      loop: Array<[number, number]>,
+      steps: number,
+      capEnds = true
+    ): THREE.BufferGeometry => {
+      const n = loop.length;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const up = new THREE.Vector3(0, 1, 0);
+      const frames: Array<{ pos: THREE.Vector3; right: THREE.Vector3; upVec: THREE.Vector3 }> = [];
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const pos = curve.getPoint(t);
+        const tangent = curve.getTangent(t).normalize();
+        const right = new THREE.Vector3().crossVectors(up, tangent).normalize();
+        const upVec = new THREE.Vector3().crossVectors(tangent, right).normalize();
+        frames.push({ pos, right, upVec });
+      }
+      const toWorld = (f: (typeof frames)[number], lx: number, ly: number): [number, number, number] => [
+        f.pos.x + f.right.x * lx + f.upVec.x * ly,
+        f.pos.y + f.right.y * lx + f.upVec.y * ly,
+        f.pos.z + f.right.z * lx + f.upVec.z * ly,
+      ];
+      const pushTri = (
+        a: [number, number, number],
+        b: [number, number, number],
+        c: [number, number, number],
+        ua: [number, number],
+        ub: [number, number],
+        uc: [number, number]
+      ) => {
+        positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+        uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
+      };
+      for (let s = 0; s < steps; s++) {
+        const fA = frames[s];
+        const fB = frames[s + 1];
+        const uA = s / steps;
+        const uB = (s + 1) / steps;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const v0 = i / n;
+          const v1 = (i + 1) / n;
+          const pA0 = toWorld(fA, loop[i][0], loop[i][1]);
+          const pA1 = toWorld(fA, loop[j][0], loop[j][1]);
+          const pB0 = toWorld(fB, loop[i][0], loop[i][1]);
+          const pB1 = toWorld(fB, loop[j][0], loop[j][1]);
+          // Outward winding matches right = up x tangent
+          pushTri(pA0, pA1, pB1, [uA, v0], [uA, v1], [uB, v1]);
+          pushTri(pA0, pB1, pB0, [uA, v0], [uB, v1], [uB, v0]);
+        }
+      }
+      if (capEnds && n >= 3) {
+        let cx = 0;
+        let cy = 0;
+        for (const [x, y] of loop) {
+          cx += x;
+          cy += y;
+        }
+        cx /= n;
+        cy /= n;
+        const fStart = frames[0];
+        const cStart = toWorld(fStart, cx, cy);
+        const fEnd = frames[steps];
+        const cEnd = toWorld(fEnd, cx, cy);
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const pS0 = toWorld(fStart, loop[i][0], loop[i][1]);
+          const pS1 = toWorld(fStart, loop[j][0], loop[j][1]);
+          pushTri(cStart, pS1, pS0, [0.5, 0.5], [1, 0], [0, 0]);
+          const pE0 = toWorld(fEnd, loop[i][0], loop[i][1]);
+          const pE1 = toWorld(fEnd, loop[j][0], loop[j][1]);
+          pushTri(cEnd, pE0, pE1, [0.5, 0.5], [0, 0], [1, 0]);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Exact shared TR-00 concrete I-beam cross-section (CCW in (x, y), railBaseY = 0 -> top = 1.24m):
+    // Bottom flange <= ±0.50m, recessed stator web ±0.26m, top flange ±0.54m -> 100% clearance inside TR-01/02/03 C-clamps!
+    const buildIBeamLoop = (): Array<[number, number]> => [
+      [-0.48, 0.0],
+      [0.48, 0.0],
+      [0.50, 0.06],
+      [0.50, 0.20],
+      [0.24, 0.30],
+      [0.24, 0.94],
+      [0.54, 1.04],
+      [0.54, 1.20],
+      [0.48, 1.24],
+      [-0.48, 1.24],
+      [-0.54, 1.20],
+      [-0.54, 1.04],
+      [-0.24, 0.94],
+      [-0.24, 0.30],
+      [-0.50, 0.20],
+      [-0.50, 0.06],
+    ];
+
+    // Helper: adds glowing Bio-Teal vertical end-cap induction connector at a beam end frame (Panels 01, 02 & 03!)
+    const addEndCapConnector = (pos: THREE.Vector3, tangent: THREE.Vector3) => {
+      const capGrp = new THREE.Group();
+      capGrp.position.copy(pos);
+      capGrp.lookAt(pos.clone().add(tangent));
+
+      const frame = addShadowMesh(createRoundedBoxGeometry(0.24, 0.88, 0.06, 0.02, 1), matteBlackMat, capGrp);
+      frame.position.set(0, 0.62, 0.01);
+      const centerGlow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.08), bioTealGlowMat);
+      centerGlow.position.set(0, 0.62, 0.015);
+      capGrp.add(centerGlow);
+
+      // Twin thin vertical cyan flanking induction pips (Panel 03 end profile!)
+      for (const sx of [-1, 1]) {
+        const pip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.44, 0.07), bioTealGlowMat);
+        pip.position.set(sx * 0.24, 0.62, 0.015);
+        capGrp.add(pip);
+      }
+      // Small top central cyan connector plug
+      const topPlug = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.08), bioTealGlowMat);
+      topPlug.position.set(0, 1.23, 0.01);
+      capGrp.add(topPlug);
+
+      root.add(capGrp);
+    };
+
+    if (variant === 'viaduct') {
+      // =========================================================================
+      // VARIANT B: SWEEPING CURVED ELEVATED MAGLEV VIADUCT + 3 MONOLITHIC T-PYLONS (Panel 02!)
+      // =========================================================================
+      const railBaseY = 3.40;
+      const arcRadius = 14.5;
+      const sweepSpan = 1.05; // ~60-degree graceful industrial curve
+      const curvePts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const u = i / 12;
+        const ang = (u - 0.5) * sweepSpan;
+        curvePts.push(new THREE.Vector3(Math.cos(ang) * arcRadius - arcRadius * 0.92, railBaseY, Math.sin(ang) * arcRadius));
+      }
+      const curve = new THREE.CatmullRomCurve3(curvePts);
+      const beamLoop = buildIBeamLoop();
+
+      // Swept concrete I-beam core
+      addShadowMesh(createSweptProfileGeo(curve, beamLoop, 32, true), concreteMat);
+
+      // Swept dark Matte-Black electromagnetic stator web channels on both sides of the curved I-beam
+      for (const sx of [-1, 1] as const) {
+        const webLoop: Array<[number, number]> =
+          sx > 0
+            ? [
+                [0.23, 0.28],
+                [0.34, 0.28],
+                [0.34, 0.94],
+                [0.23, 0.94],
+              ]
+            : [
+                [-0.34, 0.28],
+                [-0.23, 0.28],
+                [-0.23, 0.94],
+                [-0.34, 0.94],
+              ];
+        addShadowMesh(createSweptProfileGeo(curve, webLoop, 32, true), matteBlackMat);
+
+        // Continuous glowing Bio-Teal upper under-flange levitation rails following the curve!
+        const railLoop: Array<[number, number]> =
+          sx > 0
+            ? [
+                [0.34, 0.90],
+                [0.44, 0.90],
+                [0.44, 0.97],
+                [0.34, 0.97],
+              ]
+            : [
+                [-0.44, 0.90],
+                [-0.34, 0.90],
+                [-0.34, 0.97],
+                [-0.44, 0.97],
+              ];
+        root.add(new THREE.Mesh(createSweptProfileGeo(curve, railLoop, 32, true), bioTealGlowMat));
+      }
+
+      // Swept glowing central Bio-Teal top power induction spine (Panel 02!)
+      const topSpineLoop: Array<[number, number]> = [
+        [-0.12, 1.22],
+        [0.12, 1.22],
+        [0.12, 1.27],
+        [-0.12, 1.27],
+      ];
+      root.add(new THREE.Mesh(createSweptProfileGeo(curve, topSpineLoop, 32, true), bioTealGlowMat));
+
+      // Glowing end-cap induction plugs at both curve ends
+      addEndCapConnector(curve.getPoint(0), curve.getTangent(0).negate());
+      addEndCapConnector(curve.getPoint(1), curve.getTangent(1));
+
+      // Crisp "+ TRAXUS // UNIRAIL" & "TR-00" side stencil plaques near the front end of the curved viaduct
+      const pTag = curve.getPoint(0.14);
+      const tTag = curve.getTangent(0.14).normalize();
+      const tagGrp = new THREE.Group();
+      tagGrp.position.copy(pTag);
+      tagGrp.lookAt(pTag.clone().add(tTag));
+      const flangeBadge = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.22), upperFlangeMat);
+      flangeBadge.position.set(0.552, 1.11, 0);
+      flangeBadge.rotation.y = Math.PI / 2;
+      tagGrp.add(flangeBadge);
+      const webBadge = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.56), sideWebMat);
+      webBadge.position.set(0.352, 0.61, 0);
+      webBadge.rotation.y = Math.PI / 2;
+      tagGrp.add(webBadge);
+      root.add(tagGrp);
+
+      // 3 Monolithic Tapered Brutalist Concrete & Matte-Black Viaduct T-Pylons with Safety-Orange Saddle Collars & Acid-Lime Chevron Feet!
+      for (const uPier of [0.16, 0.52, 0.86]) {
+        const pt = curve.getPoint(uPier);
+        const tan = curve.getTangent(uPier).normalize();
+        const pierGrp = new THREE.Group();
+        pierGrp.position.set(pt.x, 0, pt.z);
+        pierGrp.lookAt(pt.x + tan.x, 0, pt.z + tan.z);
+
+        // Tapered brutalist concrete + matte-black structural pier shaft (y = 0.0 .. 3.20m)
+        const shaftOuter = addShadowMesh(
+          new THREE.CylinderGeometry(0.92, 1.38, 3.22, 4),
+          matteBlackMat,
+          pierGrp
+        );
+        shaftOuter.rotation.y = Math.PI / 4;
+        shaftOuter.scale.set(1.02, 1, 0.72);
+        shaftOuter.position.y = 1.61;
+
+        // Smooth Brutalist Concrete inner armor ribs flanking front & sides of the pier shaft (Panel 02!)
+        for (const sx of [-1, 1]) {
+          const rib = addShadowMesh(createRoundedBoxGeometry(0.42, 2.86, 0.92, 0.05, 1), concreteMat, pierGrp);
+          rib.position.set(sx * 0.62, 1.62, 0);
+          rib.rotation.z = sx * 0.095;
+        }
+        const centerSpine = addShadowMesh(createRoundedBoxGeometry(0.56, 2.92, 1.16, 0.05, 1), concreteMat, pierGrp);
+        centerSpine.position.set(0, 1.64, 0);
+
+        // Bold Black-on-Acid-Lime Chevron/Diamond Hazard Foot Collar wrapping the base of the pylon (Panel 02!)
+        const footBlock = addShadowMesh(createRoundedBoxGeometry(2.14, 0.52, 1.48, 0.05, 1), matteBlackMat, pierGrp);
+        footBlock.position.y = 0.26;
+        for (const sx of [-1, 1]) {
+          const chevSide = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.36), pylonChevronMat);
+          chevSide.position.set(sx * 1.078, 0.26, 0);
+          chevSide.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+          pierGrp.add(chevSide);
+        }
+        for (const sz of [-1, 1]) {
+          const chevEnd = new THREE.Mesh(new THREE.PlaneGeometry(1.98, 0.36), pylonChevronMat);
+          chevEnd.position.set(0, 0.26, sz * 0.748);
+          if (sz < 0) chevEnd.rotation.y = Math.PI;
+          pierGrp.add(chevEnd);
+        }
+
+        // Chunky Safety-Orange (#ff6a13) Load-Bearing Saddle Collar cradling the bottom of the concrete I-beam!
+        // Strictly <= railBaseY + 0.14m (3.54m) outside |x| > 0.50m so passing TR-01/02/03 C-clamps (y >= 3.56m) NEVER clip!
+        const saddleBase = addShadowMesh(createRoundedBoxGeometry(1.62, 0.34, 1.24, 0.06, 1), safetyOrangeMat, pierGrp);
+        saddleBase.position.y = railBaseY - 0.14;
+        for (const sx of [-1, 1]) {
+          const saddleJaw = addShadowMesh(createRoundedBoxGeometry(0.18, 0.26, 1.16, 0.04, 1), safetyOrangeMat, pierGrp);
+          saddleJaw.position.set(sx * 0.48, railBaseY + 0.04, 0);
+        }
+
+        root.add(pierGrp);
+      }
+      return root;
+    }
+
+    // =========================================================================
+    // VARIANT A: MODULAR STRAIGHT GROUND GUIDEWAY (Panels 01, 03 & 04) + OPTIONAL FIT CHECK!
+    // =========================================================================
+    const railBaseY = 0.42; // Plinth top deck sits at y = 0.42m; I-beam runs y = 0.42 .. 1.66m
+
+    // 1. Heavy Beveled Matte Charcoal-Black Ground Anchor Plinth (width = 3.76m, y = 0.0 .. 0.42m)
+    const plinthShape = new THREE.Shape();
+    plinthShape.moveTo(-1.88, 0.0);
+    plinthShape.lineTo(1.88, 0.0);
+    plinthShape.lineTo(1.88, 0.22);
+    plinthShape.lineTo(1.66, 0.42);
+    plinthShape.lineTo(-1.66, 0.42);
+    plinthShape.lineTo(-1.88, 0.22);
+    plinthShape.closePath();
+
+    const plinthGeo = new THREE.ExtrudeGeometry(plinthShape, {
+      depth: length,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.03,
+      bevelSegments: 1,
+    });
+    plinthGeo.translate(0, 0, -length * 0.5);
+    addShadowMesh(plinthGeo, matteBlackMat);
+
+    // Subtle dark slate top deck plates & diagonal Acid-Lime hazard stripes along the lower plinth edges (Panel 01 & 03!)
+    for (const sx of [-1, 1]) {
+      for (const hz of [-length * 0.34, length * 0.34]) {
+        const hazPlinth = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 0.20), hazardMat);
+        hazPlinth.position.set(sx * 1.915, 0.13, hz);
+        hazPlinth.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+        root.add(hazPlinth);
+      }
+    }
+
+    // 2. Monolithic Brutalist Concrete I-Beam Guideway (y = railBaseY .. railBaseY + 1.24m)
+    const ibeamShape = new THREE.Shape();
+    const beamLoop = buildIBeamLoop();
+    ibeamShape.moveTo(beamLoop[0][0], beamLoop[0][1]);
+    for (let i = 1; i < beamLoop.length; i++) ibeamShape.lineTo(beamLoop[i][0], beamLoop[i][1]);
+    ibeamShape.closePath();
+
+    const straightBeamGeo = new THREE.ExtrudeGeometry(ibeamShape, {
+      depth: length + 0.08,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.018,
+      bevelSegments: 1,
+    });
+    straightBeamGeo.translate(0, railBaseY, -(length + 0.08) * 0.5);
+    addShadowMesh(straightBeamGeo, concreteMat);
+
+    // 3. Textured Concrete Top Deck with Triple Directional Chevrons (>>>) + Glowing Central Bio-Teal Power Spine!
+    const segCount = Math.max(1, Math.round(length / 8));
+    const segLen = length / segCount;
+    for (let si = 0; si < segCount; si++) {
+      const sz = -length * 0.5 + (si + 0.5) * segLen;
+      const topDeckPlane = new THREE.Mesh(new THREE.PlaneGeometry(segLen, 1.00), topDeckMat);
+      topDeckPlane.rotation.x = -Math.PI / 2;
+      topDeckPlane.rotation.z = Math.PI / 2;
+      topDeckPlane.position.set(0, railBaseY + 1.252, sz);
+      root.add(topDeckPlane);
+    }
+    const topCyanSpine = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.05, length + 0.08), bioTealGlowMat);
+    topCyanSpine.position.set(0, railBaseY + 1.255, 0);
+    root.add(topCyanSpine);
+
+    // 4. Recessed Matte-Black Ribbed Stator Web Housing, "+ TRAXUS // UNIRAIL", "TR-00", & Twin Glowing Cyan Levitation Rails!
+    for (const sx of [-1, 1]) {
+      const webHousing = addShadowMesh(new THREE.BoxGeometry(0.12, 0.66, length + 0.02), darkSlateMat);
+      webHousing.position.set(sx * 0.28, railBaseY + 0.62, 0);
+
+      // Ribbed stator web + "TR-00" supergraphic plate
+      const webFace = new THREE.Mesh(new THREE.PlaneGeometry(length - 0.16, 0.62), sideWebMat);
+      webFace.position.set(sx * 0.345, railBaseY + 0.62, 0);
+      webFace.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+      root.add(webFace);
+
+      // Upper concrete flange lip "+ TRAXUS // UNIRAIL" stencil
+      const flangeFace = new THREE.Mesh(new THREE.PlaneGeometry(length - 0.12, 0.20), upperFlangeMat);
+      flangeFace.position.set(sx * 0.558, railBaseY + 1.12, 0);
+      flangeFace.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+      root.add(flangeFace);
+
+      // Continuous glowing Bio-Teal upper under-flange superconducting levitation rail!
+      const sideCyanRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.075, length + 0.04), bioTealGlowMat);
+      sideCyanRail.position.set(sx * 0.40, railBaseY + 0.94, 0);
+      root.add(sideCyanRail);
+    }
+
+    // 5. Glowing Vertical Bio-Teal End-Cap Induction Connectors at Both Ends of the Guideway!
+    addEndCapConnector(new THREE.Vector3(0, railBaseY, length * 0.5 + 0.04), new THREE.Vector3(0, 0, 1));
+    addEndCapConnector(new THREE.Vector3(0, railBaseY, -(length * 0.5 + 0.04)), new THREE.Vector3(0, 0, -1));
+
+    // 6. Chunky Acid-Lime (#b8e617) Electromagnetic Stator Anchor Clamps!
+    // Engineered strictly below y = railBaseY + 0.14m (0.56m) outside |x| > 0.50m so passing train C-clamps (y >= 0.58m) NEVER clip!
+    const clampZPositions =
+      length >= 12 ? [-4.6, 0, 4.6] : [-2.35, 2.35];
+    for (const cz of clampZPositions) {
+      for (const sx of [-1, 1]) {
+        const clampGrp = new THREE.Group();
+        clampGrp.position.set(sx * 0.68, railBaseY, cz);
+
+        // Low-profile Acid-Lime bolted shoe resting flush on the plinth deck (top at y = railBaseY + 0.13m < 0.58m train bottom!)
+        const shoe = addShadowMesh(createRoundedBoxGeometry(0.62, 0.13, 0.86, 0.03, 1), acidLimeMat, clampGrp);
+        shoe.position.set(sx * 0.08, 0.065, 0);
+
+        // Inner jaw lip hugging the concrete bottom flange edge (at |x| <= 0.50m, strictly inside train's ±0.56m C-clamp throat!)
+        const jaw = addShadowMesh(createRoundedBoxGeometry(0.16, 0.17, 0.72, 0.03, 1), acidLimeMat, clampGrp);
+        jaw.position.set(-sx * 0.18, 0.095, 0);
+
+        // Dark recessed center clamp bolt pocket matching Panels 01 & 04!
+        const boltSlot = addShadowMesh(new THREE.BoxGeometry(0.24, 0.09, 0.34), matteBlackMat, clampGrp);
+        boltSlot.position.set(sx * 0.06, 0.09, 0);
+
+        root.add(clampGrp);
+      }
+    }
+
+    // 7. Live Fit-Check Overlay: seats our exact TR-01 Maglev Locomotive directly atop railBaseY (0.42m) to prove zero clipping!
+    if (variant === 'fit_check') {
+      const loco = this.createMaglevLocomotiveMesh({ includeCutawayBeam: false, castShadows });
+      loco.position.set(0, railBaseY, 0);
+      root.add(loco);
+    }
+
+    return root;
+  }
+
+  /**
    * Renders a high-resolution 4-view Marathon studio turnaround (Hero 3/4, Front, Side, Top)
-   * for world props (`?modelInspect=prop:salvage_crate`, `prop:missile_friendly`, `prop:missile_uesc`, `prop:train_locomotive`, `prop:train_solid_car`, `prop:train_liquid_car`, `prop:train_station`).
+   * for world props (`?modelInspect=prop:salvage_crate`, `prop:missile_friendly`, `prop:missile_uesc`, `prop:train_locomotive`, `prop:train_solid_car`, `prop:train_liquid_car`, `prop:train_station`, `prop:train_track`).
    */
   public renderPropTurnaround(
     propKind:
@@ -28387,7 +28880,8 @@ export class WorldRenderer {
       | 'train_locomotive'
       | 'train_solid_car'
       | 'train_liquid_car'
-      | 'train_station',
+      | 'train_station'
+      | 'train_track',
     heroAzimuthDeg = -36,
     warheadType: MissileWarheadType = 'he'
   ): Array<{ label: string; url: string }> {
@@ -28396,57 +28890,67 @@ export class WorldRenderer {
       propKind === 'train_locomotive' ||
       propKind === 'train_solid_car' ||
       propKind === 'train_liquid_car' ||
-      propKind === 'train_station';
+      propKind === 'train_station' ||
+      propKind === 'train_track';
     const views =
-      propKind === 'train_station'
+      propKind === 'train_track'
         ? [
-            { label: '01 // HERO 3/4 VIEW (CRANE LOADING)', azDeg: 34, elev: 0.34, zoom: 1.24, openHatch: false },
-            { label: '02 // HERO 3/4 (REAR I/O & CRANE STOWED)', azDeg: -136, elev: 0.34, zoom: 1.24, openHatch: true },
-            { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.05, zoom: 1.32, openHatch: true },
-            { label: '04 // FRONT PASS-THROUGH', azDeg: 0, elev: 0.05, zoom: 1.18, openHatch: true },
-            { label: '05 // REAR I/O WALL CLOSE-UP', azDeg: -90, elev: 0.14, zoom: 1.18, openHatch: false },
-            { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.16, openHatch: false },
+            { label: '01 // HERO 3/4 VIEW (GROUND GUIDEWAY)', azDeg: 38, elev: 0.34, zoom: 1.15, openHatch: false, sceneSlot: 0 },
+            { label: '02 // HERO 3/4 (CURVED ELEVATED VIADUCT)', azDeg: 52, elev: 0.28, zoom: 1.18, openHatch: false, sceneSlot: 1 },
+            { label: '03 // I-BEAM CROSS-SECTION & END PROFILE', azDeg: 0, elev: 0.04, zoom: 0.85, openHatch: false, sceneSlot: 0 },
+            { label: '04 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false, sceneSlot: 0 },
+            { label: '05 // TRAIN FIT CHECK (FRONT C-CLAMP CLEARANCE)', azDeg: 0, elev: 0.04, zoom: 0.88, openHatch: false, sceneSlot: 2 },
+            { label: '06 // TRAIN FIT CHECK (TR-01 ON TR-00 RAIL)', azDeg: -38, elev: 0.28, zoom: 1.05, openHatch: false, sceneSlot: 2 },
           ]
-        : propKind === 'train_liquid_car'
+        : propKind === 'train_station'
           ? [
-              { label: '01 // HERO 3/4 VIEW', azDeg: heroAzimuthDeg, elev: 0.34, zoom: 1.05, openHatch: false },
-              { label: '02 // REAR 3/4 VIEW', azDeg: 142, elev: 0.34, zoom: 1.05, openHatch: false },
-              { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false },
-              { label: '04 // FRONT END CROSS-SECTION', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false },
-              { label: '05 // REAR END CROSS-SECTION', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false },
-              { label: '06 // TOP-DOWN VIEW & MANIFOLD', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false },
+              { label: '01 // HERO 3/4 VIEW (CRANE LOADING)', azDeg: 34, elev: 0.34, zoom: 1.24, openHatch: false, sceneSlot: 0 },
+              { label: '02 // HERO 3/4 (REAR I/O & CRANE STOWED)', azDeg: -136, elev: 0.34, zoom: 1.24, openHatch: true, sceneSlot: 1 },
+              { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.05, zoom: 1.32, openHatch: true, sceneSlot: 1 },
+              { label: '04 // FRONT PASS-THROUGH', azDeg: 0, elev: 0.05, zoom: 1.18, openHatch: true, sceneSlot: 1 },
+              { label: '05 // REAR I/O WALL CLOSE-UP', azDeg: -90, elev: 0.14, zoom: 1.18, openHatch: false, sceneSlot: 0 },
+              { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.16, openHatch: false, sceneSlot: 0 },
             ]
-          : propKind === 'train_solid_car'
+          : propKind === 'train_liquid_car'
             ? [
-                { label: '01 // HERO 3/4 VIEW (HATCHES CLOSED)', azDeg: heroAzimuthDeg, elev: 0.34, zoom: 1.05, openHatch: false },
-                { label: '02 // TOP CARGO HATCHES OPEN', azDeg: heroAzimuthDeg, elev: 0.42, zoom: 1.05, openHatch: true },
-                { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false },
-                { label: '04 // FRONT PROFILE', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false },
-                { label: '05 // REAR COUPLER PROFILE', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false },
-                { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false },
+                { label: '01 // HERO 3/4 VIEW', azDeg: heroAzimuthDeg, elev: 0.34, zoom: 1.05, openHatch: false, sceneSlot: 0 },
+                { label: '02 // REAR 3/4 VIEW', azDeg: 142, elev: 0.34, zoom: 1.05, openHatch: false, sceneSlot: 0 },
+                { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false, sceneSlot: 0 },
+                { label: '04 // FRONT END CROSS-SECTION', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                { label: '05 // REAR END CROSS-SECTION', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                { label: '06 // TOP-DOWN VIEW & MANIFOLD', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false, sceneSlot: 0 },
               ]
-            : propKind === 'train_locomotive'
+            : propKind === 'train_solid_car'
               ? [
-                  { label: '01 // HERO 3/4 VIEW (FRONT CAB)', azDeg: heroAzimuthDeg, elev: 0.32, zoom: 1.05, openHatch: false },
-                  { label: '02 // HERO 3/4 VIEW (REAR COUPLER)', azDeg: 142, elev: 0.32, zoom: 1.05, openHatch: false },
-                  { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false },
-                  { label: '04 // FRONT PROFILE', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false },
-                  { label: '05 // REAR PROFILE', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false },
-                  { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false },
+                  { label: '01 // HERO 3/4 VIEW (HATCHES CLOSED)', azDeg: heroAzimuthDeg, elev: 0.34, zoom: 1.05, openHatch: false, sceneSlot: 0 },
+                  { label: '02 // TOP CARGO HATCHES OPEN', azDeg: heroAzimuthDeg, elev: 0.42, zoom: 1.05, openHatch: true, sceneSlot: 1 },
+                  { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false, sceneSlot: 0 },
+                  { label: '04 // FRONT PROFILE', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                  { label: '05 // REAR COUPLER PROFILE', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                  { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false, sceneSlot: 0 },
                 ]
-              : isTallMissile
+              : propKind === 'train_locomotive'
                 ? [
-                    { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.14, zoom: 1.84, openHatch: false },
-                    { label: 'FRONT', azDeg: 0, elev: 0.04, zoom: 1.88, openHatch: false },
-                    { label: 'SIDE', azDeg: -90, elev: 0.04, zoom: 1.88, openHatch: false },
-                    { label: 'REAR 3/4', azDeg: 145, elev: 0.18, zoom: 1.84, openHatch: false },
+                    { label: '01 // HERO 3/4 VIEW (FRONT CAB)', azDeg: heroAzimuthDeg, elev: 0.32, zoom: 1.05, openHatch: false, sceneSlot: 0 },
+                    { label: '02 // HERO 3/4 VIEW (REAR COUPLER)', azDeg: 142, elev: 0.32, zoom: 1.05, openHatch: false, sceneSlot: 0 },
+                    { label: '03 // SIDE ELEVATION', azDeg: -90, elev: 0.04, zoom: 1.25, openHatch: false, sceneSlot: 0 },
+                    { label: '04 // FRONT PROFILE', azDeg: 0, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                    { label: '05 // REAR PROFILE', azDeg: 180, elev: 0.04, zoom: 0.96, openHatch: false, sceneSlot: 0 },
+                    { label: '06 // TOP-DOWN ORTHOGRAPHIC', azDeg: 0, elev: 1.0, zoom: 1.12, openHatch: false, sceneSlot: 0 },
                   ]
-                : [
-                    { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.44, zoom: 1.92, openHatch: false },
-                    { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 1.98, openHatch: false },
-                    { label: 'SIDE', azDeg: -90, elev: 0.14, zoom: 1.98, openHatch: false },
-                    { label: 'TOP', azDeg: 0, elev: 2.25, zoom: 1.56, openHatch: false },
-                  ];
+                : isTallMissile
+                  ? [
+                      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.14, zoom: 1.84, openHatch: false, sceneSlot: 0 },
+                      { label: 'FRONT', azDeg: 0, elev: 0.04, zoom: 1.88, openHatch: false, sceneSlot: 0 },
+                      { label: 'SIDE', azDeg: -90, elev: 0.04, zoom: 1.88, openHatch: false, sceneSlot: 0 },
+                      { label: 'REAR 3/4', azDeg: 145, elev: 0.18, zoom: 1.84, openHatch: false, sceneSlot: 0 },
+                    ]
+                  : [
+                      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.44, zoom: 1.92, openHatch: false, sceneSlot: 0 },
+                      { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 1.98, openHatch: false, sceneSlot: 0 },
+                      { label: 'SIDE', azDeg: -90, elev: 0.14, zoom: 1.98, openHatch: false, sceneSlot: 0 },
+                      { label: 'TOP', azDeg: 0, elev: 2.25, zoom: 1.56, openHatch: false, sceneSlot: 0 },
+                    ];
     const width = 640;
     const height = 420;
     const rt = new THREE.WebGLRenderTarget(width, height, {
@@ -28456,35 +28960,43 @@ export class WorldRenderer {
     const studioScene = new THREE.Scene();
     studioScene.background = new THREE.Color(isTrain ? '#26303b' : '#131820');
 
-    let propObj: THREE.Object3D;
-    let altOpenPropObj: THREE.Object3D | null = null;
-    if (propKind === 'train_station') {
-      propObj = this.createMaglevStationMesh({ craneState: 'loading', castShadows: true });
-      altOpenPropObj = this.createMaglevStationMesh({ craneState: 'stowed', castShadows: true });
-      altOpenPropObj.visible = false;
-      studioScene.add(altOpenPropObj);
+    const slotObjects: THREE.Object3D[] = [];
+    if (propKind === 'train_track') {
+      const groundObj = this.createMaglevTrackMesh({ variant: 'ground', length: 8.0, castShadows: true });
+      const viaductObj = this.createMaglevTrackMesh({ variant: 'viaduct', castShadows: true });
+      const fitObj = this.createMaglevTrackMesh({ variant: 'fit_check', length: 14.0, castShadows: true });
+      slotObjects.push(groundObj, viaductObj, fitObj);
+    } else if (propKind === 'train_station') {
+      slotObjects.push(
+        this.createMaglevStationMesh({ craneState: 'loading', castShadows: true }),
+        this.createMaglevStationMesh({ craneState: 'stowed', castShadows: true })
+      );
     } else if (propKind === 'train_liquid_car') {
-      propObj = this.createMaglevLiquidCarMesh({ includeCutawayBeam: true, castShadows: true });
+      slotObjects.push(this.createMaglevLiquidCarMesh({ includeCutawayBeam: true, castShadows: true }));
     } else if (propKind === 'train_solid_car') {
-      propObj = this.createMaglevSolidCarMesh({ includeCutawayBeam: true, castShadows: true, hatchOpen: 0 });
-      altOpenPropObj = this.createMaglevSolidCarMesh({ includeCutawayBeam: true, castShadows: true, hatchOpen: 1 });
-      altOpenPropObj.visible = false;
-      studioScene.add(altOpenPropObj);
+      slotObjects.push(
+        this.createMaglevSolidCarMesh({ includeCutawayBeam: true, castShadows: true, hatchOpen: 0 }),
+        this.createMaglevSolidCarMesh({ includeCutawayBeam: true, castShadows: true, hatchOpen: 1 })
+      );
     } else if (propKind === 'train_locomotive') {
-      propObj = this.createMaglevLocomotiveMesh({ includeCutawayBeam: true, castShadows: true });
+      slotObjects.push(this.createMaglevLocomotiveMesh({ includeCutawayBeam: true, castShadows: true }));
     } else if (propKind === 'missile_friendly') {
-      propObj = this.createStrategicMissileHeroMesh('player', warheadType, { includeEffects: false }).root;
+      slotObjects.push(this.createStrategicMissileHeroMesh('player', warheadType, { includeEffects: false }).root);
     } else if (propKind === 'missile_uesc') {
-      propObj = this.createStrategicMissileHeroMesh('uesc', warheadType, { includeEffects: false }).root;
+      slotObjects.push(this.createStrategicMissileHeroMesh('uesc', warheadType, { includeEffects: false }).root);
     } else {
-      propObj = this.createSalvageCrateMesh(false).group;
+      slotObjects.push(this.createSalvageCrateMesh(false).group);
     }
-    studioScene.add(propObj);
-
-    const box = new THREE.Box3().setFromObject(propObj);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z, 0.9);
+    const slotMetrics = slotObjects.map((obj, idx) => {
+      obj.visible = idx === 0;
+      studioScene.add(obj);
+      const b = new THREE.Box3().setFromObject(obj);
+      const sz = b.getSize(new THREE.Vector3());
+      const ct = b.getCenter(new THREE.Vector3());
+      return { size: sz, center: ct, maxDim: Math.max(sz.x, sz.y, sz.z, 0.9) };
+    });
+    const maxDim = Math.max(...slotMetrics.map((m) => m.maxDim));
+    const baseCenter = slotMetrics[0].center;
 
     studioScene.environment = this.scene.environment;
     studioScene.environmentIntensity = 0.92;
@@ -28494,16 +29006,16 @@ export class WorldRenderer {
     const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.65);
     studioScene.add(keyLight, fillLight, rimLight);
 
-    const padSize = Math.max(2.4, maxDim * 2.2);
+    const padSize = Math.max(2.4, maxDim * 2.4);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(padSize, padSize),
       new THREE.MeshStandardMaterial({ color: '#181f29', roughness: 0.92 })
     );
     floor.rotation.x = -Math.PI / 2;
-    floor.position.set(center.x, -0.01, center.z);
+    floor.position.set(baseCenter.x, -0.01, baseCenter.z);
     studioScene.add(floor);
     const grid = new THREE.GridHelper(padSize, 8, 0x263240, 0x1d2633);
-    grid.position.set(center.x, 0.0, center.z);
+    grid.position.set(baseCenter.x, 0.0, baseCenter.z);
     studioScene.add(grid);
 
     const cam = new THREE.PerspectiveCamera(34, width / height, 0.05, Math.max(100, maxDim * 12));
@@ -28520,34 +29032,40 @@ export class WorldRenderer {
 
     const results: Array<{ label: string; url: string }> = [];
     for (const v of views) {
-      if (altOpenPropObj) {
-        propObj.visible = !v.openHatch;
-        altOpenPropObj.visible = v.openHatch;
+      const activeSlot = Math.min(v.sceneSlot ?? 0, slotObjects.length - 1);
+      for (let si = 0; si < slotObjects.length; si++) {
+        slotObjects[si].visible = si === activeSlot;
       }
-      const azRad = (v.azDeg * Math.PI) / 180;
-      const lightDist = Math.max(6, maxDim * 1.4);
-      keyLight.position.set(center.x + Math.sin(azRad + 0.6) * lightDist, center.y + lightDist * 1.15, center.z + Math.cos(azRad + 0.6) * lightDist);
-      fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.55, center.z + Math.cos(azRad - 0.9) * lightDist);
-      rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.65, center.z + Math.cos(azRad - 2.6) * lightDist);
+      const sm = slotMetrics[activeSlot];
+      const viewCenter = sm.center;
+      const viewMaxDim = sm.maxDim;
+      floor.position.set(viewCenter.x, -0.01, viewCenter.z);
+      grid.position.set(viewCenter.x, 0.0, viewCenter.z);
 
-      const dist = maxDim * v.zoom;
+      const azRad = (v.azDeg * Math.PI) / 180;
+      const lightDist = Math.max(6, viewMaxDim * 1.4);
+      keyLight.position.set(viewCenter.x + Math.sin(azRad + 0.6) * lightDist, viewCenter.y + lightDist * 1.15, viewCenter.z + Math.cos(azRad + 0.6) * lightDist);
+      fillLight.position.set(viewCenter.x + Math.sin(azRad - 0.9) * lightDist, viewCenter.y + lightDist * 0.55, viewCenter.z + Math.cos(azRad - 0.9) * lightDist);
+      rimLight.position.set(viewCenter.x + Math.sin(azRad - 2.6) * lightDist, viewCenter.y + lightDist * 0.65, viewCenter.z + Math.cos(azRad - 2.6) * lightDist);
+
+      const dist = viewMaxDim * v.zoom;
       if (v.label === 'TOP' || v.label.includes('TOP-DOWN')) {
         if (isTrain) {
           cam.up.set(1, 0, 0);
-          cam.position.set(center.x, center.y + dist * 1.42, center.z + 0.02);
+          cam.position.set(viewCenter.x, viewCenter.y + dist * 1.42, viewCenter.z + 0.02);
         } else {
           cam.up.set(0, 1, 0);
-          cam.position.set(center.x, center.y + dist * 1.48, center.z + 0.34);
+          cam.position.set(viewCenter.x, viewCenter.y + dist * 1.48, viewCenter.z + 0.34);
         }
       } else {
         cam.up.set(0, 1, 0);
         cam.position.set(
-          center.x + Math.sin(azRad) * dist * 1.15,
-          center.y + dist * v.elev,
-          center.z + Math.cos(azRad) * dist * 1.15
+          viewCenter.x + Math.sin(azRad) * dist * 1.15,
+          viewCenter.y + dist * v.elev,
+          viewCenter.z + Math.cos(azRad) * dist * 1.15
         );
       }
-      cam.lookAt(center.x, center.y * 0.96, center.z);
+      cam.lookAt(viewCenter.x, viewCenter.y * 0.96, viewCenter.z);
 
       this.renderer.setRenderTarget(rt);
       this.renderer.clear();

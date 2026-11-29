@@ -6659,3 +6659,210 @@ export function createTR03SightGaugeTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+// ============================================================================
+// MAGLEV UNIRAIL LOGISTICS — TR-00 UNIRAIL GUIDEWAY & VIADUCT TEXTURES
+// Matches .agents/style-references/concept_tr00_maglev_track.jpg 1:1
+// ============================================================================
+
+/**
+ * Generates the Brutalist Concrete top-surface texture for the TR-00 Maglev Unirail guideway:
+ * concrete shoulders flanking the dark central power channel, bold triple directional chevrons (>>>),
+ * and subtle end expansion-joint micro dot-matrix vent grilles (Panel 04 Top-Down!).
+ */
+export function createTR00TopDeckTexture(): THREE.CanvasTexture {
+  const key = 'tr00_top_deck_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Smooth Brutalist Concrete deck
+  ctx.fillStyle = '#a7b1bc';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle joint seams at both ends & outer dark bevel edges
+  ctx.fillStyle = 'rgba(22, 27, 34, 0.24)';
+  ctx.fillRect(0, 0, W, 8);
+  ctx.fillRect(0, H - 8, W, 8);
+  ctx.fillRect(6, 0, 5, H);
+  ctx.fillRect(W - 11, 0, 5, H);
+
+  // Dark recessed central power induction channel bed (glowing cyan 3D strip sits directly atop this!)
+  ctx.fillStyle = '#182028';
+  ctx.fillRect(0, H * 0.40, W, H * 0.20);
+
+  // Bold charcoal triple directional chevrons (>>>) on both upper & lower concrete shoulders (exact Panel 04!)
+  const drawTripleChevron = (cx: number, cy: number) => {
+    ctx.strokeStyle = '#252d38';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'miter';
+    for (let i = -1; i <= 1; i++) {
+      const ox = cx + i * 18;
+      ctx.beginPath();
+      ctx.moveTo(ox - 8, cy - 16);
+      ctx.lineTo(ox + 6, cy);
+      ctx.lineTo(ox - 8, cy + 16);
+      ctx.stroke();
+    }
+  };
+  drawTripleChevron(W * 0.5, H * 0.21);
+  drawTripleChevron(W * 0.5, H * 0.79);
+
+  // Fine expansion-joint dot-matrix grilles near both ends
+  for (const gx of [26, W - 66]) {
+    drawMicroDotCluster(ctx, gx, 28, 5, 5, 7, 'rgba(26, 33, 42, 0.48)', 13);
+    drawMicroDotCluster(ctx, gx, H - 62, 5, 5, 7, 'rgba(26, 33, 42, 0.48)', 29);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the side concrete flange + dark ribbed stator web supergraphic for TR-00 ("+ TRAXUS // UNIRAIL" & "TR-00").
+ */
+export function createTR00SideWebTexture(): THREE.CanvasTexture {
+  const key = 'tr00_side_web_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark slate-black ribbed electromagnetic linear-motor stator web
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(0, 0, W, H);
+
+  // Crisp horizontal stator fin ribs running across the entire web length
+  for (let ry = 22; ry < H - 18; ry += 20) {
+    ctx.fillStyle = '#262e39';
+    ctx.fillRect(0, ry, W, 9);
+    ctx.fillStyle = '#12161c';
+    ctx.fillRect(0, ry + 9, W, 5);
+  }
+
+  // Subtle dark slate mounting box behind oversized "TR-00" stencil near right/front section (Panels 01 & 02!)
+  ctx.fillStyle = 'rgba(24, 30, 38, 0.92)';
+  ctx.fillRect(W * 0.66, 36, 260, H - 72);
+  ctx.fillStyle = '#9aa6b4';
+  ctx.font = '900 88px "Arial Black", Impact, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TR-00', W * 0.66 + 130, H * 0.52);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the upper concrete flange lip stencil strip bearing "+ TRAXUS // UNIRAIL" (Panels 01, 02 & 03!).
+ */
+export function createTR00UpperFlangeTexture(): THREE.CanvasTexture {
+  const key = 'tr00_upper_flange_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#a7b1bc';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(22, 26, 34, 0.25)';
+  ctx.fillRect(0, 0, W, 8);
+  ctx.fillRect(0, H - 10, W, 10);
+
+  // Crisp "+ TRAXUS // UNIRAIL" Swiss stencil along the upper concrete lip
+  ctx.fillStyle = '#1d242e';
+  ctx.font = '900 34px Consolas, "Arial Black", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('+ TRAXUS // UNIRAIL', 46, H * 0.52);
+
+  // Subtle right-end micro barcode / dot block
+  drawMicroDotCluster(ctx, W - 116, 24, 8, 3, 8, 'rgba(26, 32, 42, 0.55)', 41);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the bold black-on-Acid-Lime chevron/diamond pylon base hazard wrap (Panel 02 viaduct piers!).
+ */
+export function createTR00PylonChevronTexture(): THREE.CanvasTexture {
+  const key = 'tr00_pylon_chevron_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(0, 0, W, H);
+
+  // Centered bold Acid-Lime diamond + flanking outward chevrons (<<< <> >>> matching Panel 02 pier feet!)
+  ctx.strokeStyle = MARATHON_PALETTE.acidLime;
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'square';
+  ctx.lineJoin = 'miter';
+
+  // Center diamond
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5, 24);
+  ctx.lineTo(W * 0.5 + 36, H * 0.5);
+  ctx.lineTo(W * 0.5, H - 24);
+  ctx.lineTo(W * 0.5 - 36, H * 0.5);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Left chevrons (<<<) & Right chevrons (>>>)
+  for (let i = 1; i <= 4; i++) {
+    const lx = W * 0.5 - 52 - i * 44;
+    ctx.beginPath();
+    ctx.moveTo(lx + 18, 22);
+    ctx.lineTo(lx - 10, H * 0.5);
+    ctx.lineTo(lx + 18, H - 22);
+    ctx.stroke();
+
+    const rx = W * 0.5 + 52 + i * 44;
+    ctx.beginPath();
+    ctx.moveTo(rx - 18, 22);
+    ctx.lineTo(rx + 10, H * 0.5);
+    ctx.lineTo(rx - 18, H - 22);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
