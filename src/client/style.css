@@ -3589,6 +3589,179 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
   font-weight: 800;
 }
 
+/* Dev Sandbox Director HUD Trigger & Modal (DEV • SANDBOX only) */
+.brand .dev-tools-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: Consolas, 'Courier New', monospace;
+  font-weight: 800;
+  color: #14181f;
+  background: #b8e617;
+  border: 1px solid #b8e617;
+  letter-spacing: 0.6px;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.brand .dev-tools-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.brand .dev-tools-btn.uesc-mode {
+  color: #eceff2;
+  background: #e02446;
+  border-color: #ff4d6d;
+}
+
+.brand .dev-pill-passive {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  font-weight: 800;
+}
+
+.brand .dev-pill-uesc {
+  color: #ffffff;
+  background: linear-gradient(90deg, #183cd8 0%, #e02446 100%);
+  border: 1px solid #ff4d6d;
+  font-weight: 800;
+}
+
+.dev-director-card {
+  max-width: 920px;
+  width: min(94vw, 920px);
+  border-top: 3px solid #f97316;
+}
+
+.dev-director-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 76vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.dev-section {
+  background: #10151c;
+  border: 1px solid #263140;
+  border-left: 3px solid #b8e617;
+  padding: 12px 14px;
+}
+
+.dev-section.uesc-accent {
+  border-left-color: #e02446;
+}
+
+.dev-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.dev-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  color: #eceff2;
+  text-transform: uppercase;
+}
+
+.dev-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.dev-chip {
+  padding: 7px 12px;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  background: #171e28;
+  color: #cbd5e1;
+  border: 1px solid #2d3a4b;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dev-chip:hover {
+  border-color: #64748b;
+  color: #ffffff;
+}
+
+.dev-chip.active-lime {
+  background: rgba(184, 230, 23, 0.2);
+  border-color: #b8e617;
+  color: #b8e617;
+}
+
+.dev-chip.active-amber {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.dev-chip.active-uesc {
+  background: rgba(224, 36, 70, 0.26);
+  border-color: #ff4d6d;
+  color: #ffffff;
+}
+
+.dev-chip.active-teal {
+  background: rgba(24, 216, 192, 0.2);
+  border-color: #18d8c0;
+  color: #5eead4;
+}
+
+.dev-build-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 7px;
+}
+
+.dev-build-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #151b24;
+  border: 1px solid #2b3646;
+  border-radius: 2px;
+  color: #eceff2;
+  cursor: pointer;
+  text-align: left;
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+.dev-build-btn:hover {
+  border-color: #e02446;
+  background: rgba(224, 36, 70, 0.14);
+}
+
+.dev-build-btn .code {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ff4d6d;
+  letter-spacing: 0.8px;
+}
+
+.dev-build-btn .name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #eceff2;
+}
+
+.dev-build-btn .sub {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
 /* Runner Terminal 03 SAVES View */
 .saves-hub-shell {
   display: grid;

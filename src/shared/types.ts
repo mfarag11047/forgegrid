@@ -668,6 +668,10 @@ export interface WorldState {
   progression: ProgressionState;
   /** Live UESC Commander AI state (grace period, periodic raids, slow tiered expansion & victory) */
   warState?: WarEffortState;
+  /** Dev Sandbox Director: toggle enemy/AI aggression on or off (Sandbox mode only; defaults to true) */
+  devEnemyAggression?: boolean;
+  /** Dev Sandbox Director: auto-power & arm UESC defenses placed by developer (Sandbox mode only; defaults to true) */
+  devAutoSupplyUesc?: boolean;
 }
 
 export interface BeltRunSegment {
@@ -816,6 +820,19 @@ export type GameCommand =
       gx: number;
       gz: number;
       radiusM: number;
+    }
+  | {
+      type: 'SET_DEV_SANDBOX_CONFIG';
+      playerId: string;
+      enemyAggression?: boolean;
+      playerTeamId?: TeamId;
+      autoSupplyUesc?: boolean;
+    }
+  | {
+      type: 'CLEAR_DEV_UNITS';
+      playerId: string;
+      teamId: TeamId;
+      raidersOnly?: boolean;
     };
 
 export interface CommandResult {

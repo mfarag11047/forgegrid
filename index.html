@@ -14,6 +14,11 @@
           <span class="dot"></span>
           <strong>FORGEGRID</strong>
           <span id="channel-badge" class="badge channel-badge dev">DEV • SANDBOX</span>
+          <button id="dev-tools-btn" class="badge dev-tools-btn hidden" type="button" title="Open Dev Sandbox Director [F8]">
+            ⚙ DEV TOOLS [F8]
+          </button>
+          <span id="dev-passive-pill" class="badge dev-pill-passive hidden">🕊 PASSIVE AI</span>
+          <span id="dev-faction-pill" class="badge dev-pill-uesc hidden">☠ ACTING AS: UESC</span>
           <span class="badge">LOCAL SIM • 20Hz</span>
           <span id="input-mode-badge" class="badge input-badge kbm">KB/M</span>
         </div>
@@ -394,6 +399,22 @@
           </div>
         </div>
         <div id="recipe-list"></div>
+      </div>
+    </div>
+
+    <!-- Dev Sandbox Director Modal ([F8], DEV • SANDBOX only) -->
+    <div id="dev-director-modal" class="modal hidden">
+      <div class="modal-card wide dev-director-card">
+        <div class="modal-header">
+          <div class="build-header-left">
+            <h2>// DEV SANDBOX DIRECTOR</h2>
+            <span class="badge channel-badge dev">DEV • SANDBOX ONLY</span>
+          </div>
+          <div class="build-header-right">
+            <button id="dev-director-close" class="icon-btn">&times;</button>
+          </div>
+        </div>
+        <div id="dev-director-body" class="dev-director-body"></div>
       </div>
     </div>
 

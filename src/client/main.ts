@@ -1082,6 +1082,20 @@ const ui = new GameUI(
 renderer.viewmodel.setHandItem(activeHandItem, true);
 ui.renderHandEquipment(activeHandItem, activeTool);
 
+// Dev Sandbox Director: resolve exact 3D crosshair ground point for unit summoning
+ui.setDevCrosshairProvider(() => {
+  const target = controller.getTargetTile(renderer, false, 110);
+  if (target) {
+    return { x: target.gx * TILE_SIZE, z: target.gz * TILE_SIZE };
+  }
+  const fwdX = -Math.sin(controller.yaw);
+  const fwdZ = -Math.cos(controller.yaw);
+  return {
+    x: controller.position.x + fwdX * 18,
+    z: controller.position.z + fwdZ * 18,
+  };
+});
+
 // ---- Save States, Auto-Save & Dual-Channel Run Lifecycle ----
 let sessionPlaytimeSec = 0;
 let autoSaveAccumSec = 0;
@@ -2791,6 +2805,12 @@ window.addEventListener('keydown', (e) => {
         ui.showToast('No Quick Save found — press [F6] to Quick Save');
       }
     }
+    return;
+  }
+
+  if (e.code === 'F8') {
+    e.preventDefault();
+    ui.toggleDevDirector(transport.getWorldState());
     return;
   }
 

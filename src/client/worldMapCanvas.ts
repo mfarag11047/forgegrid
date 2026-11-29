@@ -13,7 +13,7 @@ import {
 } from '../shared/combatUnits';
 import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
-import { TILE_SIZE, WorldState } from '../shared/types';
+import { TeamId, TILE_SIZE, WorldState } from '../shared/types';
 import {
   DRN_BUILDINGS,
   DRN_CATWALK_DECKS,
@@ -196,11 +196,16 @@ export class WorldMapRenderer {
   private dragOriginCenterZ = 0;
   private dragMovedPx = 0;
 
-  // Phase 4–6 RTS Squad Selection, Artillery Fire-Mission & Strategic Missile Strike state
+  // Phase 4–6 RTS Squad Selection, Artillery Fire-Mission, Strategic Missile Strike & Dev Summon state
+  public activeTeamId: TeamId = 'player';
   public selectedUnitIds = new Set<string>();
   public boxSelectMode = false;
   public artilleryTargetMode = false;
   public missileTargetMode = false;
+  public devSummonMode = false;
+  public devSummonLabel = '';
+  private onDevSummonOrdered?: (wx: number, wz: number) => void;
+  private onDevSummonModeChange?: (enabled: boolean) => void;
   private orderPulse: { wx: number; wz: number; startedAt: number } | null = null;
   private artilleryPulse: { wx: number; wz: number; startedAt: number } | null = null;
   private missilePulse: { wx: number; wz: number; startedAt: number } | null = null;
@@ -229,8 +234,46 @@ export class WorldMapRenderer {
     this.bindEvents();
   }
 
+  public setActiveTeamId(teamId: TeamId): void {
+    if (this.activeTeamId === teamId) return;
+    this.activeTeamId = teamId;
+    this.clearUnitSelection();
+    this.redrawImmediate();
+  }
+
+  public setDevSummonCallbacks(
+    onOrdered: (wx: number, wz: number) => void,
+    onModeChange?: (enabled: boolean) => void
+  ): void {
+    this.onDevSummonOrdered = onOrdered;
+    this.onDevSummonModeChange = onModeChange;
+  }
+
+  public setDevSummonMode(enabled: boolean, label = ''): void {
+    this.devSummonMode = enabled;
+    this.devSummonLabel = label;
+    if (enabled) {
+      if (this.boxSelectMode) this.boxSelectMode = false;
+      if (this.artilleryTargetMode) {
+        this.artilleryTargetMode = false;
+        this.onArtilleryModeChange?.(false);
+      }
+      if (this.missileTargetMode) {
+        this.missileTargetMode = false;
+        this.onMissileModeChange?.(false);
+      }
+    }
+    this.canvas.style.cursor = enabled ? 'crosshair' : 'crosshair';
+    this.onDevSummonModeChange?.(enabled);
+    this.redrawImmediate();
+  }
+
   public setBoxSelectMode(enabled: boolean): void {
     this.boxSelectMode = enabled;
+    if (enabled && this.devSummonMode) {
+      this.devSummonMode = false;
+      this.onDevSummonModeChange?.(false);
+    }
     if (enabled && this.artilleryTargetMode) {
       this.artilleryTargetMode = false;
       this.onArtilleryModeChange?.(false);
@@ -244,6 +287,10 @@ export class WorldMapRenderer {
 
   public setArtilleryTargetMode(enabled: boolean): void {
     this.artilleryTargetMode = enabled;
+    if (enabled && this.devSummonMode) {
+      this.devSummonMode = false;
+      this.onDevSummonModeChange?.(false);
+    }
     if (enabled && this.boxSelectMode) {
       this.boxSelectMode = false;
     }
@@ -258,6 +305,10 @@ export class WorldMapRenderer {
 
   public setMissileTargetMode(enabled: boolean): void {
     this.missileTargetMode = enabled;
+    if (enabled && this.devSummonMode) {
+      this.devSummonMode = false;
+      this.onDevSummonModeChange?.(false);
+    }
     if (enabled && this.boxSelectMode) {
       this.boxSelectMode = false;
     }
@@ -274,7 +325,7 @@ export class WorldMapRenderer {
     this.selectedUnitIds.clear();
     if (this.lastWorldState) {
       for (const u of Object.values(this.lastWorldState.enemies)) {
-        if (getUnitTeam(u) === 'player') {
+        if (getUnitTeam(u) === this.activeTeamId) {
           this.selectedUnitIds.add(u.id);
         }
       }
@@ -296,7 +347,7 @@ export class WorldMapRenderer {
     let changed = false;
     for (const uid of [...this.selectedUnitIds]) {
       const u = this.lastWorldState.enemies[uid];
-      if (!u || getUnitTeam(u) !== 'player') {
+      if (!u || getUnitTeam(u) !== this.activeTeamId) {
         this.selectedUnitIds.delete(uid);
         changed = true;
       }
@@ -327,6 +378,10 @@ export class WorldMapRenderer {
 
       if (e.button === 2) {
         e.preventDefault();
+        if (this.devSummonMode) {
+          this.setDevSummonMode(false);
+          return;
+        }
         if (this.missileTargetMode) {
           this.setMissileTargetMode(false);
           return;
@@ -437,7 +492,7 @@ export class WorldMapRenderer {
           const maxY = Math.max(this.boxStartY, this.boxCurY);
           if (!e.shiftKey) this.selectedUnitIds.clear();
           for (const u of Object.values(this.lastWorldState.enemies)) {
-            if (getUnitTeam(u) !== 'player') continue;
+            if (getUnitTeam(u) !== this.activeTeamId) continue;
             const p = this.worldToScreen(u.x, u.z, rect.width, rect.height);
             if (p.sx >= minX && p.sx <= maxX && p.sy >= minY && p.sy <= maxY) {
               this.selectedUnitIds.add(u.id);
@@ -2246,7 +2301,7 @@ export class WorldMapRenderer {
     }
 
     // 1a. Friendly HT-155 Heavy Artillery Battery Range Rings (45m–420m) & Active Fire Mission Lines
-    const batteries = getActiveArtilleryBatteries(state, 'player');
+    const batteries = getActiveArtilleryBatteries(state, this.activeTeamId);
     for (const bat of batteries) {
       const p = this.worldToScreen(bat.cx, bat.cz, viewW, viewH);
       const maxPx = bat.maxRangeM * ppm;
@@ -2370,7 +2425,7 @@ export class WorldMapRenderer {
     }
 
     // 1a-iii. Friendly MS-01 Strategic Missile Silos, CIWS-01 85m Anti-Air Domes, In-Flight ICBMs & Fallout Zones
-    const silos = getActiveMissileSilos(state, 'player');
+    const silos = getActiveMissileSilos(state, this.activeTeamId);
     for (const silo of silos) {
       const p = this.worldToScreen(silo.cx, silo.cz, viewW, viewH);
       const wh = MISSILE_WARHEAD_SPECS[silo.building.missileWarheadType ?? 'he'];
@@ -2599,12 +2654,18 @@ export class WorldMapRenderer {
       ctx.strokeRect(p.sx - 4, p.sy - 4, 8, 8);
     }
 
-    // 3. Live Combat Units: Friendly units ALWAYS visible; UESC units visible in Radar coverage or within 68m of Runner
+    // 3. Live Combat Units: Active-team units ALWAYS visible; opposing units visible in Radar coverage, within 68m, or in Dev Summon/UESC Sandbox view
     for (const u of Object.values(state.enemies)) {
       const team = getUnitTeam(u);
       const isFriendly = team === 'player';
+      const isControlled = team === this.activeTeamId;
       const nearPlayer = Math.hypot(u.x - playerX, u.z - playerZ) <= 68;
-      const inRadar = isFriendly || nearPlayer || isPointInRadarCoverage(state, u.x, u.z, 'player');
+      const inRadar =
+        isFriendly ||
+        isControlled ||
+        this.devSummonMode ||
+        nearPlayer ||
+        isPointInRadarCoverage(state, u.x, u.z, this.activeTeamId);
       if (!inRadar) continue;
 
       const p = this.worldToScreen(u.x, u.z, viewW, viewH);
@@ -2652,8 +2713,29 @@ export class WorldMapRenderer {
         ctx.fill();
         ctx.stroke();
       } else {
-        // Hostile UESC diamond blip (pulses when in combat)
-        const r = u.kind === 'trooper' ? 5.2 : 4.1;
+        // Hostile UESC diamond blip (pulses in combat; shows selection ring & order vector when controlled in Dev UESC mode!)
+        const isSelected = this.selectedUnitIds.has(u.id);
+        if (isSelected && u.orderX !== undefined && u.orderZ !== undefined) {
+          const dest = this.worldToScreen(u.orderX, u.orderZ, viewW, viewH);
+          ctx.strokeStyle = 'rgba(255, 51, 92, 0.85)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(p.sx, p.sy);
+          ctx.lineTo(dest.sx, dest.sy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r =
+          u.kind === 'apex_mech' ? 7.0 : u.kind === 'siege_walker' ? 6.0 : u.kind === 'trooper' ? 5.2 : 4.1;
+        if (isSelected) {
+          const pulse = 1 + 0.18 * Math.sin(nowSec * 8.0);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, (r + 4.2) * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         if (u.alertState === 'combat') {
           const pulse = 1 + 0.35 * Math.sin(nowSec * 7.5);
           ctx.strokeStyle = 'rgba(255, 42, 85, 0.6)';
@@ -2989,6 +3071,17 @@ export class WorldMapRenderer {
   }
 
   private handleMapClick(sx: number, sy: number, viewW: number, viewH: number, shiftHeld = false): void {
+    // -1. Active Dev Sandbox UESC Summon Location Picker!
+    if (this.devSummonMode && this.onDevSummonOrdered) {
+      const { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
+      const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
+      const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+      this.missilePulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+      this.onDevSummonOrdered(clampedX, clampedZ);
+      this.redrawImmediate();
+      return;
+    }
+
     // 0. Active MS-01 Strategic Missile Map-Wide Strike Mode!
     if (this.missileTargetMode && this.onMissileOrdered) {
       let { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
@@ -3041,7 +3134,7 @@ export class WorldMapRenderer {
       let clickedUnitId: string | null = null;
       let bestDistPx = 15;
       for (const u of Object.values(this.lastWorldState.enemies)) {
-        if (getUnitTeam(u) !== 'player') continue;
+        if (getUnitTeam(u) !== this.activeTeamId) continue;
         const p = this.worldToScreen(u.x, u.z, viewW, viewH);
         const d = Math.hypot(p.sx - sx, p.sy - sy);
         if (d < bestDistPx) {

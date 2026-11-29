@@ -508,8 +508,8 @@ export const POWER_SPECS: Record<BuildingType, PowerSpec> = {
   missile_silo: { demandMW: 85, capacityMW: 0, maxConnections: 1 },
   point_defense: { demandMW: 30, capacityMW: 0, maxConnections: 1 },
   shield_generator: { demandMW: 28, capacityMW: 0, maxConnections: 1 },
-  uesc_command_core: { demandMW: 0, capacityMW: 200, maxConnections: 0 },
-  uesc_power_relay: { demandMW: 0, capacityMW: 100, maxConnections: 0 },
+  uesc_command_core: { demandMW: 0, capacityMW: 500, maxConnections: 6 },
+  uesc_power_relay: { demandMW: 0, capacityMW: 250, maxConnections: 6 },
   uesc_node_extractor: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   foundation: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
   ramp: { demandMW: 0, capacityMW: 0, maxConnections: 0 },
@@ -1407,6 +1407,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 export const BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS).filter((b) => !b.aiOnly);
+export const ALL_BUILDING_LIST: BuildingDef[] = Object.values(BUILDINGS);
 
 /**
  * Every solid crafting, building, ore, ingot, fuel, electronics, packaged, nuclear, quantum & orbital

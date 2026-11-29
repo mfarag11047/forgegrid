@@ -14,6 +14,7 @@ import { JetpackStepOutput } from '../shared/jetpack';
 import {
   ANY_FUEL_BURN_SECONDS,
   ANY_FUEL_PRIORITY,
+  ALL_BUILDING_LIST,
   BELT_TIERS,
   BUILDING_CATEGORIES,
   BUILDING_LIST,
@@ -52,14 +53,17 @@ import {
 import { GameTransport } from '../shared/transport';
 import {
   BuildingCategory,
+  BuildingDef,
   BuildingEntity,
   BuildingType,
+  EnemyKind,
   ItemId,
   ItemStack,
   MachineCategory,
   RecipeDef,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
+  TeamId,
   TILE_SIZE,
   tileKey,
   WorldState,
@@ -381,6 +385,19 @@ export class GameUI {
   private directorySearchEl = document.getElementById('directory-search') as HTMLInputElement;
   private directoryCountBadgeEl = document.getElementById('directory-count-badge')!;
   private recipeListEl = document.getElementById('recipe-list')!;
+
+  // Dev Sandbox Director HUD elements & local selection state (DEV • SANDBOX only)
+  private devToolsBtnEl = document.getElementById('dev-tools-btn') as HTMLButtonElement;
+  private devPassivePillEl = document.getElementById('dev-passive-pill')!;
+  private devFactionPillEl = document.getElementById('dev-faction-pill')!;
+  private devDirectorModal = document.getElementById('dev-director-modal')!;
+  private devDirectorBody = document.getElementById('dev-director-body')!;
+  private devDirectorOpen = false;
+  private devSummonKind: EnemyKind = 'trooper';
+  private devSummonCount: 1 | 3 | 5 = 3;
+  private devSummonTeam: TeamId = 'uesc';
+  private devSummonRaider = true;
+  private devCrosshairPosProvider: (() => { x: number; z: number }) | null = null;
   private playerHpHudEl = document.getElementById('player-hp-hud')!;
   private playerHpTextEl = document.getElementById('player-hp-text')!;
   private playerHpFillEl = document.getElementById('player-hp-fill')!;
@@ -662,6 +679,26 @@ export class GameUI {
       this.lastDirectorySig = '';
       this.renderDirectoryModal(this.transport.getWorldState());
     });
+
+    // Dev Sandbox Director button, modal close & Tactical Map summon-location callback
+    this.devToolsBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleDevDirector(this.transport.getWorldState());
+    });
+    document.getElementById('dev-director-close')!.addEventListener('click', () => {
+      this.closeModals();
+    });
+    this.mapRenderer.setDevSummonCallbacks(
+      (wx, wz) => {
+        this.summonDevSquadAt(wx, wz);
+      },
+      (enabled) => {
+        this.renderControlsHelp();
+        if (!enabled) {
+          this.showToast('Dev Unit Summon Targeting OFF');
+        }
+      }
+    );
 
     this.initCompassTicks();
     this.renderMapLayerToggles();
@@ -976,6 +1013,7 @@ export class GameUI {
     if (this.inspectedTile) return this.inspectorModal;
     if (this.craftOpen) return this.craftModal;
     if (this.directoryOpen) return this.directoryModal;
+    if (this.devDirectorOpen) return this.devDirectorModal;
     return null;
   }
 
@@ -1046,7 +1084,9 @@ export class GameUI {
 
   private renderControlsHelp(): void {
     if (this.mapViewportHintEl) {
-      if (this.inputMode === 'gamepad') {
+      if (this.mapRenderer?.devSummonMode) {
+        this.mapViewportHintEl.innerHTML = `<strong style="color:#ff4d6d">☠ DEV SUMMON MODE</strong> &nbsp;•&nbsp; <strong>LEFT-CLICK MAP</strong> Drop ${this.mapRenderer.devSummonLabel || 'UESC Squad'} &nbsp;•&nbsp; <strong>RIGHT-CLICK</strong> Cancel`;
+      } else if (this.inputMode === 'gamepad') {
         this.mapViewportHintEl.innerHTML =
           '<span class="xb-shoulder">LS</span> Cursor &nbsp;•&nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp;•&nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom &nbsp;•&nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp;•&nbsp; <span class="xb-btn xb-y">Y</span> Center';
       } else {
@@ -1126,8 +1166,18 @@ export class GameUI {
     }
   }
 
+  public setDevCrosshairProvider(fn: () => { x: number; z: number }): void {
+    this.devCrosshairPosProvider = fn;
+  }
+
   public isAnyModalOpen(): boolean {
-    return this.inspectedTile !== null || this.craftOpen || this.directoryOpen || this.buildOpen;
+    return (
+      this.inspectedTile !== null ||
+      this.craftOpen ||
+      this.directoryOpen ||
+      this.buildOpen ||
+      this.devDirectorOpen
+    );
   }
 
   public closeModals(): void {
@@ -1135,6 +1185,7 @@ export class GameUI {
     this.craftOpen = false;
     this.directoryOpen = false;
     this.buildOpen = false;
+    this.devDirectorOpen = false;
     this.modalFocusIdx = 0;
     this.buildSearchEl.blur();
     this.directorySearchEl.blur();
@@ -1142,8 +1193,37 @@ export class GameUI {
     this.inspectorModal.classList.add('hidden');
     this.craftModal.classList.add('hidden');
     this.directoryModal.classList.add('hidden');
+    this.devDirectorModal.classList.add('hidden');
+    if (this.mapRenderer?.devSummonMode) {
+      this.mapRenderer.setDevSummonMode(false);
+    }
     this.renderControlsHelp();
     this.onModalChange(false);
+  }
+
+  public toggleDevDirector(state: WorldState): void {
+    if (state.gameMode !== 'sandbox') {
+      this.showToast('Dev Sandbox Director is only available in DEV • SANDBOX mode');
+      return;
+    }
+    if (this.devDirectorOpen) {
+      this.closeModals();
+    } else {
+      this.inspectedTile = null;
+      this.craftOpen = false;
+      this.directoryOpen = false;
+      this.buildOpen = false;
+      this.modalFocusIdx = 0;
+      this.inspectorModal.classList.add('hidden');
+      this.craftModal.classList.add('hidden');
+      this.directoryModal.classList.add('hidden');
+      this.buildModal.classList.add('hidden');
+      this.devDirectorOpen = true;
+      this.devDirectorModal.classList.remove('hidden');
+      this.renderControlsHelp();
+      this.onModalChange(true);
+      this.renderDevDirectorModal(state);
+    }
   }
 
   public toggleBuildCatalog(state: WorldState): void {
@@ -1153,10 +1233,12 @@ export class GameUI {
       this.inspectedTile = null;
       this.craftOpen = false;
       this.directoryOpen = false;
+      this.devDirectorOpen = false;
       this.modalFocusIdx = 0;
       this.inspectorModal.classList.add('hidden');
       this.craftModal.classList.add('hidden');
       this.directoryModal.classList.add('hidden');
+      this.devDirectorModal.classList.add('hidden');
       this.buildOpen = true;
       this.buildModal.classList.remove('hidden');
       this.renderControlsHelp();
@@ -1181,10 +1263,12 @@ export class GameUI {
       this.inspectedTile = null;
       this.buildOpen = false;
       this.directoryOpen = false;
+      this.devDirectorOpen = false;
       this.modalFocusIdx = 0;
       this.inspectorModal.classList.add('hidden');
       this.buildModal.classList.add('hidden');
       this.directoryModal.classList.add('hidden');
+      this.devDirectorModal.classList.add('hidden');
       this.craftOpen = true;
       this.lastCraftInvSig = '';
       this.lastMapSidebarSig = '';
@@ -1634,10 +1718,12 @@ export class GameUI {
       this.inspectedTile = null;
       this.buildOpen = false;
       this.craftOpen = false;
+      this.devDirectorOpen = false;
       this.modalFocusIdx = 0;
       this.inspectorModal.classList.add('hidden');
       this.buildModal.classList.add('hidden');
       this.craftModal.classList.add('hidden');
+      this.devDirectorModal.classList.add('hidden');
       this.directoryOpen = true;
       this.lastDirectorySig = '';
       this.directoryModal.classList.remove('hidden');
@@ -1653,10 +1739,12 @@ export class GameUI {
     this.craftOpen = false;
     this.directoryOpen = false;
     this.buildOpen = false;
+    this.devDirectorOpen = false;
     this.modalFocusIdx = 0;
     this.craftModal.classList.add('hidden');
     this.directoryModal.classList.add('hidden');
     this.buildModal.classList.add('hidden');
+    this.devDirectorModal.classList.add('hidden');
     this.inspectedTile = { gx, gz };
     this.lastInspectorSig = '';
     this.inspectorModal.classList.remove('hidden');
@@ -2150,8 +2238,18 @@ export class GameUI {
       this.renderHandEquipment(this.activeHandItem, this.activeTool);
     }
 
+    const isSandbox = state.gameMode === 'sandbox';
+    const playerTeam: TeamId = localPlayer?.teamId ?? 'player';
+    this.mapRenderer.setActiveTeamId(playerTeam);
+    this.devToolsBtnEl.classList.toggle('hidden', !isSandbox);
+    this.devToolsBtnEl.classList.toggle('uesc-mode', isSandbox && playerTeam === 'uesc');
+    this.devPassivePillEl.classList.toggle('hidden', !(isSandbox && state.devEnemyAggression === false));
+    this.devFactionPillEl.classList.toggle('hidden', !(isSandbox && playerTeam === 'uesc'));
+
     if (this.inspectedTile) {
       this.renderInspector(state);
+    } else if (this.devDirectorOpen) {
+      // Dev director updates on explicit button clicks so sliders/buttons stay crisp
     } else if (this.craftOpen) {
       if (this.activeHubTab === 'map') {
         this.renderMapSidebar();
@@ -2171,7 +2269,16 @@ export class GameUI {
     }
   }
 
+  private getAvailableBuildList(state: WorldState): BuildingDef[] {
+    const player = state.players[this.transport.localPlayerId];
+    if (state.gameMode === 'sandbox' && (player?.teamId ?? 'player') === 'uesc') {
+      return ALL_BUILDING_LIST;
+    }
+    return BUILDING_LIST;
+  }
+
   private renderBuildCategories(): void {
+    const buildList = this.getAvailableBuildList(this.transport.getWorldState());
     this.buildCategoriesEl.innerHTML = '';
 
     if (this.inputMode === 'gamepad') {
@@ -2183,8 +2290,8 @@ export class GameUI {
 
     for (const cat of BUILDING_CATEGORIES) {
       const count = cat.id === 'all'
-        ? BUILDING_LIST.length
-        : BUILDING_LIST.filter((b) => b.category === cat.id).length;
+        ? buildList.length
+        : buildList.filter((b) => b.category === cat.id).length;
 
       const btn = document.createElement('button');
       btn.className = `cat-tab${this.buildCategory === cat.id ? ' active' : ''}`;
@@ -2207,10 +2314,11 @@ export class GameUI {
 
   private renderBuildCatalog(state: WorldState): void {
     const player = state.players[this.transport.localPlayerId];
+    const buildList = this.getAvailableBuildList(state);
     this.lastBuildInvSig = JSON.stringify(player?.inventory ?? {});
     this.renderBuildCategories();
 
-    const filtered = BUILDING_LIST.filter((b) => {
+    const filtered = buildList.filter((b) => {
       if (this.buildCategory !== 'all' && b.category !== this.buildCategory) return false;
       if (this.buildSearchQuery) {
         const hay = `${b.name} ${b.code} ${b.category} ${b.specs} ${b.shortDesc}`.toLowerCase();
@@ -2219,7 +2327,7 @@ export class GameUI {
       return true;
     });
 
-    this.buildCountBadgeEl.textContent = `${filtered.length} / ${BUILDING_LIST.length} UNITS`;
+    this.buildCountBadgeEl.textContent = `${filtered.length} / ${buildList.length} UNITS`;
     this.buildGridEl.innerHTML = '';
 
     if (filtered.length === 0) {
@@ -5725,5 +5833,333 @@ export class GameUI {
         parent.appendChild(row);
       }
     }
+  }
+
+  private summonDevSquadAt(wx: number, wz: number): void {
+    const spec = COMBAT_UNIT_SPECS[this.devSummonKind];
+    const count = this.devSummonCount;
+    const team = this.devSummonTeam;
+    const spacing = this.devSummonKind === 'apex_mech' ? 5.2 : 3.6;
+    for (let i = 0; i < count; i++) {
+      const ang = count === 1 ? 0 : (i / count) * Math.PI * 2;
+      const dist = count === 1 ? 0 : spacing;
+      this.transport.sendCommand({
+        type: 'SPAWN_COMBAT_UNIT',
+        playerId: this.transport.localPlayerId,
+        kind: this.devSummonKind,
+        teamId: team,
+        x: wx + Math.cos(ang) * dist,
+        z: wz + Math.sin(ang) * dist,
+        isRaider: this.devSummonRaider,
+        guardLabel: `DEV ${team.toUpperCase()} ${spec.code}`,
+      });
+    }
+    const label = team === 'uesc' ? spec.uescName : spec.playerName;
+    this.showToast(
+      `☠ Summoned ${count}× ${label} (${team.toUpperCase()} • ${this.devSummonRaider ? 'RAIDER' : 'GUARD'}) @ (${Math.round(wx)}, ${Math.round(wz)})`
+    );
+  }
+
+  private renderDevDirectorModal(state: WorldState): void {
+    const player = state.players[this.transport.localPlayerId];
+    const playerTeam: TeamId = player?.teamId ?? 'player';
+    const aggressionOn = state.devEnemyAggression !== false;
+    const autoSupplyOn = state.devAutoSupplyUesc !== false;
+
+    const uescCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'uesc').length;
+    const allyCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+
+    this.devDirectorBody.innerHTML = '';
+
+    // =========================================================================
+    // 1. SIMULATION, AGGRESSION & ACTIVE FACTION CONTROL
+    // =========================================================================
+    const simSec = document.createElement('div');
+    simSec.className = `dev-section${playerTeam === 'uesc' ? ' uesc-accent' : ''}`;
+    simSec.innerHTML = `
+      <div class="dev-section-head">
+        <span class="dev-section-title">01 // SIMULATION &amp; FACTION CONTROL</span>
+        <span class="recipe-meta">Live Units: <strong style="color:#b8e617">${allyCount} Runner</strong> &nbsp;•&nbsp; <strong style="color:#ff4d6d">${uescCount} UESC</strong></span>
+      </div>
+    `;
+
+    const row1 = document.createElement('div');
+    row1.className = 'dev-row';
+    row1.style.marginBottom = '10px';
+
+    const aggBtn = document.createElement('button');
+    aggBtn.className = `dev-chip ${aggressionOn ? 'active-lime' : 'active-amber'}`;
+    aggBtn.textContent = aggressionOn ? '⚔ ENEMY AGGRESSION: ON' : '🕊 ENEMY AGGRESSION: OFF (PASSIVE)';
+    aggBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_DEV_SANDBOX_CONFIG',
+        playerId: this.transport.localPlayerId,
+        enemyAggression: !aggressionOn,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const runnerBtn = document.createElement('button');
+    runnerBtn.className = `dev-chip ${playerTeam === 'player' ? 'active-lime' : ''}`;
+    runnerBtn.textContent = '🟢 ACT AS RUNNER (PLAYER)';
+    runnerBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_DEV_SANDBOX_CONFIG',
+        playerId: this.transport.localPlayerId,
+        playerTeamId: 'player',
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const uescBtn = document.createElement('button');
+    uescBtn.className = `dev-chip ${playerTeam === 'uesc' ? 'active-uesc' : ''}`;
+    uescBtn.textContent = '🔴 ACT AS UESC (HOSTILE)';
+    uescBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_DEV_SANDBOX_CONFIG',
+        playerId: this.transport.localPlayerId,
+        playerTeamId: 'uesc',
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const supplyBtn = document.createElement('button');
+    supplyBtn.className = `dev-chip ${autoSupplyOn ? 'active-teal' : ''}`;
+    supplyBtn.textContent = autoSupplyOn ? '⚡ AUTO-POWER & ARM UESC BUILDS: ON' : '⚡ AUTO-POWER & ARM UESC BUILDS: OFF';
+    supplyBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_DEV_SANDBOX_CONFIG',
+        playerId: this.transport.localPlayerId,
+        autoSupplyUesc: !autoSupplyOn,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    row1.append(aggBtn, runnerBtn, uescBtn, supplyBtn);
+    simSec.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.className = 'dev-row';
+
+    const raidBtn = document.createElement('button');
+    raidBtn.className = 'dev-chip';
+    raidBtn.textContent = '⚠ Trigger UESC Raid Wave';
+    raidBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'TRIGGER_UESC_STEP',
+        playerId: this.transport.localPlayerId,
+        action: 'raid',
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const clearRaidersBtn = document.createElement('button');
+    clearRaidersBtn.className = 'dev-chip';
+    clearRaidersBtn.textContent = '✕ Clear UESC Raiders';
+    clearRaidersBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'CLEAR_DEV_UNITS',
+        playerId: this.transport.localPlayerId,
+        teamId: 'uesc',
+        raidersOnly: true,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const clearAllUescBtn = document.createElement('button');
+    clearAllUescBtn.className = 'dev-chip';
+    clearAllUescBtn.textContent = '✕ Clear All UESC Units';
+    clearAllUescBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'CLEAR_DEV_UNITS',
+        playerId: this.transport.localPlayerId,
+        teamId: 'uesc',
+        raidersOnly: false,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    row2.append(raidBtn, clearRaidersBtn, clearAllUescBtn);
+    simSec.appendChild(row2);
+
+    const simNote = document.createElement('div');
+    simNote.className = 'recipe-meta';
+    simNote.style.marginTop = '8px';
+    simNote.textContent =
+      playerTeam === 'uesc'
+        ? 'UESC MODE ACTIVE: Newly placed buildings & defenses belong to UESC, HQ-07 / PR-07 / EX-07 are unlocked in [Q] Build Menu, and 02 TACTICAL MAP commands UESC squads, artillery & ICBMs!'
+        : 'RUNNER MODE ACTIVE: Turn Enemy Aggression OFF to build or stage test scenarios peacefully, or switch to ACT AS UESC to test enemy bases, turrets, artillery & raids.';
+    simSec.appendChild(simNote);
+    this.devDirectorBody.appendChild(simSec);
+
+    // =========================================================================
+    // 2. SUMMON SPECIFIC UESC (OR RUNNER) UNITS TO A SELECTED LOCATION
+    // =========================================================================
+    const summonSec = document.createElement('div');
+    summonSec.className = 'dev-section uesc-accent';
+    summonSec.innerHTML = `
+      <div class="dev-section-head">
+        <span class="dev-section-title">02 // SUMMON SPECIFIC UNITS TO LOCATION</span>
+        <span class="recipe-meta">Drop right at your 3D crosshair or click anywhere on 02 TACTICAL MAP</span>
+      </div>
+    `;
+
+    const unitRow = document.createElement('div');
+    unitRow.className = 'dev-row';
+    unitRow.style.marginBottom = '8px';
+    for (const kind of UNIT_BLUEPRINT_ORDER) {
+      const spec = COMBAT_UNIT_SPECS[kind];
+      const btn = document.createElement('button');
+      const selected = this.devSummonKind === kind;
+      btn.className = `dev-chip ${selected ? (this.devSummonTeam === 'uesc' ? 'active-uesc' : 'active-lime') : ''}`;
+      const displayName = this.devSummonTeam === 'uesc' ? spec.uescName : spec.playerName;
+      btn.textContent = `${spec.code} ${displayName}`;
+      btn.addEventListener('click', () => {
+        this.devSummonKind = kind;
+        this.renderDevDirectorModal(this.transport.getWorldState());
+      });
+      unitRow.appendChild(btn);
+    }
+    summonSec.appendChild(unitRow);
+
+    const optsRow = document.createElement('div');
+    optsRow.className = 'dev-row';
+    optsRow.style.marginBottom = '10px';
+
+    for (const cnt of [1, 3, 5] as const) {
+      const b = document.createElement('button');
+      b.className = `dev-chip ${this.devSummonCount === cnt ? 'active-teal' : ''}`;
+      b.textContent = `SQUAD ×${cnt}`;
+      b.addEventListener('click', () => {
+        this.devSummonCount = cnt;
+        this.renderDevDirectorModal(this.transport.getWorldState());
+      });
+      optsRow.appendChild(b);
+    }
+
+    const teamUescChip = document.createElement('button');
+    teamUescChip.className = `dev-chip ${this.devSummonTeam === 'uesc' ? 'active-uesc' : ''}`;
+    teamUescChip.textContent = 'TEAM: UESC';
+    teamUescChip.addEventListener('click', () => {
+      this.devSummonTeam = 'uesc';
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const teamPlayerChip = document.createElement('button');
+    teamPlayerChip.className = `dev-chip ${this.devSummonTeam === 'player' ? 'active-lime' : ''}`;
+    teamPlayerChip.textContent = 'TEAM: RUNNER';
+    teamPlayerChip.addEventListener('click', () => {
+      this.devSummonTeam = 'player';
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const raiderChip = document.createElement('button');
+    raiderChip.className = `dev-chip ${this.devSummonRaider ? 'active-amber' : ''}`;
+    raiderChip.textContent = this.devSummonRaider ? 'AI: RAIDER (ASSAULT BASE)' : 'AI: GUARD (HOLD POSITION)';
+    raiderChip.addEventListener('click', () => {
+      this.devSummonRaider = !this.devSummonRaider;
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    optsRow.append(teamUescChip, teamPlayerChip, raiderChip);
+    summonSec.appendChild(optsRow);
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'dev-row';
+
+    const specSel = COMBAT_UNIT_SPECS[this.devSummonKind];
+    const selName = this.devSummonTeam === 'uesc' ? specSel.uescName : specSel.playerName;
+
+    const crosshairBtn = document.createElement('button');
+    crosshairBtn.className = 'btn primary';
+    crosshairBtn.textContent = `🎯 Summon ${this.devSummonCount}× ${specSel.code} at Crosshair`;
+    crosshairBtn.addEventListener('click', () => {
+      const pos = this.devCrosshairPosProvider
+        ? this.devCrosshairPosProvider()
+        : { x: this.lastPlayerX + 14, z: this.lastPlayerZ };
+      this.closeModals();
+      this.summonDevSquadAt(pos.x, pos.z);
+    });
+
+    const mapPickBtn = document.createElement('button');
+    mapPickBtn.className = 'btn';
+    mapPickBtn.style.borderColor = '#ff4d6d';
+    mapPickBtn.style.color = '#ffffff';
+    mapPickBtn.textContent = `🗺 Pick Drop Location on Tactical Map`;
+    mapPickBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+      this.mapRenderer.setDevSummonMode(true, `${this.devSummonCount}× ${this.devSummonTeam.toUpperCase()} ${selName}`);
+      this.showToast(`🗺 Click ANYWHERE on 02 TACTICAL MAP to summon ${this.devSummonCount}× ${selName} (RMB to exit)`);
+    });
+
+    actionRow.append(crosshairBtn, mapPickBtn);
+    summonSec.appendChild(actionRow);
+    this.devDirectorBody.appendChild(summonSec);
+
+    // =========================================================================
+    // 3. QUICK-BUILD UESC STRUCTURES & DEFENSES (AUTO-SWITCHES TO UESC FACTION)
+    // =========================================================================
+    const buildSec = document.createElement('div');
+    buildSec.className = 'dev-section uesc-accent';
+    buildSec.innerHTML = `
+      <div class="dev-section-head">
+        <span class="dev-section-title">03 // QUICK-BUILD UESC BUILDINGS &amp; DEFENSES</span>
+        <span class="recipe-meta">Click any blueprint to switch to UESC &amp; equip its 3D Build Ghost immediately</span>
+      </div>
+    `;
+
+    const uescBuildTypes: BuildingType[] = [
+      'uesc_command_core',
+      'uesc_power_relay',
+      'uesc_node_extractor',
+      'turret_kinetic',
+      'turret_rail',
+      'point_defense',
+      'shield_generator',
+      'artillery_battery',
+      'missile_silo',
+      'unit_fabricator',
+      'blast_door',
+      'armored_fence',
+    ];
+
+    const grid = document.createElement('div');
+    grid.className = 'dev-build-grid';
+    for (const bType of uescBuildTypes) {
+      const def = BUILDINGS[bType];
+      if (!def) continue;
+      const card = document.createElement('button');
+      card.className = 'dev-build-btn';
+      card.innerHTML = `
+        <span class="code">${def.code} // UESC</span>
+        <span class="name">${def.name}</span>
+        <span class="sub">${def.specs}</span>
+      `;
+      card.addEventListener('click', () => {
+        if ((this.transport.getWorldState().players[this.transport.localPlayerId]?.teamId ?? 'player') !== 'uesc') {
+          this.transport.sendCommand({
+            type: 'SET_DEV_SANDBOX_CONFIG',
+            playerId: this.transport.localPlayerId,
+            playerTeamId: 'uesc',
+          });
+        }
+        this.closeModals();
+        this.onSelectTool(bType);
+        this.showToast(`🔴 Building UESC ${def.name} — LMB to place • [R] Rotate`);
+      });
+      grid.appendChild(card);
+    }
+    buildSec.appendChild(grid);
+    this.devDirectorBody.appendChild(buildSec);
   }
 }

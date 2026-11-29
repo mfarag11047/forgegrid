@@ -1089,16 +1089,34 @@ export class FactorySimulation {
           defaultRecipe = list[0]?.id ?? null;
         }
 
-        this.state.buildings[key] = this.createBuildingEntity(
+        const pTeam = p.teamId ?? 'player';
+        const placed = this.createBuildingEntity(
           this.state,
           cmd.buildingType,
           cmd.gx,
           cmd.gz,
           cmd.dir,
-          defaultRecipe
+          defaultRecipe,
+          pTeam
         );
+        // Dev Sandbox auto-supply: newly placed UESC defenses come pre-armed & fueled when enabled
+        if (pTeam === 'uesc' && this.state.gameMode === 'sandbox' && this.state.devAutoSupplyUesc !== false) {
+          if (placed.type === 'turret_kinetic') {
+            placed.inputs.ammo_pulse = 80;
+          } else if (placed.type === 'turret_rail') {
+            placed.inputs.ammo_kin_spike = 60;
+          } else if (placed.type === 'point_defense') {
+            placed.inputs.ammo_smart = 120;
+          } else if (placed.type === 'artillery_battery') {
+            placed.inputs.ord_breach_chg = 25;
+          } else if (placed.type === 'missile_silo') {
+            placed.missileReady = true;
+            placed.fluidBuffers.gas_rocket_fuel = 30;
+          }
+        }
+        this.state.buildings[key] = placed;
         this.solvePowerGrids(0);
-        return { ok: true, message: `Placed ${def.name}` };
+        return { ok: true, message: `Placed ${def.name}${pTeam === 'uesc' ? ' [UESC]' : ''}` };
       }
 
       case 'UPGRADE_BUILDING': {
@@ -1247,7 +1265,7 @@ export class FactorySimulation {
         }
         for (const seg of newSegs) {
           const sk = tileKey(seg.gx, seg.gz);
-          const ent = this.createBuildingEntity(this.state, beltType, seg.gx, seg.gz, seg.dir, null);
+          const ent = this.createBuildingEntity(this.state, beltType, seg.gx, seg.gz, seg.dir, null, p.teamId ?? 'player');
           ent.beltEntryDir = seg.entryDir;
           this.state.buildings[sk] = ent;
         }
@@ -1348,7 +1366,15 @@ export class FactorySimulation {
 
         for (const seg of segs) {
           const sk = tileKey(seg.gx, seg.gz);
-          this.state.buildings[sk] = this.createBuildingEntity(this.state, 'pipe', seg.gx, seg.gz, seg.dir, null);
+          this.state.buildings[sk] = this.createBuildingEntity(
+            this.state,
+            'pipe',
+            seg.gx,
+            seg.gz,
+            seg.dir,
+            null,
+            p.teamId ?? 'player'
+          );
         }
 
         return {
@@ -2838,6 +2864,52 @@ export class FactorySimulation {
           message: `SG-01 Dome tuned to ${nextRadius}m (${mw} MW)`,
         };
       }
+
+      case 'SET_DEV_SANDBOX_CONFIG': {
+        if (this.state.gameMode !== 'sandbox') {
+          return { ok: false, message: 'Dev Sandbox tools are only available in DEV • SANDBOX mode' };
+        }
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const notes: string[] = [];
+        if (cmd.enemyAggression !== undefined) {
+          this.state.devEnemyAggression = cmd.enemyAggression;
+          if (!cmd.enemyAggression) {
+            for (const u of Object.values(this.state.enemies)) {
+              u.perception = 0;
+              u.alertState = 'neutral';
+            }
+          }
+          notes.push(`Enemy Aggression: ${cmd.enemyAggression ? 'ON' : 'OFF (PASSIVE)'}`);
+        }
+        if (cmd.playerTeamId !== undefined) {
+          p.teamId = cmd.playerTeamId;
+          notes.push(`Active Faction: ${cmd.playerTeamId === 'uesc' ? 'UESC (HOSTILE)' : 'RUNNER (PLAYER)'}`);
+        }
+        if (cmd.autoSupplyUesc !== undefined) {
+          this.state.devAutoSupplyUesc = cmd.autoSupplyUesc;
+          this.solvePowerGrids(0);
+          notes.push(`Auto-Supply UESC: ${cmd.autoSupplyUesc ? 'ON' : 'OFF'}`);
+        }
+        return { ok: true, message: notes.join(' • ') || 'Dev Sandbox config updated' };
+      }
+
+      case 'CLEAR_DEV_UNITS': {
+        if (this.state.gameMode !== 'sandbox') {
+          return { ok: false, message: 'Dev Sandbox tools are only available in DEV • SANDBOX mode' };
+        }
+        let removed = 0;
+        for (const [eid, u] of Object.entries(this.state.enemies)) {
+          if (getUnitTeam(u) !== cmd.teamId) continue;
+          if (cmd.raidersOnly && !u.isRaider) continue;
+          delete this.state.enemies[eid];
+          removed++;
+        }
+        return {
+          ok: true,
+          message: `Cleared ${removed} ${cmd.teamId.toUpperCase()} ${cmd.raidersOnly ? 'raider' : ''} unit(s)`,
+        };
+      }
     }
   }
 
@@ -3276,6 +3348,39 @@ export class FactorySimulation {
       const hasOrder = e.orderX !== undefined && e.orderZ !== undefined;
       const isRaider = Boolean(e.isRaider);
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
+      const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
+
+      // Dev Sandbox: when Enemy Aggression is OFF, units hold fire and calmly obey explicit move orders or patrol
+      if (!aggressionOn) {
+        e.perception = 0;
+        e.alertState = 'neutral';
+        if (hasOrder && e.orderX !== undefined && e.orderZ !== undefined) {
+          const odx = e.orderX - e.x;
+          const odz = e.orderZ - e.z;
+          const odist = Math.hypot(odx, odz);
+          if (odist <= 2.4) {
+            e.homeX = e.x;
+            e.homeZ = e.z;
+            e.orderX = undefined;
+            e.orderZ = undefined;
+          } else {
+            e.yaw = Math.atan2(odx, odz);
+            const stepLen = Math.min(odist, spec.moveSpeed * dt);
+            const moved = resolveEnemyMovement(
+              this.state,
+              e.x,
+              e.z,
+              e.x + (odx / odist) * stepLen,
+              e.z + (odz / odist) * stepLen,
+              isTrooper ? 0.42 : 0.48
+            );
+            e.x = moved.x;
+            e.z = moved.z;
+            e.y = getTerrainHeight(e.x, e.z);
+          }
+        }
+        continue;
+      }
 
       // Tight territorial tether for passive patrol guards; ordered squads & raiders roam freely!
       const detectRange = spec.detectRangeM;
@@ -3781,6 +3886,7 @@ export class FactorySimulation {
   }
 
   private tickTurrets(dt: number): void {
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
     const units = Object.values(this.state.enemies);
     const players = Object.values(this.state.players);
     for (const b of Object.values(this.state.buildings)) {
@@ -3788,6 +3894,7 @@ export class FactorySimulation {
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
+      if (!aggressionOn) continue;
       if (b.powerStatus !== 'powered') continue;
       if ((b.empDisabledSec ?? 0) > 0) continue;
       const ammo = getActiveTurretAmmoProfile(b);
@@ -3865,7 +3972,21 @@ export class FactorySimulation {
         b.turretShotTargetZ = bestTargetZ;
         b.turretLastAmmo = ammo.itemId;
 
-        if (bestUnit) {
+        const shieldHit = this.interceptRangedAttackWithShield(
+          myTeam,
+          center.cx,
+          muzzleY,
+          center.cz,
+          bestTargetX,
+          bestTargetY,
+          bestTargetZ,
+          ammo.damage
+        );
+        if (shieldHit) {
+          b.turretShotTargetX = shieldHit.hitX;
+          b.turretShotTargetY = shieldHit.hitY;
+          b.turretShotTargetZ = shieldHit.hitZ;
+        } else if (bestUnit) {
           bestUnit.hp = Math.max(0, bestUnit.hp - ammo.damage);
           bestUnit.hitFlash = 0.2;
           bestUnit.perception = 1.0;
@@ -3927,7 +4048,8 @@ export class FactorySimulation {
       }
 
       // 2. Fallback: Auto-Fire against spotted hostile UESC infrastructure or enemy squads in range
-      if (targetX === null && b.artilleryAutoFire !== false) {
+      const artilleryAggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
+      if (targetX === null && b.artilleryAutoFire !== false && artilleryAggressionOn) {
         let bestScore = Infinity;
         for (const hb of allBuildings) {
           if (!areTeamsHostile(myTeam, hb.teamId ?? 'player')) continue;
@@ -4907,7 +5029,20 @@ export class FactorySimulation {
           if (activeFuel) capacityMW += spec.capacityMW;
         } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2) {
           capacityMW += spec.capacityMW;
+        } else if (b.type === 'uesc_command_core' || b.type === 'uesc_power_relay') {
+          capacityMW += spec.capacityMW;
         }
+      }
+
+      // Dev Sandbox auto-supply: standalone UESC defenses self-power cleanly for rapid combat testing
+      if (
+        capacityMW <= 0 &&
+        component.length === 1 &&
+        (component[0].teamId ?? 'player') === 'uesc' &&
+        this.state.gameMode === 'sandbox' &&
+        this.state.devAutoSupplyUesc !== false
+      ) {
+        capacityMW = Math.max(demandMW, 100);
       }
 
       const status: PowerStatus =

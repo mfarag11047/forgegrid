@@ -404,6 +404,11 @@ export function tickUescCommander(
     }
   }
 
+  // Dev Sandbox Director: pause periodic UESC raids & expansion while enemy aggression is toggled OFF
+  if (state.gameMode === 'sandbox' && state.devEnemyAggression === false) {
+    return;
+  }
+
   // Escalation tier progresses very gradually with match time & UESC economy (never from player defense!)
   // Tier 0: 0–15m (Grace) | Tier 1: 15–30m | Tier 2: 30–50m | Tier 3: 50–75m | Tier 4: 75m+
   const mins = war.elapsedSec / 60;
