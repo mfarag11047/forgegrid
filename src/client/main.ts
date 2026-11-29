@@ -1049,13 +1049,13 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     worldZ: stationMidZ - 11.2,
     facingSign: 1,
   });
-  // Hero 3/4 vantage point looking right into the TS-01 portal, crane, coupled 3-car consist & TR-00 viaduct!
-  const vx = builtIn.startX + 13.5;
-  const vz = builtIn.endZ + 12.5;
-  const vy = getTerrainHeight(vx, vz) + PLAYER_EYE_HEIGHT + 1.4;
+  // Hero 3/4 vantage point right past the meadow clearing looking directly at the locked clamp couplers, TS-01 portal & crane!
+  const vx = builtIn.startX + 10.5;
+  const vz = builtIn.endZ + 3.2;
+  const vy = getTerrainHeight(vx, vz) + PLAYER_EYE_HEIGHT + 0.8;
   controller.position.set(vx, vy, vz);
-  controller.yaw = 0.62;
-  controller.pitch = -0.10;
+  controller.yaw = 1.02;
+  controller.pitch = -0.04;
   renderer.chunkStreamer.preloadTerrainAround(vx, vz);
   transport.sendCommand({
     type: 'PLAYER_MOVE',
@@ -4179,11 +4179,12 @@ function frame(now: number): void {
         pitch: snap.pitch,
         valid: snap.valid,
         coupled: Boolean(snap.coupledToCarId),
+        coupledJointPos: snap.coupledJointPos,
       };
       const def = BUILDINGS[activeTool];
       if (snap.valid) {
         const badge = snap.coupledToCarId
-          ? `<span style="color:#b8e617;font-weight:800">⚡ COUPLED TO CONSIST</span>`
+          ? `<span style="color:#b8e617;font-weight:800">⚡ CLAMP LOCKED TO CONSIST</span>`
           : `<span style="color:#15d4b6;font-weight:800">⚡ SNAPPED TO ${snap.snapLabel || 'TR-00 RAIL'}</span>`;
         ui.setTargetPromptHtml(
           `${primaryGlyph} Place ${def.name} • ${badge} &nbsp;•&nbsp; ${rotateGlyph} Flip Facing`

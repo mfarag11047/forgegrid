@@ -32,11 +32,138 @@ export const TRAIN_STATION_RAIL_LOCAL_X = 8.0; // tile lx = 4 (exact grid column
 export const TRAIN_STATION_RAIL_START_LOCAL_Z = -1.0; // front edge of tile lz = 0
 export const TRAIN_STATION_RAIL_END_LOCAL_Z = TRAIN_STATION_DEPTH_TILES * TILE_SIZE - 1.0; // +17.0 (back edge of lz = 8)
 
-/** Exact center-to-center coupler spacing along a rail spline between adjacent coupled train cars. */
-export const TRAIN_CAR_SPACING_M = 11.15;
+/** Default nominal center-to-center coupler spacing (TR-02 <-> TR-03 = 10.48m, TR-01 <-> TR-02/03 = 10.58m). */
+export const TRAIN_CAR_SPACING_M = 10.52;
 
 /** Minimum center-to-center distance between any two cars on the rail network before overlap is rejected. */
-export const TRAIN_CAR_MIN_CLEARANCE_M = 9.8;
+export const TRAIN_CAR_MIN_CLEARANCE_M = 9.4;
+
+/** Local height of the magnetic clamp coupler centerline above railBaseY (car base sits at y + RAIL_BEAM_OFFSET_Y). */
+export const TRAIN_COUPLER_LOCAL_Y = 1.94;
+
+export interface TrainCarCouplerSpec {
+  /** Local +Z distance from car origin to front clamp connector mating face (meters). */
+  frontM: number;
+  /** Local -Z distance from car origin to rear clamp connector mating face (meters). */
+  rearM: number;
+  /** Whether the +Z front end carries an active magnetic clamp coupler (false on TR-01 aerodynamic nose). */
+  hasFrontCoupler: boolean;
+  /** Whether the -Z rear end carries an active magnetic clamp coupler (true on all cars). */
+  hasRearCoupler: boolean;
+}
+
+/**
+ * Exact per-car magnetic clamp coupler offsets derived 1:1 from the 3D models in renderer.ts:
+ * - TR-01: rear magnetic knuckle drum at local z = -5.34m (front nose cowcatcher at +5.45m has no coupler).
+ * - TR-02: front receiver block face at +5.24m (block spans 4.74..5.30m), rear knuckle drum at -5.24m.
+ * - TR-03: symmetrical front/rear receiver block faces at ±5.24m (blocks span ±4.74..±5.30m).
+ * Mating at `offsetA + offsetB` seats each knuckle drum 0.06m inside the opposing receiver pocket with ZERO air gap!
+ */
+export const TRAIN_CAR_COUPLER_SPECS: Record<TrainCarType, TrainCarCouplerSpec> = {
+  train_locomotive: { frontM: 5.45, rearM: 5.34, hasFrontCoupler: false, hasRearCoupler: true },
+  train_solid_car: { frontM: 5.24, rearM: 5.24, hasFrontCoupler: true, hasRearCoupler: true },
+  train_liquid_car: { frontM: 5.24, rearM: 5.24, hasFrontCoupler: true, hasRearCoupler: true },
+};
+
+/** Computes exact center-to-center arc-length spacing so the two clamp connectors physically lock together. */
+export function getTrainCarCouplerSpacingM(
+  carTypeA: TrainCarType,
+  endA: 'front' | 'rear',
+  carTypeB: TrainCarType,
+  endB: 'front' | 'rear'
+): number {
+  const specA = TRAIN_CAR_COUPLER_SPECS[carTypeA];
+  const specB = TRAIN_CAR_COUPLER_SPECS[carTypeB];
+  const offA = endA === 'front' ? specA.frontM : specA.rearM;
+  const offB = endB === 'front' ? specB.frontM : specB.rearM;
+  return offA + offB;
+}
+
+/** Computes exact 3D world position of a car's front (+Z) or rear (-Z) clamp connector socket. */
+export function getTrainCarCouplerWorldPos(
+  car: Pick<TrainCarEntity, 'carType' | 'x' | 'y' | 'z' | 'yaw' | 'pitch'>,
+  end: 'front' | 'rear'
+): { x: number; y: number; z: number } {
+  const spec = TRAIN_CAR_COUPLER_SPECS[car.carType];
+  const localZ = end === 'front' ? spec.frontM : -spec.rearM;
+  const localY = TRAIN_COUPLER_LOCAL_Y;
+  // Matches Three.js Euler rotation.order = 'YXZ' with rotation.y = yaw, rotation.x = pitch
+  const sy = Math.sin(car.yaw);
+  const cy = Math.cos(car.yaw);
+  const sp = Math.sin(car.pitch);
+  const cp = Math.cos(car.pitch);
+  const fx = sy * cp;
+  const fy = -sp;
+  const fz = cy * cp;
+  const ux = sy * sp;
+  const uy = cp;
+  const uz = cy * sp;
+  return {
+    x: car.x + fx * localZ + ux * localY,
+    y: car.y + RAIL_BEAM_OFFSET_Y + fy * localZ + uy * localY,
+    z: car.z + fz * localZ + uz * localY,
+  };
+}
+
+export interface CoupledCarJoint {
+  id: string;
+  carAId: string;
+  carBId: string;
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+}
+
+/** Finds every pair of placed train cars whose active clamp connectors are physically locked together. */
+export function findCoupledCarPairs(cars: TrainCarEntity[]): CoupledCarJoint[] {
+  const joints: CoupledCarJoint[] = [];
+  for (let i = 0; i < cars.length; i++) {
+    const a = cars[i];
+    const specA = TRAIN_CAR_COUPLER_SPECS[a.carType];
+    const endsA: Array<'front' | 'rear'> = [];
+    if (specA.hasFrontCoupler) endsA.push('front');
+    if (specA.hasRearCoupler) endsA.push('rear');
+    for (let j = i + 1; j < cars.length; j++) {
+      const b = cars[j];
+      // Fast coarse distance filter
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 13.0) continue;
+      const specB = TRAIN_CAR_COUPLER_SPECS[b.carType];
+      const endsB: Array<'front' | 'rear'> = [];
+      if (specB.hasFrontCoupler) endsB.push('front');
+      if (specB.hasRearCoupler) endsB.push('rear');
+      let bestDist = 0.85;
+      let bestPair: { pa: { x: number; y: number; z: number }; pb: { x: number; y: number; z: number } } | null = null;
+      for (const ea of endsA) {
+        const pa = getTrainCarCouplerWorldPos(a, ea);
+        for (const eb of endsB) {
+          const pb = getTrainCarCouplerWorldPos(b, eb);
+          const d = Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPair = { pa, pb };
+          }
+        }
+      }
+      if (bestPair) {
+        joints.push({
+          id: `${a.id}__${b.id}`,
+          carAId: a.id,
+          carBId: b.id,
+          ax: bestPair.pa.x,
+          ay: bestPair.pa.y,
+          az: bestPair.pa.z,
+          bx: bestPair.pb.x,
+          by: bestPair.pb.y,
+          bz: bestPair.pb.z,
+        });
+      }
+    }
+  }
+  return joints;
+}
 
 /** Minimum & maximum length of a single placed TR-00 rail segment. */
 export const RAIL_MIN_LENGTH_M = 6.0;
@@ -707,13 +834,14 @@ export interface TrainCarSnapResult {
   facingSign: 1 | -1;
   onStation: boolean;
   coupledToCarId?: string;
+  coupledJointPos?: { x: number; y: number; z: number };
   snapLabel: string;
 }
 
 /**
  * Projects a player's build-cursor world coordinate onto the nearest TR-00 Maglev Rail or TS-01 Station built-in rail,
- * aligns the train car strictly onto the track centerline & elevation, and magnetically couples at exact
- * `TRAIN_CAR_SPACING_M = 11.15m` when aiming near an existing locomotive or cargo car!
+ * aligns the train car strictly onto the track centerline & elevation, and magnetically snaps clamp-to-clamp
+ * onto any open coupler socket of an adjacent locomotive or cargo car (exact per-car spacing, zero air gap)!
  */
 export function resolveTrainCarPlacement(
   state: WorldState,
@@ -780,36 +908,124 @@ export function resolveTrainCarPlacement(
   let finalSegId = bestSeg.id;
   let finalT = bestT;
   let finalPose = bestPose;
+  let effectiveFacingSign: 1 | -1 = facingSign;
   let coupledToCarId: string | undefined;
+  let coupledJointPos: { x: number; y: number; z: number } | undefined;
 
-  // Magnetic Consist Auto-Coupling: if aiming near an existing placed train car, snap cleanly to exact ±11.15m coupler spacing!
-  let nearestCar: TrainCarEntity | null = null;
-  let nearestCarDist = 17.5;
-  for (const car of existingCars) {
-    const d = Math.hypot(car.x - bestPose.x, car.z - bestPose.z);
-    if (d < nearestCarDist) {
-      nearestCarDist = d;
-      nearestCar = car;
-    }
+  // Magnetic Clamp-to-Clamp Consist Auto-Coupling:
+  // Inspect every open active coupler socket on nearby placed cars and snap the new car's clamp flush against it!
+  const newSpec = TRAIN_CAR_COUPLER_SPECS[carType];
+  interface CouplerCandidate {
+    other: TrainCarEntity;
+    otherEnd: 'front' | 'rear';
+    newEnd: 'front' | 'rear';
+    stepSign: 1 | -1;
+    spacingM: number;
+    socketWorld: { x: number; y: number; z: number };
+    cursorDist: number;
   }
+  let bestCandidate: CouplerCandidate | null = null;
 
-  if (nearestCar) {
-    const carSeg = segments.find((s) => s.id === nearestCar!.railSegId);
-    if (carSeg) {
-      const carPose = evaluateRailSegment(carSeg, nearestCar.t);
-      const toCursorX = bestPose.x - carPose.x;
-      const toCursorZ = bestPose.z - carPose.z;
-      const sideDot = toCursorX * carPose.tx + toCursorZ * carPose.tz;
-      const preferredStep = sideDot >= 0 ? TRAIN_CAR_SPACING_M : -TRAIN_CAR_SPACING_M;
-      const stepped = walkRailNetwork(segments, nearestCar.railSegId, nearestCar.t, preferredStep);
-      if (stepped && !stepped.reachedEnd) {
-        finalSegId = stepped.segId;
-        finalT = stepped.t;
-        finalPose = stepped.pose;
-        coupledToCarId = nearestCar.id;
+  for (const car of existingCars) {
+    if (Math.hypot(car.x - bestPose.x, car.z - bestPose.z) > 19.5) continue;
+    const carSeg = segments.find((s) => s.id === car.railSegId);
+    if (!carSeg) continue;
+    const carSpec = TRAIN_CAR_COUPLER_SPECS[car.carType];
+    const ends: Array<'front' | 'rear'> = [];
+    if (carSpec.hasFrontCoupler) ends.push('front');
+    if (carSpec.hasRearCoupler) ends.push('rear');
+
+    for (const otherEnd of ends) {
+      const socketWorld = getTrainCarCouplerWorldPos(car, otherEnd);
+      // Skip sockets that are already occupied by another coupled car
+      const alreadyOccupied = existingCars.some((otherCar) => {
+        if (otherCar.id === car.id) return false;
+        const os = TRAIN_CAR_COUPLER_SPECS[otherCar.carType];
+        const checkEnds: Array<'front' | 'rear'> = [];
+        if (os.hasFrontCoupler) checkEnds.push('front');
+        if (os.hasRearCoupler) checkEnds.push('rear');
+        return checkEnds.some((oe) => {
+          const p = getTrainCarCouplerWorldPos(otherCar, oe);
+          return Math.hypot(p.x - socketWorld.x, p.y - socketWorld.y, p.z - socketWorld.z) < 1.25;
+        });
+      });
+      if (alreadyOccupied) continue;
+
+      // Determine which spline direction (+1 or -1) moves OUTWARD from `car` through `otherEnd`:
+      // car's +Z ('front') points along car.facingSign; car's -Z ('rear') points along -car.facingSign
+      const stepSign: 1 | -1 = otherEnd === 'front' ? car.facingSign : (car.facingSign > 0 ? -1 : 1);
+      // Determine which end of the NEW car locks onto `otherEnd`:
+      // - TR-01 Locomotive only has a rear clamp ('rear'), so we always lock its rear clamp inward (nose outward!)
+      // - Cargo cars (TR-02 / TR-03) have clamps on both ends; pick the end facing back toward `car`!
+      const newEnd: 'front' | 'rear' = !newSpec.hasFrontCoupler
+        ? 'rear'
+        : facingSign === stepSign
+          ? 'rear'
+          : 'front';
+      const spacingM = getTrainCarCouplerSpacingM(car.carType, otherEnd, carType, newEnd);
+      const dToSocket = Math.hypot(bestPose.x - socketWorld.x, bestPose.z - socketWorld.z);
+      if (dToSocket > 12.5) continue;
+
+      if (!bestCandidate || dToSocket < bestCandidate.cursorDist) {
+        bestCandidate = {
+          other: car,
+          otherEnd,
+          newEnd,
+          stepSign,
+          spacingM,
+          socketWorld,
+          cursorDist: dToSocket,
+        };
       }
     }
   }
+
+  if (bestCandidate) {
+    const stepped = walkRailNetwork(
+      segments,
+      bestCandidate.other.railSegId,
+      bestCandidate.other.t,
+      bestCandidate.stepSign * bestCandidate.spacingM
+    );
+    if (stepped && !stepped.reachedEnd) {
+      finalSegId = stepped.segId;
+      finalT = stepped.t;
+      finalPose = stepped.pose;
+      coupledToCarId = bestCandidate.other.id;
+      // Auto-orient TR-01 Locomotive so its rear magnetic clamp locks into the target car & its nose faces outward!
+      if (!newSpec.hasFrontCoupler) {
+        effectiveFacingSign = stepped.dirSign;
+      } else {
+        effectiveFacingSign = facingSign;
+      }
+      const previewYaw = effectiveFacingSign > 0 ? finalPose.yaw : finalPose.yaw + Math.PI;
+      const previewPitch = effectiveFacingSign > 0 ? finalPose.pitch : -finalPose.pitch;
+      const actualNewEnd: 'front' | 'rear' = !newSpec.hasFrontCoupler
+        ? 'rear'
+        : effectiveFacingSign === stepped.dirSign
+          ? 'rear'
+          : 'front';
+      const newSocketWorld = getTrainCarCouplerWorldPos(
+        {
+          carType,
+          x: finalPose.x,
+          y: finalPose.y,
+          z: finalPose.z,
+          yaw: previewYaw,
+          pitch: previewPitch,
+        },
+        actualNewEnd
+      );
+      coupledJointPos = {
+        x: (bestCandidate.socketWorld.x + newSocketWorld.x) * 0.5,
+        y: (bestCandidate.socketWorld.y + newSocketWorld.y) * 0.5,
+        z: (bestCandidate.socketWorld.z + newSocketWorld.z) * 0.5,
+      };
+    }
+  }
+
+  const finalYaw = effectiveFacingSign > 0 ? finalPose.yaw : finalPose.yaw + Math.PI;
+  const finalPitch = effectiveFacingSign > 0 ? finalPose.pitch : -finalPose.pitch;
 
   // Reject overlap with any existing placed train car
   for (const car of existingCars) {
@@ -824,11 +1040,12 @@ export function resolveTrainCarPlacement(
         x: finalPose.x,
         y: finalPose.y,
         z: finalPose.z,
-        yaw: facingSign > 0 ? finalPose.yaw : finalPose.yaw + Math.PI,
-        pitch: facingSign > 0 ? finalPose.pitch : -finalPose.pitch,
-        facingSign,
+        yaw: finalYaw,
+        pitch: finalPitch,
+        facingSign: effectiveFacingSign,
         onStation: bestSeg.style === 'station',
         coupledToCarId,
+        coupledJointPos,
         snapLabel: 'OCCUPIED',
       };
     }
@@ -847,19 +1064,18 @@ export function resolveTrainCarPlacement(
       x: finalPose.x,
       y: finalPose.y,
       z: finalPose.z,
-      yaw: facingSign > 0 ? finalPose.yaw : finalPose.yaw + Math.PI,
-      pitch: facingSign > 0 ? finalPose.pitch : -finalPose.pitch,
-      facingSign,
+      yaw: finalYaw,
+      pitch: finalPitch,
+      facingSign: effectiveFacingSign,
       onStation: bestSeg.style === 'station',
       coupledToCarId,
+      coupledJointPos,
       snapLabel: 'RAIL TOO SHORT',
     };
   }
 
   const finalSeg = segments.find((s) => s.id === finalSegId) ?? bestSeg;
   const onStation = finalSeg.style === 'station';
-  const finalYaw = facingSign > 0 ? finalPose.yaw : finalPose.yaw + Math.PI;
-  const finalPitch = facingSign > 0 ? finalPose.pitch : -finalPose.pitch;
 
   return {
     valid: true,
@@ -871,11 +1087,12 @@ export function resolveTrainCarPlacement(
     z: finalPose.z,
     yaw: finalYaw,
     pitch: finalPitch,
-    facingSign,
+    facingSign: effectiveFacingSign,
     onStation,
     coupledToCarId,
+    coupledJointPos,
     snapLabel: coupledToCarId
-      ? 'COUPLED TO MAGLEV CONSIST'
+      ? 'CLAMP LOCKED TO CONSIST'
       : onStation
         ? 'SNAPPED TO TS-01 STATION RAIL'
         : 'SNAPPED TO TR-00 MAGLEV RAIL',

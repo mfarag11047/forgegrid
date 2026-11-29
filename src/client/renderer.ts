@@ -61,6 +61,7 @@ import {
 } from '../shared/combatUnits';
 import {
   evaluateRailSegment,
+  findCoupledCarPairs,
   getRailSegmentLength,
   RAIL_BEAM_OFFSET_Y,
   TRAIN_STATION_LENGTH_M,
@@ -236,6 +237,7 @@ export interface TrainCarGhostPreview {
   pitch: number;
   valid: boolean;
   coupled?: boolean;
+  coupledJointPos?: { x: number; y: number; z: number };
 }
 
 export interface WirePreview {
@@ -780,10 +782,12 @@ export class WorldRenderer {
   private ziplineMeshes = new Map<string, THREE.Group>();
   private railSegmentMeshes = new Map<string, THREE.Group>();
   private trainCarMeshes = new Map<string, { group: THREE.Group; carType: TrainCarType }>();
+  private trainCouplerMeshes = new Map<string, THREE.Group>();
   private railRunPreviewGroup: THREE.Group | null = null;
   private lastRailPreviewSig = '';
   private trainCarGhostGroup: THREE.Group | null = null;
   private trainCarGhostType: TrainCarType | null = null;
+  private trainCarGhostLockRing: THREE.Group | null = null;
   private shieldDomeMeshes = new Map<
     string,
     {
@@ -2044,6 +2048,13 @@ export class WorldRenderer {
       this.scene.remove(entry.group);
     }
     this.trainCarMeshes.clear();
+    for (const grp of this.trainCouplerMeshes.values()) {
+      this.scene.remove(grp);
+    }
+    this.trainCouplerMeshes.clear();
+    if (this.trainCarGhostLockRing) {
+      this.trainCarGhostLockRing.visible = false;
+    }
   }
 
   public sync(
@@ -29325,7 +29336,11 @@ export class WorldRenderer {
       }
       let jx = 0;
       let jz = 0;
-      if (dismantleTarget && dismantleTarget.key === `train:${car.id}` && dismantleTarget.progress > 0.01) {
+      if (
+        dismantleTarget &&
+        (dismantleTarget.key === car.id || dismantleTarget.key === `train:${car.id}`) &&
+        dismantleTarget.progress > 0.01
+      ) {
         const amp = 0.025 + dismantleTarget.progress * 0.06;
         jx = Math.sin(timeSec * 58) * amp;
         jz = Math.cos(timeSec * 52) * amp;
@@ -29340,6 +29355,94 @@ export class WorldRenderer {
         this.trainCarMeshes.delete(id);
       }
     }
+
+    // Render physical Marathon Magnetic Clamp Coupler Bridges locking every coupled pair of cars together!
+    const joints = findCoupledCarPairs(cars);
+    const activeJointIds = new Set<string>();
+    for (const j of joints) {
+      activeJointIds.add(j.id);
+      let bridge = this.trainCouplerMeshes.get(j.id);
+      if (!bridge) {
+        bridge = this.createTrainCouplerBridgeMesh();
+        this.scene.add(bridge);
+        this.trainCouplerMeshes.set(j.id, bridge);
+      }
+      const mx = (j.ax + j.bx) * 0.5;
+      const my = (j.ay + j.by) * 0.5;
+      const mz = (j.az + j.bz) * 0.5;
+      const span = Math.hypot(j.bx - j.ax, j.by - j.ay, j.bz - j.az);
+      bridge.position.set(mx, my, mz);
+      if (span > 0.01) {
+        bridge.lookAt(j.bx, j.by, j.bz);
+      } else {
+        const carA = cars.find((c) => c.id === j.carAId);
+        if (carA) {
+          bridge.rotation.set(carA.pitch, carA.yaw, 0, 'YXZ');
+        }
+      }
+      // Dynamically stretch collar slightly on curved viaducts so clamp jaws remain 100% locked into both car sockets
+      bridge.scale.set(1, 1, Math.max(1.0, (span + 0.52) / 0.62));
+    }
+    for (const [id, grp] of this.trainCouplerMeshes) {
+      if (!activeJointIds.has(id)) {
+        this.scene.remove(grp);
+        this.trainCouplerMeshes.delete(id);
+      }
+    }
+  }
+
+  private createTrainCouplerBridgeMesh(): THREE.Group {
+    const grp = new THREE.Group();
+    const matteBlackMat = new THREE.MeshStandardMaterial({
+      color: 0x181d24,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const orangeMat = new THREE.MeshStandardMaterial({
+      color: 0xff6a13,
+      roughness: 0.32,
+      metalness: 0.2,
+    });
+    const limeEmissiveMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      emissive: MARATHON_PALETTE.acidLime,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    const tealEmissiveMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.bioTeal,
+      emissive: MARATHON_PALETTE.bioTeal,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+
+    // Central Matte-Black interlocking coupler sleeve bridging both clamp pockets
+    const sleeve = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.50, 0.64, 0.04, 1), matteBlackMat);
+    sleeve.castShadow = true;
+    grp.add(sleeve);
+
+    // Upper & lower Safety-Orange magnetic clamp locking jaws clasping both couplers together
+    for (const sy of [-1, 1]) {
+      const jaw = new THREE.Mesh(createRoundedBoxGeometry(0.78, 0.14, 0.46, 0.03, 1), orangeMat);
+      jaw.position.set(0, sy * 0.26, 0);
+      jaw.castShadow = true;
+      grp.add(jaw);
+    }
+
+    // Twin vertical Acid-Lime magnetic lock-engaged status strips on left & right clamp faces
+    for (const sx of [-1, 1]) {
+      const lockStrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.30, 0.36), limeEmissiveMat);
+      lockStrip.position.set(sx * 0.33, 0, 0);
+      grp.add(lockStrip);
+    }
+
+    // Recessed Bio-Teal magnetic flux ring encircling the clamp seam
+    const fluxRing = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.40, 0.08), tealEmissiveMat);
+    grp.add(fluxRing);
+
+    return grp;
   }
 
   private syncRailRunPreview(preview: RailRunPreview | null): void {
@@ -29392,6 +29495,7 @@ export class WorldRenderer {
   private syncTrainCarGhost(ghost: TrainCarGhostPreview | null): void {
     if (!ghost) {
       if (this.trainCarGhostGroup) this.trainCarGhostGroup.visible = false;
+      if (this.trainCarGhostLockRing) this.trainCarGhostLockRing.visible = false;
       return;
     }
     if (!this.trainCarGhostGroup || this.trainCarGhostType !== ghost.carType) {
@@ -29438,6 +29542,46 @@ export class WorldRenderer {
     this.trainCarGhostGroup.position.set(ghost.x, ghost.y + RAIL_BEAM_OFFSET_Y, ghost.z);
     this.trainCarGhostGroup.rotation.y = ghost.yaw;
     this.trainCarGhostGroup.rotation.x = ghost.pitch;
+
+    // Glowing Acid-Lime magnetic clamp lock indicator directly at the active coupler joint when coupled!
+    if (ghost.valid && ghost.coupled && ghost.coupledJointPos) {
+      if (!this.trainCarGhostLockRing) {
+        const ringGrp = new THREE.Group();
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          transparent: true,
+          opacity: 0.95,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const outerRing = new THREE.Mesh(new THREE.RingGeometry(0.52, 0.72, 24), ringMat);
+        ringGrp.add(outerRing);
+        const crossRing = new THREE.Mesh(new THREE.RingGeometry(0.52, 0.72, 24), ringMat);
+        crossRing.rotation.y = Math.PI / 2;
+        ringGrp.add(crossRing);
+        const coreBox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 0.36, 0.46),
+          new THREE.MeshBasicMaterial({
+            color: MARATHON_PALETTE.acidLime,
+            transparent: true,
+            opacity: 0.55,
+            depthWrite: false,
+          })
+        );
+        ringGrp.add(coreBox);
+        this.trainCarGhostLockRing = ringGrp;
+        this.scene.add(ringGrp);
+      }
+      this.trainCarGhostLockRing.visible = true;
+      this.trainCarGhostLockRing.position.set(
+        ghost.coupledJointPos.x,
+        ghost.coupledJointPos.y,
+        ghost.coupledJointPos.z
+      );
+      this.trainCarGhostLockRing.rotation.y = ghost.yaw;
+    } else if (this.trainCarGhostLockRing) {
+      this.trainCarGhostLockRing.visible = false;
+    }
   }
 
   /**
