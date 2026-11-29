@@ -4559,7 +4559,7 @@ export class FactorySimulation {
         const hx = startX + dx * t;
         const hy = startY + dy * t;
         const hz = startZ + dz * t;
-        if (hy >= baseY - 2.0) {
+        if (hy >= baseY - r * 0.92) {
           bestT = t;
           bestHit = { shield: sg.building, hitX: hx, hitY: hy, hitZ: hz };
         }
@@ -4584,15 +4584,15 @@ export class FactorySimulation {
       if (!sg.active) continue;
       if (!areTeamsHostile(attackerTeam, sg.teamId)) continue;
       const baseY = getFactorySurfaceInfo(this.state, sg.building.gx, sg.building.gz).centerY;
-      if (py < baseY - 2.0) continue;
+      if (py < baseY - sg.currentRadiusM * 0.92) continue;
       const rx = px - sg.cx;
-      const ry = Math.max(0, py - baseY);
+      const ry = py - baseY;
       const rz = pz - sg.cz;
       const dist = Math.hypot(rx, ry, rz);
       if (dist <= sg.currentRadiusM) {
         const inv = dist > 1e-4 ? sg.currentRadiusM / dist : 1;
         const hitX = sg.cx + rx * inv;
-        const hitY = baseY + Math.max(0.5, ry * inv);
+        const hitY = baseY + ry * inv;
         const hitZ = sg.cz + rz * inv;
         const res = this.absorbShieldDamage(sg.building, damage, hitX, hitY, hitZ, empCollapse);
         return { hitX, hitY, hitZ, absorbed: res.absorbed, shattered: res.shattered };

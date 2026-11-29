@@ -728,15 +728,11 @@ export class WorldRenderer {
     {
       group: THREE.Group;
       domeShell: THREE.Mesh;
-      shellMat: THREE.MeshBasicMaterial;
-      wireDome: THREE.LineSegments;
-      wireMat: THREE.LineBasicMaterial;
-      groundRing: THREE.Mesh;
-      groundRingMat: THREE.MeshBasicMaterial;
-      impactFlash: THREE.Mesh;
-      impactMat: THREE.MeshBasicMaterial;
+      shaderMat: THREE.ShaderMaterial;
+      impactDirs: THREE.Vector3[];
+      impactAges: number[];
+      nextRippleSlot: number;
       lastSeenHitTick: number;
-      impactAge: number;
     }
   >();
   private clusterChargeMeshes = new Map<string, WorldClusterChargeRig>();
@@ -4801,32 +4797,175 @@ export class WorldRenderer {
   }
 
   /** Renders pulsing yellow-green ionizing radiation fallout domes left by Tactical Fission warheads. */
-  private createHemisphereGeodesicEdges(): THREE.BufferGeometry {
-    const ico = new THREE.IcosahedronGeometry(1.003, 3);
-    const pos = ico.attributes.position;
-    const edgeCoords: number[] = [];
-    const seen = new Set<string>();
-    const pushEdge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
-      if (ay < -0.06 && by < -0.06) return;
-      const ca = `${Math.round(ax * 100)},${Math.round(ay * 100)},${Math.round(az * 100)}`;
-      const cb = `${Math.round(bx * 100)},${Math.round(by * 100)},${Math.round(bz * 100)}`;
-      const key = ca < cb ? `${ca}|${cb}` : `${cb}|${ca}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      edgeCoords.push(ax, Math.max(0, ay), az, bx, Math.max(0, by), bz);
-    };
-    for (let i = 0; i < pos.count; i += 3) {
-      const x0 = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i);
-      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
-      const x2 = pos.getX(i + 2), y2 = pos.getY(i + 2), z2 = pos.getZ(i + 2);
-      pushEdge(x0, y0, z0, x1, y1, z1);
-      pushEdge(x1, y1, z1, x2, y2, z2);
-      pushEdge(x2, y2, z2, x0, y0, z0);
+  /**
+   * Creates a liquid-glass force-field ShaderMaterial:
+   * - Almost completely transparent across the interior with grazing-angle Fresnel glass sheen
+   * - Sparse drifting organic liquid-glass shimmer ribbons
+   * - Up to 6 simultaneous geodesic traveling impact ripples expanding from exact hit coordinates
+   */
+  private createLiquidGlassShieldMaterial(baseHex: string): {
+    material: THREE.ShaderMaterial;
+    impactDirs: THREE.Vector3[];
+    impactAges: number[];
+  } {
+    const MAX_RIPPLES = 6;
+    const impactDirs: THREE.Vector3[] = [];
+    const impactAges: number[] = [];
+    for (let i = 0; i < MAX_RIPPLES; i++) {
+      impactDirs.push(new THREE.Vector3(0, 1, 0));
+      impactAges.push(99.0);
     }
-    ico.dispose();
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(edgeCoords, 3));
-    return geom;
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uRadius: { value: 20 },
+        uBaseColor: { value: new THREE.Color(baseHex) },
+        uSpecColor: { value: new THREE.Color('#e6fffe') },
+        uLowHealthPulse: { value: 0 },
+        uImpactDirs: { value: impactDirs },
+        uImpactAges: { value: impactAges },
+      },
+      vertexShader: /* glsl */ `
+        const int MAX_RIPPLES = 6;
+        uniform float uTime;
+        uniform float uRadius;
+        uniform vec3 uImpactDirs[MAX_RIPPLES];
+        uniform float uImpactAges[MAX_RIPPLES];
+
+        varying vec3 vLocalNormal;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+
+        void main() {
+          vec3 n = normalize(position);
+          vLocalNormal = n;
+
+          // Subtle physical liquid-glass surface displacement as impact ripples sweep across the sphere
+          float disp = 0.0;
+          float radSpeed = clamp(18.0 / max(uRadius, 12.0), 0.32, 1.35);
+          float freq = clamp(uRadius * 1.45, 24.0, 72.0);
+          float bandW = clamp(2.8 / max(uRadius, 12.0), 0.055, 0.24);
+          for (int i = 0; i < MAX_RIPPLES; i++) {
+            float age = uImpactAges[i];
+            if (age >= 0.0 && age < 1.55) {
+              float ang = acos(clamp(dot(n, uImpactDirs[i]), -1.0, 1.0));
+              float waveR = age * radSpeed;
+              float distToFront = ang - waveR;
+              float env = exp(-(distToFront * distToFront) / (bandW * bandW));
+              float fade = pow(1.0 - age / 1.55, 1.35);
+              disp += sin(distToFront * freq) * env * fade * 0.011;
+            }
+          }
+
+          vec3 displacedPos = position + n * disp;
+          vec4 worldPos = modelMatrix * vec4(displacedPos, 1.0);
+          vWorldPos = worldPos.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * n);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        const int MAX_RIPPLES = 6;
+        uniform float uTime;
+        uniform float uRadius;
+        uniform vec3 uBaseColor;
+        uniform vec3 uSpecColor;
+        uniform float uLowHealthPulse;
+        uniform vec3 uImpactDirs[MAX_RIPPLES];
+        uniform float uImpactAges[MAX_RIPPLES];
+
+        varying vec3 vLocalNormal;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+
+        // Smooth 3D liquid-glass wave interference for sparse organic shimmers
+        float liquidWave(vec3 p, float t) {
+          float w1 = sin(p.x * 3.1 + t * 0.65 + sin(p.z * 2.4 - t * 0.42));
+          float w2 = sin(p.y * 3.7 - t * 0.52 + cos(p.x * 2.9 + t * 0.38));
+          float w3 = cos(p.z * 3.3 + t * 0.48 + sin(p.y * 2.6 + t * 0.55));
+          return (w1 + w2 + w3) / 3.0;
+        }
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 ln = normalize(vLocalNormal);
+
+          // Two-sided Fresnel so the glass looks crisp from both outside and inside the sphere
+          float ndotv = abs(dot(N, V));
+          float fresnelRim = pow(1.0 - ndotv, 3.8);
+          float softRim = pow(1.0 - ndotv, 1.9);
+
+          // Sparse, drifting liquid-glass shimmers ("almost invisible except a few shimmers here and there")
+          vec3 p = ln * 3.4;
+          float lwA = liquidWave(p, uTime);
+          float lwB = liquidWave(p * 1.65 + vec3(2.1, -1.3, 0.8), uTime * 0.82);
+
+          // Subtle refractive normal perturbation for glassy specular glints
+          vec3 refrN = normalize(N + vec3(lwA, lwB, lwA - lwB) * 0.14);
+          vec3 keyLight = normalize(vec3(0.45, 0.82, 0.35));
+          vec3 H = normalize(keyLight + V);
+          float specGlint = pow(max(abs(dot(refrN, H)), 0.0), 42.0);
+
+          // Isolate sparse liquid shimmer patches so ~88% of the sphere remains crystal clear
+          float causticCrest = smoothstep(0.56, 0.94, lwA * 0.62 + lwB * 0.52);
+          float sparseRibbon = smoothstep(0.74, 0.98, abs(sin((ln.y * 4.5 + lwA * 1.4) - uTime * 0.32))) * causticCrest;
+          float shimmer = (causticCrest * 0.13 + sparseRibbon * 0.24 + specGlint * 0.42) * (0.38 + 0.62 * softRim);
+
+          // Traveling geodesic impact ripples originating at each exact hit point on the sphere
+          float rippleGlow = 0.0;
+          float rippleCore = 0.0;
+          float radSpeed = clamp(18.0 / max(uRadius, 12.0), 0.32, 1.35);
+          float freq = clamp(uRadius * 1.45, 24.0, 72.0);
+          float bandW = clamp(3.0 / max(uRadius, 12.0), 0.06, 0.26);
+          float coreSharp = clamp(uRadius * 0.65, 10.0, 38.0);
+
+          for (int i = 0; i < MAX_RIPPLES; i++) {
+            float age = uImpactAges[i];
+            if (age >= 0.0 && age < 1.55) {
+              float ang = acos(clamp(dot(ln, uImpactDirs[i]), -1.0, 1.0));
+              float waveR = age * radSpeed;
+              float d = ang - waveR;
+              float env = exp(-(d * d) / (bandW * bandW));
+              // Crisp concentric liquid-glass wave crests (2-3 bright rings riding the expanding wavefront)
+              float rings = 0.5 + 0.5 * cos(d * freq);
+              rings = pow(rings, 2.2);
+              float fade = pow(1.0 - age / 1.55, 1.35);
+              // Subtle caustic distortion inside the active ripple ring
+              float waveShimmer = 0.72 + 0.28 * sin(lwB * 6.0 + ang * 18.0);
+              rippleGlow += env * (0.28 + 0.72 * rings) * fade * waveShimmer;
+              // Bright fleeting impact flash right at the point of contact
+              rippleCore += exp(-ang * coreSharp) * exp(-age * 6.5);
+            }
+          }
+          rippleGlow = clamp(rippleGlow, 0.0, 1.4);
+          rippleCore = clamp(rippleCore, 0.0, 1.2);
+
+          // Smooth bottom polar feather only at the very bottom cap (~165 deg) so it sits cleanly underground
+          float bottomFade = smoothstep(-0.985, -0.86, ln.y);
+
+          // Combine near-invisible clear center + glossy liquid-glass rim + sparse shimmers + bright impact ripples
+          float rimAlpha = fresnelRim * (0.24 + 0.08 * sin(uTime * 1.8) + uLowHealthPulse * 0.14);
+          float alpha = (0.008 + rimAlpha + shimmer + rippleGlow * 0.62 + rippleCore * 0.78) * bottomFade;
+          alpha = clamp(alpha, 0.0, 0.92);
+
+          // Pearlescent cyan-white glass highlights mixed with Bio-Teal base tint
+          vec3 glassCol = mix(uBaseColor, uSpecColor, clamp(fresnelRim * 0.52 + specGlint * 0.8 + sparseRibbon * 0.55, 0.0, 1.0));
+          vec3 impactCol = mix(uBaseColor * 1.35, uSpecColor, clamp(0.45 + rippleGlow * 0.4 + rippleCore * 0.75, 0.0, 1.0));
+          vec3 finalCol = mix(glassCol, impactCol, clamp(rippleGlow + rippleCore, 0.0, 1.0));
+
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(finalCol, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+    });
+
+    return { material, impactDirs, impactAges };
   }
 
   private syncShieldDomes(state: WorldState, timeSec: number, syncDt: number): void {
@@ -4844,72 +4983,24 @@ export class WorldRenderer {
         const isHostile = (b.teamId ?? 'player') === 'uesc';
         const baseCol = isHostile ? '#e02446' : MARATHON_PALETTE.bioTeal;
 
-        const shellMat = new THREE.MeshBasicMaterial({
-          color: baseCol,
-          transparent: true,
-          opacity: 0.12,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
+        const { material: shaderMat, impactDirs, impactAges } = this.createLiquidGlassShieldMaterial(baseCol);
+        // Almost-complete sphere (~165 deg polar sweep) so uneven hills/slopes never reveal a floating bottom edge!
         const domeShell = new THREE.Mesh(
-          new THREE.SphereGeometry(1, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.51),
-          shellMat
+          new THREE.SphereGeometry(1, 64, 44, 0, Math.PI * 2, 0, Math.PI * 0.92),
+          shaderMat
         );
-        domeShell.renderOrder = 3;
+        domeShell.renderOrder = 4;
         g.add(domeShell);
-
-        const wireMat = new THREE.LineBasicMaterial({
-          color: isHostile ? '#ff5577' : '#38f5e0',
-          transparent: true,
-          opacity: 0.34,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const wireDome = new THREE.LineSegments(this.createHemisphereGeodesicEdges(), wireMat);
-        wireDome.renderOrder = 4;
-        g.add(wireDome);
-
-        const groundRingMat = new THREE.MeshBasicMaterial({
-          color: baseCol,
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.985, 1.0, 72), groundRingMat);
-        groundRing.rotation.x = -Math.PI / 2;
-        groundRing.position.y = 0.14;
-        groundRing.renderOrder = 4;
-        g.add(groundRing);
-
-        const impactMat = new THREE.MeshBasicMaterial({
-          color: '#e0ffff',
-          transparent: true,
-          opacity: 0,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const impactFlash = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), impactMat);
-        impactFlash.visible = false;
-        impactFlash.renderOrder = 5;
-        g.add(impactFlash);
 
         this.scene.add(g);
         entry = {
           group: g,
           domeShell,
-          shellMat,
-          wireDome,
-          wireMat,
-          groundRing,
-          groundRingMat,
-          impactFlash,
-          impactMat,
+          shaderMat,
+          impactDirs,
+          impactAges,
+          nextRippleSlot: 0,
           lastSeenHitTick: b.shieldLastHitTick ?? -9999,
-          impactAge: 99,
         };
         this.shieldDomeMeshes.set(bKey, entry);
       }
@@ -4917,60 +5008,46 @@ export class WorldRenderer {
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
       const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
       entry.group.position.set(center.cx, baseY, center.cz);
-
       entry.domeShell.scale.setScalar(curR);
-      entry.wireDome.scale.setScalar(curR);
-      entry.wireDome.rotation.y = timeSec * 0.035;
-      entry.groundRing.scale.set(curR, curR, 1);
 
-      // Impact ripple flash when hostile gunfire, artillery or missiles hit the shield dome!
+      // Push a new traveling liquid-glass impact ripple at the exact hit point whenever an attack is blocked!
       if (b.shieldLastHitTick !== undefined && b.shieldLastHitTick > entry.lastSeenHitTick) {
         entry.lastSeenHitTick = b.shieldLastHitTick;
-        entry.impactAge = 0;
+        const slot = entry.nextRippleSlot % entry.impactDirs.length;
+        entry.nextRippleSlot = (slot + 1) % entry.impactDirs.length;
         if (b.shieldHitX !== undefined && b.shieldHitY !== undefined && b.shieldHitZ !== undefined) {
-          entry.impactFlash.position.set(b.shieldHitX - center.cx, Math.max(0.4, b.shieldHitY - baseY), b.shieldHitZ - center.cz);
+          entry.impactDirs[slot]
+            .set(b.shieldHitX - center.cx, b.shieldHitY - baseY, b.shieldHitZ - center.cz)
+            .normalize();
         } else {
-          entry.impactFlash.position.set(0, curR * 0.5, 0);
+          entry.impactDirs[slot].set(0, 1, 0);
+        }
+        entry.impactAges[slot] = 0.0;
+      }
+
+      // Advance all active impact ripples smoothly
+      for (let i = 0; i < entry.impactAges.length; i++) {
+        if (entry.impactAges[i] < 10.0) {
+          entry.impactAges[i] += syncDt;
         }
       }
 
-      entry.impactAge += syncDt;
-      const hitBoost = entry.impactAge < 0.45 ? 1 - entry.impactAge / 0.45 : 0;
       const hpRatio = (b.shieldMaxHp ?? 1) > 0 ? Math.max(0, Math.min(1, (b.shieldHp ?? 0) / (b.shieldMaxHp ?? 1))) : 1;
-      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4 + b.gx * 0.3);
-      const lowWarn = hpRatio < 0.35 ? 0.5 + 0.5 * Math.sin(timeSec * 12) : 0;
+      const lowWarn = hpRatio < 0.35 ? 0.5 + 0.5 * Math.sin(timeSec * 10.0) : 0;
       const isHostile = (b.teamId ?? 'player') === 'uesc';
+      const baseHex = isHostile ? '#e02446' : lowWarn > 0.5 ? '#f59e0b' : MARATHON_PALETTE.bioTeal;
 
-      if (hitBoost > 0.02) {
-        entry.impactFlash.visible = true;
-        const flareR = Math.min(curR * 0.36, 1.4 + (1 - hitBoost) * 6.5);
-        entry.impactFlash.scale.setScalar(flareR);
-        entry.impactMat.opacity = hitBoost * 0.72;
-      } else {
-        entry.impactFlash.visible = false;
-      }
-
-      const shellColor = isHostile ? '#e02446' : lowWarn > 0.5 ? '#f59e0b' : MARATHON_PALETTE.bioTeal;
-      const wireColor = hitBoost > 0.25 ? '#ffffff' : isHostile ? '#ff5577' : lowWarn > 0.5 ? '#fbbf24' : '#38f5e0';
-      entry.shellMat.color.set(shellColor);
-      entry.wireMat.color.set(wireColor);
-      entry.groundRingMat.color.set(shellColor);
-      entry.shellMat.opacity = 0.095 + pulse * 0.03 + hitBoost * 0.16;
-      entry.wireMat.opacity = 0.28 + pulse * 0.08 + hitBoost * 0.45;
-      entry.groundRingMat.opacity = 0.58 + pulse * 0.16 + hitBoost * 0.26;
+      entry.shaderMat.uniforms.uTime.value = timeSec;
+      entry.shaderMat.uniforms.uRadius.value = curR;
+      (entry.shaderMat.uniforms.uBaseColor.value as THREE.Color).set(baseHex);
+      entry.shaderMat.uniforms.uLowHealthPulse.value = lowWarn;
     }
 
     for (const [k, entry] of this.shieldDomeMeshes.entries()) {
       if (!activeKeys.has(k)) {
         this.scene.remove(entry.group);
         entry.domeShell.geometry.dispose();
-        entry.shellMat.dispose();
-        entry.wireDome.geometry.dispose();
-        entry.wireMat.dispose();
-        entry.groundRing.geometry.dispose();
-        entry.groundRingMat.dispose();
-        entry.impactFlash.geometry.dispose();
-        entry.impactMat.dispose();
+        entry.shaderMat.dispose();
         this.shieldDomeMeshes.delete(k);
       }
     }
@@ -6051,21 +6128,21 @@ export class WorldRenderer {
         }
       });
       if (ghost.buildingType === 'shield_generator') {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(SHIELD_DEFAULT_RADIUS_M - 0.38, SHIELD_DEFAULT_RADIUS_M, 64),
+        const previewDome = new THREE.Mesh(
+          new THREE.SphereGeometry(SHIELD_DEFAULT_RADIUS_M, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.92),
           new THREE.MeshStandardMaterial({
             color: MARATHON_PALETTE.bioTeal,
             emissive: MARATHON_PALETTE.bioTeal,
-            emissiveIntensity: 0.9,
+            emissiveIntensity: 0.45,
             transparent: true,
-            opacity: 0.58,
+            opacity: 0.09,
             side: THREE.DoubleSide,
             depthWrite: false,
           })
         );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(3.0, 0.14, 3.0);
-        this.ghostGroup.add(ring);
+        previewDome.position.set(3.0, 0.0, 3.0);
+        previewDome.userData.isShieldPreview = true;
+        this.ghostGroup.add(previewDome);
       }
       this.ghostType = ghost.buildingType;
       this.ghostBeltSig = desiredGhostProfile.sig;
@@ -6104,6 +6181,11 @@ export class WorldRenderer {
           mat.emissive.set(BELT_PORT_COLORS.outEmissive);
           mat.opacity = 0.88;
           mat.emissiveIntensity = 1.0;
+        } else if (m.userData?.isShieldPreview) {
+          mat.color.set(tint);
+          mat.emissive.set(tint);
+          mat.opacity = 0.09;
+          mat.emissiveIntensity = 0.45;
         } else {
           mat.color.set(tint);
           mat.emissive.set(tint);
