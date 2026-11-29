@@ -2829,11 +2829,20 @@ export function getWorldOreNodes(): Array<{
     { gx: -104, gz: 26, resource: 'ore_anomaly', purity: 'pure' },
     { gx: 42, gz: 112, resource: 'ore_anomaly', purity: 'pure' },
 
-    // --- Far-North Sector 07 Frontier Ring (Early basic deposits near relocated UESC Base at (24, -655)) ---
+    // --- UESC Sector 07 Core Starter Deposits (Inside Pinwheel Base industrial yards for initial UESC extraction) ---
+    { gx: -18, gz: -344, resource: 'ore_ferrite', purity: 'normal' },   // NW Metals Foundry
+    { gx: -18, gz: -352, resource: 'ore_cuprite', purity: 'normal' },   // NW Metals Foundry
+    { gx: 42, gz: -346, resource: 'ore_carbonite', purity: 'normal' },  // NE Power & Fuel Yard
+    { gx: 36, gz: -346, resource: 'fld_coolant', purity: 'normal' },    // NE Power & Coolant Yard
+    { gx: -22, gz: -302, resource: 'ore_regolith', purity: 'normal' },  // SW Ordnance & Concrete Yard
+
+    // --- Far-North Sector 07 Frontier Expansion Ring (Nearby deposits UESC captures early/mid-game before expanding across map) ---
     { gx: -38, gz: -294, resource: 'ore_ferrite', purity: 'normal' },
     { gx: 68, gz: -290, resource: 'ore_cuprite', purity: 'normal' },
     { gx: -8, gz: -268, resource: 'ore_carbonite', purity: 'normal' },
     { gx: 36, gz: -266, resource: 'ore_regolith', purity: 'normal' },
+    { gx: -46, gz: -252, resource: 'ore_quartz', purity: 'normal' },
+    { gx: 86, gz: -264, resource: 'fld_coolant', purity: 'normal' },
   ];
 }
 

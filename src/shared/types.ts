@@ -631,14 +631,22 @@ export interface WarEffortState {
   nextExpansionInSec: number;
   /** Total periodic raiding squads launched so far */
   raidsLaunched: number;
-  /** Live count of resource nodes currently occupied by UESC Forward Extractors */
+  /** Live count of resource nodes currently occupied by UESC extractors (base + frontier) */
   uescClaimedNodes: number;
+  /** Live total UESC resource extraction rate (units/min) driving unit production & raid power */
+  uescExtractionPerMin?: number;
+  /** Live count of surviving UESC UF-01 Unit Fabricator Bays */
+  uescFabricators?: number;
+  /** True when UESC extraction has been crippled and raid launches are starved */
+  uescResourceStarved?: boolean;
   /** True once UESC Sector 07 Command Core is destroyed */
   uescDefeated: boolean;
   /** True once the UESC Sector 07 perimeter armored fence ring has been seeded (prevents respawning breached walls) */
   uescPerimeterSeeded?: boolean;
   /** True once the 4 cardinal UESC Armored Blast Door gates have been seeded on the compound perimeter */
   uescGatesSeeded?: boolean;
+  /** True once the UESC Sector 07 starter industrial production yards have been seeded */
+  uescFactorySeeded?: boolean;
   /** Latest strategic alert banner for client toast / tactical log */
   lastAlertMessage?: string;
   lastAlertTick?: number;

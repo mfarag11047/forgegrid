@@ -5322,6 +5322,8 @@ export class FactorySimulation {
   }
 
   private tickUnitFabricator(b: BuildingEntity, dt: number): void {
+    // UESC UF-01 Unit Fabricator Bays are driven by tickUescCommander (tied to live UESC resource extraction & raid cadence)
+    if ((b.teamId ?? 'player') === 'uesc') return;
     if (b.powerStatus !== 'powered') return;
     const bpKind = b.unitBlueprintId ?? 'spider_bot';
     const spec = COMBAT_UNIT_SPECS[bpKind];

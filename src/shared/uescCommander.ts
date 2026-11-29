@@ -1,5 +1,5 @@
 import { getBuildingMaxHp } from './combatUnits';
-import { getBuildingAtTile, getBuildingCenterWorld, getBuildingOccupiedTiles } from './recipes';
+import { getBuildingAtTile, getBuildingCenterWorld, getBuildingOccupiedTiles, isMinerType } from './recipes';
 import {
   FLOOR_HEIGHT,
   getStructureWorldCenter,
@@ -187,7 +187,181 @@ export function computeUescPerimeterFenceSlots(): Array<{ gx: number; gz: number
   return out;
 }
 
-/** Seeds the destructible UESC Sector 07 Command Core, twin Power Relays, perimeter defense turrets, and full armored perimeter fence. */
+/** Core Sector 07 starter deposits & nearby mid-tier frontier deposits ensured for new and upgraded worlds. */
+const UESC_REQUIRED_STARTER_NODES: ReadonlyArray<{
+  gx: number;
+  gz: number;
+  resource: ResourceNode['resource'];
+  purity: ResourceNode['purity'];
+}> = [
+  { gx: -18, gz: -344, resource: 'ore_ferrite', purity: 'normal' },
+  { gx: -18, gz: -352, resource: 'ore_cuprite', purity: 'normal' },
+  { gx: 42, gz: -346, resource: 'ore_carbonite', purity: 'normal' },
+  { gx: 36, gz: -346, resource: 'fld_coolant', purity: 'normal' },
+  { gx: -22, gz: -302, resource: 'ore_regolith', purity: 'normal' },
+  { gx: -46, gz: -252, resource: 'ore_quartz', purity: 'normal' },
+  { gx: 86, gz: -264, resource: 'fld_coolant', purity: 'normal' },
+];
+
+/**
+ * Seeds the Sector 07 functional industrial production layout inside the Pinwheel compound:
+ * - NW Metals Foundry: Ferrite & Cuprite Miners -> Belts -> Smelters -> Constructors -> Storage Depots
+ * - NE Power & Coolant Complex: Carbonite Miner + Coolant Extractor -> Coal Power Generator
+ * - SW Ordnance & Concrete Yard: Regolith Miner -> Belt -> Constructor -> Storage Depot
+ * - SE War-Factory Plaza: 2x UF-01 Unit Fabricator Bays wired to HQ-07 & PR-07 Relays
+ */
+function seedUescBaseProductionLayout(state: WorldState, cb: UescCommanderCallbacks): void {
+  // 1. Ensure the 5 interior starter nodes + 2 nearby frontier nodes exist (supports upgraded saves!)
+  for (const n of UESC_REQUIRED_STARTER_NODES) {
+    const nk = tileKey(n.gx, n.gz);
+    if (!state.nodes[nk]) {
+      state.nodes[nk] = { id: `node_${nk}`, gx: n.gx, gz: n.gz, resource: n.resource, purity: n.purity };
+    }
+  }
+
+  const placeUesc = (
+    type: BuildingType,
+    gx: number,
+    gz: number,
+    dir: Dir,
+    recipeId: string | null = null
+  ): BuildingEntity | null => {
+    const tiles = getBuildingOccupiedTiles(type, gx, gz, dir);
+    for (const t of tiles) {
+      if (getBuildingAtTile(state.buildings, t.gx, t.gz)) return null;
+    }
+    const ent = cb.createBuilding(type, gx, gz, dir, 'uesc');
+    if (recipeId) ent.recipeId = recipeId;
+    state.buildings[tileKey(gx, gz)] = ent;
+    return ent;
+  };
+
+  const placeBeltLine = (coords: Array<[number, number]>, dir: Dir): void => {
+    for (const [bx, bz] of coords) {
+      placeUesc('belt', bx, bz, dir);
+    }
+  };
+
+  const placePipeLine = (coords: Array<[number, number, Dir]>): void => {
+    for (const [px, pz, pdir] of coords) {
+      placeUesc('pipe', px, pz, pdir);
+    }
+  };
+
+  const connectWire = (aGx: number, aGz: number, bGx: number, bGz: number): void => {
+    const fromKey = tileKey(aGx, aGz);
+    const toKey = tileKey(bGx, bGz);
+    if (!state.buildings[fromKey] || !state.buildings[toKey]) return;
+    const exists = state.powerLines.some(
+      (l) => (l.fromKey === fromKey && l.toKey === toKey) || (l.fromKey === toKey && l.toKey === fromKey)
+    );
+    if (!exists) {
+      state.powerLines.push({
+        id: `wire_${state.nextEntityId++}`,
+        fromKey,
+        toKey,
+      });
+    }
+  };
+
+  // --- SECTOR A: NW Metals Foundry (Ferrite Line @ gz=-344, Cuprite Line @ gz=-352) ---
+  placeUesc('miner', -18, -344, 1);
+  placeBeltLine([[-16, -344], [-15, -344]], 1);
+  placeUesc('smelter', -12, -344, 1, 'rec_ingot_ferrite');
+  placeBeltLine([[-11, -344], [-10, -344]], 1);
+  placeUesc('constructor', -7, -344, 1, 'rec_part_deimos_plate');
+  placeBeltLine([[-6, -344], [-5, -344]], 1);
+  placeUesc('storage', -2, -344, 1);
+
+  placeUesc('miner', -18, -352, 1);
+  placeBeltLine([[-16, -352], [-15, -352]], 1);
+  placeUesc('smelter', -12, -352, 1, 'rec_ingot_cuprite');
+  placeBeltLine([[-11, -352], [-10, -352]], 1);
+  placeUesc('constructor', -7, -352, 1, 'rec_part_alt_wire');
+  placeBeltLine([[-6, -352], [-5, -352]], 1);
+  placeUesc('storage', -2, -352, 1);
+
+  // --- SECTOR B: NE Power & Coolant Complex (Carbonite + Coolant -> Coal Generator) ---
+  placeUesc('miner', 42, -346, 2);
+  placeBeltLine([[42, -344], [42, -343], [42, -342]], 2);
+  placeUesc('fluid_extractor', 36, -346, 2);
+  placePipeLine([
+    [36, -344, 2],
+    [36, -343, 1],
+    [37, -343, 1],
+    [38, -343, 1],
+    [39, -343, 1],
+    [40, -343, 1],
+    [41, -343, 2],
+    [41, -342, 2],
+  ]);
+  const coalGen = placeUesc('coal_generator', 43, -336, 2);
+  if (coalGen) {
+    coalGen.inputs.ore_carbonite = 40;
+    coalGen.fluidBuffers = { ...(coalGen.fluidBuffers ?? {}), fld_coolant: 400 };
+  }
+
+  // --- SECTOR C: SW Ordnance & Concrete Yard (Regolith -> Poly-Concrete Depot) ---
+  placeUesc('miner', -22, -302, 1);
+  placeBeltLine([[-20, -302], [-19, -302]], 1);
+  placeUesc('constructor', -16, -302, 1, 'rec_part_poly_conc');
+  placeBeltLine([[-15, -302], [-14, -302]], 1);
+  placeUesc('storage', -11, -302, 1);
+
+  // --- SECTOR D: SE War-Factory & Unit Fabrication Plaza (2x UF-01 Unit Fabricator Bays) ---
+  const uf1 = placeUesc('unit_fabricator', 28, -306, 2);
+  if (uf1) {
+    uf1.unitBlueprintId = 'spider_bot';
+    uf1.craftProgress = 2.0;
+  }
+  const uf2 = placeUesc('unit_fabricator', 36, -306, 2);
+  if (uf2) {
+    uf2.unitBlueprintId = 'trooper';
+    uf2.craftProgress = 5.0;
+  }
+
+  // --- Clean UESC Power Distribution Grid (HQ-07 + PR-07 Relays + 5x Power Pole Mk.2) ---
+  placeUesc('power_pole_mk2', -12, -348, 0); // NW Metals Yard Hub
+  placeUesc('power_pole_mk2', -6, -328, 0);  // West Trunk Bridge (PR-07 #1 <-> NW Yard)
+  placeUesc('power_pole_mk2', 39, -341, 0);  // NE Power Yard Hub
+  placeUesc('power_pole_mk2', -18, -305, 0); // SW Regolith Yard Hub
+  placeUesc('power_pole_mk2', 31, -314, 0);  // SE War-Factory Hub
+
+  // Backbone: HQ-07 <-> PR-07 #1 & PR-07 #2 & South Defense
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, -5, -308);
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 31, -314);
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 5, -297);
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 19, -297);
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 11, -295);
+
+  // NW Metals Yard Grid
+  connectWire(-5, -308, -6, -328);
+  connectWire(-6, -328, -12, -348);
+  connectWire(-12, -348, -18, -344);
+  connectWire(-12, -348, -18, -352);
+  connectWire(-12, -348, -12, -344);
+  connectWire(-12, -348, -12, -352);
+  connectWire(-12, -348, -7, -344);
+  connectWire(-12, -348, -7, -352);
+
+  // SW Ordnance Yard Grid
+  connectWire(-5, -308, -18, -305);
+  connectWire(-18, -305, -22, -302);
+  connectWire(-18, -305, -16, -302);
+
+  // NE Power & Coolant Yard Grid
+  connectWire(34, -328, 39, -341);
+  connectWire(39, -341, 42, -346);
+  connectWire(39, -341, 36, -346);
+  connectWire(39, -341, 43, -336);
+
+  // SE War-Factory Grid
+  connectWire(34, -328, 31, -314);
+  connectWire(31, -314, 28, -306);
+  connectWire(31, -314, 36, -306);
+}
+
+/** Seeds the destructible UESC Sector 07 Command Core, twin Power Relays, perimeter defense turrets, production yards, and gated perimeter fence. */
 export function ensureUescBaseInfrastructure(
   state: WorldState,
   cb: UescCommanderCallbacks
@@ -228,6 +402,12 @@ export function ensureUescBaseInfrastructure(
         ciws.inputs.ammo_smart = 120;
       }
     }
+  }
+
+  // Seed the Sector 07 starter industrial production layout once (supports upgrading existing saves!)
+  if (state.warState && !state.warState.uescFactorySeeded) {
+    seedUescBaseProductionLayout(state, cb);
+    state.warState.uescFactorySeeded = true;
   }
 
   // Seed the full UESC Sector 07 armored perimeter fence ring once (never respawns player-breached sections!)
@@ -295,18 +475,184 @@ export function getUescRelayEfficiency(state: WorldState): { activeRelays: numbe
   return { activeRelays: active, maxRelays, mult };
 }
 
-/** Counts live UESC Forward Node Extractors and checks if Sector 07 Core is still standing. */
-export function countUescAssets(state: WorldState): { hasCore: boolean; claimedNodes: number; relayCount: number } {
+export interface UescProductionMetrics {
+  /** Total live UESC extractors (Sector 07 starter mines + frontier EX-07 rigs) */
+  activeExtractors: number;
+  /** Live UESC extractors inside Sector 07 base yards */
+  homeExtractors: number;
+  /** Live UESC expansion extractors claimed across the wider map */
+  frontierExtractors: number;
+  /** Live total resource extraction rate (units/min) across all active powered UESC extractors */
+  extractionPerMin: number;
+  /** Per-category live extraction rates (units/min) */
+  byResource: {
+    ferrite: number;
+    cuprite: number;
+    carbonite: number;
+    regolith: number;
+    coolant: number;
+    exotic: number;
+  };
+  /** Live powered UESC UF-01 Unit Fabricator Bays */
+  fabricatorCount: number;
+  /** Live powered UESC processing machines (smelters, constructors, assemblers, etc.) */
+  processingCount: number;
+  /** Resource diversity synergy multiplier (0.25 .. 1.25) — starving Ferrite/Cuprite cripples output! */
+  diversityMult: number;
+  /** Fabricator bay capacity multiplier (0.3 .. 1.0) */
+  fabricatorMult: number;
+  /** Combined raid & unit production cadence multiplier driven by live extraction + fabricators + relays */
+  cadenceMult: number;
+  /** Real stockpile income per second generated strictly from active extracted resources */
+  incomePerSec: number;
+}
+
+const PURITY_RATE_MULT: Record<ResourceNode['purity'], number> = {
+  impure: 0.5,
+  normal: 1.0,
+  pure: 2.0,
+};
+
+const PROCESSING_TYPES = new Set<BuildingType>([
+  'smelter',
+  'foundry',
+  'constructor',
+  'assembler',
+  'manufacturer',
+  'refinery',
+]);
+
+/**
+ * Computes real-time UESC industrial extraction & war-production metrics strictly from live
+ * UESC-owned extractors, processors, Unit Fabricator Bays, and Power Relays.
+ * Destroying UESC mines, power lines, relays, or fabricators directly throttles their war machine!
+ */
+export function computeUescProductionMetrics(state: WorldState): UescProductionMetrics {
+  const relay = getUescRelayEfficiency(state);
+  const byResource = {
+    ferrite: 0,
+    cuprite: 0,
+    carbonite: 0,
+    regolith: 0,
+    coolant: 0,
+    exotic: 0,
+  };
+  let activeExtractors = 0;
+  let homeExtractors = 0;
+  let frontierExtractors = 0;
+  let extractionPerMin = 0;
+  let fabricatorCount = 0;
+  let processingCount = 0;
+
+  for (const b of Object.values(state.buildings)) {
+    if ((b.teamId ?? 'player') !== 'uesc') continue;
+
+    if (b.type === 'unit_fabricator') {
+      if (b.powerStatus === 'powered') fabricatorCount++;
+      continue;
+    }
+    if (PROCESSING_TYPES.has(b.type)) {
+      if (b.powerStatus === 'powered') processingCount++;
+      continue;
+    }
+
+    const isExtractor =
+      b.type === 'uesc_node_extractor' ||
+      isMinerType(b.type) ||
+      b.type === 'fluid_extractor' ||
+      b.type === 'well_pressurizer';
+    if (!isExtractor) continue;
+
+    const node = state.nodes[tileKey(b.gx, b.gz)];
+    if (!node) continue;
+
+    // Self-contained frontier EX-07 rigs always run; Sector 07 base miners/extractors require live grid power!
+    const isPowered = b.type === 'uesc_node_extractor' || b.powerStatus === 'powered';
+    const dUesc = Math.hypot(b.gx * TILE_SIZE - UESC_BASE_CENTER_X, b.gz * TILE_SIZE - UESC_BASE_CENTER_Z);
+    activeExtractors++;
+    if (dUesc <= 115) homeExtractors++;
+    else frontierExtractors++;
+
+    if (!isPowered) continue;
+
+    const baseRate =
+      b.type === 'miner_mk3'
+        ? 240
+        : b.type === 'miner_mk2' || b.type === 'well_pressurizer'
+          ? 120
+          : 60;
+    const rate = baseRate * (PURITY_RATE_MULT[node.purity] ?? 1.0);
+    extractionPerMin += rate;
+
+    if (node.resource === 'ore_ferrite') byResource.ferrite += rate;
+    else if (node.resource === 'ore_cuprite') byResource.cuprite += rate;
+    else if (node.resource === 'ore_carbonite') byResource.carbonite += rate;
+    else if (node.resource === 'ore_regolith') byResource.regolith += rate;
+    else if (node.resource === 'fld_coolant') byResource.coolant += rate;
+    else byResource.exotic += rate;
+  }
+
+  let diversityMult = 0;
+  if (extractionPerMin > 0) {
+    let score = 0;
+    if (byResource.ferrite > 0) score += 0.3;
+    if (byResource.cuprite > 0) score += 0.3;
+    if (byResource.carbonite > 0) score += 0.2;
+    if (byResource.regolith > 0) score += 0.1;
+    if (byResource.coolant > 0) score += 0.1;
+    if (byResource.exotic > 0) score += 0.25;
+    diversityMult = Math.max(0.25, score);
+  }
+
+  const fabricatorMult = fabricatorCount >= 2 ? 1.0 : fabricatorCount === 1 ? 0.68 : 0.32;
+  const procBonus = 1 + Math.min(0.35, processingCount * 0.06);
+  const incomePerSec = (extractionPerMin / 60) * 0.16 * diversityMult * procBonus * relay.mult;
+
+  // Cadence multiplier scales smoothly with extraction volume (300/min starter baseline ≈ 1.0x)
+  const extractScale = Math.min(1.65, extractionPerMin / 300);
+  const cadenceMult =
+    extractionPerMin <= 0 ? 0.15 : Math.max(0.22, extractScale * fabricatorMult * relay.mult);
+
+  return {
+    activeExtractors,
+    homeExtractors,
+    frontierExtractors,
+    extractionPerMin: Math.round(extractionPerMin),
+    byResource,
+    fabricatorCount,
+    processingCount,
+    diversityMult,
+    fabricatorMult,
+    cadenceMult,
+    incomePerSec,
+  };
+}
+
+/** Counts live UESC extractors (base + frontier), relays, and checks if Sector 07 Core is still standing. */
+export function countUescAssets(state: WorldState): {
+  hasCore: boolean;
+  claimedNodes: number;
+  frontierNodes: number;
+  relayCount: number;
+  fabricatorCount: number;
+  extractionPerMin: number;
+} {
   let hasCore = false;
-  let claimedNodes = 0;
   let relayCount = 0;
   for (const b of Object.values(state.buildings)) {
     if ((b.teamId ?? 'player') !== 'uesc') continue;
     if (b.type === 'uesc_command_core') hasCore = true;
-    else if (b.type === 'uesc_node_extractor') claimedNodes++;
     else if (b.type === 'uesc_power_relay') relayCount++;
   }
-  return { hasCore, claimedNodes, relayCount };
+  const metrics = computeUescProductionMetrics(state);
+  return {
+    hasCore,
+    claimedNodes: metrics.activeExtractors,
+    frontierNodes: metrics.frontierExtractors,
+    relayCount,
+    fabricatorCount: metrics.fabricatorCount,
+    extractionPerMin: metrics.extractionPerMin,
+  };
 }
 
 /**
@@ -366,13 +712,13 @@ export function executeUescNodeExpansion(
     return { expanded: false };
   }
 
-  // Slow cap on total UESC claimed nodes so the AI expands gradually across the match
-  const maxNodesForTier = [2, 3, 5, 7, 10][war.escalationTier] ?? 3;
-  if (!forceIgnoreStockpile && assets.claimedNodes >= maxNodesForTier) {
+  // Slow cap on frontier expansion nodes (beyond Sector 07's 5 starter yards) so AI expands gradually across the map
+  const maxFrontierForTier = [2, 4, 6, 8, 12][war.escalationTier] ?? 3;
+  if (!forceIgnoreStockpile && assets.frontierNodes >= maxFrontierForTier) {
     return { expanded: false };
   }
 
-  const expansionCost = 65 + assets.claimedNodes * 35;
+  const expansionCost = 65 + assets.frontierNodes * 35;
   if (!forceIgnoreStockpile && war.uescStockpile < expansionCost) {
     return { expanded: false };
   }
@@ -461,14 +807,36 @@ export function executeUescPeriodicRaid(
     }
   }
 
-  // Spawn raid squad from a staging edge just outside the south perimeter fence (~85m north of target)
+  const metrics = computeUescProductionMetrics(state);
+  const tier = war.escalationTier;
+  const raidCost = 35 + tier * 20;
+
+  // Economic warfare check: if player starved UESC of extracted resources & depleted their stockpile, raids stall!
+  if (war.uescStockpile < 25 && metrics.extractionPerMin < 30) {
+    war.uescResourceStarved = true;
+    war.lastAlertMessage = '✓ UESC RAID STALLED — SECTOR 07 RESOURCE-STARVED';
+    war.lastAlertTick = state.tick;
+    return { launched: false, squadSize: 0 };
+  }
+  war.uescResourceStarved = false;
+  war.uescStockpile = Math.max(0, war.uescStockpile - Math.min(war.uescStockpile, raidCost));
+
+  // Spawn raid squad from a staging edge just outside the south perimeter gate (~85m north of target)
   const spawnBaseX = targetX;
   const spawnBaseZ = Math.max(UESC_BASE_CENTER_Z + 98, targetZ - 85);
 
-  const tier = war.escalationTier;
-  const trooperCount = tier <= 1 ? 0 : tier === 2 ? 1 : tier === 3 ? 2 : 3;
-  const spiderCount = tier <= 1 ? 2 : 2;
-  const total = trooperCount + spiderCount;
+  // Squad composition & size scale directly with live extracted resources, exotic deposits, and surviving UF-01 bays!
+  const isCrippled = metrics.extractionPerMin < 150 || metrics.fabricatorCount === 0;
+  const hasStrongSupply = metrics.extractionPerMin >= 420 && metrics.fabricatorCount >= 1;
+  const hasExoticSupply = metrics.byResource.exotic > 0 && metrics.extractionPerMin >= 540;
+
+  const spiderCount = isCrippled ? 1 : 2;
+  const trooperCount = isCrippled
+    ? metrics.extractionPerMin >= 90 ? 1 : 0
+    : Math.min(3, (tier >= 1 ? 1 : 0) + (tier >= 2 && hasStrongSupply ? 1 : 0) + (tier >= 3 && hasStrongSupply ? 1 : 0));
+  const walkerCount = !isCrippled && tier >= 2 && hasStrongSupply ? 1 : 0;
+  const apexCount = !isCrippled && tier >= 4 && hasExoticSupply && metrics.fabricatorCount >= 2 ? 1 : 0;
+  const total = spiderCount + trooperCount + walkerCount + apexCount;
 
   for (let i = 0; i < trooperCount; i++) {
     const ox = (i - (trooperCount - 1) * 0.5) * 4.2;
@@ -496,9 +864,33 @@ export function executeUescPeriodicRaid(
       guardLabel: `UESC Raid Wave #${war.raidsLaunched + 1}`,
     });
   }
+  for (let i = 0; i < walkerCount; i++) {
+    cb.spawnUnit({
+      kind: 'siege_walker',
+      teamId: 'uesc',
+      x: spawnBaseX + (i === 0 ? -5.5 : 5.5),
+      z: spawnBaseZ - 3.5,
+      orderX: targetX,
+      orderZ: targetZ,
+      isRaider: true,
+      guardLabel: `UESC Raid Wave #${war.raidsLaunched + 1}`,
+    });
+  }
+  for (let i = 0; i < apexCount; i++) {
+    cb.spawnUnit({
+      kind: 'apex_mech',
+      teamId: 'uesc',
+      x: spawnBaseX,
+      z: spawnBaseZ - 6.5,
+      orderX: targetX,
+      orderZ: targetZ,
+      isRaider: true,
+      guardLabel: `UESC Raid Wave #${war.raidsLaunched + 1}`,
+    });
+  }
 
   war.raidsLaunched += 1;
-  war.lastAlertMessage = `⚠ UESC RAID WAVE #${war.raidsLaunched} (${total} UNITS) APPROACHING PLAYER BASE`;
+  war.lastAlertMessage = `⚠ UESC RAID WAVE #${war.raidsLaunched} (${total} UNITS • ${metrics.extractionPerMin}/m OUTPUT) APPROACHING PLAYER BASE`;
   war.lastAlertTick = state.tick;
   return { launched: true, squadSize: total };
 }
@@ -523,7 +915,11 @@ export function tickUescCommander(
   war.elapsedSec += dt;
 
   const assets = countUescAssets(state);
+  const metrics = computeUescProductionMetrics(state);
   war.uescClaimedNodes = assets.claimedNodes;
+  war.uescExtractionPerMin = metrics.extractionPerMin;
+  war.uescFabricators = metrics.fabricatorCount;
+  war.uescResourceStarved = metrics.extractionPerMin < 30 && war.uescStockpile < 25;
 
   if (!assets.hasCore) {
     if (!war.uescDefeated) {
@@ -536,20 +932,30 @@ export function tickUescCommander(
     return;
   }
 
-  // Keep UESC turrets powered while Sector 07 Core stands (and restock slowly from Sector 07 economy)
+  // Animate powered UESC UF-01 Unit Fabricator holographic printing bays proportionally to live resource extraction!
   const relay = getUescRelayEfficiency(state);
+  const fabAnimRate = metrics.extractionPerMin > 0 ? Math.max(0.2, metrics.cadenceMult) : 0;
+  for (const b of Object.values(state.buildings)) {
+    if ((b.teamId ?? 'player') !== 'uesc') continue;
+    if (b.type === 'unit_fabricator' && b.powerStatus === 'powered' && fabAnimRate > 0) {
+      const cycle = b.unitBlueprintId === 'trooper' ? 22 : 14;
+      b.craftProgress = (b.craftProgress + dt * fabAnimRate) % cycle;
+    }
+  }
+
+  // Keep UESC turrets powered while Sector 07 Core stands (and restock slowly from live UESC extraction!)
   if (state.tick % 40 === 0) {
     for (const b of Object.values(state.buildings)) {
       if ((b.teamId ?? 'player') !== 'uesc') continue;
       if (b.type === 'turret_kinetic' || b.type === 'turret_rail') {
         b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'powered';
-        // Trickle restock if relays are intact
-        if (relay.activeRelays > 0 && (b.inputs.ammo_pulse ?? 0) < 40) {
+        // Trickle restock if relays & extraction are active
+        if (relay.activeRelays > 0 && metrics.extractionPerMin > 0 && (b.inputs.ammo_pulse ?? 0) < 40) {
           b.inputs.ammo_pulse = (b.inputs.ammo_pulse ?? 0) + 1;
         }
       } else if (b.type === 'point_defense') {
         b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'unpowered';
-        if (relay.activeRelays > 0 && (b.inputs.ammo_smart ?? 0) < 60) {
+        if (relay.activeRelays > 0 && metrics.extractionPerMin > 0 && (b.inputs.ammo_smart ?? 0) < 60) {
           b.inputs.ammo_smart = (b.inputs.ammo_smart ?? 0) + 1;
         }
       }
@@ -576,15 +982,14 @@ export function tickUescCommander(
             : 4;
   war.escalationTier = nextTier;
 
-  // Real economic income from Sector 07 Core + active UESC Forward Node Extractors (scaled by surviving relays!)
-  const incomePerSec = (0.32 + assets.claimedNodes * 0.22) * relay.mult;
-  war.uescStockpile = Math.min(2000, war.uescStockpile + incomePerSec * dt);
+  // Real economic income strictly driven by live extracted resources, resource diversity, processing & power relays!
+  war.uescStockpile = Math.min(2000, war.uescStockpile + metrics.incomePerSec * dt);
 
-  // Slow UESC resource node expansion timer
-  war.nextExpansionInSec = Math.max(0, war.nextExpansionInSec - dt * relay.mult);
+  // Slow UESC resource node expansion timer (throttled when extraction or power relays are crippled)
+  war.nextExpansionInSec = Math.max(0, war.nextExpansionInSec - dt * Math.max(0.2, metrics.cadenceMult));
   if (war.nextExpansionInSec <= 0) {
     executeUescNodeExpansion(state, cb, false);
-    // Reset to slow 6-minute base interval (even slower if relays are destroyed)
+    // Reset to slow 6-minute base interval (even slower if relays or mines are destroyed)
     war.nextExpansionInSec = UESC_BASE_EXPANSION_INTERVAL_SEC;
   }
 
@@ -594,8 +999,8 @@ export function tickUescCommander(
     return;
   }
 
-  // Periodic raid timer (slowed if player destroys UESC Power Relays; no extra retaliation waves!)
-  war.nextRaidInSec = Math.max(0, war.nextRaidInSec - dt * relay.mult);
+  // Periodic raid timer — directly driven by UESC's live extracted resources & surviving UF-01 Unit Fabricators!
+  war.nextRaidInSec = Math.max(0, war.nextRaidInSec - dt * metrics.cadenceMult);
   if (war.nextRaidInSec <= 0) {
     executeUescPeriodicRaid(state, cb);
     war.nextRaidInSec = UESC_BASE_RAID_INTERVAL_SEC;

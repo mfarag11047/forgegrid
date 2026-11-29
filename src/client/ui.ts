@@ -1685,7 +1685,8 @@ export class GameUI {
     const selectedUnits = this.mapRenderer.selectedUnitIds.size;
     this.updateMapSquadButtons(selectedUnits);
     const raidSecBucket = war ? Math.floor(war.nextRaidInSec / 5) : 0;
-    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${playerNodes}|${armedSilos}|${relay.activeRelays}|${friendlyCount}|${selectedUnits}|${raidSecBucket}`;
+    const extractBucket = Math.round((assets.extractionPerMin ?? 0) / 10);
+    const sig = `${this.worldMap.fogVersion}|${scanned.length}|${scanned.map((n) => `${n.id}:${n.scanCount}`).join(',')}|${wp ? `${wp.wx},${wp.wz},${wp.label}` : 'none'}|${discoveredBiomes.join(',')}|${pxGrid},${pzGrid}|${war?.uescDefeated ? 1 : 0}|${war?.escalationTier ?? 0}|${assets.claimedNodes}|${extractBucket}|${assets.fabricatorCount}|${war?.uescResourceStarved ? 1 : 0}|${playerNodes}|${armedSilos}|${relay.activeRelays}|${friendlyCount}|${selectedUnits}|${raidSecBucket}`;
     if (sig === this.lastMapSidebarSig) return;
     this.lastMapSidebarSig = sig;
 
@@ -1701,13 +1702,18 @@ export class GameUI {
     };
 
     // 1. Waypoint + War Effort Telemetry Card
+    const uescExtractBadge =
+      assets.extractionPerMin <= 0
+        ? `<strong style="color:#b8e617">0/m STARVED</strong>`
+        : `<strong style="color:#ff6b81">${assets.extractionPerMin}/m</strong>`;
     const warHtml = war
       ? war.uescDefeated
         ? `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(184,230,23,0.28);color:#b8e617;font-weight:700">★ MILITARY VICTORY — SECTOR 07 NEUTRALIZED • NODES: ${playerNodes} • ARMY: ${friendlyCount}</div>`
         : `<div class="map-wp-sub" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(230,46,77,0.32)">
              <strong style="color:#ff6b81">WAR EFFORT (T${war.escalationTier})</strong> •
-             ${war.elapsedSec < war.gracePeriodSec ? `<span style="color:#15d4b6">GRACE ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}</span>` : `<span style="color:#f97316">RAID ${fmtCountdown(war.nextRaidInSec)}</span>`}<br/>
-             Nodes: <strong style="color:#b8e617">${playerNodes}</strong> vs <strong style="color:#ff6b81">${assets.claimedNodes}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • Army: <strong style="color:#b8e617">${friendlyCount}</strong> • Silos: <strong style="color:#e62e4d">${armedSilos}</strong>${selectedUnits > 0 ? ` <span style="color:#b8e617;font-weight:800">[${selectedUnits} SEL]</span>` : ''}
+             ${war.elapsedSec < war.gracePeriodSec ? `<span style="color:#15d4b6">GRACE ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}</span>` : war.uescResourceStarved ? `<span style="color:#b8e617;font-weight:800">RAIDS STARVED</span>` : `<span style="color:#f97316">RAID ${fmtCountdown(war.nextRaidInSec)}</span>`}<br/>
+             Nodes: <strong style="color:#b8e617">${playerNodes}</strong> vs <strong style="color:#ff6b81">${assets.claimedNodes}</strong> (${uescExtractBadge}) • UF-01: <strong>${assets.fabricatorCount}</strong> • Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong><br/>
+             Army: <strong style="color:#b8e617">${friendlyCount}</strong> • Silos: <strong style="color:#e62e4d">${armedSilos}</strong>${selectedUnits > 0 ? ` <span style="color:#b8e617;font-weight:800">[${selectedUnits} SEL]</span>` : ''}
            </div>`
       : '';
 
@@ -2127,11 +2133,12 @@ export class GameUI {
     const buildings = Object.values(state.buildings);
     const inTransit = buildings.reduce((sum, b) => sum + b.beltItems.length, 0);
 
-    // Aggregate total world generation & demand for top telemetry pill
+    // Aggregate player-team power generation & demand for top telemetry pill (exclude hostile UESC grids!)
     let totalCap = 0;
     let totalDemand = 0;
     let anyOverload = false;
     for (const b of buildings) {
+      if ((b.teamId ?? 'player') !== 'player') continue;
       let draw = POWER_SPECS[b.type].demandMW;
       if (b.overclockCores > 0 && draw > 0) {
         draw = Math.round(draw * getOverclockPowerMult(b.overclockCores));
