@@ -541,6 +541,7 @@ export class WorldRenderer {
     string,
     Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean }>
   >();
+  private staticStructureTemplateCache = new Map<string, THREE.Group>();
   private structureGhostGroup: THREE.Group | null = null;
   private structureGhostType: StructureType | null = null;
   private beltItemMeshes = new Map<string, THREE.Object3D>();
@@ -9153,23 +9154,42 @@ export class WorldRenderer {
     if (type === 'armored_fence') {
       return this.createArmoredFenceMesh(teamId, fenceJoinMask);
     }
-    const root = new THREE.Group();
-    const inner = this.buildStructureMeshCanonical(type, mirrorX);
-    inner.scale.setScalar(STRUCTURE_SPAN_TILES);
-    root.add(inner);
-    if (inner.userData.doorRig) {
-      root.userData.doorRig = inner.userData.doorRig;
+    // Animated AR-07 Blast Door needs unique per-instance doorRig leaf transforms & dynamic LED materials
+    if (type === 'blast_door') {
+      const root = new THREE.Group();
+      const inner = this.buildStructureMeshCanonical(type, mirrorX);
+      inner.scale.setScalar(STRUCTURE_SPAN_TILES);
+      root.add(inner);
+      if (inner.userData.doorRig) {
+        root.userData.doorRig = inner.userData.doorRig;
+      }
+      if (teamId === 'uesc') {
+        const skip = new Set<THREE.Material>();
+        const doorRig = root.userData.doorRig as
+          | { statusLedMat?: THREE.Material; buttonMat?: THREE.Material }
+          | undefined;
+        if (doorRig?.statusLedMat) skip.add(doorRig.statusLedMat);
+        if (doorRig?.buttonMat) skip.add(doorRig.buttonMat);
+        applyUescBuildingTheme(root, skip);
+      }
+      return root;
     }
-    if (teamId === 'uesc') {
-      const skip = new Set<THREE.Material>();
-      const doorRig = root.userData.doorRig as
-        | { statusLedMat?: THREE.Material; buttonMat?: THREE.Material }
-        | undefined;
-      if (doorRig?.statusLedMat) skip.add(doorRig.statusLedMat);
-      if (doorRig?.buttonMat) skip.add(doorRig.buttonMat);
-      applyUescBuildingTheme(root, skip);
+
+    // Static architectural blocks (AR-01..AR-06): merge geometries by material once & share GPU buffers across all instances!
+    const cacheKey = `${type}_${mirrorX ? 1 : 0}_${teamId}`;
+    let template = this.staticStructureTemplateCache.get(cacheKey);
+    if (!template) {
+      template = new THREE.Group();
+      const inner = this.buildStructureMeshCanonical(type, mirrorX);
+      inner.scale.setScalar(STRUCTURE_SPAN_TILES);
+      template.add(inner);
+      if (teamId === 'uesc') {
+        applyUescBuildingTheme(template);
+      }
+      optimizeStaticGroup(template, false);
+      this.staticStructureTemplateCache.set(cacheKey, template);
     }
-    return root;
+    return template.clone(true);
   }
 
   /**

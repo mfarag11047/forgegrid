@@ -361,6 +361,155 @@ function seedUescBaseProductionLayout(state: WorldState, cb: UescCommanderCallba
   connectWire(31, -314, 36, -306);
 }
 
+export interface UescWatchtowerSpec {
+  id: string;
+  /** Even-grid SW/NW origin of the watchtower footprint (1×1 cell for mid-wall, 2×2 cells for corner bastions) */
+  fgx: number;
+  fgz: number;
+  /** Size in 4m architectural cells (1 = 4m×4m DT-01 tower, 2 = 8m×8m DT-02 heavy corner bastion) */
+  spanCells: 1 | 2;
+  /** Primary outward facing direction over the perimeter wall */
+  dir: Dir;
+  turretType: 'turret_kinetic' | 'turret_rail';
+}
+
+/**
+ * 12 Fortified UESC Perimeter Watchtowers (top firing deck at y = 8.0m -> muzzle ~10.2–10.8m,
+ * giving clear 3D downward firing lines over the 4.0m armored perimeter wall!):
+ * - 4 Heavy Corner Bastions (8m × 8m, DT-02 Heavy Rail Turrets) guarding NW, NE, SW, SE corners
+ * - 8 Mid-Wall Watchtowers (4m × 4m, DT-01 Kinetic Auto-Turrets) flanking the center gates on all 4 sides
+ */
+export const UESC_WATCHTOWER_SPECS: readonly UescWatchtowerSpec[] = [
+  // 4 Corner Heavy Bastions (DT-02 Heavy Rail Turret on 8m × 8m elevated bunker deck)
+  { id: 'wt_corner_sw', fgx: -24, fgz: -290, spanCells: 2, dir: 2, turretType: 'turret_rail' },
+  { id: 'wt_corner_se', fgx: 44, fgz: -290, spanCells: 2, dir: 2, turretType: 'turret_rail' },
+  { id: 'wt_corner_nw', fgx: -18, fgz: -364, spanCells: 2, dir: 0, turretType: 'turret_rail' },
+  { id: 'wt_corner_ne', fgx: 40, fgz: -364, spanCells: 2, dir: 0, turretType: 'turret_rail' },
+  // 8 Mid-Wall Watchtowers (DT-01 Kinetic Auto-Turret on 4m × 4m elevated watchtower flanking each side's center gate)
+  { id: 'wt_south_w', fgx: 0, fgz: -286, spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
+  { id: 'wt_south_e', fgx: 24, fgz: -286, spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
+  { id: 'wt_north_w', fgx: 0, fgz: -364, spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
+  { id: 'wt_north_e', fgx: 24, fgz: -364, spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
+  { id: 'wt_east_n', fgx: 58, fgz: -338, spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
+  { id: 'wt_east_s', fgx: 58, fgz: -314, spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
+  { id: 'wt_west_n', fgx: -34, fgz: -338, spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
+  { id: 'wt_west_s', fgx: -34, fgz: -314, spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
+];
+
+/**
+ * Seeds all 12 elevated UESC defensive watchtowers (y = 8.0m firing platform: level 0 armored plinth,
+ * level 1 enclosed 4m observation bunker with outward AR-05 windows & AR-04 armor walls, level 3 firing deck)
+ * crowned with UESC-themed DT-01 Kinetic Auto-Turrets or DT-02 Heavy Rail Turrets.
+ */
+function seedUescPerimeterWatchtowers(state: WorldState, cb: UescCommanderCallbacks): void {
+  const floorHp = getBuildingMaxHp('foundation');
+  const wallHp = getBuildingMaxHp('wall');
+  const winHp = getBuildingMaxHp('window_wall');
+
+  const putStruct = (
+    type: 'foundation' | 'wall' | 'window_wall',
+    gx: number,
+    gz: number,
+    level: number,
+    dir: Dir
+  ): void => {
+    const slot = type === 'foundation' ? 'floor' : (`edge_${dir}` as const);
+    const key = structureKey(gx, gz, level, slot);
+    if (state.structures[key]) return;
+    const hp = type === 'foundation' ? floorHp : type === 'window_wall' ? winHp : wallHp;
+    state.structures[key] = {
+      id: `str_${state.nextEntityId++}`,
+      type,
+      gx,
+      gz,
+      level,
+      dir,
+      slot,
+      teamId: 'uesc',
+      hp,
+      maxHp: hp,
+    };
+  };
+
+  for (const wt of UESC_WATCHTOWER_SPECS) {
+    const n = wt.spanCells;
+    const step = STRUCTURE_SPAN_TILES;
+    // 1. Base armored plinth (level 0: y = 0..2m) & elevated firing platform roof (level 3: y = 6..8m)
+    for (let cx = 0; cx < n; cx++) {
+      for (let cz = 0; cz < n; cz++) {
+        const gx = wt.fgx + cx * step;
+        const gz = wt.fgz + cz * step;
+        putStruct('foundation', gx, gz, 0, 0);
+        putStruct('foundation', gx, gz, 3, 0);
+      }
+    }
+
+    // 2. Enclosed 4m armored observation shaft (level 1: y = 2..6m) with outward AR-05 observation windows
+    for (let i = 0; i < n; i++) {
+      const off = i * step;
+      // North edge (dir 0)
+      putStruct(wt.dir === 0 ? 'window_wall' : 'wall', wt.fgx + off, wt.fgz, 1, 0);
+      // South edge (dir 2)
+      putStruct(wt.dir === 2 ? 'window_wall' : 'wall', wt.fgx + off, wt.fgz + (n - 1) * step, 1, 2);
+      // West edge (dir 3)
+      putStruct(
+        wt.dir === 3 || (n === 2 && wt.id.endsWith('w')) ? 'window_wall' : 'wall',
+        wt.fgx,
+        wt.fgz + off,
+        1,
+        3
+      );
+      // East edge (dir 1)
+      putStruct(
+        wt.dir === 1 || (n === 2 && wt.id.endsWith('e')) ? 'window_wall' : 'wall',
+        wt.fgx + (n - 1) * step,
+        wt.fgz + off,
+        1,
+        1
+      );
+    }
+
+    // 3. Crown turret centered flush atop the y = 8.0m elevated firing deck (exact dir-adjusted anchor!)
+    let tGx = wt.fgx;
+    let tGz = wt.fgz;
+    if (wt.turretType === 'turret_kinetic') {
+      if (wt.dir === 1) tGx = wt.fgx + 1;
+      else if (wt.dir === 2) {
+        tGx = wt.fgx + 1;
+        tGz = wt.fgz + 1;
+      } else if (wt.dir === 3) tGz = wt.fgz + 1;
+    } else {
+      // DT-02 Heavy Rail Turret (3×3 tiles) seated 100% inside the 4×4 tile (8m×8m) corner deck
+      if (wt.dir === 0) {
+        tGx = wt.fgx + 1;
+        tGz = wt.fgz;
+      } else if (wt.dir === 1) {
+        tGx = wt.fgx + 3;
+        tGz = wt.fgz + 1;
+      } else if (wt.dir === 2) {
+        tGx = wt.fgx + 3;
+        tGz = wt.fgz + 3;
+      } else {
+        tGx = wt.fgx;
+        tGz = wt.fgz + 2;
+      }
+    }
+
+    const occ = getBuildingOccupiedTiles(wt.turretType, tGx, tGz, wt.dir);
+    const clear = occ.every((t) => !getBuildingAtTile(state.buildings, t.gx, t.gz));
+    if (clear) {
+      const tur = cb.createBuilding(wt.turretType, tGx, tGz, wt.dir, 'uesc');
+      tur.powerStatus = 'powered';
+      if (wt.turretType === 'turret_rail') {
+        tur.inputs.ammo_kin_spike = 80;
+      } else {
+        tur.inputs.ammo_pulse = 100;
+      }
+      state.buildings[tileKey(tGx, tGz)] = tur;
+    }
+  }
+}
+
 /** Seeds the destructible UESC Sector 07 Command Core, twin Power Relays, perimeter defense turrets, production yards, and gated perimeter fence. */
 export function ensureUescBaseInfrastructure(
   state: WorldState,
@@ -458,6 +607,12 @@ export function ensureUescBaseInfrastructure(
       };
     }
     state.warState.uescGatesSeeded = true;
+  }
+
+  // Seed 12 fortified UESC defensive watchtowers (4 corner DT-02 bastions + 8 mid-wall DT-01 towers) once
+  if (state.warState && !state.warState.uescWatchtowersSeeded) {
+    seedUescPerimeterWatchtowers(state, cb);
+    state.warState.uescWatchtowersSeeded = true;
   }
 }
 
@@ -947,11 +1102,16 @@ export function tickUescCommander(
   if (state.tick % 40 === 0) {
     for (const b of Object.values(state.buildings)) {
       if ((b.teamId ?? 'player') !== 'uesc') continue;
-      if (b.type === 'turret_kinetic' || b.type === 'turret_rail') {
+      if (b.type === 'turret_kinetic') {
         b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'powered';
         // Trickle restock if relays & extraction are active
         if (relay.activeRelays > 0 && metrics.extractionPerMin > 0 && (b.inputs.ammo_pulse ?? 0) < 40) {
           b.inputs.ammo_pulse = (b.inputs.ammo_pulse ?? 0) + 1;
+        }
+      } else if (b.type === 'turret_rail') {
+        b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'unpowered';
+        if (relay.activeRelays > 0 && metrics.extractionPerMin > 0 && (b.inputs.ammo_kin_spike ?? 0) < 35) {
+          b.inputs.ammo_kin_spike = (b.inputs.ammo_kin_spike ?? 0) + 1;
         }
       } else if (b.type === 'point_defense') {
         b.powerStatus = relay.activeRelays > 0 ? 'powered' : 'unpowered';

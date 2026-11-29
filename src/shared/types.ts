@@ -647,6 +647,8 @@ export interface WarEffortState {
   uescGatesSeeded?: boolean;
   /** True once the UESC Sector 07 starter industrial production yards have been seeded */
   uescFactorySeeded?: boolean;
+  /** True once the 12 UESC perimeter defensive watchtowers (4 corners + 8 mid-wall) have been seeded */
+  uescWatchtowersSeeded?: boolean;
   /** Latest strategic alert banner for client toast / tactical log */
   lastAlertMessage?: string;
   lastAlertTick?: number;

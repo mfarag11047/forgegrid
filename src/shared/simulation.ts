@@ -5043,15 +5043,25 @@ export class FactorySimulation {
         }
       }
 
-      // Dev Sandbox auto-supply: standalone UESC defenses self-power cleanly for rapid combat testing
+      // Standalone UESC perimeter/watchtower defenses draw wireless relay power from Sector 07 Core / PR-07 Relays
       if (
         capacityMW <= 0 &&
         component.length === 1 &&
-        (component[0].teamId ?? 'player') === 'uesc' &&
-        this.state.gameMode === 'sandbox' &&
-        this.state.devAutoSupplyUesc !== false
+        (component[0].teamId ?? 'player') === 'uesc'
       ) {
-        capacityMW = Math.max(demandMW, 100);
+        const b0 = component[0];
+        const isUescDefense =
+          b0.type === 'turret_kinetic' || b0.type === 'turret_rail' || b0.type === 'point_defense';
+        if (this.state.gameMode === 'sandbox' && this.state.devAutoSupplyUesc !== false) {
+          capacityMW = Math.max(demandMW, 100);
+        } else if (isUescDefense && !this.state.warState?.uescDefeated) {
+          const hasRelay = Object.values(this.state.buildings).some(
+            (rb) => rb.type === 'uesc_power_relay' && (rb.teamId ?? 'uesc') === 'uesc'
+          );
+          if (b0.type === 'turret_kinetic' || hasRelay) {
+            capacityMW = Math.max(demandMW, 60);
+          }
+        }
       }
 
       const status: PowerStatus =
