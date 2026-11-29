@@ -87,6 +87,7 @@ export type BuildingType =
   | 'artillery_battery'
   | 'missile_silo'
   | 'point_defense'
+  | 'shield_generator'
   | 'uesc_command_core'
   | 'uesc_power_relay'
   | 'uesc_node_extractor'
@@ -446,8 +447,26 @@ export interface BuildingEntity {
   ciwsActiveTargetZ?: number;
   /** True when CIWS-01 has an incoming aerial target inside its 85m intercept fire dome */
   ciwsEngaging?: boolean;
-  /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery & silos) */
+  /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery, silos & shield domes) */
   empDisabledSec?: number;
+  /** Target configured dome projection radius in meters for SG-01 Shield Generator (12m..64m) */
+  shieldRadiusM?: number;
+  /** Live smoothly interpolated dome radius in meters (0 when offline/collapsed) */
+  shieldCurrentRadiusM?: number;
+  /** Live force-field dome integrity HP */
+  shieldHp?: number;
+  /** Maximum force-field dome integrity HP for the active radius */
+  shieldMaxHp?: number;
+  /** Capacitor reboot lockout timer (seconds) after the dome is shattered by enemy fire */
+  shieldRebootSec?: number;
+  /** Simulation tick when the shield dome last absorbed an attack (drives ripple flash VFX) */
+  shieldLastHitTick?: number;
+  /** World-space point where the last hostile attack struck the shield dome shell */
+  shieldHitX?: number;
+  shieldHitY?: number;
+  shieldHitZ?: number;
+  /** Cumulative hostile shots/shells/missiles intercepted by this SG-01 Shield Generator */
+  shieldBlockedCount?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
@@ -790,6 +809,13 @@ export type GameCommand =
       targetZ: number;
       siloGx?: number;
       siloGz?: number;
+    }
+  | {
+      type: 'SET_SHIELD_RADIUS';
+      playerId: string;
+      gx: number;
+      gz: number;
+      radiusM: number;
     };
 
 export interface CommandResult {

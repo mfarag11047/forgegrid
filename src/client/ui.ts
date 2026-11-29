@@ -93,8 +93,16 @@ import {
   MISSILE_WARHEAD_ORDER,
   MISSILE_WARHEAD_SPECS,
   RADAR_TOWER_RANGE_M,
+  SHIELD_DEFAULT_RADIUS_M,
+  SHIELD_MAX_RADIUS_M,
+  SHIELD_MIN_RADIUS_M,
+  SHIELD_RADIUS_STEP_M,
+  SHIELD_SIZE_PRESETS,
   TURRET_SPECS,
   UNIT_BLUEPRINT_ORDER,
+  clampShieldRadiusM,
+  computeShieldMaxHp,
+  computeShieldPowerMW,
 } from '../shared/combatUnits';
 import { getBuildingCenterWorld } from '../shared/recipes';
 import { countUescAssets, getUescRelayEfficiency } from '../shared/uescCommander';
@@ -2404,6 +2412,16 @@ export class GameUI {
       fuelActive: b.fuelBurnRemaining > 0,
       powerLines: isPowerPoleType(b.type) ? state.powerLines.length : 0,
       overclockCores: b.overclockCores,
+      shield:
+        b.type === 'shield_generator'
+          ? {
+              r: b.shieldRadiusM,
+              curR: Math.round(b.shieldCurrentRadiusM ?? 0),
+              hpBucket: Math.round((b.shieldHp ?? 0) / 25),
+              reboot: Math.ceil(b.shieldRebootSec ?? 0),
+              blocked: b.shieldBlockedCount ?? 0,
+            }
+          : null,
       progression:
         b.type === 'orbital_uplink'
           ? {
@@ -2440,9 +2458,13 @@ export class GameUI {
       b.type === 'artillery_battery' ||
       b.type === 'missile_silo' ||
       b.type === 'point_defense' ||
+      b.type === 'shield_generator' ||
       b.type === 'sink'
     ) {
-      let baseMW = POWER_SPECS[b.type].demandMW;
+      let baseMW =
+        b.type === 'shield_generator'
+          ? computeShieldPowerMW(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M)
+          : POWER_SPECS[b.type].demandMW;
       const activeRec = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
       const powerRangeTag = activeRec?.powerMW ? ` (${activeRec.powerMW.min}–${activeRec.powerMW.max} MW WAVE)` : '';
       if (activeRec?.powerMW && b.craftProgress > 0) {
@@ -2492,6 +2514,8 @@ export class GameUI {
       this.renderMissileSiloPanel(container, b, state);
     } else if (b.type === 'point_defense') {
       this.renderCiwsPanel(container, b, state);
+    } else if (b.type === 'shield_generator') {
+      this.renderShieldGeneratorPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -4950,6 +4974,160 @@ export class GameUI {
     note.className = 'recipe-meta';
     note.textContent =
       'Powered RD-01 Radar Towers project live hostile squad telemetry and coverage rings onto 02 TACTICAL MAP — even through unexplored Fog of War.';
+    parent.appendChild(note);
+  }
+
+  private renderShieldGeneratorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const targetR = clampShieldRadiusM(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+    const curR = Math.round(b.shieldCurrentRadiusM ?? 0);
+    const reqMW = computeShieldPowerMW(targetR);
+    const shieldMaxHp = b.shieldMaxHp ?? computeShieldMaxHp(targetR);
+    const shieldHp = Math.round(b.shieldHp ?? 0);
+    const shieldPct = shieldMaxHp > 0 ? Math.max(0, Math.min(100, Math.round((shieldHp / shieldMaxHp) * 100))) : 0;
+    const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+    const curHp = b.hp ?? maxHp;
+    const empSec = b.empDisabledSec ?? 0;
+    const rebootSec = b.shieldRebootSec ?? 0;
+    const isActive = b.powerStatus === 'powered' && empSec <= 0 && rebootSec <= 0 && shieldHp > 0;
+
+    const statusLine =
+      empSec > 0
+        ? `⚡ EMP DISRUPTED (${empSec.toFixed(1)}s)`
+        : b.powerStatus === 'overloaded'
+          ? `⚠ GRID OVERLOADED — REDUCE RADIUS OR ADD POWER (${reqMW} MW REQ)`
+          : b.powerStatus !== 'powered'
+            ? `⚠ SHIELD OFFLINE — CONNECT ${reqMW} MW POWER`
+            : rebootSec > 0
+              ? `🔄 REBOOTING CAPACITORS (${rebootSec.toFixed(1)}s)`
+              : `🛡️ FORCE-FIELD DOME ACTIVE • ${curR}m / ${targetR}m RADIUS (${targetR * 2}m Ø)`;
+
+    const statusColor = isActive ? '#18d8c0' : rebootSec > 0 ? '#f59e0b' : '#ff3366';
+
+    const topCard = document.createElement('div');
+    topCard.className = 'storage-topbar';
+    topCard.style.marginBottom = '10px';
+    topCard.innerHTML = `
+      <div style="flex:1">
+        <div class="section-label" style="margin-bottom:4px;color:${statusColor}">${statusLine}</div>
+        <div class="recipe-meta">
+          Field Integrity: <strong style="color:#18d8c0">${shieldHp.toLocaleString()}/${shieldMaxHp.toLocaleString()} HP</strong> (${shieldPct}%)
+          &nbsp;•&nbsp; Attacks Blocked: <strong style="color:#b8e617">${b.shieldBlockedCount ?? 0}</strong>
+          &nbsp;•&nbsp; Tower HP: ${curHp}/${maxHp}
+        </div>
+        <div style="margin-top:6px;height:6px;background:#1e2631;border:1px solid #2b3646;overflow:hidden">
+          <div style="height:100%;width:${shieldPct}%;background:${isActive ? '#18d8c0' : '#f59e0b'};transition:width 0.15s"></div>
+        </div>
+      </div>
+    `;
+    const mapBtn = document.createElement('button');
+    mapBtn.className = 'btn';
+    mapBtn.textContent = 'View on Map';
+    mapBtn.addEventListener('click', () => {
+      const nextState = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('map', nextState);
+      this.toggleCraftModal(nextState);
+    });
+    topCard.appendChild(mapBtn);
+    parent.appendChild(topCard);
+
+    // Adjustable Dome Radius & Scaling MW Power Control Card
+    const tuningCard = document.createElement('div');
+    tuningCard.style.cssText =
+      'padding:12px;margin-bottom:10px;background:#12171f;border:1px solid #283546;border-top:2px solid #18d8c0';
+
+    const tuningHeader = document.createElement('div');
+    tuningHeader.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px';
+    tuningHeader.innerHTML = `
+      <span class="section-label" style="margin:0;color:#eceff2">DOME PROJECTION RADIUS</span>
+      <span style="font-family:Consolas,monospace;font-size:13px">
+        <strong style="color:#18d8c0">${targetR}m RADIUS</strong> (${targetR * 2}m Ø)
+        &nbsp;→&nbsp;
+        <strong style="color:#b8e617">${reqMW} MW</strong>
+      </span>
+    `;
+    tuningCard.appendChild(tuningHeader);
+
+    const sliderRow = document.createElement('div');
+    sliderRow.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:10px';
+
+    const minLbl = document.createElement('span');
+    minLbl.className = 'recipe-meta';
+    minLbl.textContent = `${SHIELD_MIN_RADIUS_M}m`;
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = String(SHIELD_MIN_RADIUS_M);
+    slider.max = String(SHIELD_MAX_RADIUS_M);
+    slider.step = String(SHIELD_RADIUS_STEP_M);
+    slider.value = String(targetR);
+    slider.style.cssText = 'flex:1;accent-color:#18d8c0;cursor:pointer';
+    slider.addEventListener('change', () => {
+      const nextR = Number(slider.value);
+      const res = this.transport.sendCommand({
+        type: 'SET_SHIELD_RADIUS',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        radiusM: nextR,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    });
+    slider.addEventListener('input', () => {
+      const previewR = clampShieldRadiusM(Number(slider.value));
+      const previewMW = computeShieldPowerMW(previewR);
+      tuningHeader.innerHTML = `
+        <span class="section-label" style="margin:0;color:#eceff2">DOME PROJECTION RADIUS</span>
+        <span style="font-family:Consolas,monospace;font-size:13px">
+          <strong style="color:#18d8c0">${previewR}m RADIUS</strong> (${previewR * 2}m Ø)
+          &nbsp;→&nbsp;
+          <strong style="color:#b8e617">${previewMW} MW</strong>
+        </span>
+      `;
+    });
+
+    const maxLbl = document.createElement('span');
+    maxLbl.className = 'recipe-meta';
+    maxLbl.textContent = `${SHIELD_MAX_RADIUS_M}m`;
+
+    sliderRow.append(minLbl, slider, maxLbl);
+    tuningCard.appendChild(sliderRow);
+
+    // Quick-Select Preset Size Buttons (MINI / SMALL / MEDIUM / LARGE / MAX)
+    const presetRow = document.createElement('div');
+    presetRow.style.cssText = 'display:grid;grid-template-columns:repeat(5,1fr);gap:6px';
+    for (const preset of SHIELD_SIZE_PRESETS) {
+      const pMW = computeShieldPowerMW(preset.radiusM);
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      const selected = preset.radiusM === targetR;
+      btn.style.cssText = selected
+        ? 'padding:6px 4px;border-color:#18d8c0;background:rgba(24,216,192,0.18);color:#eceff2;font-size:11px;line-height:1.25'
+        : 'padding:6px 4px;font-size:11px;line-height:1.25';
+      btn.innerHTML = `<strong>${preset.label}</strong><br><span style="color:#18d8c0">${preset.radiusM}m</span> • <span style="color:#b8e617">${pMW}MW</span>`;
+      btn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'SET_SHIELD_RADIUS',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+          radiusM: preset.radiusM,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastInspectorSig = '';
+        this.renderInspector(this.transport.getWorldState());
+      });
+      presetRow.appendChild(btn);
+    }
+    tuningCard.appendChild(presetRow);
+    parent.appendChild(tuningCard);
+
+    const note = document.createElement('p');
+    note.className = 'recipe-meta';
+    note.textContent =
+      'SG-01 projects a one-way Bio-Teal geodesic dome: blocks incoming hostile gunfire, artillery shells & strategic missiles while allowing friendly fire outward. Larger domes draw quadratically higher grid power.';
     parent.appendChild(note);
   }
 

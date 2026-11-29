@@ -8,6 +8,8 @@ import {
   getUnitTeam,
   isPointInRadarCoverage,
   MISSILE_WARHEAD_SPECS,
+  SHIELD_DEFAULT_RADIUS_M,
+  clampShieldRadiusM,
 } from '../shared/combatUnits';
 import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
@@ -2418,6 +2420,50 @@ export class WorldMapRenderer {
       ctx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+
+    // SG-01 Shield Generator Adjustable Force-Field Domes (Bio-Teal translucent fill + perimeter ring)
+    for (const b of Object.values(state.buildings)) {
+      if (b.type !== 'shield_generator') continue;
+      const isFriendly = (b.teamId ?? 'player') === 'player';
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      if (!isFriendly && !this.tracker.isExplored(c.cx, c.cz, 0.2) && !isPointInRadarCoverage(state, c.cx, c.cz, 'player')) {
+        continue;
+      }
+      const p = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+      const targetR = clampShieldRadiusM(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+      const activeR = (b.shieldCurrentRadiusM ?? 0) >= 6 ? b.shieldCurrentRadiusM! : targetR;
+      const isOnline =
+        b.powerStatus === 'powered' &&
+        (b.empDisabledSec ?? 0) <= 0 &&
+        (b.shieldRebootSec ?? 0) <= 0 &&
+        (b.shieldHp ?? 0) > 0;
+      const rPx = activeR * ppm;
+      if (isOnline) {
+        ctx.fillStyle = isFriendly ? 'rgba(24, 216, 192, 0.13)' : 'rgba(224, 36, 70, 0.13)';
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isFriendly ? 'rgba(24, 216, 192, 0.85)' : 'rgba(255, 51, 92, 0.78)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (rPx >= 14) {
+        ctx.fillStyle = isOnline ? '#38f5e0' : '#94a3b8';
+        ctx.font = 'bold 9px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`SG-01 ${targetR}m`, p.sx, p.sy - rPx - 4);
+      }
     }
 
     // In-Flight Strategic Missiles (ICBM arcs + blast radius rings!)

@@ -5018,3 +5018,114 @@ export function createUescFinTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * SG-01 Shield Generator Chalk-White tapered pylon face texture:
+ * Bold vertical matte-black "SG-01" Swiss-brutalist supergraphic reading upward,
+ * matching the approved SG-01 concept sheet (Panels 01–03).
+ */
+export function createSG01PylonFaceTexture(): THREE.CanvasTexture {
+  const key = 'sg01_pylon_face_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillRect(0, 0, w, h);
+
+  // Crisp graphite panel border seam lines
+  ctx.fillStyle = 'rgba(20, 24, 31, 0.25)';
+  ctx.fillRect(10, 28, w - 20, 4);
+  ctx.fillRect(10, h - 32, w - 20, 4);
+
+  // Bold vertical "SG-01" stencil rotated 90 deg CCW (reads bottom-to-top)
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.54);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#14181f';
+  ctx.font = '900 108px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SG-01', 0, 4);
+  ctx.restore();
+
+  // Swiss "+" registration crosshairs near top & bottom
+  ctx.fillStyle = '#16191e';
+  for (const [cx, cy] of [
+    [30, 56],
+    [w - 30, 56],
+    [30, h - 56],
+    [w - 30, h - 56],
+  ]) {
+    ctx.fillRect(cx - 7, cy - 1.5, 14, 3);
+    ctx.fillRect(cx - 1.5, cy - 7, 3, 14);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * SG-01 Shield Generator recessed matte-black diagonal flank texture:
+ * Acid-Lime & Black diagonal zebra hazard band beside crisp vertical white "CYBERACME" branding.
+ */
+export function createSG01FlankAccentTexture(): THREE.CanvasTexture {
+  const key = 'sg01_flank_accent_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#16191e';
+  ctx.fillRect(0, 0, w, h);
+
+  // Acid-Lime + Black diagonal zebra hazard strip (lower-mid tower recess)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(18, 128, 92, 296);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillRect(18, 128, 92, 296);
+  ctx.fillStyle = '#14181f';
+  for (let y = 80; y < 480; y += 44) {
+    ctx.beginPath();
+    ctx.moveTo(10, y + 22);
+    ctx.lineTo(120, y - 14);
+    ctx.lineTo(120, y + 8);
+    ctx.lineTo(10, y + 44);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Vertical stark-white "CYBERACME" label
+  ctx.save();
+  ctx.translate(184, h * 0.56);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#eceff2';
+  ctx.font = '800 32px Consolas, "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CYBERACME', 0, 0);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

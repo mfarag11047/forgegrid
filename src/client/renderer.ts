@@ -53,6 +53,7 @@ import {
   getUnitTeam,
   isTurretType,
   MISSILE_WARHEAD_SPECS,
+  SHIELD_DEFAULT_RADIUS_M,
   TURRET_SPECS,
 } from '../shared/combatUnits';
 import {
@@ -114,6 +115,8 @@ import {
   createUescMissileHullTexture,
   createCIWS01BaseFaceTexture,
   createCIWS01RadomeTexture,
+  createSG01FlankAccentTexture,
+  createSG01PylonFaceTexture,
   createSB05ChestTexture,
   createSB05HazardKneeTexture,
   createSB05PauldronTexture,
@@ -720,6 +723,22 @@ export class WorldRenderer {
   private ghostType: BuildingType | null = null;
   private ghostBeltSig = 'flat';
   private ziplineMeshes = new Map<string, THREE.Group>();
+  private shieldDomeMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      domeShell: THREE.Mesh;
+      shellMat: THREE.MeshBasicMaterial;
+      wireDome: THREE.LineSegments;
+      wireMat: THREE.LineBasicMaterial;
+      groundRing: THREE.Mesh;
+      groundRingMat: THREE.MeshBasicMaterial;
+      impactFlash: THREE.Mesh;
+      impactMat: THREE.MeshBasicMaterial;
+      lastSeenHitTick: number;
+      impactAge: number;
+    }
+  >();
   private clusterChargeMeshes = new Map<string, WorldClusterChargeRig>();
   private seenExplosionIds = new Set<string>();
   private activeExplosions: Array<{
@@ -1936,6 +1955,7 @@ export class WorldRenderer {
         (b.type === 'artillery_battery' ||
           b.type === 'missile_silo' ||
           b.type === 'point_defense' ||
+          b.type === 'shield_generator' ||
           isTurretType(b.type) ||
           b.type === 'radar_tower' ||
           b.type === 'unit_fabricator' ||
@@ -1945,6 +1965,52 @@ export class WorldRenderer {
         if (b.type === 'radar_tower') {
           if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
             entry.animPart.rotation.y = timeSec * 1.15;
+          }
+        } else if (b.type === 'shield_generator') {
+          const rig = entry.animPart.userData.shieldRig as
+            | {
+                ringLower: THREE.Mesh;
+                ringUpper: THREE.Mesh;
+                dishAura: THREE.Mesh;
+                dishAuraMat: THREE.MeshBasicMaterial;
+                emitterGlowMat: THREE.MeshStandardMaterial;
+                capGlowMat: THREE.MeshStandardMaterial;
+              }
+            | undefined;
+          const isOnline =
+            b.powerStatus === 'powered' &&
+            (b.empDisabledSec ?? 0) <= 0 &&
+            (b.shieldRebootSec ?? 0) <= 0 &&
+            (b.shieldHp ?? 0) > 0;
+          const isRebooting = b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0 && (b.shieldRebootSec ?? 0) > 0;
+          const radiusScale = Math.max(0.5, ((b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M) - 12) / 52);
+          if (rig) {
+            if (isOnline) {
+              const pulse = 0.5 + 0.5 * Math.sin(timeSec * (2.6 + radiusScale * 2.0) + b.gx * 0.5);
+              rig.ringLower.rotation.y = timeSec * (1.2 + radiusScale * 1.4);
+              rig.ringLower.position.y = 10.68 + Math.sin(timeSec * 2.4) * 0.12;
+              rig.ringUpper.rotation.y = -timeSec * (1.8 + radiusScale * 1.6);
+              rig.ringUpper.position.y = 11.34 + Math.cos(timeSec * 2.8) * 0.1;
+              rig.ringLower.visible = true;
+              rig.ringUpper.visible = true;
+              rig.dishAura.visible = true;
+              rig.dishAuraMat.opacity = 0.065 + pulse * 0.055;
+              rig.emitterGlowMat.emissiveIntensity = 1.65 + pulse * 0.85 + radiusScale * 0.55;
+              rig.capGlowMat.emissiveIntensity = 0.95 + pulse * 0.5 + radiusScale * 0.35;
+            } else if (isRebooting) {
+              const blink = 0.5 + 0.5 * Math.sin(timeSec * 9.0);
+              rig.ringLower.visible = false;
+              rig.ringUpper.visible = false;
+              rig.dishAura.visible = false;
+              rig.emitterGlowMat.emissiveIntensity = 0.35 + blink * 0.7;
+              rig.capGlowMat.emissiveIntensity = 0.25 + blink * 0.55;
+            } else {
+              rig.ringLower.visible = false;
+              rig.ringUpper.visible = false;
+              rig.dishAura.visible = false;
+              rig.emitterGlowMat.emissiveIntensity = 0.12;
+              rig.capGlowMat.emissiveIntensity = 0.08;
+            }
           }
         } else if (b.type === 'uesc_command_core') {
           entry.animPart.rotation.y = timeSec * 1.45;
@@ -3146,6 +3212,7 @@ export class WorldRenderer {
     this.syncArtilleryShells(state, timeSec);
     this.syncStrategicMissiles(state, timeSec);
     this.syncFalloutZones(state, timeSec);
+    this.syncShieldDomes(state, timeSec, syncDt);
 
     // 5. Sync ghost placement holograms + live multi-segment curved belt & pipe drag holograms
     this.syncGhost(state, beltRunPreview || pipeRunPreview || structureGhost ? null : ghost);
@@ -3201,6 +3268,7 @@ export class WorldRenderer {
       artillery_battery: 5.2,
       missile_silo: 3.1,
       point_defense: 3.4,
+      shield_generator: 2.28,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.5,
       uesc_node_extractor: 6.1,
@@ -3283,6 +3351,9 @@ export class WorldRenderer {
     } else if (b.type === 'sink') {
       ox = -1.65;
       oz = 1.45;
+    } else if (b.type === 'shield_generator') {
+      ox = 0.0;
+      oz = 2.68;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -4730,6 +4801,181 @@ export class WorldRenderer {
   }
 
   /** Renders pulsing yellow-green ionizing radiation fallout domes left by Tactical Fission warheads. */
+  private createHemisphereGeodesicEdges(): THREE.BufferGeometry {
+    const ico = new THREE.IcosahedronGeometry(1.003, 3);
+    const pos = ico.attributes.position;
+    const edgeCoords: number[] = [];
+    const seen = new Set<string>();
+    const pushEdge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+      if (ay < -0.06 && by < -0.06) return;
+      const ca = `${Math.round(ax * 100)},${Math.round(ay * 100)},${Math.round(az * 100)}`;
+      const cb = `${Math.round(bx * 100)},${Math.round(by * 100)},${Math.round(bz * 100)}`;
+      const key = ca < cb ? `${ca}|${cb}` : `${cb}|${ca}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      edgeCoords.push(ax, Math.max(0, ay), az, bx, Math.max(0, by), bz);
+    };
+    for (let i = 0; i < pos.count; i += 3) {
+      const x0 = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i);
+      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+      const x2 = pos.getX(i + 2), y2 = pos.getY(i + 2), z2 = pos.getZ(i + 2);
+      pushEdge(x0, y0, z0, x1, y1, z1);
+      pushEdge(x1, y1, z1, x2, y2, z2);
+      pushEdge(x2, y2, z2, x0, y0, z0);
+    }
+    ico.dispose();
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(edgeCoords, 3));
+    return geom;
+  }
+
+  private syncShieldDomes(state: WorldState, timeSec: number, syncDt: number): void {
+    const activeKeys = new Set<string>();
+
+    for (const [bKey, b] of Object.entries(state.buildings)) {
+      if (b.type !== 'shield_generator') continue;
+      const curR = b.shieldCurrentRadiusM ?? 0;
+      if (curR < 0.6) continue;
+      activeKeys.add(bKey);
+
+      let entry = this.shieldDomeMeshes.get(bKey);
+      if (!entry) {
+        const g = new THREE.Group();
+        const isHostile = (b.teamId ?? 'player') === 'uesc';
+        const baseCol = isHostile ? '#e02446' : MARATHON_PALETTE.bioTeal;
+
+        const shellMat = new THREE.MeshBasicMaterial({
+          color: baseCol,
+          transparent: true,
+          opacity: 0.12,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const domeShell = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.51),
+          shellMat
+        );
+        domeShell.renderOrder = 3;
+        g.add(domeShell);
+
+        const wireMat = new THREE.LineBasicMaterial({
+          color: isHostile ? '#ff5577' : '#38f5e0',
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const wireDome = new THREE.LineSegments(this.createHemisphereGeodesicEdges(), wireMat);
+        wireDome.renderOrder = 4;
+        g.add(wireDome);
+
+        const groundRingMat = new THREE.MeshBasicMaterial({
+          color: baseCol,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.985, 1.0, 72), groundRingMat);
+        groundRing.rotation.x = -Math.PI / 2;
+        groundRing.position.y = 0.14;
+        groundRing.renderOrder = 4;
+        g.add(groundRing);
+
+        const impactMat = new THREE.MeshBasicMaterial({
+          color: '#e0ffff',
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const impactFlash = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), impactMat);
+        impactFlash.visible = false;
+        impactFlash.renderOrder = 5;
+        g.add(impactFlash);
+
+        this.scene.add(g);
+        entry = {
+          group: g,
+          domeShell,
+          shellMat,
+          wireDome,
+          wireMat,
+          groundRing,
+          groundRingMat,
+          impactFlash,
+          impactMat,
+          lastSeenHitTick: b.shieldLastHitTick ?? -9999,
+          impactAge: 99,
+        };
+        this.shieldDomeMeshes.set(bKey, entry);
+      }
+
+      const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+      entry.group.position.set(center.cx, baseY, center.cz);
+
+      entry.domeShell.scale.setScalar(curR);
+      entry.wireDome.scale.setScalar(curR);
+      entry.wireDome.rotation.y = timeSec * 0.035;
+      entry.groundRing.scale.set(curR, curR, 1);
+
+      // Impact ripple flash when hostile gunfire, artillery or missiles hit the shield dome!
+      if (b.shieldLastHitTick !== undefined && b.shieldLastHitTick > entry.lastSeenHitTick) {
+        entry.lastSeenHitTick = b.shieldLastHitTick;
+        entry.impactAge = 0;
+        if (b.shieldHitX !== undefined && b.shieldHitY !== undefined && b.shieldHitZ !== undefined) {
+          entry.impactFlash.position.set(b.shieldHitX - center.cx, Math.max(0.4, b.shieldHitY - baseY), b.shieldHitZ - center.cz);
+        } else {
+          entry.impactFlash.position.set(0, curR * 0.5, 0);
+        }
+      }
+
+      entry.impactAge += syncDt;
+      const hitBoost = entry.impactAge < 0.45 ? 1 - entry.impactAge / 0.45 : 0;
+      const hpRatio = (b.shieldMaxHp ?? 1) > 0 ? Math.max(0, Math.min(1, (b.shieldHp ?? 0) / (b.shieldMaxHp ?? 1))) : 1;
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4 + b.gx * 0.3);
+      const lowWarn = hpRatio < 0.35 ? 0.5 + 0.5 * Math.sin(timeSec * 12) : 0;
+      const isHostile = (b.teamId ?? 'player') === 'uesc';
+
+      if (hitBoost > 0.02) {
+        entry.impactFlash.visible = true;
+        const flareR = Math.min(curR * 0.36, 1.4 + (1 - hitBoost) * 6.5);
+        entry.impactFlash.scale.setScalar(flareR);
+        entry.impactMat.opacity = hitBoost * 0.72;
+      } else {
+        entry.impactFlash.visible = false;
+      }
+
+      const shellColor = isHostile ? '#e02446' : lowWarn > 0.5 ? '#f59e0b' : MARATHON_PALETTE.bioTeal;
+      const wireColor = hitBoost > 0.25 ? '#ffffff' : isHostile ? '#ff5577' : lowWarn > 0.5 ? '#fbbf24' : '#38f5e0';
+      entry.shellMat.color.set(shellColor);
+      entry.wireMat.color.set(wireColor);
+      entry.groundRingMat.color.set(shellColor);
+      entry.shellMat.opacity = 0.095 + pulse * 0.03 + hitBoost * 0.16;
+      entry.wireMat.opacity = 0.28 + pulse * 0.08 + hitBoost * 0.45;
+      entry.groundRingMat.opacity = 0.58 + pulse * 0.16 + hitBoost * 0.26;
+    }
+
+    for (const [k, entry] of this.shieldDomeMeshes.entries()) {
+      if (!activeKeys.has(k)) {
+        this.scene.remove(entry.group);
+        entry.domeShell.geometry.dispose();
+        entry.shellMat.dispose();
+        entry.wireDome.geometry.dispose();
+        entry.wireMat.dispose();
+        entry.groundRing.geometry.dispose();
+        entry.groundRingMat.dispose();
+        entry.impactFlash.geometry.dispose();
+        entry.impactMat.dispose();
+        this.shieldDomeMeshes.delete(k);
+      }
+    }
+  }
+
   private syncFalloutZones(state: WorldState, timeSec: number): void {
     const activeIds = new Set<string>();
     const zones = state.falloutZones ?? [];
@@ -5542,6 +5788,14 @@ export class WorldRenderer {
     if (b.type === 'point_defense') {
       return b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
     }
+    if (b.type === 'shield_generator') {
+      return (
+        b.powerStatus === 'powered' &&
+        (b.empDisabledSec ?? 0) <= 0 &&
+        (b.shieldRebootSec ?? 0) <= 0 &&
+        (b.shieldHp ?? 0) > 0
+      );
+    }
     if (isTurretType(b.type)) {
       return b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
     }
@@ -5796,6 +6050,23 @@ export class WorldRenderer {
           });
         }
       });
+      if (ghost.buildingType === 'shield_generator') {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(SHIELD_DEFAULT_RADIUS_M - 0.38, SHIELD_DEFAULT_RADIUS_M, 64),
+          new THREE.MeshStandardMaterial({
+            color: MARATHON_PALETTE.bioTeal,
+            emissive: MARATHON_PALETTE.bioTeal,
+            emissiveIntensity: 0.9,
+            transparent: true,
+            opacity: 0.58,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(3.0, 0.14, 3.0);
+        this.ghostGroup.add(ring);
+      }
       this.ghostType = ghost.buildingType;
       this.ghostBeltSig = desiredGhostProfile.sig;
       this.scene.add(this.ghostGroup);
@@ -19739,6 +20010,377 @@ export class WorldRenderer {
       };
       group.add(headPivot);
       animPart = headPivot;
+    } else if (type === 'shield_generator') {
+      // =========================================================================
+      // WAR-EFFORT ASSET 16: DOME SHIELD GENERATOR (SG-01) — 4×4 footprint (~12.0m tall)
+      // Faithful Marathon Graphic Realism fortress landmark (Concept Sheet SG-01)
+      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
+      // =========================================================================
+      const cx = 3.0;
+      const cz = 3.0;
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#161b22', roughness: 0.48, metalness: 0.56 });
+      const slateMat = new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.44, metalness: 0.44 });
+      const lightTrimMat = new THREE.MeshStandardMaterial({ color: '#b8c2cc', roughness: 0.34, metalness: 0.24 });
+      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.1 });
+      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.28, metalness: 0.15 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: '#ff6a13', roughness: 0.34, metalness: 0.22 });
+      const capGlowMat = new THREE.MeshStandardMaterial({
+        color: '#20ebd2',
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.25,
+        roughness: 0.14,
+        metalness: 0.08,
+      });
+      const emitterGlowMat = new THREE.MeshStandardMaterial({
+        color: '#28f4dc',
+        emissive: MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 2.1,
+        roughness: 0.12,
+        metalness: 0.06,
+      });
+      const pylonFaceMat = new THREE.MeshStandardMaterial({
+        map: createSG01PylonFaceTexture(),
+        roughness: 0.24,
+        metalness: 0.1,
+      });
+      const flankAccentMat = new THREE.MeshStandardMaterial({
+        map: createSG01FlankAccentTexture(),
+        roughness: 0.44,
+        metalness: 0.34,
+      });
+
+      const addSgStrut = (a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        if (len < 1e-4) return;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.12, len, 8), mat);
+        cyl.position.copy(a).addScaledVector(dir, 0.5);
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        cyl.castShadow = true;
+        group.add(cyl);
+      };
+
+      // 1. Heavy Chamfered Square Plinth Base (y = 0.00..1.10m, 7.4m x 7.4m)
+      const lowerTrimFoot = new THREE.Mesh(
+        createChamferedFrustumGeometry(7.36, 7.36, 7.18, 7.18, 0.22, 0.96, 0.92),
+        lightTrimMat
+      );
+      lowerTrimFoot.position.set(cx, 0, cz);
+      lowerTrimFoot.castShadow = true;
+      lowerTrimFoot.receiveShadow = true;
+      group.add(lowerTrimFoot);
+
+      const mainPlinth = new THREE.Mesh(
+        createChamferedFrustumGeometry(7.04, 7.04, 6.26, 6.26, 0.88, 0.96, 0.84),
+        darkCarbonMat
+      );
+      mainPlinth.position.set(cx, 0.2, cz);
+      mainPlinth.castShadow = true;
+      mainPlinth.receiveShadow = true;
+      group.add(mainPlinth);
+
+      // 4 Bold Beveled Acid-Lime Corner Bumper Blocks (matching Hero 3/4 & Top-Down View!)
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const bumper = new THREE.Mesh(
+            createChamferedFrustumGeometry(1.48, 0.96, 1.32, 0.82, 0.52, 0.16, 0.14),
+            limeMat
+          );
+          bumper.position.set(cx + sx * 3.06, 0.02, cz + sz * 3.06);
+          bumper.rotation.y = Math.atan2(sx, sz);
+          bumper.castShadow = true;
+          bumper.receiveShadow = true;
+          group.add(bumper);
+
+          // Diagonal Matte-Black capacitor socket housing + rounded glossy Bio-Teal capacitor capsule!
+          const capX = cx + sx * 2.18;
+          const capZ = cz + sz * 2.18;
+          const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 0.58, 16), slateMat);
+          socket.position.set(capX, 0.95, capZ);
+          socket.castShadow = true;
+          group.add(socket);
+
+          const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 8, 20), emitterGlowMat);
+          socketRing.rotation.x = Math.PI / 2;
+          socketRing.position.set(capX, 1.24, capZ);
+          group.add(socketRing);
+
+          const capCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 1.06, 20), capGlowMat);
+          capCyl.position.set(capX, 1.74, capZ);
+          capCyl.castShadow = true;
+          group.add(capCyl);
+
+          const capDome = new THREE.Mesh(
+            new THREE.SphereGeometry(0.54, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+            capGlowMat
+          );
+          capDome.position.set(capX, 2.27, capZ);
+          capDome.castShadow = true;
+          group.add(capDome);
+        }
+      }
+
+      // 2. Safety-Orange High-Voltage Power Intake Terminal on +Z Face (matching Panels 01, 02 & 04!)
+      const pwrBox = new THREE.Mesh(createRoundedBoxGeometry(1.56, 1.74, 1.08, 0.08, 2), orangeMat);
+      pwrBox.position.set(cx, 0.92, cz + 2.68);
+      pwrBox.castShadow = true;
+      pwrBox.receiveShadow = true;
+      group.add(pwrBox);
+
+      const pwrRecess = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.28, 0.24), darkCarbonMat);
+      pwrRecess.position.set(cx, 0.86, cz + 3.16);
+      group.add(pwrRecess);
+
+      for (let li = 0; li < 6; li++) {
+        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.08), slateMat);
+        louver.position.set(cx, 0.38 + li * 0.19, cz + 3.26);
+        group.add(louver);
+      }
+
+      // Insulated High-Voltage Power Pin Mast seated atop the Safety-Orange terminal (matches getPowerPinPos!)
+      const pinBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.18, 12), darkCarbonMat);
+      pinBase.position.set(cx, 1.88, cz + 2.68);
+      group.add(pinBase);
+      const pinRod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.38, 10), lightTrimMat);
+      pinRod.position.set(cx, 2.12, cz + 2.68);
+      group.add(pinRod);
+      const pinTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), limeMat);
+      pinTip.position.set(cx, 2.3, cz + 2.68);
+      group.add(pinTip);
+
+      // 3. Tapered Cruciform Monolithic Tower Column (y = 1.05..7.45m)
+      // Central Matte-Black tapered structural core
+      const towerCore = new THREE.Mesh(
+        createChamferedFrustumGeometry(4.15, 4.15, 2.86, 2.86, 6.42, 0.72, 0.52),
+        darkCarbonMat
+      );
+      towerCore.position.set(cx, 1.04, cz);
+      towerCore.castShadow = true;
+      towerCore.receiveShadow = true;
+      group.add(towerCore);
+
+      // Acid-Lime structural accent bands at tower base & crown
+      const baseLimeBand = new THREE.Mesh(
+        createChamferedFrustumGeometry(4.32, 4.32, 4.18, 4.18, 0.18, 0.76, 0.72),
+        limeMat
+      );
+      baseLimeBand.position.set(cx, 1.05, cz);
+      group.add(baseLimeBand);
+
+      // 4 Bold Tapered Chalk-White Cardinal Armor Pylons with Vertical "SG-01" Supergraphics!
+      const cardinalAngles = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+      for (const ang of cardinalAngles) {
+        const pylonGrp = new THREE.Group();
+        pylonGrp.position.set(cx, 1.06, cz);
+        pylonGrp.rotation.y = ang;
+
+        // Tapered white armor fin projecting along +Z (tilted slightly inward matching tower taper)
+        const finBody = new THREE.Mesh(
+          createChamferedFrustumGeometry(1.66, 1.24, 1.18, 0.96, 6.38, 0.14, 0.12),
+          chalkMat
+        );
+        finBody.position.set(0, 0, 1.62);
+        finBody.rotation.x = -0.105; // Sleek upward inward taper
+        finBody.castShadow = true;
+        finBody.receiveShadow = true;
+        pylonGrp.add(finBody);
+
+        // Crisp vertical "SG-01" stencil faceplate flush on outer white pylon face
+        const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 5.55), pylonFaceMat);
+        facePlate.position.set(0, 3.16, 2.26 - 3.16 * Math.sin(0.105));
+        facePlate.rotation.x = -0.105;
+        pylonGrp.add(facePlate);
+
+        group.add(pylonGrp);
+      }
+
+      // 4 Diagonal Recessed Matte-Black Flank Panels with Acid-Lime Hazard Stripes + "CYBERACME" Branding!
+      for (let di = 0; di < 4; di++) {
+        const ang = Math.PI / 4 + di * (Math.PI / 2);
+        const flankPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 5.55), flankAccentMat);
+        const midR = 2.12;
+        flankPlate.position.set(cx + Math.sin(ang) * midR, 4.18, cz + Math.cos(ang) * midR);
+        flankPlate.rotation.order = 'YXZ';
+        flankPlate.rotation.y = ang;
+        flankPlate.rotation.x = -0.105;
+        group.add(flankPlate);
+      }
+
+      // 4. Upper Gimbal Neck Collar (y = 7.42..8.28m)
+      const neckBase = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.72, 0.42, 16), slateMat);
+      neckBase.position.set(cx, 7.64, cz);
+      neckBase.castShadow = true;
+      group.add(neckBase);
+
+      const neckCore = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.46, 0.52, 16), darkCarbonMat);
+      neckCore.position.set(cx, 8.06, cz);
+      neckCore.castShadow = true;
+      group.add(neckCore);
+
+      const neckAccentRing = new THREE.Mesh(new THREE.TorusGeometry(1.44, 0.06, 8, 24), limeMat);
+      neckAccentRing.rotation.x = Math.PI / 2;
+      neckAccentRing.position.set(cx, 7.86, cz);
+      group.add(neckAccentRing);
+
+      // 5. Massive Upward-Facing Segmented Parabolic Shield Dish (y = 8.15..10.12m, diameter ~7.7m!)
+      const dishPivot = new THREE.Group();
+      dishPivot.position.set(cx, 0, cz);
+
+      // Outer Matte-Black structural dish under-bowl (parabolic LatheGeometry, sleekly tucked inside Chalk-White petals!)
+      const outerHullPts = [
+        new THREE.Vector2(0.01, 8.18),
+        new THREE.Vector2(1.28, 8.22),
+        new THREE.Vector2(2.15, 8.58),
+        new THREE.Vector2(2.96, 9.14),
+        new THREE.Vector2(3.62, 9.76),
+        new THREE.Vector2(3.68, 9.94),
+        new THREE.Vector2(3.46, 9.94),
+        new THREE.Vector2(2.44, 9.12),
+        new THREE.Vector2(1.42, 8.64),
+        new THREE.Vector2(0.01, 8.48),
+      ];
+      const dishUnderHull = new THREE.Mesh(new THREE.LatheGeometry(outerHullPts, 32), darkCarbonMat);
+      dishUnderHull.castShadow = true;
+      dishUnderHull.receiveShadow = true;
+      dishPivot.add(dishUnderHull);
+
+      // 8 Bold Segmented Chalk-White Parabolic Dish Petals wrapping BOTH outer rim & inner dish collar + 8 Acid-Lime Rim Tabs!
+      const chalkDishMat = chalkMat.clone();
+      chalkDishMat.side = THREE.DoubleSide;
+      const petalPts = [
+        new THREE.Vector2(2.22, 8.88),
+        new THREE.Vector2(2.38, 8.74),
+        new THREE.Vector2(3.26, 9.32),
+        new THREE.Vector2(3.94, 9.96),
+        new THREE.Vector2(3.84, 10.14),
+        new THREE.Vector2(3.12, 9.68),
+        new THREE.Vector2(2.26, 9.04),
+        new THREE.Vector2(2.22, 8.88),
+      ];
+      const segArc = (Math.PI * 2) / 8;
+      const petalArc = segArc * 0.87;
+      const petalGeo = new THREE.LatheGeometry(petalPts, 5, -petalArc * 0.5, petalArc);
+      for (let pi = 0; pi < 8; pi++) {
+        const ang = pi * segArc;
+        const petal = new THREE.Mesh(petalGeo, chalkDishMat);
+        petal.rotation.y = ang;
+        petal.castShadow = true;
+        petal.receiveShadow = true;
+        dishPivot.add(petal);
+
+        // Acid-Lime outer rim tip tab centered on each Chalk-White petal lip!
+        const tab = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.16, 0.28, 0.03, 2), limeMat);
+        const tabR = 3.88;
+        tab.position.set(Math.sin(ang) * tabR, 10.08, Math.cos(ang) * tabR);
+        tab.rotation.y = ang;
+        dishPivot.add(tab);
+
+        // Dark charcoal radial structural rib separating petals on the underside
+        const ribAng = ang + segArc * 0.5;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 2.38), slateMat);
+        rib.position.set(Math.sin(ribAng) * 2.58, 9.04, Math.cos(ribAng) * 2.58);
+        rib.rotation.order = 'YXZ';
+        rib.rotation.y = ribAng;
+        rib.rotation.x = -0.54;
+        dishPivot.add(rib);
+      }
+
+      // 4 Concentric Glowing Bio-Teal Emitter Rings lining the Recessed Inner Dish Bowl (Panels 01 & 04!)
+      const ringSpecs: Array<{ r: number; y: number; tube: number }> = [
+        { r: 0.82, y: 8.64, tube: 0.075 },
+        { r: 1.32, y: 8.78, tube: 0.08 },
+        { r: 1.82, y: 8.96, tube: 0.085 },
+        { r: 2.28, y: 9.16, tube: 0.09 },
+      ];
+      for (const rs of ringSpecs) {
+        const eRing = new THREE.Mesh(new THREE.TorusGeometry(rs.r, rs.tube, 10, 36), emitterGlowMat);
+        eRing.rotation.x = Math.PI / 2;
+        eRing.position.y = rs.y;
+        dishPivot.add(eRing);
+      }
+
+      // 6. Central Bio-Teal Feed-Horn Emitter Spire (y = 8.50..11.98m) + 4 Angled Support Struts
+      const spireSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.68, 0.42, 16), slateMat);
+      spireSocket.position.y = 8.66;
+      dishPivot.add(spireSocket);
+
+      const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 2.9, 16), emitterGlowMat);
+      spireShaft.position.y = 10.28;
+      spireShaft.castShadow = true;
+      dishPivot.add(spireShaft);
+
+      const spireCap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), emitterGlowMat);
+      spireCap.position.y = 11.74;
+      dishPivot.add(spireCap);
+
+      // Dark metallic locking collar midway up the Bio-Teal spire where the 4 struts converge
+      const spireCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.34, 14), darkCarbonMat);
+      spireCollar.position.y = 10.95;
+      dishPivot.add(spireCollar);
+
+      for (let si = 0; si < 4; si++) {
+        const ang = si * (Math.PI / 2) + Math.PI / 4;
+        const basePt = new THREE.Vector3(cx + Math.sin(ang) * 1.92, 9.04, cz + Math.cos(ang) * 1.92);
+        const topPt = new THREE.Vector3(cx + Math.sin(ang) * 0.28, 10.95, cz + Math.cos(ang) * 0.28);
+        addSgStrut(basePt, topPt, 0.075, darkCarbonMat);
+      }
+
+      // 2 Hovering Concentric Bio-Teal Holographic Focusing Rings orbiting the upper emitter spire (Panels 01–03!)
+      const ringLower = new THREE.Mesh(
+        new THREE.TorusGeometry(1.38, 0.055, 8, 36),
+        new THREE.MeshBasicMaterial({
+          color: '#34f8e0',
+          transparent: true,
+          opacity: 0.88,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ringLower.rotation.x = Math.PI / 2;
+      ringLower.position.y = 10.68;
+      dishPivot.add(ringLower);
+
+      const ringUpper = new THREE.Mesh(
+        new THREE.TorusGeometry(0.84, 0.05, 8, 32),
+        new THREE.MeshBasicMaterial({
+          color: '#60fff0',
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ringUpper.rotation.x = Math.PI / 2;
+      ringUpper.position.y = 11.34;
+      dishPivot.add(ringUpper);
+
+      // Compact Wispy Bio-Teal Dish Projection Aura Hemisphere above the dish (subtle so emitter rings & spire shine clearly!)
+      const dishAuraMat = new THREE.MeshBasicMaterial({
+        color: MARATHON_PALETTE.bioTeal,
+        transparent: true,
+        opacity: 0.075,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const dishAura = new THREE.Mesh(
+        new THREE.SphereGeometry(3.66, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
+        dishAuraMat
+      );
+      dishAura.position.y = 9.82;
+      dishPivot.add(dishAura);
+
+      dishPivot.userData.shieldRig = {
+        ringLower,
+        ringUpper,
+        dishAura,
+        dishAuraMat,
+        emitterGlowMat,
+        capGlowMat,
+      };
+      group.add(dishPivot);
+      animPart = dishPivot;
     } else if (type === 'uesc_command_core') {
       // =========================================================================
       // WAR-EFFORT ASSET 12/15: UESC SECTOR 07 COMMAND CORE (HQ-07) — 4×4 footprint (~9.5m tall)
@@ -24169,6 +24811,7 @@ export class WorldRenderer {
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
       missile_silo: { azimuthDeg: 144, elev: 0.62, zoom: 1.44, maxBoxY: 2.2 },
       point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
+      shield_generator: { azimuthDeg: -42, elev: 0.26, zoom: 1.48, lookY: 0.98 },
       uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
       uesc_power_relay: { azimuthDeg: -38, elev: 0.24, zoom: 1.52 },
       uesc_node_extractor: { azimuthDeg: -38, elev: 0.24, zoom: 1.48 },

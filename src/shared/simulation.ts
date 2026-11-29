@@ -56,7 +56,13 @@ import {
   MISSILE_PIPE_FUELS,
   MISSILE_PREP_TIME_SEC,
   MISSILE_WARHEAD_SPECS,
+  SHIELD_DEFAULT_RADIUS_M,
+  SHIELD_REBOOT_DURATION_SEC,
   TURRET_SPECS,
+  clampShieldRadiusM,
+  computeShieldMaxHp,
+  computeShieldPowerMW,
+  getActiveShieldGenerators,
 } from './combatUnits';
 import { computePlayerRadiationExposure } from './radiation';
 import {
@@ -348,6 +354,16 @@ export class FactorySimulation {
         : {}),
       ...(type === 'missile_silo' ? { missileWarheadType: 'he' as const, missileReady: false, missilesLaunched: 0 } : {}),
       ...(type === 'point_defense' ? { ciwsIntercepts: 0 } : {}),
+      ...(type === 'shield_generator'
+        ? {
+            shieldRadiusM: SHIELD_DEFAULT_RADIUS_M,
+            shieldCurrentRadiusM: 0,
+            shieldHp: computeShieldMaxHp(SHIELD_DEFAULT_RADIUS_M),
+            shieldMaxHp: computeShieldMaxHp(SHIELD_DEFAULT_RADIUS_M),
+            shieldRebootSec: 0,
+            shieldBlockedCount: 0,
+          }
+        : {}),
     };
   }
 
@@ -2798,6 +2814,30 @@ export class FactorySimulation {
           message: `🚀 ${spec.name.toUpperCase()} LAUNCH SEQUENCE INITIATED → (${Math.round(tx)}, ${Math.round(tz)})! ETA ${totalEta.toFixed(1)}s`,
         };
       }
+
+      case 'SET_SHIELD_RADIUS': {
+        const b = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
+        if (!b || b.type !== 'shield_generator') {
+          return { ok: false, message: 'No SG-01 Shield Generator at tile' };
+        }
+        const player = this.state.players[cmd.playerId];
+        if (areTeamsHostile(player?.teamId ?? 'player', b.teamId ?? 'player')) {
+          return { ok: false, message: 'Cannot tune hostile SG-01 Shield Generator' };
+        }
+        const nextRadius = clampShieldRadiusM(cmd.radiusM);
+        const prevMax = b.shieldMaxHp ?? computeShieldMaxHp(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+        const nextMax = computeShieldMaxHp(nextRadius);
+        const ratio = prevMax > 0 ? Math.max(0, Math.min(1, (b.shieldHp ?? prevMax) / prevMax)) : 1;
+        b.shieldRadiusM = nextRadius;
+        b.shieldMaxHp = nextMax;
+        b.shieldHp = Math.round(nextMax * ratio);
+        this.solvePowerGrids(0);
+        const mw = computeShieldPowerMW(nextRadius);
+        return {
+          ok: true,
+          message: `SG-01 Dome tuned to ${nextRadius}m (${mw} MW)`,
+        };
+      }
     }
   }
 
@@ -2836,6 +2876,8 @@ export class FactorySimulation {
         this.tickUnitFabricator(b, dt);
       } else if (b.type === 'missile_silo') {
         this.tickMissileSilo(b, dt);
+      } else if (b.type === 'shield_generator') {
+        this.tickShieldGenerator(b, dt);
       }
     }
 
@@ -3566,21 +3608,41 @@ export class FactorySimulation {
                 e.lastShotTargetY = shotBlocked.y;
                 e.lastShotTargetZ = shotBlocked.z;
               } else {
-                e.lastShotTargetX = shotX;
-                e.lastShotTargetY = shotY;
-                e.lastShotTargetZ = shotZ;
-                if (mobileTargetKind === 'player' && targetPlayer) {
-                  if (mobileDist <= 18 || frac > 0.28) {
-                    this.damagePlayer(targetPlayer, Math.max(10, Math.round(spec.unitDamage * 0.75)));
-                  }
-                } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
-                  if (mobileDist <= spec.attackRangeM || frac > 0.18) {
-                    targetUnit.hp = Math.max(0, targetUnit.hp - spec.unitDamage);
-                    targetUnit.hitFlash = 0.18;
-                    targetUnit.perception = 1.0;
-                    targetUnit.alertState = 'combat';
-                    if (targetUnit.hp <= 0) {
-                      delete this.state.enemies[targetUnit.id];
+                const rawDmg =
+                  mobileTargetKind === 'player'
+                    ? Math.max(10, Math.round(spec.unitDamage * 0.75))
+                    : spec.unitDamage;
+                const shieldHit = this.interceptRangedAttackWithShield(
+                  myTeam,
+                  e.x,
+                  enemyEyeY,
+                  e.z,
+                  shotX,
+                  shotY,
+                  shotZ,
+                  rawDmg
+                );
+                if (shieldHit) {
+                  e.lastShotTargetX = shieldHit.hitX;
+                  e.lastShotTargetY = shieldHit.hitY;
+                  e.lastShotTargetZ = shieldHit.hitZ;
+                } else {
+                  e.lastShotTargetX = shotX;
+                  e.lastShotTargetY = shotY;
+                  e.lastShotTargetZ = shotZ;
+                  if (mobileTargetKind === 'player' && targetPlayer) {
+                    if (mobileDist <= 18 || frac > 0.28) {
+                      this.damagePlayer(targetPlayer, rawDmg);
+                    }
+                  } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
+                    if (mobileDist <= spec.attackRangeM || frac > 0.18) {
+                      targetUnit.hp = Math.max(0, targetUnit.hp - spec.unitDamage);
+                      targetUnit.hitFlash = 0.18;
+                      targetUnit.perception = 1.0;
+                      targetUnit.alertState = 'combat';
+                      if (targetUnit.hp <= 0) {
+                        delete this.state.enemies[targetUnit.id];
+                      }
                     }
                   }
                 }
@@ -3643,17 +3705,37 @@ export class FactorySimulation {
         } else if (e.attackCooldown <= 0) {
           e.attackCooldown = spec.attackCooldownSec;
           e.attackAnim = 0.3;
+          const bldDmg = spec.buildingDamage;
+          let blockedByShield = false;
           if (isTrooper) {
             e.lastShotTick = this.state.tick;
-            e.lastShotTargetX = targetBld.x;
-            e.lastShotTargetY = targetBld.y;
-            e.lastShotTargetZ = targetBld.z;
+            const shieldHit = this.interceptRangedAttackWithShield(
+              myTeam,
+              e.x,
+              enemyEyeY,
+              e.z,
+              targetBld.x,
+              targetBld.y,
+              targetBld.z,
+              bldDmg
+            );
+            if (shieldHit) {
+              e.lastShotTargetX = shieldHit.hitX;
+              e.lastShotTargetY = shieldHit.hitY;
+              e.lastShotTargetZ = shieldHit.hitZ;
+              blockedByShield = true;
+            } else {
+              e.lastShotTargetX = targetBld.x;
+              e.lastShotTargetY = targetBld.y;
+              e.lastShotTargetZ = targetBld.z;
+            }
           }
-          const bldDmg = spec.buildingDamage;
-          if (targetBld.kind === 'building') {
-            this.damageBuilding(targetBld.key, bldDmg);
-          } else {
-            this.damageStructure(targetBld.key, bldDmg);
+          if (!blockedByShield) {
+            if (targetBld.kind === 'building') {
+              this.damageBuilding(targetBld.key, bldDmg);
+            } else {
+              this.damageStructure(targetBld.key, bldDmg);
+            }
           }
         }
         continue;
@@ -3992,6 +4074,32 @@ export class FactorySimulation {
       s.z = s.startZ + (s.targetZ - s.startZ) * u;
       s.y = s.startY + (s.targetY - s.startY) * u + 4 * arcLift * u * (1 - u);
 
+      // SG-01 Shield Dome interception against incoming hostile artillery shells
+      if (s.elapsedSec > 0.25) {
+        const shieldHit = this.checkProjectileShieldDomeHit(
+          s.teamId,
+          s.x,
+          s.y,
+          s.z,
+          Math.round(s.buildingDamage * (s.empDurationSec ? 1.5 : 0.85)),
+          false
+        );
+        if (shieldHit) {
+          if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+          this.state.explosions.push({
+            id: `exp_${this.state.nextEntityId++}`,
+            x: shieldHit.hitX,
+            y: shieldHit.hitY,
+            z: shieldHit.hitZ,
+            radius: 4.8,
+            createdTick: this.state.tick,
+            color: '#18d8c0',
+          });
+          shells.splice(i, 1);
+          continue;
+        }
+      }
+
       if (s.elapsedSec >= s.flightDurationSec) {
         this.detonateArtilleryShell(s);
         shells.splice(i, 1);
@@ -4281,11 +4389,216 @@ export class FactorySimulation {
       m.y = pose.y;
       m.z = pose.z;
 
+      // SG-01 Shield Dome interception against incoming hostile strategic missiles during flight/descent
+      if (pose.phase === 'flight' && pose.flightU > 0.15) {
+        const impactDmg = m.warheadType === 'emp' ? 1800 : m.buildingDamage;
+        const shieldHit = this.checkProjectileShieldDomeHit(
+          m.teamId,
+          m.x,
+          m.y,
+          m.z,
+          impactDmg,
+          m.warheadType === 'emp'
+        );
+        if (shieldHit) {
+          if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+          if (!shieldHit.shattered) {
+            // Dome completely vaporized the strategic missile on its outer shell!
+            this.state.explosions.push({
+              id: `exp_${this.state.nextEntityId++}`,
+              x: shieldHit.hitX,
+              y: shieldHit.hitY,
+              z: shieldHit.hitZ,
+              radius: 12.5,
+              createdTick: this.state.tick,
+              color: '#18d8c0',
+            });
+            missiles.splice(i, 1);
+            continue;
+          } else {
+            // Dome shattered under overwhelming warhead energy but dampened residual yield
+            const dampen = Math.max(0.35, 1 - shieldHit.absorbed / Math.max(1, impactDmg));
+            m.unitDamage = Math.round(m.unitDamage * dampen);
+            m.buildingDamage = Math.round(m.buildingDamage * dampen);
+          }
+        }
+      }
+
       if (m.elapsedSec >= prep + m.flightDurationSec) {
         this.detonateStrategicMissile(m);
         missiles.splice(i, 1);
       }
     }
+  }
+
+  private tickShieldGenerator(b: BuildingEntity, dt: number): void {
+    const targetR = clampShieldRadiusM(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+    const maxHp = computeShieldMaxHp(targetR);
+    b.shieldRadiusM = targetR;
+    b.shieldMaxHp = maxHp;
+    if (b.shieldHp === undefined) b.shieldHp = maxHp;
+
+    const online = b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0;
+    if (!online) {
+      const retractRate = Math.max(24, targetR * 1.4);
+      b.shieldCurrentRadiusM = Math.max(0, (b.shieldCurrentRadiusM ?? 0) - retractRate * dt);
+      b.shieldHp = Math.max(0, (b.shieldHp ?? 0) - maxHp * 0.25 * dt);
+      return;
+    }
+
+    if ((b.shieldRebootSec ?? 0) > 0) {
+      b.shieldRebootSec = Math.max(0, (b.shieldRebootSec ?? 0) - dt);
+      b.shieldCurrentRadiusM = Math.max(0, (b.shieldCurrentRadiusM ?? 0) - Math.max(28, targetR * 1.8) * dt);
+      if (b.shieldRebootSec <= 0) {
+        b.shieldHp = Math.round(maxHp * 0.35);
+      }
+      return;
+    }
+
+    if ((b.shieldHp ?? 0) <= 0) {
+      b.shieldHp = 0;
+      b.shieldRebootSec = SHIELD_REBOOT_DURATION_SEC;
+      return;
+    }
+
+    // Smoothly expand or contract active dome toward target configured radius
+    const curR = b.shieldCurrentRadiusM ?? 0;
+    const diff = targetR - curR;
+    if (Math.abs(diff) <= 0.05) {
+      b.shieldCurrentRadiusM = targetR;
+    } else {
+      const step = Math.max(18, Math.abs(diff) * 2.6) * dt;
+      b.shieldCurrentRadiusM = curR + Math.sign(diff) * Math.min(Math.abs(diff), step);
+    }
+
+    // Capacitor recharge (8%/s out of combat, 1.5%/s under active fire)
+    if ((b.shieldHp ?? 0) < maxHp) {
+      const ticksSinceHit = this.state.tick - (b.shieldLastHitTick ?? -9999);
+      const rate = ticksSinceHit >= 60 ? 0.08 : 0.015;
+      b.shieldHp = Math.min(maxHp, (b.shieldHp ?? 0) + maxHp * rate * dt);
+    }
+  }
+
+  private absorbShieldDamage(
+    b: BuildingEntity,
+    dmg: number,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    empCollapse: boolean
+  ): { absorbed: number; shattered: boolean } {
+    const curHp = Math.max(0, b.shieldHp ?? 0);
+    const absorbed = Math.min(curHp, Math.max(0, dmg));
+    b.shieldHp = Math.max(0, curHp - dmg);
+    b.shieldLastHitTick = this.state.tick;
+    b.shieldHitX = hitX;
+    b.shieldHitY = hitY;
+    b.shieldHitZ = hitZ;
+    b.shieldBlockedCount = (b.shieldBlockedCount ?? 0) + 1;
+
+    if (empCollapse || b.shieldHp <= 0) {
+      b.shieldHp = 0;
+      b.shieldRebootSec = SHIELD_REBOOT_DURATION_SEC;
+      b.shieldCurrentRadiusM = 0;
+      if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+      this.state.explosions.push({
+        id: `exp_${this.state.nextEntityId++}`,
+        x: hitX,
+        y: hitY,
+        z: hitZ,
+        radius: 9.5,
+        createdTick: this.state.tick,
+        color: '#18d8c0',
+      });
+      return { absorbed, shattered: true };
+    }
+    return { absorbed, shattered: false };
+  }
+
+  private interceptRangedAttackWithShield(
+    attackerTeam: TeamId,
+    startX: number,
+    startY: number,
+    startZ: number,
+    endX: number,
+    endY: number,
+    endZ: number,
+    damage: number
+  ): { hitX: number; hitY: number; hitZ: number } | null {
+    const shields = getActiveShieldGenerators(this.state);
+    if (shields.length === 0) return null;
+
+    const dx = endX - startX;
+    const dy = endY - startY;
+    const dz = endZ - startZ;
+    const segLenSq = dx * dx + dy * dy + dz * dz;
+    if (segLenSq < 1e-6) return null;
+
+    let bestT = Infinity;
+    let bestHit: { shield: BuildingEntity; hitX: number; hitY: number; hitZ: number } | null = null;
+
+    for (const sg of shields) {
+      if (!sg.active) continue;
+      if (!areTeamsHostile(attackerTeam, sg.teamId)) continue;
+      const baseY = getFactorySurfaceInfo(this.state, sg.building.gx, sg.building.gz).centerY;
+      const r = sg.currentRadiusM;
+      const ox = startX - sg.cx;
+      const oy = startY - baseY;
+      const oz = startZ - sg.cz;
+      const startDistSq = ox * ox + oy * oy + oz * oz;
+      // Shots originating from inside the dome can hit targets inside; outer shell blocks external fire!
+      if (startDistSq <= r * r) continue;
+
+      const bCoeff = 2 * (ox * dx + oy * dy + oz * dz);
+      const cCoeff = startDistSq - r * r;
+      const disc = bCoeff * bCoeff - 4 * segLenSq * cCoeff;
+      if (disc < 0) continue;
+
+      const t = (-bCoeff - Math.sqrt(disc)) / (2 * segLenSq);
+      if (t >= 0 && t <= 1 && t < bestT) {
+        const hx = startX + dx * t;
+        const hy = startY + dy * t;
+        const hz = startZ + dz * t;
+        if (hy >= baseY - 2.0) {
+          bestT = t;
+          bestHit = { shield: sg.building, hitX: hx, hitY: hy, hitZ: hz };
+        }
+      }
+    }
+
+    if (!bestHit) return null;
+    this.absorbShieldDamage(bestHit.shield, damage, bestHit.hitX, bestHit.hitY, bestHit.hitZ, false);
+    return { hitX: bestHit.hitX, hitY: bestHit.hitY, hitZ: bestHit.hitZ };
+  }
+
+  private checkProjectileShieldDomeHit(
+    attackerTeam: TeamId,
+    px: number,
+    py: number,
+    pz: number,
+    damage: number,
+    empCollapse: boolean
+  ): { hitX: number; hitY: number; hitZ: number; absorbed: number; shattered: boolean } | null {
+    const shields = getActiveShieldGenerators(this.state);
+    for (const sg of shields) {
+      if (!sg.active) continue;
+      if (!areTeamsHostile(attackerTeam, sg.teamId)) continue;
+      const baseY = getFactorySurfaceInfo(this.state, sg.building.gx, sg.building.gz).centerY;
+      if (py < baseY - 2.0) continue;
+      const rx = px - sg.cx;
+      const ry = Math.max(0, py - baseY);
+      const rz = pz - sg.cz;
+      const dist = Math.hypot(rx, ry, rz);
+      if (dist <= sg.currentRadiusM) {
+        const inv = dist > 1e-4 ? sg.currentRadiusM / dist : 1;
+        const hitX = sg.cx + rx * inv;
+        const hitY = baseY + Math.max(0.5, ry * inv);
+        const hitZ = sg.cz + rz * inv;
+        const res = this.absorbShieldDamage(sg.building, damage, hitX, hitY, hitZ, empCollapse);
+        return { hitX, hitY, hitZ, absorbed: res.absorbed, shattered: res.shattered };
+      }
+    }
+    return null;
   }
 
   private detonateStrategicMissile(m: StrategicMissileEntity): void {
@@ -4567,6 +4880,9 @@ export class FactorySimulation {
       for (const b of component) {
         const spec = POWER_SPECS[b.type];
         let machineDemand = spec.demandMW;
+        if (b.type === 'shield_generator') {
+          machineDemand = computeShieldPowerMW(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+        }
         // Support variable oscillating power loads (Synchrotron Collider / Quantum Loom)
         if (b.recipeId) {
           const activeRec = RECIPES_BY_ID[b.recipeId];

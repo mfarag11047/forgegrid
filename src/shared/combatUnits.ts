@@ -169,6 +169,105 @@ export function evaluateStrategicMissileArc(
 export const CIWS_RANGE_M = 85;
 export const CIWS_MAX_AMMO_PER_TYPE = 150;
 
+export const SHIELD_MIN_RADIUS_M = 12;
+export const SHIELD_MAX_RADIUS_M = 64;
+export const SHIELD_DEFAULT_RADIUS_M = 20;
+export const SHIELD_RADIUS_STEP_M = 2;
+export const SHIELD_REBOOT_DURATION_SEC = 12;
+
+export interface ShieldSizePreset {
+  label: string;
+  radiusM: number;
+}
+
+export const SHIELD_SIZE_PRESETS: readonly ShieldSizePreset[] = [
+  { label: 'MINI', radiusM: 12 },
+  { label: 'SMALL', radiusM: 20 },
+  { label: 'MEDIUM', radiusM: 34 },
+  { label: 'LARGE', radiusM: 48 },
+  { label: 'MAX', radiusM: 64 },
+];
+
+export function clampShieldRadiusM(radiusM: number): number {
+  if (!Number.isFinite(radiusM)) return SHIELD_DEFAULT_RADIUS_M;
+  const clamped = Math.max(SHIELD_MIN_RADIUS_M, Math.min(SHIELD_MAX_RADIUS_M, radiusM));
+  return Math.round(clamped / SHIELD_RADIUS_STEP_M) * SHIELD_RADIUS_STEP_M;
+}
+
+/**
+ * Super-linear power demand scaling for SG-01 Shield Generator domes.
+ * 12m (Mini) = 15 MW | 20m (Small) = 28 MW | 34m (Medium) = 67 MW | 48m (Large) = 128 MW | 64m (Max) = 224 MW.
+ */
+export function computeShieldPowerMW(radiusM: number): number {
+  const r = clampShieldRadiusM(radiusM);
+  const delta = r - SHIELD_MIN_RADIUS_M;
+  return Math.round(15 + 0.055 * delta * delta + 1.15 * delta);
+}
+
+/**
+ * Force-field dome HP pool scaling with dome radius.
+ * 12m = 900 HP | 20m = 1,180 HP | 34m = 1,670 HP | 48m = 2,160 HP | 64m = 2,720 HP.
+ */
+export function computeShieldMaxHp(radiusM: number): number {
+  const r = clampShieldRadiusM(radiusM);
+  return Math.round(900 + (r - SHIELD_MIN_RADIUS_M) * 35);
+}
+
+export function getShieldGeneratorCenterWorld(
+  b: Pick<BuildingEntity, 'gx' | 'gz' | 'dir'>
+): { cx: number; cz: number } {
+  // 4x4 non-centered footprint: center offset is (+1.5, +1.5) along right/back
+  const rightDx = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+  const rightDz = b.dir === 0 ? 0 : b.dir === 1 ? 1 : b.dir === 2 ? 0 : -1;
+  const backDx = b.dir === 0 ? 0 : b.dir === 1 ? -1 : b.dir === 2 ? 0 : 1;
+  const backDz = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
+  return {
+    cx: (b.gx + (rightDx + backDx) * 1.5) * 2,
+    cz: (b.gz + (rightDz + backDz) * 1.5) * 2,
+  };
+}
+
+export function getActiveShieldGenerators(
+  state: WorldState,
+  teamId?: TeamId
+): Array<{
+  key: string;
+  building: BuildingEntity;
+  teamId: TeamId;
+  cx: number;
+  cz: number;
+  targetRadiusM: number;
+  currentRadiusM: number;
+  active: boolean;
+}> {
+  const out: Array<{
+    key: string;
+    building: BuildingEntity;
+    teamId: TeamId;
+    cx: number;
+    cz: number;
+    targetRadiusM: number;
+    currentRadiusM: number;
+    active: boolean;
+  }> = [];
+  for (const [key, b] of Object.entries(state.buildings)) {
+    if (b.type !== 'shield_generator') continue;
+    const bTeam = b.teamId ?? 'player';
+    if (teamId !== undefined && bTeam !== teamId) continue;
+    const { cx, cz } = getShieldGeneratorCenterWorld(b);
+    const targetRadiusM = clampShieldRadiusM(b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M);
+    const currentRadiusM = Math.max(0, b.shieldCurrentRadiusM ?? 0);
+    const active =
+      b.powerStatus === 'powered' &&
+      (b.empDisabledSec ?? 0) <= 0 &&
+      (b.shieldRebootSec ?? 0) <= 0 &&
+      (b.shieldHp ?? 0) > 0 &&
+      currentRadiusM >= 6;
+    out.push({ key, building: b, teamId: bTeam, cx, cz, targetRadiusM, currentRadiusM, active });
+  }
+  return out;
+}
+
 export const MISSILE_PIPE_FUELS: readonly ItemId[] = [
   'gas_rocket_fuel',
   'gas_ion_fuel',
@@ -703,6 +802,8 @@ export function getBuildingMaxHp(type: BuildingType): number {
       return 900;
     case 'point_defense':
       return 420;
+    case 'shield_generator':
+      return 650;
     case 'unit_fabricator':
       return 480;
     case 'radar_tower':

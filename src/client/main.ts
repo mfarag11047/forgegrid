@@ -825,6 +825,52 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
       color: '#ff2255',
     });
   }
+} else if (searchParams.get('spawn') === 'shield_test' && defaultGameMode === 'sandbox') {
+  // SG-01 Shield Generator Live Showcase: powered dome protecting factory buildings with UESC troopers firing at the shell!
+  const sgGx = 22;
+  const sgGz = 8;
+  const sx = 54.0;
+  const sz = 44.0;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.25;
+  controller.pitch = -0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'shield_generator', gx: sgGx, gz: sgGz, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'smelter', gx: sgGx + 5, gz: sgGz + 1, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'constructor', gx: sgGx - 4, gz: sgGz + 1, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'power_pole_mk2', gx: sgGx + 2, gz: sgGz + 6, dir: 0 });
+  transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'fuel_generator', gx: sgGx + 6, gz: sgGz + 6, dir: 0 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: sgGx + 6, fromGz: sgGz + 6, toGx: sgGx + 2, toGz: sgGz + 6 });
+  transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: sgGx + 2, fromGz: sgGz + 6, toGx: sgGx, toGz: sgGz });
+  const st = transport.getWorldState();
+  const fg = st.buildings[tileKey(sgGx + 6, sgGz + 6)];
+  if (fg) fg.fluidBuffers.fld_hyperfuel = 50;
+  // Tune to 26m dome and step simulation so dome is fully deployed on frame 1!
+  transport.sendCommand({ type: 'SET_SHIELD_RADIUS', playerId: transport.localPlayerId, gx: sgGx, gz: sgGz, radiusM: 26 });
+  for (let i = 0; i < 40; i++) transport.step(0.1);
+  // Spawn 2 UESC raiders outside the 26m dome firing on the protected factory!
+  transport.sendCommand({
+    type: 'SPAWN_COMBAT_UNIT',
+    playerId: transport.localPlayerId,
+    kind: 'trooper',
+    teamId: 'uesc',
+    x: 47,
+    z: -16,
+    isRaider: true,
+    guardLabel: 'UESC RAID TEST 01',
+  });
+  transport.sendCommand({
+    type: 'SPAWN_COMBAT_UNIT',
+    playerId: transport.localPlayerId,
+    kind: 'trooper',
+    teamId: 'uesc',
+    x: 56,
+    z: -12,
+    isRaider: true,
+    guardLabel: 'UESC RAID TEST 02',
+  });
 }
 worldMap.revealAround(controller.position.x, controller.position.z, undefined, undefined, 0);
 
