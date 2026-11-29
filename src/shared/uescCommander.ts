@@ -1,7 +1,9 @@
 import { getBuildingMaxHp } from './combatUnits';
 import { getBuildingAtTile, getBuildingCenterWorld, getBuildingOccupiedTiles } from './recipes';
 import {
+  FLOOR_HEIGHT,
   getStructureWorldCenter,
+  STRUCTURE_HALF,
   STRUCTURE_SPAN_TILES,
   structureKey,
 } from './structures';
@@ -9,6 +11,7 @@ import {
   BuildingEntity,
   BuildingType,
   Dir,
+  dirDelta,
   EnemyEntity,
   GameMode,
   ResourceNode,
@@ -95,6 +98,62 @@ export interface UescCommanderCallbacks {
   }) => EnemyEntity;
 }
 
+/** Centered AR-07 Armored Blast Door gate slots on each of the 4 cardinal sides of the UESC Sector 07 compound wall. */
+export const UESC_PERIMETER_GATE_SLOTS: ReadonlyArray<{ gx: number; gz: number; dir: Dir; label: string }> = [
+  { gx: 12, gz: -366, dir: 0, label: 'North Gate' }, // World ~(25, -731)
+  { gx: 60, gz: -326, dir: 1, label: 'East Gate' },  // World ~(121, -651)
+  { gx: 12, gz: -284, dir: 2, label: 'South Gate' }, // World ~(25, -567)
+  { gx: -36, gz: -326, dir: 3, label: 'West Gate' }, // World ~(-71, -651)
+];
+
+const UESC_GATE_KEY_SET = new Set(
+  UESC_PERIMETER_GATE_SLOTS.map((g) => structureKey(g.gx, g.gz, 0, `edge_${g.dir}`))
+);
+
+/** Proximity trigger radius (m) within which UESC units automatically open UESC-owned AR-07 Blast Doors. */
+export const UESC_DOOR_SENSOR_RADIUS = 7.5;
+
+/**
+ * Automatically opens UESC-owned AR-07 Armored Blast Doors ONLY when a live UESC unit
+ * approaches within `UESC_DOOR_SENSOR_RADIUS`, and seals them shut once no UESC units are nearby.
+ * Never opens for the player or friendly (`teamId === 'player'`) units.
+ */
+export function tickUescBlastDoors(state: WorldState): void {
+  let hasUescDoor = false;
+  for (const s of Object.values(state.structures)) {
+    if (s.type === 'blast_door' && (s.teamId ?? 'player') === 'uesc') {
+      hasUescDoor = true;
+      break;
+    }
+  }
+  if (!hasUescDoor) return;
+
+  const uescUnits = Object.values(state.enemies).filter(
+    (e) => e.hp > 0 && (e.teamId ?? 'uesc') === 'uesc'
+  );
+  const rSq = UESC_DOOR_SENSOR_RADIUS * UESC_DOOR_SENSOR_RADIUS;
+
+  for (const s of Object.values(state.structures)) {
+    if (s.type !== 'blast_door' || (s.teamId ?? 'player') !== 'uesc') continue;
+    const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
+    const { dx, dz } = dirDelta(s.dir);
+    const doorX = cx + dx * (STRUCTURE_HALF - 0.24);
+    const doorZ = cz + dz * (STRUCTURE_HALF - 0.24);
+    const doorY = s.level * FLOOR_HEIGHT;
+
+    let openForUesc = false;
+    for (const u of uescUnits) {
+      const ex = u.x - doorX;
+      const ez = u.z - doorZ;
+      if (ex * ex + ez * ez <= rSq && Math.abs((u.y ?? doorY) - doorY) <= 4.5) {
+        openForUesc = true;
+        break;
+      }
+    }
+    s.doorOpen = openForUesc;
+  }
+}
+
 /**
  * Computes the complete closed ring of 4m grid-aligned `armored_fence` segments enclosing
  * the entire UESC Sector 07 concrete compound apron (`UESC_CONCRETE_POLYGON`).
@@ -178,7 +237,7 @@ export function ensureUescBaseInfrastructure(
     for (const f of slots) {
       const slot = `edge_${f.dir}` as const;
       const key = structureKey(f.gx, f.gz, 0, slot);
-      if (state.structures[key]) continue;
+      if (UESC_GATE_KEY_SET.has(key) || state.structures[key]) continue;
       state.structures[key] = {
         id: `str_${state.nextEntityId++}`,
         type: 'armored_fence',
@@ -193,6 +252,32 @@ export function ensureUescBaseInfrastructure(
       };
     }
     state.warState.uescPerimeterSeeded = true;
+  }
+
+  // Seed 4 cardinal UESC-only AR-07 Armored Blast Doors (North, East, South, West) once (supports upgrading existing saves!)
+  if (state.warState && !state.warState.uescGatesSeeded) {
+    const doorMaxHp = getBuildingMaxHp('blast_door');
+    for (const g of UESC_PERIMETER_GATE_SLOTS) {
+      const slot = `edge_${g.dir}` as const;
+      const key = structureKey(g.gx, g.gz, 0, slot);
+      const existing = state.structures[key];
+      // Replace an intact UESC perimeter fence at the gate slot (or fill if empty), never overriding player structures
+      if (existing && (existing.teamId ?? 'player') !== 'uesc') continue;
+      state.structures[key] = {
+        id: `str_${state.nextEntityId++}`,
+        type: 'blast_door',
+        gx: g.gx,
+        gz: g.gz,
+        level: 0,
+        dir: g.dir,
+        slot,
+        teamId: 'uesc',
+        hp: doorMaxHp,
+        maxHp: doorMaxHp,
+        doorOpen: false,
+      };
+    }
+    state.warState.uescGatesSeeded = true;
   }
 }
 
@@ -431,6 +516,9 @@ export function tickUescCommander(
 ): void {
   const war = state.warState;
   if (!war) return;
+
+  // UESC-only perimeter blast-door proximity sensor (runs regardless of aggression toggle so UESC patrols pass freely!)
+  tickUescBlastDoors(state);
 
   war.elapsedSec += dt;
 

@@ -637,6 +637,8 @@ export interface WarEffortState {
   uescDefeated: boolean;
   /** True once the UESC Sector 07 perimeter armored fence ring has been seeded (prevents respawning breached walls) */
   uescPerimeterSeeded?: boolean;
+  /** True once the 4 cardinal UESC Armored Blast Door gates have been seeded on the compound perimeter */
+  uescGatesSeeded?: boolean;
   /** Latest strategic alert banner for client toast / tactical log */
   lastAlertMessage?: string;
   lastAlertTick?: number;

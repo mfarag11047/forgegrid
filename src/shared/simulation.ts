@@ -1430,6 +1430,12 @@ export class FactorySimulation {
         if (!s || s.type !== 'blast_door') {
           return { ok: false, message: 'No armored door found' };
         }
+        if ((s.teamId ?? 'player') !== (p.teamId ?? 'player')) {
+          return {
+            ok: false,
+            message: 'ACCESS DENIED — UESC Security Lock (Opens for UESC units only)',
+          };
+        }
         s.doorOpen = !s.doorOpen;
         return {
           ok: true,

@@ -300,6 +300,17 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
+} else if (searchParams.get('spawn') === 'uesc_gate') {
+  // Approach directly outside the centered South UESC Armored Blast Door (25, -567) flanked by continuous armored glass walls!
+  const sx = 25;
+  const sz = -553;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0;
+  controller.pitch = 0.08;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
 } else if (searchParams.get('spawn') === 'uesc_cranes') {
   // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables
   const sx = -33.5;
@@ -2607,11 +2618,15 @@ const BLAST_DOOR_INTERACT_RANGE = 8.0;
 function findInteractableBlastDoor(
   state: WorldState,
   target: TargetTile | null
-): { key: string; doorOpen: boolean } | null {
+): { key: string; doorOpen: boolean; hostileLocked: boolean } | null {
   if (target?.structureKey) {
     const st = state.structures[target.structureKey];
     if (st && st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
-      return { key: target.structureKey, doorOpen: Boolean(st.doorOpen) };
+      return {
+        key: target.structureKey,
+        doorOpen: Boolean(st.doorOpen),
+        hostileLocked: (st.teamId ?? 'player') !== 'player',
+      };
     }
   }
   // Proximity + facing fallback so you can press [E] while facing an open 4m×4m doorway or button jamb
@@ -2619,6 +2634,7 @@ function findInteractableBlastDoor(
   const lookZ = -Math.cos(controller.yaw);
   let bestKey: string | null = null;
   let bestOpen = false;
+  let bestHostile = false;
   let bestDist = 4.5;
   for (const [sKey, s] of Object.entries(state.structures)) {
     if (s.type !== 'blast_door') continue;
@@ -2637,8 +2653,9 @@ function findInteractableBlastDoor(
     bestDist = dist;
     bestKey = sKey;
     bestOpen = Boolean(s.doorOpen);
+    bestHostile = (s.teamId ?? 'player') !== 'player';
   }
-  return bestKey ? { key: bestKey, doorOpen: bestOpen } : null;
+  return bestKey ? { key: bestKey, doorOpen: bestOpen, hostileLocked: bestHostile } : null;
 }
 
 function findNearbySalvageCrate(state: WorldState): SalvageCrateEntity | null {
@@ -2713,6 +2730,8 @@ function performInspectAction(): void {
         doorCenter.cz
       );
       if (res.message) ui.showToast(res.message);
+    } else if (res.message) {
+      ui.showToast(res.message);
     }
     return;
   }
@@ -4000,8 +4019,12 @@ function frame(now: number): void {
       const isDamaged = stHp < stMaxHp && target.distance <= 7.5;
       const isHostileStruct = (st.teamId ?? 'player') !== 'player';
       if (isHostileStruct) {
+        const lockNote =
+          st.type === 'blast_door'
+            ? `<span style="color:#ff4d6d;font-weight:800">ACCESS LOCKED (UESC ONLY)</span> &nbsp;•&nbsp; <span style="color:#94a3b8">BREACH WITH WEAPONS</span>`
+            : `<span style="color:#94a3b8">BREACH WITH WEAPONS</span>`;
         ui.setTargetPromptHtml(
-          `<span style="color:#ff4d6d;font-weight:800">UESC</span> ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${hpBadge} &nbsp;•&nbsp; <span style="color:#94a3b8">BREACH WITH WEAPONS</span>`
+          `<span style="color:#ff4d6d;font-weight:800">UESC</span> ${BUILDINGS[st.type].name} &nbsp;•&nbsp; ${hpBadge} &nbsp;•&nbsp; ${lockNote}`
         );
       } else if (st.type === 'blast_door' && target.distance <= BLAST_DOOR_INTERACT_RANGE) {
         const doorAction = st.doorOpen
@@ -4038,10 +4061,16 @@ function frame(now: number): void {
     } else {
       const nearDoor = findInteractableBlastDoor(state, null);
       if (nearDoor) {
-        const doorAction = nearDoor.doorOpen
-          ? `<span style="color:#f97316;font-weight:800">Close</span>`
-          : `<span style="color:#b8e617;font-weight:800">Open</span>`;
-        ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+        if (nearDoor.hostileLocked) {
+          ui.setTargetPromptHtml(
+            `<span style="color:#ff4d6d;font-weight:800">UESC</span> Armored Blast Door AR-07 &nbsp;•&nbsp; <span style="color:#ff4d6d;font-weight:800">ACCESS LOCKED (UESC ONLY)</span>`
+          );
+        } else {
+          const doorAction = nearDoor.doorOpen
+            ? `<span style="color:#f97316;font-weight:800">Close</span>`
+            : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+          ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+        }
       } else {
         ui.setTargetPromptHtml(null);
       }
@@ -4061,11 +4090,17 @@ function frame(now: number): void {
   } else {
     const nearDoor = !ui.isAnyModalOpen() && activeTool === 'interact' ? findInteractableBlastDoor(state, null) : null;
     if (nearDoor) {
-      const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
-      const doorAction = nearDoor.doorOpen
-        ? `<span style="color:#f97316;font-weight:800">Close</span>`
-        : `<span style="color:#b8e617;font-weight:800">Open</span>`;
-      ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+      if (nearDoor.hostileLocked) {
+        ui.setTargetPromptHtml(
+          `<span style="color:#ff4d6d;font-weight:800">UESC</span> Armored Blast Door AR-07 &nbsp;•&nbsp; <span style="color:#ff4d6d;font-weight:800">ACCESS LOCKED (UESC ONLY)</span>`
+        );
+      } else {
+        const inspectGlyph = isGp ? '<span class="xb-btn xb-y">Y</span>' : '<kbd>E</kbd>';
+        const doorAction = nearDoor.doorOpen
+          ? `<span style="color:#f97316;font-weight:800">Close</span>`
+          : `<span style="color:#b8e617;font-weight:800">Open</span>`;
+        ui.setTargetPromptHtml(`${inspectGlyph} ${doorAction} Armored Blast Door AR-07`);
+      }
     } else {
       ui.setTargetPromptHtml(null);
     }

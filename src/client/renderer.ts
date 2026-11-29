@@ -2074,13 +2074,19 @@ export class WorldRenderer {
           THREE.MathUtils.lerp(0.92, 1.76, lowerEase) + headerEase * 0.2;
         doorRig.lowerLeaf.visible = ease < 0.96;
 
-        // Overhead horizontal LED strip transitions smoothly: Crimson (Sealed) <-> Acid-Lime (Open)
-        const ledColor = p > 0.5 ? '#b8e617' : '#ff2a4b';
+        // Overhead horizontal LED strip transitions smoothly:
+        // - Player doors: Crimson (Sealed) <-> Acid-Lime (Open)
+        // - UESC doors: Signal Crimson (UESC Locked/Sealed) <-> Electric Cyan (Open for UESC unit)
+        const openLedColor = sTeam === 'uesc' ? '#38bdf8' : '#b8e617';
+        const ledColor = p > 0.5 ? openLedColor : '#ff2a4b';
         doorRig.statusLedMat.color.set(ledColor);
         doorRig.statusLedMat.emissive.set(ledColor);
         doorRig.statusLedMat.emissiveIntensity = 1.9 + Math.sin(timeSec * (p > 0.05 && p < 0.95 ? 16 : 3.2)) * 0.35;
 
-        // Tactile wall push-button gently breathes Acid-Lime (bright flare while actuating)
+        // Tactile wall push-button: Acid-Lime for player doors, Crimson lock indicator for UESC-only gates!
+        const btnColor = sTeam === 'uesc' ? (p > 0.5 ? '#38bdf8' : '#ff2a4b') : '#b8e617';
+        doorRig.buttonMat.color.set(btnColor);
+        doorRig.buttonMat.emissive.set(btnColor);
         doorRig.buttonMat.emissiveIntensity =
           p > 0.02 && p < 0.98 ? 2.6 : 1.45 + Math.sin(timeSec * 3.8) * 0.25;
       }
