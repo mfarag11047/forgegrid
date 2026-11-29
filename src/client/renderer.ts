@@ -6754,19 +6754,19 @@ export class WorldRenderer {
 
     const bBld = getBuildingAtTile(state.buildings, bGx, bGz);
     const aBld = getBuildingAtTile(state.buildings, aGx, aGz);
-    const bMachineY = bBld && !isBeltType(bBld.type) ? bSurf.centerY : null;
-    const aMachineY = aBld && !isBeltType(aBld.type) ? aSurf.centerY : null;
+    const bMachineY = bBld && !isBeltType(bBld.type) ? getBuildingBaseY(state, bBld) : null;
+    const aMachineY = aBld && !isBeltType(aBld.type) ? getBuildingBaseY(state, aBld) : null;
 
     const hB = structHeightAt(bSurf);
     const hA = structHeightAt(aSurf);
 
     let edgeY: number;
-    if (hB !== null && hA !== null) edgeY = Math.max(hB, hA);
-    else if (hB !== null) edgeY = hB;
-    else if (hA !== null) edgeY = hA;
-    else if (bMachineY !== null && aMachineY !== null) edgeY = (bMachineY + aMachineY) * 0.5;
+    if (bMachineY !== null && aMachineY !== null) edgeY = (bMachineY + aMachineY) * 0.5;
     else if (bMachineY !== null) edgeY = bMachineY;
     else if (aMachineY !== null) edgeY = aMachineY;
+    else if (hB !== null && hA !== null) edgeY = Math.max(hB, hA);
+    else if (hB !== null) edgeY = hB;
+    else if (hA !== null) edgeY = hA;
     else edgeY = getTerrainHeight(edgeX, edgeZ);
 
     let slope = 0;
@@ -7225,11 +7225,11 @@ export class WorldRenderer {
     const aBld = getBuildingAtTile(state.buildings, aGx, aGz);
     const bMachineY =
       bBld && bBld.type !== 'pipe' && getBuildingPipePortAtTile(bBld, bGx, bGz, outDir) !== null
-        ? getFactorySurfaceInfo(state, bBld.gx, bBld.gz).centerY
+        ? getBuildingBaseY(state, bBld)
         : null;
     const aMachineY =
       aBld && aBld.type !== 'pipe' && getBuildingPipePortAtTile(aBld, aGx, aGz, oppDir) !== null
-        ? getFactorySurfaceInfo(state, aBld.gx, aBld.gz).centerY
+        ? getBuildingBaseY(state, aBld)
         : null;
 
     const hB = structHeightAt(bSurf);
@@ -11515,6 +11515,369 @@ export class WorldRenderer {
     return group;
   }
 
+  /**
+   * Builds the standardized Satisfactory-style Marathon industrial Belt or Pipe I/O mouthpiece
+   * authoritatively from `BUILDING_PORTS` so EVERY machine (including `TS-01` Maglev Freight Station)
+   * shares millimeter-identical conveyor/pipe docking height, bore, collar lip, and glowing IN/OUT visuals:
+   * - Belt mouthpiece: inner cavity `1.34m W × 1.02m H` (`y ∈ [0.50, 1.52]`), rollers at `y = 0.495m`,
+   *   flared octagon steel lip at local `z = -1.045m` (flush with snapped conveyor rails).
+   * - Pipe mouthpiece: hollow circular bore `r = 0.46m` at exact `P-04` pipe centerline `y = 0.80m`,
+   *   10-bolt brushed-steel flange + glowing Orange (IN) / Emerald-Green (OUT) gasket at local `z = -1.048m`.
+   */
+  private createStandardPortSlotMesh(
+    slot: BuildingPortSlot,
+    fp: { width: number; depth: number; centered?: boolean },
+    mats?: {
+      carbonMat: THREE.MeshStandardMaterial;
+      inPortGlowMat: THREE.MeshStandardMaterial;
+      outPortGlowMat: THREE.MeshStandardMaterial;
+      hazardMat: THREE.MeshStandardMaterial;
+      steelRimMat: THREE.MeshStandardMaterial;
+      brushedFrameMat: THREE.MeshStandardMaterial;
+      darkShroudMat: THREE.MeshStandardMaterial;
+      deepVoidMat: THREE.MeshStandardMaterial;
+    }
+  ): THREE.Group {
+    const carbonMat =
+      mats?.carbonMat ??
+      new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
+    const inPortGlowMat =
+      mats?.inPortGlowMat ??
+      new THREE.MeshStandardMaterial({
+        color: BELT_PORT_COLORS.in,
+        emissive: BELT_PORT_COLORS.inEmissive,
+        emissiveIntensity: 0.85,
+        roughness: 0.32,
+        metalness: 0.2,
+      });
+    const outPortGlowMat =
+      mats?.outPortGlowMat ??
+      new THREE.MeshStandardMaterial({
+        color: BELT_PORT_COLORS.out,
+        emissive: BELT_PORT_COLORS.outEmissive,
+        emissiveIntensity: 0.9,
+        roughness: 0.32,
+        metalness: 0.2,
+      });
+    const hazardMat =
+      mats?.hazardMat ??
+      new THREE.MeshStandardMaterial({
+        map: createHazardChevronTexture('#f59e0b', MARATHON_PALETTE.carbon),
+        roughness: 0.65,
+        metalness: 0.25,
+      });
+    const steelRimMat =
+      mats?.steelRimMat ?? new THREE.MeshStandardMaterial({ color: '#d7e1ec', roughness: 0.26, metalness: 0.52 });
+    const brushedFrameMat =
+      mats?.brushedFrameMat ?? new THREE.MeshStandardMaterial({ color: '#aebdce', roughness: 0.34, metalness: 0.46 });
+    const darkShroudMat =
+      mats?.darkShroudMat ?? new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.46, metalness: 0.54 });
+    const deepVoidMat =
+      mats?.deepVoidMat ?? new THREE.MeshStandardMaterial({ color: '#05070a', roughness: 0.98, metalness: 0.04 });
+
+    const { lxMin, lxMax, lzMin, lzMax } = getFootprintLocalBounds(fp);
+    const portGroup = new THREE.Group();
+    const portLx = slot.side === 'left' ? lxMin : slot.side === 'right' ? lxMax : slot.lx;
+    const portLz = slot.side === 'front' ? lzMin : slot.side === 'back' ? lzMax : (slot.lz ?? 0);
+    portGroup.position.set(portLx * TILE_SIZE, 0, portLz * TILE_SIZE);
+    portGroup.rotation.y =
+      slot.side === 'front'
+        ? 0
+        : slot.side === 'right'
+          ? -Math.PI / 2
+          : slot.side === 'back'
+            ? Math.PI
+            : Math.PI / 2;
+
+    const glowMat = slot.kind === 'in' ? inPortGlowMat : outPortGlowMat;
+
+    if (slot.media === 'pipe') {
+      const pipeCenterY = 0.8;
+      const fluidBandMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0284c7',
+        emissiveIntensity: 0.65,
+        roughness: 0.24,
+        metalness: 0.2,
+      });
+
+      // 1. Grounded industrial stabilizer feet + hazard chevron sill beneath the widened pressurized manifold block
+      for (const fx of [-0.58, 0.58]) {
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.56), hazardMat);
+        foot.position.set(fx, 0.05, -0.74);
+        foot.castShadow = true;
+        foot.receiveShadow = true;
+        portGroup.add(foot);
+
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.44), darkShroudMat);
+        leg.position.set(fx, 0.23, -0.74);
+        leg.castShadow = true;
+        portGroup.add(leg);
+      }
+
+      // 2. Solid matte-carbon pressurized manifold housing anchoring cleanly into recessed machine walls (z = -0.85..-0.18)
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.46, 1.24, 0.67), darkShroudMat);
+      housing.position.set(0, 0.84, -0.515);
+      housing.castShadow = true;
+      housing.receiveShadow = true;
+      housing.userData.portKind = slot.kind;
+      portGroup.add(housing);
+
+      // Recessed pitch-black circular interior backplate at z = -0.855 (proud of flush machine walls)
+      const boreBack = new THREE.Mesh(new THREE.CylinderGeometry(0.475, 0.475, 0.04, 28), deepVoidMat);
+      boreBack.rotation.x = Math.PI / 2;
+      boreBack.position.set(0, pipeCenterY, -0.855);
+      portGroup.add(boreBack);
+
+      // 3. True hollow extruded circular steel pipe socket sleeve (inner r = 0.46m, outer r = 0.59m, z = -1.035..-0.85)
+      const socketOuterShape = new THREE.Shape();
+      socketOuterShape.absarc(0, 0, 0.59, 0, Math.PI * 2, false);
+      const socketHole = new THREE.Path();
+      socketHole.absarc(0, 0, 0.46, 0, Math.PI * 2, true);
+      socketOuterShape.holes.push(socketHole);
+      const socketGeo = new THREE.ExtrudeGeometry(socketOuterShape, {
+        depth: 0.175,
+        curveSegments: 28,
+        bevelEnabled: true,
+        bevelThickness: 0.022,
+        bevelSize: 0.02,
+        bevelSegments: 2,
+      });
+      const socketSleeve = new THREE.Mesh(socketGeo, brushedFrameMat);
+      socketSleeve.position.set(0, pipeCenterY, -1.03);
+      socketSleeve.castShadow = true;
+      socketSleeve.receiveShadow = true;
+      socketSleeve.userData.portKind = slot.kind;
+      portGroup.add(socketSleeve);
+
+      // Heavy outer bolted flange ring (r = 0.68m) with 10 radial brushed-chrome hex bolts
+      const flangeShape = new THREE.Shape();
+      flangeShape.absarc(0, 0, 0.68, 0, Math.PI * 2, false);
+      const flangeHole = new THREE.Path();
+      flangeHole.absarc(0, 0, 0.475, 0, Math.PI * 2, true);
+      flangeShape.holes.push(flangeHole);
+      const flangeGeo = new THREE.ExtrudeGeometry(flangeShape, {
+        depth: 0.08,
+        curveSegments: 28,
+        bevelEnabled: false,
+      });
+      const flangePlate = new THREE.Mesh(flangeGeo, carbonMat);
+      flangePlate.position.set(0, pipeCenterY, -0.945);
+      flangePlate.castShadow = true;
+      portGroup.add(flangePlate);
+
+      for (let bi = 0; bi < 10; bi++) {
+        const a = (bi / 10) * Math.PI * 2 + Math.PI / 10;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.1, 6), steelRimMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(Math.cos(a) * 0.625, pipeCenterY + Math.sin(a) * 0.625, -0.94);
+        portGroup.add(bolt);
+      }
+
+      // Crisp Bio-Teal fluid-media identification collar around outer barrel
+      const fluidBand = new THREE.Mesh(new THREE.TorusGeometry(0.598, 0.032, 8, 28), fluidBandMat);
+      fluidBand.position.set(0, pipeCenterY, -0.97);
+      portGroup.add(fluidBand);
+
+      // Signature color-coded glowing pressure gasket ring right at the docking lip (Orange = IN, Emerald Green = OUT)
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.046, 10, 28), glowMat);
+      collar.position.set(0, pipeCenterY, -1.048);
+      collar.userData.portKind = slot.kind;
+      portGroup.add(collar);
+
+      // 4. Angled top louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
+      const topCowl = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.16, 0.34), darkShroudMat);
+      topCowl.position.set(0, 1.53, -0.72);
+      topCowl.rotation.x = 0.22;
+      topCowl.castShadow = true;
+      portGroup.add(topCowl);
+
+      const badgeTex = createBeltPortBadgeTexture(slot.kind);
+      const badgePlate = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.02, 0.3),
+        new THREE.MeshStandardMaterial({
+          map: badgeTex,
+          emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
+          emissiveMap: badgeTex,
+          emissiveIntensity: 0.52,
+          roughness: 0.36,
+        })
+      );
+      badgePlate.rotation.x = -Math.PI / 2 + 0.22;
+      badgePlate.position.set(0, 1.625, -0.735);
+      badgePlate.userData.portKind = slot.kind;
+      portGroup.add(badgePlate);
+
+      return portGroup;
+    }
+
+    // 1. Grounded industrial stabilizer feet + hazard chevron sill plates supporting the heavy mouthpiece
+    for (const fx of [-0.71, 0.71]) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.54), hazardMat);
+      foot.position.set(fx, 0.055, -0.78);
+      foot.castShadow = true;
+      foot.receiveShadow = true;
+      portGroup.add(foot);
+
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.44), darkShroudMat);
+      leg.position.set(fx, 0.27, -0.78);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      portGroup.add(leg);
+    }
+
+    // Lower front hazard cross-threshold strip directly beneath the conveyor dock lip
+    const baseStrip = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.09, 0.14), hazardMat);
+    baseStrip.position.set(0, 0.045, -0.96);
+    baseStrip.receiveShadow = true;
+    portGroup.add(baseStrip);
+
+    // 2. Solid rear matte-carbon armor shroud anchoring cleanly back into recessed machine walls (z = -0.86..-0.18)
+    const backHousing = new THREE.Mesh(new THREE.BoxGeometry(1.64, 1.24, 0.68), darkShroudMat);
+    backHousing.position.set(0, 1.01, -0.52);
+    backHousing.castShadow = true;
+    backHousing.receiveShadow = true;
+    portGroup.add(backHousing);
+
+    // Pitch-black recessed interior shadow backplate at z = -0.865 (sits cleanly proud of flush walls like ST-08)
+    const cavityBack = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.04, 0.04), deepVoidMat);
+    cavityBack.position.set(0, 1.01, -0.865);
+    portGroup.add(cavityBack);
+
+    // 3. Open hollow 3D mouthpiece tunnel shroud (z = -1.025..-0.86, inner clear span 1.34m W x 1.02m H!)
+    const sillBed = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.12, 0.38), darkShroudMat);
+    sillBed.position.set(0, 0.44, -0.855);
+    sillBed.castShadow = true;
+    sillBed.receiveShadow = true;
+    portGroup.add(sillBed);
+
+    const dockApron = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.065, 0.18), brushedFrameMat);
+    dockApron.position.set(0, 0.465, -0.975);
+    dockApron.castShadow = true;
+    dockApron.receiveShadow = true;
+    portGroup.add(dockApron);
+
+    for (const rz of [-0.895, -0.955, -1.015]) {
+      const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.16, 10), steelRimMat);
+      roller.rotation.z = Math.PI / 2;
+      roller.position.set(0, 0.495, rz);
+      portGroup.add(roller);
+    }
+
+    for (const sSign of [-1, 1] as const) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.12, 0.32), carbonMat);
+      cheek.position.set(sSign * 0.755, 1.01, -0.875);
+      cheek.castShadow = true;
+      cheek.receiveShadow = true;
+      portGroup.add(cheek);
+
+      const innerLiner = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.02, 0.2), deepVoidMat);
+      innerLiner.position.set(sSign * 0.665, 1.01, -0.955);
+      portGroup.add(innerLiner);
+    }
+
+    const topHood = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.15, 0.34), carbonMat);
+    topHood.position.set(0, 1.595, -0.875);
+    topHood.castShadow = true;
+    topHood.receiveShadow = true;
+    portGroup.add(topHood);
+
+    const ceilingLiner = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.02, 0.2), deepVoidMat);
+    ceilingLiner.position.set(0, 1.515, -0.955);
+    portGroup.add(ceilingLiner);
+
+    // 4. Signature Satisfactory-style Flared Chamfered-Octagon Brushed-Steel Front Bezel Ring (z = -1.025)
+    for (const sSign of [-1, 1] as const) {
+      const vRim = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.88, 0.11), brushedFrameMat);
+      vRim.position.set(sSign * 0.765, 1.01, -1.0);
+      vRim.castShadow = true;
+      portGroup.add(vRim);
+
+      const vLip = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.82, 0.04), steelRimMat);
+      vLip.position.set(sSign * 0.755, 1.01, -1.045);
+      portGroup.add(vLip);
+
+      const topCorner = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.115, 0.115), brushedFrameMat);
+      topCorner.position.set(sSign * 0.695, 1.515, -1.0);
+      topCorner.rotation.z = sSign * (-Math.PI / 4);
+      topCorner.castShadow = true;
+      portGroup.add(topCorner);
+
+      const botCorner = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.105, 0.115), brushedFrameMat);
+      botCorner.position.set(sSign * 0.695, 0.505, -1.0);
+      botCorner.rotation.z = sSign * (Math.PI / 4);
+      botCorner.castShadow = true;
+      portGroup.add(botCorner);
+
+      for (const by of [0.64, 0.74]) {
+        const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 6), steelRimMat);
+        stud.rotation.z = Math.PI / 2;
+        stud.position.set(sSign * 0.84, by, -0.99);
+        portGroup.add(stud);
+      }
+
+      // 5. Glowing Side Indicator Wings/Tabs (Orange = IN, Emerald Green = OUT)
+      const wingCowl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.14), darkShroudMat);
+      wingCowl.position.set(sSign * 0.85, 1.01, -0.975);
+      wingCowl.castShadow = true;
+      portGroup.add(wingCowl);
+
+      const sideGlow = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.44, 0.085), glowMat);
+      sideGlow.position.set(sSign * 0.865, 1.01, -1.025);
+      sideGlow.userData.portKind = slot.kind;
+      portGroup.add(sideGlow);
+    }
+
+    const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.115, 0.115), brushedFrameMat);
+    topRim.position.set(0, 1.595, -1.0);
+    topRim.castShadow = true;
+    portGroup.add(topRim);
+
+    const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.075, 0.04), steelRimMat);
+    topLip.position.set(0, 1.595, -1.045);
+    portGroup.add(topLip);
+
+    const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.095, 0.12), brushedFrameMat);
+    botRim.position.set(0, 0.445, -1.0);
+    botRim.castShadow = true;
+    portGroup.add(botRim);
+
+    const bottomGlow = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.055, 0.06), glowMat);
+    bottomGlow.position.set(0, 0.44, -1.055);
+    bottomGlow.userData.portKind = slot.kind;
+    portGroup.add(bottomGlow);
+
+    const topGlow = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.055, 0.06), glowMat);
+    topGlow.position.set(0, 1.665, -1.03);
+    topGlow.userData.portKind = slot.kind;
+    portGroup.add(topGlow);
+
+    // 6. Angled top intake louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
+    const topCowl = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.2, 0.34), darkShroudMat);
+    topCowl.position.set(0, 1.74, -0.78);
+    topCowl.rotation.x = 0.22;
+    topCowl.castShadow = true;
+    portGroup.add(topCowl);
+
+    const badgeTex = createBeltPortBadgeTexture(slot.kind);
+    const badgePlate = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.98, 0.3),
+      new THREE.MeshStandardMaterial({
+        map: badgeTex,
+        emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
+        emissiveMap: badgeTex,
+        emissiveIntensity: 0.52,
+        roughness: 0.36,
+      })
+    );
+    badgePlate.rotation.x = -Math.PI / 2 + 0.22;
+    badgePlate.position.set(0, 1.845, -0.795);
+    badgePlate.userData.portKind = slot.kind;
+    portGroup.add(badgePlate);
+
+    return portGroup;
+  }
+
   private createBuildingMesh(
     type: BuildingType,
     beltCurve: BeltCurveKind = 'straight',
@@ -11536,10 +11899,21 @@ export class WorldRenderer {
     }
     if (type === 'train_station') {
       const stationWrap = new THREE.Group();
-      const stationMesh = this.createMaglevStationMesh({ craneState: 'loading', castShadows: true });
+      const stationMesh = this.createMaglevStationMesh({
+        craneState: 'loading',
+        castShadows: true,
+        includeStandardPorts: false,
+      });
       // Align TS-01's built-in 18m rail dead-center on tile column lx=4 (x=+8.0) spanning lz=0..8 (z=-1.0..+17.0)!
       stationMesh.position.set(TRAIN_STATION_RAIL_LOCAL_X, 0, TRAIN_STATION_LENGTH_M * 0.5 - 1.0);
       stationWrap.add(stationMesh);
+
+      // Attach the EXACT standardized Satisfactory-style Belt & Pipe I/O mouthpieces authoritatively from BUILDING_PORTS
+      const stationFp = BUILDING_FOOTPRINTS.train_station;
+      const stationPorts = BUILDING_PORTS.train_station ?? [];
+      for (const slot of stationPorts) {
+        stationWrap.add(this.createStandardPortSlotMesh(slot, stationFp));
+      }
       return { group: stationWrap, type, teamId, animPart: stationMesh };
     }
     if (type === 'train_track') {
@@ -11620,322 +11994,18 @@ export class WorldRenderer {
      *   breathing room between adjacent side-by-side ports on `2.0m` tile spacing.
      */
     const addPortSlot = (slot: BuildingPortSlot) => {
-      const portGroup = new THREE.Group();
-      const portLx = slot.side === 'left' ? lxMin : slot.side === 'right' ? lxMax : slot.lx;
-      const portLz = slot.side === 'front' ? lzMin : slot.side === 'back' ? lzMax : (slot.lz ?? 0);
-      portGroup.position.set(portLx * TILE_SIZE, 0, portLz * TILE_SIZE);
-      portGroup.rotation.y =
-        slot.side === 'front'
-          ? 0
-          : slot.side === 'right'
-            ? -Math.PI / 2
-            : slot.side === 'back'
-              ? Math.PI
-              : Math.PI / 2;
-
-      const glowMat = slot.kind === 'in' ? inPortGlowMat : outPortGlowMat;
-
-      if (slot.media === 'pipe') {
-        // Standardized Satisfactory-style Marathon pressurized circular pipe socket aligned to exact pipe axis:
-        // Centerline y = 0.80m (exact match to P-04 pipeY), hollow circular bore r = 0.46m cleanly swallowing
-        // the widened 0.42m-radius copper-orange pipe, flared 10-bolt brushed-steel collar reaching z = -1.05m,
-        // glowing Orange (IN) / Emerald-Green (OUT) gasket ring + Bio-Teal fluid collar, and angled top stencil.
-        const pipeCenterY = 0.8;
-        const fluidBandMat = new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#0284c7',
-          emissiveIntensity: 0.65,
-          roughness: 0.24,
-          metalness: 0.2,
-        });
-
-        // 1. Grounded industrial stabilizer feet + hazard chevron sill beneath the widened pressurized manifold block
-        for (const fx of [-0.58, 0.58]) {
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.56), hazardMat);
-          foot.position.set(fx, 0.05, -0.74);
-          foot.castShadow = true;
-          foot.receiveShadow = true;
-          portGroup.add(foot);
-
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.44), darkShroudMat);
-          leg.position.set(fx, 0.23, -0.74);
-          leg.castShadow = true;
-          portGroup.add(leg);
-        }
-
-        // 2. Solid matte-carbon pressurized manifold housing anchoring cleanly into recessed machine walls (z = -0.85..-0.18)
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(1.46, 1.24, 0.67), darkShroudMat);
-        housing.position.set(0, 0.84, -0.515);
-        housing.castShadow = true;
-        housing.receiveShadow = true;
-        housing.userData.portKind = slot.kind;
-        portGroup.add(housing);
-
-        // Recessed pitch-black circular interior backplate at z = -0.855 (proud of flush machine walls)
-        const boreBack = new THREE.Mesh(new THREE.CylinderGeometry(0.475, 0.475, 0.04, 28), deepVoidMat);
-        boreBack.rotation.x = Math.PI / 2;
-        boreBack.position.set(0, pipeCenterY, -0.855);
-        portGroup.add(boreBack);
-
-        // 3. True hollow extruded circular steel pipe socket sleeve (inner r = 0.46m, outer r = 0.59m, z = -1.035..-0.85)
-        const socketOuterShape = new THREE.Shape();
-        socketOuterShape.absarc(0, 0, 0.59, 0, Math.PI * 2, false);
-        const socketHole = new THREE.Path();
-        socketHole.absarc(0, 0, 0.46, 0, Math.PI * 2, true);
-        socketOuterShape.holes.push(socketHole);
-        const socketGeo = new THREE.ExtrudeGeometry(socketOuterShape, {
-          depth: 0.175,
-          curveSegments: 28,
-          bevelEnabled: true,
-          bevelThickness: 0.022,
-          bevelSize: 0.02,
-          bevelSegments: 2,
-        });
-        const socketSleeve = new THREE.Mesh(socketGeo, brushedFrameMat);
-        socketSleeve.position.set(0, pipeCenterY, -1.03);
-        socketSleeve.castShadow = true;
-        socketSleeve.receiveShadow = true;
-        socketSleeve.userData.portKind = slot.kind;
-        portGroup.add(socketSleeve);
-
-        // Heavy outer bolted flange ring (r = 0.68m) with 10 radial brushed-chrome hex bolts
-        const flangeShape = new THREE.Shape();
-        flangeShape.absarc(0, 0, 0.68, 0, Math.PI * 2, false);
-        const flangeHole = new THREE.Path();
-        flangeHole.absarc(0, 0, 0.475, 0, Math.PI * 2, true);
-        flangeShape.holes.push(flangeHole);
-        const flangeGeo = new THREE.ExtrudeGeometry(flangeShape, {
-          depth: 0.08,
-          curveSegments: 28,
-          bevelEnabled: false,
-        });
-        const flangePlate = new THREE.Mesh(flangeGeo, carbonMat);
-        flangePlate.position.set(0, pipeCenterY, -0.945);
-        flangePlate.castShadow = true;
-        portGroup.add(flangePlate);
-
-        for (let bi = 0; bi < 10; bi++) {
-          const a = (bi / 10) * Math.PI * 2 + Math.PI / 10;
-          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.1, 6), steelRimMat);
-          bolt.rotation.x = Math.PI / 2;
-          bolt.position.set(Math.cos(a) * 0.625, pipeCenterY + Math.sin(a) * 0.625, -0.94);
-          portGroup.add(bolt);
-        }
-
-        // Crisp Bio-Teal fluid-media identification collar around outer barrel
-        const fluidBand = new THREE.Mesh(new THREE.TorusGeometry(0.598, 0.032, 8, 28), fluidBandMat);
-        fluidBand.position.set(0, pipeCenterY, -0.97);
-        portGroup.add(fluidBand);
-
-        // Signature color-coded glowing pressure gasket ring right at the docking lip (Orange = IN, Emerald Green = OUT)
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.046, 10, 28), glowMat);
-        collar.position.set(0, pipeCenterY, -1.048);
-        collar.userData.portKind = slot.kind;
-        portGroup.add(collar);
-
-        // 4. Angled top louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
-        const topCowl = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.16, 0.34), darkShroudMat);
-        topCowl.position.set(0, 1.53, -0.72);
-        topCowl.rotation.x = 0.22;
-        topCowl.castShadow = true;
-        portGroup.add(topCowl);
-
-        const badgeTex = createBeltPortBadgeTexture(slot.kind);
-        const badgePlate = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.02, 0.3),
-          new THREE.MeshStandardMaterial({
-            map: badgeTex,
-            emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
-            emissiveMap: badgeTex,
-            emissiveIntensity: 0.52,
-            roughness: 0.36,
-          })
-        );
-        badgePlate.rotation.x = -Math.PI / 2 + 0.22;
-        badgePlate.position.set(0, 1.625, -0.735);
-        badgePlate.userData.portKind = slot.kind;
-        portGroup.add(badgePlate);
-
-        group.add(portGroup);
-        return;
-      }
-
-      // 1. Grounded industrial stabilizer feet + hazard chevron sill plates supporting the heavy mouthpiece
-      for (const fx of [-0.71, 0.71]) {
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.54), hazardMat);
-        foot.position.set(fx, 0.055, -0.78);
-        foot.castShadow = true;
-        foot.receiveShadow = true;
-        portGroup.add(foot);
-
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.44), darkShroudMat);
-        leg.position.set(fx, 0.27, -0.78);
-        leg.castShadow = true;
-        leg.receiveShadow = true;
-        portGroup.add(leg);
-      }
-
-      // Lower front hazard cross-threshold strip directly beneath the conveyor dock lip
-      const baseStrip = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.09, 0.14), hazardMat);
-      baseStrip.position.set(0, 0.045, -0.96);
-      baseStrip.receiveShadow = true;
-      portGroup.add(baseStrip);
-
-      // 2. Solid rear matte-carbon armor shroud anchoring cleanly back into recessed machine walls (z = -0.86..-0.18)
-      const backHousing = new THREE.Mesh(new THREE.BoxGeometry(1.64, 1.24, 0.68), darkShroudMat);
-      backHousing.position.set(0, 1.01, -0.52);
-      backHousing.castShadow = true;
-      backHousing.receiveShadow = true;
-      portGroup.add(backHousing);
-
-      // Pitch-black recessed interior shadow backplate at z = -0.865 (sits cleanly proud of flush walls like ST-08)
-      const cavityBack = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.04, 0.04), deepVoidMat);
-      cavityBack.position.set(0, 1.01, -0.865);
-      portGroup.add(cavityBack);
-
-      // 3. Open hollow 3D mouthpiece tunnel shroud (z = -1.025..-0.86, inner clear span 1.34m W x 1.02m H!)
-      // Bottom structural sill deck (top flush at y = 0.50m right under belt chassis pan!)
-      const sillBed = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.12, 0.38), darkShroudMat);
-      sillBed.position.set(0, 0.44, -0.855);
-      sillBed.castShadow = true;
-      sillBed.receiveShadow = true;
-      portGroup.add(sillBed);
-
-      // Protruding metallic belt-dock apron tongue + recessed chrome transfer rollers inside the mouth
-      const dockApron = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.065, 0.18), brushedFrameMat);
-      dockApron.position.set(0, 0.465, -0.975);
-      dockApron.castShadow = true;
-      dockApron.receiveShadow = true;
-      portGroup.add(dockApron);
-
-      for (const rz of [-0.895, -0.955, -1.015]) {
-        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.16, 10), steelRimMat);
-        roller.rotation.z = Math.PI / 2;
-        roller.position.set(0, 0.495, rz);
-        portGroup.add(roller);
-      }
-
-      // Heavy left & right armored side cheeks wrapping around the 1.26m conveyor rails with 4cm clearance per side
-      for (const sSign of [-1, 1] as const) {
-        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.12, 0.32), carbonMat);
-        cheek.position.set(sSign * 0.755, 1.01, -0.875);
-        cheek.castShadow = true;
-        cheek.receiveShadow = true;
-        portGroup.add(cheek);
-
-        // Dark inner tunnel side liner
-        const innerLiner = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.02, 0.2), deepVoidMat);
-        innerLiner.position.set(sSign * 0.665, 1.01, -0.955);
-        portGroup.add(innerLiner);
-      }
-
-      // Heavy top lintel hood (bottom ceiling at y = 1.52m — generous 1.02m tall mouth!)
-      const topHood = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.15, 0.34), carbonMat);
-      topHood.position.set(0, 1.595, -0.875);
-      topHood.castShadow = true;
-      topHood.receiveShadow = true;
-      portGroup.add(topHood);
-
-      const ceilingLiner = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.02, 0.2), deepVoidMat);
-      ceilingLiner.position.set(0, 1.515, -0.955);
-      portGroup.add(ceilingLiner);
-
-      // 4. Signature Satisfactory-style Flared Chamfered-Octagon Brushed-Steel Front Bezel Ring (z = -1.025)
-      // Left & Right vertical steel collar rails
-      for (const sSign of [-1, 1] as const) {
-        const vRim = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.88, 0.11), brushedFrameMat);
-        vRim.position.set(sSign * 0.765, 1.01, -1.0);
-        vRim.castShadow = true;
-        portGroup.add(vRim);
-
-        // Flared brushed-chrome front lip face
-        const vLip = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.82, 0.04), steelRimMat);
-        vLip.position.set(sSign * 0.755, 1.01, -1.045);
-        portGroup.add(vLip);
-
-        // 45° chamfered upper & lower corner gussets (iconic rounded-octagon Satisfactory mouthpiece!)
-        const topCorner = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.115, 0.115), brushedFrameMat);
-        topCorner.position.set(sSign * 0.695, 1.515, -1.0);
-        topCorner.rotation.z = sSign * (-Math.PI / 4);
-        topCorner.castShadow = true;
-        portGroup.add(topCorner);
-
-        const botCorner = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.105, 0.115), brushedFrameMat);
-        botCorner.position.set(sSign * 0.695, 0.505, -1.0);
-        botCorner.rotation.z = sSign * (Math.PI / 4);
-        botCorner.castShadow = true;
-        portGroup.add(botCorner);
-
-        // Industrial lower corner bolt studs
-        for (const by of [0.64, 0.74]) {
-          const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 6), steelRimMat);
-          stud.rotation.z = Math.PI / 2;
-          stud.position.set(sSign * 0.84, by, -0.99);
-          portGroup.add(stud);
-        }
-
-        // 5. Glowing Side Indicator Wings/Tabs (Orange = IN, Emerald Green = OUT — matching Satisfactory!)
-        const wingCowl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.14), darkShroudMat);
-        wingCowl.position.set(sSign * 0.85, 1.01, -0.975);
-        wingCowl.castShadow = true;
-        portGroup.add(wingCowl);
-
-        const sideGlow = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.44, 0.085), glowMat);
-        sideGlow.position.set(sSign * 0.865, 1.01, -1.025);
-        sideGlow.userData.portKind = slot.kind;
-        portGroup.add(sideGlow);
-      }
-
-      // Top & Bottom horizontal brushed-steel collar bars
-      const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.115, 0.115), brushedFrameMat);
-      topRim.position.set(0, 1.595, -1.0);
-      topRim.castShadow = true;
-      portGroup.add(topRim);
-
-      const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.075, 0.04), steelRimMat);
-      topLip.position.set(0, 1.595, -1.045);
-      portGroup.add(topLip);
-
-      const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.095, 0.12), brushedFrameMat);
-      botRim.position.set(0, 0.445, -1.0);
-      botRim.castShadow = true;
-      portGroup.add(botRim);
-
-      // Crisp glowing bottom dock-alignment chevron strip + upper status accent bar
-      const bottomGlow = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.055, 0.06), glowMat);
-      bottomGlow.position.set(0, 0.44, -1.055);
-      bottomGlow.userData.portKind = slot.kind;
-      portGroup.add(bottomGlow);
-
-      const topGlow = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.055, 0.06), glowMat);
-      topGlow.position.set(0, 1.665, -1.03);
-      topGlow.userData.portKind = slot.kind;
-      portGroup.add(topGlow);
-
-      // 6. Angled top intake louver cowl + crisp directional stencil badge (▼ IN ▼ Orange / ▲ OUT ▲ Green)
-      const topCowl = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.2, 0.34), darkShroudMat);
-      topCowl.position.set(0, 1.74, -0.78);
-      topCowl.rotation.x = 0.22;
-      topCowl.castShadow = true;
-      portGroup.add(topCowl);
-
-      const badgeTex = createBeltPortBadgeTexture(slot.kind);
-      const badgePlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.98, 0.3),
-        new THREE.MeshStandardMaterial({
-          map: badgeTex,
-          emissive: slot.kind === 'in' ? BELT_PORT_COLORS.inEmissive : BELT_PORT_COLORS.outEmissive,
-          emissiveMap: badgeTex,
-          emissiveIntensity: 0.52,
-          roughness: 0.36,
+      group.add(
+        this.createStandardPortSlotMesh(slot, fp, {
+          carbonMat,
+          inPortGlowMat,
+          outPortGlowMat,
+          hazardMat,
+          steelRimMat,
+          brushedFrameMat,
+          darkShroudMat,
+          deepVoidMat,
         })
       );
-      badgePlate.rotation.x = -Math.PI / 2 + 0.22;
-      badgePlate.position.set(0, 1.845, -0.795);
-      badgePlate.userData.portKind = slot.kind;
-      portGroup.add(badgePlate);
-
-      group.add(portGroup);
     };
 
     const addStatusLed = (y: number) => {
@@ -27655,9 +27725,11 @@ export class WorldRenderer {
   public createMaglevStationMesh(options?: {
     craneState?: 'loading' | 'stowed';
     castShadows?: boolean;
+    includeStandardPorts?: boolean;
   }): THREE.Group {
     const craneState = options?.craneState ?? 'loading';
     const castShadows = options?.castShadows ?? true;
+    const includeStandardPorts = options?.includeStandardPorts ?? true;
     const root = new THREE.Group();
 
     // --- Shared Marathon (2025) Graphic Realism Materials ---
@@ -27807,12 +27879,14 @@ export class WorldRenderer {
       root.add(endPlug);
     }
 
-    // Symmetrical Left & Right Platform Slabs (-X: x = -8.95 .. -1.92, +X: x = +1.92 .. +8.95 — seats Opposite-Side Solid Vaults & Fluid Tanks!)
+    // Symmetrical Left & Right Platform Slabs (-X: x = -8.46 .. -1.92, +X: x = +1.92 .. +8.46)
+    // Leaves a clean 0.54m ground-level docking apron at |x| = 8.46..9.00 so standardized Belt & Pipe ports
+    // seat flush at y = 0.0 (belt rollers y = 0.50m, pipe centerline y = 0.80m) with zero concrete clipping!
     for (const sx of [-1, 1] as const) {
-      const baseSkirt = addShadowMesh(createRoundedBoxGeometry(7.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
-      baseSkirt.position.set(sx * 5.48, 0.17, 0);
-      const deckSlab = addShadowMesh(createRoundedBoxGeometry(7.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
-      deckSlab.position.set(sx * 5.44, 0.50, 0);
+      const baseSkirt = addShadowMesh(createRoundedBoxGeometry(6.54, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
+      baseSkirt.position.set(sx * 5.19, 0.17, 0);
+      const deckSlab = addShadowMesh(createRoundedBoxGeometry(6.48, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
+      deckSlab.position.set(sx * 5.18, 0.50, 0);
     }
 
     // Twin glowing Bio-Teal trench alignment light strips + Acid-Lime diagonal hazard safety bands along both deck edges!
@@ -28042,16 +28116,10 @@ export class WorldRenderer {
 
     // =========================================================================
     // 4. OPPOSITE-SIDE FREIGHT STORAGE WINGS (LEFT = INBOUND [IN], RIGHT = OUTBOUND [OUT]):
-    //    Each side houses BOTH an Armored Solid Freight Storage Vault (z = -6.8..-0.6, 2× Belt Chutes at z=-4,-2)
-    //    AND a Pressurized Bio-Teal Fluid Storage Container (z = +0.8..+6.8, 2× Pipe Manifolds at z=+2,+4)!
+    //    Each side houses BOTH an Armored Solid Freight Storage Vault (z = -6.8..-0.6, backed into
+    //    standardized Belt ports at lz=2,3) AND a Pressurized Bio-Teal Fluid Storage Container
+    //    (z = +0.8..+6.8, plumbed straight into standardized Pipe ports at lz=5,6)!
     // =========================================================================
-    const outPortGreenMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      emissive: 0x0b4a22,
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
-      metalness: 0.2,
-    });
     const tankTealMat = new THREE.MeshStandardMaterial({
       color: 0x18d8c0,
       roughness: 0.22,
@@ -28059,50 +28127,34 @@ export class WorldRenderer {
     });
 
     for (const sx of [-1, 1] as const) {
-      const isOutbound = sx > 0;
-      const portAccentMat = isOutbound ? outPortGreenMat : safetyOrangeMat;
-      const wingCenterX = sx * 6.92;
-      const outerWallX = sx * 8.76;
+      const wingCenterX = sx * 6.72;
 
-      // 4a. SOLID FREIGHT STORAGE VAULT (Chalk-White & Matte-Black armored cargo bunker, z = -6.8 .. -0.6)
-      const solidVaultWhite = addShadowMesh(createRoundedBoxGeometry(3.62, 4.35, 5.95, 0.22, 2), chalkWhiteMat);
+      // 4a. SOLID FREIGHT STORAGE VAULT (Chalk-White & Matte-Black armored cargo bunker, |x| = 4.99..8.45, z = -6.8..-0.6)
+      // Outer face at |x| = 8.45 embeds the standardized Belt Port rear housings cleanly 27cm inside the vault wall!
+      const solidVaultWhite = addShadowMesh(createRoundedBoxGeometry(3.46, 4.35, 5.95, 0.22, 2), chalkWhiteMat);
       solidVaultWhite.position.set(wingCenterX, 2.90, -3.72);
 
-      const solidVaultTrim = addShadowMesh(createRoundedBoxGeometry(3.72, 0.72, 6.02, 0.08, 1), matteBlackMat);
+      const solidVaultTrim = addShadowMesh(createRoundedBoxGeometry(3.52, 0.72, 6.02, 0.08, 1), matteBlackMat);
       solidVaultTrim.position.set(wingCenterX, 1.08, -3.72);
 
       // Acid-Lime top structural storage frame bar + inner rail-facing plaque
-      const solidRoofBar = addShadowMesh(createRoundedBoxGeometry(3.15, 0.24, 5.45, 0.05, 1), acidLimeMat);
+      const solidRoofBar = addShadowMesh(createRoundedBoxGeometry(3.0, 0.24, 5.45, 0.05, 1), acidLimeMat);
       solidRoofBar.position.set(wingCenterX, 5.14, -3.72);
 
       const bufPlaqueInner = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), bufferWallMat);
-      bufPlaqueInner.position.set(sx * 5.08, 3.04, -3.72);
+      bufPlaqueInner.position.set(sx * 4.96, 3.04, -3.72);
       bufPlaqueInner.rotation.y = sx < 0 ? Math.PI / 2 : -Math.PI / 2;
       root.add(bufPlaqueInner);
 
-      // 2× Conveyor Belt Chutes aligned millimeter-exact to lz = 2 (z = -4.0) and lz = 3 (z = -2.0)!
-      for (const cz of [-4.0, -2.0]) {
-        const chuteGrp = new THREE.Group();
-        chuteGrp.position.set(outerWallX, 1.38, cz);
-
-        const chuteHood = addShadowMesh(createRoundedBoxGeometry(0.68, 1.32, 1.38, 0.07, 1), portAccentMat, chuteGrp);
-        chuteHood.position.set(sx * 0.16, 0, 0);
-        const chuteThroat = addShadowMesh(new THREE.BoxGeometry(0.54, 0.90, 0.96), matteBlackMat, chuteGrp);
-        chuteThroat.position.set(sx * 0.26, 0.02, 0);
-        const chuteLip = addShadowMesh(createRoundedBoxGeometry(0.46, 0.14, 1.04, 0.03, 1), darkSlateMat, chuteGrp);
-        chuteLip.position.set(sx * 0.34, -0.44, 0);
-        root.add(chuteGrp);
-      }
-
-      // 4b. PRESSURIZED BIO-TEAL FLUID STORAGE CONTAINER (z = +0.8 .. +6.8, matching TR-03 & Marathon Outpost!)
+      // 4b. PRESSURIZED BIO-TEAL FLUID STORAGE CONTAINER (|x| = 5.04..8.40, z = +0.8..+6.8, matching TR-03!)
       const tankGroup = new THREE.Group();
       tankGroup.position.set(wingCenterX, 0.72, 3.85);
 
       // Heavy Matte-Black structural plinth & dual cradle saddles
-      const tankBase = addShadowMesh(createRoundedBoxGeometry(3.48, 0.56, 5.85, 0.08, 1), matteBlackMat, tankGroup);
+      const tankBase = addShadowMesh(createRoundedBoxGeometry(3.36, 0.56, 5.85, 0.08, 1), matteBlackMat, tankGroup);
       tankBase.position.set(0, 0.28, 0);
       for (const sz of [-1.65, 1.65]) {
-        const saddle = addShadowMesh(createRoundedBoxGeometry(3.22, 1.05, 0.62, 0.06, 1), darkSlateMat, tankGroup);
+        const saddle = addShadowMesh(createRoundedBoxGeometry(3.12, 1.05, 0.62, 0.06, 1), darkSlateMat, tankGroup);
         saddle.position.set(0, 0.88, sz);
       }
 
@@ -28145,47 +28197,46 @@ export class WorldRenderer {
 
       root.add(tankGroup);
 
-      // 2× Pressurized Pipe Manifold Sockets aligned millimeter-exact to lz = 5 (z = +2.0) and lz = 6 (z = +4.0)!
+      // 2× Curved Bio-Teal Tank Feeder Conduits plumbing the overhead Pressurized Fluid Tank straight
+      // into the rear manifold housing of the standardized Pipe I/O sockets at lz = 5 (z = +2.0) & lz = 6 (z = +4.0)!
       for (const pz of [2.0, 4.0]) {
-        const pipeGrp = new THREE.Group();
-        pipeGrp.position.set(outerWallX, 0.72, pz);
-
-        const pipeCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-sx * 0.85, 1.52, 0),
-          new THREE.Vector3(-sx * 0.20, 1.52, 0),
-          new THREE.Vector3(sx * 0.05, 1.02, 0),
-          new THREE.Vector3(sx * 0.26, 0.62, 0),
+        const feederCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(sx * 7.25, 2.38, pz),
+          new THREE.Vector3(sx * 8.18, 2.18, pz),
+          new THREE.Vector3(sx * 8.48, 1.52, pz),
+          new THREE.Vector3(sx * 8.48, 0.92, pz),
         ]);
-        addShadowMesh(new THREE.TubeGeometry(pipeCurve, 16, 0.26, 14, false), bioTealPipeMat, pipeGrp);
-
-        // Color-coded outer docking collar (Orange IN on -X left / Green OUT on +X right) at exact Fluid Pipe height!
-        const portCollar = addShadowMesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 16), portAccentMat, pipeGrp);
-        portCollar.rotation.z = Math.PI / 2;
-        portCollar.position.set(sx * 0.24, 0.62, 0);
-
-        const portBore = addShadowMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.25, 14), matteBlackMat, pipeGrp);
-        portBore.rotation.z = Math.PI / 2;
-        portBore.position.set(sx * 0.25, 0.62, 0);
-
-        root.add(pipeGrp);
+        addShadowMesh(new THREE.TubeGeometry(feederCurve, 16, 0.24, 14, false), bioTealPipeMat, root);
       }
     }
 
     // 4c. TALL SAFETY-ORANGE HIGH-VOLTAGE POWER TERMINAL MAST at rear-left corner
     const pwrGrp = new THREE.Group();
-    pwrGrp.position.set(-8.62, 0.72, -7.65);
+    pwrGrp.position.set(-8.02, 0.72, -7.65);
 
     const pwrBase = addShadowMesh(createRoundedBoxGeometry(0.76, 1.12, 0.72, 0.06, 1), safetyOrangeMat, pwrGrp);
-    pwrBase.position.set(-0.22, 0.56, 0);
+    pwrBase.position.set(-0.18, 0.56, 0);
     const pwrShaft = addShadowMesh(createRoundedBoxGeometry(0.38, 2.85, 0.42, 0.04, 1), darkSlateMat, pwrGrp);
-    pwrShaft.position.set(-0.20, 2.28, 0);
+    pwrShaft.position.set(-0.16, 2.28, 0);
     const pwrConduit = addShadowMesh(new THREE.CylinderGeometry(0.075, 0.075, 2.55, 10), safetyOrangeMat, pwrGrp);
-    pwrConduit.position.set(-0.38, 2.28, 0);
+    pwrConduit.position.set(-0.34, 2.28, 0);
     const pwrHead = addShadowMesh(createRoundedBoxGeometry(0.64, 0.72, 0.64, 0.06, 1), safetyOrangeMat, pwrGrp);
-    pwrHead.position.set(-0.22, 3.82, 0);
+    pwrHead.position.set(-0.18, 3.82, 0);
     const pwrPin = addShadowMesh(new THREE.CylinderGeometry(0.12, 0.16, 0.28, 10), steelMat, pwrGrp);
-    pwrPin.position.set(-0.22, 4.26, 0);
+    pwrPin.position.set(-0.18, 4.26, 0);
     root.add(pwrGrp);
+
+    // 5. Standardized Belt & Pipe I/O mouthpieces (mounted for standalone studio inspection;
+    //    in-world createBuildingMesh mounts them directly on the building anchor wrapper at the exact same coordinates)
+    if (includeStandardPorts) {
+      const portsWrap = new THREE.Group();
+      portsWrap.position.set(-TRAIN_STATION_RAIL_LOCAL_X, 0, -(TRAIN_STATION_LENGTH_M * 0.5 - 1.0));
+      const stationFp = BUILDING_FOOTPRINTS.train_station;
+      for (const slot of BUILDING_PORTS.train_station ?? []) {
+        portsWrap.add(this.createStandardPortSlotMesh(slot, stationFp));
+      }
+      root.add(portsWrap);
+    }
 
     return root;
   }

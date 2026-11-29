@@ -1094,8 +1094,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     stationName: 'IRON-LOAD-01',
     transferMode: 'load',
   });
-  const genGx = stGx - 5;
-  const genGz = stGz + 2;
+  const genGx = stGx - 6;
+  const genGz = stGz - 1;
   transport.sendCommand({
     type: 'PLACE_BUILDING',
     playerId: transport.localPlayerId,
@@ -1112,6 +1112,50 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     toGx: stGx,
     toGz: stGz,
   });
+
+  // Connect live Conveyor Belts (Mk.3) & Fluid Pipes (P-04) flush into IRON-LOAD-01's Left IN & Right OUT standardized ports!
+  for (const lz of [2, 3]) {
+    transport.sendCommand({
+      type: 'PLACE_BELT_RUN',
+      playerId: transport.localPlayerId,
+      beltType: 'belt_mk3',
+      segments: [
+        { gx: stGx - 3, gz: stGz + lz, dir: 1, entryDir: 3 },
+        { gx: stGx - 2, gz: stGz + lz, dir: 1, entryDir: 3 },
+        { gx: stGx - 1, gz: stGz + lz, dir: 1, entryDir: 3 },
+      ],
+    });
+    transport.sendCommand({
+      type: 'PLACE_BELT_RUN',
+      playerId: transport.localPlayerId,
+      beltType: 'belt_mk3',
+      segments: [
+        { gx: stGx + 9, gz: stGz + lz, dir: 1, entryDir: 3 },
+        { gx: stGx + 10, gz: stGz + lz, dir: 1, entryDir: 3 },
+        { gx: stGx + 11, gz: stGz + lz, dir: 1, entryDir: 3 },
+      ],
+    });
+  }
+  for (const lz of [5, 6]) {
+    transport.sendCommand({
+      type: 'PLACE_PIPE_RUN',
+      playerId: transport.localPlayerId,
+      segments: [
+        { gx: stGx - 3, gz: stGz + lz, dir: 1 },
+        { gx: stGx - 2, gz: stGz + lz, dir: 1 },
+        { gx: stGx - 1, gz: stGz + lz, dir: 1 },
+      ],
+    });
+    transport.sendCommand({
+      type: 'PLACE_PIPE_RUN',
+      playerId: transport.localPlayerId,
+      segments: [
+        { gx: stGx + 9, gz: stGz + lz, dir: 1 },
+        { gx: stGx + 10, gz: stGz + lz, dir: 1 },
+        { gx: stGx + 11, gz: stGz + lz, dir: 1 },
+      ],
+    });
+  }
   const liveYardState = transport.getWorldState();
   const yardGen = liveYardState.buildings[tileKey(genGx, genGz)];
   if (yardGen) yardGen.fluidBuffers.fld_hyperfuel = 50;
