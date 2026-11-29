@@ -31,6 +31,7 @@ import {
   FENCE_HEIGHT,
   FLOOR_HEIGHT,
   getArmoredFenceJoinState,
+  getBuildingBaseY,
   getFactorySurfaceInfo,
   getRampSurfaceYAtPoint,
   getStructureHitPoint,
@@ -2116,7 +2117,7 @@ export class WorldRenderer {
       const bwx = b.gx * TILE_SIZE;
       const bwz = b.gz * TILE_SIZE;
       const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-      const baseY = surf.centerY;
+      const baseY = getBuildingBaseY(state, b);
       const desiredCurve: BeltCurveKind = isBeltType(b.type) ? getBeltCurveKind(b.dir, b.beltEntryDir) : 'straight';
       const beltEntryDir: Dir = b.beltEntryDir ?? (((b.dir + 2) % 4) as Dir);
       const desiredBeltProfile = isBeltType(b.type)
@@ -3025,8 +3026,7 @@ export class WorldRenderer {
               // Periodic golden ignition sparks erupting out of the subterranean pit during full burn
               if (flameStrength > 0.65 && Math.random() < syncDt * 10) {
                 const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-                const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-                const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+                const baseY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(state, b));
                 this.spawnImpactSparks(new THREE.Vector3(c.cx, baseY + 1.4, c.cz), colHex, 5);
               }
 
@@ -3230,8 +3230,7 @@ export class WorldRenderer {
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
             const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const surf = getFactorySurfaceInfo(state, b.gx, b.gz);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY);
+            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(state, b));
             const spec = TURRET_SPECS[b.type];
             const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
             const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
@@ -3673,7 +3672,7 @@ export class WorldRenderer {
       armored_fence: FENCE_HEIGHT,
     };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-    const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+    const baseY = getBuildingBaseY(state, b);
     let ox = 0;
     let oz = 0;
     if (b.type === 'miner') {
@@ -5401,7 +5400,7 @@ export class WorldRenderer {
       }
 
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-      const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+      const baseY = getBuildingBaseY(state, b);
       entry.group.position.set(center.cx, baseY, center.cz);
       entry.domeShell.scale.setScalar(curR);
 
@@ -27500,7 +27499,7 @@ export class WorldRenderer {
       const hp = b.hp ?? maxHp;
       if (hp >= maxHp) continue;
       const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-      const gy = getTerrainHeight(c.cx, c.cz);
+      const gy = getBuildingBaseY(state, b);
       upsertBar(`b:${bKey}`, c.cx, gy + 3.4, c.cz, hp, maxHp, b.teamId ?? 'player');
     }
 

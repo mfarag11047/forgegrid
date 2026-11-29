@@ -467,6 +467,8 @@ export interface BuildingEntity {
   shieldHitZ?: number;
   /** Cumulative hostile shots/shells/missiles intercepted by this SG-01 Shield Generator */
   shieldBlockedCount?: number;
+  /** Optional explicit world Y seating height for elevated roof-mounted structures (e.g. Pinwheel wing CIWS-01 at y = 30.5m) */
+  baseYOverride?: number;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
@@ -649,6 +651,8 @@ export interface WarEffortState {
   uescFactorySeeded?: boolean;
   /** True once the 12 UESC perimeter defensive watchtowers (4 corners + 8 mid-wall) have been seeded */
   uescWatchtowersSeeded?: boolean;
+  /** True once the 3 Pinwheel-wing rooftop CIWS-01 turrets have been mounted & legacy random plaza turrets removed */
+  uescRoofCiwsSeeded?: boolean;
   /** Latest strategic alert banner for client toast / tactical log */
   lastAlertMessage?: string;
   lastAlertTick?: number;

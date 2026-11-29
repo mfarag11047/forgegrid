@@ -20,6 +20,7 @@ import {
   WarEffortState,
   WorldState,
 } from './types';
+import { PINWHEEL_ARM_TOP_Y } from './uescPinwheel';
 import { isPointInUescConcrete, UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
 
 /**
@@ -41,11 +42,31 @@ export const UESC_RELAY_TILES = [
   { gx: -5, gz: -308 },  // Open SW plaza (-10, -616)
   { gx: 34, gz: -328 },  // Open East plaza (68, -656)
 ] as const;
-export const UESC_BASE_TURRET_TILES = [
+/** Legacy ground-level plaza turret tiles removed in favor of dedicated perimeter watchtowers & Pinwheel-wing CIWS mounts. */
+export const UESC_BASE_TURRET_TILES: ReadonlyArray<{ gx: number; gz: number }> = [];
+export const UESC_BASE_CIWS_TILES: ReadonlyArray<{ gx: number; gz: number }> = [];
+
+/** Legacy southern plaza turret tiles cleaned up once when upgrading existing saves. */
+const LEGACY_REMOVED_PLAZA_TURRET_TILES: ReadonlyArray<{ gx: number; gz: number }> = [
   { gx: 5, gz: -297 },
   { gx: 19, gz: -297 },
-] as const;
-export const UESC_BASE_CIWS_TILES = [{ gx: 11, gz: -295 }] as const;
+  { gx: 11, gz: -295 },
+];
+
+/**
+ * 3 Elevated UESC CIWS-01 Point-Defense Turrets mounted flush atop the 3 cantilevered Pinwheel wings
+ * (`y = PINWHEEL_ARM_TOP_Y = 30.5m`, centered along each wing's outer flat deck pad at `r ≈ 77–78m`).
+ */
+export const UESC_PINWHEEL_ROOF_CIWS_TILES: ReadonlyArray<{
+  gx: number;
+  gz: number;
+  dir: Dir;
+  wingLabel: string;
+}> = [
+  { gx: -27, gz: -324, dir: 3, wingLabel: 'DRONE WING' },       // World (-53, 30.5, -649) — West wingtip deck
+  { gx: 31, gz: -362, dir: 0, wingLabel: 'ORIENTATION WING' },  // World (63, 30.5, -723)  — NE wingtip deck
+  { gx: 32, gz: -293, dir: 2, wingLabel: 'COMMAND WING' },      // World (63, 30.5, -587)  — SE wingtip deck
+];
 
 export const UESC_GRACE_PERIOD_SURVIVAL_SEC = 900; // 15 minutes completely safe opening in Survival
 export const UESC_GRACE_PERIOD_SANDBOX_SEC = 600;  // 10 minutes in Sandbox
@@ -327,12 +348,9 @@ function seedUescBaseProductionLayout(state: WorldState, cb: UescCommanderCallba
   placeUesc('power_pole_mk2', -18, -305, 0); // SW Regolith Yard Hub
   placeUesc('power_pole_mk2', 31, -314, 0);  // SE War-Factory Hub
 
-  // Backbone: HQ-07 <-> PR-07 #1 & PR-07 #2 & South Defense
+  // Backbone: HQ-07 <-> PR-07 #1 & SE War-Factory Hub
   connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, -5, -308);
   connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 31, -314);
-  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 5, -297);
-  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 19, -297);
-  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 11, -295);
 
   // NW Metals Yard Grid
   connectWire(-5, -308, -6, -328);
@@ -534,23 +552,6 @@ export function ensureUescBaseInfrastructure(
     for (const rt of UESC_RELAY_TILES) {
       placeIfClear('uesc_power_relay', rt.gx, rt.gz, 2);
     }
-
-    for (const tt of UESC_BASE_TURRET_TILES) {
-      const tur = placeIfClear('turret_kinetic', tt.gx, tt.gz, 2);
-      if (tur) {
-        tur.powerStatus = 'powered';
-        tur.inputs.ammo_pulse = 100;
-      }
-    }
-
-    // Phase 6: Point-Defense CIWS-01 protecting Sector 07 Command Core against solo missile/shell strikes!
-    for (const ct of UESC_BASE_CIWS_TILES) {
-      const ciws = placeIfClear('point_defense', ct.gx, ct.gz, 2);
-      if (ciws) {
-        ciws.powerStatus = 'powered';
-        ciws.inputs.ammo_smart = 120;
-      }
-    }
   }
 
   // Seed the Sector 07 starter industrial production layout once (supports upgrading existing saves!)
@@ -613,6 +614,41 @@ export function ensureUescBaseInfrastructure(
   if (state.warState && !state.warState.uescWatchtowersSeeded) {
     seedUescPerimeterWatchtowers(state, cb);
     state.warState.uescWatchtowersSeeded = true;
+  }
+
+  // Mount 3 UESC CIWS-01 turrets flush atop the 3 Pinwheel wings (y = 30.5m) & remove legacy random ground plaza turrets once
+  if (state.warState && !state.warState.uescRoofCiwsSeeded) {
+    const removedKeys = new Set<string>();
+    for (const lt of LEGACY_REMOVED_PLAZA_TURRET_TILES) {
+      const k = tileKey(lt.gx, lt.gz);
+      const existing = state.buildings[k];
+      if (
+        existing &&
+        (existing.teamId ?? 'player') === 'uesc' &&
+        (existing.type === 'turret_kinetic' || existing.type === 'turret_rail' || existing.type === 'point_defense')
+      ) {
+        delete state.buildings[k];
+        removedKeys.add(k);
+      }
+    }
+    if (removedKeys.size > 0 && Array.isArray(state.powerLines)) {
+      state.powerLines = state.powerLines.filter(
+        (line) => !removedKeys.has(line.fromKey) && !removedKeys.has(line.toKey)
+      );
+    }
+
+    for (const ct of UESC_PINWHEEL_ROOF_CIWS_TILES) {
+      const occ = getBuildingOccupiedTiles('point_defense', ct.gx, ct.gz, ct.dir);
+      const clear = occ.every((t) => !getBuildingAtTile(state.buildings, t.gx, t.gz));
+      if (!clear) continue;
+      const ciws = cb.createBuilding('point_defense', ct.gx, ct.gz, ct.dir, 'uesc');
+      ciws.baseYOverride = PINWHEEL_ARM_TOP_Y;
+      ciws.powerStatus = 'powered';
+      ciws.inputs.ammo_smart = 120;
+      state.buildings[tileKey(ct.gx, ct.gz)] = ciws;
+    }
+
+    state.warState.uescRoofCiwsSeeded = true;
   }
 }
 

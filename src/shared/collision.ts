@@ -4,7 +4,7 @@ import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
 import {
   FENCE_HEIGHT,
   FLOOR_HEIGHT,
-  getFactorySurfaceInfo,
+  getBuildingBaseY,
   getRampSurfaceYAtPoint,
   getStructureWorldCenter,
   STRUCTURE_HALF,
@@ -186,7 +186,7 @@ export function findNearbyLadder(
     const originX = b.gx * TILE_SIZE;
     const originZ = b.gz * TILE_SIZE;
     const rotY = -b.dir * (Math.PI / 2);
-    const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+    const baseY = getBuildingBaseY(state, b);
     const c = Math.cos(rotY);
     const s = Math.sin(rotY);
     const bKey = tileKey(b.gx, b.gz);
@@ -790,7 +790,7 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
     : { cx: b.gx * TILE_SIZE, cz: b.gz * TILE_SIZE };
   const cx = center.cx;
   const cz = center.cz;
-  const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+  const baseY = getBuildingBaseY(state, b);
 
   let halfX = (fp.width * TILE_SIZE) / 2 - 0.06;
   let halfZ = (fp.depth * TILE_SIZE) / 2 - 0.06;
@@ -1344,7 +1344,7 @@ export function resolvePlayerCollisions(
         const originX = b.gx * TILE_SIZE;
         const originZ = b.gz * TILE_SIZE;
         const rotY = -b.dir * (Math.PI / 2);
-        const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+        const baseY = getBuildingBaseY(state, b);
         const bKey = tileKey(b.gx, b.gz);
         for (const box of trav.colliders) {
           const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
@@ -2039,7 +2039,7 @@ export function raycastCombatObstacles(
       const originX = b.gx * TILE_SIZE;
       const originZ = b.gz * TILE_SIZE;
       const rotY = -b.dir * (Math.PI / 2);
-      const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+      const baseY = getBuildingBaseY(state, b);
       for (const box of trav.colliders) {
         const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
         recordHit(
@@ -2192,7 +2192,7 @@ export function resolveEnemyMovement(
         const originX = b.gx * TILE_SIZE;
         const originZ = b.gz * TILE_SIZE;
         const rotY = -b.dir * (Math.PI / 2);
-        const baseY = getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+        const baseY = getBuildingBaseY(state, b);
         for (const box of trav.colliders) {
           const wp = localToWorldXZ(originX, originZ, rotY, box.lx, box.lz);
           obbs.push({

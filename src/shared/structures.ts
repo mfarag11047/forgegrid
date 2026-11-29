@@ -220,6 +220,21 @@ export function getFactorySurfaceInfo(state: WorldState, gx: number, gz: number)
 }
 
 /**
+ * Returns the authoritative world-space base Y for a placed BuildingEntity, honoring
+ * explicit elevated roof mounts (`baseYOverride`, e.g. Pinwheel wingtips at `y = 30.5m`)
+ * without altering ground-level factory surfaces underneath cantilevered structures.
+ */
+export function getBuildingBaseY(
+  state: WorldState,
+  b: { gx: number; gz: number; baseYOverride?: number }
+): number {
+  if (b.baseYOverride !== undefined && Number.isFinite(b.baseYOverride)) {
+    return b.baseYOverride;
+  }
+  return getFactorySurfaceInfo(state, b.gx, b.gz).centerY;
+}
+
+/**
  * Computes exact world Y along a 4m×2m Ramp structure at world point `(px, pz)`.
  * `t = 0` at the ramp's low back edge, `t = 1` at the ramp's high front edge (`ramp.dir`).
  */

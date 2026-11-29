@@ -76,6 +76,7 @@ import {
 } from './uescCommander';
 import {
   FLOOR_HEIGHT,
+  getBuildingBaseY,
   getFactorySurfaceInfo,
   getStructureHitPoint,
   getStructureSlot,
@@ -2806,8 +2807,7 @@ export class FactorySimulation {
         chosen.missileLastLaunchTick = this.state.tick;
 
         const c = getBuildingCenterWorld(chosen.type, chosen.gx, chosen.gz, chosen.dir);
-        const surf = getFactorySurfaceInfo(this.state, chosen.gx, chosen.gz);
-        const startY = Math.max(getTerrainHeight(c.cx, c.cz), surf.centerY) + 1.2;
+        const startY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(this.state, chosen)) + 1.2;
         const targetY = getTerrainHeight(tx, tz);
         const dist = Math.hypot(tx - c.cx, tz - c.cz);
         const launchPrepSec = MISSILE_LAUNCH_PREP_SEC;
@@ -3912,8 +3912,7 @@ export class FactorySimulation {
       const spec = TURRET_SPECS[b.type];
       const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
-      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY);
+      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), getBuildingBaseY(this.state, b));
       const muzzleY = baseY + spec.muzzleHeightM;
       const selfClearDist = b.type === 'turret_rail' ? 3.55 : 2.3;
 
@@ -4031,8 +4030,7 @@ export class FactorySimulation {
 
       const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
-      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY);
+      const baseY = Math.max(getTerrainHeight(center.cx, center.cz), getBuildingBaseY(this.state, b));
 
       let targetX: number | null = null;
       let targetZ: number | null = null;
@@ -4354,8 +4352,7 @@ export class FactorySimulation {
 
       const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-      const surf = getFactorySurfaceInfo(this.state, b.gx, b.gz);
-      const trunnionY = Math.max(getTerrainHeight(center.cx, center.cz), surf.centerY) + 2.28;
+      const trunnionY = Math.max(getTerrainHeight(center.cx, center.cz), getBuildingBaseY(this.state, b)) + 2.28;
 
       // 1. Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells inside 85m fire dome
       let targetMissileIdx = -1;
