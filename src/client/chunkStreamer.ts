@@ -9723,7 +9723,7 @@ export class WorldChunkStreamer {
     // 1. Endless Sparkling Turquoise Tropical Ocean Plane extending far past the NE map edge (r = 255m -> 2,600m!)
     this.coralCoastWaterTex = this.createCoralCoastWaterTexture();
     const oceanShape = new THREE.Shape();
-    const angMin = -1.44; // NNE headland
+    const angMin = -1.33; // NNE headland (stays strictly east of UESC Sector 07 base apron!)
     const angMax = -0.14; // ENE headland
     const innerR = 290;
     const outerR = 2600; // Continues visually past the playable boundary all the way to the misty sea horizon!

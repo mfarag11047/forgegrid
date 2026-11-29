@@ -4619,11 +4619,11 @@ export function getWaterSurfaceAt(
     }
   }
 
-  // 3. Coral Coast Tropical Ocean (NE archipelago & sea)
+  // 3. Coral Coast Tropical Ocean (NE archipelago & sea — strictly clear of UESC Sector 07 base apron!)
   const rOrigin = Math.hypot(x, z);
-  if (rOrigin >= 285 && x > 0 && z < 0) {
+  if (rOrigin >= 285 && x > 0 && z < 0 && !isPointInUescConcrete(x, z, 12)) {
     const ang = Math.atan2(z, x);
-    if (ang >= -1.46 && ang <= -0.12 && terrainY < CORAL_COAST_WATER_Y - 0.01) {
+    if (ang >= -1.33 && ang <= -0.12 && terrainY < CORAL_COAST_WATER_Y - 0.01) {
       return {
         surfaceY: CORAL_COAST_WATER_Y,
         kind: 'coral_coast',
