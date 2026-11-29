@@ -885,6 +885,7 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
       splashRadius: 12,
       unitDamage: 120,
       buildingDamage: 200,
+      interceptHp: 6,
       color: '#ff2255',
     });
   }

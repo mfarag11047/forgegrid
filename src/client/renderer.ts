@@ -3393,6 +3393,7 @@ export class WorldRenderer {
           const ciwsActive = b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
           const isTracking = ciwsActive && b.ciwsActiveTargetX !== undefined && b.ciwsActiveTargetY !== undefined && b.ciwsActiveTargetZ !== undefined;
           const isEngaging = ciwsActive && Boolean(b.ciwsEngaging);
+          const isSwitchingTarget = ciwsActive && (b.ciwsTargetSwitchDelaySec ?? 0) > 0.001;
 
           // 1. Trigger/extend dense rotary tracer burst whenever a shot is logged OR while actively engaging!
           if (
@@ -3403,7 +3404,7 @@ export class WorldRenderer {
             b.turretShotTargetZ !== undefined
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
-            entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.62);
+            entry.ciwsFireTimer = isSwitchingTarget ? 0 : Math.max(entry.ciwsFireTimer ?? 0, 0.34);
             if (!entry.ciwsTargetPos) entry.ciwsTargetPos = new THREE.Vector3();
             entry.ciwsTargetPos.set(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
             entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
@@ -3415,7 +3416,10 @@ export class WorldRenderer {
             entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
           }
           if (isEngaging) {
-            entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.35);
+            entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.28);
+          } else if (isSwitchingTarget || (isTracking && !isEngaging)) {
+            // Cut off tracer stream cleanly while slewing & re-acquiring the next aerial target!
+            entry.ciwsFireTimer = 0;
           }
 
           const isFiring = (entry.ciwsFireTimer ?? 0) > 0;

@@ -303,6 +303,8 @@ export interface ArtilleryShellEntity {
   unitDamage: number;
   buildingDamage: number;
   empDurationSec?: number;
+  /** Interception HP pool (CIWS-01 point-defense turrets must focus-fire this down to destroy the shell mid-air) */
+  interceptHp?: number;
   color: string;
 }
 
@@ -554,8 +556,12 @@ export interface BuildingEntity {
   ciwsActiveTargetX?: number;
   ciwsActiveTargetY?: number;
   ciwsActiveTargetZ?: number;
-  /** True when CIWS-01 has an incoming aerial target inside its 85m intercept fire dome */
+  /** True when CIWS-01 has an incoming aerial target inside its 85m intercept fire dome and lock delay is complete */
   ciwsEngaging?: boolean;
+  /** Entity ID of the aerial threat (missile or shell) this CIWS-01 turret is currently locked onto */
+  ciwsTargetId?: string;
+  /** Remaining radar re-acquisition delay (sec) when CIWS-01 switches from one target to another */
+  ciwsTargetSwitchDelaySec?: number;
   /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery, silos & shield domes) */
   empDisabledSec?: number;
   /** Target configured dome projection radius in meters for SG-01 Shield Generator (12m..64m) */

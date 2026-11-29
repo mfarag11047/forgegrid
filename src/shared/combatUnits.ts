@@ -168,6 +168,12 @@ export function evaluateStrategicMissileArc(
 }
 export const CIWS_RANGE_M = 85;
 export const CIWS_MAX_AMMO_PER_TYPE = 150;
+/** Interception HP pool for incoming 155mm artillery shells (requires sustained CIWS focus fire — ~0.50s w/ Smart Munitions). */
+export const CIWS_SHELL_INTERCEPT_HP = 6;
+/** Interception HP pool for incoming Strategic Missiles (requires sustained CIWS focus fire — ~1.00s w/ Smart Munitions). */
+export const CIWS_MISSILE_INTERCEPT_HP = 10;
+/** Fire-control radar slew & re-acquisition delay (sec) whenever a CIWS-01 turret switches from one target to another. */
+export const CIWS_TARGET_SWITCH_DELAY_SEC = 0.45;
 
 export const SHIELD_MIN_RADIUS_M = 12;
 export const SHIELD_MAX_RADIUS_M = 64;

@@ -45,7 +45,10 @@ import {
   ARTILLERY_PITCH_SPEED_RAD_S,
   ARTILLERY_SLEW_SPEED_RAD_S,
   CIWS_MAX_AMMO_PER_TYPE,
+  CIWS_MISSILE_INTERCEPT_HP,
   CIWS_RANGE_M,
+  CIWS_SHELL_INTERCEPT_HP,
+  CIWS_TARGET_SWITCH_DELAY_SEC,
   COMBAT_UNIT_SPECS,
   computeArtilleryBallisticPitch,
   computeArtilleryMuzzleWorldPos,
@@ -3245,7 +3248,7 @@ export class FactorySimulation {
           empDurationSec: spec.empDurationSec,
           falloutDurationSec: spec.falloutDurationSec,
           falloutRadiusM: spec.falloutRadiusM,
-          interceptHp: 3,
+          interceptHp: CIWS_MISSILE_INTERCEPT_HP,
           color: spec.accentColor,
         };
         this.state.strategicMissiles.push(missile);
@@ -4972,6 +4975,7 @@ export class FactorySimulation {
           unitDamage: shellProf.unitDamage,
           buildingDamage: shellProf.buildingDamage,
           empDurationSec: shellProf.empDurationSec,
+          interceptHp: CIWS_SHELL_INTERCEPT_HP,
           color: shellProf.arcColor,
         };
         this.state.artilleryShells.push(shellEntity);
@@ -5131,7 +5135,7 @@ export class FactorySimulation {
     }
   }
 
-  /** Point-Defense Interceptor (CIWS-01): tracks incoming aerial threats up to 145m and intercepts within 85m! */
+  /** Point-Defense Interceptor (CIWS-01): tracks incoming aerial threats up to 145m, sustains focus fire within 85m, and incurs a brief radar re-acquisition delay when switching targets! */
   private tickPointDefense(dt: number): void {
     const shells = this.state.artilleryShells ?? [];
     const missiles = this.state.strategicMissiles ?? [];
@@ -5142,11 +5146,16 @@ export class FactorySimulation {
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
+      if ((b.ciwsTargetSwitchDelaySec ?? 0) > 0) {
+        b.ciwsTargetSwitchDelaySec = Math.max(0, (b.ciwsTargetSwitchDelaySec ?? 0) - dt);
+      }
       if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) {
         b.ciwsActiveTargetX = undefined;
         b.ciwsActiveTargetY = undefined;
         b.ciwsActiveTargetZ = undefined;
         b.ciwsEngaging = false;
+        b.ciwsTargetId = undefined;
+        b.ciwsTargetSwitchDelaySec = 0;
         continue;
       }
       const ammo = getActiveCiwsAmmoProfile(b);
@@ -5155,14 +5164,17 @@ export class FactorySimulation {
         b.ciwsActiveTargetY = undefined;
         b.ciwsActiveTargetZ = undefined;
         b.ciwsEngaging = false;
+        b.ciwsTargetId = undefined;
         continue;
       }
 
       const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
       const trunnionY = Math.max(getTerrainHeight(center.cx, center.cz), getBuildingBaseY(this.state, b)) + 2.28;
+      const prevTargetId = b.ciwsTargetId;
 
-      // 1. Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells inside 85m fire dome
+      // 1. Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells inside 85m fire dome.
+      //    Keep sticky focus-fire commitment on the currently locked target until destroyed or out of range (only preempting a shell for a Strategic Missile).
       let targetMissileIdx = -1;
       let bestMissileDist = Infinity;
       for (let i = 0; i < missiles.length; i++) {
@@ -5172,9 +5184,15 @@ export class FactorySimulation {
         const u = (m.elapsedSec - prep) / Math.max(0.1, m.flightDurationSec);
         if (u < 0.35) continue;
         const d = Math.hypot(m.x - center.cx, m.z - center.cz);
-        if (d <= CIWS_RANGE_M && d < bestMissileDist) {
-          bestMissileDist = d;
-          targetMissileIdx = i;
+        if (d <= CIWS_RANGE_M) {
+          if (m.id === prevTargetId) {
+            targetMissileIdx = i;
+            break;
+          }
+          if (d < bestMissileDist) {
+            bestMissileDist = d;
+            targetMissileIdx = i;
+          }
         }
       }
 
@@ -5187,9 +5205,15 @@ export class FactorySimulation {
           const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
           if (u < 0.4) continue;
           const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
-          if (d <= CIWS_RANGE_M && d < bestShellDist) {
-            bestShellDist = d;
-            targetShellIdx = i;
+          if (d <= CIWS_RANGE_M) {
+            if (sh.id === prevTargetId) {
+              targetShellIdx = i;
+              break;
+            }
+            if (d < bestShellDist) {
+              bestShellDist = d;
+              targetShellIdx = i;
+            }
           }
         }
       }
@@ -5198,20 +5222,23 @@ export class FactorySimulation {
       let trackX: number | undefined;
       let trackY: number | undefined;
       let trackZ: number | undefined;
-      let engaging = false;
+      let selectedTargetId: string | undefined;
+      let inFireRange = false;
 
       if (targetMissileIdx >= 0) {
         const m = missiles[targetMissileIdx];
         trackX = m.x;
         trackY = m.y;
         trackZ = m.z;
-        engaging = true;
+        selectedTargetId = m.id;
+        inFireRange = true;
       } else if (targetShellIdx >= 0) {
         const sh = shells[targetShellIdx];
         trackX = sh.x;
         trackY = sh.y;
         trackZ = sh.z;
-        engaging = true;
+        selectedTargetId = sh.id;
+        inFireRange = true;
       } else {
         let bestTrackDist = Infinity;
         for (const m of missiles) {
@@ -5225,6 +5252,7 @@ export class FactorySimulation {
             trackX = m.x;
             trackY = m.y;
             trackZ = m.z;
+            selectedTargetId = m.id;
           }
         }
         if (trackX === undefined) {
@@ -5238,18 +5266,29 @@ export class FactorySimulation {
               trackX = sh.x;
               trackY = sh.y;
               trackZ = sh.z;
+              selectedTargetId = sh.id;
             }
           }
         }
       }
 
-      if (trackX === undefined || trackY === undefined || trackZ === undefined) {
+      if (trackX === undefined || trackY === undefined || trackZ === undefined || !selectedTargetId) {
         b.ciwsActiveTargetX = undefined;
         b.ciwsActiveTargetY = undefined;
         b.ciwsActiveTargetZ = undefined;
         b.ciwsEngaging = false;
+        b.ciwsTargetId = undefined;
         continue;
       }
+
+      // Apply radar re-acquisition delay whenever switching from a previous target to a different target!
+      if (prevTargetId !== undefined && prevTargetId !== selectedTargetId) {
+        b.ciwsTargetSwitchDelaySec = Math.max(b.ciwsTargetSwitchDelaySec ?? 0, CIWS_TARGET_SWITCH_DELAY_SEC);
+      }
+      b.ciwsTargetId = selectedTargetId;
+
+      const switchingTarget = (b.ciwsTargetSwitchDelaySec ?? 0) > 0;
+      const engaging = inFireRange && !switchingTarget;
 
       const horizDist = Math.hypot(trackX - center.cx, trackZ - center.cz);
       b.turretYaw = Math.atan2(trackX - center.cx, trackZ - center.cz);
@@ -5291,22 +5330,29 @@ export class FactorySimulation {
             missiles.splice(targetMissileIdx, 1);
             b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
             b.turretKills = (b.turretKills ?? 0) + 1;
+            // Impose target-switch lock delay before slewing and opening fire on the next threat
+            b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
           }
         } else if (targetShellIdx >= 0) {
           const sh = shells[targetShellIdx];
-          if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
-          this.state.explosions.push({
-            id: `exp_${this.state.nextEntityId++}`,
-            x: sh.x,
-            y: sh.y,
-            z: sh.z,
-            radius: 3.5,
-            createdTick: this.state.tick,
-            color: '#38bdf8',
-          });
-          shells.splice(targetShellIdx, 1);
-          b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
-          b.turretKills = (b.turretKills ?? 0) + 1;
+          sh.interceptHp = (sh.interceptHp ?? CIWS_SHELL_INTERCEPT_HP) - ammo.damage;
+          if (sh.interceptHp <= 0) {
+            if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+            this.state.explosions.push({
+              id: `exp_${this.state.nextEntityId++}`,
+              x: sh.x,
+              y: sh.y,
+              z: sh.z,
+              radius: 3.5,
+              createdTick: this.state.tick,
+              color: '#38bdf8',
+            });
+            shells.splice(targetShellIdx, 1);
+            b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
+            b.turretKills = (b.turretKills ?? 0) + 1;
+            // Impose target-switch lock delay before slewing and opening fire on the next threat
+            b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
+          }
         }
       }
     }
