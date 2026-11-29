@@ -6179,3 +6179,150 @@ export function createTR01CapGlowTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+// ============================================================================
+// MAGLEV UNIRAIL LOGISTICS — TR-02 SOLID CARGO CAR SUPERGRAPHIC TEXTURES
+// Matches .agents/style-references/concept_tr02_maglev_solid_car.jpg 1:1
+// ============================================================================
+
+/**
+ * Generates the full-length Chalk-White side wall supergraphic texture for the TR-02 Solid Cargo Car:
+ * - Front bay: giant bold "TR-02" stencil, top-left micro dot-matrix block, "+" mark & rising Safety-Orange diagonal stripe
+ * - Center bay: Safety-Orange lower fascia bearing "TRAXUS // SOLID CARGO"
+ * - Rear bay: mirroring descending Safety-Orange diagonal stripe, "+" mark & top-right micro dot-matrix block
+ */
+export function createTR02SideWallTexture(frontOnLeft = true): THREE.CanvasTexture {
+  const key = `tr02_side_wall_v1_${frontOnLeft ? 'L' : 'R'}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base glossy Ceramic Chalk-White hull
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle horizontal upper & lower framing seam lines
+  ctx.fillStyle = 'rgba(24, 28, 36, 0.14)';
+  ctx.fillRect(0, 0, W, 6);
+  ctx.fillRect(0, H - 6, W, 6);
+
+  // Bay boundaries matching the two 3D Dark Slate vertical structural ribs at z = ±1.58 (1/3 and 2/3 of 9.3m length)
+  const bay1End = Math.round(W * 0.335);
+  const bay2End = Math.round(W * 0.665);
+
+  const frontStart = frontOnLeft ? 0 : bay2End;
+  const frontW = frontOnLeft ? bay1End : W - bay2End;
+  const rearStart = frontOnLeft ? bay2End : 0;
+  const rearW = frontOnLeft ? W - bay2End : bay1End;
+
+  // 1. Center bay: Safety Orange lower horizontal band with crisp "TRAXUS // SOLID CARGO"
+  const bandTop = Math.round(H * 0.67);
+  const bandH = Math.round(H * 0.25);
+  ctx.fillStyle = '#ff6a13';
+  ctx.fillRect(bay1End, bandTop, bay2End - bay1End, bandH);
+  ctx.fillStyle = '#161a21';
+  ctx.font = '900 26px Consolas, "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRAXUS // SOLID CARGO', (bay1End + bay2End) * 0.5, bandTop + bandH * 0.54);
+
+  // 2. Angled Safety-Orange diagonal cargo stripes rising toward the center ribs on both outer bays (Panel 01 & 03!)
+  ctx.fillStyle = '#ff6a13';
+  // Left bay rising diagonal stripe (slopes up-right into bay1End)
+  ctx.beginPath();
+  ctx.moveTo(bay1End - 155, H - 18);
+  ctx.lineTo(bay1End - 102, H - 18);
+  ctx.lineTo(bay1End, bandTop + 14);
+  ctx.lineTo(bay1End, bandTop - 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(bay1End - 72, H - 18);
+  ctx.lineTo(bay1End, H - 18);
+  ctx.lineTo(bay1End, H - 52);
+  ctx.closePath();
+  ctx.fill();
+
+  // Right bay mirroring diagonal stripe (slopes down-right away from bay2End)
+  ctx.beginPath();
+  ctx.moveTo(bay2End, bandTop - 16);
+  ctx.lineTo(bay2End, bandTop + 14);
+  ctx.lineTo(bay2End + 102, H - 18);
+  ctx.lineTo(bay2End + 155, H - 18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(bay2End, H - 52);
+  ctx.lineTo(bay2End, H - 18);
+  ctx.lineTo(bay2End + 72, H - 18);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Giant bold charcoal-black "TR-02" Swiss stencil in the front bay!
+  ctx.fillStyle = '#181c23';
+  ctx.font = '900 94px "Arial Black", Impact, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TR-02', frontStart + frontW * 0.48, H * 0.42);
+
+  // 4. Micro dot-matrix telemetry clusters & "+" registration crosshairs (Panel 03 Side Elevation!)
+  drawMicroDotCluster(ctx, frontStart + 24, 22, 6, 2, 7, 'rgba(24, 28, 36, 0.46)', 19);
+  drawMicroDotCluster(ctx, rearStart + rearW - 76, 22, 6, 2, 7, 'rgba(24, 28, 36, 0.46)', 37);
+
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = '#1d232c';
+    ctx.fillRect(px - 10, py - 2.5, 20, 5);
+    ctx.fillRect(px - 2.5, py - 10, 5, 20);
+  };
+  drawPlus(frontStart + 34, H - 34);
+  drawPlus(rearStart + rearW - 34, H - 34);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the recessed vertical segmented Acid-Lime LED cargo fill-level indicator bar texture for TR-02 front end.
+ */
+export function createTR02FillBarTexture(): THREE.CanvasTexture {
+  const key = 'tr02_fill_bar_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 64;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#141920';
+  ctx.fillRect(0, 0, W, H);
+
+  // 9 crisp glowing Acid-Lime horizontal LED segments stacked vertically
+  const segCount = 9;
+  const padX = 11;
+  const padY = 12;
+  const gap = 7;
+  const segH = (H - padY * 2 - gap * (segCount - 1)) / segCount;
+  for (let i = 0; i < segCount; i++) {
+    const sy = padY + i * (segH + gap);
+    ctx.fillStyle = i < 2 ? '#d9ff3b' : MARATHON_PALETTE.acidLime;
+    ctx.fillRect(padX, sy, W - padX * 2, segH);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
