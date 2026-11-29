@@ -684,4 +684,59 @@ export const BUILDING_TRAVERSAL: Partial<Record<BuildingType, BuildingTraversalS
       },
     ],
   },
+
+  // =========================================================================
+  // WAR EFFORT / STRATEGIC SILOS
+  // =========================================================================
+  missile_silo: {
+    // MS-01 Subterranean Strategic Missile Silo (5x5 buried bunker cap, ~1.16m collar + 1.27m hatch slabs):
+    // Exact silhouette colliders so players can walk smoothly up the front concrete chevron apron ramp
+    // or either sloped Acid-Lime side bumper wedge straight onto the walkable bunker collar & blast doors!
+    colliders: [
+      // Front-left & front-right matte-black armored shoulder piers flanking the front blast ramp
+      boxFromBounds(-0.27, 1.35, -0.26, 0.92, 0, 1.16),
+      boxFromBounds(6.65, 8.27, -0.26, 0.92, 0, 1.16),
+      // Main buried collar, recessed concrete deck well & twin sliding blast hatch top (y=0..1.18m)
+      boxFromBounds(-0.27, 8.27, 0.92, 8.38, 0, 1.18),
+      // Rear pale-concrete utility bulkhead (3 safety-orange belt chutes + bio-teal fuel capsule)
+      boxFromBounds(0.88, 8.32, 8.38, 9.08, 0, 1.08),
+      // 4 compact corner Signal-Crimson launch warning beacon pods (y=1.16..1.52m)
+      boxFromBounds(0.0, 0.72, 0.0, 0.88, 1.16, 1.52),
+      boxFromBounds(7.28, 8.0, 0.0, 0.88, 1.16, 1.52),
+      boxFromBounds(0.0, 0.72, 7.28, 8.16, 1.16, 1.52),
+      boxFromBounds(7.28, 8.0, 7.28, 8.16, 1.16, 1.52),
+    ],
+    stairs: [
+      // Front sloped pale-concrete chevron blast apron ramp (-Z -> +Z onto the 1.16m bunker deck)
+      {
+        axis: 'z',
+        centerPerp: 4.0,
+        halfWidth: 2.72,
+        startCoord: -1.42,
+        endCoord: 0.94,
+        bottomY: 0.0,
+        topY: 1.12,
+      },
+      // Left (-X) sloped Acid-Lime side armor wedge bumper
+      {
+        axis: 'x',
+        centerPerp: 4.1,
+        halfWidth: 2.78,
+        startCoord: -1.1,
+        endCoord: -0.22,
+        bottomY: 0.0,
+        topY: 1.02,
+      },
+      // Right (+X) sloped Acid-Lime side armor wedge bumper
+      {
+        axis: 'x',
+        centerPerp: 4.1,
+        halfWidth: 2.78,
+        startCoord: 9.1,
+        endCoord: 8.22,
+        bottomY: 0.0,
+        topY: 1.02,
+      },
+    ],
+  },
 };

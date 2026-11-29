@@ -1031,7 +1031,7 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       halfX = 4.65;
       halfZ = 4.65;
       useCustomHalfExtents = true;
-      height = 8.4;
+      height = 1.24;
       break;
     case 'point_defense':
       halfX = 1.65;

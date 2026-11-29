@@ -4805,6 +4805,119 @@ export function createMS01ChevronRampTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Generates the high-contrast Marathon (2025) subterranean launch shaft interior wrap texture
+ * for the MS-01 Strategic Missile Silo (13.4m deep underground concrete & dark-steel tube):
+ * - Upper throat: reinforced architectural slate-concrete panels + Signal-Crimson/Acid-Lime warning band
+ * - Mid-shaft: vertical blast-baffle ribs, bolted concrete flange rings & crisp depth stencils (-02M .. -08M)
+ * - Deep trench: baked cavernous vertical darkness graduating to faint crimson exhaust-sump underglow
+ */
+export function createMS01ShaftWallTexture(): THREE.CanvasTexture {
+  const key = 'ms01_shaft_wall_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Vertical cavernous depth shading gradient (top = rim y=+0.99m -> bottom = deep flame trench y=-12.4m)
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
+  baseGrad.addColorStop(0.0, '#2a333f');
+  baseGrad.addColorStop(0.14, '#1e252f');
+  baseGrad.addColorStop(0.36, '#141922');
+  baseGrad.addColorStop(0.65, '#0b0e14');
+  baseGrad.addColorStop(0.92, '#05070b');
+  baseGrad.addColorStop(1.0, '#13060a');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // 16 vertical architectural concrete/steel blast-baffle wall panels with dark seam grooves
+  const panelCount = 16;
+  const panelW = W / panelCount;
+  for (let i = 0; i < panelCount; i++) {
+    const px = i * panelW;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.12)';
+    ctx.fillRect(px + 2, 0, panelW - 4, H * 0.82);
+    ctx.fillStyle = 'rgba(4, 6, 10, 0.72)';
+    ctx.fillRect(px, 0, 4, H);
+    // Subtle vertical recessed baffle channel
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.fillRect(px + panelW * 0.42, 42, panelW * 0.16, H * 0.85);
+  }
+
+  // Horizontal reinforced concrete expansion seams & dark structural rib bands every ~2m
+  const ringYs = [0.09, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9];
+  for (const ry of ringYs) {
+    const y = Math.round(H * ry);
+    ctx.fillStyle = 'rgba(3, 5, 8, 0.78)';
+    ctx.fillRect(0, y - 6, W, 14);
+    ctx.fillStyle = 'rgba(180, 198, 218, 0.09)';
+    ctx.fillRect(0, y - 8, W, 2);
+  }
+
+  // Upper collar Signal-Crimson + Acid-Lime hazard stripe band right beneath the steel rim
+  const bandY = 18;
+  const bandH = 26;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, bandY, W, bandH);
+  ctx.clip();
+  ctx.fillStyle = '#181c22';
+  ctx.fillRect(0, bandY, W, bandH);
+  ctx.fillStyle = '#e62e4d';
+  for (let sx = -bandH; sx < W + bandH; sx += 32) {
+    ctx.beginPath();
+    ctx.moveTo(sx, bandY + bandH);
+    ctx.lineTo(sx + 14, bandY + bandH);
+    ctx.lineTo(sx + 14 + bandH, bandY);
+    ctx.lineTo(sx + bandH, bandY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.fillStyle = '#b8e617';
+  ctx.fillRect(0, bandY + bandH, W, 4);
+
+  // Crisp stenciled subterranean depth markers on 4 quadrants (-02M, -04M, -06M, -08M)
+  const depthLabels: Array<{ fracY: number; text: string; alpha: number }> = [
+    { fracY: 0.16, text: '-02M // SILO-01', alpha: 0.72 },
+    { fracY: 0.3, text: '-04M // BLAST TUBE', alpha: 0.52 },
+    { fracY: 0.44, text: '-06M // IGNITION', alpha: 0.36 },
+    { fracY: 0.58, text: '-08M // TRENCH', alpha: 0.24 },
+  ];
+  ctx.font = 'bold 18px Consolas, monospace';
+  ctx.textBaseline = 'middle';
+  for (const dl of depthLabels) {
+    const ly = Math.round(H * dl.fracY);
+    for (let q = 0; q < 4; q++) {
+      const lx = q * (W / 4) + 26;
+      ctx.fillStyle = `rgba(236, 239, 242, ${dl.alpha})`;
+      ctx.fillText(dl.text, lx, ly);
+      ctx.fillStyle = `rgba(230, 46, 77, ${Math.min(0.9, dl.alpha + 0.18)})`;
+      ctx.fillRect(lx - 14, ly - 4, 8, 8);
+    }
+  }
+
+  // Soft cavernous darkness vignette reinforcing bottomless underground depth
+  const depthFog = ctx.createLinearGradient(0, H * 0.52, 0, H);
+  depthFog.addColorStop(0.0, 'rgba(3, 5, 8, 0.0)');
+  depthFog.addColorStop(0.7, 'rgba(3, 5, 8, 0.72)');
+  depthFog.addColorStop(1.0, 'rgba(18, 4, 8, 0.88)');
+  ctx.fillStyle = depthFog;
+  ctx.fillRect(0, H * 0.52, W, H * 0.48);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
 
 /**
  * Generates the Marathon (2025) Graphic Realism cylindrical fuselage wrap texture for the

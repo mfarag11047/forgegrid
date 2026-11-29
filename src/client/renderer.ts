@@ -115,6 +115,7 @@ import {
   createHT155TurretPlateTexture,
   createMS01ChevronRampTexture,
   createMS01HatchDoorTexture,
+  createMS01ShaftWallTexture,
   createMidaMissileHullTexture,
   createMissileVisorTexture,
   createUescMissileHullTexture,
@@ -832,7 +833,7 @@ export class WorldRenderer {
     this.camera.add(this.playerFillLight);
     this.scene.add(this.camera);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
@@ -2885,6 +2886,10 @@ export class WorldRenderer {
                 blastDoorR: THREE.Group;
                 localBeaconMat: THREE.MeshStandardMaterial;
                 shaftRingMat: THREE.MeshStandardMaterial;
+                shaftRingMidMat: THREE.MeshStandardMaterial;
+                shaftRingDeepMat: THREE.MeshStandardMaterial;
+                subterraneanPitGroup: THREE.Group;
+                subterraneanMissileGrp: THREE.Group;
                 localWarheadMat: THREE.MeshStandardMaterial;
                 siloLaunchFx: THREE.Group;
                 shaftFlame: THREE.Mesh;
@@ -2963,6 +2968,11 @@ export class WorldRenderer {
             rig.localWarheadMat.color.set(whSpec.accentColor);
             rig.localWarheadMat.emissive.set(whSpec.accentColor);
 
+            // Only run stencil-portal subterranean pit passes when the blast doors have cracked open
+            rig.subterraneanPitGroup.visible = easedOpen > 0.002;
+            rig.subterraneanMissileGrp.visible = entry.animPart.visible;
+            rig.subterraneanMissileGrp.position.y = entry.animPart.position.y;
+
             // Massive twin sliding armored slabs: closed = ±1.46m (seamless MS-01 graphic), wide open = ±2.96m!
             const doorOffset = 1.46 + easedOpen * 1.5;
             const rumbleZ = doorMoving ? Math.sin(timeSec * 48) * 0.016 : 0;
@@ -2970,7 +2980,7 @@ export class WorldRenderer {
             rig.blastDoorL.position.set(4.0 - doorOffset, 1.15 + rumbleY, 4.05 + rumbleZ);
             rig.blastDoorR.position.set(4.0 + doorOffset, 1.15 - rumbleY, 4.05 - rumbleZ);
 
-            // 4 Corner Signal-Crimson Launch Warning Pods & Segmented Circular Underground Pit LED Ring!
+            // 4 Corner Signal-Crimson Launch Warning Pods & 3 Descending Tiers of Underground Pit LED Rings!
             if (launchActive && launchElapsed < 5.2) {
               const strobe = 0.5 + 0.5 * Math.sin(timeSec * 20);
               rig.localBeaconMat.emissive.set('#ff1f4b');
@@ -2990,6 +3000,8 @@ export class WorldRenderer {
               rig.localBeaconMat.emissiveIntensity = b.powerStatus === 'powered' ? 0.55 : 0.15;
               rig.shaftRingMat.emissiveIntensity = 0.25;
             }
+            rig.shaftRingMidMat.emissiveIntensity = rig.shaftRingMat.emissiveIntensity * 0.65;
+            rig.shaftRingDeepMat.emissiveIntensity = rig.shaftRingMat.emissiveIntensity * 0.36;
 
             // Hydraulic Door-Vent Steam (while opening) + Subterranean Flame-Trench Ignition & Exhaust Billows (during launch)!
             const showIgnitionFx = launchActive && launchElapsed < 6.4;
@@ -4928,13 +4940,22 @@ export class WorldRenderer {
         const rollGroup = new THREE.Group();
         g.add(rollGroup);
 
-        // World-space subterranean pit clipping plane so the 8.4m booster emerges cleanly out of the dark underground shaft without ever poking beneath terrain!
-        const clipPlane = prep > 0 ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -(m.startY - 1.1)) : null;
+        // World-space subterranean pit clipping plane at bottom of the 13.4m flame trench so the entire 8.4m booster is visible rising up out of the deep underground shaft!
+        const clipPlane = prep > 0 ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -(m.startY - 12.2)) : null;
 
         const hero = this.createStrategicMissileHeroMesh(m.teamId, m.warheadType ?? 'he', {
           clipPlane,
           includeEffects: true,
         });
+        // While emerging from the stencil-portal subterranean shaft, render opaque missile hull at renderOrder 14
+        if (prep > 0) {
+          hero.root.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh && mesh.material && !(mesh.material as THREE.Material).transparent) {
+              mesh.renderOrder = 14;
+            }
+          });
+        }
         // Rotate upright (+Y) hero missile onto +Z (nozzle at z = -4.2, nosecone tip at z = +4.2)
         hero.root.rotation.x = Math.PI / 2;
         hero.root.position.z = -4.2;
@@ -5056,11 +5077,16 @@ export class WorldRenderer {
       const igniteP = prep > 0 ? Math.max(0, Math.min(1, m.elapsedSec / Math.max(0.01, igniteEnd))) : 1;
       const subOffset = pose.phase === 'ignition' ? -0.78 * (1 - igniteP) : 0;
 
-      // Release subterranean clipping plane once the nozzle clears the shaft rim so airborne flight has zero clipping overhead
-      if (entry.clipPlane && pose.y > m.startY + 4.4) {
+      // Release subterranean clipping plane & portal renderOrder once the nozzle clears the shaft rim
+      if (entry.clipPlane && pose.y > m.startY + 5.2) {
         for (const cm of entry.clipMaterials) {
           cm.clippingPlanes = null;
         }
+        entry.group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.renderOrder === 14) {
+            obj.renderOrder = 0;
+          }
+        });
         entry.clipPlane = null;
       }
 
@@ -20210,40 +20236,243 @@ export class WorldRenderer {
         group.add(trackRail);
       }
 
-      // Deep Pitch-Black Subterranean Circular Launch Shaft (seated cleanly above y=0 terrain so grass never clips inside!)
+      // Deep 13.4m True-Parallax Subterranean Circular Launch Shaft using Stencil Portal Masking!
+      // Renders a real 3D underground launch tube descending straight into the ground (y = +0.99m -> -12.4m)
+      // with ZERO terrain bleeding through, occluded cleanly by closed blast doors, silo collar & player weapon.
       const shaftRim = new THREE.Mesh(new THREE.TorusGeometry(2.04, 0.11, 10, 32), darkSteelMat);
       shaftRim.rotation.x = Math.PI / 2;
-      shaftRim.position.set(cx, 0.96, cz);
+      shaftRim.position.set(cx, 1.0, cz);
       group.add(shaftRim);
 
-      const shaftWallMat = new THREE.MeshBasicMaterial({
-        color: '#06080c',
-        side: THREE.BackSide,
-      });
-      const shaftTube = new THREE.Mesh(new THREE.CylinderGeometry(2.03, 2.03, 0.92, 28, 1, true), shaftWallMat);
-      shaftTube.position.set(cx, 0.51, cz);
-      group.add(shaftTube);
+      const applyPitStencil = <T extends THREE.Material>(mat: T): T => {
+        mat.stencilWrite = true;
+        mat.stencilRef = 1;
+        mat.stencilFunc = THREE.EqualStencilFunc;
+        mat.stencilFail = THREE.KeepStencilOp;
+        mat.stencilZFail = THREE.KeepStencilOp;
+        mat.stencilZPass = THREE.KeepStencilOp;
+        return mat;
+      };
 
+      const subterraneanPitGroup = new THREE.Group();
+      subterraneanPitGroup.position.set(cx, 0, cz);
+      subterraneanPitGroup.userData.dynamic = true;
+
+      // Pass 1 (renderOrder 10): Portal Aperture Stencil Writer at the circular mouth (y = 0.99m)
+      // Passes depth test ONLY where the open circular hole is visible (not behind closed doors/collar/gun)
+      const pitApertureGeo = new THREE.CircleGeometry(2.02, 32);
+      const pitMaskMat = new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: false,
+        depthTest: true,
+        stencilWrite: true,
+        stencilRef: 1,
+        stencilFunc: THREE.AlwaysStencilFunc,
+        stencilFail: THREE.KeepStencilOp,
+        stencilZFail: THREE.KeepStencilOp,
+        stencilZPass: THREE.ReplaceStencilOp,
+      });
+      const pitMaskMesh = new THREE.Mesh(pitApertureGeo, pitMaskMat);
+      pitMaskMesh.rotation.x = -Math.PI / 2;
+      pitMaskMesh.position.y = 0.99;
+      pitMaskMesh.renderOrder = 10;
+      pitMaskMesh.frustumCulled = false;
+      subterraneanPitGroup.add(pitMaskMesh);
+
+      // Pass 2 (renderOrder 11): Depth-Buffer Far-Reset inside stencil === 1 (erases terrain depth inside the pit!)
+      const pitDepthResetMat = new THREE.ShaderMaterial({
+        vertexShader: `
+          void main() {
+            vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            clipPos.z = clipPos.w * 0.99999;
+            gl_Position = clipPos;
+          }
+        `,
+        fragmentShader: `
+          void main() {
+            gl_FragColor = vec4(0.0);
+          }
+        `,
+        colorWrite: false,
+        depthTest: true,
+        depthFunc: THREE.AlwaysDepth,
+        depthWrite: true,
+        stencilWrite: true,
+        stencilRef: 1,
+        stencilFunc: THREE.EqualStencilFunc,
+        stencilFail: THREE.KeepStencilOp,
+        stencilZFail: THREE.KeepStencilOp,
+        stencilZPass: THREE.KeepStencilOp,
+      });
+      const pitDepthResetMesh = new THREE.Mesh(pitApertureGeo, pitDepthResetMat);
+      pitDepthResetMesh.rotation.x = -Math.PI / 2;
+      pitDepthResetMesh.position.y = 0.99;
+      pitDepthResetMesh.renderOrder = 11;
+      pitDepthResetMesh.frustumCulled = false;
+      subterraneanPitGroup.add(pitDepthResetMesh);
+
+      // Pass 3 (renderOrder 12): Real 13.4m Deep Concrete & Dark-Steel Subterranean Launch Tube (y = +0.99m -> -12.41m)
+      const SHAFT_DEPTH = 13.4;
+      const shaftWallMat = applyPitStencil(
+        new THREE.MeshBasicMaterial({
+          map: createMS01ShaftWallTexture(),
+          side: THREE.BackSide,
+        })
+      );
+      const shaftTube = new THREE.Mesh(new THREE.CylinderGeometry(2.03, 2.03, SHAFT_DEPTH, 32, 1, true), shaftWallMat);
+      shaftTube.position.y = 0.99 - SHAFT_DEPTH * 0.5;
+      shaftTube.renderOrder = 12;
+      shaftTube.frustumCulled = false;
+      subterraneanPitGroup.add(shaftTube);
+
+      // Deep Flame-Trench Exhaust Sump Floor + Recessed Deflector Grating at y = -12.4m
       const shaftFloor = new THREE.Mesh(
-        new THREE.CircleGeometry(2.06, 24),
-        new THREE.MeshBasicMaterial({ color: '#040609' })
+        new THREE.CircleGeometry(2.06, 28),
+        applyPitStencil(new THREE.MeshBasicMaterial({ color: '#04060a' }))
       );
       shaftFloor.rotation.x = -Math.PI / 2;
-      shaftFloor.position.set(cx, 0.06, cz);
-      group.add(shaftFloor);
+      shaftFloor.position.y = 0.99 - SHAFT_DEPTH;
+      shaftFloor.renderOrder = 12;
+      shaftFloor.frustumCulled = false;
+      subterraneanPitGroup.add(shaftFloor);
 
-      // Iconic Segmented Glowing Signal-Crimson Interior Circular Launch Ring (Concept 01 // HATCH OPEN!)
-      const shaftRingGrp = new THREE.Group();
-      shaftRingGrp.position.set(cx, 0.58, cz);
-      shaftRingGrp.userData.dynamic = true;
-      for (let si = 0; si < 8; si++) {
-        const ang = (si / 8) * Math.PI * 2;
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 1.12), shaftRingMat);
-        seg.position.set(Math.cos(ang) * 1.94, 0, Math.sin(ang) * 1.94);
-        seg.rotation.y = -ang;
-        shaftRingGrp.add(seg);
+      const sumpGlow = new THREE.Mesh(
+        new THREE.CircleGeometry(1.38, 24),
+        applyPitStencil(new THREE.MeshBasicMaterial({ color: '#330912' }))
+      );
+      sumpGlow.rotation.x = -Math.PI / 2;
+      sumpGlow.position.y = 0.99 - SHAFT_DEPTH + 0.04;
+      sumpGlow.renderOrder = 12;
+      sumpGlow.frustumCulled = false;
+      subterraneanPitGroup.add(sumpGlow);
+
+      // 4 Heavy 3D Structural Reinforced Flange Ribs descending down the tube for crisp 3D depth parallax!
+      const ribDepths: Array<{ y: number; col: string }> = [
+        { y: -1.1, col: '#222a35' },
+        { y: -3.8, col: '#181e27' },
+        { y: -6.5, col: '#11161d' },
+        { y: -9.3, col: '#0a0d12' },
+      ];
+      for (const rd of ribDepths) {
+        const rib = new THREE.Mesh(
+          new THREE.TorusGeometry(1.96, 0.11, 8, 28),
+          applyPitStencil(new THREE.MeshBasicMaterial({ color: rd.col }))
+        );
+        rib.rotation.x = Math.PI / 2;
+        rib.position.y = rd.y;
+        rib.renderOrder = 12;
+        rib.frustumCulled = false;
+        subterraneanPitGroup.add(rib);
       }
-      group.add(shaftRingGrp);
+
+      // 4 Vertical Matte-Steel Umbilical & Launch Guide Rails descending straight into the flame trench
+      const guideRailMat = applyPitStencil(new THREE.MeshBasicMaterial({ color: '#1b222c' }));
+      const guideRailGeo = new THREE.BoxGeometry(0.18, SHAFT_DEPTH - 0.35, 0.22);
+      for (let ri = 0; ri < 4; ri++) {
+        const ang = (ri / 4) * Math.PI * 2 + Math.PI / 4;
+        const rail = new THREE.Mesh(guideRailGeo, guideRailMat);
+        rail.position.set(Math.cos(ang) * 1.9, 0.99 - SHAFT_DEPTH * 0.5, Math.sin(ang) * 1.9);
+        rail.rotation.y = -ang;
+        rail.renderOrder = 12;
+        rail.frustumCulled = false;
+        subterraneanPitGroup.add(rail);
+      }
+
+      // 3 Descending Tiers of Iconic Segmented Glowing Signal-Crimson Launch Rings (y = +0.58, -2.45, -5.90)
+      applyPitStencil(shaftRingMat);
+      const shaftRingMidMat = applyPitStencil(
+        new THREE.MeshStandardMaterial({
+          color: '#d91f42',
+          emissive: '#c81d3c',
+          emissiveIntensity: 1.7,
+          roughness: 0.22,
+        })
+      );
+      const shaftRingDeepMat = applyPitStencil(
+        new THREE.MeshStandardMaterial({
+          color: '#9e1730',
+          emissive: '#8f132a',
+          emissiveIntensity: 1.0,
+          roughness: 0.28,
+        })
+      );
+      const ringTiers: Array<{ y: number; mat: THREE.MeshStandardMaterial }> = [
+        { y: 0.58, mat: shaftRingMat },
+        { y: -2.45, mat: shaftRingMidMat },
+        { y: -5.9, mat: shaftRingDeepMat },
+      ];
+      for (const tier of ringTiers) {
+        const segGeo = new THREE.BoxGeometry(0.1, 0.14, 1.12);
+        for (let si = 0; si < 8; si++) {
+          const ang = (si / 8) * Math.PI * 2;
+          const seg = new THREE.Mesh(segGeo, tier.mat);
+          seg.position.set(Math.cos(ang) * 1.92, tier.y, Math.sin(ang) * 1.92);
+          seg.rotation.y = -ang;
+          seg.renderOrder = 12;
+          seg.frustumCulled = false;
+          subterraneanPitGroup.add(seg);
+        }
+      }
+
+      // Pass 4 (renderOrder 13): Full Subterranean Upright MIDA-01 Booster Stack seated deep inside the shaft!
+      const subterraneanMissileGrp = new THREE.Group();
+      subterraneanMissileGrp.position.y = 0.12;
+      subterraneanMissileGrp.userData.dynamic = true;
+
+      const subBodyMat = applyPitStencil(
+        new THREE.MeshStandardMaterial({
+          map: createMidaMissileHullTexture(),
+          roughness: 0.34,
+          metalness: 0.22,
+        })
+      );
+      const subDarkMat = applyPitStencil(new THREE.MeshBasicMaterial({ color: '#141920' }));
+      const subSteelMat = applyPitStencil(new THREE.MeshBasicMaterial({ color: '#27303c' }));
+      const subLimeMat = applyPitStencil(new THREE.MeshBasicMaterial({ color: '#8eb314' }));
+
+      // Main 6.4m cylindrical MIDA-01 booster fuselage descending from y = +0.02 down to y = -6.38m
+      const subFuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 6.4, 24), subBodyMat);
+      subFuselage.position.y = -3.18;
+      subFuselage.renderOrder = 13;
+      subFuselage.frustumCulled = false;
+      subterraneanMissileGrp.add(subFuselage);
+
+      // Dark carbon interstage coupling collars along the booster
+      for (const cy of [-0.6, -2.7, -5.6]) {
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.24, 20), subDarkMat);
+        collar.position.y = cy;
+        collar.renderOrder = 13;
+        collar.frustumCulled = false;
+        subterraneanMissileGrp.add(collar);
+      }
+
+      // 4 Folded Cruciform Tail Fins tucked tightly inside the underground shaft
+      for (let fi = 0; fi < 4; fi++) {
+        const ang = (fi / 4) * Math.PI * 2;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.85, 0.62), subSteelMat);
+        fin.position.set(Math.cos(ang) * 0.88, -5.55, Math.sin(ang) * 0.88);
+        fin.rotation.y = -ang;
+        fin.renderOrder = 13;
+        fin.frustumCulled = false;
+        subterraneanMissileGrp.add(fin);
+
+        const finTip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.16), subLimeMat);
+        finTip.position.set(Math.cos(ang) * 1.12, -4.85, Math.sin(ang) * 1.12);
+        finTip.rotation.y = -ang;
+        finTip.renderOrder = 13;
+        finTip.frustumCulled = false;
+        subterraneanMissileGrp.add(finTip);
+      }
+
+      // Recessed Bell Rocket Engine Nozzle hovering above the flame trench
+      const subNozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.64, 0.92, 18), subDarkMat);
+      subNozzle.position.y = -6.82;
+      subNozzle.renderOrder = 13;
+      subNozzle.frustumCulled = false;
+      subterraneanMissileGrp.add(subNozzle);
+
+      subterraneanPitGroup.add(subterraneanMissileGrp);
+      group.add(subterraneanPitGroup);
 
       // 5. Massive Heavy Twin-Leaf Sliding Armored Blast Hatch Doors (dynamic groups! Closed = ±1.46, Open = ±2.96)
       // Standing in front of the chevron ramp (-Z looking toward +Z), +X is LEFT ("MS-" + zebra) and -X is RIGHT ("01" + orange MIDA)!
@@ -20412,11 +20641,23 @@ export class WorldRenderer {
         missileRig.add(vGrp);
       }
 
+      // Render upper peeking warhead nosecone at renderOrder = 14 so it depth-sorts cleanly
+      // in front of the 13.4m subterranean shaft walls & booster while still being occluded by the collar & closed doors!
+      missileRig.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          obj.renderOrder = 14;
+        }
+      });
+
       missileRig.userData.siloRig = {
         blastDoorL,
         blastDoorR,
         localBeaconMat,
         shaftRingMat,
+        shaftRingMidMat,
+        shaftRingDeepMat,
+        subterraneanPitGroup,
+        subterraneanMissileGrp,
         localWarheadMat,
         siloLaunchFx,
         shaftFlame,
