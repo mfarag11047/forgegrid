@@ -558,7 +558,8 @@ export class FirstPersonController {
       nextY,
       nextZ,
       this.velocityY,
-      wasOnGround
+      wasOnGround,
+      dt
     );
 
     this.position.set(resolved.x, resolved.y, resolved.z);

@@ -50,6 +50,20 @@ export const PLAYER_EYE_HEIGHT = 1.7;
 export const PLAYER_HEIGHT = 1.85;
 const STEP_TOLERANCE = 0.42; // auto-climbable 0.25m POI stairs + clean landing on belts, crates, boulders & low ledges
 const DOWNHILL_SNAP_MAX = 0.72; // keeps player smoothly glued to steeper downhill slopes so jumping always works
+/** Maximum walkable terrain slope angle in degrees (48°: allows reasonably steep hills while blocking extreme cliff walls). */
+export const MAX_WALKABLE_TERRAIN_SLOPE_DEG = 48;
+/** tan(48°) ≈ 1.1106 — terrain steeper than this blocks uphill traversal on foot. */
+export const MAX_WALKABLE_TERRAIN_SLOPE = Math.tan((MAX_WALKABLE_TERRAIN_SLOPE_DEG * Math.PI) / 180);
+/** Small hysteresis margin (~49°) above MAX_WALKABLE_TERRAIN_SLOPE before gravity slides the player downhill off sheer rock. */
+const STEEP_TERRAIN_SLIDE_SLOPE = MAX_WALKABLE_TERRAIN_SLOPE + 0.04;
+
+/** Evaluates analytic terrain gradient and slope magnitude (`tan(angle)`) around the player's footprint. */
+export function sampleTerrainSlope(x: number, z: number): { gradX: number; gradZ: number; slope: number } {
+  const eps = 0.4;
+  const gradX = (getTerrainHeight(x + eps, z) - getTerrainHeight(x - eps, z)) / (2 * eps);
+  const gradZ = (getTerrainHeight(x, z + eps) - getTerrainHeight(x, z - eps)) / (2 * eps);
+  return { gradX, gradZ, slope: Math.hypot(gradX, gradZ) };
+}
 
 export interface OBBCollider {
   cx: number;
@@ -1132,10 +1146,142 @@ export interface PlayerMotionResult {
   onGround: boolean;
 }
 
+/** Evaluates the highest walkable non-terrain support surface (foundations, ramps, buildings, stairs, bridges, boulders). */
+function computeNonTerrainSupportY(
+  px: number,
+  pz: number,
+  prevFeetY: number,
+  feetY: number,
+  obbs: readonly OBBCollider[],
+  nearbyRamps: readonly StructureEntity[],
+  nearbyStairs: readonly WorldStairVolume[],
+  cylinders: readonly CylinderCollider[]
+): number {
+  let structY = -Infinity;
+
+  for (const obb of obbs) {
+    if (isCircleOverOBB(px, pz, PLAYER_RADIUS * 0.9, obb)) {
+      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY <= obb.maxY + 0.12) {
+        structY = Math.max(structY, obb.maxY);
+      }
+    }
+  }
+
+  // Smooth continuous ramp climbing & descending across chained 26.6° Ramps (4m × 2m)
+  for (const ramp of nearbyRamps) {
+    const { cx: rx, cz: rz } = getStructureWorldCenter(ramp.gx, ramp.gz);
+    const margin = STRUCTURE_HALF + PLAYER_RADIUS * 0.55;
+    if (Math.abs(px - rx) <= margin && Math.abs(pz - rz) <= margin) {
+      const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
+      if (prevFeetY >= rampY - 0.65 && feetY <= rampY + 0.45) {
+        structY = Math.max(structY, rampY);
+      }
+    }
+  }
+
+  // Smooth continuous walking up & down exterior factory machine staircases (Orbital Uplink, Manufacturer, Fission Reactor)
+  for (const st of nearbyStairs) {
+    const stairY = sampleWorldStairY(st, px, pz);
+    if (stairY !== null && prevFeetY >= stairY - 0.65 && feetY <= stairY + 0.45) {
+      structY = Math.max(structY, stairY);
+    }
+  }
+
+  for (const cyl of cylinders) {
+    const distSq = (px - cyl.x) * (px - cyl.x) + (pz - cyl.z) * (pz - cyl.z);
+    const standR = cyl.radius + PLAYER_RADIUS * 0.65;
+    if (distSq < standR * standR && cyl.maxY < getTerrainHeight(cyl.x, cyl.z) + 4) {
+      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY <= cyl.maxY + 0.12) {
+        structY = Math.max(structY, cyl.maxY);
+      }
+    }
+  }
+
+  return structY;
+}
+
+/** Resolves horizontal circle push-out against OBBs, sloped ramps, and tree/boulder cylinders. */
+function pushOutHorizontalObstacles(
+  startX: number,
+  startZ: number,
+  prevX: number,
+  prevZ: number,
+  prevFeetY: number,
+  feetY: number,
+  activeStairTopY: number,
+  obbs: readonly OBBCollider[],
+  nearbyRamps: readonly StructureEntity[],
+  cylinders: readonly CylinderCollider[],
+  passes = 2
+): { x: number; z: number } {
+  let px = startX;
+  let pz = startZ;
+
+  for (let pass = 0; pass < passes; pass++) {
+    for (const obb of obbs) {
+      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY >= obb.maxY - STEP_TOLERANCE) {
+        continue;
+      }
+      if (activeStairTopY > -Infinity && obb.maxY <= activeStairTopY + 0.18 && feetY >= activeStairTopY - 1.35) {
+        continue;
+      }
+      if (feetY >= obb.maxY || feetY + PLAYER_HEIGHT <= obb.minY) continue;
+      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, obb);
+      px = pushed.x;
+      pz = pushed.z;
+    }
+
+    for (const ramp of nearbyRamps) {
+      const rampMinY = ramp.level * FLOOR_HEIGHT;
+      const rampSurfaceY = getRampSurfaceYAtPoint(ramp, px, pz);
+      if (prevFeetY >= rampSurfaceY - 0.55) continue;
+      if (feetY >= rampSurfaceY || feetY + PLAYER_HEIGHT <= rampMinY) continue;
+      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, {
+        cx: ramp.gx * TILE_SIZE,
+        cz: ramp.gz * TILE_SIZE,
+        halfX: TILE_SIZE * 0.5,
+        halfZ: TILE_SIZE * 0.5,
+        rotY: 0,
+        minY: rampMinY,
+        maxY: rampMinY + FLOOR_HEIGHT,
+      });
+      px = pushed.x;
+      pz = pushed.z;
+    }
+
+    for (const cyl of cylinders) {
+      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY >= cyl.maxY - STEP_TOLERANCE) {
+        continue;
+      }
+      if (feetY >= cyl.maxY || feetY + PLAYER_HEIGHT <= cyl.minY) continue;
+      const dx = px - cyl.x;
+      const dz = pz - cyl.z;
+      const minDist = PLAYER_RADIUS + cyl.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        if (distSq > 1e-8) {
+          const dist = Math.sqrt(distSq);
+          const overlap = minDist - dist;
+          px += (dx / dist) * overlap;
+          pz += (dz / dist) * overlap;
+        } else {
+          const bdx = prevX - cyl.x || 1;
+          const bdz = prevZ - cyl.z;
+          const len = Math.hypot(bdx, bdz) || 1;
+          px = cyl.x + (bdx / len) * minDist;
+          pz = cyl.z + (bdz / len) * minDist;
+        }
+      }
+    }
+  }
+
+  return { x: px, z: pz };
+}
+
 /**
  * Resolves physical player collisions against:
- * - Rolling Tau Ceti hills (with downhill ground snapping so movement is smooth and jump always works)
- * - Steep outer mountain cliff walls (smooth sideways sliding, never invisible brick stops on normal hills)
+ * - Rolling Tau Ceti hills (walkable up to 48°, with downhill ground snapping so movement is smooth and jump always works)
+ * - Extreme steep terrain cliffs (> 48°: frame-rate independent uphill blocking, contour sliding & gravity slide-off)
  * - Placed factory buildings (exact AABBs, jumpable tops)
  * - Frontier Marathon outposts, stacked crates, hydro pontoons & valley monoliths (exact rotated OBBs)
  * - Standing tree trunks & streamed boulders (smooth cylinder sliding + jumpable boulders)
@@ -1149,10 +1295,12 @@ export function resolvePlayerCollisions(
   nextEyeY: number,
   nextZ: number,
   velocityY: number,
-  wasOnGround: boolean
+  wasOnGround: boolean,
+  dt = 1 / 60
 ): PlayerMotionResult {
   let px = nextX;
   let pz = nextZ;
+  const safeDt = Math.max(0.001, Math.min(0.05, dt));
 
   const prevFeetY = prevEyeY - PLAYER_EYE_HEIGHT;
   let feetY = nextEyeY - PLAYER_EYE_HEIGHT;
@@ -1163,28 +1311,6 @@ export function resolvePlayerCollisions(
     const scale = WORLD_PLAYABLE_RADIUS / distFromOrigin;
     px *= scale;
     pz *= scale;
-  }
-
-  // Smooth sideways cliff sliding ONLY on genuine sheer mountain walls (> ~61.5°) when actually pressed against
-  // ground higher than the player's jump/step clearance (never blocks normal hills, terrace slopes, jumps, or foundations!)
-  const eps = 0.8;
-  const terrainAtPrev = getTerrainHeight(prevX, prevZ);
-  const terrainAtNext = getTerrainHeight(px, pz);
-  const gradX = (getTerrainHeight(px + eps, pz) - getTerrainHeight(px - eps, pz)) / (2 * eps);
-  const gradZ = (getTerrainHeight(px, pz + eps) - getTerrainHeight(px, pz - eps)) / (2 * eps);
-  const slope = Math.hypot(gradX, gradZ);
-  const elevatedAboveGround = prevFeetY > terrainAtPrev + 0.35 || (!wasOnGround && feetY >= terrainAtNext - 0.55);
-  if (slope > 1.85 && !elevatedAboveGround && terrainAtNext > feetY + 0.58) {
-    const mvx = px - prevX;
-    const mvz = pz - prevZ;
-    const nx = gradX / slope;
-    const nz = gradZ / slope;
-    const uphillDot = mvx * nx + mvz * nz;
-    if (uphillDot > 0) {
-      // Remove only the uphill component so the player slides cleanly along sheer mountain faces
-      px -= nx * uphillDot;
-      pz -= nz * uphillDot;
-    }
   }
 
   // 1. Gather nearby OBBs (buildings + enterable POI structures + valley monoliths + salvage props)
@@ -1338,6 +1464,82 @@ export function resolvePlayerCollisions(
     }
   }
 
+  // 2b. Steep terrain cliff blocking & smooth contour sliding (frame-rate independent!)
+  // Walkable hills up to 48° climb freely; sheer cliffs (> 48°) block uphill walking and slide sideways cleanly.
+  // Never interferes when supported by a structure (foundation, ramp, building, stair, bridge, boulder)
+  // or when jumping/jetpacking clear above the terrain surface.
+  const terrainAtPrev = getTerrainHeight(prevX, prevZ);
+  const prevStructY = computeNonTerrainSupportY(
+    prevX,
+    prevZ,
+    prevFeetY,
+    prevFeetY,
+    obbs,
+    nearbyRamps,
+    nearbyStairs,
+    cylinders
+  );
+  const nextStructY = computeNonTerrainSupportY(
+    px,
+    pz,
+    prevFeetY,
+    feetY,
+    obbs,
+    nearbyRamps,
+    nearbyStairs,
+    cylinders
+  );
+  const onNonTerrainSurface =
+    (prevStructY > -Infinity && prevStructY >= terrainAtPrev - 0.15 && prevFeetY >= prevStructY - 0.35) ||
+    (nextStructY > -Infinity && nextStructY >= getTerrainHeight(px, pz) - 0.15);
+
+  if (!onNonTerrainSurface) {
+    const startSupportY = Math.max(prevFeetY, terrainAtPrev);
+    for (let pass = 0; pass < 2; pass++) {
+      const mvx = px - prevX;
+      const mvz = pz - prevZ;
+      const moveDist = Math.hypot(mvx, mvz);
+      if (moveDist < 1e-5) break;
+
+      const terrainAtNext = getTerrainHeight(px, pz);
+      // Only block when feet are actually contacting/entering the steep terrain (not soaring clear above it)
+      if (feetY > terrainAtNext + 0.1) break;
+
+      const nextSlope = sampleTerrainSlope(px, pz);
+      const midSlope = sampleTerrainSlope((prevX + px) * 0.5, (prevZ + pz) * 0.5);
+      const steepInfo = midSlope.slope > nextSlope.slope ? midSlope : nextSlope;
+      const stepSlope = (terrainAtNext - terrainAtPrev) / moveDist;
+
+      if (steepInfo.slope > MAX_WALKABLE_TERRAIN_SLOPE || stepSlope > MAX_WALKABLE_TERRAIN_SLOPE) {
+        if (steepInfo.slope > 1e-5) {
+          const nx = steepInfo.gradX / steepInfo.slope;
+          const nz = steepInfo.gradZ / steepInfo.slope;
+          const uphillDot = mvx * nx + mvz * nz;
+          if (uphillDot > 0) {
+            px -= nx * uphillDot;
+            pz -= nz * uphillDot;
+          } else {
+            break;
+          }
+        }
+      } else {
+        break;
+      }
+    }
+
+    // Anti-wiggle guard for concave cliff corners: never let sideways sliding creep upward on unwalkable cliffs
+    const postSlideTerrainY = getTerrainHeight(px, pz);
+    const postSlideSlope = sampleTerrainSlope(px, pz);
+    if (
+      feetY <= postSlideTerrainY + 0.1 &&
+      postSlideSlope.slope > MAX_WALKABLE_TERRAIN_SLOPE &&
+      postSlideTerrainY > startSupportY + 0.02
+    ) {
+      px = prevX;
+      pz = prevZ;
+    }
+  }
+
   // 3. Horizontal collision push-out (2 iterations for silky corner sliding)
   // Pre-check if player is currently climbing/descending a machine exterior staircase so the adjacent
   // deck wall does not block stepping cleanly onto the stair landing.
@@ -1349,115 +1551,124 @@ export function resolvePlayerCollisions(
     }
   }
 
-  for (let pass = 0; pass < 2; pass++) {
-    for (const obb of obbs) {
-      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY >= obb.maxY - STEP_TOLERANCE) {
-        continue;
-      }
-      if (activeStairTopY > -Infinity && obb.maxY <= activeStairTopY + 0.18 && feetY >= activeStairTopY - 1.35) {
-        continue;
-      }
-      if (feetY >= obb.maxY || feetY + PLAYER_HEIGHT <= obb.minY) continue;
-      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, obb);
-      px = pushed.x;
-      pz = pushed.z;
-    }
+  const pushedHoriz = pushOutHorizontalObstacles(
+    px,
+    pz,
+    prevX,
+    prevZ,
+    prevFeetY,
+    feetY,
+    activeStairTopY,
+    obbs,
+    nearbyRamps,
+    cylinders,
+    2
+  );
+  px = pushedHoriz.x;
+  pz = pushedHoriz.z;
 
-    for (const ramp of nearbyRamps) {
-      const rampMinY = ramp.level * FLOOR_HEIGHT;
-      const rampSurfaceY = getRampSurfaceYAtPoint(ramp, px, pz);
-      if (prevFeetY >= rampSurfaceY - 0.55) continue;
-      if (feetY >= rampSurfaceY || feetY + PLAYER_HEIGHT <= rampMinY) continue;
-      const pushed = pushCircleOutOfOBB(px, pz, PLAYER_RADIUS, {
-        cx: ramp.gx * TILE_SIZE,
-        cz: ramp.gz * TILE_SIZE,
-        halfX: TILE_SIZE * 0.5,
-        halfZ: TILE_SIZE * 0.5,
-        rotY: 0,
-        minY: rampMinY,
-        maxY: rampMinY + FLOOR_HEIGHT,
-      });
-      px = pushed.x;
-      pz = pushed.z;
-    }
-
-    for (const cyl of cylinders) {
-      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY >= cyl.maxY - STEP_TOLERANCE) {
-        continue;
-      }
-      if (feetY >= cyl.maxY || feetY + PLAYER_HEIGHT <= cyl.minY) continue;
-      const dx = px - cyl.x;
-      const dz = pz - cyl.z;
-      const minDist = PLAYER_RADIUS + cyl.radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist) {
-        if (distSq > 1e-8) {
-          const dist = Math.sqrt(distSq);
-          const overlap = minDist - dist;
-          px += (dx / dist) * overlap;
-          pz += (dz / dist) * overlap;
-        } else {
-          const bdx = prevX - cyl.x || 1;
-          const bdz = prevZ - cyl.z;
-          const len = Math.hypot(bdx, bdz) || 1;
-          px = cyl.x + (bdx / len) * minDist;
-          pz = cyl.z + (bdz / len) * minDist;
-        }
-      }
-    }
-  }
-
-  // 4. Vertical terrain + machine/crate/boulder top landing + downhill ground snapping!
-  let supportY = getTerrainHeight(px, pz);
-
-  for (const obb of obbs) {
-    if (isCircleOverOBB(px, pz, PLAYER_RADIUS * 0.9, obb)) {
-      if (prevFeetY >= obb.maxY - STEP_TOLERANCE && feetY <= obb.maxY + 0.12) {
-        supportY = Math.max(supportY, obb.maxY);
-      }
-    }
-  }
-
-  // Smooth continuous ramp climbing & descending across chained 26.6° Ramps (4m × 2m)
-  for (const ramp of nearbyRamps) {
-    const { cx: rx, cz: rz } = getStructureWorldCenter(ramp.gx, ramp.gz);
-    const margin = STRUCTURE_HALF + PLAYER_RADIUS * 0.55;
-    if (Math.abs(px - rx) <= margin && Math.abs(pz - rz) <= margin) {
-      const rampY = getRampSurfaceYAtPoint(ramp, px, pz);
-      if (prevFeetY >= rampY - 0.65 && feetY <= rampY + 0.45) {
-        supportY = Math.max(supportY, rampY);
-      }
-    }
-  }
-
-  // Smooth continuous walking up & down exterior factory machine staircases (Orbital Uplink, Manufacturer, Fission Reactor)
-  for (const st of nearbyStairs) {
-    const stairY = sampleWorldStairY(st, px, pz);
-    if (stairY !== null && prevFeetY >= stairY - 0.65 && feetY <= stairY + 0.45) {
-      supportY = Math.max(supportY, stairY);
-    }
-  }
-
-  for (const cyl of cylinders) {
-    const distSq = (px - cyl.x) * (px - cyl.x) + (pz - cyl.z) * (pz - cyl.z);
-    const standR = cyl.radius + PLAYER_RADIUS * 0.65;
-    if (distSq < standR * standR && cyl.maxY < getTerrainHeight(cyl.x, cyl.z) + 4) {
-      if (prevFeetY >= cyl.maxY - STEP_TOLERANCE && feetY <= cyl.maxY + 0.12) {
-        supportY = Math.max(supportY, cyl.maxY);
-      }
-    }
-  }
+  // 4. Vertical terrain + machine/crate/boulder top landing + steep cliff gravity slide-off + downhill ground snapping!
+  let terrainY = getTerrainHeight(px, pz);
+  let structSupportY = computeNonTerrainSupportY(
+    px,
+    pz,
+    prevFeetY,
+    feetY,
+    obbs,
+    nearbyRamps,
+    nearbyStairs,
+    cylinders
+  );
+  let supportY = Math.max(terrainY, structSupportY);
+  const supportedByRawTerrain = terrainY > structSupportY + 0.01;
+  const finalSlope = supportedByRawTerrain ? sampleTerrainSlope(px, pz) : { gradX: 0, gradZ: 0, slope: 0 };
+  const onSteepTerrain = supportedByRawTerrain && finalSlope.slope > STEEP_TERRAIN_SLIDE_SLOPE;
 
   let onGround = false;
   let nextVelY = velocityY;
 
-  if (feetY <= supportY) {
-    // Landed on terrain / machine / boulder
-    feetY = supportY;
-    nextVelY = 0;
-    onGround = true;
-  } else if (wasOnGround && velocityY <= 0 && feetY - supportY <= DOWNHILL_SNAP_MAX) {
-    // Smooth downhill ground-snap: keeps player planted when sprinting downhill (no shaking, jump always works!)
+  if (feetY <= supportY + (onSteepTerrain ? 0.08 : 0)) {
+    if (onSteepTerrain) {
+      // Unwalkable steep cliff face (> ~49°): deny ground-jumping (onGround = false) and slide smoothly downhill
+      // along the 3D incline whenever not actively rising via jump/jetpack thrust!
+      if (velocityY <= 0.1 && finalSlope.slope > 1e-5) {
+        const nx = finalSlope.gradX / finalSlope.slope;
+        const nz = finalSlope.gradZ / finalSlope.slope;
+        const steepFactor = Math.min(1, (finalSlope.slope - MAX_WALKABLE_TERRAIN_SLOPE) / 1.8);
+        const slideAlongSlopeSpeed = 5.0 + steepFactor * 9.0; // 5 m/s near 49° up to 14 m/s on sheer 80° cliffs
+        const cosTheta = 1 / Math.sqrt(1 + finalSlope.slope * finalSlope.slope);
+        const slideHoriz = slideAlongSlopeSpeed * cosTheta * safeDt;
+        let slideX = px - nx * slideHoriz;
+        let slideZ = pz - nz * slideHoriz;
+
+        const slideDist = Math.hypot(slideX, slideZ);
+        if (slideDist > WORLD_PLAYABLE_RADIUS) {
+          const scale = WORLD_PLAYABLE_RADIUS / slideDist;
+          slideX *= scale;
+          slideZ *= scale;
+        }
+
+        const slidPushed = pushOutHorizontalObstacles(
+          slideX,
+          slideZ,
+          px,
+          pz,
+          prevFeetY,
+          feetY,
+          activeStairTopY,
+          obbs,
+          nearbyRamps,
+          cylinders,
+          1
+        );
+        px = slidPushed.x;
+        pz = slidPushed.z;
+
+        terrainY = getTerrainHeight(px, pz);
+        structSupportY = computeNonTerrainSupportY(
+          px,
+          pz,
+          prevFeetY,
+          feetY,
+          obbs,
+          nearbyRamps,
+          nearbyStairs,
+          cylinders
+        );
+        supportY = Math.max(terrainY, structSupportY);
+        if (feetY <= supportY + 0.35) {
+          feetY = supportY;
+        }
+
+        const landedOnWalkable =
+          structSupportY >= terrainY - 0.01 || sampleTerrainSlope(px, pz).slope <= MAX_WALKABLE_TERRAIN_SLOPE;
+        if (landedOnWalkable && feetY <= supportY + 0.02) {
+          feetY = supportY;
+          nextVelY = 0;
+          onGround = true;
+        } else {
+          onGround = false;
+          // Keep downward velocity smoothly bounded while sliding along rock so short slides don't trigger false fall thuds
+          nextVelY = Math.max(velocityY, -3.2);
+        }
+      } else {
+        // Actively lifting off a cliff via jetpack/jump
+        feetY = Math.max(feetY, supportY);
+        onGround = false;
+      }
+    } else {
+      // Landed cleanly on walkable terrain / machine / foundation / boulder
+      feetY = supportY;
+      nextVelY = 0;
+      onGround = true;
+    }
+  } else if (
+    wasOnGround &&
+    velocityY <= 0 &&
+    !onSteepTerrain &&
+    feetY - supportY <= DOWNHILL_SNAP_MAX
+  ) {
+    // Smooth downhill ground-snap on walkable slopes (keeps player planted when sprinting downhill, jump always works!)
     feetY = supportY;
     nextVelY = 0;
     onGround = true;
