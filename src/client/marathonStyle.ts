@@ -6527,3 +6527,135 @@ export function createTS01BayDeckTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+// ============================================================================
+// MAGLEV UNIRAIL LOGISTICS — TR-03 LIQUID TANKER CAR SUPERGRAPHIC TEXTURES
+// Matches .agents/style-references/concept_tr03_maglev_liquid_car.jpg 1:1
+// ============================================================================
+
+/**
+ * Generates the side curved supergraphic decal texture for the TR-03 Bio-Teal Pressurized Fluid Tanker:
+ * - Front bay: giant bold charcoal-black "TR-03" stencil + dark pill badge "NUCALORIC // FLUID" + "+" crosshair
+ * - Rear bay: crisp dark diagonal hash-stripe vent ticks + micro dot-matrix telemetry cluster + "+" crosshair
+ * - Center bay: clean dark horizontal equatorial accent line joining into the vertical fluid sight gauge
+ */
+export function createTR03TankFlankTexture(frontOnLeft = true): THREE.CanvasTexture {
+  const key = `tr03_tank_flank_v1_${frontOnLeft ? 'L' : 'R'}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Transparent background so curved decal plates blend invisibly onto the glossy Bio-Teal cylinder!
+  ctx.clearRect(0, 0, W, H);
+
+  // Match the two 3D Chalk-White clamping bands at z = ±1.62 along the 6.44m cylindrical barrel (~24% from each end)
+  const bay1End = Math.round(W * 0.24);
+  const bay2End = Math.round(W * 0.76);
+  const frontStart = frontOnLeft ? 0 : bay2End;
+  const frontW = frontOnLeft ? bay1End : W - bay2End;
+  const rearStart = frontOnLeft ? bay2End : 0;
+  const rearW = frontOnLeft ? W - bay2End : bay1End;
+
+  // 1. Dark horizontal equatorial accent bar running cleanly through center bay (Panel 02!)
+  ctx.fillStyle = '#18242b';
+  ctx.fillRect(bay1End, Math.round(H * 0.56), bay2End - bay1End, 18);
+
+  // 2. Giant crisp charcoal-black "TR-03" + "NUCALORIC // FLUID" dark pill badge cleanly centered in the open front bay!
+  const fCenterX = frontOnLeft ? frontStart + frontW * 0.46 : frontStart + frontW * 0.54;
+  ctx.fillStyle = '#152026';
+  ctx.font = '900 76px "Arial Black", Impact, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TR-03', fCenterX, H * 0.41);
+
+  // Dark pill badge bearing crisp light-teal "NUCALORIC // FLUID"
+  const badgeW = 204;
+  const badgeH = 34;
+  ctx.fillStyle = '#18242b';
+  ctx.fillRect(fCenterX - badgeW * 0.5, H * 0.67 - badgeH * 0.5, badgeW, badgeH);
+  ctx.fillStyle = '#a7fff5';
+  ctx.font = '800 16px Consolas, "Courier New", monospace';
+  ctx.fillText('NUCALORIC // FLUID', fCenterX, H * 0.67 + 1);
+
+  // 3. Rear bay: crisp dark angled diagonal slash stripes (matching Panel 01 & 02!) + micro dot-matrix cluster
+  ctx.fillStyle = '#18242b';
+  const hashY = Math.round(H * 0.54);
+  const hashH = 32;
+  const hashStart = frontOnLeft ? bay2End + 28 : bay1End - 186;
+  for (let i = 0; i < 5; i++) {
+    const hx = hashStart + i * 28;
+    ctx.beginPath();
+    ctx.moveTo(hx, hashY + hashH);
+    ctx.lineTo(hx + 12, hashY + hashH);
+    ctx.lineTo(hx + 26, hashY);
+    ctx.lineTo(hx + 14, hashY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  drawMicroDotCluster(ctx, rearStart + rearW * 0.35, 34, 6, 2, 7, 'rgba(20, 32, 38, 0.55)', 31);
+
+  // 4. Clean "+" registration crosshairs (Panel 01 & 02)
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = 'rgba(20, 32, 38, 0.72)';
+    ctx.fillRect(px - 11, py - 2.5, 22, 5);
+    ctx.fillRect(px - 2.5, py - 11, 5, 22);
+  };
+  drawPlus(frontStart + 46, 52);
+  drawPlus(rearStart + rearW - 46, H - 48);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the luminous illuminated vertical fluid-level sight gauge texture for TR-03's side recessed window.
+ */
+export function createTR03SightGaugeTexture(): THREE.CanvasTexture {
+  const key = 'tr03_sight_gauge_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 64;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark inner glass chamber background
+  ctx.fillStyle = '#0c1c24';
+  ctx.fillRect(0, 0, W, H);
+
+  // Glowing electric cyan liquid column filling ~72% with blinding white-cyan top meniscus!
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.0, '#102935');
+  grad.addColorStop(0.24, '#133946');
+  grad.addColorStop(0.28, '#e6ffff');
+  grad.addColorStop(0.36, '#5cfcf0');
+  grad.addColorStop(0.72, '#18d8c0');
+  grad.addColorStop(1.0, '#0da59a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(10, 10, W - 20, H - 20);
+
+  // Crisp subtle tick marks along sight glass edges
+  ctx.fillStyle = 'rgba(10, 24, 32, 0.45)';
+  for (let ty = 32; ty < H - 24; ty += 28) {
+    ctx.fillRect(10, ty, 10, 3);
+    ctx.fillRect(W - 20, ty, 10, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}

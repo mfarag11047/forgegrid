@@ -154,6 +154,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     targetSpec.startsWith('prop:') ||
     targetSpec === 'train_locomotive' ||
     targetSpec === 'train_solid_car' ||
+    targetSpec === 'train_liquid_car' ||
     targetSpec === 'train_station'
   ) {
     const propKind = (targetSpec.startsWith('prop:') ? targetSpec.slice(5) : targetSpec) as
@@ -162,6 +163,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       | 'missile_uesc'
       | 'train_locomotive'
       | 'train_solid_car'
+      | 'train_liquid_car'
       | 'train_station';
     const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
     const propMeta: Record<string, { code: string; name: string }> = {
@@ -170,6 +172,7 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       missile_uesc: { code: 'UESC-01', name: 'UESC Hostile Strategic Missile' },
       train_locomotive: { code: 'TR-01', name: 'TRAXUS Maglev Unirail Locomotive' },
       train_solid_car: { code: 'TR-02', name: 'TRAXUS Maglev Solid Cargo Car' },
+      train_liquid_car: { code: 'TR-03', name: 'NUCALORIC Maglev Liquid Tanker Car' },
       train_station: { code: 'TS-01', name: 'TRAXUS Maglev Freight Station' },
     };
     codeBadge = propMeta[propKind]?.code ?? 'PROP';
