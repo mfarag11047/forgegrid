@@ -12,6 +12,7 @@ import {
   stepJetpack,
 } from '../shared/jetpack';
 import { Dir, ItemId, StructureType, WorldState } from '../shared/types';
+import { getWaterSurfaceAt, WaterBodyKind } from '../shared/worldGen';
 import {
   getZiplineCableEndpoints,
   sampleZiplineCablePoint,
@@ -51,6 +52,23 @@ export interface TargetTile {
   hitZ?: number;
 }
 
+export interface PlayerWaterState {
+  /** True whenever player's feet are submerged at least 4cm below a water surface (and not dry on a deck/foundation). */
+  inWater: boolean;
+  /** True while actively swimming/buoyant in chest-deep or deeper water. */
+  isSwimming: boolean;
+  /** True whenever the camera eye is below the water surface plane. */
+  isUnderwater: boolean;
+  /** World Y of the active water surface (or null when dry). */
+  surfaceY: number | null;
+  /** Submersion depth of player feet below `surfaceY` in meters (0 when dry). */
+  depth: number;
+  /** Water body type for underwater tint, caustic coloration & audio. */
+  kind: WaterBodyKind | null;
+  /** Instantaneous splash impulse (`0..1`) on the exact frame the player splashes into or leaps out of water. */
+  splashImpulse: number;
+}
+
 /**
  * First-person camera controller + ground-grid raycaster.
  * Supports PointerLock AND right-click drag / arrow keys fallback so previewing inside any browser pane is effortless.
@@ -62,6 +80,20 @@ export class FirstPersonController {
 
   private velocityY = 0;
   private onGround = true;
+  private inSwimMode = false;
+  private swimVelX = 0;
+  private swimVelZ = 0;
+  private swimBobTime = 0;
+  private prevInWater = false;
+  public waterState: PlayerWaterState = {
+    inWater: false,
+    isSwimming: false,
+    isUnderwater: false,
+    surfaceY: null,
+    depth: 0,
+    kind: null,
+    splashImpulse: 0,
+  };
   private activeLadder: WorldLadder | null = null;
   private ladderCooldown = 0;
   private activeZiplineId: string | null = null;
@@ -215,6 +247,19 @@ export class FirstPersonController {
     this.pitch = pitch;
     this.velocityY = 0;
     this.onGround = false;
+    this.inSwimMode = false;
+    this.swimVelX = 0;
+    this.swimVelZ = 0;
+    this.prevInWater = false;
+    this.waterState = {
+      inWater: false,
+      isSwimming: false,
+      isUnderwater: false,
+      surfaceY: null,
+      depth: 0,
+      kind: null,
+      splashImpulse: 0,
+    };
     this.activeLadder = null;
     this.ladderCooldown = 0;
     this.activeZiplineId = null;
@@ -460,9 +505,128 @@ export class FirstPersonController {
       }
     }
 
-    // Normal walking / jumping movement
-    const moveSpeed = sprinting ? 13 : 7.5;
+    // Authoritative water surface check for wading drag, buoyancy, and 3D swimming physics
+    const preWater = getWaterSurfaceAt(prevX, prevZ);
+    const preSubmersion = preWater ? preWater.surfaceY - prevFeetY : -1;
+    if (preWater && preSubmersion >= (this.inSwimMode ? 0.9 : 1.12)) {
+      this.inSwimMode = true;
+    } else {
+      this.inSwimMode = false;
+    }
+
+    const diveHeld = !modalOpen && (this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
     const len = moveDir.length();
+    let splashImpulse = 0;
+
+    if (this.inSwimMode && preWater) {
+      this.swimBobTime += dt;
+      const swimSpeed = sprinting ? 8.4 : 5.6;
+      const scale = len > 0 ? Math.min(1, len) : 0;
+      const unitX = len > 0 ? moveDir.x / len : 0;
+      const unitZ = len > 0 ? moveDir.z / len : 0;
+      const desiredVx = unitX * swimSpeed * scale;
+      const desiredVz = unitZ * swimSpeed * scale;
+      const dragBlend = Math.min(1, dt * 6.5);
+      this.swimVelX += (desiredVx - this.swimVelX) * dragBlend;
+      this.swimVelZ += (desiredVz - this.swimVelZ) * dragBlend;
+      nextX += this.swimVelX * dt;
+      nextZ += this.swimVelZ * dt;
+
+      const targetFloatEyeY = preWater.surfaceY + 0.34 + Math.sin(this.swimBobTime * 2.4) * 0.032;
+      const nearSurface = prevY >= preWater.surfaceY + 0.08;
+
+      if (jumpJustPressed && nearSurface) {
+        // Crisp surface hop so the player can effortlessly climb onto shores, docks, rocks, or foundations
+        this.velocityY = 6.6;
+        this.inSwimMode = false;
+        this.jetpackState.mustReleaseJump = true;
+        splashImpulse = 0.65;
+      } else {
+        let targetVy: number;
+        if (jumpHeld) {
+          targetVy = prevY < preWater.surfaceY + 0.28 ? 5.4 : Math.max(0, (targetFloatEyeY - prevY) * 4.0);
+        } else if (diveHeld) {
+          targetVy = -4.6;
+        } else if (Math.abs(forwardInput) > 0.15 && Math.abs(this.pitch) > 0.22) {
+          // Natural look-directed 3D swimming: look down + W dives cleanly underwater; look up surfaces!
+          targetVy = Math.sin(this.pitch) * swimSpeed * forwardInput * 0.92;
+          if (targetVy > 0 && prevY >= targetFloatEyeY) {
+            targetVy = Math.min(targetVy, (targetFloatEyeY - prevY) * 3.0);
+          }
+        } else {
+          // Gentle natural buoyancy floating right at the waterline
+          targetVy = THREE.MathUtils.clamp((targetFloatEyeY - prevY) * 2.8, -2.4, 3.4);
+        }
+        this.velocityY += (targetVy - this.velocityY) * Math.min(1, dt * 6.8);
+      }
+
+      // Allow jetpack boost when breaking out of the water surface
+      const jpResult = stepJetpack(this.jetpackState, {
+        dt,
+        equipped: jetpackEquipped,
+        onGround: false,
+        climbingLadder: false,
+        jumpHeld: jumpHeld && nearSurface,
+        jumpJustPressed: jumpJustPressed && nearSurface,
+        velocityY: this.velocityY,
+        inventory: playerInventory,
+      });
+      this.jetpackHudState = jpResult;
+      if (jpResult.consumedFuelId && onConsumeJetpackFuel) {
+        onConsumeJetpackFuel(jpResult.consumedFuelId);
+      }
+      if (jpResult.isThrusting) {
+        this.velocityY = jpResult.velocityY;
+        this.inSwimMode = false;
+      }
+
+      const nextY = prevY + this.velocityY * dt;
+      const resolved = resolvePlayerCollisions(
+        worldState,
+        prevX,
+        prevY,
+        prevZ,
+        nextX,
+        nextY,
+        nextZ,
+        this.velocityY,
+        false,
+        dt
+      );
+      this.position.set(resolved.x, resolved.y, resolved.z);
+      this.velocityY = resolved.velocityY;
+      this.onGround = resolved.onGround;
+      this.lastMoveSpeed = dt > 0.0001 ? Math.hypot(resolved.x - prevX, resolved.z - prevZ) / dt : 0;
+
+      const postWater = getWaterSurfaceAt(resolved.x, resolved.z);
+      const postSubmersion = postWater ? Math.max(0, postWater.surfaceY - (resolved.y - PLAYER_EYE_HEIGHT)) : 0;
+      const nowInWater = postSubmersion > 0.04;
+      this.waterState = {
+        inWater: nowInWater,
+        isSwimming: nowInWater && postSubmersion >= 0.9,
+        isUnderwater: Boolean(postWater && resolved.y < postWater.surfaceY + 0.02),
+        surfaceY: postWater ? postWater.surfaceY : null,
+        depth: postSubmersion,
+        kind: postWater ? postWater.kind : null,
+        splashImpulse,
+      };
+      this.prevInWater = nowInWater;
+
+      updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : 0);
+      this.camera.position.copy(this.position);
+      this.camera.rotation.y = this.yaw;
+      this.camera.rotation.x = this.pitch;
+      return;
+    }
+
+    // Normal walking / wading / jumping movement
+    const wadingDrag =
+      preSubmersion > 0.04
+        ? THREE.MathUtils.clamp(1 - preSubmersion * 0.34, 0.62, 0.94)
+        : 1.0;
+    const moveSpeed = (sprinting ? 13 : 7.5) * wadingDrag;
+    this.swimVelX = 0;
+    this.swimVelZ = 0;
     if (len > 0) {
       const scale = Math.min(1, len);
       const desiredSpeed = moveSpeed * scale;
@@ -514,9 +678,12 @@ export class FirstPersonController {
     }
 
     if (jumpHeld && this.onGround && !this.jetpackState.suppressGroundJumpUntilRelease) {
-      this.velocityY = 7.2;
+      this.velocityY = preSubmersion > 0.35 ? 6.4 : 7.2;
       this.onGround = false;
       this.jetpackState.mustReleaseJump = true;
+      if (preSubmersion > 0.08) {
+        splashImpulse = Math.max(splashImpulse, 0.42);
+      }
     }
 
     // Step Jetpack (Thruster Pack in `back` slot): ground-only recharge + airborne tap-burst / continuous thrust!
@@ -567,7 +734,34 @@ export class FirstPersonController {
     this.onGround = resolved.onGround;
     this.lastMoveSpeed = dt > 0.0001 ? Math.hypot(resolved.x - prevX, resolved.z - prevZ) / dt : 0;
 
-    updateFov(jpResult.isThrusting ? 4.5 : 0);
+    // Detect splashdown entry into water & cushion fall velocity!
+    const postWater = getWaterSurfaceAt(resolved.x, resolved.z);
+    const postSubmersion = postWater ? Math.max(0, postWater.surfaceY - (resolved.y - PLAYER_EYE_HEIGHT)) : 0;
+    const nowInWater = postSubmersion > 0.04;
+    if (!this.prevInWater && nowInWater) {
+      const impactSpeed = Math.max(Math.abs(this.velocityY), this.lastMoveSpeed * 0.35);
+      splashImpulse = Math.max(splashImpulse, THREE.MathUtils.clamp(impactSpeed / 10.5, 0.25, 1.0));
+      if (this.velocityY < -2.4 && postSubmersion > 0.35) {
+        this.velocityY *= 0.42;
+      }
+      if (postSubmersion >= 1.12) {
+        this.inSwimMode = true;
+        this.swimVelX = (resolved.x - prevX) / Math.max(dt, 1e-4) * 0.65;
+        this.swimVelZ = (resolved.z - prevZ) / Math.max(dt, 1e-4) * 0.65;
+      }
+    }
+    this.waterState = {
+      inWater: nowInWater,
+      isSwimming: this.inSwimMode && nowInWater,
+      isUnderwater: Boolean(postWater && resolved.y < postWater.surfaceY + 0.02),
+      surfaceY: postWater ? postWater.surfaceY : null,
+      depth: postSubmersion,
+      kind: postWater ? postWater.kind : null,
+      splashImpulse,
+    };
+    this.prevInWater = nowInWater;
+
+    updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : 0);
     this.camera.position.copy(this.position);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;

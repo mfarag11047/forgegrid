@@ -4646,3 +4646,153 @@ export function getChunkPropMaxHp(kind: ChunkPropKind, scaleHint = 1): number {
       return 1;
   }
 }
+
+export type WaterBodyKind =
+  | 'blue_crater'
+  | 'lake_forest'
+  | 'coral_coast'
+  | 'red_river'
+  | 'rocky_river'
+  | 'cliff_pool'
+  | 'lagoon'
+  | 'toxic_marsh';
+
+export interface WaterSurfaceSample {
+  /** Authoritative world elevation Y of the water surface. */
+  surfaceY: number;
+  /** Biome water body category (drives underwater fog tint, caustics & splash aesthetics). */
+  kind: WaterBodyKind;
+  /** Column depth (`surfaceY - terrainY`), always > 0 when inside a water body. */
+  depth: number;
+}
+
+/**
+ * Headless authoritative query returning the water surface elevation, depth, and water body type
+ * at any world `(x, z)` coordinate across all 7 Tau Ceti IV water systems:
+ * - Elevated Blue Crater Lake (`BLUE_CRATER_WATER_Y = 14.0m`)
+ * - SSW Jade Lake Forest (`LAKE_FOREST_WATER_Y = 2.0m`)
+ * - NE Coral Coast Tropical Ocean (`CORAL_COAST_WATER_Y = 0.65m`)
+ * - SW Crimson Bamboo River & Head/Tail Pools (`RED_RIVER_WATER_Y = 0.78m`)
+ * - SE Rocky Desert Streams (`ROCKY_RIVER_WATER_Y = 1.15m`)
+ * - Western Spire Cliffs Waterfall Plunge Pools (`CLIFF_WATERFALLS`)
+ * - Marsh Lagoons & Blighted Toxic Swamp Pools (`MARSH_POOLS`)
+ */
+export function getWaterSurfaceAt(
+  x: number,
+  z: number,
+  knownTerrainY?: number
+): WaterSurfaceSample | null {
+  const terrainY = knownTerrainY ?? getTerrainHeight(x, z);
+
+  // 1. Blue Crater Lake (far west elevated sapphire crater basin)
+  const bcdx = x - BLUE_CRATER_CENTER_X;
+  const bcdz = z - BLUE_CRATER_CENTER_Z;
+  const bcr = Math.hypot(bcdx, bcdz);
+  if (bcr <= BLUE_CRATER_RADIUS + 20) {
+    const lakeR = getBlueCraterLakeRadius(Math.atan2(bcdz, bcdx)) + 9.5;
+    if (bcr <= lakeR && terrainY < BLUE_CRATER_WATER_Y - 0.01) {
+      return {
+        surfaceY: BLUE_CRATER_WATER_Y,
+        kind: 'blue_crater',
+        depth: BLUE_CRATER_WATER_Y - terrainY,
+      };
+    }
+  }
+
+  // 2. Jade Lake Forest (SSW elongated valley lake)
+  if (Math.abs(z - LAKE_FOREST_CENTER_Z) <= 98 && Math.abs(x - LAKE_FOREST_CENTER_X) <= 140) {
+    const axisX = getLakeForestAxisX(z);
+    const halfW = getLakeForestHalfWidth(z) + 5.8;
+    if (Math.abs(x - axisX) <= halfW && terrainY < LAKE_FOREST_WATER_Y - 0.01) {
+      return {
+        surfaceY: LAKE_FOREST_WATER_Y,
+        kind: 'lake_forest',
+        depth: LAKE_FOREST_WATER_Y - terrainY,
+      };
+    }
+  }
+
+  // 3. Coral Coast Tropical Ocean (NE archipelago & sea)
+  const rOrigin = Math.hypot(x, z);
+  if (rOrigin >= 285 && x > 0 && z < 0) {
+    const ang = Math.atan2(z, x);
+    if (ang >= -1.46 && ang <= -0.12 && terrainY < CORAL_COAST_WATER_Y - 0.01) {
+      return {
+        surfaceY: CORAL_COAST_WATER_Y,
+        kind: 'coral_coast',
+        depth: CORAL_COAST_WATER_Y - terrainY,
+      };
+    }
+  }
+
+  // 4. Red Forest / Crimson Bamboo River & Head/Tail Pools
+  if (x >= -232 && x <= -104 && z >= 82 && z <= 242 && terrainY < RED_RIVER_WATER_Y - 0.01) {
+    const rr = getRedRiverInfo(x, z);
+    const head = RED_FOREST_RIVER_POINTS[0];
+    const tail = RED_FOREST_RIVER_POINTS[RED_FOREST_RIVER_POINTS.length - 1];
+    const inRiver =
+      rr.dist <= rr.halfWidth + 2.2 ||
+      Math.hypot(x - head[0], z - head[1]) <= 14.5 ||
+      Math.hypot(x - tail[0], z - tail[1]) <= 18.5;
+    if (inRiver) {
+      return {
+        surfaceY: RED_RIVER_WATER_Y,
+        kind: 'red_river',
+        depth: RED_RIVER_WATER_Y - terrainY,
+      };
+    }
+  }
+
+  // 5. Rocky Desert Streams (SE winding cerulean streams)
+  if (x >= 150 && x <= 585 && z >= 225 && z <= 600 && terrainY < ROCKY_RIVER_WATER_Y - 0.01) {
+    const rd = getRockyRiverInfo(x, z);
+    if (rd.dist <= rd.halfWidth + 1.5) {
+      return {
+        surfaceY: ROCKY_RIVER_WATER_Y,
+        kind: 'rocky_river',
+        depth: ROCKY_RIVER_WATER_Y - terrainY,
+      };
+    }
+  }
+
+  // 6. Western Spire Cliffs Waterfall Plunge Pools
+  for (let i = 0; i < CLIFF_WATERFALLS.length; i++) {
+    const wf = CLIFF_WATERFALLS[i];
+    const nx = (x - wf.poolX) / wf.poolRx;
+    const nz = (z - wf.poolZ) / wf.poolRz;
+    if (nx * nx + nz * nz <= 1.0 && terrainY <= wf.bottomY + 0.08) {
+      return {
+        surfaceY: wf.bottomY,
+        kind: 'cliff_pool',
+        depth: Math.max(0.22, wf.bottomY - terrainY),
+      };
+    }
+  }
+
+  // 7. Marsh Lagoons & Blighted Toxic Swamp Pools
+  for (let i = 0; i < MARSH_POOLS.length; i++) {
+    const p = MARSH_POOLS[i];
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const maxR = Math.max(p.rx, p.rz) + 0.5;
+    if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+    const c = Math.cos(-p.rot);
+    const s = Math.sin(-p.rot);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    const u = lx / p.rx;
+    const v = lz / p.rz;
+    if (u * u + v * v <= 1.0) {
+      const surfaceY = getTerrainHeight(p.x, p.z) + 0.024;
+      if (terrainY <= surfaceY + 0.16) {
+        return {
+          surfaceY,
+          kind: p.variant === 'toxic_marsh' ? 'toxic_marsh' : 'lagoon',
+          depth: Math.max(0.18, surfaceY - terrainY),
+        };
+      }
+    }
+  }
+
+  return null;
+}

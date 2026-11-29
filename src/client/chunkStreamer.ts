@@ -616,6 +616,10 @@ export class WorldChunkStreamer {
   private coralAgaveMat: THREE.MeshStandardMaterial;
   private spireCliffsGroup: THREE.Group | null = null;
   private cliffWaterfallTex: THREE.CanvasTexture | null = null;
+  private cliffWaterfallVeilTex: THREE.CanvasTexture | null = null;
+  private cliffMistTex: THREE.CanvasTexture | null = null;
+  private waterNormalTex: THREE.CanvasTexture;
+  private worldScaleWaterNormalTex: THREE.CanvasTexture;
   private cliffMistPuffs: Array<{
     sprite: THREE.Sprite;
     mat: THREE.SpriteMaterial;
@@ -940,21 +944,32 @@ export class WorldChunkStreamer {
     this.bankMat = new THREE.MeshStandardMaterial({ color: '#313325', roughness: 0.96 });
     this.swampBankMat = new THREE.MeshStandardMaterial({ color: '#6b2c23', roughness: 0.94, metalness: 0.04 });
 
+    this.waterNormalTex = this.createWaterNormalTexture(2.6);
+    this.worldScaleWaterNormalTex = this.waterNormalTex.clone();
+    this.worldScaleWaterNormalTex.repeat.set(0.085, 0.085);
+    this.worldScaleWaterNormalTex.needsUpdate = true;
+
     this.waterGeo = new THREE.CircleGeometry(1, 18);
     this.waterGeo.rotateX(-Math.PI / 2);
     this.waterMat = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.waterTint,
-      roughness: 0.08,
-      metalness: 0.62,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.36, 0.36),
+      roughness: 0.09,
+      metalness: 0.56,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
     });
     this.swampWaterMat = new THREE.MeshStandardMaterial({
       color: '#192930',
-      roughness: 0.1,
-      metalness: 0.44,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.12,
+      metalness: 0.42,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
     });
 
     this.toxicSpireRockMat = new THREE.MeshStandardMaterial({
@@ -1682,30 +1697,20 @@ export class WorldChunkStreamer {
       this.titanColossiGroup.visible = vis;
       if (vis) setStaticGroupShadows(this.titanColossiGroup, titanDist <= 220);
     }
+    // Animate global water ripple normal maps every frame so ALL lakes, oceans, rivers & pools shimmer dynamically
+    this.waterNormalTex.offset.x = (this.waterNormalTex.offset.x + dt * 0.028) % 1;
+    this.waterNormalTex.offset.y = (this.waterNormalTex.offset.y + dt * 0.021) % 1;
+    this.worldScaleWaterNormalTex.offset.x = (this.worldScaleWaterNormalTex.offset.x + dt * 0.024) % 1;
+    this.worldScaleWaterNormalTex.offset.y = (this.worldScaleWaterNormalTex.offset.y + dt * 0.017) % 1;
+
+    let anyWaterfallVisible = false;
     if (this.spireCliffsGroup) {
       const cliffDist = Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z);
       const visible = cliffDist <= 440;
       this.spireCliffsGroup.visible = visible;
       if (visible) {
         setStaticGroupShadows(this.spireCliffsGroup, cliffDist <= 260);
-        this.cliffAnimTime += dt;
-        if (this.cliffWaterfallTex) {
-          // Scroll roaring white-water cascades continuously downward!
-          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
-        }
-        if (cliffDist <= 340) {
-          for (const puff of this.cliffMistPuffs) {
-            const cycle = (this.cliffAnimTime * puff.speed + puff.phase) % 1;
-            puff.sprite.position.set(
-              puff.originX + puff.driftX * cycle,
-              puff.originY + puff.riseH * cycle,
-              puff.originZ + puff.driftZ * cycle
-            );
-            const s = puff.baseScale * (0.72 + cycle * 1.15);
-            puff.sprite.scale.set(s, s * 0.82, 1);
-            puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.52;
-          }
-        }
+        anyWaterfallVisible = true;
       }
     }
     if (this.blueCraterGroup) {
@@ -1715,8 +1720,8 @@ export class WorldChunkStreamer {
       if (visible) {
         setStaticGroupShadows(this.blueCraterGroup, craterDist <= 220);
         if (this.blueCraterWaterTex) {
-          this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.014) % 1;
-          this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.01) % 1;
+          this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.012) % 1;
+          this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.009) % 1;
         }
       }
     }
@@ -1738,14 +1743,10 @@ export class WorldChunkStreamer {
       this.lakeForestGroup.visible = visible;
       if (visible) {
         setStaticGroupShadows(this.lakeForestGroup, lfDist <= 230);
+        anyWaterfallVisible = true;
         if (this.lakeForestWaterTex) {
           this.lakeForestWaterTex.offset.x = (this.lakeForestWaterTex.offset.x + dt * 0.008) % 1;
-          this.lakeForestWaterTex.offset.y = (this.lakeForestWaterTex.offset.y + dt * 0.012) % 1;
-        }
-        if (this.cliffWaterfallTex && Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340) {
-          // Keep shared waterfall cascade texture scrolling smoothly when viewing Lake Forest's cliff waterfalls!
-          this.cliffAnimTime += dt;
-          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+          this.lakeForestWaterTex.offset.y = (this.lakeForestWaterTex.offset.y + dt * 0.011) % 1;
         }
       }
     }
@@ -1755,17 +1756,10 @@ export class WorldChunkStreamer {
       this.coralCoastGroup.visible = visible;
       if (visible) {
         setStaticGroupShadows(this.coralCoastGroup, ccDist <= 300);
+        anyWaterfallVisible = true;
         if (this.coralCoastWaterTex) {
-          this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.012) % 1;
-          this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.012) % 1;
-        }
-        if (
-          this.cliffWaterfallTex &&
-          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340 &&
-          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 360
-        ) {
-          this.cliffAnimTime += dt;
-          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
+          this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.011) % 1;
+          this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.011) % 1;
         }
       }
     }
@@ -1775,15 +1769,30 @@ export class WorldChunkStreamer {
       this.spireCoastRimGroup.visible = visible;
       if (visible) {
         setStaticGroupShadows(this.spireCoastRimGroup, scDist <= 380);
-        if (
-          this.cliffWaterfallTex &&
-          !(this.coralCoastGroup && this.coralCoastGroup.visible) &&
-          Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) > 340 &&
-          Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) > 360
-        ) {
-          this.cliffAnimTime += dt;
-          this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.72) % 1;
-        }
+        anyWaterfallVisible = true;
+      }
+    }
+
+    if (anyWaterfallVisible) {
+      this.cliffAnimTime += dt;
+      if (this.cliffWaterfallTex) {
+        this.cliffWaterfallTex.offset.y = (this.cliffAnimTime * 0.78) % 1;
+      }
+      if (this.cliffWaterfallVeilTex) {
+        this.cliffWaterfallVeilTex.offset.y = (this.cliffAnimTime * 1.12) % 1;
+        this.cliffWaterfallVeilTex.offset.x = Math.sin(this.cliffAnimTime * 0.7) * 0.04;
+      }
+      for (const puff of this.cliffMistPuffs) {
+        if (Math.abs(puff.originX - px) > 300 || Math.abs(puff.originZ - pz) > 300) continue;
+        const cycle = (this.cliffAnimTime * puff.speed + puff.phase) % 1;
+        puff.sprite.position.set(
+          puff.originX + puff.driftX * cycle,
+          puff.originY + puff.riseH * cycle,
+          puff.originZ + puff.driftZ * cycle
+        );
+        const s = puff.baseScale * (0.72 + cycle * 1.18);
+        puff.sprite.scale.set(s, s * 0.82, 1);
+        puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.54;
       }
     }
     if (this.duneForestGroup) {
@@ -7633,50 +7642,327 @@ export class WorldChunkStreamer {
     this.titanColossiGroup = group;
   }
 
-  /** Generates a vertical seamless foaming white-water waterfall cascade texture for animated cliff waterfalls. */
-  private createWaterfallTexture(): THREE.CanvasTexture {
+  /** Generates a seamless tileable tangent-space water ripple normal map for live animated specular wave shimmer. */
+  private createWaterNormalTexture(repeatScale = 2.6): THREE.CanvasTexture {
+    const size = 128;
     const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 256;
+    canvas.width = size;
+    canvas.height = size;
     const ctx = canvas.getContext('2d')!;
+    const img = ctx.createImageData(size, size);
+    const heights = new Float32Array(size * size);
+    const tau = Math.PI * 2;
 
-    // Luminous translucent glacial cyan-white base
-    const grad = ctx.createLinearGradient(0, 0, 128, 0);
-    grad.addColorStop(0.0, 'rgba(205, 240, 248, 0.35)');
-    grad.addColorStop(0.14, 'rgba(225, 248, 255, 0.88)');
-    grad.addColorStop(0.5, 'rgba(244, 252, 255, 0.96)');
-    grad.addColorStop(0.86, 'rgba(225, 248, 255, 0.88)');
-    grad.addColorStop(1.0, 'rgba(205, 240, 248, 0.35)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 256);
-
-    // Seamless vertical rushing white-water foam ribbons & turquoise depth troughs
-    const rand = createSeededRandom(4409);
-    for (let i = 0; i < 42; i++) {
-      const x = 6 + rand() * 116;
-      const w = 2 + rand() * 7;
-      const y = rand() * 256;
-      const h = 48 + rand() * 110;
-      const bright = rand() > 0.32;
-      ctx.fillStyle = bright ? 'rgba(255, 255, 255, 0.72)' : 'rgba(128, 198, 214, 0.42)';
-      ctx.fillRect(x, y, w, h);
-      if (y + h > 256) {
-        ctx.fillRect(x, y - 256, w, h);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        // Multi-directional crossing periodic wave octaves (100% seamless tiling)
+        const h =
+          Math.sin(tau * (u * 2 + v * 1) + 0.4) * 0.42 +
+          Math.sin(tau * (u * -3 + v * 2) + 1.7) * 0.28 +
+          Math.cos(tau * (u * 1 + v * 4) + 2.5) * 0.22 +
+          Math.sin(tau * (u * 5 + v * -4) + 0.9) * 0.14 +
+          Math.cos(tau * (u * 7 + v * 6) + 3.1) * 0.08;
+        heights[y * size + x] = h;
       }
     }
-    // Horizontal frothy plunge surges
-    for (let i = 0; i < 16; i++) {
-      const y = rand() * 256;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.fillRect(8, y, 112, 4 + rand() * 7);
+
+    const strength = 2.4;
+    for (let y = 0; y < size; y++) {
+      const ym = (y - 1 + size) % size;
+      const yp = (y + 1) % size;
+      for (let x = 0; x < size; x++) {
+        const xm = (x - 1 + size) % size;
+        const xp = (x + 1) % size;
+        const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+        const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+        const invLen = 1 / Math.hypot(dx, dy, 1);
+        const nx = -dx * invLen;
+        const ny = -dy * invLen;
+        const nz = invLen;
+        const idx = (y * size + x) * 4;
+        img.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        img.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        img.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatScale, repeatScale);
+    return tex;
+  }
+
+  /** Generates a soft-feathered seamless foaming white-water cascade texture (zero hard straight vertical edges!). */
+  private createWaterfallTexture(variant: 'core' | 'veil' = 'core'): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 160, 256);
+
+    // Smoothly feathered horizontal alpha profile fading completely to 0.0 at left & right edges
+    const grad = ctx.createLinearGradient(0, 0, 160, 0);
+    if (variant === 'core') {
+      grad.addColorStop(0.0, 'rgba(210, 244, 252, 0.0)');
+      grad.addColorStop(0.11, 'rgba(218, 246, 254, 0.52)');
+      grad.addColorStop(0.24, 'rgba(232, 250, 255, 0.88)');
+      grad.addColorStop(0.5, 'rgba(248, 253, 255, 0.96)');
+      grad.addColorStop(0.76, 'rgba(232, 250, 255, 0.88)');
+      grad.addColorStop(0.89, 'rgba(218, 246, 254, 0.52)');
+      grad.addColorStop(1.0, 'rgba(210, 244, 252, 0.0)');
+    } else {
+      grad.addColorStop(0.0, 'rgba(225, 248, 255, 0.0)');
+      grad.addColorStop(0.18, 'rgba(235, 250, 255, 0.34)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.58)');
+      grad.addColorStop(0.82, 'rgba(235, 250, 255, 0.34)');
+      grad.addColorStop(1.0, 'rgba(225, 248, 255, 0.0)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 160, 256);
+
+    // Organic feathered rushing foam plumes & turquoise aeration troughs (tiled seamlessly along Y)
+    const rand = createSeededRandom(variant === 'core' ? 4409 : 7193);
+    const plumeCount = variant === 'core' ? 56 : 42;
+    for (let i = 0; i < plumeCount; i++) {
+      const cx = 18 + rand() * 124;
+      const rx = (variant === 'core' ? 4 : 6) + rand() * 11;
+      const cy = rand() * 256;
+      const ry = 26 + rand() * 58;
+      const bright = rand() > 0.28;
+      const edgeFade = Math.sin(Math.min(1, Math.max(0, (cx - 10) / 140)) * Math.PI);
+      const alpha = (bright ? (variant === 'core' ? 0.56 : 0.48) : 0.34) * edgeFade;
+      const drawPlume = (offsetY: number) => {
+        ctx.save();
+        ctx.translate(cx, cy + offsetY);
+        ctx.scale(1, ry / rx);
+        const rg = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+        rg.addColorStop(0, bright ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(116,196,216,${alpha.toFixed(3)})`);
+        rg.addColorStop(1, 'rgba(220,248,255,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawPlume(0);
+      if (cy - ry < 0) drawPlume(256);
+      if (cy + ry > 256) drawPlume(-256);
+    }
+
+    // Soft frothy cascade billows breaking up vertical uniformity
+    for (let i = 0; i < 24; i++) {
+      const cx = 24 + rand() * 112;
+      const cy = rand() * 256;
+      const r = 8 + rand() * 16;
+      const rg = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+      rg.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
+      rg.addColorStop(1, 'rgba(240, 252, 255, 0.0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(1, 2.2);
+    tex.repeat.set(1, variant === 'core' ? 2.1 : 1.7);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
+  }
+
+  /**
+   * Builds a true 3D volumetric curved parabolic waterfall ribbon (`BufferGeometry`) that:
+   * - Arcs gracefully forward over the cliff lip under gravity (`z(t)` parabolic trajectory) instead of a straight diagonal plane
+   * - Has a curved cylindrical cross-section (`bowDepth`) so it looks full and volumetric from 360° (never a thin straight line from the side!)
+   * - Gently flares and ripples horizontally toward the plunge pool for organic natural silhouette
+   */
+  private createParabolicCascadeGeometry(
+    topY: number,
+    bottomY: number,
+    lipZ: number,
+    outReach: number,
+    widthTop: number,
+    widthBottom: number,
+    bowDepth: number,
+    seed = 1
+  ): THREE.BufferGeometry {
+    const segsX = 10;
+    const segsY = 16;
+    const dropH = Math.max(2, topY - bottomY);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let iy = 0; iy <= segsY; iy++) {
+      const t = iy / segsY; // 0 = cliff crest lip, 1 = plunge pool impact
+      // Ballistic gravity curve: rounds smoothly over the lip, then accelerates cleanly downward
+      const y = topY - dropH * Math.pow(t, 1.48);
+      const baseZ = lipZ + outReach * Math.pow(t, 0.64);
+      const halfW = (widthTop + (widthBottom - widthTop) * Math.pow(t, 0.85)) * 0.5;
+      // Subtle organic billowing along the falling sheet
+      const billow = Math.sin(t * Math.PI * 2.5 + seed) * (bowDepth * 0.16) * Math.sin(t * Math.PI);
+
+      for (let ix = 0; ix <= segsX; ix++) {
+        const u = ix / segsX; // 0..1
+        const s = u * 2 - 1; // -1..1
+        // Rounded volumetric bow across the width + slight organic rib flutes
+        const arch = Math.cos(s * Math.PI * 0.5);
+        const flute = Math.sin(s * Math.PI * 3 + seed * 1.7 + t * 2.2) * (bowDepth * 0.12) * arch;
+        const x = s * halfW;
+        const z = baseZ + arch * bowDepth + billow + flute;
+        positions.push(x, y, z);
+        uvs.push(u, 1 - t);
+      }
+    }
+
+    const row = segsX + 1;
+    for (let iy = 0; iy < segsY; iy++) {
+      for (let ix = 0; ix < segsX; ix++) {
+        const a = iy * row + ix;
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /** Ensures shared waterfall textures + mist sprite texture exist and returns paired core & translucent spray veil materials. */
+  private getWaterfallMaterials(): {
+    coreMat: THREE.MeshStandardMaterial;
+    veilMat: THREE.MeshStandardMaterial;
+    foamMat: THREE.MeshStandardMaterial;
+    mistTex: THREE.CanvasTexture;
+  } {
+    if (!this.cliffWaterfallTex) {
+      this.cliffWaterfallTex = this.createWaterfallTexture('core');
+    }
+    if (!this.cliffWaterfallVeilTex) {
+      this.cliffWaterfallVeilTex = this.createWaterfallTexture('veil');
+    }
+    if (!this.cliffMistTex) {
+      this.cliffMistTex = this.createWaterfallMistTexture();
+    }
+    const coreMat = new THREE.MeshStandardMaterial({
+      map: this.cliffWaterfallTex,
+      color: '#f2fcff',
+      emissive: '#88d4e8',
+      emissiveIntensity: 0.34,
+      roughness: 0.22,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const veilMat = new THREE.MeshStandardMaterial({
+      map: this.cliffWaterfallVeilTex,
+      color: '#ffffff',
+      emissive: '#bceeff',
+      emissiveIntensity: 0.38,
+      roughness: 0.28,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: '#f4fdff',
+      emissive: '#b4e8f5',
+      emissiveIntensity: 0.38,
+      roughness: 0.38,
+      transparent: true,
+      opacity: 0.78,
+    });
+    return { coreMat, veilMat, foamMat, mistTex: this.cliffMistTex };
+  }
+
+  /** Adds a sculpted cluster of overlapping frothy foam puffs (replacing stiff donut toruses / rigid bars). */
+  private addOrganicFoamCluster(
+    parent: THREE.Object3D,
+    centerX: number,
+    centerY: number,
+    centerZ: number,
+    width: number,
+    depth: number,
+    mat: THREE.Material,
+    seed: number
+  ): void {
+    const rand = createSeededRandom(seed);
+    const count = Math.max(5, Math.min(10, Math.round(width * 0.85)));
+    for (let i = 0; i < count; i++) {
+      const frac = count > 1 ? i / (count - 1) - 0.5 : 0;
+      const r = (0.95 + rand() * 0.85) * Math.min(1.6, Math.max(0.75, width * 0.15));
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), mat);
+      puff.scale.set(1.25 + rand() * 0.45, 0.42 + rand() * 0.25, (0.9 + rand() * 0.5) * (depth / Math.max(1.5, r * 2)));
+      puff.position.set(
+        centerX + frac * width * 0.95 + (rand() - 0.5) * 0.8,
+        centerY + (rand() - 0.35) * 0.35,
+        centerZ + (rand() - 0.5) * depth * 0.65
+      );
+      puff.rotation.set(rand() * 0.5, rand() * Math.PI, rand() * 0.5);
+      parent.add(puff);
+    }
+  }
+
+  /** Registers animated rising waterfall mist sprites in world space for any waterfall plunge pool. */
+  private registerWaterfallMistPlume(
+    worldGroup: THREE.Group,
+    originX: number,
+    originY: number,
+    originZ: number,
+    rotY: number,
+    width: number,
+    count: number,
+    mistTex: THREE.CanvasTexture,
+    seed: number,
+    scaleMul = 1.0
+  ): void {
+    const rand = createSeededRandom(seed);
+    const dirX = Math.sin(rotY);
+    const dirZ = Math.cos(rotY);
+    const perpX = Math.cos(rotY);
+    const perpZ = -Math.sin(rotY);
+    for (let i = 0; i < count; i++) {
+      const spread = (count > 1 ? i / (count - 1) - 0.5 : 0) * width * 0.9;
+      const ox = originX + perpX * spread;
+      const oz = originZ + perpZ * spread;
+      const mat = new THREE.SpriteMaterial({
+        map: mistTex,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(ox, originY, oz);
+      worldGroup.add(sprite);
+      this.cliffMistPuffs.push({
+        sprite,
+        mat,
+        originX: ox,
+        originY,
+        originZ: oz,
+        phase: rand(),
+        speed: 0.24 + rand() * 0.2,
+        riseH: (4.2 + rand() * 3.8) * scaleMul,
+        driftX: (dirX * (1.8 + rand() * 1.6) + (rand() - 0.5) * 2.0) * scaleMul,
+        driftZ: (dirZ * (1.8 + rand() * 1.6) + (rand() - 0.5) * 2.0) * scaleMul,
+        baseScale: (3.8 + rand() * 2.6) * scaleMul,
+      });
+    }
   }
 
   /** Soft glowing white-cyan radial spray puff texture for roaring waterfall plunge mist. */
@@ -7858,41 +8144,24 @@ export class WorldChunkStreamer {
       }
     }
 
-    // 3. 4 Roaring Multi-Tier Animated Waterfalls & Reflective Turquoise Plunge Pools (Image 2!)
-    this.cliffWaterfallTex = this.createWaterfallTexture();
-    const mistTex = this.createWaterfallMistTexture();
-    const waterfallMat = new THREE.MeshStandardMaterial({
-      map: this.cliffWaterfallTex,
-      color: '#f2fcff',
-      emissive: '#88d4e8',
-      emissiveIntensity: 0.34,
-      roughness: 0.24,
-      metalness: 0.06,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const foamMat = new THREE.MeshStandardMaterial({
-      color: '#f4fdff',
-      emissive: '#b4e8f5',
-      emissiveIntensity: 0.4,
-      roughness: 0.35,
-      transparent: true,
-      opacity: 0.82,
-    });
+    // 3. 4 Roaring Multi-Tier Parabolic Volumetric Waterfalls & Reflective Turquoise Plunge Pools
+    const { coreMat: waterfallMat, veilMat: waterfallVeilMat, foamMat, mistTex } = this.getWaterfallMaterials();
     const cliffPoolWaterMat = new THREE.MeshStandardMaterial({
       color: '#2b8f94',
       emissive: '#104952',
       emissiveIntensity: 0.28,
-      roughness: 0.14,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.12,
       metalness: 0.36,
       transparent: true,
       opacity: 0.88,
+      side: THREE.DoubleSide,
     });
     const splitRockMat = rockDarkMats.charcoal;
 
-    for (const wf of CLIFF_WATERFALLS) {
+    for (let wfIdx = 0; wfIdx < CLIFF_WATERFALLS.length; wfIdx++) {
+      const wf = CLIFF_WATERFALLS[wfIdx];
       const wfGroup = new THREE.Group();
       wfGroup.position.set(wf.x, 0, wf.z);
       wfGroup.rotation.y = wf.rotY;
@@ -7900,15 +8169,13 @@ export class WorldChunkStreamer {
 
       const dirX = Math.sin(wf.rotY);
       const dirZ = Math.cos(wf.rotY);
-      const upperDrop = Math.max(4, wf.topY - wf.midShelfY);
-      const lowerDrop = Math.max(4, wf.midShelfY - wf.bottomY);
       const lipZ = 2.6; // Project lip cleanly clear of sheer terrain cliff riser!
-      const upperReach = wf.outReach * 0.42;
+      const upperReach = Math.max(3.6, wf.outReach * 0.46);
       const midZ = lipZ + upperReach;
-      const lowerHoriz = Math.max(2.6, wf.outReach * 0.48);
-      const impactZ = midZ + 1.8 + lowerHoriz;
+      const lowerHoriz = Math.max(3.8, wf.outReach * 0.52);
+      const impactZ = midZ + 1.6 + lowerHoriz;
 
-      // Sculpted dark-charcoal sheer flanking cliff shoulders & rock gorge framing both sides of the cascade (Image 2!)
+      // Sculpted dark-charcoal sheer flanking cliff shoulders & rock gorge framing both sides of the cascade
       for (const side of [-1, 1]) {
         const flankH = wf.topY + 4.5;
         const flank = new THREE.Mesh(
@@ -7921,7 +8188,6 @@ export class WorldChunkStreamer {
         flank.receiveShadow = true;
         wfGroup.add(flank);
 
-        // Lower jagged buttress jutting out beside the mid-shelf & plunge pool
         const lowerButtress = new THREE.Mesh(
           new THREE.DodecahedronGeometry(4.8, 0),
           rockDarkMats.charcoal
@@ -7941,29 +8207,44 @@ export class WorldChunkStreamer {
       backWall.receiveShadow = true;
       wfGroup.add(backWall);
 
-      // Upper foaming crest apron curving gracefully over the cliff lip
-      const crest = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.75, 1.75, wf.width * 0.96, 10, 1, false, 0, Math.PI * 0.5),
-        waterfallMat
-      );
-      crest.rotation.z = Math.PI * 0.5;
-      crest.position.set(0, wf.topY - 1.55, lipZ - 0.2);
-      wfGroup.add(crest);
-
       // Upper gleaming feeder pool behind the cliff lip
       const upperPool = new THREE.Mesh(new THREE.CircleGeometry(wf.width * 0.56, 12), cliffPoolWaterMat);
       upperPool.rotation.x = -Math.PI * 0.5;
       upperPool.position.set(0, wf.topY + 0.12, lipZ - wf.width * 0.42);
       wfGroup.add(upperPool);
 
-      // Tier 1 (Tall Upper Roaring Cascade Curtain): pouring clearly from topY down to midShelfY!
-      const upperLen = Math.hypot(upperDrop, upperReach);
-      const upperSheet = new THREE.Mesh(new THREE.PlaneGeometry(wf.width * 0.96, upperLen, 4, 10), waterfallMat);
-      upperSheet.position.set(0, (wf.topY + wf.midShelfY) * 0.5, lipZ + upperReach * 0.5 + 0.8);
-      upperSheet.rotation.x = -Math.atan2(upperReach, upperDrop);
-      wfGroup.add(upperSheet);
+      // Tier 1: Curved 3D Volumetric Parabolic Upper Cascade + outer frothy spray veil!
+      const upperCore = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          wf.topY + 0.1,
+          wf.midShelfY - 0.3,
+          lipZ - 0.3,
+          upperReach + 1.4,
+          wf.width * 0.92,
+          wf.width * 1.14,
+          1.35,
+          wfIdx * 13 + 3
+        ),
+        waterfallMat
+      );
+      wfGroup.add(upperCore);
 
-      // Mid-cliff dark wet basalt rock shelf + iconic dark boulder splitting the roaring cascade (Image 2 center!)
+      const upperVeil = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          wf.topY + 0.05,
+          wf.midShelfY - 0.1,
+          lipZ + 0.1,
+          upperReach + 1.85,
+          wf.width * 1.04,
+          wf.width * 1.3,
+          1.85,
+          wfIdx * 13 + 7
+        ),
+        waterfallVeilMat
+      );
+      wfGroup.add(upperVeil);
+
+      // Mid-cliff dark wet basalt rock shelf + iconic dark boulder splitting the roaring cascade
       const midShelf = new THREE.Mesh(
         new THREE.BoxGeometry(wf.width * 1.18, 3.2, 6.0),
         splitRockMat
@@ -7979,25 +8260,42 @@ export class WorldChunkStreamer {
       splitBoulder.castShadow = true;
       wfGroup.add(splitBoulder);
 
-      // Mid-shelf churning white-water crash foam bar
-      const midFoam = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.55, wf.width * 1.04, 8), foamMat);
-      midFoam.rotation.z = Math.PI * 0.5;
-      midFoam.position.set(0, wf.midShelfY + 0.25, midZ + 1.8);
-      wfGroup.add(midFoam);
+      // Mid-shelf sculpted churning white-water crash foam cluster
+      this.addOrganicFoamCluster(wfGroup, 0, wf.midShelfY + 0.25, midZ + 1.6, wf.width * 1.06, 2.8, foamMat, 510 + wfIdx * 31);
 
-      // Tier 2 (Broad Lower Cascade Curtain): plunging from midShelfY down into the canyon plunge pool!
-      const lowerLen = Math.hypot(lowerDrop, lowerHoriz);
-      const lowerSheet = new THREE.Mesh(new THREE.PlaneGeometry(wf.width * 1.1, lowerLen, 4, 10), waterfallMat);
-      lowerSheet.position.set(0, (wf.midShelfY + wf.bottomY) * 0.5, midZ + 1.8 + lowerHoriz * 0.5);
-      lowerSheet.rotation.x = -Math.atan2(lowerHoriz, lowerDrop);
-      wfGroup.add(lowerSheet);
+      // Tier 2: Curved 3D Volumetric Parabolic Lower Cascade + outer spray veil!
+      const lowerCore = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          wf.midShelfY + 0.15,
+          wf.bottomY - 0.2,
+          midZ + 1.2,
+          lowerHoriz + 0.6,
+          wf.width * 1.04,
+          wf.width * 1.28,
+          1.55,
+          wfIdx * 19 + 11
+        ),
+        waterfallMat
+      );
+      wfGroup.add(lowerCore);
 
-      // Plunge pool impact foam collar at the base of the falls
-      const baseFoam = new THREE.Mesh(new THREE.TorusGeometry(wf.width * 0.44, 1.45, 6, 12), foamMat);
-      baseFoam.rotation.x = Math.PI * 0.5;
-      baseFoam.scale.set(1.2, 0.55, 1.0);
-      baseFoam.position.set(0, wf.bottomY + 0.28, impactZ);
-      wfGroup.add(baseFoam);
+      const lowerVeil = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          wf.midShelfY + 0.1,
+          wf.bottomY - 0.1,
+          midZ + 1.6,
+          lowerHoriz + 1.1,
+          wf.width * 1.16,
+          wf.width * 1.44,
+          2.1,
+          wfIdx * 19 + 17
+        ),
+        waterfallVeilMat
+      );
+      wfGroup.add(lowerVeil);
+
+      // Sculpted organic plunge-pool impact foam billows at the base of the falls
+      this.addOrganicFoamCluster(wfGroup, 0, wf.bottomY + 0.2, impactZ, wf.width * 1.3, 3.8, foamMat, 820 + wfIdx * 37);
 
       // Reflective Turquoise Canyon Plunge Pool (world-positioned ellipse with sandy/pebble shore collar!)
       const poolMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 22), cliffPoolWaterMat);
@@ -8016,40 +8314,10 @@ export class WorldChunkStreamer {
       // Animated rising waterfall mist puffs at both the bottom splash pool & mid-shelf crash!
       const impactWorldX = wf.x + dirX * impactZ;
       const impactWorldZ = wf.z + dirZ * impactZ;
-      const midWorldX = wf.x + dirX * (midZ + 1.8);
-      const midWorldZ = wf.z + dirZ * (midZ + 1.8);
-      const perpX = Math.cos(wf.rotY);
-      const perpZ = -Math.sin(wf.rotY);
-
-      for (let p = 0; p < 7; p++) {
-        const isMid = p >= 5;
-        const spread = ((p % 5) / 4 - 0.5) * wf.width * 0.85;
-        const ox = (isMid ? midWorldX : impactWorldX) + perpX * spread;
-        const oz = (isMid ? midWorldZ : impactWorldZ) + perpZ * spread;
-        const oy = isMid ? wf.midShelfY + 0.8 : wf.bottomY + 1.2;
-        const mat = new THREE.SpriteMaterial({
-          map: mistTex,
-          transparent: true,
-          opacity: 0.45,
-          depthWrite: false,
-        });
-        const sprite = new THREE.Sprite(mat);
-        sprite.position.set(ox, oy, oz);
-        group.add(sprite);
-        this.cliffMistPuffs.push({
-          sprite,
-          mat,
-          originX: ox,
-          originY: oy,
-          originZ: oz,
-          phase: rand(),
-          speed: 0.24 + rand() * 0.14,
-          riseH: isMid ? 4.5 + rand() * 2.5 : 6.8 + rand() * 3.8,
-          driftX: dirX * (3.2 + rand() * 2.6),
-          driftZ: dirZ * (3.2 + rand() * 2.6),
-          baseScale: isMid ? 6.0 + rand() * 3.0 : 8.5 + rand() * 4.5,
-        });
-      }
+      const midWorldX = wf.x + dirX * (midZ + 1.6);
+      const midWorldZ = wf.z + dirZ * (midZ + 1.6);
+      this.registerWaterfallMistPlume(group, impactWorldX, wf.bottomY + 1.2, impactWorldZ, wf.rotY, wf.width, 5, mistTex, 400 + wfIdx * 17, 1.35);
+      this.registerWaterfallMistPlume(group, midWorldX, wf.midShelfY + 0.8, midWorldZ, wf.rotY, wf.width * 0.85, 3, mistTex, 450 + wfIdx * 23, 1.0);
     }
 
     this.scene.add(group);
@@ -8077,7 +8345,8 @@ export class WorldChunkStreamer {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(9, 9);
+    // ShapeGeometry UVs are in world meters — repeat 0.045 = 1 crisp caustic tile every ~22m!
+    tex.repeat.set(0.045, 0.045);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -8108,13 +8377,16 @@ export class WorldChunkStreamer {
     lakeGeo.rotateX(-Math.PI * 0.5);
     const lakeMat = new THREE.MeshStandardMaterial({
       map: this.blueCraterWaterTex,
+      normalMap: this.worldScaleWaterNormalTex,
+      normalScale: new THREE.Vector2(0.45, 0.45),
       color: '#2560cc',
       emissive: '#10317a',
-      emissiveIntensity: 0.34,
-      roughness: 0.14,
-      metalness: 0.38,
+      emissiveIntensity: 0.3,
+      roughness: 0.11,
+      metalness: 0.4,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
     });
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
     lakeMesh.position.set(BLUE_CRATER_CENTER_X, BLUE_CRATER_WATER_Y, BLUE_CRATER_CENTER_Z);
@@ -8399,13 +8671,15 @@ export class WorldChunkStreamer {
     this.redRiverTex = this.createRedRiverTexture();
     const riverMat = new THREE.MeshStandardMaterial({
       map: this.redRiverTex,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.38, 0.38),
       color: '#9c4e5e',
       emissive: '#3d1522',
-      emissiveIntensity: 0.26,
-      roughness: 0.12,
+      emissiveIntensity: 0.24,
+      roughness: 0.11,
       metalness: 0.42,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.86,
       side: THREE.DoubleSide,
     });
     const riverMesh = new THREE.Mesh(riverGeo, riverMat);
@@ -8528,7 +8802,8 @@ export class WorldChunkStreamer {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(6, 12);
+    // ShapeGeometry UVs are in world meters — 0.042 = 1 crisp shimmering tile every ~24m
+    tex.repeat.set(0.042, 0.042);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -8573,13 +8848,16 @@ export class WorldChunkStreamer {
     lakeGeo.rotateX(-Math.PI * 0.5);
     const lakeMat = new THREE.MeshStandardMaterial({
       map: this.lakeForestWaterTex,
+      normalMap: this.worldScaleWaterNormalTex,
+      normalScale: new THREE.Vector2(0.42, 0.42),
       color: '#5a8f72',
       emissive: '#1e4232',
-      emissiveIntensity: 0.28,
-      roughness: 0.1,
+      emissiveIntensity: 0.26,
+      roughness: 0.09,
       metalness: 0.42,
       transparent: true,
-      opacity: 0.87,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
     });
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
     lakeMesh.position.y = LAKE_FOREST_WATER_Y;
@@ -8625,54 +8903,66 @@ export class WorldChunkStreamer {
       }
     }
 
-    // 3. 2 Tall Slender Animated Western Cliff Waterfalls pouring directly into the jade lake!
-    if (!this.cliffWaterfallTex) {
-      this.cliffWaterfallTex = this.createWaterfallTexture();
-    }
-    const wfMat = new THREE.MeshStandardMaterial({
-      map: this.cliffWaterfallTex,
-      color: '#f2fcff',
-      emissive: '#88d4e8',
-      emissiveIntensity: 0.34,
-      roughness: 0.22,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const wfFoamMat = new THREE.MeshStandardMaterial({
-      color: '#f2fdff',
-      emissive: '#a8e2eb',
-      emissiveIntensity: 0.36,
-      roughness: 0.36,
-      transparent: true,
-      opacity: 0.78,
-    });
+    // 3. 2 Tall Sculpted Parabolic Volumetric Western Cliff Waterfalls pouring directly into the jade lake!
+    const { coreMat: wfMat, veilMat: wfVeilMat, foamMat: wfFoamMat, mistTex: wfMistTex } = this.getWaterfallMaterials();
 
-    for (const lwf of LAKE_FOREST_WATERFALLS) {
+    for (let li = 0; li < LAKE_FOREST_WATERFALLS.length; li++) {
+      const lwf = LAKE_FOREST_WATERFALLS[li];
       const wfGroup = new THREE.Group();
       wfGroup.position.set(lwf.x, 0, lwf.z);
       wfGroup.rotation.y = lwf.rotY;
       group.add(wfGroup);
 
       const dropH = lwf.topY - lwf.bottomY;
-      const reach = 7.5;
-      const len = Math.hypot(dropH, reach);
-      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(lwf.width, len, 3, 8), wfMat);
-      sheet.position.set(0, (lwf.topY + lwf.bottomY) * 0.5, reach * 0.5 + 1.5);
-      sheet.rotation.x = -Math.atan2(reach, dropH);
-      wfGroup.add(sheet);
+      const reach = 7.8;
 
-      // Dark wet cliff shoulder backing + churning white splash foam at lake level
+      // Sculpted dark wet cliff gorge backing & flanking rock shoulders (organic multi-slab, not a flat box)
       const back = new THREE.Mesh(new THREE.BoxGeometry(lwf.width + 5.5, dropH + 4, 4.5), ribDarkMat);
-      back.position.set(0, (lwf.topY + lwf.bottomY) * 0.5, -1.0);
+      back.position.set(0, (lwf.topY + lwf.bottomY) * 0.5, -1.2);
       wfGroup.add(back);
+      for (const side of [-1, 1]) {
+        const crag = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 0), ribDarkMat);
+        crag.scale.set(0.85, (dropH * 0.48) / 3.4, 0.95);
+        crag.position.set(side * (lwf.width * 0.56 + 1.4), (lwf.topY + lwf.bottomY) * 0.48, 0.6);
+        wfGroup.add(crag);
+      }
 
-      const splash = new THREE.Mesh(new THREE.TorusGeometry(lwf.width * 0.55, 0.95, 6, 10), wfFoamMat);
-      splash.rotation.x = Math.PI * 0.5;
-      splash.scale.set(1.2, 0.55, 1.0);
-      splash.position.set(0, lwf.bottomY + 0.15, reach + 1.5);
-      wfGroup.add(splash);
+      // Parabolic volumetric cascade ribbon + outer frothy spray veil (never collapses to a straight line!)
+      const coreMesh = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          lwf.topY + 0.1,
+          lwf.bottomY - 0.15,
+          0.9,
+          reach,
+          lwf.width * 0.88,
+          lwf.width * 1.28,
+          1.25,
+          310 + li * 17
+        ),
+        wfMat
+      );
+      wfGroup.add(coreMesh);
+
+      const veilMesh = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          lwf.topY + 0.05,
+          lwf.bottomY - 0.05,
+          1.25,
+          reach + 0.5,
+          lwf.width * 1.02,
+          lwf.width * 1.46,
+          1.75,
+          310 + li * 29
+        ),
+        wfVeilMat
+      );
+      wfGroup.add(veilMesh);
+
+      this.addOrganicFoamCluster(wfGroup, 0, lwf.bottomY + 0.15, 0.9 + reach, lwf.width * 1.35, 3.4, wfFoamMat, 620 + li * 23);
+
+      const impactX = lwf.x + Math.sin(lwf.rotY) * (0.9 + reach);
+      const impactZ = lwf.z + Math.cos(lwf.rotY) * (0.9 + reach);
+      this.registerWaterfallMistPlume(group, impactX, lwf.bottomY + 1.0, impactZ, lwf.rotY, lwf.width, 4, wfMistTex, 680 + li * 19, 0.95);
     }
 
     // 4. Iconic Pale-Grey Shoreline Boulder Clusters poking out of the shallow jade water (Reference Image center!)
@@ -8740,25 +9030,43 @@ export class WorldChunkStreamer {
     ctx.fillRect(0, 0, 256, 256);
 
     const rand = createSeededRandom(4917);
-    // Shimmering white-aqua tropical waves & vivid azure-cobalt reef veins (Reference Image!)
-    for (let i = 0; i < 160; i++) {
-      const x = rand() * 256;
-      const y = rand() * 256;
-      const w = 14 + rand() * 38;
-      const h = 4 + rand() * 8;
+    // Soft seamless turquoise-aqua caustic blotches & deep azure reef currents
+    for (let i = 0; i < 90; i++) {
+      const cx = rand() * 256;
+      const cy = rand() * 256;
+      const rx = 14 + rand() * 28;
+      const ry = 10 + rand() * 22;
       const roll = rand();
-      ctx.fillStyle =
+      const col =
         roll < 0.42
-          ? 'rgba(205, 248, 245, 0.28)'
+          ? 'rgba(205, 248, 245, 0.22)'
           : roll < 0.76
-            ? 'rgba(42, 132, 212, 0.26)'
-            : 'rgba(28, 168, 160, 0.24)';
-      ctx.fillRect(x, y, w, h);
+            ? 'rgba(38, 128, 206, 0.24)'
+            : 'rgba(24, 162, 156, 0.22)';
+      const drawSoftPatch = (ox: number, oy: number) => {
+        ctx.save();
+        ctx.translate(cx + ox, cy + oy);
+        ctx.scale(1, ry / rx);
+        const rg = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+        rg.addColorStop(0, col);
+        rg.addColorStop(1, 'rgba(66, 188, 184, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawSoftPatch(0, 0);
+      if (cx - rx < 0) drawSoftPatch(256, 0);
+      if (cx + rx > 256) drawSoftPatch(-256, 0);
+      if (cy - ry < 0) drawSoftPatch(0, 256);
+      if (cy + ry > 256) drawSoftPatch(0, -256);
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(36, 36);
+    // ShapeGeometry UVs are in world meters — 0.03 = 1 soft turquoise caustic swell tile every ~33m
+    tex.repeat.set(0.03, 0.03);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -8801,13 +9109,16 @@ export class WorldChunkStreamer {
     oceanGeo.rotateX(-Math.PI * 0.5);
     const oceanMat = new THREE.MeshStandardMaterial({
       map: this.coralCoastWaterTex,
+      normalMap: this.worldScaleWaterNormalTex,
+      normalScale: new THREE.Vector2(0.46, 0.46),
       color: '#46c4be',
       emissive: '#17666b',
-      emissiveIntensity: 0.3,
-      roughness: 0.14,
-      metalness: 0.34,
+      emissiveIntensity: 0.28,
+      roughness: 0.11,
+      metalness: 0.36,
       transparent: true,
       opacity: 0.84,
+      side: THREE.DoubleSide,
     });
     const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     oceanMesh.position.y = CORAL_COAST_WATER_Y;
@@ -8925,48 +9236,65 @@ export class WorldChunkStreamer {
       sideArch.castShadow = true;
       archGroup.add(sideArch);
 
-      // Roaring 48m Tall Animated White-Water Waterfall plunging straight through the stone arch!
-      if (!this.cliffWaterfallTex) {
-        this.cliffWaterfallTex = this.createWaterfallTexture();
-      }
-      const wfMat = new THREE.MeshStandardMaterial({
-        map: this.cliffWaterfallTex,
-        color: '#f4feff',
-        emissive: '#8fe0ee',
-        emissiveIntensity: 0.36,
-        roughness: 0.2,
-        transparent: true,
-        opacity: 0.9,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const foamMat = new THREE.MeshStandardMaterial({
-        color: '#f4feff',
-        emissive: '#b5ecf5',
-        emissiveIntensity: 0.38,
-        roughness: 0.35,
-        transparent: true,
-        opacity: 0.82,
-      });
+      // Roaring 48m Tall Parabolic Volumetric White-Water Waterfall plunging gracefully off the stone arch!
+      const { coreMat: wfMat, veilMat: wfVeilMat, foamMat, mistTex } = this.getWaterfallMaterials();
 
-      const dropH = a.archHeight - 2.0;
-      const wfMain = new THREE.Mesh(new THREE.PlaneGeometry(a.waterfallWidth, dropH, 4, 12), wfMat);
-      wfMain.position.set(0, dropH * 0.5 + 1.0, 2.2);
-      wfMain.rotation.x = -0.06;
-      archGroup.add(wfMain);
+      const mainTopY = a.archHeight - 0.6;
+      const mainBotY = CORAL_COAST_WATER_Y - 0.15;
+      const mainReach = 8.4;
+      const wfMainCore = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          mainTopY,
+          mainBotY,
+          1.2,
+          mainReach,
+          a.waterfallWidth * 0.9,
+          a.waterfallWidth * 1.32,
+          1.75,
+          901
+        ),
+        wfMat
+      );
+      archGroup.add(wfMainCore);
 
-      // Secondary slender waterfall tumbling down the left flanking cliff ledge
-      const wfSide = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 22, 2, 6), wfMat);
-      wfSide.position.set(-a.archSpan * 0.95, 12.0, 9.5);
-      wfSide.rotation.x = -0.1;
-      archGroup.add(wfSide);
+      const wfMainVeil = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(
+          mainTopY - 0.2,
+          mainBotY,
+          1.7,
+          mainReach + 0.7,
+          a.waterfallWidth * 1.05,
+          a.waterfallWidth * 1.5,
+          2.35,
+          907
+        ),
+        wfVeilMat
+      );
+      archGroup.add(wfMainVeil);
 
-      // Plunge pool splash foam collar at the base of the arch waterfall
-      const baseFoam = new THREE.Mesh(new THREE.TorusGeometry(a.waterfallWidth * 0.65, 1.5, 6, 12), foamMat);
-      baseFoam.rotation.x = Math.PI * 0.5;
-      baseFoam.scale.set(1.25, 0.7, 1.0);
-      baseFoam.position.set(0, CORAL_COAST_WATER_Y + 0.35, 5.0);
-      archGroup.add(baseFoam);
+      // Secondary curved parabolic waterfall tumbling down the left flanking cliff ledge
+      const sideReach = 5.4;
+      const wfSideCore = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(23.5, mainBotY, 8.0, sideReach, 2.9, 4.4, 0.9, 919),
+        wfMat
+      );
+      wfSideCore.position.x = -a.archSpan * 0.95;
+      archGroup.add(wfSideCore);
+
+      const wfSideVeil = new THREE.Mesh(
+        this.createParabolicCascadeGeometry(23.3, mainBotY, 8.35, sideReach + 0.4, 3.4, 5.1, 1.25, 923),
+        wfVeilMat
+      );
+      wfSideVeil.position.x = -a.archSpan * 0.95;
+      archGroup.add(wfSideVeil);
+
+      // Sculpted churning plunge pool impact foam billows + rising sea spray mist
+      this.addOrganicFoamCluster(archGroup, 0, CORAL_COAST_WATER_Y + 0.22, 1.2 + mainReach, a.waterfallWidth * 1.45, 4.5, foamMat, 941);
+      this.addOrganicFoamCluster(archGroup, -a.archSpan * 0.95, CORAL_COAST_WATER_Y + 0.16, 8.0 + sideReach, 4.8, 2.8, foamMat, 953);
+
+      const archImpactX = a.x + Math.sin(a.rotY) * (1.2 + mainReach);
+      const archImpactZ = a.z + Math.cos(a.rotY) * (1.2 + mainReach);
+      this.registerWaterfallMistPlume(group, archImpactX, CORAL_COAST_WATER_Y + 1.4, archImpactZ, a.rotY, a.waterfallWidth * 1.1, 6, mistTex, 967, 1.4);
     }
 
     // 4. 10 Sculpted Coral-Free Mossy Coastal Sea-Stacks & Flared Anvil Spires (Reference Images 2 & 3!)
@@ -9252,28 +9580,7 @@ export class WorldChunkStreamer {
     }
 
     // 2. 3 Monumental Natural Mossy Coastal Stone Arches (NW Waterfall Arch + SE Coastal Sea-Arch + East Arch!)
-    if (!this.cliffWaterfallTex) {
-      this.cliffWaterfallTex = this.createWaterfallTexture();
-    }
-    const wfMat = new THREE.MeshStandardMaterial({
-      map: this.cliffWaterfallTex,
-      color: '#f4feff',
-      emissive: '#8fe0ee',
-      emissiveIntensity: 0.36,
-      roughness: 0.2,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const foamMat = new THREE.MeshStandardMaterial({
-      color: '#f4feff',
-      emissive: '#b5ecf5',
-      emissiveIntensity: 0.36,
-      roughness: 0.35,
-      transparent: true,
-      opacity: 0.8,
-    });
+    const { coreMat: wfMat, veilMat: wfVeilMat, foamMat, mistTex } = this.getWaterfallMaterials();
 
     for (const sa of SPIRE_COAST_ARCHES) {
       const arch = new THREE.Group();
@@ -9324,17 +9631,24 @@ export class WorldChunkStreamer {
       addCrownTrees(arch, sa.archHeight + 2.5, sa.archSpan * 0.42, 3.2, 3);
 
       if (sa.hasWaterfall) {
-        const dropH = sa.archHeight - 2.0;
-        const wf = new THREE.Mesh(new THREE.PlaneGeometry(sa.waterfallWidth ?? 8.8, dropH, 4, 12), wfMat);
-        wf.position.set(0, dropH * 0.5 + 1.0, 2.0);
-        wf.rotation.x = -0.06;
-        arch.add(wf);
+        const w = sa.waterfallWidth ?? 8.8;
+        const reach = 7.4;
+        const wfCore = new THREE.Mesh(
+          this.createParabolicCascadeGeometry(sa.archHeight - 0.6, 0.2, 1.1, reach, w * 0.9, w * 1.32, 1.55, 1103),
+          wfMat
+        );
+        arch.add(wfCore);
 
-        const foam = new THREE.Mesh(new THREE.TorusGeometry((sa.waterfallWidth ?? 8.8) * 0.62, 1.4, 6, 12), foamMat);
-        foam.rotation.x = Math.PI * 0.5;
-        foam.scale.set(1.25, 0.72, 1.0);
-        foam.position.set(0, 0.6, 4.4);
-        arch.add(foam);
+        const wfVeil = new THREE.Mesh(
+          this.createParabolicCascadeGeometry(sa.archHeight - 0.8, 0.2, 1.55, reach + 0.6, w * 1.06, w * 1.5, 2.1, 1117),
+          wfVeilMat
+        );
+        arch.add(wfVeil);
+
+        this.addOrganicFoamCluster(arch, 0, 0.45, 1.1 + reach, w * 1.4, 4.0, foamMat, 1129);
+        const saImpactX = sa.x + Math.sin(sa.rotY) * (1.1 + reach);
+        const saImpactZ = sa.z + Math.cos(sa.rotY) * (1.1 + reach);
+        this.registerWaterfallMistPlume(group, saImpactX, baseY + 1.4, saImpactZ, sa.rotY, w, 5, mistTex, 1151, 1.3);
       }
     }
 
@@ -9679,13 +9993,15 @@ export class WorldChunkStreamer {
     this.rockyRiverTex = this.createRockyRiverTexture();
     const riverMat = new THREE.MeshStandardMaterial({
       map: this.rockyRiverTex,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.38, 0.38),
       color: '#5a8eb8',
       emissive: '#1c4266',
-      emissiveIntensity: 0.26,
-      roughness: 0.14,
-      metalness: 0.36,
+      emissiveIntensity: 0.24,
+      roughness: 0.11,
+      metalness: 0.38,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.85,
       side: THREE.DoubleSide,
     });
 

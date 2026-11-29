@@ -4076,7 +4076,34 @@ function frame(now: number): void {
     structureGhost,
     ziplinePreview
   );
+  renderer.updateWaterInteractionVfx(
+    controller.waterState,
+    controller.position.x,
+    controller.position.y,
+    controller.position.z,
+    controller.lastMoveSpeed,
+    dt
+  );
   renderer.render();
+
+  // 5a. Underwater immersion HUD vignette & water movement status pill
+  const uwVignetteEl = document.getElementById('underwater-vignette');
+  const waterPillEl = document.getElementById('water-status-pill');
+  const ws = controller.waterState;
+  if (uwVignetteEl) {
+    uwVignetteEl.style.opacity = ws.isUnderwater ? '1' : '0';
+  }
+  if (waterPillEl) {
+    if (ws.isUnderwater) {
+      waterPillEl.classList.remove('hidden');
+      waterPillEl.textContent = `SUBMERGED // ${ws.depth.toFixed(1)}M  •  [SPACE] SURFACE  •  [CTRL] DIVE`;
+    } else if (ws.isSwimming) {
+      waterPillEl.classList.remove('hidden');
+      waterPillEl.textContent = `SWIMMING // [SPACE] LEAP OUT  •  [SHIFT] FAST STROKE  •  [CTRL] DIVE`;
+    } else {
+      waterPillEl.classList.add('hidden');
+    }
+  }
 
   // 5b. Sync 3D Spatial Audio listener, player movement foley, factory loops & War Effort combat audio
   audioEngine.updateListener(renderer.camera);
@@ -4096,6 +4123,11 @@ function frame(now: number): void {
       ziplineSpeed: controller.currentZiplineSpeed,
       jetpackThrusting: jpHud.isThrusting,
       radiationIntensity: radExposure?.intensity ?? 0,
+      inWater: ws.inWater,
+      isSwimming: ws.isSwimming,
+      isUnderwater: ws.isUnderwater,
+      waterDepth: ws.depth,
+      waterSplashImpulse: ws.splashImpulse,
     },
     dt
   );

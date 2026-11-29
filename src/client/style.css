@@ -522,6 +522,42 @@ html, body {
   transition: opacity 0.2s ease-out;
 }
 
+#underwater-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 188, 204, 0.05) 32%,
+    rgba(12, 92, 124, 0.36) 74%,
+    rgba(5, 36, 62, 0.68) 100%
+  );
+  transition: opacity 0.16s ease-out;
+}
+
+#water-status-pill {
+  position: fixed;
+  bottom: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 15;
+  padding: 5px 12px;
+  background: rgba(12, 22, 32, 0.84);
+  border: 1px solid rgba(24, 216, 192, 0.68);
+  border-top: 2px solid #18d8c0;
+  color: #cffafe;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-radius: 2px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
 /* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
 #jetpack-hud {
   position: absolute;

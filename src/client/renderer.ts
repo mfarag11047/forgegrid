@@ -80,10 +80,10 @@ import {
   WorldState,
   ZiplineEntity,
 } from '../shared/types';
-import { getBiomeAt, getBiomeWeights, getTerrainHeight } from '../shared/worldGen';
+import { getBiomeAt, getBiomeWeights, getTerrainHeight, getWaterSurfaceAt, WaterBodyKind } from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
 import { ChunkPropHitMeta, optimizeStaticGroup, WorldChunkStreamer } from './chunkStreamer';
-import type { StructureHitInfo } from './controller';
+import type { PlayerWaterState, StructureHitInfo } from './controller';
 import {
   createCustomItemMesh,
   createKineticSpikeProjectile,
@@ -737,6 +737,34 @@ export class WorldRenderer {
   >();
   private clusterChargeMeshes = new Map<string, WorldClusterChargeRig>();
   private seenExplosionIds = new Set<string>();
+  // Pooled 3D water interaction VFX: expanding wake/splash rings + ballistic droplets + rising underwater bubbles
+  private waterVfxGroup: THREE.Group | null = null;
+  private waterRipplePool: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    active: boolean;
+    age: number;
+    maxAge: number;
+    startScale: number;
+    endScale: number;
+    baseOpacity: number;
+  }> = [];
+  private waterDropletPool: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    active: boolean;
+    age: number;
+    maxAge: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    isBubble: boolean;
+    surfaceY: number;
+  }> = [];
+  private waterWakeTimer = 0;
+  private waterBubbleTimer = 0;
+  private underwaterBlend = 0;
+  private readonly underwaterColorScratch = new THREE.Color();
   private activeExplosions: Array<{
     group: THREE.Group;
     core: THREE.Mesh;
@@ -1409,6 +1437,335 @@ export class WorldRenderer {
 
     // Gently boost close-range suit readability fill in deep canopy so dark machinery/rocks up close never disappear
     this.playerFillLight.intensity = 1.35 + c * 0.4;
+
+    // 4. Underwater Immersion Camera Optics (when camera dips below ANY water surface!)
+    const waterSample = getWaterSurfaceAt(px, pz);
+    const camSubmerged = Boolean(waterSample && this.camera.position.y < waterSample.surfaceY + 0.03);
+    const uwRate = Math.min(1, dt * (camSubmerged ? 18 : 14));
+    this.underwaterBlend += ((camSubmerged ? 1 : 0) - this.underwaterBlend) * uwRate;
+
+    if (this.underwaterBlend > 0.005) {
+      const uw = this.underwaterBlend;
+      const uwStyle = WorldRenderer.getUnderwaterOptics(waterSample?.kind ?? 'coral_coast');
+      this.underwaterColorScratch.setHex(uwStyle.fogHex);
+      this.sceneFog.color.lerp(this.underwaterColorScratch, uw);
+      this.sceneBgColor.copy(this.sceneFog.color);
+      this.sceneFog.density = this.sceneFog.density + (uwStyle.fogDensity - this.sceneFog.density) * uw;
+
+      // Subsurface aquatic light scattering & depth attenuation
+      this.atmoSunScratch.setHex(uwStyle.sunTintHex);
+      this.sunLight.color.lerp(this.atmoSunScratch, uw * 0.85);
+      this.sunLight.intensity *= 1 - uw * 0.36;
+      this.hemiLight.color.lerp(this.underwaterColorScratch, uw * 0.72);
+      this.hemiLight.intensity *= 1 - uw * 0.18;
+      this.renderer.toneMappingExposure *= 1 - uw * 0.12;
+      this.playerFillLight.intensity += uw * 0.45;
+    }
+  }
+
+  private static getUnderwaterOptics(kind: WaterBodyKind): { fogHex: number; sunTintHex: number; fogDensity: number } {
+    switch (kind) {
+      case 'blue_crater':
+        return { fogHex: 0x103c86, sunTintHex: 0x7cb8ff, fogDensity: 0.056 };
+      case 'coral_coast':
+        return { fogHex: 0x13747c, sunTintHex: 0x8ef2ec, fogDensity: 0.046 };
+      case 'lake_forest':
+        return { fogHex: 0x195748, sunTintHex: 0x8be2c4, fogDensity: 0.054 };
+      case 'cliff_pool':
+        return { fogHex: 0x186c76, sunTintHex: 0x9ceef5, fogDensity: 0.052 };
+      case 'rocky_river':
+        return { fogHex: 0x1a5074, sunTintHex: 0x94d2f5, fogDensity: 0.06 };
+      case 'red_river':
+        return { fogHex: 0x4c1d2b, sunTintHex: 0xe69aae, fogDensity: 0.07 };
+      case 'toxic_marsh':
+        return { fogHex: 0x243322, sunTintHex: 0x98b578, fogDensity: 0.092 };
+      case 'lagoon':
+      default:
+        return { fogHex: 0x185258, sunTintHex: 0x86dce0, fogDensity: 0.064 };
+    }
+  }
+
+  private ensureWaterVfxPools(): void {
+    if (this.waterVfxGroup) return;
+    const grp = new THREE.Group();
+    grp.name = 'water-interaction-vfx';
+    this.scene.add(grp);
+    this.waterVfxGroup = grp;
+
+    const ringGeo = new THREE.RingGeometry(0.76, 1.0, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 28; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#e8fbff',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(ringGeo, mat);
+      mesh.visible = false;
+      grp.add(mesh);
+      this.waterRipplePool.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.9,
+        startScale: 0.35,
+        endScale: 2.2,
+        baseOpacity: 0.65,
+      });
+    }
+
+    const dropGeo = new THREE.SphereGeometry(0.036, 10, 8);
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#eefcff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(dropGeo, mat);
+      mesh.visible = false;
+      grp.add(mesh);
+      this.waterDropletPool.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.65,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        isBubble: false,
+        surfaceY: 0,
+      });
+    }
+  }
+
+  private spawnWaterRipple(
+    x: number,
+    surfaceY: number,
+    z: number,
+    startScale: number,
+    endScale: number,
+    maxAge: number,
+    opacity: number,
+    tintHex: number
+  ): void {
+    this.ensureWaterVfxPools();
+    let slot = this.waterRipplePool.find((r) => !r.active);
+    if (!slot) {
+      slot = this.waterRipplePool.reduce((oldest, r) => (r.age > oldest.age ? r : oldest), this.waterRipplePool[0]);
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+    slot.startScale = startScale;
+    slot.endScale = endScale;
+    slot.baseOpacity = opacity;
+    slot.mat.color.setHex(tintHex);
+    slot.mat.opacity = opacity;
+    slot.mesh.position.set(x, surfaceY + 0.042, z);
+    slot.mesh.scale.setScalar(startScale);
+    slot.mesh.visible = true;
+  }
+
+  private spawnWaterParticle(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxAge: number,
+    scale: number,
+    isBubble: boolean,
+    surfaceY: number,
+    tintHex: number
+  ): void {
+    this.ensureWaterVfxPools();
+    let slot = this.waterDropletPool.find((d) => !d.active);
+    if (!slot) {
+      slot = this.waterDropletPool.reduce((oldest, d) => (d.age > oldest.age ? d : oldest), this.waterDropletPool[0]);
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.isBubble = isBubble;
+    slot.surfaceY = surfaceY;
+    slot.mat.color.setHex(tintHex);
+    slot.mat.opacity = isBubble ? 0.56 : 0.82;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.scale.setScalar(scale);
+    slot.mesh.visible = true;
+  }
+
+  /**
+   * Drives live 3D water wake ripples, splashdown droplet bursts, and rising underwater bubbles
+   * synchronized directly to `controller.waterState`.
+   */
+  public updateWaterInteractionVfx(
+    water: PlayerWaterState,
+    px: number,
+    py: number,
+    pz: number,
+    moveSpeed: number,
+    dt: number
+  ): void {
+    const rippleTint =
+      water.kind === 'toxic_marsh'
+        ? 0xb6d67a
+        : water.kind === 'red_river'
+          ? 0xf7cdd6
+          : 0xe6fbff;
+
+    // 1. Emit splashdown / leap-out burst rings + ballistic droplets
+    if (water.splashImpulse > 0.08 && water.surfaceY !== null) {
+      const sy = water.surfaceY;
+      const imp = water.splashImpulse;
+      this.spawnWaterRipple(px, sy, pz, 0.42, 2.4 + imp * 2.2, 0.9 + imp * 0.45, 0.78, rippleTint);
+      this.spawnWaterRipple(px, sy, pz, 0.25, 1.5 + imp * 1.4, 0.62 + imp * 0.25, 0.62, rippleTint);
+      const dropCount = Math.round(8 + imp * 14);
+      for (let i = 0; i < dropCount; i++) {
+        const ang = (i / dropCount) * Math.PI * 2 + Math.random() * 0.5;
+        const spd = (1.2 + Math.random() * 2.8) * (0.65 + imp * 0.85);
+        this.spawnWaterParticle(
+          px + Math.cos(ang) * 0.28,
+          sy + 0.08,
+          pz + Math.sin(ang) * 0.28,
+          Math.cos(ang) * spd,
+          2.2 + Math.random() * (3.2 * imp + 1.5),
+          Math.sin(ang) * spd,
+          0.45 + Math.random() * 0.35,
+          0.75 + Math.random() * 0.85,
+          false,
+          sy,
+          rippleTint
+        );
+      }
+    }
+
+    // 2. Continuous surface wake ripples & light spray while wading or swimming
+    if (water.inWater && water.surfaceY !== null && !water.isUnderwater) {
+      this.waterWakeTimer -= dt;
+      const isMoving = moveSpeed > 0.65;
+      const wakeInterval = isMoving
+        ? Math.max(0.14, 0.34 - moveSpeed * 0.018)
+        : water.isSwimming
+          ? 0.72
+          : 99;
+      if (this.waterWakeTimer <= 0 && (isMoving || water.isSwimming)) {
+        this.waterWakeTimer = wakeInterval;
+        const sy = water.surfaceY;
+        const speedFrac = Math.min(1, moveSpeed / 9.5);
+        this.spawnWaterRipple(
+          px + (Math.random() - 0.5) * 0.24,
+          sy,
+          pz + (Math.random() - 0.5) * 0.24,
+          0.32,
+          1.35 + speedFrac * 1.45,
+          0.78 + speedFrac * 0.32,
+          0.42 + speedFrac * 0.26,
+          rippleTint
+        );
+        if (isMoving && moveSpeed > 2.4) {
+          const sprayCount = moveSpeed > 6.5 ? 3 : 2;
+          for (let i = 0; i < sprayCount; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 0.8 + Math.random() * 1.6;
+            this.spawnWaterParticle(
+              px + Math.cos(ang) * 0.32,
+              sy + 0.06,
+              pz + Math.sin(ang) * 0.32,
+              Math.cos(ang) * spd,
+              1.1 + Math.random() * (1.4 + speedFrac * 1.4),
+              Math.sin(ang) * spd,
+              0.32 + Math.random() * 0.22,
+              0.55 + Math.random() * 0.45,
+              false,
+              sy,
+              rippleTint
+            );
+          }
+        }
+      }
+    }
+
+    // 3. Rising luminous air bubbles while submerged underwater (kept at comfortable viewing radius away from lens)
+    if (water.isUnderwater && water.surfaceY !== null) {
+      this.waterBubbleTimer -= dt;
+      if (this.waterBubbleTimer <= 0) {
+        this.waterBubbleTimer = moveSpeed > 1.2 ? 0.09 : 0.22;
+        const sy = water.surfaceY;
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 1.05 + Math.random() * 1.9;
+        this.spawnWaterParticle(
+          px + Math.cos(ang) * dist,
+          py - 0.65 + Math.random() * 0.55,
+          pz + Math.sin(ang) * dist,
+          (Math.random() - 0.5) * 0.22,
+          0.75 + Math.random() * 0.85,
+          (Math.random() - 0.5) * 0.22,
+          1.35 + Math.random() * 0.8,
+          0.45 + Math.random() * 0.55,
+          true,
+          sy,
+          0xd8faff
+        );
+      }
+    }
+
+    // 4. Advance active ripple & droplet/bubble pools
+    for (const r of this.waterRipplePool) {
+      if (!r.active) continue;
+      r.age += dt;
+      const t = r.age / r.maxAge;
+      if (t >= 1) {
+        r.active = false;
+        r.mesh.visible = false;
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - t, 2);
+      r.mesh.scale.setScalar(r.startScale + (r.endScale - r.startScale) * ease);
+      r.mat.opacity = r.baseOpacity * (1 - t) * (1 - t);
+    }
+
+    for (const d of this.waterDropletPool) {
+      if (!d.active) continue;
+      d.age += dt;
+      const t = d.age / d.maxAge;
+      if (t >= 1) {
+        d.active = false;
+        d.mesh.visible = false;
+        continue;
+      }
+      if (d.isBubble) {
+        d.mesh.position.x += (d.vx + Math.sin(d.age * 7.5 + d.mesh.position.z) * 0.18) * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        if (d.mesh.position.y >= d.surfaceY - 0.02) {
+          d.active = false;
+          d.mesh.visible = false;
+          continue;
+        }
+        d.mat.opacity = 0.56 * (1 - t * 0.65);
+      } else {
+        d.vy -= 14.5 * dt;
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        if (d.mesh.position.y < d.surfaceY - 0.04 && d.vy < 0) {
+          d.active = false;
+          d.mesh.visible = false;
+          continue;
+        }
+        d.mat.opacity = 0.82 * (1 - t);
+      }
+    }
   }
 
   /** Clears streamed chunks and transient explosion VFX before syncing a freshly loaded Save State. */

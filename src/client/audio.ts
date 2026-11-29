@@ -233,6 +233,11 @@ export interface PlayerMovementAudioState {
   ziplineSpeed: number;
   jetpackThrusting: boolean;
   radiationIntensity: number; // 0..1
+  inWater?: boolean;
+  isSwimming?: boolean;
+  isUnderwater?: boolean;
+  waterDepth?: number;
+  waterSplashImpulse?: number;
 }
 
 /** Precomputed world waterfall coordinates for 3D ambient waterfall audio. */
@@ -251,7 +256,11 @@ const ALL_WATERFALL_SITES: ReadonlyArray<{ x: number; y: number; z: number }> = 
 export class ForgeGridAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private underwaterFilter: BiquadFilterNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private swimStrokeDist = 0;
+  private lastSplashTime = -10;
   private busGains: Record<AudioBus, GainNode | null> = {
     sfx: null,
     machines: null,
@@ -473,11 +482,27 @@ export class ForgeGridAudioEngine {
         this.masterGain.connect(this.compressor);
         this.compressor.connect(this.ctx.destination);
 
+        // Smooth low-pass filter for world buses when player dives underwater (UI remains crisp!)
+        this.underwaterFilter = this.ctx.createBiquadFilter();
+        this.underwaterFilter.type = 'lowpass';
+        this.underwaterFilter.frequency.value = 20000;
+        this.underwaterFilter.Q.value = 0.85;
+        this.underwaterFilter.connect(this.masterGain);
+
         for (const bus of ['sfx', 'machines', 'ambience', 'ui'] as const) {
           const g = this.ctx.createGain();
-          g.connect(this.masterGain);
+          g.connect(bus === 'ui' ? this.masterGain : this.underwaterFilter);
           this.busGains[bus] = g;
         }
+
+        // Reusable 1s white-noise buffer for procedural water splashes & swim strokes
+        const sampleRate = this.ctx.sampleRate;
+        const buf = this.ctx.createBuffer(1, sampleRate, sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buf;
         this.applyBusGains();
       } catch {
         return;
@@ -573,6 +598,39 @@ export class ForgeGridAudioEngine {
         this.camUp.z
       );
     }
+  }
+
+  /** Synthesizes a crisp, organic filtered-noise water splash / wading slosh / swim stroke. */
+  public playWaterSplash(intensity = 0.6, heavy = false): void {
+    if (!this.ctx || !this.noiseBuffer || !this.busGains.sfx || this.settings.muted) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSplashTime < (heavy ? 0.12 : 0.22)) return;
+    this.lastSplashTime = now;
+
+    const clamped = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
+    const dur = heavy ? 0.42 + clamped * 0.28 : 0.24 + clamped * 0.16;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.playbackRate.value = (heavy ? 0.72 : 0.96) + (Math.random() - 0.5) * 0.22;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(heavy ? 680 + clamped * 620 : 1150 + clamped * 550, now);
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 240 : 420, now + dur);
+    bp.Q.value = heavy ? 0.9 : 1.5;
+
+    const gain = this.ctx.createGain();
+    const peak = (heavy ? 0.34 : 0.18) * clamped;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + (heavy ? 0.02 : 0.035));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.busGains.sfx);
+    src.start(now, Math.random() * 0.3, dur + 0.04);
   }
 
   /** Plays a crisp 2D non-spatialized sound (FPS weapons, footsteps, build gun, UI, global alerts). */
@@ -830,31 +888,61 @@ export class ForgeGridAudioEngine {
       const horizStep = Math.hypot(px - this.prevPlayerX, pz - this.prevPlayerZ);
       const vertStep = Math.abs(py - this.prevPlayerY);
 
+      // Underwater low-pass muffling filter on world buses
+      if (this.ctx && this.underwaterFilter) {
+        const targetCutoff = move.isUnderwater ? 520 : 20000;
+        this.underwaterFilter.frequency.setTargetAtTime(targetCutoff, this.ctx.currentTime, move.isUnderwater ? 0.06 : 0.08);
+      }
+
+      // Splashdown / leap-out burst audio
+      if (move.waterSplashImpulse && move.waterSplashImpulse > 0.08) {
+        this.playWaterSplash(move.waterSplashImpulse, true);
+      }
+
       // Jump detection
-      if (this.prevOnGround && !move.onGround && move.velocityY > 3.2 && !move.climbingLadder && !move.ridingZipline) {
+      if (this.prevOnGround && !move.onGround && move.velocityY > 3.2 && !move.climbingLadder && !move.ridingZipline && !move.isSwimming) {
         this.play('sfx_player_jump');
       }
-      // Landing thud scaled by impact speed
+      // Landing thud scaled by impact speed (softened to a splash if landing into water)
       if (!this.prevOnGround && move.onGround && !move.climbingLadder && !move.ridingZipline && this.prevVelY < -3.8) {
-        const impactScale = THREE.MathUtils.clamp((-this.prevVelY - 3.0) / 14.0, 0.38, 1.15);
-        this.play('sfx_player_land', { volume: impactScale });
+        if (move.inWater) {
+          this.playWaterSplash(THREE.MathUtils.clamp(-this.prevVelY / 12, 0.35, 1.0), true);
+        } else {
+          const impactScale = THREE.MathUtils.clamp((-this.prevVelY - 3.0) / 14.0, 0.38, 1.15);
+          this.play('sfx_player_land', { volume: impactScale });
+        }
         this.footstepDist = 0;
       }
 
-      // Footsteps on terrain vs factory metal decks (calibrated to 7.5 m/s walk ~1.9 steps/s & 13 m/s sprint ~2.65 steps/s)
-      if (move.onGround && !move.climbingLadder && !move.ridingZipline && horizStep > 0.002 && horizStep < 2.5) {
+      // Footsteps on terrain / factory metal decks OR wet wading splashes in shallow water
+      if (move.onGround && !move.climbingLadder && !move.ridingZipline && !move.isSwimming && horizStep > 0.002 && horizStep < 2.5) {
         this.footstepDist += horizStep;
         const stepStride = move.moveSpeed > 9.5 ? 4.9 : 3.9;
         if (this.footstepDist >= stepStride) {
           this.footstepDist = 0;
-          const feetY = py - 1.65;
-          const terrY = getTerrainHeight(px, pz);
-          const gx = Math.round(px / 2);
-          const gz = Math.round(pz / 2);
-          const surf = getFactorySurfaceInfo(state, gx, gz);
-          const onMetal = feetY > terrY + 0.35 || surf.topLevel >= 0;
-          const sprintBoost = move.moveSpeed > 9.5 ? 1.12 : 0.92;
-          this.play(onMetal ? 'sfx_footstep_metal' : 'sfx_footstep_dirt', { volume: sprintBoost });
+          if (move.inWater) {
+            const depthBoost = THREE.MathUtils.clamp(0.28 + (move.waterDepth ?? 0.25) * 0.45, 0.28, 0.72);
+            this.playWaterSplash(depthBoost, false);
+          } else {
+            const feetY = py - 1.65;
+            const terrY = getTerrainHeight(px, pz);
+            const gx = Math.round(px / 2);
+            const gz = Math.round(pz / 2);
+            const surf = getFactorySurfaceInfo(state, gx, gz);
+            const onMetal = feetY > terrY + 0.35 || surf.topLevel >= 0;
+            const sprintBoost = move.moveSpeed > 9.5 ? 1.12 : 0.92;
+            this.play(onMetal ? 'sfx_footstep_metal' : 'sfx_footstep_dirt', { volume: sprintBoost });
+          }
+        }
+      }
+
+      // Rhythmic swimming strokes when moving through deep water
+      if (move.isSwimming && horizStep > 0.004 && horizStep < 2.5) {
+        this.swimStrokeDist += horizStep;
+        const strokeStride = move.moveSpeed > 6.8 ? 3.2 : 2.6;
+        if (this.swimStrokeDist >= strokeStride) {
+          this.swimStrokeDist = 0;
+          this.playWaterSplash(move.isUnderwater ? 0.34 : 0.46, false);
         }
       }
 
