@@ -5129,3 +5129,254 @@ export function createSG01FlankAccentTexture(): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+
+// ============================================================================
+// UESC FACTION BLUISH-GRAY BUILDING RECOLOR ENGINE
+// Remaps any Runner/Player building or architectural structure (both solid
+// materials AND procedural CanvasTexture supergraphics) into the cohesive
+// UESC bluish-gray steel-slate + navy-carbon + Signal Crimson palette while
+// keeping every 3D model's geometry 100% identical!
+// ============================================================================
+
+const uescTextureCache = new WeakMap<THREE.Texture, THREE.CanvasTexture>();
+
+function rgbToHsl01(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function hslToRgb01(hDeg: number, s: number, l: number): [number, number, number] {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  if (s <= 1e-5) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [hue2rgb(h + 1 / 3), hue2rgb(h), hue2rgb(h - 1 / 3)];
+}
+
+/**
+ * Maps any sRGB (0..1) Runner/Player building color into the signature UESC bluish-gray scheme:
+ * - Neutrals (Chalk-White, Concrete, Slate, Carbon) -> UESC bluish-gray steel-slate ramp (`#151c28` .. `#6c82a0`)
+ * - Safety Orange / Yellow-Amber -> UESC deep tactical slate-blue (`#2b3d5a` .. `#435c80`)
+ * - Acid-Lime / Yellow-Green -> UESC tactical steel-blue (`#364f72` .. `#4c6a92`), or Signal Crimson when emissive / hazard stripe
+ * - Bio-Teal / Electric Cyan -> UESC steel-blue (`#2c4463`) on solid armor, Signal Crimson (`#e62e4d`) on glowing/glass cores
+ * - Signal Crimson / Red -> preserved as crisp UESC Signal Crimson
+ */
+function mapSrgbToUescPalette(
+  r: number,
+  g: number,
+  b: number,
+  isEmissiveOrGlow: boolean,
+  isTexturePixel = false
+): [number, number, number] {
+  const [h, s, l] = rgbToHsl01(r, g, b);
+
+  // Glowing / emissive accents: convert friendly lime/teal/orange glows into hostile Signal Crimson!
+  if (isEmissiveOrGlow) {
+    if (s < 0.14 && l < 0.25) {
+      return hslToRgb01(217, 0.34, Math.min(0.22, l * 0.9));
+    }
+    if (h >= 330 || h <= 16) {
+      return [r, g, b];
+    }
+    return hslToRgb01(349, 0.86, Math.max(0.46, Math.min(0.62, l)));
+  }
+
+  // Neutral / Chalk-White / Concrete / Carbon / Dark Slate -> cohesive UESC bluish-gray ramp!
+  if (s < 0.18) {
+    if (l < 0.15) {
+      // Deep charcoal/carbon -> UESC navy-carbon (#141b27)
+      return hslToRgb01(218, 0.34, 0.09 + l * 0.45);
+    }
+    if (l < 0.48) {
+      // Dark/mid slate -> UESC dark bluish-gray (#222f43 .. #394b66)
+      const t = (l - 0.15) / 0.33;
+      return hslToRgb01(216, 0.28, 0.16 + t * 0.18);
+    }
+    // Concrete / Chalk-White -> signature UESC bluish-gray armor (#485d7a .. #748ba8)
+    // Preserve high-contrast bright lettering on dark textures
+    const t = Math.min(1, (l - 0.48) / 0.52);
+    const maxL = isTexturePixel && l > 0.92 ? 0.68 : 0.54;
+    return hslToRgb01(214, 0.23, 0.34 + t * (maxL - 0.34));
+  }
+
+  // Already Signal Crimson / Red -> keep crisp UESC Signal Crimson accent
+  if (h < 12 || h >= 332) {
+    return hslToRgb01(349, Math.min(0.84, Math.max(0.62, s)), Math.min(0.55, Math.max(0.32, l)));
+  }
+
+  // Magenta / Pink -> UESC muted deep crimson-steel accent
+  if (h >= 295 && h < 332) {
+    return hslToRgb01(346, 0.68, Math.min(0.5, Math.max(0.28, l * 0.88)));
+  }
+
+  // Safety Orange / Amber / Gold (h 12..52) -> UESC tactical dark slate-blue armor!
+  if (h >= 12 && h < 52) {
+    return hslToRgb01(216, 0.34, Math.max(0.22, Math.min(0.42, 0.18 + l * 0.36)));
+  }
+
+  // Acid-Lime / Yellow-Green / Green (h 52..155) -> UESC steel-blue trim (or Signal Crimson hazard band in textures)
+  if (h >= 52 && h < 155) {
+    if (isTexturePixel && s > 0.65 && l > 0.42 && l < 0.65) {
+      return hslToRgb01(349, 0.78, 0.48);
+    }
+    return hslToRgb01(214, 0.32, Math.max(0.24, Math.min(0.46, 0.2 + l * 0.38)));
+  }
+
+  // Bio-Teal / Electric Cyan (h 155..212) -> UESC cool steel-blue chassis/tanks
+  if (h >= 155 && h < 212) {
+    return hslToRgb01(214, 0.36, Math.max(0.24, Math.min(0.46, 0.2 + l * 0.38)));
+  }
+
+  // Cobalt / Blue / Indigo (h 212..295) -> harmonize cleanly into UESC bluish-gray slate
+  return hslToRgb01(216, Math.min(0.42, s * 0.72), Math.max(0.2, Math.min(0.48, l * 0.88)));
+}
+
+/**
+ * Produces a cached UESC bluish-gray recolored clone of any procedural `CanvasTexture`
+ * (never mutating the original Runner/Player texture in `textureCache`).
+ */
+export function getUescRecoloredTexture(srcTex: THREE.Texture): THREE.CanvasTexture | THREE.Texture {
+  const cached = uescTextureCache.get(srcTex);
+  if (cached) return cached;
+
+  const img = srcTex.image as HTMLCanvasElement | HTMLImageElement | undefined;
+  if (!img || typeof document === 'undefined') return srcTex;
+  const w = (img as HTMLCanvasElement).width || 0;
+  const h = (img as HTMLCanvasElement).height || 0;
+  if (w <= 0 || h <= 0) return srcTex;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return srcTex;
+
+  try {
+    ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a < 8) continue;
+      const [nr, ng, nb] = mapSrgbToUescPalette(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, false, true);
+      d[i] = Math.round(Math.max(0, Math.min(1, nr)) * 255);
+      d[i + 1] = Math.round(Math.max(0, Math.min(1, ng)) * 255);
+      d[i + 2] = Math.round(Math.max(0, Math.min(1, nb)) * 255);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch {
+    return srcTex;
+  }
+
+  const out = new THREE.CanvasTexture(canvas);
+  out.colorSpace = srcTex.colorSpace;
+  out.wrapS = srcTex.wrapS;
+  out.wrapT = srcTex.wrapT;
+  out.repeat.copy(srcTex.repeat);
+  out.offset.copy(srcTex.offset);
+  out.rotation = srcTex.rotation;
+  out.center.copy(srcTex.center);
+  out.anisotropy = srcTex.anisotropy;
+  out.flipY = srcTex.flipY;
+  out.needsUpdate = true;
+
+  uescTextureCache.set(srcTex, out);
+  return out;
+}
+
+const uescScratchCol = new THREE.Color();
+
+/**
+ * Recolors all materials & procedural textures inside a freshly constructed building/structure `Object3D`
+ * into the cohesive UESC bluish-gray + navy-carbon + Signal Crimson color theme without altering geometry.
+ */
+export function applyUescBuildingTheme(
+  root: THREE.Object3D,
+  excludeMaterials?: ReadonlySet<THREE.Material>
+): void {
+  const visited = new Set<THREE.Material>();
+
+  const processMaterial = (mat: THREE.Material) => {
+    if (visited.has(mat)) return;
+    visited.add(mat);
+    if (excludeMaterials?.has(mat)) return;
+
+    const std = mat as THREE.MeshStandardMaterial & {
+      color?: THREE.Color;
+      emissive?: THREE.Color;
+      emissiveIntensity?: number;
+      map?: THREE.Texture | null;
+    };
+
+    const hasStrongEmissive =
+      Boolean(std.emissive) &&
+      (std.emissiveIntensity ?? 0) > 0.25 &&
+      (std.emissive!.r > 0.04 || std.emissive!.g > 0.04 || std.emissive!.b > 0.04);
+
+    if (std.map) {
+      std.map = getUescRecoloredTexture(std.map);
+      if (std.color) {
+        uescScratchCol.copy(std.color).convertLinearToSRGB();
+        const [, s, l] = rgbToHsl01(uescScratchCol.r, uescScratchCol.g, uescScratchCol.b);
+        if (!(s < 0.12 && l > 0.88)) {
+          const [nr, ng, nb] = mapSrgbToUescPalette(
+            uescScratchCol.r,
+            uescScratchCol.g,
+            uescScratchCol.b,
+            hasStrongEmissive
+          );
+          std.color.setRGB(nr, ng, nb, THREE.SRGBColorSpace);
+        }
+      }
+    } else if (std.color) {
+      uescScratchCol.copy(std.color).convertLinearToSRGB();
+      const isGlassOrEnergy =
+        hasStrongEmissive ||
+        (std.transparent && (std.opacity ?? 1) < 0.82 && uescScratchCol.b > 0.3 && uescScratchCol.g > 0.3);
+      const [nr, ng, nb] = mapSrgbToUescPalette(
+        uescScratchCol.r,
+        uescScratchCol.g,
+        uescScratchCol.b,
+        isGlassOrEnergy
+      );
+      std.color.setRGB(nr, ng, nb, THREE.SRGBColorSpace);
+    }
+
+    if (hasStrongEmissive && std.emissive) {
+      uescScratchCol.copy(std.emissive).convertLinearToSRGB();
+      const [nr, ng, nb] = mapSrgbToUescPalette(uescScratchCol.r, uescScratchCol.g, uescScratchCol.b, true);
+      std.emissive.setRGB(nr, ng, nb, THREE.SRGBColorSpace);
+    }
+
+    mat.needsUpdate = true;
+  };
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    if (Array.isArray(mesh.material)) {
+      for (const m of mesh.material) processMaterial(m);
+    } else {
+      processMaterial(mesh.material);
+    }
+  });
+}

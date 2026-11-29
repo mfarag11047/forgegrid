@@ -93,6 +93,7 @@ import {
   WorldClusterChargeRig,
 } from './itemMeshes';
 import {
+  applyUescBuildingTheme,
   BELT_PORT_COLORS,
   createArmoredFenceGlassTexture,
   createBeltPortBadgeTexture,
@@ -497,6 +498,7 @@ export class WorldRenderer {
     {
       group: THREE.Group;
       type: BuildingType;
+      teamId?: TeamId;
       animPart?: THREE.Object3D;
       led?: THREE.Mesh;
       beltSpurs?: { left: THREE.Group; right: THREE.Group };
@@ -1989,16 +1991,22 @@ export class WorldRenderer {
           mirrorRampWall = true;
         }
       }
-      if (sGroup && s.type === 'ramp_wall' && Boolean(sGroup.userData.mirrorRampWall) !== mirrorRampWall) {
+      const sTeam: TeamId = s.teamId ?? 'player';
+      if (
+        sGroup &&
+        ((s.type === 'ramp_wall' && Boolean(sGroup.userData.mirrorRampWall) !== mirrorRampWall) ||
+          (sGroup.userData.teamId ?? 'player') !== sTeam)
+      ) {
         this.scene.remove(sGroup);
         this.structureMeshes.delete(sKey);
         sGroup = undefined;
       }
       if (!sGroup) {
-        sGroup = this.createStructureMesh(s.type, mirrorRampWall);
+        sGroup = this.createStructureMesh(s.type, mirrorRampWall, sTeam);
         sGroup.position.set(swx, sBaseY, swz);
         sGroup.rotation.y = -s.dir * (Math.PI / 2);
         sGroup.userData.mirrorRampWall = mirrorRampWall;
+        sGroup.userData.teamId = sTeam;
         sGroup.userData.structureKey = sKey;
         sGroup.userData.structureMeta = {
           key: sKey,
@@ -2104,9 +2112,11 @@ export class WorldRenderer {
         desiredPipeProfile = this.computePipeElevationProfile(state, b.gx, b.gz, desiredPipeMask, b.dir, surf);
         desiredPipeSig = `${desiredPipeMask}|${desiredPipeStyle}|${b.dir}|${desiredPipeProfile.sig}`;
       }
+      const bTeam: TeamId = b.teamId ?? 'player';
       if (
         entry &&
         (entry.type !== b.type ||
+          (entry.teamId ?? 'player') !== bTeam ||
           (isBeltType(b.type) &&
             (entry.beltCurve !== desiredCurve || (entry.beltProfileSig ?? 'flat') !== desiredBeltProfile.sig)) ||
           (b.type === 'pipe' && entry.pipeSig !== desiredPipeSig))
@@ -2124,9 +2134,16 @@ export class WorldRenderer {
             undefined,
             desiredPipeProfile
           );
+          if (bTeam === 'uesc') {
+            const skip = new Set<THREE.Material>();
+            if (builtPipe.led) skip.add(builtPipe.led.material as THREE.Material);
+            for (const r of builtPipe.flowRings) skip.add(r.material as THREE.Material);
+            applyUescBuildingTheme(builtPipe.group, skip);
+          }
           entry = {
             group: builtPipe.group,
             type: 'pipe',
+            teamId: bTeam,
             led: builtPipe.led,
             pipeSig: desiredPipeSig,
             flowRings: builtPipe.flowRings,
@@ -2134,7 +2151,8 @@ export class WorldRenderer {
           entry.group.position.set(bwx, baseY, bwz);
           entry.group.rotation.y = 0; // Connected pipe meshes are world-oriented by mask
         } else {
-          entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltProfile);
+          entry = this.createBuildingMesh(b.type, desiredCurve, desiredBeltProfile, bTeam);
+          entry.teamId = bTeam;
           if (b.type !== 'drop_drill') {
             if (entry.led) entry.led.userData.dynamic = true;
             if (entry.animPart) entry.animPart.userData.dynamic = true;
@@ -9100,13 +9118,22 @@ export class WorldRenderer {
    * - `window_wall` (2m×2m×0.20m dark-mullioned panoramic glass wall)
    * - `ramp_wall` (2m×1m sloped amber-orange side wedge + angled glass railing)
    */
-  private createStructureMesh(type: StructureType, mirrorX = false): THREE.Group {
+  private createStructureMesh(type: StructureType, mirrorX = false, teamId: TeamId = 'player'): THREE.Group {
     const root = new THREE.Group();
     const inner = this.buildStructureMeshCanonical(type, mirrorX);
     inner.scale.setScalar(STRUCTURE_SPAN_TILES);
     root.add(inner);
     if (inner.userData.doorRig) {
       root.userData.doorRig = inner.userData.doorRig;
+    }
+    if (teamId === 'uesc') {
+      const skip = new Set<THREE.Material>();
+      const doorRig = root.userData.doorRig as
+        | { statusLedMat?: THREE.Material; buttonMat?: THREE.Material }
+        | undefined;
+      if (doorRig?.statusLedMat) skip.add(doorRig.statusLedMat);
+      if (doorRig?.buttonMat) skip.add(doorRig.buttonMat);
+      applyUescBuildingTheme(root, skip);
     }
     return root;
   }
@@ -10769,10 +10796,12 @@ export class WorldRenderer {
   private createBuildingMesh(
     type: BuildingType,
     beltCurve: BeltCurveKind = 'straight',
-    beltProfile: BeltElevationProfile = FLAT_BELT_PROFILE
+    beltProfile: BeltElevationProfile = FLAT_BELT_PROFILE,
+    teamId: TeamId = 'player'
   ): {
     group: THREE.Group;
     type: BuildingType;
+    teamId?: TeamId;
     animPart?: THREE.Object3D;
     led?: THREE.Mesh;
     beltSpurs?: { left: THREE.Group; right: THREE.Group };
@@ -10781,7 +10810,7 @@ export class WorldRenderer {
     workbayAnchor?: THREE.Group;
   } {
     if (isStructureType(type)) {
-      return { group: this.createStructureMesh(type), type };
+      return { group: this.createStructureMesh(type, false, teamId), type, teamId };
     }
     const group = new THREE.Group();
     const carbonMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.55, metalness: 0.45 });
@@ -25102,9 +25131,36 @@ export class WorldRenderer {
       }
     }
 
+    // Apply cohesive UESC bluish-gray + navy-carbon + Signal Crimson color theme to any non-native UESC building
+    if (
+      teamId === 'uesc' &&
+      type !== 'uesc_command_core' &&
+      type !== 'uesc_power_relay' &&
+      type !== 'uesc_node_extractor'
+    ) {
+      const skip = new Set<THREE.Material>();
+      if (led) skip.add(led.material as THREE.Material);
+      const siloRig = animPart?.userData?.siloRig as
+        | {
+            shaftFlameMat?: THREE.Material;
+            localWarheadMat?: THREE.Material;
+            steamPuffs?: Array<{ mat?: THREE.Material }>;
+          }
+        | undefined;
+      if (siloRig?.shaftFlameMat) skip.add(siloRig.shaftFlameMat);
+      if (siloRig?.localWarheadMat) skip.add(siloRig.localWarheadMat);
+      if (siloRig?.steamPuffs) {
+        for (const p of siloRig.steamPuffs) {
+          if (p.mat) skip.add(p.mat);
+        }
+      }
+      applyUescBuildingTheme(group, skip);
+    }
+
     return {
       group,
       type,
+      teamId,
       animPart,
       led,
       beltSpurs,
@@ -25396,7 +25452,8 @@ export class WorldRenderer {
    */
   public renderBuildingTurnaround(
     type: BuildingType,
-    heroAzimuthDeg = -42
+    heroAzimuthDeg = -42,
+    teamId: TeamId = 'player'
   ): Array<{ label: string; url: string }> {
     const frontIsNegZ = Math.abs(heroAzimuthDeg) > 90;
     const views = frontIsNegZ
@@ -25420,7 +25477,7 @@ export class WorldRenderer {
     });
     const studioScene = new THREE.Scene();
     studioScene.background = new THREE.Color('#131820');
-    const { group } = this.createBuildingMesh(type);
+    const { group } = this.createBuildingMesh(type, 'straight', FLAT_BELT_PROFILE, teamId);
     studioScene.add(group);
 
     const box = new THREE.Box3().setFromObject(group);

@@ -165,10 +165,11 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
   } else {
     const bType = targetSpec as BuildingType;
     const def = BUILDINGS[bType] ?? BUILDING_LIST.find((b) => b.type === bType);
-    codeBadge = def?.code ?? bType;
-    titleText = def?.name ?? bType;
+    const bTeam = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
+    codeBadge = `${def?.code ?? bType}${bTeam === 'uesc' ? ' // UESC' : ''}`;
+    titleText = `${def?.name ?? bType}${bTeam === 'uesc' ? ' (UESC Theme)' : ''}`;
     const heroAz = Number(searchParams.get('az') ?? '-42');
-    views = renderer.renderBuildingTurnaround(bType, Number.isFinite(heroAz) ? heroAz : -42);
+    views = renderer.renderBuildingTurnaround(bType, Number.isFinite(heroAz) ? heroAz : -42, bTeam);
   }
 
   const wrap = document.createElement('div');
