@@ -276,13 +276,13 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
 } else if (searchParams.get('spawn') === 'uesc_base' || searchParams.get('spawn') === 'uesc_pinwheel') {
-  // Dramatic SW hero ground-level view (Image 2 framing!) looking NE up at the colossal 3-pronged Cobalt Pinwheel centerpiece!
-  const sx = -42;
-  const sz = -592;
+  // Dramatic SW hero ground-level view framing the colossal 14m-clearance / 30.5m-tall 3-pronged Pinwheel over HQ-07 & PR-07!
+  const sx = -54;
+  const sz = -576;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = -0.82;
-  controller.pitch = 0.14;
+  controller.yaw = -0.8;
+  controller.pitch = 0.18;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   // Disable aggression in pure architectural showcase mode so player can walk freely around & under the Pinwheel wings

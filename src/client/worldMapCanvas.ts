@@ -1259,7 +1259,7 @@ export class WorldMapRenderer {
       }
       // Central hexagonal Pinwheel Hub Core + 3 Sky-Pylon markers
       const hubPx = toPx(PINWHEEL_CENTER_X, PINWHEEL_CENTER_Z);
-      const hubR = Math.max(4.5, 14.8 * scale);
+      const hubR = Math.max(5.5, 21.5 * scale);
       ctx.fillStyle = '#182234';
       ctx.strokeStyle = '#b8e617';
       ctx.lineWidth = 1.3;

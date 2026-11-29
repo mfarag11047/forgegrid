@@ -514,26 +514,26 @@ export interface TitanColossusTreeDef {
 // Far-North edge-of-map UESC Sector 07 Pinwheel Base — centered at (24, -655)
 export const UESC_BASE_CENTER_X = 24;
 export const UESC_BASE_CENTER_Z = -655;
-export const UESC_BASE_HALF_X = 96;
-export const UESC_BASE_HALF_Z = 76;
-export const UESC_BASE_CHAMFER = 24;
-export const UESC_BASE_RADIUS = 118;
+export const UESC_BASE_HALF_X = 110;
+export const UESC_BASE_HALF_Z = 88;
+export const UESC_BASE_CHAMFER = 28;
+export const UESC_BASE_RADIUS = 132;
 
 /**
  * Clean, intact chamfered octagonal industrial concrete compound apron centered on the
  * Marathon Outpost-inspired 3-pronged Pinwheel Base at (24, -655).
- * Sized to comfortably enclose all three 66m Pinwheel arms while leaving wide flat staging plazas
+ * Sized to comfortably enclose all three 84m colossal Pinwheel arms while leaving wide flat staging plazas
  * around every wing for future peripheral sectors (Airfield, Flight Control, Dormitories, Processing).
  */
 export const UESC_CONCRETE_POLYGON: ReadonlyArray<readonly [number, number]> = [
-  [-36, -578], // South apron SW corner
-  [84, -578],  // South apron SE corner
-  [112, -614], // East apron SE chamfer
-  [112, -688], // East apron NE chamfer
-  [82, -724],  // North apron NE corner (r = 728.6m < 750m playable rim)
-  [-34, -724], // North apron NW corner (r = 724.8m < 750m playable rim)
-  [-64, -688], // West apron NW chamfer
-  [-64, -614], // West apron SW chamfer
+  [-50, -564], // South apron SW corner
+  [98, -564],  // South apron SE corner
+  [124, -606], // East apron SE chamfer
+  [124, -698], // East apron NE chamfer
+  [86, -734],  // North apron NE corner (r = 739.0m < 750m playable rim)
+  [-38, -734], // North apron NW corner (r = 735.0m < 750m playable rim)
+  [-76, -698], // West apron NW chamfer
+  [-76, -606], // West apron SW chamfer
 ];
 
 export interface UescCargoLiftPoleDef {
@@ -1827,13 +1827,13 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
     toxicMarshW = (1 - smoothstep(effectiveR - 34, effectiveR + 10, marshDist)) * outerW;
   }
 
-  // Northern UESC Forward Base (`uesc_base`): compact asymmetric fractured industrial compound polygon
+  // Northern UESC Forward Base (`uesc_base`): clean octagonal Pinwheel concrete compound polygon
   let uescBaseW = 0;
   if (
-    x >= UESC_BASE_CENTER_X - 120 &&
-    x <= UESC_BASE_CENTER_X + 126 &&
-    z >= UESC_BASE_CENTER_Z - 100 &&
-    z <= UESC_BASE_CENTER_Z + 104
+    x >= UESC_BASE_CENTER_X - 138 &&
+    x <= UESC_BASE_CENTER_X + 142 &&
+    z >= UESC_BASE_CENTER_Z - 114 &&
+    z <= UESC_BASE_CENTER_Z + 124
   ) {
     const polySdf = getUescConcreteSdf(x, z);
     const edgeWarp = 3.2 * Math.sin(x * 0.065 + z * 0.052) + 2.0 * Math.cos(x * 0.11 - z * 0.09);
@@ -2104,10 +2104,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
  */
 export function getUescConcreteSdf(x: number, z: number): number {
   if (
-    x < UESC_BASE_CENTER_X - 124 ||
-    x > UESC_BASE_CENTER_X + 130 ||
-    z < UESC_BASE_CENTER_Z - 104 ||
-    z > UESC_BASE_CENTER_Z + 108
+    x < UESC_BASE_CENTER_X - 142 ||
+    x > UESC_BASE_CENTER_X + 146 ||
+    z < UESC_BASE_CENTER_Z - 118 ||
+    z > UESC_BASE_CENTER_Z + 128
   ) {
     return 100;
   }
@@ -2707,9 +2707,9 @@ export function getTerrainHeight(x: number, z: number): number {
     1 - smoothstep(235, 305, Math.hypot(x - DUNE_DESERT_CENTER_X, z - DUNE_DESERT_CENTER_Z)) * 0.65,
     1 - smoothstep(190, 265, Math.hypot(x - RED_FOREST_CENTER_X, z - RED_FOREST_CENTER_Z)) * 0.55
   );
-  const uescRimClear = 1 - smoothstep(95, 165, Math.hypot(x - UESC_BASE_CENTER_X, z - UESC_BASE_CENTER_Z));
-  const rimStartPush = Math.max(craterRimClear * 52, uescRimClear * 88);
-  const rimEndPush = Math.max(craterRimClear * 32, uescRimClear * 52);
+  const uescRimClear = 1 - smoothstep(115, 185, Math.hypot(x - UESC_BASE_CENTER_X, z - UESC_BASE_CENTER_Z));
+  const rimStartPush = Math.max(craterRimClear * 52, uescRimClear * 98);
+  const rimEndPush = Math.max(craterRimClear * 32, uescRimClear * 62);
   const rimT = smoothstep(WORLD_BASIN_INTERIOR_RADIUS + rimStartPush, WORLD_RIM_OUTER_RADIUS + rimEndPush, distOrigin);
   const ridgeNoise =
     0.68 +

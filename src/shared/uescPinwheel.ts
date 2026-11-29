@@ -9,24 +9,24 @@
 export const PINWHEEL_CENTER_X = 24;
 export const PINWHEEL_CENTER_Z = -655;
 
-/** Ground clearance beneath all 3 soaring cantilevered arms (walk-under height for players, units & factories). */
-export const PINWHEEL_ARM_BOTTOM_Y = 9.6;
-/** Vertical structural thickness of each cantilevered monolithic cobalt arm (`9.6m -> 20.6m`). */
-export const PINWHEEL_ARM_HEIGHT = 11.0;
+/** Ground clearance beneath all 3 soaring cantilevered arms (walk-under height so full multi-story buildings & HQ-07 sit dwarfed underneath!). */
+export const PINWHEEL_ARM_BOTTOM_Y = 14.0;
+/** Vertical structural thickness of each cantilevered monolithic cobalt arm (`14.0m -> 30.5m`, heavy Marathon Outpost proportions!). */
+export const PINWHEEL_ARM_HEIGHT = 16.5;
 export const PINWHEEL_ARM_TOP_Y = PINWHEEL_ARM_BOTTOM_Y + PINWHEEL_ARM_HEIGHT;
 
 /** Horizontal reach from Pinwheel center to each arm's squared-off optical sensor array tip (m). */
-export const PINWHEEL_ARM_LENGTH = 66.0;
+export const PINWHEEL_ARM_LENGTH = 84.0;
 /** Inner root width where each arm meets the central hub (m). */
-export const PINWHEEL_ARM_ROOT_WIDTH = 15.2;
+export const PINWHEEL_ARM_ROOT_WIDTH = 22.0;
 /** Outer tapered tip width at the optical sensor array end-cap (m). */
-export const PINWHEEL_ARM_TIP_WIDTH = 10.6;
+export const PINWHEEL_ARM_TIP_WIDTH = 15.4;
 
 /** Height of the 3 monumental orbital-tether sky-pylons rising from the Pinwheel hub (m). */
-export const PINWHEEL_PYLON_HEIGHT = 122.0;
+export const PINWHEEL_PYLON_HEIGHT = 168.0;
 
 /** Radius of the grounded dark-carbon / cobalt central rotary pedestal under the hub (m). */
-export const PINWHEEL_PEDESTAL_RADIUS = 13.5;
+export const PINWHEEL_PEDESTAL_RADIUS = 18.5;
 
 export interface PinwheelArmDef {
   id: 'drone_wing' | 'north_wing' | 'command_wing';
@@ -89,20 +89,20 @@ export interface PinwheelPylonDef {
 
 /** 3 soaring vertical cobalt tether pylons rising cleanly from the inner hub shoulders between the 3 arms. */
 export const PINWHEEL_PYLONS: readonly PinwheelPylonDef[] = [0, 1, 2].map((i) => {
-  // Position each pylon on the shoulder bisecting two adjacent arms (offset ~12.2m from center)
+  // Position each pylon on the wide hub shoulder bisecting two adjacent arms (offset ~16.2m from center)
   const a0 = PINWHEEL_ARMS[i].angle;
   const a1 = PINWHEEL_ARMS[(i + 1) % 3].angle;
   const bx = Math.cos(a0) + Math.cos(a1);
   const bz = Math.sin(a0) + Math.sin(a1);
   const ang = Math.atan2(bz, bx);
-  const r = 11.4;
+  const r = 16.2;
   return {
     id: `pinwheel_pylon_${i}`,
     lx: Math.cos(ang) * r,
     lz: Math.sin(ang) * r,
     angle: ang,
-    width: 3.6,
-    depth: 2.6,
+    width: 5.2,
+    depth: 3.8,
     height: PINWHEEL_PYLON_HEIGHT,
   };
 });
@@ -119,56 +119,56 @@ export interface PinwheelWorldOBB {
 
 /**
  * Generates exact headless world-space OBB colliders for the Pinwheel centerpiece:
- * - Grounded central rotary pedestal (`y = 0..10.2m`)
- * - Central elevated tri-hub core (`y = 9.4..22.6m`)
- * - All 3 cantilevered arms segmented into 3 tapered walk-under / roof-landable OBB spans (`y = 9.6..20.6m`)
- * - All 3 towering sky-pylon shafts (`y = 10.0..122.0m`)
+ * - Grounded central rotary pedestal (`y = 0..14.6m`, r ≈ 18.5m)
+ * - Central elevated tri-hub core (`y = 13.6..34.8m`, r ≈ 21.8m)
+ * - All 3 cantilevered arms segmented into 3 tapered walk-under / roof-landable OBB spans (`y = 14.0..30.5m`)
+ * - All 3 towering sky-pylon shafts (`y = 14.0..168.0m`)
  */
 export function getUescPinwheelWorldOBBs(baseY = 0): PinwheelWorldOBB[] {
   const boxes: PinwheelWorldOBB[] = [];
 
-  // 1. Grounded central cylindrical/octagonal mechanical pedestal (y = 0..10.2m)
+  // 1. Grounded central cylindrical/octagonal mechanical pedestal (y = 0..14.6m)
   boxes.push({
     cx: PINWHEEL_CENTER_X,
     cz: PINWHEEL_CENTER_Z,
-    halfX: 11.8,
-    halfZ: 11.8,
+    halfX: 16.4,
+    halfZ: 16.4,
     rotY: 0,
     minY: baseY - 1.0,
-    maxY: baseY + 10.2,
+    maxY: baseY + PINWHEEL_ARM_BOTTOM_Y + 0.6,
   });
   boxes.push({
     cx: PINWHEEL_CENTER_X,
     cz: PINWHEEL_CENTER_Z,
-    halfX: 11.8,
-    halfZ: 11.8,
+    halfX: 16.4,
+    halfZ: 16.4,
     rotY: Math.PI / 4,
     minY: baseY - 1.0,
-    maxY: baseY + 10.2,
+    maxY: baseY + PINWHEEL_ARM_BOTTOM_Y + 0.6,
   });
 
-  // 2. Elevated central tri-hub core block (y = 9.4..22.8m)
+  // 2. Elevated central tri-hub core block (y = 13.6..34.8m)
   boxes.push({
     cx: PINWHEEL_CENTER_X,
     cz: PINWHEEL_CENTER_Z,
-    halfX: 14.8,
-    halfZ: 14.8,
+    halfX: 20.6,
+    halfZ: 20.6,
     rotY: 0,
-    minY: baseY + PINWHEEL_ARM_BOTTOM_Y - 0.2,
-    maxY: baseY + PINWHEEL_ARM_TOP_Y + 2.2,
+    minY: baseY + PINWHEEL_ARM_BOTTOM_Y - 0.4,
+    maxY: baseY + PINWHEEL_ARM_TOP_Y + 4.3,
   });
   boxes.push({
     cx: PINWHEEL_CENTER_X,
     cz: PINWHEEL_CENTER_Z,
-    halfX: 14.8,
-    halfZ: 14.8,
+    halfX: 20.6,
+    halfZ: 20.6,
     rotY: Math.PI / 4,
-    minY: baseY + PINWHEEL_ARM_BOTTOM_Y - 0.2,
-    maxY: baseY + PINWHEEL_ARM_TOP_Y + 2.2,
+    minY: baseY + PINWHEEL_ARM_BOTTOM_Y - 0.4,
+    maxY: baseY + PINWHEEL_ARM_TOP_Y + 4.3,
   });
 
-  // 3. Three colossal cantilevered monolithic wings (walkable underneath at y < 9.6m, landable on roof at y = 20.6m!)
-  const innerStart = 12.0;
+  // 3. Three colossal cantilevered monolithic wings (walkable underneath at y < 14.0m, landable on roof at y = 30.5m!)
+  const innerStart = 17.5;
   const segCount = 3;
   for (const arm of PINWHEEL_ARMS) {
     const dx = Math.cos(arm.angle);
@@ -185,7 +185,7 @@ export function getUescPinwheelWorldOBBs(baseY = 0): PinwheelWorldOBB[] {
       boxes.push({
         cx: PINWHEEL_CENTER_X + dx * rMid,
         cz: PINWHEEL_CENTER_Z + dz * rMid,
-        halfX: segLen * 0.5 + 0.25,
+        halfX: segLen * 0.5 + 0.35,
         halfZ: w * 0.5,
         rotY,
         minY: baseY + PINWHEEL_ARM_BOTTOM_Y,
@@ -199,8 +199,8 @@ export function getUescPinwheelWorldOBBs(baseY = 0): PinwheelWorldOBB[] {
     boxes.push({
       cx: PINWHEEL_CENTER_X + p.lx,
       cz: PINWHEEL_CENTER_Z + p.lz,
-      halfX: p.width * 0.5,
-      halfZ: p.depth * 0.5,
+      halfX: p.depth * 0.5,
+      halfZ: p.width * 0.5,
       rotY: -p.angle,
       minY: baseY + PINWHEEL_ARM_BOTTOM_Y,
       maxY: baseY + p.height,
@@ -218,7 +218,7 @@ export function getPinwheelArmPolygonXZ(arm: PinwheelArmDef): Array<[number, num
   const dz = Math.sin(arm.angle);
   const px = -dz;
   const pz = dx;
-  const r0 = 10.0;
+  const r0 = 15.0;
   const r1 = arm.length;
   const hw0 = arm.rootWidth * 0.5;
   const hw1 = arm.tipWidth * 0.5;
