@@ -12,6 +12,7 @@ import {
 } from './structures';
 import { BuildingEntity, chunkPropKey, dirDelta, StructureEntity, TILE_SIZE, tileKey, WorldState } from './types';
 import { DRN_COMPLEX_X, DRN_COMPLEX_Z, getUescDrnComplexLocalOBBs } from './uescDrnComplex';
+import { getUescPinwheelWorldOBBs, PINWHEEL_CENTER_X, PINWHEEL_CENTER_Z } from './uescPinwheel';
 import { getUescSpireComplexLocalOBBs, SPIRE_COMPLEX_X, SPIRE_COMPLEX_Z } from './uescSpireComplex';
 import {
   CHUNK_SIZE,
@@ -654,6 +655,12 @@ function buildStaticOBBs(): OBBCollider[] {
         pushLocalOBB(cp.x, cp.z, cp.rotY, 1.0, baseY, cp.armLength * 0.62, 0, 1.5, 3.1, 4.4, 7.2);
       }
     }
+  }
+
+  // 8b. Monumental 3-Pronged UESC Pinwheel Base Centerpiece (grounded pedestal, walk-under / landable cantilevered wings & 122m pylons)
+  const pinwheelBaseY = getTerrainHeight(PINWHEEL_CENTER_X, PINWHEEL_CENTER_Z);
+  for (const pBox of getUescPinwheelWorldOBBs(pinwheelBaseY)) {
+    list.push(pBox);
   }
 
   for (const us of UESC_STRUCTURES) {

@@ -28,10 +28,10 @@ import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
  *    outward toward distant / high-value nodes only later as escalation advances.
  */
 
-export const UESC_COMMAND_CORE_TILE = { gx: 11, gz: -304 } as const; // World ~(22, -608) on flat relocated Sector 07 south apron
+export const UESC_COMMAND_CORE_TILE = { gx: 11, gz: -304 } as const; // World ~(22, -608) on open south plaza of Pinwheel Base
 export const UESC_RELAY_TILES = [
-  { gx: -3, gz: -308 },
-  { gx: 27, gz: -308 },
+  { gx: -5, gz: -308 },  // Open SW plaza (-10, -616)
+  { gx: 34, gz: -328 },  // Open East plaza (68, -656)
 ] as const;
 export const UESC_BASE_TURRET_TILES = [
   { gx: 5, gz: -297 },

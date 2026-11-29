@@ -104,10 +104,24 @@ import {
   WorldStructureDef,
 } from '../shared/worldGen';
 import {
+  PINWHEEL_ARM_BOTTOM_Y,
+  PINWHEEL_ARM_HEIGHT,
+  PINWHEEL_ARM_TOP_Y,
+  PINWHEEL_ARMS,
+  PINWHEEL_CENTER_X,
+  PINWHEEL_CENTER_Z,
+  PINWHEEL_PEDESTAL_RADIUS,
+  PINWHEEL_PYLONS,
+} from '../shared/uescPinwheel';
+import {
   createHazardChevronTexture,
   createMarathonDeckTexture,
   createMarathonPanelTexture,
   createNaturalTerrainTexture,
+  createPinwheelArmSideTexture,
+  createPinwheelArmUndersideTexture,
+  createPinwheelHubFasciaTexture,
+  createPinwheelPylonTexture,
   createSolarCellTexture,
   MARATHON_PALETTE,
 } from './marathonStyle';
@@ -1672,9 +1686,10 @@ export class WorldChunkStreamer {
     // and shadows only cast when the player is close enough for the ±58m directional shadow box to touch the biome!
     const uescDist = Math.hypot(px - UESC_BASE_CENTER_X, pz - UESC_BASE_CENTER_Z);
     if (this.uescHeroGroup) {
-      const vis = uescDist <= 420;
+      // Keep the monumental 122m Pinwheel sky-pylons & cobalt wings visible from far across the basin!
+      const vis = uescDist <= 950;
       this.uescHeroGroup.visible = vis;
-      if (vis) setStaticGroupShadows(this.uescHeroGroup, uescDist <= 165);
+      if (vis) setStaticGroupShadows(this.uescHeroGroup, uescDist <= 190);
     }
     if (this.uescDrnGroup) {
       const vis = uescDist <= 310;
@@ -1682,11 +1697,11 @@ export class WorldChunkStreamer {
       if (vis) setStaticGroupShadows(this.uescDrnGroup, uescDist <= 165);
     }
     if (this.uescTarmacGroup) {
-      const vis = uescDist <= 260;
+      const vis = uescDist <= 420;
       this.uescTarmacGroup.visible = vis;
       if (vis) setStaticGroupShadows(this.uescTarmacGroup, false);
     }
-    if (this.uescBeaconMat && uescDist <= 420) {
+    if (this.uescBeaconMat && uescDist <= 950) {
       this.uescBeaconTime += dt;
       const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.uescBeaconTime * 3.8), 2);
       this.uescBeaconMat.emissiveIntensity = 0.5 + pulse * 1.9;
@@ -2051,7 +2066,7 @@ export class WorldChunkStreamer {
    */
   public getNearbyZiplineSurfaces(px: number, pz: number, maxRange = 80): THREE.Object3D[] {
     const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
-    if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - SPIRE_COMPLEX_X, pz - SPIRE_COMPLEX_Z) <= maxRange + 68) {
+    if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - PINWHEEL_CENTER_X, pz - PINWHEEL_CENTER_Z) <= maxRange + 85) {
       out.push(this.uescHeroGroup);
     }
     if (this.uescDrnGroup && this.uescDrnGroup.visible && Math.hypot(px - DRN_COMPLEX_X, pz - DRN_COMPLEX_Z) <= maxRange + 68) {
@@ -4939,19 +4954,21 @@ export class WorldChunkStreamer {
   }
 
   /**
-   * Builds the persistent extended-horizon assets of the Northern UESC Sector 07 Compound:
-   * 1) Compact asymmetric 18-vertex fractured industrial concrete apron with broken edge lips,
-   *    exposed rebar, slanted broken approach ramps (Image 1) & tumbled Bio-Teal perimeter pontoons
-   * 2) The iconic ~66m Hero Tall UESC Spire + Interconnected Overgrown Corridor & Annex Complex
-   * 3) Eastern DRN STN / NuCaloric Elevated Multi-Level Catwalk, Stairs & Lower-Yard Complex
+   * Builds the clean, operational Marathon Outpost-inspired **UESC Pinwheel Base** centerpiece at (24, -655):
+   * 1) Clean intact chamfered octagonal poured-concrete industrial compound apron with beveled curbs & tactical rings
+   * 2) Monumental 3-pronged **UESC Pinwheel Centerpiece** (`DRONE WING`, `ORIENTATION WING`, `COMMAND WING`):
+   *    - Grounded heavy dark-carbon & cobalt rotary pedestal (`y = 0..10.2m`) with Acid-Lime under-hub reactor glow
+   *    - 3 soaring 66m cantilevered monolithic Cobalt Ultramarine wings (`y = 9.6..20.6m`) with `UESC`/`U73` stencils
+   *      and matte-black 4×3 `OPTICAL SYSTEM ARRAY` end-caps (walkable underneath, landable on top!)
+   *    - 3 towering 122m Cobalt orbital sky-pylons with tension cables & pulsing crimson aviation beacons
+   *    - Sweeping heavy Acid-Lime insulated power umbilical conduits plunging from hub to concrete apron
    */
   private initUescCompoundHorizonAssets(): void {
-    // 1. Compact Asymmetric Fractured Concrete Compound Apron (exact match with UESC_CONCRETE_POLYGON!)
+    // 1. Clean Intact Octagonal Brutalist Concrete Compound Apron (exact match with UESC_CONCRETE_POLYGON!)
     const tarmacGroup = new THREE.Group();
     const poly = UESC_CONCRETE_POLYGON;
     const shape = new THREE.Shape();
     for (let i = 0; i < poly.length; i++) {
-      // Negate Z before rotateX(-PI/2) so (x, -z, 0) maps cleanly to world (x, 0, z)
       const wx = poly[i][0];
       const wz = poly[i][1];
       if (i === 0) shape.moveTo(wx, -wz);
@@ -4969,8 +4986,9 @@ export class WorldChunkStreamer {
 
     const tarmacMat = new THREE.MeshStandardMaterial({
       map: this.createUescTarmacTexture(),
-      roughness: 0.86,
-      metalness: 0.08,
+      color: '#cfd8e4',
+      roughness: 0.84,
+      metalness: 0.1,
       side: THREE.DoubleSide,
     });
     const slabMesh = new THREE.Mesh(slabGeo, tarmacMat);
@@ -4978,12 +4996,9 @@ export class WorldChunkStreamer {
     slabMesh.receiveShadow = true;
     tarmacGroup.add(slabMesh);
 
-    // Destroyed Concrete Edge Curbs, Sheared Triangular Slab Shards & Exposed Bent Rebar Rods (Image 1!)
-    const rand = createSeededRandom(90817);
-    const brokenEdgeMat = new THREE.MeshStandardMaterial({ color: '#454e58', roughness: 0.92, metalness: 0.1 });
-    const rebarMat = new THREE.MeshStandardMaterial({ color: '#262d36', roughness: 0.55, metalness: 0.65 });
-    const darkMudMat = new THREE.MeshStandardMaterial({ color: '#24292e', roughness: 0.72, metalness: 0.18 });
-
+    // Clean intact beveled steel-concrete perimeter retaining curb along all 8 apron edges
+    const curbMat = new THREE.MeshStandardMaterial({ color: '#273344', roughness: 0.72, metalness: 0.32 });
+    const curbStripeMat = new THREE.MeshStandardMaterial({ color: '#1b41c8', roughness: 0.45, metalness: 0.28 });
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i];
       const b = poly[(i + 1) % poly.length];
@@ -4994,167 +5009,484 @@ export class WorldChunkStreamer {
       const midZ = (a[1] + b[1]) * 0.5;
       const rotY = -Math.atan2(dz, dx);
 
-      // Stepped dark concrete retaining edge lip (leaves natural fractured gaps on odd edges!)
-      const curb = new THREE.Mesh(
-        new THREE.BoxGeometry(segLen * (i % 3 === 1 ? 0.74 : 0.96), 0.34, 0.85),
-        this.uescDarkSteelMat
-      );
-      curb.position.set(midX, 0.04, midZ);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.36, 0.9), curbMat);
+      curb.position.set(midX, 0.12, midZ);
       curb.rotation.y = rotY;
       curb.receiveShadow = true;
       tarmacGroup.add(curb);
 
-      // Outward normal for broken concrete shards & exposed rebar rods spilling off the ruined edge
-      const nx = dz / segLen;
-      const nz = -dx / segLen;
-      const shards = Math.max(1, Math.floor(segLen / 14));
-      for (let s = 0; s < shards; s++) {
-        const frac = (s + 0.3 + rand() * 0.4) / shards;
-        const sx = a[0] + dx * frac + nx * (0.6 + rand() * 1.6);
-        const sz = a[1] + dz * frac + nz * (0.6 + rand() * 1.6);
-        const sw = 1.6 + rand() * 3.2;
-        const sd = 1.2 + rand() * 2.4;
-        const shard = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.24, sd), brokenEdgeMat);
-        shard.position.set(sx, -0.02 + (rand() - 0.5) * 0.14, sz);
-        shard.rotation.set((rand() - 0.5) * 0.28, rotY + (rand() - 0.5) * 0.65, (rand() - 0.5) * 0.22);
-        shard.castShadow = true;
-        shard.receiveShadow = true;
-        tarmacGroup.add(shard);
-
-        // Exposed steel rebar rods jutting out of fractured concrete slab edge
-        if (rand() < 0.65) {
-          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8 + rand() * 1.4, 5), rebarMat);
-          rod.position.set(sx - nx * 0.5, 0.08, sz - nz * 0.5);
-          rod.rotation.set(Math.PI / 2 + (rand() - 0.5) * 0.3, rotY + (rand() - 0.5) * 0.4, 0);
-          tarmacGroup.add(rod);
-        }
-      }
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(segLen * 0.98, 0.08, 0.24), curbStripeMat);
+      trim.position.set(midX, 0.31, midZ);
+      trim.rotation.y = rotY;
+      tarmacGroup.add(trim);
     }
 
-    // 6 Fractured Slanted Concrete Approach Ramps / Snapped Pier Slabs jutting into the mud (Image 1!)
-    const limeChevronTex = createHazardChevronTexture(MARATHON_PALETTE.acidLime, '#1b222a');
-    limeChevronTex.repeat.set(2, 3);
-    const limeChevronMat = new THREE.MeshStandardMaterial({ map: limeChevronTex, roughness: 0.72 });
-
-    const buildBrokenRamp = (r: UescBrokenRampDef) => {
-      const rg = new THREE.Group();
-      const ry = getTerrainHeight(r.x, r.z);
-      rg.position.set(r.x, Math.min(0.06, ry * 0.5), r.z);
-      rg.rotation.y = r.rotY;
-      tarmacGroup.add(rg);
-
-      const deckMat =
-        r.style === 'striped'
-          ? this.uescStripeMat
-          : r.style === 'chevron'
-            ? limeChevronMat
-            : brokenEdgeMat;
-
-      // Main slanted broken concrete deck tongue tilting slightly down into outer earth
-      const rampSlab = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.34, r.length), brokenEdgeMat);
-      rampSlab.rotation.x = 0.065;
-      rampSlab.position.set(0, -0.18, 0);
-      rampSlab.castShadow = true;
-      rampSlab.receiveShadow = true;
-      rg.add(rampSlab);
-
-      // Graphic painted lane stripe / chevron overlay band across the upper half of the broken ramp
-      const stripePatch = new THREE.Mesh(
-        new THREE.PlaneGeometry(r.width * 0.52, r.length * 0.58),
-        deckMat
-      );
-      stripePatch.rotation.x = -Math.PI / 2 + 0.065;
-      stripePatch.position.set(r.width * 0.14, 0.04, -r.length * 0.12);
-      rg.add(stripePatch);
-
-      // Side dark retaining curbing along one intact edge
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.52, r.length * 0.85), this.uescDarkSteelMat);
-      rail.rotation.x = 0.065;
-      rail.position.set(-r.width * 0.48, 0.05, -r.length * 0.05);
-      rg.add(rail);
-
-      // Dark mud/water crater stain pooled right below the snapped tip of the ramp
-      const puddle = new THREE.Mesh(new THREE.CircleGeometry(r.width * 0.55, 12), darkMudMat);
-      puddle.rotation.x = -Math.PI / 2;
-      puddle.position.set(0, 0.02, r.length * 0.52);
-      rg.add(puddle);
-    };
-    for (const r of UESC_BROKEN_RAMPS) {
-      buildBrokenRamp(r);
-    }
-
-    // Washed-Up / Tumbled Bio-Teal Buoyant Pontoons & Salvage Debris strewn outside the destroyed concrete edges
-    const uescShiftX = UESC_BASE_CENTER_X - 6;
-    const uescShiftZ = UESC_BASE_CENTER_Z - -362;
-    const debrisPodGeo = new THREE.CapsuleGeometry(0.85, 2.2, 6, 10);
-    const perimeterDebrisPods: Array<[number, number, number]> = [
-      [-28, -298, 0.42],
-      [-23, -291, -0.35],
-      [-44, -310, 1.1],
-      [-49, -304, 0.72],
-      [34, -298, -0.58],
-      [44, -300, 0.25],
-      [50, -302, 0.95],
-      [-79, -366, 1.4],
-      [-80, -384, 0.85],
-      [-16, -424, -0.2],
-      [16, -425, 0.48],
-      [78, -379, -0.7],
-      [97, -322, 1.3],
-    ];
-    for (const [ox, oz, ry] of perimeterDebrisPods) {
-      const px = ox + uescShiftX;
-      const pz = oz + uescShiftZ;
-      const py = getTerrainHeight(px, pz);
-      const pod = new THREE.Mesh(debrisPodGeo, this.tealMat);
-      pod.position.set(px, py + 0.62, pz);
-      pod.rotation.set(0.18, ry, Math.PI / 2 + (ry % 0.25));
-      pod.castShadow = true;
-      pod.receiveShadow = true;
-      tarmacGroup.add(pod);
-    }
-
-    // Crisp Marathon painted white tactical lane markings along the Southern Loading Finger
+    // Crisp concentric tactical alignment rings & approach lane markings centered on the Pinwheel hub
     const paintWhiteMat = new THREE.MeshStandardMaterial({
-      color: '#cfd6de',
-      roughness: 0.82,
-      metalness: 0.05,
-    });
-    const paintOrangeMat = new THREE.MeshStandardMaterial({
-      color: '#e5621e',
+      color: '#cfd9e6',
       roughness: 0.78,
-      metalness: 0.08,
+      metalness: 0.06,
     });
-    for (const lx of [-8.5, 8.5]) {
-      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 56), paintWhiteMat);
-      lane.rotation.x = -Math.PI / 2;
-      lane.position.set(lx + uescShiftX, 0.052, -325 + uescShiftZ);
-      lane.receiveShadow = true;
-      tarmacGroup.add(lane);
-    }
-    for (let z = -298; z >= -352; z -= 10) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 4.6), paintOrangeMat);
-      dash.rotation.x = -Math.PI / 2;
-      dash.position.set(uescShiftX, 0.054, z + uescShiftZ);
-      tarmacGroup.add(dash);
+    const paintBlueMat = new THREE.MeshStandardMaterial({
+      color: '#1b43d4',
+      roughness: 0.62,
+      metalness: 0.14,
+    });
+    for (const [rIn, rOut, mat] of [
+      [17.5, 18.2, paintBlueMat],
+      [42.0, 42.5, paintWhiteMat],
+      [68.0, 68.55, paintBlueMat],
+    ] as const) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(rIn, rOut, 48), mat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(PINWHEEL_CENTER_X, 0.052, PINWHEEL_CENTER_Z);
+      tarmacGroup.add(ring);
     }
 
     this.scene.add(tarmacGroup);
     this.uescTarmacGroup = tarmacGroup;
 
-    // 2. Hero ~66m Tall UESC Spire + Interconnected Enclosed Overgrown Corridor & Annex Complex
-    const spireDef = UESC_STRUCTURES.find((s) => s.kind === 'uesc_tall_spire');
-    if (spireDef) {
-      const heroGroup = this.buildUescTallSpire(spireDef);
-      this.buildUescSpireComplex(heroGroup);
-      this.scene.add(heroGroup);
-      this.uescHeroGroup = heroGroup;
+    // 2. Monumental 3-Pronged Marathon Outpost Pinwheel Centerpiece!
+    const pinwheelGroup = this.buildUescPinwheelCenterpiece();
+    this.scene.add(pinwheelGroup);
+    this.uescHeroGroup = pinwheelGroup;
+    this.uescDrnGroup = null;
+  }
+
+  /**
+   * Builds a tapered 3D monolithic beveled cantilever arm (`BufferGeometry`) extending along local `+X`
+   * from `r0` to `r1`, tapering horizontally from `w0` to `w1` with crisp UV mapping on both side walls,
+   * underside belly, roof deck, and squared-off end-cap.
+   */
+  private createPinwheelArmBodyGroup(
+    r0: number,
+    r1: number,
+    w0: number,
+    w1: number,
+    yBot: number,
+    yTop: number,
+    sideMat: THREE.Material,
+    sideMatFlipped: THREE.Material,
+    underMat: THREE.Material,
+    roofMat: THREE.Material,
+    darkMat: THREE.Material,
+    cobaltMat: THREE.Material,
+    accentLimeMat: THREE.Material,
+    beaconMat: THREE.Material,
+    greenLedMat: THREE.Material
+  ): THREE.Group {
+    const armGrp = new THREE.Group();
+    const len = r1 - r0;
+    const h = yTop - yBot;
+    const hw0 = w0 * 0.5;
+    const hw1 = w1 * 0.5;
+    const yMid = (yBot + yTop) * 0.5;
+
+    // Helper to build a single oriented quad from 4 3D vertices with exact [0..1] UVs
+    const makeQuad = (
+      p0: [number, number, number],
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      mat: THREE.Material
+    ): THREE.Mesh => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute([...p0, ...p1, ...p2, ...p3], 3)
+      );
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+
+    // +Z outer side wall (left-to-right from hub root r0 -> tip r1)
+    armGrp.add(
+      makeQuad([r0, yBot, hw0], [r1, yBot, hw1], [r1, yTop, hw1], [r0, yTop, hw0], sideMat)
+    );
+    // -Z outer side wall (left-to-right from tip r1 -> hub root r0, facing -Z outward with flipped layout!)
+    armGrp.add(
+      makeQuad([r1, yBot, -hw1], [r0, yBot, -hw0], [r0, yTop, -hw0], [r1, yTop, -hw1], sideMatFlipped)
+    );
+    // Underside belly (facing -Y downward, clearly visible when walking underneath the 9.6m wing!)
+    armGrp.add(
+      makeQuad([r0, yBot, -hw0], [r1, yBot, -hw1], [r1, yBot, hw1], [r0, yBot, hw0], underMat)
+    );
+    // Roof deck (facing +Y upward, landable via Jetpack or Zipline!)
+    armGrp.add(
+      makeQuad([r0, yTop, hw0], [r1, yTop, hw1], [r1, yTop, -hw1], [r0, yTop, -hw0], roofMat)
+    );
+    // Inner root bulkhead cap
+    armGrp.add(
+      makeQuad([r0, yBot, -hw0], [r0, yBot, hw0], [r0, yTop, hw0], [r0, yTop, -hw0], darkMat)
+    );
+
+    // Upper stepped cobalt roof spine parapets & central recessed service channel running the length of the wing
+    const sideSlopeAng = Math.atan2(hw0 - hw1, len);
+    for (const side of [-1, 1]) {
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(len * 0.96, 0.95, 1.45), cobaltMat);
+      parapet.position.set(r0 + len * 0.5, yTop + 0.45, side * ((hw0 + hw1) * 0.5 - 0.8));
+      parapet.rotation.y = side * sideSlopeAng;
+      parapet.castShadow = true;
+      parapet.receiveShadow = true;
+      armGrp.add(parapet);
     }
 
-    // 3. Eastern DRN STN / NuCaloric Elevated Multi-Level Catwalk, Stairs & Lower-Yard Building Complex
-    const drnGroup = this.buildUescDrnComplex();
-    this.scene.add(drnGroup);
-    this.uescDrnGroup = drnGroup;
+    // Cobalt rooftop optical/comms sensor housing pod near outer quarter (Image 3 upper-right detail!)
+    const roofPod = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.2, 3.2), cobaltMat);
+    roofPod.position.set(r1 - 11.5, yTop + 1.1, (hw1 + 0.4) * 0.45);
+    roofPod.castShadow = true;
+    armGrp.add(roofPod);
+    const roofPodVisor = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.45, 2.4), darkMat);
+    roofPodVisor.position.set(r1 - 11.5, yTop + 1.55, (hw1 + 0.4) * 0.45);
+    armGrp.add(roofPodVisor);
+
+    // Underside heavy structural dark-carbon keel ribs
+    for (let k = 0; k < 4; k++) {
+      const frac = 0.16 + k * 0.22;
+      const kx = r0 + len * frac;
+      const kw = w0 + (w1 - w0) * frac;
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, kw * 0.94), darkMat);
+      rib.position.set(kx, yBot - 0.22, 0);
+      armGrp.add(rib);
+    }
+
+    // Squared-off Matte-Black "OPTICAL SYSTEM ARRAY" End-Cap at arm tip (`r1`, exact Image 2 right tip!)
+    const capPlate = new THREE.Mesh(new THREE.BoxGeometry(1.4, h - 0.6, w1 - 0.5), darkMat);
+    capPlate.position.set(r1 + 0.35, yMid, 0);
+    capPlate.castShadow = true;
+    armGrp.add(capPlate);
+
+    // Flanking cobalt armored bumper cheeks framing the recessed optical cell grid
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(2.1, h * 0.88, 0.9), cobaltMat);
+      cheek.position.set(r1 + 0.55, yMid, side * (hw1 - 0.3));
+      cheek.castShadow = true;
+      armGrp.add(cheek);
+
+      // Corner glowing green & crimson navigation markers on the tip bumper (Image 2 & 3!)
+      const lowerLed = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.45), greenLedMat);
+      lowerLed.position.set(r1 + 1.15, yBot + 1.1, side * (hw1 - 0.25));
+      armGrp.add(lowerLed);
+
+      const upperLed = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.45), beaconMat);
+      upperLed.position.set(r1 + 1.15, yTop - 1.1, side * (hw1 - 0.25));
+      armGrp.add(upperLed);
+    }
+
+    // 4×3 recessed dark optical emitter array cells across the squared-off end face
+    const cellMat = new THREE.MeshStandardMaterial({ color: '#0a0e16', roughness: 0.28, metalness: 0.78 });
+    const cellCols = 4;
+    const cellRows = 3;
+    for (let row = 0; row < cellRows; row++) {
+      for (let col = 0; col < cellCols; col++) {
+        const cz = ((col + 0.5) / cellCols - 0.5) * (w1 - 2.6);
+        const cy = yBot + 1.6 + ((row + 0.5) / cellRows) * (h - 3.2);
+        const cell = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.05, 1.55), cellMat);
+        cell.position.set(r1 + 1.02, cy, cz);
+        armGrp.add(cell);
+      }
+    }
+
+    // Heavy Acid-Lime diagonal tension guy-cables anchoring the upper outer wing down to the concrete pad (Image 2 right!)
+    for (const side of [-1, 1]) {
+      const topZ = side * (hw0 + (hw1 - hw0) * 0.62 + 0.25);
+      const topX = r0 + len * 0.62;
+      const botX = r1 + 6.5;
+      const botZ = side * (hw1 + 5.8);
+      for (let c = 0; c < 2; c++) {
+        const cableCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(topX - c * 1.4, yTop - 0.3, topZ),
+          new THREE.Vector3((topX + botX) * 0.5 - c * 0.7, yTop * 0.48, (topZ + botZ) * 0.5),
+          new THREE.Vector3(botX - c * 1.1, 0.35, botZ),
+        ]);
+        const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 12, 0.14, 6, false), accentLimeMat);
+        armGrp.add(cable);
+      }
+      const anchorBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 1.8), darkMat);
+      anchorBlock.position.set(botX - 0.55, 0.42, botZ);
+      armGrp.add(anchorBlock);
+    }
+
+    return armGrp;
+  }
+
+  /**
+   * Builds the monumental Marathon Outpost-inspired 3-pronged **UESC Pinwheel Base** centerpiece at (24, -655).
+   */
+  private buildUescPinwheelCenterpiece(): THREE.Group {
+    const root = new THREE.Group();
+    const baseY = getTerrainHeight(PINWHEEL_CENTER_X, PINWHEEL_CENTER_Z);
+    root.position.set(PINWHEEL_CENTER_X, baseY, PINWHEEL_CENTER_Z);
+
+    const cobaltMat = new THREE.MeshStandardMaterial({
+      color: '#163cd2',
+      roughness: 0.36,
+      metalness: 0.24,
+    });
+    const cobaltDarkMat = new THREE.MeshStandardMaterial({
+      color: '#0f2896',
+      roughness: 0.44,
+      metalness: 0.34,
+    });
+    const carbonMat = new THREE.MeshStandardMaterial({
+      color: '#141a24',
+      roughness: 0.52,
+      metalness: 0.56,
+    });
+    const slateRoofMat = new THREE.MeshStandardMaterial({
+      color: '#202b3d',
+      roughness: 0.58,
+      metalness: 0.38,
+    });
+    const acidLimeMat = new THREE.MeshStandardMaterial({
+      color: MARATHON_PALETTE.acidLime,
+      roughness: 0.42,
+      metalness: 0.18,
+    });
+    const limePipeMat = new THREE.MeshStandardMaterial({
+      color: '#c2d828',
+      roughness: 0.38,
+      metalness: 0.14,
+    });
+    const coreGlowMat = new THREE.MeshStandardMaterial({
+      color: '#5cff6e',
+      emissive: '#38e858',
+      emissiveIntensity: 2.2,
+      roughness: 0.18,
+    });
+    const greenLedMat = new THREE.MeshStandardMaterial({
+      color: '#4dff88',
+      emissive: '#22e564',
+      emissiveIntensity: 2.1,
+      roughness: 0.2,
+    });
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: '#ff2b55',
+      emissive: '#e62e4d',
+      emissiveIntensity: 1.9,
+      roughness: 0.18,
+    });
+    this.uescBeaconMat = beaconMat;
+
+    const underMat = new THREE.MeshStandardMaterial({
+      map: createPinwheelArmUndersideTexture(),
+      roughness: 0.55,
+      metalness: 0.44,
+    });
+    const hubFasciaMat = new THREE.MeshStandardMaterial({
+      map: createPinwheelHubFasciaTexture(),
+      roughness: 0.44,
+      metalness: 0.36,
+    });
+    const pylonFaceMat = new THREE.MeshStandardMaterial({
+      map: createPinwheelPylonTexture(),
+      roughness: 0.36,
+      metalness: 0.24,
+    });
+
+    // =========================================================================
+    // 1. GROUNDED HEAVY MECHANICAL ROTARY PEDESTAL (y = 0 .. 10.2m, r = 13.5m)
+    // =========================================================================
+    const lowerPlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(PINWHEEL_PEDESTAL_RADIUS * 0.96, PINWHEEL_PEDESTAL_RADIUS * 1.06, 2.8, 12),
+      carbonMat
+    );
+    lowerPlinth.position.y = 1.4;
+    lowerPlinth.castShadow = true;
+    lowerPlinth.receiveShadow = true;
+    root.add(lowerPlinth);
+
+    const rotaryCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(PINWHEEL_PEDESTAL_RADIUS * 0.88, PINWHEEL_PEDESTAL_RADIUS * 0.92, 4.4, 12),
+      cobaltDarkMat
+    );
+    rotaryCollar.position.y = 5.0;
+    rotaryCollar.castShadow = true;
+    rotaryCollar.receiveShadow = true;
+    root.add(rotaryCollar);
+
+    const upperNeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(PINWHEEL_PEDESTAL_RADIUS * 0.82, PINWHEEL_PEDESTAL_RADIUS * 0.88, 2.8, 12),
+      carbonMat
+    );
+    upperNeck.position.y = 8.6;
+    upperNeck.castShadow = true;
+    root.add(upperNeck);
+
+    // Heavy circumferential hydraulic roller clamps & glowing emerald/lime reactor core ribs around pedestal (Image 2!)
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const clamp = new THREE.Group();
+      clamp.rotation.y = -ang;
+      root.add(clamp);
+
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(4.2, 8.8, 3.6), i % 2 === 0 ? cobaltMat : carbonMat);
+      buttress.position.set(PINWHEEL_PEDESTAL_RADIUS * 0.86, 4.6, 0);
+      buttress.castShadow = true;
+      clamp.add(buttress);
+
+      const roller = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 2.6, 12), slateRoofMat);
+      roller.rotation.x = Math.PI / 2;
+      roller.position.set(PINWHEEL_PEDESTAL_RADIUS * 0.94, 2.2, 0);
+      clamp.add(roller);
+
+      const glowVent = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.4, 1.45), coreGlowMat);
+      glowVent.position.set(PINWHEEL_PEDESTAL_RADIUS * 0.92, 6.2, 2.1);
+      clamp.add(glowVent);
+    }
+
+    // =========================================================================
+    // 2. ELEVATED CENTRAL TRI-HUB CORE (y = 9.4 .. 23.2m, Acid-Lime + Carbon!)
+    // =========================================================================
+    const hubCoreH = PINWHEEL_ARM_HEIGHT + 1.8;
+    const hubCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(15.2, 14.6, hubCoreH, 6),
+      [hubFasciaMat, slateRoofMat, carbonMat]
+    );
+    hubCore.position.y = PINWHEEL_ARM_BOTTOM_Y + hubCoreH * 0.5 - 0.2;
+    hubCore.rotation.y = Math.PI / 6;
+    hubCore.castShadow = true;
+    hubCore.receiveShadow = true;
+    root.add(hubCore);
+
+    // Acid-Lime chamfered waist collar & upper crown mechanical ring on hub roof
+    const hubBelt = new THREE.Mesh(new THREE.CylinderGeometry(15.7, 15.7, 0.9, 6), acidLimeMat);
+    hubBelt.position.y = PINWHEEL_ARM_BOTTOM_Y + 0.6;
+    hubBelt.rotation.y = Math.PI / 6;
+    root.add(hubBelt);
+
+    const crownDeck = new THREE.Mesh(new THREE.CylinderGeometry(13.2, 14.4, 2.4, 6), carbonMat);
+    crownDeck.position.y = PINWHEEL_ARM_TOP_Y + 2.0;
+    crownDeck.rotation.y = Math.PI / 6;
+    crownDeck.castShadow = true;
+    root.add(crownDeck);
+
+    const crownRing = new THREE.Mesh(new THREE.TorusGeometry(9.2, 0.85, 8, 24), cobaltMat);
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.y = PINWHEEL_ARM_TOP_Y + 3.4;
+    root.add(crownRing);
+
+    // =========================================================================
+    // 3. THREE COLOSSAL CANTILEVERED COBALT MONOLITHIC ARMS (66m each!)
+    // =========================================================================
+    for (const arm of PINWHEEL_ARMS) {
+      const armSideMat = new THREE.MeshStandardMaterial({
+        map: createPinwheelArmSideTexture(arm.code, false),
+        roughness: 0.36,
+        metalness: 0.22,
+      });
+      const armSideMatFlipped = new THREE.MeshStandardMaterial({
+        map: createPinwheelArmSideTexture(arm.code, true),
+        roughness: 0.36,
+        metalness: 0.22,
+      });
+      const armPivot = new THREE.Group();
+      armPivot.rotation.y = -arm.angle; // aligns local +X with (cos(arm.angle), sin(arm.angle))
+      root.add(armPivot);
+
+      const armBody = this.createPinwheelArmBodyGroup(
+        10.5,
+        arm.length,
+        arm.rootWidth,
+        arm.tipWidth,
+        PINWHEEL_ARM_BOTTOM_Y,
+        PINWHEEL_ARM_TOP_Y,
+        armSideMat,
+        armSideMatFlipped,
+        underMat,
+        slateRoofMat,
+        carbonMat,
+        cobaltMat,
+        acidLimeMat,
+        beaconMat,
+        greenLedMat
+      );
+      armPivot.add(armBody);
+
+      // Heavy Acid-Lime & Matte-Carbon flexible collar hoses bridging the hub into each arm root (Image 2 center!)
+      for (const side of [-1, 1]) {
+        const collarCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(12.2, PINWHEEL_ARM_BOTTOM_Y + 7.2, side * 7.8),
+          new THREE.Vector3(16.5, PINWHEEL_ARM_BOTTOM_Y + 6.4, side * 8.6),
+          new THREE.Vector3(17.8, PINWHEEL_ARM_BOTTOM_Y + 1.8, side * 8.4),
+          new THREE.Vector3(14.5, 0.72, side * 7.5),
+          new THREE.Vector3(24.0, 0.62, side * 14.5),
+          new THREE.Vector3(38.0, 0.58, side * 22.0),
+        ]);
+        const umbilical = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 24, 0.62, 8, false), limePipeMat);
+        umbilical.castShadow = true;
+        umbilical.receiveShadow = true;
+        armPivot.add(umbilical);
+      }
+
+      // Secondary dark matte-carbon ground power trunk running alongside the Acid-Lime umbilical conduits
+      const darkTrunkCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(11.5, 5.2, 2.5),
+        new THREE.Vector3(16.5, 0.65, 5.5),
+        new THREE.Vector3(30.0, 0.52, 13.5),
+        new THREE.Vector3(46.0, 0.48, 22.5),
+      ]);
+      const darkTrunk = new THREE.Mesh(new THREE.TubeGeometry(darkTrunkCurve, 18, 0.52, 8, false), carbonMat);
+      darkTrunk.receiveShadow = true;
+      armPivot.add(darkTrunk);
+    }
+
+    // =========================================================================
+    // 4. THREE SOARING 122m VERTICAL COBALT SKY-PYLONS & TETHER CABLES (Image 2 & 3!)
+    // =========================================================================
+    for (let i = 0; i < PINWHEEL_PYLONS.length; i++) {
+      const p = PINWHEEL_PYLONS[i];
+      const pylonGrp = new THREE.Group();
+      pylonGrp.position.set(p.lx, PINWHEEL_ARM_BOTTOM_Y, p.lz);
+      pylonGrp.rotation.y = -p.angle;
+      root.add(pylonGrp);
+
+      const shaftH = p.height - PINWHEEL_ARM_BOTTOM_Y;
+      // Sleek tall monolithic Cobalt Ultramarine vertical pylon shaft with UESC/U73 & checkered supergraphics
+      const shaft = new THREE.Mesh(
+        new THREE.BoxGeometry(p.depth, shaftH, p.width),
+        [pylonFaceMat, pylonFaceMat, cobaltDarkMat, cobaltDarkMat, pylonFaceMat, pylonFaceMat]
+      );
+      shaft.position.y = shaftH * 0.5;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      pylonGrp.add(shaft);
+
+      // Matte-carbon inner structural spine rail & diagonal cross-braces up the inside face
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(0.95, shaftH * 0.96, 1.35), carbonMat);
+      spine.position.set(-p.depth * 0.55, shaftH * 0.48, 0);
+      pylonGrp.add(spine);
+
+      // Acid-Lime vertical telemetry strip + pulsing crimson aviation beacons near 50% & 98% elevation
+      const limeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.28, shaftH * 0.22, 0.45), acidLimeMat);
+      limeStrip.position.set(p.depth * 0.52, shaftH * 0.2, 0);
+      pylonGrp.add(limeStrip);
+
+      for (const bFrac of [0.48, 0.97]) {
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(p.depth + 0.35, 1.1, p.width + 0.35), beaconMat);
+        beacon.position.y = shaftH * bFrac;
+        pylonGrp.add(beacon);
+      }
+
+      // High-altitude horizontal catenary cables looping cleanly between adjacent towering sky-pylons (Image 3!)
+      const nextP = PINWHEEL_PYLONS[(i + 1) % PINWHEEL_PYLONS.length];
+      for (const hLevel of [36, 62]) {
+        const sagCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(p.lx, hLevel, p.lz),
+          new THREE.Vector3((p.lx + nextP.lx) * 0.5, hLevel - 2.8, (p.lz + nextP.lz) * 0.5),
+          new THREE.Vector3(nextP.lx, hLevel, nextP.lz),
+        ]);
+        const sagCable = new THREE.Mesh(new THREE.TubeGeometry(sagCurve, 12, 0.14, 5, false), acidLimeMat);
+        root.add(sagCable);
+      }
+    }
+
+    return root;
   }
 
   /**

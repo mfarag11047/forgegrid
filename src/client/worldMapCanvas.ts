@@ -15,6 +15,13 @@ import { BUILDINGS, getBuildingCenterWorld } from '../shared/recipes';
 import { getStructureWorldCenter, STRUCTURE_SIZE } from '../shared/structures';
 import { TeamId, TILE_SIZE, WorldState } from '../shared/types';
 import {
+  getPinwheelArmPolygonXZ,
+  PINWHEEL_ARMS,
+  PINWHEEL_CENTER_X,
+  PINWHEEL_CENTER_Z,
+  PINWHEEL_PYLONS,
+} from '../shared/uescPinwheel';
+import {
   DRN_BUILDINGS,
   DRN_CATWALK_DECKS,
   DRN_COMPLEX_X,
@@ -1216,12 +1223,12 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
-    // 2c. Northern UESC Sector 07 Forward Base (compact asymmetric fractured concrete apron, ramps, lift poles & complexes)
+    // 2c. Far-North UESC Sector 07 Pinwheel Base (clean concrete apron + iconic 3-pronged cobalt Pinwheel centerpiece!)
     {
       ctx.save();
-      ctx.fillStyle = 'rgba(66, 75, 86, 0.78)';
-      ctx.strokeStyle = 'rgba(242, 100, 25, 0.72)';
-      ctx.lineWidth = 1.2;
+      ctx.fillStyle = 'rgba(54, 68, 86, 0.78)';
+      ctx.strokeStyle = 'rgba(56, 118, 255, 0.78)';
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       for (let i = 0; i < UESC_CONCRETE_POLYGON.length; i++) {
         const pt = toPx(UESC_CONCRETE_POLYGON[i][0], UESC_CONCRETE_POLYGON[i][1]);
@@ -1233,150 +1240,47 @@ export class WorldMapRenderer {
       ctx.stroke();
       ctx.restore();
 
-      // Broken tilted concrete approach ramps jutting from the destroyed compound edges
-      for (const r of UESC_BROKEN_RAMPS) {
-        const rp = toPx(r.x, r.z);
-        ctx.save();
-        ctx.translate(rp.x, rp.y);
-        ctx.rotate(-r.rotY);
-        ctx.fillStyle = 'rgba(92, 102, 114, 0.85)';
-        ctx.strokeStyle = r.style === 'chevron' ? '#b8e617' : 'rgba(236, 239, 242, 0.55)';
-        ctx.lineWidth = 0.7;
-        const wPx = Math.max(2, r.width * scale);
-        const lPx = Math.max(2, r.length * scale);
-        ctx.fillRect(-wPx * 0.5, -lPx * 0.5, wPx, lPx);
-        ctx.strokeRect(-wPx * 0.5, -lPx * 0.5, wPx, lPx);
-        ctx.restore();
-      }
-
-      // Towering Matte-Grey Cargo-Lift Column Poles
-      for (const cp of UESC_CARGO_LIFT_POLES) {
-        const p = toPx(cp.x, cp.z);
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(-cp.rotY);
-        ctx.fillStyle = '#9aa4ae';
-        ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
-        ctx.strokeStyle = cp.damaged ? '#f26419' : '#cfd7df';
-        ctx.lineWidth = 1.1;
+      // 3-Pronged Marathon Outpost Pinwheel Cantilevered Cobalt Wings (exact top-down silhouette!)
+      ctx.save();
+      ctx.fillStyle = 'rgba(26, 78, 232, 0.9)';
+      ctx.strokeStyle = 'rgba(176, 212, 255, 0.9)';
+      ctx.lineWidth = 1.1;
+      for (const arm of PINWHEEL_ARMS) {
+        const polyPts = getPinwheelArmPolygonXZ(arm);
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(cp.armLength * scale, 0);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Perimeter blast walls
-      for (const uw of UESC_PERIMETER_WALLS) {
-        const wp = toPx(uw.x, uw.z);
-        ctx.save();
-        ctx.translate(wp.x, wp.y);
-        ctx.rotate(-uw.rotY);
-        ctx.fillStyle = uw.breached ? 'rgba(242, 100, 25, 0.75)' : 'rgba(24, 30, 38, 0.9)';
-        const lenPx = Math.max(2, uw.length * scale);
-        ctx.fillRect(-lenPx * 0.5, -0.9, lenPx, 1.8);
-        ctx.restore();
-      }
-
-      // Colorful UESC shipping containers
-      const cHex: Record<string, string> = {
-        orange: '#f26419',
-        teal: '#15bfa6',
-        white: '#e6eaee',
-        carbon: '#262e39',
-        cobalt: '#2554c7',
-        lime: '#a8d818',
-        crimson: '#d92b48',
-      };
-      for (const uc of UESC_CONTAINERS) {
-        if (uc.y > 0.5) continue;
-        const cp = toPx(uc.x, uc.z);
-        ctx.save();
-        ctx.translate(cp.x, cp.y);
-        ctx.rotate(-uc.rotY);
-        ctx.fillStyle = cHex[uc.color] ?? '#f26419';
-        const wPx = Math.max(1.6, uc.length * scale);
-        const hPx = Math.max(1.0, uc.width * scale);
-        ctx.fillRect(-wPx * 0.5, -hPx * 0.5, wPx, hPx);
-        ctx.restore();
-      }
-
-      // Hero UESC Structures, Central Spire Annex Buildings & Enclosed Corridors
-      for (const b of SPIRE_ANNEX_BUILDINGS) {
-        const bp = toPx(SPIRE_COMPLEX_X + b.lx, SPIRE_COMPLEX_Z + b.lz);
-        ctx.save();
-        ctx.translate(bp.x, bp.y);
-        const wPx = Math.max(2.6, b.width * scale);
-        const dPx = Math.max(2.6, b.depth * scale);
-        ctx.fillStyle = '#cfd7df';
-        ctx.strokeStyle = b.accent === 'yellow' ? '#e5dc28' : b.accent === 'cobalt' ? '#2554c7' : '#f26419';
-        ctx.lineWidth = 0.9;
-        ctx.fillRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
-        ctx.strokeRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
-        ctx.restore();
-      }
-      for (const cw of SPIRE_CORRIDOR_WALLS) {
-        const cp = toPx(SPIRE_COMPLEX_X + cw.lx, SPIRE_COMPLEX_Z + cw.lz);
-        ctx.save();
-        ctx.translate(cp.x, cp.y);
-        ctx.rotate(-cw.rotY);
-        ctx.fillStyle = '#dde4ec';
-        ctx.fillRect(-(cw.length * scale) * 0.5, -0.7, cw.length * scale, 1.4);
-        ctx.restore();
-      }
-      // Eastern DRN STN / NuCaloric Elevated Catwalk Network & Lower Buildings
-      for (const b of DRN_BUILDINGS) {
-        const bp = toPx(DRN_COMPLEX_X + b.lx, DRN_COMPLEX_Z + b.lz);
-        ctx.save();
-        ctx.translate(bp.x, bp.y);
-        const wPx = Math.max(2.2, b.width * scale);
-        const dPx = Math.max(2.2, b.depth * scale);
-        ctx.fillStyle =
-          b.style === 'drn_orange' || b.style === 'annex_orange'
-            ? '#f26419'
-            : b.style === 'cobalt_nu'
-              ? '#2554c7'
-              : b.style === 'under_bay'
-                ? '#15bfa6'
-                : '#1c232d';
-        ctx.strokeStyle = '#eceff2';
-        ctx.lineWidth = 0.7;
-        ctx.fillRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
-        ctx.strokeRect(-wPx * 0.5, -dPx * 0.5, wPx, dPx);
-        ctx.restore();
-      }
-      for (const d of DRN_CATWALK_DECKS) {
-        const dp = toPx(DRN_COMPLEX_X + d.lx, DRN_COMPLEX_Z + d.lz);
-        ctx.save();
-        ctx.translate(dp.x, dp.y);
-        ctx.fillStyle = 'rgba(242, 100, 25, 0.85)';
-        ctx.fillRect(-(d.width * scale) * 0.5, -(d.depth * scale) * 0.5, d.width * scale, d.depth * scale);
-        ctx.restore();
-      }
-      for (const us of UESC_STRUCTURES) {
-        const sp = toPx(us.x, us.z);
-        ctx.save();
-        ctx.translate(sp.x, sp.y);
-        if (us.kind === 'uesc_tall_spire') {
-          ctx.fillStyle = 'rgba(242, 100, 25, 0.25)';
-          ctx.beginPath();
-          ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#eceff2';
-          ctx.strokeStyle = '#f26419';
-          ctx.lineWidth = 1.4;
-          ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
-          ctx.strokeRect(-3.4, -3.4, 6.8, 6.8);
-        } else {
-          ctx.rotate(-us.rotY);
-          ctx.fillStyle = us.kind === 'uesc_command_block' ? '#f26419' : '#1b222c';
-          ctx.strokeStyle = '#f26419';
-          ctx.lineWidth = 0.8;
-          ctx.fillRect(-3.0, -2.0, 6.0, 4.0);
-          ctx.strokeRect(-3.0, -2.0, 6.0, 4.0);
+        for (let i = 0; i < polyPts.length; i++) {
+          const p = toPx(polyPts[i][0], polyPts[i][1]);
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
         }
-        ctx.restore();
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       }
+      // Central hexagonal Pinwheel Hub Core + 3 Sky-Pylon markers
+      const hubPx = toPx(PINWHEEL_CENTER_X, PINWHEEL_CENTER_Z);
+      const hubR = Math.max(4.5, 14.8 * scale);
+      ctx.fillStyle = '#182234';
+      ctx.strokeStyle = '#b8e617';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const hx = hubPx.x + Math.cos(a) * hubR;
+        const hy = hubPx.y + Math.sin(a) * hubR;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#eef4ff';
+      for (const py of PINWHEEL_PYLONS) {
+        const pp = toPx(PINWHEEL_CENTER_X + py.lx, PINWHEEL_CENTER_Z + py.lz);
+        ctx.fillRect(pp.x - 1.5, pp.y - 1.5, 3, 3);
+      }
+      ctx.restore();
     }
 
     // 2d. Southern Ancient Titan Forest Colossal Mega-Tree Canopies

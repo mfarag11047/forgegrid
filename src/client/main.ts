@@ -275,14 +275,20 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.yaw = -Math.PI * 0.46;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
-} else if (searchParams.get('spawn') === 'uesc_base') {
-  const sx = 24;
-  const sz = -548;
+} else if (searchParams.get('spawn') === 'uesc_base' || searchParams.get('spawn') === 'uesc_pinwheel') {
+  // Dramatic SW hero ground-level view (Image 2 framing!) looking NE up at the colossal 3-pronged Cobalt Pinwheel centerpiece!
+  const sx = -42;
+  const sz = -592;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 0;
+  controller.yaw = -0.82;
+  controller.pitch = 0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
-  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  // Disable aggression in pure architectural showcase mode so player can walk freely around & under the Pinwheel wings
+  if (searchParams.get('spawn') === 'uesc_pinwheel') {
+    transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
+  }
 } else if (searchParams.get('spawn') === 'uesc_cranes') {
   // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables
   const sx = -33.5;

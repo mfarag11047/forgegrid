@@ -5380,3 +5380,314 @@ export function applyUescBuildingTheme(
     }
   });
 }
+
+
+// ============================================================================
+// MARATHON OUTPOST "PINWHEEL BASE" SUPERGRAPHIC TEXTURES (UESC SECTOR 07)
+// Faithfully recreates the Cobalt Ultramarine cantilevered wings, U73/UESC
+// white stencils, checkered calibration marks, OPTICAL SYSTEM ARRAY plates,
+// towering orbital sky-pylons, and Acid-Lime/Carbon central hub bulkheads.
+// ============================================================================
+
+/**
+ * Giant cantilevered Pinwheel arm side-wall supergraphic (`1024×256`):
+ * Cobalt Ultramarine (`#163cd2`) monolith with stark-white `U73` geometric tower glyph,
+ * bold `UESC` lettering, black/white checkered tip bar, diagonal micro-hazard line,
+ * and black `OPTICAL SYSTEM ARRAY` outer corner plate.
+ */
+export function createPinwheelArmSideTexture(armCode = 'U73', flipLayout = false): THREE.CanvasTexture {
+  const key = `pinwheel_arm_side_${armCode}_${flipLayout ? 'r' : 'f'}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich flat-blocked Marathon UESC Cobalt Ultramarine base
+  ctx.fillStyle = '#163cd2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle architectural panel seam grid (clean brutalist slabs, zero grime)
+  ctx.strokeStyle = 'rgba(8, 18, 52, 0.34)';
+  ctx.lineWidth = 3;
+  for (let x = 128; x < W; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.62);
+  ctx.lineTo(W, H * 0.62);
+  ctx.stroke();
+
+  // Dark upper chamfer shadow strip & subtle diagonal micro-hazard slash band along upper third
+  ctx.fillStyle = '#0e2894';
+  ctx.fillRect(0, 0, W, 16);
+  const slashStart = flipLayout ? 184 : 280;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(slashStart, 96, 560, 10);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(12, 18, 34, 0.72)';
+  for (let x = slashStart - 20; x < slashStart + 580; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, 106);
+    ctx.lineTo(x + 8, 106);
+    ctx.lineTo(x + 15, 96);
+    ctx.lineTo(x + 7, 96);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Stark white vertical geometric U73 tower/circuit glyph near inner hub root
+  const glyphX = flipLayout ? 834 : 102;
+  ctx.fillStyle = '#eef2f8';
+  ctx.strokeStyle = '#eef2f8';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(glyphX, 54, 42, 92);
+  ctx.beginPath();
+  ctx.moveTo(glyphX + 21, 54);
+  ctx.lineTo(glyphX + 21, 146);
+  ctx.moveTo(glyphX, 86);
+  ctx.lineTo(glyphX + 42, 86);
+  ctx.moveTo(glyphX, 118);
+  ctx.lineTo(glyphX + 42, 118);
+  ctx.moveTo(glyphX, 54);
+  ctx.lineTo(glyphX + 42, 86);
+  ctx.stroke();
+  for (let r = 0; r < 3; r++) {
+    ctx.fillRect(glyphX + 54, 56 + r * 32, 34, 22);
+    ctx.fillStyle = '#163cd2';
+    ctx.fillRect(glyphX + 64, 62 + r * 32, 14, 10);
+    ctx.fillStyle = '#eef2f8';
+  }
+  ctx.font = '900 28px Consolas, "Courier New", monospace';
+  ctx.fillText(armCode, glyphX, 182);
+
+  // Oversized stark white "UESC" supergraphic along lower mid-beam (always left-to-right readable!)
+  ctx.fillStyle = 'rgba(238, 242, 248, 0.88)';
+  ctx.font = '900 84px "Segoe UI", "Arial Black", sans-serif';
+  ctx.fillText('UESC', flipLayout ? 448 : 320, 224);
+
+  // Crisp black-and-white checkered calibration block near outer top corner (Image 3 right!)
+  const chkX = flipLayout ? 38 : 876;
+  const chkY = 30;
+  const cw = 22;
+  const ch = 14;
+  ctx.fillStyle = '#10151e';
+  ctx.fillRect(chkX - 4, chkY - 4, cw * 5 + 8, ch * 2 + 8);
+  for (let c = 0; c < 5; c++) {
+    for (let r = 0; r < 2; r++) {
+      ctx.fillStyle = (c + r) % 2 === 0 ? '#eef2f8' : '#10151e';
+      ctx.fillRect(chkX + c * cw, chkY + r * ch, cw, ch);
+    }
+  }
+
+  // Matte-black technical plate at lower outer tip ("OPTICAL SYSTEM ARRAY") + twin vector plates
+  const plateX = flipLayout ? 12 : 838;
+  ctx.fillStyle = '#121720';
+  ctx.fillRect(plateX, 186, 174, 58);
+  ctx.fillStyle = '#eef2f8';
+  ctx.font = '700 13px Consolas, "Courier New", monospace';
+  ctx.fillText('+ OPTICAL SYSTEM ARRAY', plateX + 10, 212);
+  ctx.fillStyle = 'rgba(238, 242, 248, 0.65)';
+  ctx.font = '600 11px Consolas, "Courier New", monospace';
+  ctx.fillText('SEC-07 // CANTILEVER', plateX + 10, 232);
+
+  // Twin small black technical icon badges above the optical plate
+  const badgeX = flipLayout ? 38 : 918;
+  for (let b = 0; b < 2; b++) {
+    const by = 114 + b * 32;
+    ctx.fillStyle = '#121720';
+    ctx.fillRect(badgeX, by, 68, 24);
+    ctx.fillStyle = '#eef2f8';
+    ctx.fillRect(badgeX + 12, by + 10, 44, 4);
+    ctx.fillRect(badgeX + 28, by + 4, 12, 16);
+  }
+
+  // Crisp "+" registration crosshairs
+  const drawPlus = (px: number, py: number) => {
+    const fx = flipLayout ? W - px : px;
+    ctx.fillStyle = 'rgba(238, 242, 248, 0.85)';
+    ctx.fillRect(fx - 7, py - 1.5, 14, 3);
+    ctx.fillRect(fx - 1.5, py - 7, 3, 14);
+  };
+  drawPlus(42, 34);
+  drawPlus(266, 34);
+  drawPlus(560, 34);
+  drawPlus(824, 34);
+  drawPlus(266, 224);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Dark matte-carbon Pinwheel arm underside armored hull texture with subtle geometric panel grid. */
+export function createPinwheelArmUndersideTexture(): THREE.CanvasTexture {
+  const key = 'pinwheel_arm_underside';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#141922';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(130, 152, 184, 0.22)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= W; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  ctx.strokeRect(10, 12, W - 20, H - 24);
+
+  // Subtle geometric pale steel-blue underside service hatches (matching Image 2 right belly!)
+  ctx.fillStyle = 'rgba(120, 148, 186, 0.26)';
+  for (let i = 0; i < 6; i++) {
+    const bx = 46 + i * 74;
+    ctx.fillRect(bx, 28, 38, 28);
+    ctx.fillRect(bx + 10, 70, 28, 26);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Towering vertical Cobalt Ultramarine orbital sky-pylon texture with white UESC/U73 vertical stencils & checker blocks. */
+export function createPinwheelPylonTexture(): THREE.CanvasTexture {
+  const key = 'pinwheel_pylon_face';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 256;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#153ad0';
+  ctx.fillRect(0, 0, W, H);
+
+  // Horizontal architectural seam lines up the towering spire
+  ctx.strokeStyle = 'rgba(8, 16, 46, 0.36)';
+  ctx.lineWidth = 3;
+  for (let y = 96; y < H; y += 96) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  // Crisp checkered calibration block near lower third (Image 3!)
+  const chkY = 640;
+  ctx.fillStyle = '#111620';
+  ctx.fillRect(54, chkY - 6, 148, 84);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 5; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#eef2f8' : '#111620';
+      ctx.fillRect(62 + c * 26, chkY + r * 24, 26, 24);
+    }
+  }
+
+  // Vertical stark-white "UESC" supergraphic along upper spire
+  ctx.save();
+  ctx.translate(W * 0.5, 340);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = 'rgba(238, 242, 248, 0.85)';
+  ctx.font = '900 72px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('UESC', 0, 0);
+  ctx.restore();
+
+  // Monospace "U73" badge near lower pylon root
+  ctx.fillStyle = '#eef2f8';
+  ctx.font = '900 42px Consolas, "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('U73', W * 0.5, 860);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Matte-carbon & Acid-Lime central Pinwheel hub control bulkhead texture (Images 2 & 3 center core). */
+export function createPinwheelHubFasciaTexture(): THREE.CanvasTexture {
+  const key = 'pinwheel_hub_fascia';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte charcoal-carbon armored core wall
+  ctx.fillStyle = '#171d26';
+  ctx.fillRect(0, 0, W, H);
+
+  // Bold Acid-Lime geometric perimeter collar & control frame (Image 2 & 3 center waist!)
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillRect(0, 0, W, 24);
+  ctx.fillRect(0, H - 24, W, 24);
+  ctx.fillRect(24, 38, 120, 178);
+
+  // Dark recessed telemetry frame inside the Acid-Lime side bay
+  ctx.fillStyle = '#141922';
+  ctx.fillRect(36, 52, 96, 150);
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.font = '900 32px Consolas, "Courier New", monospace';
+  ctx.fillText('07', 62, 136);
+
+  // Central dark command viewport with crisp Acid-Lime / white reticle markings
+  ctx.fillStyle = '#0c1118';
+  ctx.fillRect(172, 48, 310, 156);
+  ctx.strokeStyle = MARATHON_PALETTE.acidLime;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(172, 48, 310, 156);
+
+  ctx.strokeStyle = 'rgba(238, 242, 248, 0.82)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(327, 126, 26, 0, Math.PI * 2);
+  ctx.moveTo(286, 126);
+  ctx.lineTo(368, 126);
+  ctx.moveTo(327, 86);
+  ctx.lineTo(327, 166);
+  ctx.stroke();
+
+  ctx.fillStyle = '#eef2f8';
+  ctx.font = '700 18px Consolas, "Courier New", monospace';
+  ctx.fillText('UESC // PINWHEEL CORE', 202, 192);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
