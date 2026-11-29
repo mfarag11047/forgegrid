@@ -2335,6 +2335,8 @@ export class FactorySimulation {
           }
 
           // 1b. Damage hostile UESC buildings in Cluster Charge blast radius (demolition charges!)
+          let anyClusterBuildingDestroyed = false;
+          let clusterSecondaryPops = 0;
           for (const [bKey, b] of Object.entries(this.state.buildings)) {
             if (!areTeamsHostile(p.teamId ?? 'player', b.teamId ?? 'player')) continue;
             const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
@@ -2342,7 +2344,15 @@ export class FactorySimulation {
             if (dist > CLUSTER_BLAST_RADIUS + 2.5) continue;
             const falloff = Math.max(0.35, 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.5)) * 0.6);
             const bDmg = Math.round(220 * falloff);
-            this.damageBuilding(bKey, bDmg);
+            if (
+              this.damageBuilding(bKey, bDmg, {
+                deferPowerSolve: true,
+                suppressExplosionVfx: clusterSecondaryPops >= 3,
+              })
+            ) {
+              anyClusterBuildingDestroyed = true;
+              clusterSecondaryPops++;
+            }
           }
 
           // 1c. Damage hostile architectural structures in Cluster Charge blast radius
@@ -2352,7 +2362,16 @@ export class FactorySimulation {
             const dist = Math.hypot(hit.x - ex, hit.z - ez);
             if (dist > CLUSTER_BLAST_RADIUS + 2.0) continue;
             const falloff = Math.max(0.35, 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.0)) * 0.6);
-            this.damageStructure(sKey, Math.round(220 * falloff));
+            if (
+              this.damageStructure(sKey, Math.round(220 * falloff), {
+                suppressExplosionVfx: clusterSecondaryPops >= 3,
+              })
+            ) {
+              clusterSecondaryPops++;
+            }
+          }
+          if (anyClusterBuildingDestroyed) {
+            this.solvePowerGrids(0);
           }
 
           // 2. Blast destructible state.flora (trees, bushes, stone boulders — keep rare collectibles safe!)
@@ -3169,11 +3188,96 @@ export class FactorySimulation {
   }
 
   /**
+   * Emits a bounded, spatially coalesced explosion event so mass simultaneous demolition
+   * (artillery/ICBM/cluster strikes) never floods the renderer or audio engine with dozens
+   * of overlapping identical fireballs on the same tick.
+   */
+  private pushExplosionEvent(x: number, y: number, z: number, radius: number, color?: string): void {
+    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+    const list = this.state.explosions;
+    if (radius < 5.0) {
+      let sameTickSmall = 0;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const prev = list[i];
+        const ageTicks = this.state.tick - prev.createdTick;
+        if (ageTicks <= 2) {
+          if (Math.hypot(prev.x - x, prev.z - z) < 5.0) {
+            return;
+          }
+          if (ageTicks === 0 && prev.radius < 5.0) {
+            sameTickSmall++;
+            if (sameTickSmall >= 5) return;
+          }
+        }
+      }
+    }
+    if (list.length >= 28) {
+      list.splice(0, list.length - 27);
+    }
+    list.push({
+      id: `exp_${this.state.nextEntityId++}`,
+      x,
+      y,
+      z,
+      radius,
+      createdTick: this.state.tick,
+      ...(color ? { color } : {}),
+    });
+  }
+
+  /**
+   * Drops a ground 50% Salvage Recovery Crate — or cleanly merges items into an adjacent
+   * same-team crate created during the same destruction burst (within 5.5m & 15 ticks)
+   * so wiping out a fortified wall/cluster produces tidy recovery crates instead of 30 overlapping boxes.
+   */
+  private dropSalvageCrate(
+    x: number,
+    y: number,
+    z: number,
+    sourceBuildingName: string,
+    teamId: TeamId,
+    refund: Partial<Record<ItemId, number>>
+  ): void {
+    if (!hasSalvageItems(refund)) return;
+    if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
+    for (let i = this.state.salvageCrates.length - 1; i >= 0; i--) {
+      const existing = this.state.salvageCrates[i];
+      if ((existing.teamId ?? 'player') !== teamId) continue;
+      if (this.state.tick - existing.createdTick > 15) continue;
+      if (Math.hypot(existing.x - x, existing.z - z) <= 5.5) {
+        for (const [itemKey, qty] of Object.entries(refund)) {
+          if (!qty || qty <= 0) continue;
+          const id = itemKey as ItemId;
+          existing.items[id] = (existing.items[id] ?? 0) + qty;
+        }
+        if (!existing.sourceBuildingName.endsWith(' + Salvage')) {
+          existing.sourceBuildingName = `${existing.sourceBuildingName} + Salvage`;
+        }
+        return;
+      }
+    }
+    this.state.salvageCrates.push({
+      id: `salv_${this.state.nextEntityId++}`,
+      x,
+      y,
+      z,
+      sourceBuildingName,
+      teamId,
+      items: refund,
+      createdTick: this.state.tick,
+    });
+  }
+
+  /**
    * Damages a placed factory building. At 0 HP it is fully destroyed (must be rebuilt),
    * emits an explosion event, disconnects power lines/ziplines, and drops a ground Salvage Box
    * containing a 50% refund of its construction resources.
    */
-  public damageBuilding(key: string, amount: number): boolean {
+  public damageBuilding(
+    key: string,
+    amount: number,
+    opts?: { deferPowerSolve?: boolean; suppressExplosionVfx?: boolean }
+  ): boolean {
     const b = this.state.buildings[key];
     if (!b || amount <= 0) return false;
     const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
@@ -3186,32 +3290,14 @@ export class FactorySimulation {
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const groundY = getTerrainHeight(center.cx, center.cz);
 
-    // Emit crisp destruction explosion VFX
-    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
-    this.state.explosions.push({
-      id: `exp_${this.state.nextEntityId++}`,
-      x: center.cx,
-      y: groundY + 1.2,
-      z: center.cz,
-      radius: 3.6,
-      createdTick: this.state.tick,
-    });
-
-    // Drop a ground Salvage Box refunding 50% of construction resources
-    const refund = computeSalvageRefund(def.costs, b.gx * 31 + b.gz * 17);
-    if (hasSalvageItems(refund)) {
-      if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
-      this.state.salvageCrates.push({
-        id: `salv_${this.state.nextEntityId++}`,
-        x: center.cx,
-        y: groundY,
-        z: center.cz,
-        sourceBuildingName: def.name,
-        teamId: b.teamId ?? 'player',
-        items: refund,
-        createdTick: this.state.tick,
-      });
+    // Emit crisp destruction explosion VFX (unless suppressed by a covering splash detonation)
+    if (!opts?.suppressExplosionVfx) {
+      this.pushExplosionEvent(center.cx, groundY + 1.2, center.cz, 3.6);
     }
+
+    // Drop a ground Salvage Box refunding 50% of construction resources (merging simultaneous adjacent drops)
+    const refund = computeSalvageRefund(def.costs, b.gx * 31 + b.gz * 17);
+    this.dropSalvageCrate(center.cx, groundY, center.cz, def.name, b.teamId ?? 'player', refund);
 
     // Disconnect power cables cleanly
     this.state.powerLines = this.state.powerLines.filter((line) => line.fromKey !== key && line.toKey !== key);
@@ -3237,7 +3323,9 @@ export class FactorySimulation {
     });
 
     delete this.state.buildings[key];
-    this.solvePowerGrids(0);
+    if (!opts?.deferPowerSolve) {
+      this.solvePowerGrids(0);
+    }
     return true;
   }
 
@@ -3245,7 +3333,11 @@ export class FactorySimulation {
    * Damages a modular 2x2 architectural structure (Wall, Foundation, Blast Door, Armored Fence).
    * At 0 HP it is fully destroyed and drops a ground Salvage Box containing 50% of its construction costs.
    */
-  public damageStructure(key: string, amount: number): boolean {
+  public damageStructure(
+    key: string,
+    amount: number,
+    opts?: { suppressExplosionVfx?: boolean }
+  ): boolean {
     const s = this.state.structures[key];
     if (!s || amount <= 0) return false;
     const maxHp = s.maxHp ?? getBuildingMaxHp(s.type);
@@ -3258,30 +3350,12 @@ export class FactorySimulation {
     const { cx, cz } = getStructureWorldCenter(s.gx, s.gz);
     const groundY = getTerrainHeight(cx, cz);
 
-    if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
-    this.state.explosions.push({
-      id: `exp_${this.state.nextEntityId++}`,
-      x: cx,
-      y: Math.max(groundY, s.level * FLOOR_HEIGHT) + 1.4,
-      z: cz,
-      radius: 3.4,
-      createdTick: this.state.tick,
-    });
+    if (!opts?.suppressExplosionVfx) {
+      this.pushExplosionEvent(cx, Math.max(groundY, s.level * FLOOR_HEIGHT) + 1.4, cz, 3.4);
+    }
 
     const refund = computeSalvageRefund(def.costs, s.gx * 29 + s.gz * 13 + s.level);
-    if (hasSalvageItems(refund)) {
-      if (!Array.isArray(this.state.salvageCrates)) this.state.salvageCrates = [];
-      this.state.salvageCrates.push({
-        id: `salv_${this.state.nextEntityId++}`,
-        x: cx,
-        y: groundY,
-        z: cz,
-        sourceBuildingName: def.name,
-        teamId: s.teamId ?? 'player',
-        items: refund,
-        createdTick: this.state.tick,
-      });
-    }
+    this.dropSalvageCrate(cx, groundY, cz, def.name, s.teamId ?? 'player', refund);
 
     // Collapse any zipline anchored on this destroyed structure
     const stMinY = s.level * FLOOR_HEIGHT - 0.15;
@@ -3337,6 +3411,7 @@ export class FactorySimulation {
     const hasFriendlyUnits = allUnits.some((u) => getUnitTeam(u) === 'player');
     const buildingEntries = Object.entries(this.state.buildings);
     const structureEntries = Object.entries(this.state.structures);
+    let enemyDestroyedBuilding = false;
 
     for (const e of allUnits) {
       // Skip if destroyed earlier in this tick by another combat unit
@@ -3846,7 +3921,9 @@ export class FactorySimulation {
           }
           if (!blockedByShield) {
             if (targetBld.kind === 'building') {
-              this.damageBuilding(targetBld.key, bldDmg);
+              if (this.damageBuilding(targetBld.key, bldDmg, { deferPowerSolve: true })) {
+                enemyDestroyedBuilding = true;
+              }
             } else {
               this.damageStructure(targetBld.key, bldDmg);
             }
@@ -3891,6 +3968,9 @@ export class FactorySimulation {
           moveStep(pdx, pdz, isTrooper ? 1.85 : 2.9);
         }
       }
+    }
+    if (enemyDestroyedBuilding) {
+      this.solvePowerGrids(0);
     }
   }
 
@@ -4270,6 +4350,8 @@ export class FactorySimulation {
     }
 
     // 2. Splash demolition (+ EMP turret jam) against hostile buildings
+    let anyArtilleryBuildingDestroyed = false;
+    let artillerySecondaryPops = 0;
     for (const [bKey, b] of Object.entries(this.state.buildings)) {
       if (!areTeamsHostile(s.teamId, b.teamId ?? 'player')) continue;
       const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
@@ -4279,7 +4361,15 @@ export class FactorySimulation {
         b.turretCooldown = Math.max(b.turretCooldown ?? 0, 12);
       }
       const falloff = Math.max(0.45, 1 - (d / (rad + 2.5)) * 0.55);
-      this.damageBuilding(bKey, Math.round(s.buildingDamage * falloff));
+      if (
+        this.damageBuilding(bKey, Math.round(s.buildingDamage * falloff), {
+          deferPowerSolve: true,
+          suppressExplosionVfx: artillerySecondaryPops >= 3,
+        })
+      ) {
+        anyArtilleryBuildingDestroyed = true;
+        artillerySecondaryPops++;
+      }
     }
 
     // 3. Splash demolition against hostile modular structures
@@ -4289,7 +4379,16 @@ export class FactorySimulation {
       const d = Math.hypot(c.cx - s.targetX, c.cz - s.targetZ);
       if (d > rad + 2.0) continue;
       const falloff = Math.max(0.45, 1 - (d / (rad + 2.0)) * 0.55);
-      this.damageStructure(sKey, Math.round(s.buildingDamage * falloff));
+      if (
+        this.damageStructure(sKey, Math.round(s.buildingDamage * falloff), {
+          suppressExplosionVfx: artillerySecondaryPops >= 3,
+        })
+      ) {
+        artillerySecondaryPops++;
+      }
+    }
+    if (anyArtilleryBuildingDestroyed) {
+      this.solvePowerGrids(0);
     }
 
     // 4. Splash damage against hostile players (PvP-ready!)
@@ -4762,6 +4861,8 @@ export class FactorySimulation {
     }
 
     // 2. Strategic demolition (+ 45s EMP shutdown on hostile turrets, CIWS, artillery & silos!)
+    let anyMissileBuildingDestroyed = false;
+    let missileSecondaryPops = 0;
     for (const [bKey, b] of Object.entries(this.state.buildings)) {
       if (!areTeamsHostile(m.teamId, b.teamId ?? 'player')) continue;
       const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
@@ -4772,7 +4873,15 @@ export class FactorySimulation {
         b.turretCooldown = Math.max(b.turretCooldown ?? 0, m.empDurationSec);
       }
       const falloff = Math.max(0.5, 1 - (d / (rad + 4.0)) * 0.5);
-      this.damageBuilding(bKey, Math.round(m.buildingDamage * falloff));
+      if (
+        this.damageBuilding(bKey, Math.round(m.buildingDamage * falloff), {
+          deferPowerSolve: true,
+          suppressExplosionVfx: missileSecondaryPops >= 4,
+        })
+      ) {
+        anyMissileBuildingDestroyed = true;
+        missileSecondaryPops++;
+      }
     }
 
     // 3. Strategic demolition against hostile modular structures
@@ -4782,7 +4891,16 @@ export class FactorySimulation {
       const d = Math.hypot(c.cx - m.targetX, c.cz - m.targetZ);
       if (d > rad + 3.0) continue;
       const falloff = Math.max(0.5, 1 - (d / (rad + 3.0)) * 0.5);
-      this.damageStructure(sKey, Math.round(m.buildingDamage * falloff));
+      if (
+        this.damageStructure(sKey, Math.round(m.buildingDamage * falloff), {
+          suppressExplosionVfx: missileSecondaryPops >= 4,
+        })
+      ) {
+        missileSecondaryPops++;
+      }
+    }
+    if (anyMissileBuildingDestroyed) {
+      this.solvePowerGrids(0);
     }
 
     // 4. Spawn temporary Tactical Fission Fallout Zone (reuses src/shared/radiation.ts!)

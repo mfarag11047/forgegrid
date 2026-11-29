@@ -1926,8 +1926,8 @@ export class WorldChunkStreamer {
         door.statusMat.color.set(isOpen ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal);
         door.statusMat.emissive.set(isOpen ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal);
 
-        // Only activate dynamic interior PointLight when player is close (saves GPU lighting cost!)
-        door.interiorLight.visible = inView && doorDist < 34;
+        // Modulate interior PointLight intensity instead of .visible so NUM_POINT_LIGHTS stays constant (zero shader recompiles!)
+        door.interiorLight.intensity = inView && doorDist < 34 ? 3.4 : 0;
 
         // Subtle rotation on interior tactical holo-table display
         if (inView && doorDist < 45) {

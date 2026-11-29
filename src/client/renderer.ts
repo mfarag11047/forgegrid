@@ -584,7 +584,6 @@ export class WorldRenderer {
       stunVfxGroup: THREE.Group;
       stunArcs: THREE.Group[];
       stunRing: THREE.Mesh;
-      stunLight: THREE.PointLight;
       armorMats: THREE.MeshStandardMaterial[];
       renderX: number;
       renderY: number;
@@ -626,7 +625,7 @@ export class WorldRenderer {
       finHinges: THREE.Group[];
       plumeInner: THREE.Mesh;
       plumeOuter: THREE.Mesh;
-      plumeLight: THREE.PointLight;
+      plumeLightColor: string;
       reentrySheath: THREE.Mesh;
       reentryMat: THREE.MeshBasicMaterial;
       clipPlane: THREE.Plane | null;
@@ -777,15 +776,94 @@ export class WorldRenderer {
   private waterBubbleTimer = 0;
   private underwaterBlend = 0;
   private readonly underwaterColorScratch = new THREE.Color();
+  // Fixed permanently-mounted Dynamic VFX PointLight pool (keeps NUM_POINT_LIGHTS constant in WebGL shaders so
+  // explosions, building destruction, muzzle flashes & enemy kills NEVER trigger synchronous GLSL shader recompiles!)
+  private readonly dynamicVfxLightPool: THREE.PointLight[] = [];
+  private readonly dynamicLightRequests: Array<{
+    x: number;
+    y: number;
+    z: number;
+    color: string;
+    intensity: number;
+    distance: number;
+    decay: number;
+    score: number;
+  }> = [];
+  private readonly tmpLightWorldPos = new THREE.Vector3();
+
+  // Shared explosion geometries (allocated once, never created/disposed per blast)
+  private readonly explosionCoreGeo = new THREE.SphereGeometry(0.95, 12, 10);
+  private readonly explosionFireballGeo = new THREE.IcosahedronGeometry(1.1, 1);
+  private readonly explosionShockRingGeo = new THREE.RingGeometry(0.75, 1.0, 28);
+  private readonly explosionSubGeo = new THREE.IcosahedronGeometry(0.85, 1);
+
+  // Pooled GPU-instanced impact sparks (1 single draw call for all sparks across the entire world!)
+  private static readonly MAX_IMPACT_SPARKS = 384;
+  private impactSparkMesh: THREE.InstancedMesh;
+  private impactSparkSlots: Array<{
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    age: number;
+    maxAge: number;
+    scale: number;
+  }> = [];
+  private impactSparkCursor = 0;
+  private impactSparkActiveCount = 0;
+  private readonly impactSparkDummy = new THREE.Object3D();
+  private readonly impactSparkColor = new THREE.Color();
+  private readonly jetpackSparkGeo = new THREE.BoxGeometry(0.11, 0.16, 0.11);
+
+  // Cached pre-batched SLV-50 salvage crate template & shared beacon assets
+  private salvageCrateBodyTemplate: THREE.Group | null = null;
+  private readonly salvageRingGeo = new THREE.RingGeometry(0.76, 0.92, 20);
+  private readonly salvageBeamGeo = new THREE.CylinderGeometry(0.14, 0.22, 3.6, 10, 1, true);
+  private readonly salvageBeamMat = new THREE.MeshBasicMaterial({
+    color: '#f97316',
+    transparent: true,
+    opacity: 0.14,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  private readonly salvageBeaconMat = new THREE.MeshBasicMaterial({
+    color: '#f97316',
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  // Shared geometries & background material for damaged building floating HP bars
+  private readonly damagedHpBgGeo = new THREE.PlaneGeometry(1.56, 0.2);
+  private readonly damagedHpFillGeo = new THREE.PlaneGeometry(1.48, 0.12);
+  private readonly damagedHpBgMat = new THREE.MeshBasicMaterial({
+    color: '#0f141c',
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+  });
+
   private activeExplosions: Array<{
     group: THREE.Group;
+    x: number;
+    y: number;
+    z: number;
     core: THREE.Mesh;
     coreMat: THREE.MeshBasicMaterial;
     fireball: THREE.Mesh;
     fireballMat: THREE.MeshBasicMaterial;
     shockRing: THREE.Mesh;
     shockMat: THREE.MeshBasicMaterial;
-    light: THREE.PointLight;
+    lightColor: string;
+    lightMaxIntensity: number;
+    lightDistance: number;
     subBlasts: Array<{
       mesh: THREE.Mesh;
       mat: THREE.MeshBasicMaterial;
@@ -883,6 +961,42 @@ export class WorldRenderer {
     rim.position.set(-28, 18, 24);
     this.scene.add(rim);
     this.rimLight = rim;
+
+    // Pre-allocate fixed Dynamic VFX PointLight pool (permanently in scene with visible=true so NUM_POINT_LIGHTS never changes)
+    const DYNAMIC_VFX_LIGHT_POOL_SIZE = 6;
+    for (let li = 0; li < DYNAMIC_VFX_LIGHT_POOL_SIZE; li++) {
+      const pl = new THREE.PointLight('#ff5522', 0, 24, 1.4);
+      pl.position.set(0, -1000, 0);
+      this.scene.add(pl);
+      this.dynamicVfxLightPool.push(pl);
+    }
+
+    // Pre-allocate single GPU-instanced Impact Spark pool (1 draw call total, zero allocations per spark!)
+    const sparkGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    this.impactSparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, WorldRenderer.MAX_IMPACT_SPARKS);
+    this.impactSparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.impactSparkMesh.frustumCulled = false;
+    this.impactSparkMesh.count = 0;
+    const initColor = new THREE.Color('#ffffff');
+    for (let si = 0; si < WorldRenderer.MAX_IMPACT_SPARKS; si++) {
+      this.impactSparkSlots.push({
+        active: false,
+        x: 0,
+        y: -1000,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        age: 0,
+        maxAge: 0.34,
+        scale: 1,
+      });
+      this.impactSparkMesh.setColorAt(si, initColor);
+    }
+    this.scene.add(this.impactSparkMesh);
 
     // Spatial active-view chunk streamer (seamless chunk-streamed terrain + grass, ferns, rocks, marsh lagoons & frontier outposts)
     this.chunkStreamer = new WorldChunkStreamer(this.scene);
@@ -1780,20 +1894,77 @@ export class WorldRenderer {
     }
   }
 
+  /** Clears per-frame dynamic VFX light requests before syncing buildings, units, and explosions. */
+  private beginDynamicLightFrame(): void {
+    this.dynamicLightRequests.length = 0;
+  }
+
+  /** Requests one of the permanently-mounted scene PointLights for a transient VFX flash/glow. */
+  private requestDynamicLight(
+    x: number,
+    y: number,
+    z: number,
+    color: string,
+    intensity: number,
+    distance: number,
+    decay = 1.4,
+    priority = 5
+  ): void {
+    if (intensity <= 0.05) return;
+    const dx = x - this.camera.position.x;
+    const dy = y - this.camera.position.y;
+    const dz = z - this.camera.position.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+    const maxRange = distance + 90;
+    if (distSq > maxRange * maxRange) return;
+    const score = (priority * 120 + intensity * 2) / (1 + Math.sqrt(distSq) * 0.08);
+    this.dynamicLightRequests.push({ x, y, z, color, intensity, distance, decay, score });
+  }
+
+  /** Assigns the highest-priority active VFX light requests to the fixed PointLight pool (zero shader recompiles). */
+  private commitDynamicLights(): void {
+    const reqs = this.dynamicLightRequests;
+    const poolSize = this.dynamicVfxLightPool.length;
+    if (reqs.length > poolSize) {
+      reqs.sort((a, b) => b.score - a.score);
+    }
+    for (let i = 0; i < poolSize; i++) {
+      const pl = this.dynamicVfxLightPool[i];
+      if (i < reqs.length) {
+        const r = reqs[i];
+        pl.position.set(r.x, r.y, r.z);
+        pl.color.set(r.color);
+        pl.intensity = r.intensity;
+        pl.distance = r.distance;
+        pl.decay = r.decay;
+      } else {
+        pl.intensity = 0;
+      }
+    }
+  }
+
   /** Clears streamed chunks and transient explosion VFX before syncing a freshly loaded Save State. */
   public resetForWorldReload(): void {
     this.chunkStreamer.resetAllChunks();
     this.seenExplosionIds.clear();
     for (const ex of this.activeExplosions) {
       this.scene.remove(ex.group);
-      ex.core.geometry.dispose();
       ex.coreMat.dispose();
-      ex.fireball.geometry.dispose();
       ex.fireballMat.dispose();
-      ex.shockRing.geometry.dispose();
       ex.shockMat.dispose();
+      for (const sub of ex.subBlasts) {
+        sub.mat.dispose();
+      }
     }
     this.activeExplosions.length = 0;
+    for (const slot of this.impactSparkSlots) {
+      slot.active = false;
+    }
+    this.impactSparkActiveCount = 0;
+    this.impactSparkMesh.count = 0;
+    for (const pl of this.dynamicVfxLightPool) {
+      pl.intensity = 0;
+    }
     for (const entry of this.salvageCrateMeshes.values()) {
       this.scene.remove(entry.group);
     }
@@ -1811,6 +1982,7 @@ export class WorldRenderer {
     }
     this.falloutZoneMeshes.clear();
     for (const entry of this.damagedHpBars.values()) {
+      entry.fillMat.dispose();
       this.scene.remove(entry.group);
     }
     this.damagedHpBars.clear();
@@ -1828,6 +2000,7 @@ export class WorldRenderer {
     structureGhost: StructureGhostPreview | null = null,
     ziplinePreview: ZiplinePreview | null = null
   ): void {
+    this.beginDynamicLightFrame();
     // Animate scrolling Marathon chevron belt textures proportionally to each tier's physical speed!
     const syncDt = this.lastSyncTime > 0 ? Math.min(0.1, Math.max(0, timeSec - this.lastSyncTime)) : 0.016;
     this.lastSyncTime = timeSec;
@@ -2427,7 +2600,6 @@ export class WorldRenderer {
                 scanRingMat: THREE.MeshBasicMaterial;
                 scanPlaneMat: THREE.MeshBasicMaterial;
                 weldBeams: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; arcFlare: THREE.Mesh; arcMat: THREE.MeshBasicMaterial }>;
-                weldLight: THREE.PointLight;
               }
             | undefined;
 
@@ -2644,10 +2816,18 @@ export class WorldRenderer {
                   }
                 }
 
-                // Dynamic strobing interior welding light casting dramatic industrial glow inside the hangar bay!
-                rig.weldLight.position.set(3.0, seamLocalY + 0.35, jigCenterZ);
-                rig.weldLight.color.set(Math.sin(timeSec * 48) > 0.3 ? '#fef08a' : accentHex);
-                rig.weldLight.intensity = 10 + Math.sin(timeSec * 68) * 6 + Math.cos(timeSec * 37) * 4;
+                // Dynamic strobing interior welding light via fixed VFX PointLight pool!
+                this.tmpLightWorldPos.set(3.0, seamLocalY + 0.35, jigCenterZ).applyMatrix4(rig.bayFabGroup.matrixWorld);
+                this.requestDynamicLight(
+                  this.tmpLightWorldPos.x,
+                  this.tmpLightWorldPos.y,
+                  this.tmpLightWorldPos.z,
+                  Math.sin(timeSec * 48) > 0.3 ? '#fef08a' : accentHex,
+                  10 + Math.sin(timeSec * 68) * 6 + Math.cos(timeSec * 37) * 4,
+                  14,
+                  1.4,
+                  5
+                );
 
                 // Periodic golden-amber + accent welding spark showers dropping off the active seam!
                 entry.fabSparkAcc = (entry.fabSparkAcc ?? 0) + syncDt;
@@ -2683,8 +2863,19 @@ export class WorldRenderer {
                   beam.mesh.visible = false;
                   beam.arcFlare.visible = false;
                 }
-                rig.weldLight.intensity = deployFlash > 0 ? (deployFlash / 1.15) * 18 : 0;
-                rig.weldLight.color.set(accentHex);
+                if (deployFlash > 0) {
+                  this.tmpLightWorldPos.set(3.0, 2.0, jigCenterZ).applyMatrix4(rig.bayFabGroup.matrixWorld);
+                  this.requestDynamicLight(
+                    this.tmpLightWorldPos.x,
+                    this.tmpLightWorldPos.y,
+                    this.tmpLightWorldPos.z,
+                    accentHex,
+                    (deployFlash / 1.15) * 18,
+                    14,
+                    1.4,
+                    5
+                  );
+                }
               }
             }
           } else if (powered) {
@@ -2710,7 +2901,6 @@ export class WorldRenderer {
                 shockRing: THREE.Mesh;
                 shockRingMat: THREE.MeshBasicMaterial;
                 smokePuffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; dir: THREE.Vector3; speed: number; baseScale: number }>;
-                flashLight: THREE.PointLight;
               }
             | undefined;
 
@@ -2823,15 +3013,23 @@ export class WorldRenderer {
                 const ringS = 0.45 + blastT * 3.4;
                 rig.shockRing.scale.set(ringS, ringS, 1);
 
-                rig.flashLight.color.set(blastHex === '#38bdf8' ? '#7dd3fc' : '#ffae42');
-                rig.flashLight.intensity = flashFade * 42;
+                rig.muzzleAnchor.getWorldPosition(this.tmpLightWorldPos);
+                this.requestDynamicLight(
+                  this.tmpLightWorldPos.x,
+                  this.tmpLightWorldPos.y,
+                  this.tmpLightWorldPos.z,
+                  blastHex === '#38bdf8' ? '#7dd3fc' : '#ffae42',
+                  flashFade * 42,
+                  26,
+                  1.4,
+                  8
+                );
               } else {
                 rig.blastCore.visible = false;
                 rig.blastCone.visible = false;
                 rig.leftJet.visible = false;
                 rig.rightJet.visible = false;
                 rig.shockRing.visible = false;
-                rig.flashLight.intensity = 0;
               }
 
               // D. Glowing incandescent bore cooldown (0..1.60s)
@@ -2861,7 +3059,6 @@ export class WorldRenderer {
             } else {
               rig.blastGroup.visible = false;
               rig.boreGlow.visible = false;
-              rig.flashLight.intensity = 0;
             }
 
             // Apply smooth barrel elevation pitch + recoil whip, barrel slide kick, hydraulic pistons & cupola rock
@@ -2894,7 +3091,6 @@ export class WorldRenderer {
                 siloLaunchFx: THREE.Group;
                 shaftFlame: THREE.Mesh;
                 shaftFlameMat: THREE.MeshBasicMaterial;
-                shaftLight: THREE.PointLight;
                 steamPuffs: Array<{
                   mesh: THREE.Mesh;
                   mat: THREE.MeshBasicMaterial;
@@ -3032,8 +3228,19 @@ export class WorldRenderer {
                 0.82 + flameStrength * 0.68
               );
 
-              rig.shaftLight.color.set(colHex === '#38bdf8' ? '#7dd3fc' : '#ff9e2c');
-              rig.shaftLight.intensity = flameStrength * (46 + Math.sin(timeSec * 44) * 8);
+              if (flameStrength > 0.02) {
+                rig.siloLaunchFx.getWorldPosition(this.tmpLightWorldPos);
+                this.requestDynamicLight(
+                  this.tmpLightWorldPos.x,
+                  this.tmpLightWorldPos.y + 1.8,
+                  this.tmpLightWorldPos.z,
+                  colHex === '#38bdf8' ? '#7dd3fc' : '#ff9e2c',
+                  flameStrength * (46 + Math.sin(timeSec * 44) * 8),
+                  34,
+                  1.3,
+                  8
+                );
+              }
 
               // Periodic golden ignition sparks erupting out of the subterranean pit during full burn
               if (flameStrength > 0.65 && Math.random() < syncDt * 10) {
@@ -3062,7 +3269,6 @@ export class WorldRenderer {
               }
             } else {
               rig.siloLaunchFx.visible = false;
-              rig.shaftLight.intensity = 0;
             }
           }
         } else if (b.type === 'point_defense') {
@@ -3077,7 +3283,6 @@ export class WorldRenderer {
                 flashCone: THREE.Mesh;
                 flashConeMat: THREE.MeshBasicMaterial;
                 flashBladesMat: THREE.MeshBasicMaterial;
-                flashLight: THREE.PointLight;
                 localCyanGlowMat: THREE.MeshStandardMaterial;
               }
             | undefined;
@@ -3167,8 +3372,17 @@ export class WorldRenderer {
               rig.flashCone.scale.set(0.68 + strobe * 0.36, 0.72 + strobe * 0.58, 0.68 + strobe * 0.36);
               rig.flashBladesMat.color.set(col === '#ff2255' ? '#fb7185' : '#38bdf8');
               rig.flashBladesMat.opacity = 0.52 + strobe * 0.32;
-              rig.flashLight.color.set(col === '#ff2255' ? '#ff4d79' : '#7dd3fc');
-              rig.flashLight.intensity = 14 + strobe * 16;
+              rig.muzzleAnchor.getWorldPosition(this.tmpLightWorldPos);
+              this.requestDynamicLight(
+                this.tmpLightWorldPos.x,
+                this.tmpLightWorldPos.y,
+                this.tmpLightWorldPos.z,
+                col === '#ff2255' ? '#ff4d79' : '#7dd3fc',
+                14 + strobe * 16,
+                18,
+                1.5,
+                7
+              );
 
               // Emit a super-dense Phalanx C-RAM stream (~85 tracer darts/sec with staggered muzzle spacing!)
               const TRACER_INTERVAL = 0.0115;
@@ -3217,7 +3431,6 @@ export class WorldRenderer {
             } else {
               rig.barrelGrp.position.z = 0.24;
               rig.muzzleFlashGroup.visible = false;
-              rig.flashLight.intensity = 0;
               entry.ciwsTracerAcc = 0;
             }
           }
@@ -3310,7 +3523,6 @@ export class WorldRenderer {
                 plumeHalo: THREE.Mesh;
                 engineGlowMat: THREE.MeshStandardMaterial;
                 noseBeaconMat: THREE.MeshStandardMaterial;
-                thrustLight: THREE.PointLight;
                 blastCloudGroup: THREE.Group;
                 blastPuffs: Array<{ mesh: THREE.Mesh; angle: number; baseR: number; phase: number }>;
                 blastDiscMat: THREE.MeshBasicMaterial;
@@ -3424,10 +3636,20 @@ export class WorldRenderer {
               rig.plumeGroup.rotation.y = timeSec * 12;
             }
 
-            // Fiery PointLight illuminating launch pad, gantry & surrounding valley during burn
-            rig.thrustLight.intensity = rocketVisible && thrust > 0.02
-              ? thrust * (42 + Math.sin(timeSec * 41) * 6)
-              : 0;
+            // Fiery pooled PointLight illuminating launch pad, gantry & surrounding valley during burn
+            if (rocketVisible && thrust > 0.02) {
+              rig.rocketGroup.getWorldPosition(this.tmpLightWorldPos);
+              this.requestDynamicLight(
+                this.tmpLightWorldPos.x,
+                this.tmpLightWorldPos.y + 1.6,
+                this.tmpLightWorldPos.z,
+                '#ff8a2b',
+                thrust * (42 + Math.sin(timeSec * 41) * 6),
+                180,
+                1.45,
+                9
+              );
+            }
 
             // Pad blast-deflector steam & smoke billows expanding radially across the launch deck
             rig.blastCloudGroup.visible = steamStrength > 0.02;
@@ -3621,6 +3843,9 @@ export class WorldRenderer {
     this.syncStructureGhost(state, structureGhost);
     this.syncBeltRunPreview(state, beltRunPreview);
     this.syncPipeRunPreview(state, pipeRunPreview);
+
+    // 6. Commit dynamic VFX PointLight pool assignments (constant light count -> zero GLSL shader recompiles!)
+    this.commitDynamicLights();
   }
 
   private getPowerPinPos(b: BuildingEntity, state: WorldState): THREE.Vector3 {
@@ -4264,20 +4489,52 @@ export class WorldRenderer {
     };
   }
 
+  private disposeExplosionEntry(ex: (typeof this.activeExplosions)[number]): void {
+    ex.coreMat.dispose();
+    ex.fireballMat.dispose();
+    ex.shockMat.dispose();
+    for (const sub of ex.subBlasts) {
+      sub.mat.dispose();
+    }
+    this.scene.remove(ex.group);
+  }
+
   private spawnClusterExplosionVfx(x: number, y: number, z: number, radius: number, accentColor?: string): void {
-    const group = new THREE.Group();
-    group.position.set(x, y + 0.35, z);
     const isEmp = accentColor === '#38bdf8';
     const isNuc = accentColor === '#b8e617';
+    const primarySparkCol = isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff6b1a';
+    const coreSparkCol = isEmp ? '#e0f2fe' : isNuc ? '#f7fee7' : '#fef08a';
+
+    // Spatially coalesce overlapping small building/structure pops near an already-fresh blast
+    // into a crisp instanced spark burst instead of stacking duplicate fireballs on the same frame!
+    if (radius <= 4.5) {
+      for (let i = this.activeExplosions.length - 1; i >= 0; i--) {
+        const existing = this.activeExplosions[i];
+        if (existing.age < 0.22 && Math.hypot(existing.x - x, existing.z - z) < 5.5) {
+          this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), primarySparkCol, 10);
+          return;
+        }
+      }
+    }
+
+    // Hard cap concurrent explosion groups so massive bombardments stay butter-smooth
+    const MAX_ACTIVE_EXPLOSIONS = 14;
+    while (this.activeExplosions.length >= MAX_ACTIVE_EXPLOSIONS) {
+      const oldest = this.activeExplosions.shift();
+      if (oldest) this.disposeExplosionEntry(oldest);
+    }
+
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.35, z);
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: isEmp ? '#e0f2fe' : isNuc ? '#f7fee7' : '#fff7ed',
+      color: coreSparkCol,
       transparent: true,
       opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), coreMat);
+    const core = new THREE.Mesh(this.explosionCoreGeo, coreMat);
     group.add(core);
 
     const fireballMat = new THREE.MeshBasicMaterial({
@@ -4287,7 +4544,7 @@ export class WorldRenderer {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const fireball = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), fireballMat);
+    const fireball = new THREE.Mesh(this.explosionFireballGeo, fireballMat);
     group.add(fireball);
 
     const shockMat = new THREE.MeshBasicMaterial({
@@ -4298,70 +4555,76 @@ export class WorldRenderer {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.0, 32), shockMat);
+    const shockRing = new THREE.Mesh(this.explosionShockRingGeo, shockMat);
     shockRing.rotation.x = -Math.PI / 2;
     shockRing.position.y = -0.2;
     group.add(shockRing);
 
-    const light = new THREE.PointLight(isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff5522', radius >= 14 ? 24 : 14, radius * 2.8);
-    light.position.set(0, 1.8, 0);
-    group.add(light);
-
-    // 5 staggered secondary cluster submunition pops around the main blast!
+    // Reserve the 5 staggered secondary cluster submunition pops for heavy blasts (Cluster Charges,
+    // Artillery Shells, Strategic Missiles); small single-building pops stay snappy & lightweight!
     const subBlasts: (typeof this.activeExplosions)[number]['subBlasts'] = [];
-    for (let i = 0; i < 5; i++) {
-      const ang = (i / 5) * Math.PI * 2 + (x * 0.37 + z * 0.23);
-      const dist = 2.1 + (i % 3) * 1.15;
-      const sx = Math.cos(ang) * dist;
-      const sz = Math.sin(ang) * dist;
-      const subMat = new THREE.MeshBasicMaterial({
-        color: isEmp
-          ? i % 2 === 0
-            ? '#7dd3fc'
-            : '#06b6d4'
-          : isNuc
+    if (radius >= 4.5) {
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2 + (x * 0.37 + z * 0.23);
+        const dist = 2.1 + (i % 3) * 1.15;
+        const sx = Math.cos(ang) * dist;
+        const sz = Math.sin(ang) * dist;
+        const subMat = new THREE.MeshBasicMaterial({
+          color: isEmp
             ? i % 2 === 0
-              ? '#d9f99d'
-              : '#b8e617'
-            : i % 2 === 0
-              ? '#fb923c'
-              : '#ff2e4d',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const subMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85, 1), subMat);
-      subMesh.position.set(sx, 0.25 + (i % 2) * 0.45, sz);
-      subMesh.visible = false;
-      group.add(subMesh);
-      subBlasts.push({
-        mesh: subMesh,
-        mat: subMat,
-        delay: 0.07 + i * 0.045,
-        maxRadius: 2.2 + (i % 2) * 0.65,
-        sparked: false,
-        worldPos: new THREE.Vector3(x + sx, y + 0.5, z + sz),
-      });
+              ? '#7dd3fc'
+              : '#06b6d4'
+            : isNuc
+              ? i % 2 === 0
+                ? '#d9f99d'
+                : '#b8e617'
+              : i % 2 === 0
+                ? '#fb923c'
+                : '#ff2e4d',
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const subMesh = new THREE.Mesh(this.explosionSubGeo, subMat);
+        subMesh.position.set(sx, 0.25 + (i % 2) * 0.45, sz);
+        subMesh.visible = false;
+        group.add(subMesh);
+        subBlasts.push({
+          mesh: subMesh,
+          mat: subMat,
+          delay: 0.07 + i * 0.045,
+          maxRadius: 2.2 + (i % 2) * 0.65,
+          sparked: false,
+          worldPos: new THREE.Vector3(x + sx, y + 0.5, z + sz),
+        });
+      }
     }
 
     this.scene.add(group);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff6b1a', 18);
-    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), isEmp ? '#e0f2fe' : isNuc ? '#f7fee7' : '#fef08a', 12);
+    const sparkBurstCount = radius >= 4.5 ? 16 : 10;
+    const coreBurstCount = radius >= 4.5 ? 10 : 6;
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.4, z), primarySparkCol, sparkBurstCount);
+    this.spawnImpactSparks(new THREE.Vector3(x, y + 0.5, z), coreSparkCol, coreBurstCount);
 
     this.activeExplosions.push({
       group,
+      x,
+      y,
+      z,
       core,
       coreMat,
       fireball,
       fireballMat,
       shockRing,
       shockMat,
-      light,
+      lightColor: isEmp ? '#38bdf8' : isNuc ? '#b8e617' : '#ff5522',
+      lightMaxIntensity: radius >= 14 ? 24 : 14,
+      lightDistance: radius * 2.8,
       subBlasts,
       radius,
       age: 0,
-      maxAge: 0.85,
+      maxAge: radius >= 4.5 ? 0.85 : 0.68,
     });
   }
 
@@ -4438,14 +4701,17 @@ export class WorldRenderer {
       ex.shockRing.scale.set(ringScale, ringScale, 1);
       ex.shockMat.opacity = Math.max(0, (1 - t) * 0.85);
 
-      ex.light.intensity = Math.max(0, (1 - t * 1.45) * 14);
+      const lightInt = Math.max(0, (1 - t * 1.45) * ex.lightMaxIntensity);
+      if (lightInt > 0.1) {
+        this.requestDynamicLight(ex.x, ex.y + 1.8, ex.z, ex.lightColor, lightInt, ex.lightDistance, 1.4, 10);
+      }
 
       for (const sub of ex.subBlasts) {
         const subAge = ex.age - sub.delay;
         if (subAge <= 0) continue;
         if (!sub.sparked) {
           sub.sparked = true;
-          this.spawnImpactSparks(sub.worldPos, '#ff451a', 10);
+          this.spawnImpactSparks(sub.worldPos, '#ff451a', 6);
         }
         const st = Math.min(1, subAge / 0.45);
         sub.mesh.visible = st < 1;
@@ -4455,15 +4721,7 @@ export class WorldRenderer {
       }
 
       if (ex.age >= ex.maxAge) {
-        ex.group.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (m.geometry) m.geometry.dispose();
-          if (m.material) {
-            if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
-            else m.material.dispose();
-          }
-        });
-        this.scene.remove(ex.group);
+        this.disposeExplosionEntry(ex);
         this.activeExplosions.splice(i, 1);
       }
     }
@@ -4577,7 +4835,7 @@ export class WorldRenderer {
     clipMaterials: THREE.Material[];
     plumeInner: THREE.Mesh | null;
     plumeOuter: THREE.Mesh | null;
-    plumeLight: THREE.PointLight | null;
+    plumeLightColor: string;
     reentrySheath: THREE.Mesh | null;
     reentryMat: THREE.MeshBasicMaterial | null;
   } {
@@ -4836,10 +5094,10 @@ export class WorldRenderer {
       finHinges.push(finHinge);
     }
 
-    // 7. Optional Flight VFX (Dual-layer rocket exhaust plume + PointLight + Terminal Dive Re-Entry Plasma Sheath)
+    // 7. Optional Flight VFX (Dual-layer rocket exhaust plume + Pooled Dynamic Light + Terminal Dive Re-Entry Plasma Sheath)
     let plumeInner: THREE.Mesh | null = null;
     let plumeOuter: THREE.Mesh | null = null;
-    let plumeLight: THREE.PointLight | null = null;
+    const plumeLightColor = warheadType === 'emp' && !isHostile ? '#7dd3fc' : '#ff9e2c';
     let reentrySheath: THREE.Mesh | null = null;
     let reentryMat: THREE.MeshBasicMaterial | null = null;
 
@@ -4889,10 +5147,6 @@ export class WorldRenderer {
       plumeOuter.position.y = 0.04;
       root.add(plumeOuter);
 
-      plumeLight = new THREE.PointLight(warheadType === 'emp' && !isHostile ? '#7dd3fc' : '#ff9e2c', 26, 40, 1.3);
-      plumeLight.position.y = -1.6;
-      root.add(plumeLight);
-
       // Supersonic Terminal-Dive Re-Entry Plasma Bow-Shock Sheath enveloping the faceted warhead nosecone!
       reentryMat = new THREE.MeshBasicMaterial({
         color: isHostile ? '#ff4d6d' : warheadType === 'emp' ? '#67e8f9' : '#fed7aa',
@@ -4916,7 +5170,7 @@ export class WorldRenderer {
       clipMaterials,
       plumeInner,
       plumeOuter,
-      plumeLight,
+      plumeLightColor,
       reentrySheath,
       reentryMat,
     };
@@ -5047,7 +5301,7 @@ export class WorldRenderer {
           finHinges: hero.finHinges,
           plumeInner: hero.plumeInner!,
           plumeOuter: hero.plumeOuter!,
-          plumeLight: hero.plumeLight!,
+          plumeLightColor: hero.plumeLightColor,
           reentrySheath: hero.reentrySheath!,
           reentryMat: hero.reentryMat!,
           clipPlane,
@@ -5139,9 +5393,16 @@ export class WorldRenderer {
         const thrustScale = Math.max(0.22, pose.thrust * stageBoost * flicker);
         entry.plumeInner.scale.set(0.82 + pose.thrust * 0.36, thrustScale, 0.82 + pose.thrust * 0.36);
         entry.plumeOuter.scale.set(0.88 + pose.thrust * 0.44, thrustScale * 1.12, 0.88 + pose.thrust * 0.44);
-        entry.plumeLight.intensity = pose.thrust * (28 + Math.sin(timeSec * 45) * 6);
-      } else {
-        entry.plumeLight.intensity = 0;
+        this.requestDynamicLight(
+          pose.x - pose.dirX * 1.6,
+          pose.y + subOffset - pose.dirY * 1.6,
+          pose.z - pose.dirZ * 1.6,
+          entry.plumeLightColor,
+          pose.thrust * (28 + Math.sin(timeSec * 45) * 6),
+          40,
+          1.3,
+          9
+        );
       }
 
       // Incandescent Re-Entry Plasma Bow-Shock Sheath igniting around the 8-sided faceted warhead during supersonic terminal dive!
@@ -15915,11 +16176,6 @@ export class WorldRenderer {
       }
       rocketGroup.add(plumeGroup);
 
-      // Fiery exhaust PointLight moving with the rocket to illuminate the pad & entire valley during burn
-      const thrustLight = new THREE.PointLight('#ff8a2b', 0, 180, 1.45);
-      thrustLight.position.set(0, 1.6, 0);
-      rocketGroup.add(thrustLight);
-
       // Disable frustum culling on rocket meshes so you can watch it soar 1,350m straight into orbit!
       rocketGroup.traverse((child) => {
         child.frustumCulled = false;
@@ -15998,7 +16254,6 @@ export class WorldRenderer {
         plumeHalo,
         engineGlowMat,
         noseBeaconMat,
-        thrustLight,
         blastCloudGroup,
         blastPuffs,
         blastDiscMat,
@@ -19565,10 +19820,6 @@ export class WorldRenderer {
         return { mesh, mat, arcFlare, arcMat };
       });
 
-      const weldLight = new THREE.PointLight(MARATHON_PALETTE.acidLime, 0, 14, 1.4);
-      weldLight.position.set(cx, 2.0, 2.15);
-      bayFabGroup.add(weldLight);
-
       group.add(bayFabGroup);
       gantry.userData.fabRig = {
         arms: fabArms,
@@ -19578,7 +19829,6 @@ export class WorldRenderer {
         scanRingMat,
         scanPlaneMat,
         weldBeams,
-        weldLight,
       };
       group.add(gantry);
       animPart = gantry;
@@ -19997,10 +20247,6 @@ export class WorldRenderer {
         return { mesh, mat, dir: new THREE.Vector3(dx, dy, dz).normalize(), speed, baseScale };
       });
 
-      const flashLight = new THREE.PointLight('#ffae42', 0, 26, 1.4);
-      flashLight.position.set(0, 0, 1.25);
-      blastGroup.add(flashLight);
-
       brakeGrp.add(blastGroup);
 
       barrelSlide.add(brakeGrp);
@@ -20023,7 +20269,6 @@ export class WorldRenderer {
         shockRing,
         shockRingMat,
         smokePuffs,
-        flashLight,
       };
       group.add(turretPivot);
       animPart = turretPivot;
@@ -20573,10 +20818,6 @@ export class WorldRenderer {
       shaftFlame.position.y = -0.5;
       siloLaunchFx.add(shaftFlame);
 
-      const shaftLight = new THREE.PointLight('#ff9e2c', 0, 34, 1.3);
-      shaftLight.position.y = 1.8;
-      siloLaunchFx.add(shaftLight);
-
       const steamGeo = new THREE.IcosahedronGeometry(0.95, 1);
       const steamPuffs = Array.from({ length: 10 }, (_, idx) => {
         const mat = new THREE.MeshBasicMaterial({
@@ -20662,7 +20903,6 @@ export class WorldRenderer {
         siloLaunchFx,
         shaftFlame,
         shaftFlameMat,
-        shaftLight,
         steamPuffs,
       };
       group.add(missileRig);
@@ -20990,10 +21230,6 @@ export class WorldRenderer {
         muzzleFlashGroup.add(blade);
       }
 
-      const flashLight = new THREE.PointLight('#7dd3fc', 0, 18, 1.5);
-      flashLight.position.z = 0.48;
-      muzzleFlashGroup.add(flashLight);
-
       barrelGrp.add(muzzleFlashGroup);
 
       headPivot.add(barrelGrp);
@@ -21006,7 +21242,6 @@ export class WorldRenderer {
         flashCone,
         flashConeMat,
         flashBladesMat,
-        flashLight,
         localCyanGlowMat,
       };
       group.add(headPivot);
@@ -26498,19 +26733,83 @@ export class WorldRenderer {
     }
   }
 
-  /** Spawns metallic/electric impact sparks when hitting or destroying an AI bot. */
+  /** Spawns metallic/electric impact sparks into the single GPU-instanced spark pool (1 draw call, zero allocations). */
   public spawnImpactSparks(pos: THREE.Vector3, colorHex: string, count = 8): void {
-    const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
-      const spark = new THREE.Mesh(geo, mat);
-      spark.position.copy(pos);
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+    // Skip sparks way outside visual range so far-away battles never churn the spark pool
+    const dx = pos.x - this.camera.position.x;
+    const dz = pos.z - this.camera.position.z;
+    if (dx * dx + dz * dz > 190 * 190) return;
+
+    const maxSlots = WorldRenderer.MAX_IMPACT_SPARKS;
+    const clampedCount = Math.min(count, 24);
+    this.impactSparkColor.set(colorHex);
+    for (let i = 0; i < clampedCount; i++) {
+      const idx = this.impactSparkCursor;
+      this.impactSparkCursor = (this.impactSparkCursor + 1) % maxSlots;
+      const slot = this.impactSparkSlots[idx];
+      if (!slot.active) {
+        slot.active = true;
+        this.impactSparkActiveCount++;
+      }
+      const ang = (i / clampedCount) * Math.PI * 2 + Math.random() * 0.6;
       const spd = 2.5 + Math.random() * 4.5;
-      const vel = new THREE.Vector3(Math.cos(ang) * spd, 2.2 + Math.random() * 3.5, Math.sin(ang) * spd);
-      this.scene.add(spark);
-      this.combatVfx.push({ mesh: spark, vel, age: 0, maxAge: 0.34, fadeMat: mat });
+      slot.x = pos.x;
+      slot.y = pos.y;
+      slot.z = pos.z;
+      slot.vx = Math.cos(ang) * spd;
+      slot.vy = 2.2 + Math.random() * 3.5;
+      slot.vz = Math.sin(ang) * spd;
+      slot.rx = Math.random() * Math.PI;
+      slot.ry = Math.random() * Math.PI;
+      slot.age = 0;
+      slot.maxAge = 0.34;
+      slot.scale = 1.0 + Math.random() * 0.35;
+      this.impactSparkMesh.setColorAt(idx, this.impactSparkColor);
     }
+    if (this.impactSparkMesh.instanceColor) {
+      this.impactSparkMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateImpactSparks(dt: number): void {
+    if (this.impactSparkActiveCount <= 0) {
+      if (this.impactSparkMesh.count !== 0) {
+        this.impactSparkMesh.count = 0;
+      }
+      return;
+    }
+    const slots = this.impactSparkSlots;
+    const dummy = this.impactSparkDummy;
+    let highestActive = -1;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (!s.active) continue;
+      s.age += dt;
+      if (s.age >= s.maxAge) {
+        s.active = false;
+        this.impactSparkActiveCount--;
+        dummy.position.set(0, -1000, 0);
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        this.impactSparkMesh.setMatrixAt(i, dummy.matrix);
+        continue;
+      }
+      s.vy -= 12 * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+      s.rx += dt * 8;
+      s.ry += dt * 6;
+      const fadeScale = Math.max(0.01, (1 - s.age / s.maxAge) * s.scale);
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.rotation.set(s.rx, s.ry, 0);
+      dummy.scale.setScalar(fadeScale);
+      dummy.updateMatrix();
+      this.impactSparkMesh.setMatrixAt(i, dummy.matrix);
+      highestActive = i;
+    }
+    this.impactSparkMesh.count = highestActive + 1;
+    this.impactSparkMesh.instanceMatrix.needsUpdate = true;
   }
 
   /**
@@ -26590,7 +26889,7 @@ export class WorldRenderer {
    */
   public spawnJetpackExhaust(feetPos: THREE.Vector3, colorHex: string, burst = false): void {
     const count = burst ? 7 : 2;
-    const sparkGeo = new THREE.BoxGeometry(0.11, 0.16, 0.11);
+    const sparkGeo = this.jetpackSparkGeo;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i === 0 ? '#fff7d6' : colorHex,
@@ -27085,6 +27384,7 @@ export class WorldRenderer {
   }
 
   private updateCombatVfx(dt: number): void {
+    this.updateImpactSparks(dt);
     this.updateKineticSpikes(dt);
     this.updateCiwsTracers(dt);
     this.updateScanWaveAndBeacons(dt);
@@ -27105,6 +27405,15 @@ export class WorldRenderer {
         (v.fadeMat as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - v.age / v.maxAge);
       }
       if (v.age >= v.maxAge) {
+        v.mesh.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry && m.geometry !== this.jetpackSparkGeo) {
+            m.geometry.dispose();
+          }
+        });
+        if (v.fadeMat) {
+          v.fadeMat.dispose();
+        }
         this.scene.remove(v.mesh);
         this.combatVfx.splice(i, 1);
       }
@@ -27224,7 +27533,16 @@ export class WorldRenderer {
       // Live crackling 3D electrical stun arcs & armor discharge shimmer while paralyzed
       entry.stunVfxGroup.visible = isStunned;
       if (isStunned) {
-        entry.stunLight.intensity = 1.8 + shockFlicker * 2.4;
+        this.requestDynamicLight(
+          entry.renderX,
+          entry.renderY + 1.2,
+          entry.renderZ,
+          '#c084fc',
+          1.8 + shockFlicker * 2.4,
+          5.2,
+          1.6,
+          4
+        );
         entry.stunRing.rotation.z = timeSec * 7.5;
         entry.stunRing.rotation.x = Math.PI * 0.5 + Math.sin(timeSec * 18) * 0.35;
         const ringPulse = 0.92 + shockFlicker * 0.22;
@@ -27239,8 +27557,6 @@ export class WorldRenderer {
           );
           arc.scale.setScalar(0.88 + ((seed % 7) / 7) * 0.34);
         });
-      } else {
-        entry.stunLight.intensity = 0;
       }
 
       // Brief bright white-crimson armor hit-flash OR electric violet-cyan stun surge on armor plates
@@ -27484,7 +27800,7 @@ export class WorldRenderer {
    * recessed Signal Orange side grip panels with white borders & flip-up carry handles,
    * matte-carbon top graphic deck ("RELEASE HERE"), and glowing Signal-Orange holographic beacon cone projector!
    */
-  private createSalvageCrateMesh(includeWorldBeam: boolean) {
+  private buildSalvageCrateBody(castShadows: boolean): THREE.Group {
     const group = new THREE.Group();
 
     const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.5, metalness: 0.56 });
@@ -27522,7 +27838,7 @@ export class WorldRenderer {
     // 1. Ruggedized Matte-Carbon Molded Pelican Case Body & Lower Corner Skid Feet (1.10m W x 0.84m D x 0.68m H)
     const bodyCore = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.64, 0.8, 0.06, 2), darkCarbonMat);
     bodyCore.position.y = 0.36;
-    bodyCore.castShadow = true;
+    bodyCore.castShadow = castShadows;
     bodyCore.receiveShadow = true;
     group.add(bodyCore);
 
@@ -27531,7 +27847,7 @@ export class WorldRenderer {
       for (const sz of [-0.35, 0.35]) {
         const cornerRib = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.72, 0.18, 0.04, 2), slateShellMat);
         cornerRib.position.set(sx, 0.36, sz);
-        cornerRib.castShadow = true;
+        cornerRib.castShadow = castShadows;
         group.add(cornerRib);
       }
     }
@@ -27539,7 +27855,7 @@ export class WorldRenderer {
     // Thick Clamped Hinged Lid Shell with Matte-Carbon Graphic Top Deck (y = 0.68..0.88m)
     const lidMain = new THREE.Mesh(createRoundedBoxGeometry(1.1, 0.19, 0.85, 0.055, 2), slateShellMat);
     lidMain.position.y = 0.775;
-    lidMain.castShadow = true;
+    lidMain.castShadow = castShadows;
     lidMain.receiveShadow = true;
     group.add(lidMain);
 
@@ -27561,7 +27877,7 @@ export class WorldRenderer {
       // Iconic Vibrant Acid-Lime (#b8e617) Center Hinged Snap-Latch Clasp bridging lid to case body! (Page 16!)
       const latchBase = new THREE.Mesh(createRoundedBoxGeometry(0.15, 0.22, 0.08, 0.02, 2), limeLatchMat);
       latchBase.position.set(0, 0.69, sz * 0.425);
-      latchBase.castShadow = true;
+      latchBase.castShadow = castShadows;
       group.add(latchBase);
 
       const latchGrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.05), darkCarbonMat);
@@ -27621,37 +27937,42 @@ export class WorldRenderer {
     holoTopRing.position.set(0, 1.2, -0.02);
     group.add(holoTopRing);
 
-    // World-space pulsing ground pickup halo & tall beacon column (shown in-game, hidden in tight studio turnaround!)
-    const beaconMat = new THREE.MeshBasicMaterial({
-      color: '#f97316',
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.92, 24), beaconMat);
+    return group;
+  }
+
+  private createSalvageCrateMesh(includeWorldBeam: boolean) {
+    let group: THREE.Group;
+    if (includeWorldBeam) {
+      // Reuse a single pre-batched SLV-50 static template so mass building destruction spawns crates in <0.05ms
+      // with minimal draw calls, zero procedural RoundedBoxGeometry stalls, and zero GPU memory leaks!
+      if (!this.salvageCrateBodyTemplate) {
+        const tmpl = this.buildSalvageCrateBody(false);
+        optimizeStaticGroup(tmpl, false);
+        this.salvageCrateBodyTemplate = tmpl;
+      }
+      group = this.salvageCrateBodyTemplate.clone(true);
+    } else {
+      group = this.buildSalvageCrateBody(true);
+    }
+
+    // World-space pulsing ground pickup halo & tall beacon column (shared geometries & materials!)
+    const ring = new THREE.Mesh(this.salvageRingGeo, this.salvageBeaconMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.03;
     if (includeWorldBeam) group.add(ring);
 
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: '#f97316',
-      transparent: true,
-      opacity: 0.14,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 3.6, 12, 1, true), beamMat);
+    const beam = new THREE.Mesh(this.salvageBeamGeo, this.salvageBeamMat);
     beam.position.y = 2.1;
     if (includeWorldBeam) group.add(beam);
 
-    return { group, ring, beam, beaconMat };
+    return { group, ring, beam, beaconMat: this.salvageBeaconMat };
   }
 
   private syncSalvageCrates(state: WorldState, timeSec: number): void {
     const crates = state.salvageCrates ?? [];
     const activeIds = new Set<string>();
+    const globalPulse = 0.5 + 0.5 * Math.sin(timeSec * 4.2);
+    this.salvageBeaconMat.opacity = 0.55 + globalPulse * 0.4;
 
     for (const c of crates) {
       const dist = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z);
@@ -27672,7 +27993,6 @@ export class WorldRenderer {
 
       const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.2 + entry.phase);
       entry.ring.scale.setScalar(0.92 + pulse * 0.18);
-      entry.beaconMat.opacity = 0.55 + pulse * 0.4;
       entry.beam.rotation.y = timeSec * 0.9;
     }
 
@@ -27705,13 +28025,10 @@ export class WorldRenderer {
       let entry = this.damagedHpBars.get(barKey);
       if (!entry) {
         const group = new THREE.Group();
-        const bg = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.56, 0.2),
-          new THREE.MeshBasicMaterial({ color: '#0f141c', transparent: true, opacity: 0.88, side: THREE.DoubleSide })
-        );
+        const bg = new THREE.Mesh(this.damagedHpBgGeo, this.damagedHpBgMat);
         group.add(bg);
         const fillMat = new THREE.MeshBasicMaterial({ color: '#f97316', side: THREE.DoubleSide });
-        const fill = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.12), fillMat);
+        const fill = new THREE.Mesh(this.damagedHpFillGeo, fillMat);
         fill.position.z = 0.01;
         group.add(fill);
         this.scene.add(group);
@@ -27755,6 +28072,7 @@ export class WorldRenderer {
 
     for (const [k, entry] of this.damagedHpBars) {
       if (!activeKeys.has(k)) {
+        entry.fillMat.dispose();
         this.scene.remove(entry.group);
         this.damagedHpBars.delete(k);
       }
@@ -27979,7 +28297,7 @@ export class WorldRenderer {
     const hpBarHeight = isApex ? 4.45 : isSiege ? 3.35 : 2.62;
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(hpBarHeight);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.68, 1.38);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.68, 1.38);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
@@ -28003,7 +28321,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -28344,7 +28661,7 @@ export class WorldRenderer {
     // Floating HP Bar & Electrical Stun VFX
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(2.55);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.62, 1.28);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.62, 1.28);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
@@ -28368,7 +28685,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -28721,7 +29037,7 @@ export class WorldRenderer {
     // Floating HP Bar & Electrical Stun VFX
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(3.35);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.88, 1.55);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.88, 1.55);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
@@ -28745,7 +29061,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -29105,7 +29420,7 @@ export class WorldRenderer {
     // Floating HP Bar & Electrical Stun VFX
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(4.35);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(1.05, 2.05);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(1.05, 2.05);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
@@ -29129,7 +29444,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -29332,7 +29646,7 @@ export class WorldRenderer {
     // Floating HP Bar + Electrical Stun VFX
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(1.38);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.68, 0.56);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.68, 0.56);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.13;
@@ -29350,7 +29664,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -29503,7 +29816,7 @@ export class WorldRenderer {
 
     const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(1.22);
     group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing, stunLight } = this.createEnemyStunVfx(0.62, 0.12);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.62, 0.12);
     bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 0.29;
@@ -29521,7 +29834,6 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      stunLight,
       armorMats,
       renderX: 0,
       renderY: 0,
@@ -29544,7 +29856,6 @@ export class WorldRenderer {
     stunVfxGroup: THREE.Group;
     stunArcs: THREE.Group[];
     stunRing: THREE.Mesh;
-    stunLight: THREE.PointLight;
   } {
     const stunVfxGroup = new THREE.Group();
     stunVfxGroup.position.set(0, centerY, 0);
@@ -29608,10 +29919,7 @@ export class WorldRenderer {
     stunRing.rotation.x = Math.PI / 2;
     stunVfxGroup.add(stunRing);
 
-    const stunLight = new THREE.PointLight('#c084fc', 0, 5.2);
-    stunVfxGroup.add(stunLight);
-
-    return { stunVfxGroup, stunArcs, stunRing, stunLight };
+    return { stunVfxGroup, stunArcs, stunRing };
   }
 
   private createEnemyHpBar(heightY: number): {
