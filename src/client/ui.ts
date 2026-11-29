@@ -86,12 +86,14 @@ import {
   ARTILLERY_SHELL_PROFILES,
   CIWS_AMMO_PROFILES,
   CIWS_MAX_AMMO_PER_TYPE,
+  CIWS_RADAR_RANGE_M,
   CIWS_RANGE_M,
   COMBAT_UNIT_SPECS,
   getActiveArtilleryBatteries,
   getActiveArtilleryShellProfile,
   getActiveCiwsAmmoProfile,
   getActiveMissileSilos,
+  getActiveRadarTowers,
   getActiveTurretAmmoProfile,
   getArtilleryTotalShells,
   getBuildingMaxHp,
@@ -105,6 +107,7 @@ import {
   MISSILE_PREP_TIME_SEC,
   MISSILE_WARHEAD_ORDER,
   MISSILE_WARHEAD_SPECS,
+  RADAR_AERIAL_DETECT_RANGE_M,
   RADAR_TOWER_RANGE_M,
   SHIELD_DEFAULT_RADIUS_M,
   SHIELD_MAX_RADIUS_M,
@@ -5246,14 +5249,22 @@ export class GameUI {
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
     const curHp = b.hp ?? maxHp;
+    const myTeam = b.teamId ?? 'player';
     let hostilesInRange = 0;
     let alliesInRange = 0;
     for (const u of Object.values(state.enemies)) {
       if (Math.hypot(u.x - center.cx, u.z - center.cz) <= RADAR_TOWER_RANGE_M) {
-        if (getUnitTeam(u) === 'player') alliesInRange++;
+        if (getUnitTeam(u) === myTeam) alliesInRange++;
         else hostilesInRange++;
       }
     }
+    let linkedCiwsCount = 0;
+    for (const ob of Object.values(state.buildings)) {
+      if (ob.type === 'point_defense' && (ob.teamId ?? 'player') === myTeam && ob.powerStatus === 'powered') {
+        linkedCiwsCount++;
+      }
+    }
+    const online = b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0;
 
     const card = document.createElement('div');
     card.className = 'storage-topbar';
@@ -5261,10 +5272,13 @@ export class GameUI {
     card.innerHTML = `
       <div>
         <div class="section-label" style="margin-bottom:2px">
-          ${b.powerStatus === 'powered' ? `📡 ACTIVE SWEEP • ${RADAR_TOWER_RANGE_M}m RADIUS` : '⚠ RADAR OFFLINE — CONNECT 20 MW POWER'}
+          ${online ? `📡 ACTIVE SWEEP • ${RADAR_TOWER_RANGE_M}m GROUND / ${RADAR_AERIAL_DETECT_RANGE_M}m AIR-DEFENSE` : '⚠ RADAR OFFLINE — CONNECT 20 MW POWER'}
         </div>
         <div class="recipe-meta">
-          Hostiles Tracked: <strong style="color:#ff3366">${hostilesInRange}</strong> &nbsp;•&nbsp; Friendly Units: <strong style="color:#b8e617">${alliesInRange}</strong> &nbsp;•&nbsp; Integrity: ${curHp}/${maxHp} HP
+          Hostiles: <strong style="color:#ff3366">${hostilesInRange}</strong> &nbsp;•&nbsp; Friendly Units: <strong style="color:#b8e617">${alliesInRange}</strong> &nbsp;•&nbsp; Linked CIWS-01: <strong style="color:#38bdf8">${online ? linkedCiwsCount : 0}</strong> &nbsp;•&nbsp; Integrity: ${curHp}/${maxHp} HP
+        </div>
+        <div class="recipe-meta" style="margin-top:3px;color:${online ? '#18d8c0' : '#64748b'}">
+          ${online ? `● SMART FIRE-CONTROL ACTIVE: Extends friendly CIWS-01 range to ${CIWS_RADAR_RANGE_M}m & splits multi-CIWS fire across separate incoming threats.` : '○ Offline — Friendly CIWS-01 turrets limited to 85m standalone LOS targeting.'}
         </div>
       </div>
     `;
@@ -6605,6 +6619,10 @@ export class GameUI {
     const empSec = Math.ceil(b.empDisabledSec ?? 0);
     const player = state.players[this.transport.localPlayerId];
 
+    const myTeam = b.teamId ?? 'player';
+    const radarLinked = Boolean(b.ciwsRadarLinked) || getActiveRadarTowers(state, myTeam).length > 0;
+    const effectiveRangeM = radarLinked ? CIWS_RADAR_RANGE_M : CIWS_RANGE_M;
+
     const statBox = document.createElement('div');
     statBox.className = 'storage-topbar';
     statBox.style.marginBottom = '10px';
@@ -6614,7 +6632,10 @@ export class GameUI {
           ${empSec > 0 ? `⚡ EMP OFFLINE (${empSec}s)` : activeAmmo ? `🛡 AIR DEFENSE ACTIVE • ${ITEMS[activeAmmo.itemId]?.name ?? activeAmmo.itemId}` : '🟠 OUT OF AMMO — BELT IN OR LOAD BELOW'}
         </div>
         <div class="recipe-meta">
-          Intercept Dome: ${CIWS_RANGE_M}m • Magazine: ${totalAmmo} rds • Intercepts: <strong style="color:#38bdf8">${b.ciwsIntercepts ?? 0}</strong> • Integrity: ${curHp}/${maxHp} HP
+          Intercept Dome: <strong style="color:${radarLinked ? '#18d8c0' : '#eceff2'}">${effectiveRangeM}m LOS</strong> • Magazine: ${totalAmmo} rds • Intercepts: <strong style="color:#38bdf8">${b.ciwsIntercepts ?? 0}</strong> • Integrity: ${curHp}/${maxHp} HP
+        </div>
+        <div class="recipe-meta" style="margin-top:3px;color:${radarLinked ? '#b8e617' : '#94a3b8'}">
+          ${radarLinked ? `📡 RD-01 RADAR DATA-LINK ONLINE — ${CIWS_RADAR_RANGE_M}m Extended Engagement + Smart Target De-Confliction` : `○ STANDALONE OPTICS (${CIWS_RANGE_M}m LOS) — Power an RD-01 Radar Tower for ${CIWS_RADAR_RANGE_M}m range & multi-CIWS target splitting`}
         </div>
       </div>
     `;

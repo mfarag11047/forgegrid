@@ -46,8 +46,11 @@ import {
   ARTILLERY_SLEW_SPEED_RAD_S,
   CIWS_MAX_AMMO_PER_TYPE,
   CIWS_MISSILE_INTERCEPT_HP,
+  CIWS_RADAR_RANGE_M,
+  CIWS_RADAR_TRACK_RANGE_M,
   CIWS_RANGE_M,
   CIWS_SHELL_INTERCEPT_HP,
+  CIWS_SOLO_TRACK_RANGE_M,
   CIWS_TARGET_SWITCH_DELAY_SEC,
   COMBAT_UNIT_SPECS,
   computeArtilleryBallisticPitch,
@@ -56,6 +59,7 @@ import {
   evaluateStrategicMissileArc,
   getActiveArtilleryShellProfile,
   getActiveCiwsAmmoProfile,
+  getActiveRadarTowers,
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getDefaultUnitMaxHp,
@@ -78,6 +82,7 @@ import {
   MISSILE_PIPE_FUELS,
   MISSILE_PREP_TIME_SEC,
   MISSILE_WARHEAD_SPECS,
+  RADAR_AERIAL_DETECT_RANGE_M,
   SHIELD_DEFAULT_RADIUS_M,
   SHIELD_REBOOT_DURATION_SEC,
   TURRET_SPECS,
@@ -5135,20 +5140,70 @@ export class FactorySimulation {
     }
   }
 
-  /** Point-Defense Interceptor (CIWS-01): tracks incoming aerial threats up to 145m, sustains focus fire within 85m, and incurs a brief radar re-acquisition delay when switching targets! */
+  /**
+   * Point-Defense Interceptor (CIWS-01):
+   * - Standalone (no friendly RD-01 Radar): engages clear line-of-sight aerial threats within 85m (local optical track 105m).
+   * - Radar-Linked (active friendly RD-01 Tactical Radar Tower): radar detects incoming missiles & shells up to 320m away,
+   *   extending CIWS engagement range to 155m (clear LOS still required to fire, radar pre-tracks up to 230m) AND providing
+   *   Smart Fire-Control target de-confliction so multiple radar-linked CIWS turrets split across separate incoming projectiles!
+   */
   private tickPointDefense(dt: number): void {
     const shells = this.state.artilleryShells ?? [];
     const missiles = this.state.strategicMissiles ?? [];
-    const CIWS_RADAR_TRACK_RANGE_M = 145;
 
+    const radarsByTeam: Record<TeamId, ReturnType<typeof getActiveRadarTowers>> = {
+      player: getActiveRadarTowers(this.state, 'player'),
+      uesc: getActiveRadarTowers(this.state, 'uesc'),
+    };
+    const isThreatRadarDetected = (teamId: TeamId, x: number, z: number): boolean => {
+      const towers = radarsByTeam[teamId];
+      for (const r of towers) {
+        if (Math.hypot(x - r.cx, z - r.cz) <= RADAR_AERIAL_DETECT_RANGE_M) return true;
+      }
+      return false;
+    };
+
+    // Track how many radar-linked friendly CIWS turrets are already assigned to each threat ID this tick
+    const assignedCountsByTeam: Record<TeamId, Map<string, number>> = {
+      player: new Map<string, number>(),
+      uesc: new Map<string, number>(),
+    };
+
+    // Collect all CIWS-01 turrets; process turrets with an active sticky lock first so radar de-confliction is stable across ticks
+    const ciwsList: BuildingEntity[] = [];
     for (const b of Object.values(this.state.buildings)) {
-      if (b.type !== 'point_defense') continue;
+      if (b.type === 'point_defense') ciwsList.push(b);
+    }
+    ciwsList.sort((a, b) => {
+      const aHasLock = a.ciwsTargetId ? 0 : 1;
+      const bHasLock = b.ciwsTargetId ? 0 : 1;
+      if (aHasLock !== bHasLock) return aHasLock - bHasLock;
+      return a.id.localeCompare(b.id);
+    });
+
+    interface AerialCandidate {
+      kind: 'missile' | 'shell';
+      id: string;
+      x: number;
+      y: number;
+      z: number;
+      dist: number;
+      radarDetected: boolean;
+      inFireRange: boolean;
+      hasLos: boolean;
+    }
+
+    for (const b of ciwsList) {
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
       if ((b.ciwsTargetSwitchDelaySec ?? 0) > 0) {
         b.ciwsTargetSwitchDelaySec = Math.max(0, (b.ciwsTargetSwitchDelaySec ?? 0) - dt);
       }
+      const myTeam = b.teamId ?? 'player';
+      const radarLinked = radarsByTeam[myTeam].length > 0;
+      b.ciwsRadarLinked = radarLinked;
+
       if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) {
         b.ciwsActiveTargetX = undefined;
         b.ciwsActiveTargetY = undefined;
@@ -5168,111 +5223,138 @@ export class FactorySimulation {
         continue;
       }
 
-      const myTeam = b.teamId ?? 'player';
       const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
       const trunnionY = Math.max(getTerrainHeight(center.cx, center.cz), getBuildingBaseY(this.state, b)) + 2.28;
+      const losOriginY = trunnionY + 0.65;
       const prevTargetId = b.ciwsTargetId;
+      const teamAssigned = assignedCountsByTeam[myTeam];
 
-      // 1. Prioritize hostile Strategic Missiles entering terminal half of arc, then hostile Artillery Shells inside 85m fire dome.
-      //    Keep sticky focus-fire commitment on the currently locked target until destroyed or out of range (only preempting a shell for a Strategic Missile).
-      let targetMissileIdx = -1;
-      let bestMissileDist = Infinity;
-      for (let i = 0; i < missiles.length; i++) {
-        const m = missiles[i];
+      const checkClearLos = (tx: number, ty: number, tz: number): boolean =>
+        raycastCombatObstacles(this.state, center.cx, losOriginY, center.cz, tx, ty, tz, {
+          ignoreGlass: false,
+          ignoreBuildingId: b.id,
+        }) === null;
+
+      // 1. Gather all valid engageable & trackable hostile threats for this CIWS turret
+      const engageCandidates: AerialCandidate[] = [];
+      const trackCandidates: AerialCandidate[] = [];
+
+      for (const m of missiles) {
         if (!areTeamsHostile(myTeam, m.teamId)) continue;
         const prep = m.launchPrepSec ?? 0;
         const u = (m.elapsedSec - prep) / Math.max(0.1, m.flightDurationSec);
-        if (u < 0.35) continue;
+        if (u < 0.08) continue;
         const d = Math.hypot(m.x - center.cx, m.z - center.cz);
-        if (d <= CIWS_RANGE_M) {
-          if (m.id === prevTargetId) {
-            targetMissileIdx = i;
-            break;
-          }
-          if (d < bestMissileDist) {
-            bestMissileDist = d;
-            targetMissileIdx = i;
-          }
+        const radarDet = radarLinked && isThreatRadarDetected(myTeam, m.x, m.z);
+        const maxTrack = radarDet ? CIWS_RADAR_TRACK_RANGE_M : CIWS_SOLO_TRACK_RANGE_M;
+        if (d > maxTrack) continue;
+
+        const maxFire = radarDet ? CIWS_RADAR_RANGE_M : CIWS_RANGE_M;
+        const minFireU = radarDet ? 0.14 : 0.35;
+        const canCheckFire = d <= maxFire && u >= minFireU;
+        const hasLos = checkClearLos(m.x, m.y, m.z);
+
+        // Standalone CIWS requires clear LOS even to detect/track; Radar-linked CIWS can pre-track radar-detected threats before cresting LOS
+        if (!radarDet && !hasLos) continue;
+
+        const cand: AerialCandidate = {
+          kind: 'missile',
+          id: m.id,
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          dist: d,
+          radarDetected: radarDet,
+          inFireRange: canCheckFire && hasLos,
+          hasLos,
+        };
+        if (cand.inFireRange) {
+          engageCandidates.push(cand);
+        } else {
+          trackCandidates.push(cand);
         }
       }
 
-      let targetShellIdx = -1;
-      let bestShellDist = Infinity;
-      if (targetMissileIdx < 0) {
-        for (let i = 0; i < shells.length; i++) {
-          const sh = shells[i];
-          if (!areTeamsHostile(myTeam, sh.teamId)) continue;
-          const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
-          if (u < 0.4) continue;
-          const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
-          if (d <= CIWS_RANGE_M) {
-            if (sh.id === prevTargetId) {
-              targetShellIdx = i;
-              break;
-            }
-            if (d < bestShellDist) {
-              bestShellDist = d;
-              targetShellIdx = i;
-            }
-          }
+      for (const sh of shells) {
+        if (!areTeamsHostile(myTeam, sh.teamId)) continue;
+        const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
+        if (u < 0.08) continue;
+        const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
+        const radarDet = radarLinked && isThreatRadarDetected(myTeam, sh.x, sh.z);
+        const maxTrack = radarDet ? CIWS_RADAR_TRACK_RANGE_M : CIWS_SOLO_TRACK_RANGE_M;
+        if (d > maxTrack) continue;
+
+        const maxFire = radarDet ? CIWS_RADAR_RANGE_M : CIWS_RANGE_M;
+        const minFireU = radarDet ? 0.15 : 0.4;
+        const canCheckFire = d <= maxFire && u >= minFireU;
+        const hasLos = checkClearLos(sh.x, sh.y, sh.z);
+
+        if (!radarDet && !hasLos) continue;
+
+        const cand: AerialCandidate = {
+          kind: 'shell',
+          id: sh.id,
+          x: sh.x,
+          y: sh.y,
+          z: sh.z,
+          dist: d,
+          radarDetected: radarDet,
+          inFireRange: canCheckFire && hasLos,
+          hasLos,
+        };
+        if (cand.inFireRange) {
+          engageCandidates.push(cand);
+        } else {
+          trackCandidates.push(cand);
         }
       }
 
-      // 2. Early radar tracking lock (up to 145m) so CIWS whips onto incoming shells/missiles and spins up before they enter fire range!
-      let trackX: number | undefined;
-      let trackY: number | undefined;
-      let trackZ: number | undefined;
-      let selectedTargetId: string | undefined;
-      let inFireRange = false;
+      // 2. Smart Target Selection:
+      //    - Prioritize Strategic Missiles over Artillery Shells.
+      //    - If Radar-Linked (Smart Fire-Control): prefer UNENGAGED threats (lowest assigned count) so a second CIWS
+      //      automatically splits onto a second projectile when available, instead of wasting fire on the same target!
+      //    - Keep sticky focus-fire commitment on prevTargetId unless a higher-priority threat appears OR Radar Smart Control
+      //      sees prevTargetId is already covered by another friendly CIWS while an unassigned threat is available.
+      const pickBest = (list: AerialCandidate[]): AerialCandidate | null => {
+        if (list.length === 0) return null;
+        const missilesInList = list.filter((c) => c.kind === 'missile');
+        const pool = missilesInList.length > 0 ? missilesInList : list;
 
-      if (targetMissileIdx >= 0) {
-        const m = missiles[targetMissileIdx];
-        trackX = m.x;
-        trackY = m.y;
-        trackZ = m.z;
-        selectedTargetId = m.id;
-        inFireRange = true;
-      } else if (targetShellIdx >= 0) {
-        const sh = shells[targetShellIdx];
-        trackX = sh.x;
-        trackY = sh.y;
-        trackZ = sh.z;
-        selectedTargetId = sh.id;
-        inFireRange = true;
-      } else {
-        let bestTrackDist = Infinity;
-        for (const m of missiles) {
-          if (!areTeamsHostile(myTeam, m.teamId)) continue;
-          const prep = m.launchPrepSec ?? 0;
-          const u = (m.elapsedSec - prep) / Math.max(0.1, m.flightDurationSec);
-          if (u < 0.1) continue;
-          const d = Math.hypot(m.x - center.cx, m.z - center.cz);
-          if (d <= CIWS_RADAR_TRACK_RANGE_M && d < bestTrackDist) {
-            bestTrackDist = d;
-            trackX = m.x;
-            trackY = m.y;
-            trackZ = m.z;
-            selectedTargetId = m.id;
+        const sticky = prevTargetId ? pool.find((c) => c.id === prevTargetId) : undefined;
+        if (sticky) {
+          if (!radarLinked) {
+            return sticky;
+          }
+          const stickyAssigned = teamAssigned.get(sticky.id) ?? 0;
+          const hasUnassignedAlternative = pool.some(
+            (c) => c.id !== sticky.id && c.radarDetected && (teamAssigned.get(c.id) ?? 0) === 0
+          );
+          if (stickyAssigned === 0 || !hasUnassignedAlternative) {
+            return sticky;
           }
         }
-        if (trackX === undefined) {
-          for (const sh of shells) {
-            if (!areTeamsHostile(myTeam, sh.teamId)) continue;
-            const u = sh.elapsedSec / Math.max(0.1, sh.flightDurationSec);
-            if (u < 0.1) continue;
-            const d = Math.hypot(sh.x - center.cx, sh.z - center.cz);
-            if (d <= CIWS_RADAR_TRACK_RANGE_M && d < bestTrackDist) {
-              bestTrackDist = d;
-              trackX = sh.x;
-              trackY = sh.y;
-              trackZ = sh.z;
-              selectedTargetId = sh.id;
+
+        let best = pool[0];
+        let bestAssigned = radarLinked && best.radarDetected ? (teamAssigned.get(best.id) ?? 0) : 0;
+        for (let i = 1; i < pool.length; i++) {
+          const c = pool[i];
+          const cAssigned = radarLinked && c.radarDetected ? (teamAssigned.get(c.id) ?? 0) : 0;
+          if (radarLinked && cAssigned !== bestAssigned) {
+            if (cAssigned < bestAssigned) {
+              best = c;
+              bestAssigned = cAssigned;
             }
+          } else if (c.dist < best.dist) {
+            best = c;
+            bestAssigned = cAssigned;
           }
         }
-      }
+        return best;
+      };
 
-      if (trackX === undefined || trackY === undefined || trackZ === undefined || !selectedTargetId) {
+      const chosen = pickBest(engageCandidates) ?? pickBest(trackCandidates);
+
+      if (!chosen) {
         b.ciwsActiveTargetX = undefined;
         b.ciwsActiveTargetY = undefined;
         b.ciwsActiveTargetZ = undefined;
@@ -5281,77 +5363,84 @@ export class FactorySimulation {
         continue;
       }
 
+      // Register this CIWS turret's target assignment in the team's Radar Smart Fire-Control map
+      if (radarLinked && chosen.radarDetected) {
+        teamAssigned.set(chosen.id, (teamAssigned.get(chosen.id) ?? 0) + 1);
+      }
+
       // Apply radar re-acquisition delay whenever switching from a previous target to a different target!
-      if (prevTargetId !== undefined && prevTargetId !== selectedTargetId) {
+      if (prevTargetId !== undefined && prevTargetId !== chosen.id) {
         b.ciwsTargetSwitchDelaySec = Math.max(b.ciwsTargetSwitchDelaySec ?? 0, CIWS_TARGET_SWITCH_DELAY_SEC);
       }
-      b.ciwsTargetId = selectedTargetId;
+      b.ciwsTargetId = chosen.id;
 
       const switchingTarget = (b.ciwsTargetSwitchDelaySec ?? 0) > 0;
-      const engaging = inFireRange && !switchingTarget;
+      const engaging = chosen.inFireRange && !switchingTarget;
 
-      const horizDist = Math.hypot(trackX - center.cx, trackZ - center.cz);
-      b.turretYaw = Math.atan2(trackX - center.cx, trackZ - center.cz);
-      b.turretPitch = Math.max(-1.38, Math.min(0.18, -Math.atan2(trackY - trunnionY, Math.max(0.5, horizDist))));
-      b.ciwsActiveTargetX = trackX;
-      b.ciwsActiveTargetY = trackY;
-      b.ciwsActiveTargetZ = trackZ;
+      const horizDist = Math.hypot(chosen.x - center.cx, chosen.z - center.cz);
+      b.turretYaw = Math.atan2(chosen.x - center.cx, chosen.z - center.cz);
+      b.turretPitch = Math.max(-1.38, Math.min(0.18, -Math.atan2(chosen.y - trunnionY, Math.max(0.5, horizDist))));
+      b.ciwsActiveTargetX = chosen.x;
+      b.ciwsActiveTargetY = chosen.y;
+      b.ciwsActiveTargetZ = chosen.z;
       b.ciwsEngaging = engaging;
 
       if (!engaging) continue;
-
-      const tx = trackX;
-      const ty = trackY;
-      const tz = trackZ;
 
       if ((b.turretCooldown ?? 0) <= 0) {
         b.turretCooldown = ammo.fireIntervalSec;
         this.removeItem(b.inputs, ammo.itemId, 1);
         b.turretLastShotTick = this.state.tick;
-        b.turretShotTargetX = tx;
-        b.turretShotTargetY = ty;
-        b.turretShotTargetZ = tz;
+        b.turretShotTargetX = chosen.x;
+        b.turretShotTargetY = chosen.y;
+        b.turretShotTargetZ = chosen.z;
         b.turretLastAmmo = ammo.itemId;
 
-        if (targetMissileIdx >= 0) {
-          const m = missiles[targetMissileIdx];
-          m.interceptHp -= ammo.damage;
-          if (m.interceptHp <= 0) {
-            if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
-            this.state.explosions.push({
-              id: `exp_${this.state.nextEntityId++}`,
-              x: m.x,
-              y: m.y,
-              z: m.z,
-              radius: 5.5,
-              createdTick: this.state.tick,
-              color: '#38bdf8',
-            });
-            missiles.splice(targetMissileIdx, 1);
-            b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
-            b.turretKills = (b.turretKills ?? 0) + 1;
-            // Impose target-switch lock delay before slewing and opening fire on the next threat
-            b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
+        if (chosen.kind === 'missile') {
+          const mIdx = missiles.findIndex((m) => m.id === chosen.id);
+          if (mIdx >= 0) {
+            const m = missiles[mIdx];
+            m.interceptHp -= ammo.damage;
+            if (m.interceptHp <= 0) {
+              if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+              this.state.explosions.push({
+                id: `exp_${this.state.nextEntityId++}`,
+                x: m.x,
+                y: m.y,
+                z: m.z,
+                radius: 5.5,
+                createdTick: this.state.tick,
+                color: '#38bdf8',
+              });
+              missiles.splice(mIdx, 1);
+              b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
+              b.turretKills = (b.turretKills ?? 0) + 1;
+              // Impose target-switch lock delay before slewing and opening fire on the next threat
+              b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
+            }
           }
-        } else if (targetShellIdx >= 0) {
-          const sh = shells[targetShellIdx];
-          sh.interceptHp = (sh.interceptHp ?? CIWS_SHELL_INTERCEPT_HP) - ammo.damage;
-          if (sh.interceptHp <= 0) {
-            if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
-            this.state.explosions.push({
-              id: `exp_${this.state.nextEntityId++}`,
-              x: sh.x,
-              y: sh.y,
-              z: sh.z,
-              radius: 3.5,
-              createdTick: this.state.tick,
-              color: '#38bdf8',
-            });
-            shells.splice(targetShellIdx, 1);
-            b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
-            b.turretKills = (b.turretKills ?? 0) + 1;
-            // Impose target-switch lock delay before slewing and opening fire on the next threat
-            b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
+        } else {
+          const sIdx = shells.findIndex((sh) => sh.id === chosen.id);
+          if (sIdx >= 0) {
+            const sh = shells[sIdx];
+            sh.interceptHp = (sh.interceptHp ?? CIWS_SHELL_INTERCEPT_HP) - ammo.damage;
+            if (sh.interceptHp <= 0) {
+              if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+              this.state.explosions.push({
+                id: `exp_${this.state.nextEntityId++}`,
+                x: sh.x,
+                y: sh.y,
+                z: sh.z,
+                radius: 3.5,
+                createdTick: this.state.tick,
+                color: '#38bdf8',
+              });
+              shells.splice(sIdx, 1);
+              b.ciwsIntercepts = (b.ciwsIntercepts ?? 0) + 1;
+              b.turretKills = (b.turretKills ?? 0) + 1;
+              // Impose target-switch lock delay before slewing and opening fire on the next threat
+              b.ciwsTargetSwitchDelaySec = CIWS_TARGET_SWITCH_DELAY_SEC;
+            }
           }
         }
       }

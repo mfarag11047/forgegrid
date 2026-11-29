@@ -1228,8 +1228,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'CYBERACME',
     category: 'defense',
     tier: 2,
-    specs: '20 MW • 240m Live Scan Radius',
-    shortDesc: 'Tall rotating orbital telemetry dish that reveals hostile UESC squads & outposts across 240m on 02 TACTICAL MAP.',
+    specs: '20 MW • 240m Ground / 320m Air-Defense Data-Link',
+    shortDesc: 'Tall rotating telemetry dish revealing hostile squads across 240m AND cueing friendly CIWS-01 turrets to 155m range with smart multi-target de-confliction.',
     color: '#15d4b6',
     costs: [
       { item: 'part_reinf_plate', amount: 6 },
@@ -1295,8 +1295,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'CYBERACME',
     category: 'defense',
     tier: 5,
-    specs: '30 MW • Anti-Missile/Shell • 85m Dome',
-    shortDesc: 'High-rate-of-fire rotary flak interceptor shooting down incoming hostile artillery shells and strategic missiles within 85m. Belt in Smart or Pulse rounds.',
+    specs: '30 MW • 85m LOS / 155m w/ RD-01 Radar Link',
+    shortDesc: 'High-rate-of-fire rotary flak interceptor engaging clear-LOS shells & missiles within 85m solo, or up to 155m with smart multi-target splitting when linked to a friendly RD-01 Radar Tower.',
     color: '#38bdf8',
     costs: [
       { item: 'part_clad_cet', amount: 6 },

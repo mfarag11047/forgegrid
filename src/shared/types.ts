@@ -562,6 +562,8 @@ export interface BuildingEntity {
   ciwsTargetId?: string;
   /** Remaining radar re-acquisition delay (sec) when CIWS-01 switches from one target to another */
   ciwsTargetSwitchDelaySec?: number;
+  /** True when this CIWS-01 is receiving an active friendly RD-01 Tactical Radar fire-control data-link (155m range + smart target de-confliction) */
+  ciwsRadarLinked?: boolean;
   /** Remaining EMP system-shutdown seconds (disables turrets, CIWS, artillery, silos & shield domes) */
   empDisabledSec?: number;
   /** Target configured dome projection radius in meters for SG-01 Shield Generator (12m..64m) */

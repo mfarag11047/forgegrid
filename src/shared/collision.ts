@@ -1884,9 +1884,10 @@ export function raycastCombatObstacles(
   bx: number,
   by: number,
   bz: number,
-  options?: { ignoreGlass?: boolean }
+  options?: { ignoreGlass?: boolean; ignoreBuildingId?: string }
 ): CombatRayHit | null {
   const ignoreGlass = options?.ignoreGlass ?? false;
+  const ignoreBuildingId = options?.ignoreBuildingId;
   const segMinX = Math.min(ax, bx) - 1.5;
   const segMaxX = Math.max(ax, bx) + 1.5;
   const segMinZ = Math.min(az, bz) - 1.5;
@@ -2023,6 +2024,7 @@ export function raycastCombatObstacles(
 
   // 2. Player-built Factory Buildings (Storage Crates, Smelters, Constructors, Burners, etc.)
   for (const b of Object.values(state.buildings)) {
+    if (ignoreBuildingId && b.id === ignoreBuildingId) continue;
     const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
     const center = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
     const maxSpan = Math.max(fp.width, fp.depth) * TILE_SIZE * 0.65 + 1.2;

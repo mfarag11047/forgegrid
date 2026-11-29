@@ -167,6 +167,14 @@ export function evaluateStrategicMissileArc(
   };
 }
 export const CIWS_RANGE_M = 85;
+/** Standalone optical sensor pre-track range when no friendly RD-01 Radar Tower is online (clear LOS required). */
+export const CIWS_SOLO_TRACK_RANGE_M = 105;
+/** Extended CIWS-01 engagement range when cued by a friendly RD-01 Tactical Radar Tower data-link (clear LOS still required to fire). */
+export const CIWS_RADAR_RANGE_M = 155;
+/** Long-range CIWS-01 pre-tracking slew horizon when cued by a friendly RD-01 Radar Tower. */
+export const CIWS_RADAR_TRACK_RANGE_M = 230;
+/** High-altitude aerial threat detection radius around each active RD-01 Tactical Radar Tower (detects incoming missiles & shells). */
+export const RADAR_AERIAL_DETECT_RANGE_M = 320;
 export const CIWS_MAX_AMMO_PER_TYPE = 150;
 /** Interception HP pool for incoming 155mm artillery shells (requires sustained CIWS focus fire — ~0.50s w/ Smart Munitions). */
 export const CIWS_SHELL_INTERCEPT_HP = 6;
@@ -713,7 +721,7 @@ export function getActiveRadarTowers(
   for (const [key, b] of Object.entries(state.buildings)) {
     if (b.type !== 'radar_tower') continue;
     if ((b.teamId ?? 'player') !== teamId) continue;
-    if (b.powerStatus !== 'powered') continue;
+    if (b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) continue;
     // 3x3 non-centered footprint: center offset is (+1, +1) along right/back
     const rightDx = b.dir === 0 ? 1 : b.dir === 1 ? 0 : b.dir === 2 ? -1 : 0;
     const rightDz = b.dir === 0 ? 0 : b.dir === 1 ? 1 : b.dir === 2 ? 0 : -1;
