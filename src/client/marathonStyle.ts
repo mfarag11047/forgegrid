@@ -6007,3 +6007,175 @@ export function createPinwheelHubFasciaTexture(bayCode = '01'): THREE.CanvasText
   textureCache.set(key, tex);
   return tex;
 }
+
+// ============================================================================
+// MAGLEV UNIRAIL LOGISTICS — TR-01 LOCOMOTIVE SUPERGRAPHIC TEXTURES
+// Matches .agents/style-references/concept_tr01_maglev_locomotive.jpg 1:1
+// ============================================================================
+
+/**
+ * Generates the glossy Chalk-White rear upper flank panel for the TR-01 Maglev Locomotive:
+ * giant crisp charcoal-black "TR-01" Swiss stencil, top-corner micro dot-matrix block, and subtle seam frame.
+ */
+export function createTR01SideFlankTexture(): THREE.CanvasTexture {
+  const key = 'tr01_side_flank_white_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#eceff2';
+  ctx.fillRect(0, 0, W, H);
+
+  // Clean crisp dark architectural panel seam border
+  ctx.strokeStyle = 'rgba(22, 26, 33, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, W - 4, H - 4);
+
+  // Subtle micro data-block glyphs near top-right corner (Panel 01 & 03)
+  ctx.fillStyle = 'rgba(24, 28, 35, 0.55)';
+  ctx.font = '700 13px Consolas, "Courier New", monospace';
+  ctx.fillText('TRX-01 // LOCO', W - 150, 28);
+  drawMicroDotCluster(ctx, W - 146, 36, 7, 2, 7, 'rgba(24, 28, 35, 0.45)', 11);
+
+  // Giant bold geometric Swiss "TR-01" supergraphic
+  ctx.fillStyle = '#181c23';
+  ctx.font = '900 144px "Arial Black", Impact, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TR-01', W * 0.5, H * 0.58);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the Safety Orange mid-belt armor panel bearing "TRAXUS // MAGLEV" in crisp charcoal-black.
+ */
+export function createTR01OrangeBeltTexture(): THREE.CanvasTexture {
+  const key = 'tr01_orange_belt_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#ff6a13';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle horizontal top highlight & bottom bevel shade
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.fillRect(0, 0, W, 10);
+  ctx.fillStyle = 'rgba(18, 22, 28, 0.22)';
+  ctx.fillRect(0, H - 10, W, 10);
+
+  // Crisp charcoal-black "TRAXUS // MAGLEV" stencil
+  ctx.fillStyle = '#161a21';
+  ctx.font = '900 42px Consolas, "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRAXUS // MAGLEV', W * 0.5, H * 0.54);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the crisp Matte Charcoal-Black & Acid-Lime diagonal hazard stripe band for TR-01 maglev skirts.
+ */
+export function createTR01HazardSkirtTexture(): THREE.CanvasTexture {
+  const key = 'tr01_hazard_skirt_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(0, 0, W, H);
+
+  // Clean angled Acid-Lime diagonal stripes framed tightly inside the dark matte band
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(8, 12, W - 16, H - 24);
+  ctx.clip();
+  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  const step = 46;
+  const stripeW = 20;
+  for (let sx = -H; sx < W + H; sx += step) {
+    ctx.beginPath();
+    ctx.moveTo(sx, H);
+    ctx.lineTo(sx + stripeW, H);
+    ctx.lineTo(sx + stripeW + H * 0.72, 0);
+    ctx.lineTo(sx + H * 0.72, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates the glowing Bio-Teal superconducting maglev drive cavity panel seen in the recessed mid-bay of TR-01.
+ */
+export function createTR01CapGlowTexture(): THREE.CanvasTexture {
+  const key = 'tr01_cap_glow_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich luminous top-to-bottom Bio-Teal superconducting wash
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.0, '#c8fff9');
+  grad.addColorStop(0.14, '#2ef5dc');
+  grad.addColorStop(0.45, '#18d8c0');
+  grad.addColorStop(0.82, '#0e6d74');
+  grad.addColorStop(1.0, '#0a2d36');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle recessed dark stator cooling slots & vertical frame accents
+  ctx.fillStyle = 'rgba(8, 22, 30, 0.34)';
+  for (let y = 78; y < H - 30; y += 26) {
+    ctx.fillRect(28, y, W - 56, 7);
+  }
+  ctx.strokeStyle = 'rgba(14, 30, 38, 0.55)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}

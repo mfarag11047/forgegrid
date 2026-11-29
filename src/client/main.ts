@@ -150,13 +150,18 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     const heroAz = Number(searchParams.get('az') ?? '-34');
     const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
-  } else if (targetSpec.startsWith('prop:')) {
-    const propKind = targetSpec.slice(5) as 'salvage_crate' | 'missile_friendly' | 'missile_uesc';
+  } else if (targetSpec.startsWith('prop:') || targetSpec === 'train_locomotive') {
+    const propKind = (targetSpec.startsWith('prop:') ? targetSpec.slice(5) : targetSpec) as
+      | 'salvage_crate'
+      | 'missile_friendly'
+      | 'missile_uesc'
+      | 'train_locomotive';
     const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
     const propMeta: Record<string, { code: string; name: string }> = {
       salvage_crate: { code: 'SLV-50', name: '50% Salvage Recovery Crate' },
       missile_friendly: { code: 'MIDA-01', name: `MIDA Strategic Missile (${warheadParam.toUpperCase()})` },
       missile_uesc: { code: 'UESC-01', name: 'UESC Hostile Strategic Missile' },
+      train_locomotive: { code: 'TR-01', name: 'TRAXUS Maglev Unirail Locomotive' },
     };
     codeBadge = propMeta[propKind]?.code ?? 'PROP';
     titleText = propMeta[propKind]?.name ?? propKind;
@@ -182,7 +187,8 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
   wrap.appendChild(hdr);
 
   const grid = document.createElement('div');
-  grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:0;';
+  const cols = views.length >= 6 ? 'repeat(3, 1fr)' : '1fr 1fr';
+  grid.style.cssText = `display:grid;grid-template-columns:${cols};gap:12px;flex:1;min-height:0;`;
   for (const v of views) {
     const card = document.createElement('div');
     card.style.cssText =
