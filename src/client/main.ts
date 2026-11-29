@@ -1002,7 +1002,7 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   // Sweeping elevated TR-00 curved viaduct continuing off the south ground rail curving east (+X)
   const curveEndX = builtIn.endX + 28;
   const curveEndZ = southMidZ + 26;
-  const curveEndY = Math.max(southMidY + 3.4, getTerrainHeight(curveEndX, curveEndZ) + 4.4);
+  const curveEndY = getTerrainHeight(curveEndX, curveEndZ);
   transport.sendCommand({
     type: 'PLACE_RAIL_SEGMENT',
     playerId: transport.localPlayerId,
@@ -1018,6 +1018,110 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     endTz: 0,
     style: 'viaduct',
   });
+  // Place STATION-02 (UNLOAD) snapped seamlessly onto the east end of the curved viaduct (rotated 90° — proves direction-agnostic routing!)
+  const st2Snap = resolveStationRailSnap(
+    transport.getWorldState(),
+    Math.round(curveEndX / TILE_SIZE),
+    Math.round(curveEndZ / TILE_SIZE),
+    3
+  );
+  let st2Key: string | null = null;
+  if (st2Snap.snapped) {
+    const curS = transport.getWorldState();
+    for (const [fId, f] of Object.entries(curS.flora)) {
+      if (
+        f.x >= st2Snap.gx * TILE_SIZE - 12 &&
+        f.x <= st2Snap.gx * TILE_SIZE + 36 &&
+        f.z >= st2Snap.gz * TILE_SIZE - 16 &&
+        f.z <= st2Snap.gz * TILE_SIZE + 28
+      ) {
+        delete curS.flora[fId];
+      }
+    }
+    const st2Res = transport.sendCommand({
+      type: 'PLACE_BUILDING',
+      playerId: transport.localPlayerId,
+      buildingType: 'train_station',
+      gx: st2Snap.gx,
+      gz: st2Snap.gz,
+      dir: st2Snap.dir,
+      baseYOverride: st2Snap.baseYOverride,
+    });
+    if (st2Res.ok) {
+      st2Key = tileKey(st2Snap.gx, st2Snap.gz);
+      transport.sendCommand({
+        type: 'SET_STATION_CONFIG',
+        playerId: transport.localPlayerId,
+        gx: st2Snap.gx,
+        gz: st2Snap.gz,
+        stationName: 'REFINERY-UNLOAD-02',
+        transferMode: 'unload',
+      });
+      const st2Rail = (transport.getWorldState().railSegments ?? []).find((r) => r.stationKey === st2Key);
+      if (st2Rail) {
+        const farEndIsEnd =
+          Math.hypot(st2Rail.endX - curveEndX, st2Rail.endZ - curveEndZ) >
+          Math.hypot(st2Rail.startX - curveEndX, st2Rail.startZ - curveEndZ);
+        const fx = farEndIsEnd ? st2Rail.endX : st2Rail.startX;
+        const fy = farEndIsEnd ? st2Rail.endY : st2Rail.startY;
+        const fz = farEndIsEnd ? st2Rail.endZ : st2Rail.startZ;
+        const ftx = farEndIsEnd ? st2Rail.endTx : -st2Rail.startTx;
+        const ftz = farEndIsEnd ? st2Rail.endTz : -st2Rail.startTz;
+        transport.sendCommand({
+          type: 'PLACE_RAIL_SEGMENT',
+          playerId: transport.localPlayerId,
+          startX: fx,
+          startY: fy,
+          startZ: fz,
+          startTx: ftx,
+          startTz: ftz,
+          endX: fx + ftx * 24,
+          endY: getTerrainHeight(fx + ftx * 24, fz + ftz * 24),
+          endZ: fz + ftz * 24,
+          endTx: ftx,
+          endTz: ftz,
+          style: 'ground',
+        });
+      }
+    }
+  }
+  const st1Key = tileKey(stGx, stGz);
+  transport.sendCommand({
+    type: 'SET_STATION_CONFIG',
+    playerId: transport.localPlayerId,
+    gx: stGx,
+    gz: stGz,
+    stationName: 'IRON-LOAD-01',
+    transferMode: 'load',
+  });
+  const genGx = stGx - 5;
+  const genGz = stGz + 2;
+  transport.sendCommand({
+    type: 'PLACE_BUILDING',
+    playerId: transport.localPlayerId,
+    buildingType: 'fuel_generator',
+    gx: genGx,
+    gz: genGz,
+    dir: 0,
+  });
+  transport.sendCommand({
+    type: 'CONNECT_POWER',
+    playerId: transport.localPlayerId,
+    fromGx: genGx,
+    fromGz: genGz,
+    toGx: stGx,
+    toGz: stGz,
+  });
+  const liveYardState = transport.getWorldState();
+  const yardGen = liveYardState.buildings[tileKey(genGx, genGz)];
+  if (yardGen) yardGen.fluidBuffers.fld_hyperfuel = 50;
+  const st1Bld = liveYardState.buildings[st1Key];
+  if (st1Bld) {
+    st1Bld.inputs.ore_ferrite = 300;
+    st1Bld.inputs.part_deimos_plate = 120;
+    st1Bld.fluidBuffers.fld_coolant = 450;
+  }
+
   // Snap TR-02 Solid Cargo Car dead-center inside TS-01 under the overhead loading crane
   const stationMidZ = (builtIn.startZ + builtIn.endZ) * 0.5;
   transport.sendCommand({
@@ -1036,7 +1140,7 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     carType: 'train_locomotive',
     worldX: builtIn.startX,
     worldY: builtIn.startY,
-    worldZ: stationMidZ + 11.2,
+    worldZ: stationMidZ + 10.8,
     facingSign: 1,
   });
   // Auto-couple TR-03 Liquid Tanker Car right behind (north/-Z entrance of TS-01 onto the joined TR-00 rail)
@@ -1046,9 +1150,23 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
     carType: 'train_liquid_car',
     worldX: builtIn.startX,
     worldY: builtIn.startY,
-    worldZ: stationMidZ - 11.2,
+    worldZ: stationMidZ - 10.8,
     facingSign: 1,
   });
+  // Assign TRAIN-01 an active Satisfactory-style automatic delivery schedule: IRON-LOAD-01 -> REFINERY-UNLOAD-02!
+  const yardConsist = (transport.getWorldState().trainConsists ?? [])[0];
+  if (yardConsist && st2Key) {
+    transport.sendCommand({
+      type: 'SET_TRAIN_SCHEDULE',
+      playerId: transport.localPlayerId,
+      consistId: yardConsist.id,
+      autopilot: true,
+      timetable: [
+        { stationKey: st1Key, action: 'station' },
+        { stationKey: st2Key, action: 'station' },
+      ],
+    });
+  }
   // Hero 3/4 vantage point right past the meadow clearing looking directly at the locked clamp couplers, TS-01 portal & crane!
   const vx = builtIn.startX + 10.5;
   const vz = builtIn.endZ + 3.2;
@@ -2582,9 +2700,15 @@ function performPrimaryAction(): void {
     } else if (target.chunkProp) {
       performChunkPropStrike(target.chunkProp, target.hitX, target.hitY, target.hitZ);
       mineRepeatTimer = MINE_REPEAT_INTERVAL;
-    } else if (state.buildings[key]) {
+    } else if (target.trainCarId) {
+      const car = (state.trainCars ?? []).find((c) => c.id === target.trainCarId);
+      if (car?.consistId && ui.openTrainConsistInspector(car.consistId, state)) {
+        renderer.viewmodel.triggerAction('inspect');
+      }
+    } else if (getBuildingAtTile(state.buildings, target.gx, target.gz)) {
+      const bld = getBuildingAtTile(state.buildings, target.gx, target.gz)!;
       renderer.viewmodel.triggerAction('inspect');
-      ui.openInspector(target.gx, target.gz, state);
+      ui.openInspector(bld.gx, bld.gz, state);
     } else if (state.nodes[key]) {
       performMineStrike(target.gx, target.gz);
       mineRepeatTimer = MINE_REPEAT_INTERVAL;
@@ -3075,9 +3199,17 @@ function performInspectAction(): void {
   }
 
   if (!target) return;
-  if (state.buildings[tileKey(target.gx, target.gz)]) {
+  if (target.trainCarId) {
+    const car = (state.trainCars ?? []).find((c) => c.id === target.trainCarId);
+    if (car?.consistId && ui.openTrainConsistInspector(car.consistId, state)) {
+      renderer.viewmodel.triggerAction('inspect');
+      return;
+    }
+  }
+  const inspectedBld = getBuildingAtTile(state.buildings, target.gx, target.gz);
+  if (inspectedBld) {
     renderer.viewmodel.triggerAction('inspect');
-    ui.openInspector(target.gx, target.gz, state);
+    ui.openInspector(inspectedBld.gx, inspectedBld.gz, state);
   }
 }
 
@@ -3983,7 +4115,7 @@ function frame(now: number): void {
     }
   } else if (target) {
     const key = tileKey(target.gx, target.gz);
-    const existing = state.buildings[key];
+    const existing = getBuildingAtTile(state.buildings, target.gx, target.gz);
     const node = state.nodes[key];
 
     const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
@@ -4369,15 +4501,17 @@ function frame(now: number): void {
     } else if (target.trainCarId) {
       const aimedCar = (state.trainCars ?? []).find((c) => c.id === target.trainCarId);
       const carDef = aimedCar ? BUILDINGS[aimedCar.carType] : null;
-      const carTitle = carDef ? `${carDef.name} <span style="color:#15d4b6;font-weight:800">[${carDef.code}]</span>` : 'Maglev Train Car';
-      const consistCount = aimedCar?.consistId
-        ? (state.trainCars ?? []).filter((c) => c.consistId === aimedCar.consistId).length
-        : 1;
-      const coupleTag =
-        consistCount > 1
-          ? ` • <span style="color:#b8e617;font-weight:700">CONSIST (${consistCount} CARS)</span>`
-          : '';
-      ui.setTargetPromptHtml(`${carTitle}${coupleTag} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
+      const con = aimedCar?.consistId
+        ? (state.trainConsists ?? []).find((c) => c.id === aimedCar.consistId)
+        : undefined;
+      const carTitle = carDef
+        ? `${carDef.name} <span style="color:#15d4b6;font-weight:800">[${carDef.code}]</span>`
+        : 'Maglev Train Car';
+      const trainTag = con
+        ? ` • <span style="color:#b8e617;font-weight:800">${con.name}</span> (${con.statusMessage})`
+        : '';
+      const schedHint = con ? ` &nbsp;•&nbsp; ${inspectGlyph} Schedule` : '';
+      ui.setTargetPromptHtml(`${carTitle}${trainTag}${schedHint} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`);
     } else if (target.railSegId) {
       const aimedRail = (state.railSegments ?? []).find((r) => r.id === target.railSegId);
       const styleLabel = aimedRail?.style === 'viaduct' ? 'Elevated Viaduct' : 'Ground Guideway';
@@ -4444,6 +4578,21 @@ function frame(now: number): void {
               : '<span style="color:#ff6b81;font-weight:800">⚠ NO FUEL</span>';
         ui.setTargetPromptHtml(
           `${inspectGlyph} Inspect Drop-Drill (${ddStored}/${DROP_DRILL_MAX_BUFFER} ${ddOreName} • ${ddBadge}) &nbsp;•&nbsp; ${dismantleGlyph} Pick Up`
+        );
+      } else if (existing.type === 'train_station') {
+        const stLabel = existing.stationName ?? `STATION-${String(existing.stationNumber ?? 1).padStart(2, '0')}`;
+        const modeTag =
+          (existing.stationTransferMode ?? 'load') === 'load'
+            ? '<span style="color:#b8e617;font-weight:800">[LOAD]</span>'
+            : '<span style="color:#18d8c0;font-weight:800">[UNLOAD]</span>';
+        const pwrWarn =
+          existing.powerStatus === 'unpowered'
+            ? ' • <span style="color:#f59e0b">⚡ AUX BATTERY</span>'
+            : existing.powerStatus === 'overloaded'
+              ? ' • <span style="color:#ff6b81">⚡ OVERLOAD</span>'
+              : '';
+        ui.setTargetPromptHtml(
+          `${inspectGlyph} Open <strong>${stLabel}</strong> ${modeTag} Schedule Console${pwrWarn} &nbsp;•&nbsp; ${dismantleGlyph} Dismantle`
         );
       } else {
         const pwrWarn =

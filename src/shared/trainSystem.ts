@@ -1,4 +1,15 @@
-import { Dir, RailSegmentEntity, TeamId, TILE_SIZE, TrainCarEntity, TrainCarType, WorldState } from './types';
+import {
+  BuildingEntity,
+  Dir,
+  RailSegmentEntity,
+  TeamId,
+  TILE_SIZE,
+  TrainCarEntity,
+  TrainCarType,
+  TrainConsistEntity,
+  TrainPathStep,
+  WorldState,
+} from './types';
 import { getFactorySurfaceInfo } from './structures';
 import { getTerrainHeight, getTerrainSlope } from './worldGen';
 
@@ -118,35 +129,69 @@ export interface CoupledCarJoint {
 }
 
 /** Finds every pair of placed train cars whose active clamp connectors are physically locked together. */
-export function findCoupledCarPairs(cars: TrainCarEntity[]): CoupledCarJoint[] {
+export function findCoupledCarPairs(
+  cars: TrainCarEntity[],
+  consists?: TrainConsistEntity[]
+): CoupledCarJoint[] {
   const joints: CoupledCarJoint[] = [];
-  for (let i = 0; i < cars.length; i++) {
-    const a = cars[i];
+  const bestSocketPair = (a: TrainCarEntity, b: TrainCarEntity, maxDist: number) => {
     const specA = TRAIN_CAR_COUPLER_SPECS[a.carType];
+    const specB = TRAIN_CAR_COUPLER_SPECS[b.carType];
     const endsA: Array<'front' | 'rear'> = [];
     if (specA.hasFrontCoupler) endsA.push('front');
     if (specA.hasRearCoupler) endsA.push('rear');
-    for (let j = i + 1; j < cars.length; j++) {
-      const b = cars[j];
-      // Fast coarse distance filter
-      if (Math.hypot(a.x - b.x, a.z - b.z) > 13.0) continue;
-      const specB = TRAIN_CAR_COUPLER_SPECS[b.carType];
-      const endsB: Array<'front' | 'rear'> = [];
-      if (specB.hasFrontCoupler) endsB.push('front');
-      if (specB.hasRearCoupler) endsB.push('rear');
-      let bestDist = 0.85;
-      let bestPair: { pa: { x: number; y: number; z: number }; pb: { x: number; y: number; z: number } } | null = null;
-      for (const ea of endsA) {
-        const pa = getTrainCarCouplerWorldPos(a, ea);
-        for (const eb of endsB) {
-          const pb = getTrainCarCouplerWorldPos(b, eb);
-          const d = Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
-          if (d < bestDist) {
-            bestDist = d;
-            bestPair = { pa, pb };
-          }
+    const endsB: Array<'front' | 'rear'> = [];
+    if (specB.hasFrontCoupler) endsB.push('front');
+    if (specB.hasRearCoupler) endsB.push('rear');
+    let bestDist = maxDist;
+    let bestPair: { pa: { x: number; y: number; z: number }; pb: { x: number; y: number; z: number } } | null = null;
+    for (const ea of endsA) {
+      const pa = getTrainCarCouplerWorldPos(a, ea);
+      for (const eb of endsB) {
+        const pb = getTrainCarCouplerWorldPos(b, eb);
+        const d = Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPair = { pa, pb };
         }
       }
+    }
+    return bestPair;
+  };
+
+  // When consists are provided, always bridge every adjacent physical pair in each consist (even on tight 90° viaduct curves!)
+  if (consists && consists.length > 0) {
+    const byId = new Map(cars.map((c) => [c.id, c]));
+    for (const con of consists) {
+      for (let i = 0; i < con.carOrder.length - 1; i++) {
+        const a = byId.get(con.carOrder[i]);
+        const b = byId.get(con.carOrder[i + 1]);
+        if (!a || !b) continue;
+        const pair = bestSocketPair(a, b, 3.2);
+        if (pair) {
+          joints.push({
+            id: `${a.id}__${b.id}`,
+            carAId: a.id,
+            carBId: b.id,
+            ax: pair.pa.x,
+            ay: pair.pa.y,
+            az: pair.pa.z,
+            bx: pair.pb.x,
+            by: pair.pb.y,
+            bz: pair.pb.z,
+          });
+        }
+      }
+    }
+    return joints;
+  }
+
+  for (let i = 0; i < cars.length; i++) {
+    const a = cars[i];
+    for (let j = i + 1; j < cars.length; j++) {
+      const b = cars[j];
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 13.0) continue;
+      const bestPair = bestSocketPair(a, b, 1.65);
       if (bestPair) {
         joints.push({
           id: `${a.id}__${b.id}`,
@@ -1097,4 +1142,636 @@ export function resolveTrainCarPlacement(
         ? 'SNAPPED TO TS-01 STATION RAIL'
         : 'SNAPPED TO TR-00 MAGLEV RAIL',
   };
+}
+
+// =============================================================================
+// AUTOMATED MAGLEV SCHEDULING, BI-DIRECTIONAL PATHFINDING & CONSIST MOTION
+// =============================================================================
+
+export const TRAIN_MAX_SPEED_MPS = 22.0; // ~79 km/h smooth maglev cruise
+export const TRAIN_ACCEL_MPS2 = 7.5;
+export const TRAIN_BRAKE_MPS2 = 9.0;
+export const TRAIN_DOCK_DURATION_SEC = 5.0; // 5s overhead crane load/unload animation cycle
+export const TRAIN_SOLID_CAR_CAPACITY = 1000;
+export const TRAIN_LIQUID_CAR_CAPACITY = 1600;
+export const STATION_SOLID_CAPACITY = 2000;
+export const STATION_FLUID_CAPACITY = 2400;
+
+export function formatStationNumber(n: number): string {
+  return `STATION-${String(Math.max(1, n)).padStart(2, '0')}`;
+}
+
+export function formatTrainNumber(n: number): string {
+  return `TRAIN-${String(Math.max(1, n)).padStart(2, '0')}`;
+}
+
+/** Ensures every placed TS-01 Maglev Freight Station has a unique designated stationNumber, stationName & mode. */
+export function ensureStationDesignations(state: WorldState): void {
+  let maxNum = 0;
+  const stations: BuildingEntity[] = [];
+  for (const b of Object.values(state.buildings)) {
+    if (b.type !== 'train_station') continue;
+    stations.push(b);
+    if (b.stationNumber && b.stationNumber > maxNum) {
+      maxNum = b.stationNumber;
+    }
+  }
+  for (const st of stations) {
+    if (!st.stationNumber) {
+      maxNum++;
+      st.stationNumber = maxNum;
+    }
+    if (!st.stationName || !st.stationName.trim()) {
+      st.stationName = formatStationNumber(st.stationNumber);
+    }
+    if (!st.stationTransferMode) {
+      st.stationTransferMode = 'load';
+    }
+  }
+}
+
+/** Lists all outgoing connected rail transitions when exiting `seg` in `dirSign` (+1 = end, -1 = start). */
+export function getAlignedNextSegments(
+  segments: RailSegmentEntity[],
+  seg: RailSegmentEntity,
+  dirSign: 1 | -1
+): Array<{ seg: RailSegmentEntity; dirSign: 1 | -1 }> {
+  const exitX = dirSign > 0 ? seg.endX : seg.startX;
+  const exitY = dirSign > 0 ? seg.endY : seg.startY;
+  const exitZ = dirSign > 0 ? seg.endZ : seg.startZ;
+  const exitTx = dirSign > 0 ? seg.endTx : -seg.startTx;
+  const exitTz = dirSign > 0 ? seg.endTz : -seg.startTz;
+
+  const nexts: Array<{ seg: RailSegmentEntity; dirSign: 1 | -1 }> = [];
+  for (const cand of segments) {
+    if (cand.id === seg.id) continue;
+    // Enter cand at start (travel +1)
+    const dStart = Math.hypot(cand.startX - exitX, cand.startZ - exitZ);
+    if (dStart < 0.95 && Math.abs(cand.startY - exitY) < 0.95) {
+      const align = exitTx * cand.startTx + exitTz * cand.startTz;
+      if (align > 0.5) {
+        nexts.push({ seg: cand, dirSign: 1 });
+      }
+    }
+    // Enter cand at end (travel -1)
+    const dEnd = Math.hypot(cand.endX - exitX, cand.endZ - exitZ);
+    if (dEnd < 0.95 && Math.abs(cand.endY - exitY) < 0.95) {
+      const align = exitTx * -cand.endTx + exitTz * -cand.endTz;
+      if (align > 0.5) {
+        nexts.push({ seg: cand, dirSign: -1 });
+      }
+    }
+  }
+  return nexts;
+}
+
+/** Flood-fills every rail segment physically connected (bi-directionally) to `seedSegId`. */
+export function getConnectedRailSegmentIds(segments: RailSegmentEntity[], seedSegId: string): Set<string> {
+  const visited = new Set<string>();
+  const byId = new Map(segments.map((s) => [s.id, s]));
+  if (!byId.has(seedSegId)) return visited;
+
+  const queue: string[] = [seedSegId];
+  visited.add(seedSegId);
+  while (queue.length > 0) {
+    const curId = queue.shift()!;
+    const cur = byId.get(curId);
+    if (!cur) continue;
+    for (const dir of [1, -1] as const) {
+      for (const nxt of getAlignedNextSegments(segments, cur, dir)) {
+        if (!visited.has(nxt.seg.id)) {
+          visited.add(nxt.seg.id);
+          queue.push(nxt.seg.id);
+        }
+      }
+    }
+  }
+  return visited;
+}
+
+/** Exact arc-length distance (meters) from start (`dirSign = +1`) or end (`dirSign = -1`) of `seg` to parameter `t`. */
+export function getDistAlongSegment(seg: RailSegmentEntity, dirSign: 1 | -1, t: number): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  const startT = dirSign > 0 ? 0 : 1;
+  const steps = 28;
+  let dist = 0;
+  let prev = evaluateRailSegment(seg, startT);
+  for (let i = 1; i <= steps; i++) {
+    const u = startT + ((clampedT - startT) * i) / steps;
+    const cur = evaluateRailSegment(seg, u);
+    dist += Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z);
+    prev = cur;
+  }
+  return dist;
+}
+
+/** Evaluates exact parameter `t` and `RailPose` at `distM` meters along `seg` in direction `dirSign`. */
+export function sampleRailAtDistance(
+  seg: RailSegmentEntity,
+  dirSign: 1 | -1,
+  distM: number
+): { t: number; pose: RailPose } {
+  const startT = dirSign > 0 ? 0 : 1;
+  const endT = dirSign > 0 ? 1 : 0;
+  if (distM <= 1e-5) {
+    return { t: startT, pose: evaluateRailSegment(seg, startT) };
+  }
+  const steps = 32;
+  let prevT = startT;
+  let prevP = evaluateRailSegment(seg, startT);
+  let accum = 0;
+  for (let i = 1; i <= steps; i++) {
+    const candT = startT + ((endT - startT) * i) / steps;
+    const candP = evaluateRailSegment(seg, candT);
+    const stepM = Math.hypot(candP.x - prevP.x, candP.y - prevP.y, candP.z - prevP.z);
+    if (accum + stepM >= distM - 1e-5) {
+      const frac = stepM > 1e-5 ? Math.max(0, Math.min(1, (distM - accum) / stepM)) : 0;
+      const t = prevT + (candT - prevT) * frac;
+      return { t, pose: evaluateRailSegment(seg, t) };
+    }
+    accum += stepM;
+    prevT = candT;
+    prevP = candP;
+  }
+  return { t: endT, pose: evaluateRailSegment(seg, endT) };
+}
+
+export interface RailPathResult {
+  steps: TrainPathStep[];
+  startDistAlongFirstM: number;
+  targetStopDistM: number;
+  totalDistM: number;
+}
+
+/**
+ * Direction-agnostic bi-directional shortest rail path from `(startSegId, startT)` to `targetStationKey`.
+ * Searches departing in BOTH `+1` and `-1` directions (push-pull Maglev operation!) and accepts entering
+ * the destination `TS-01` station from EITHER end — stations are never directionally restrictive!
+ */
+export function findRailPathToStation(
+  segments: RailSegmentEntity[],
+  startSegId: string,
+  startT: number,
+  targetStationKey: string
+): RailPathResult | null {
+  const byId = new Map(segments.map((s) => [s.id, s]));
+  const startSeg = byId.get(startSegId);
+  const targetSeg = segments.find((s) => s.style === 'station' && s.stationKey === targetStationKey);
+  if (!startSeg || !targetSeg) return null;
+
+  const segLengths = new Map<string, number>();
+  for (const s of segments) {
+    segLengths.set(s.id, Math.max(0.2, getRailSegmentLength(s, 20)));
+  }
+
+  // Already on the target station's built-in rail -> glide directly to station center (t = 0.5)!
+  if (startSeg.id === targetSeg.id) {
+    const len = segLengths.get(startSeg.id)!;
+    const curDistFwd = getDistAlongSegment(startSeg, 1, startT);
+    const centerDist = len * 0.5;
+    if (centerDist >= curDistFwd) {
+      return {
+        steps: [{ segId: startSeg.id, dirSign: 1, lengthM: len }],
+        startDistAlongFirstM: curDistFwd,
+        targetStopDistM: centerDist,
+        totalDistM: Math.max(0, centerDist - curDistFwd),
+      };
+    } else {
+      const curDistRev = getDistAlongSegment(startSeg, -1, startT);
+      return {
+        steps: [{ segId: startSeg.id, dirSign: -1, lengthM: len }],
+        startDistAlongFirstM: curDistRev,
+        targetStopDistM: centerDist,
+        totalDistM: Math.max(0, centerDist - curDistRev),
+      };
+    }
+  }
+
+  // Directed Dijkstra over states (segId, dirSign) starting from BOTH +1 and -1 on startSeg!
+  interface SearchNode {
+    key: string;
+    segId: string;
+    dirSign: 1 | -1;
+    costM: number;
+    parentKey: string | null;
+    startDistM: number;
+  }
+
+  const bestCost = new Map<string, number>();
+  const nodes = new Map<string, SearchNode>();
+  const open: SearchNode[] = [];
+
+  for (const initDir of [1, -1] as const) {
+    const len = segLengths.get(startSeg.id)!;
+    const startDist = getDistAlongSegment(startSeg, initDir, startT);
+    const remainOnStart = Math.max(0, len - startDist);
+    const key = `${startSeg.id}:${initDir}`;
+    const node: SearchNode = {
+      key,
+      segId: startSeg.id,
+      dirSign: initDir,
+      costM: remainOnStart,
+      parentKey: null,
+      startDistM: startDist,
+    };
+    bestCost.set(key, remainOnStart);
+    nodes.set(key, node);
+    open.push(node);
+  }
+
+  let goalNode: SearchNode | null = null;
+  let bestGoalTotal = Infinity;
+
+  while (open.length > 0) {
+    open.sort((a, b) => a.costM - b.costM);
+    const cur = open.shift()!;
+    if (cur.costM > (bestCost.get(cur.key) ?? Infinity) + 1e-4) continue;
+    if (cur.costM >= bestGoalTotal) break;
+
+    const curSeg = byId.get(cur.segId);
+    if (!curSeg) continue;
+
+    for (const nxt of getAlignedNextSegments(segments, curSeg, cur.dirSign)) {
+      const nxtLen = segLengths.get(nxt.seg.id)!;
+      const nxtKey = `${nxt.seg.id}:${nxt.dirSign}`;
+
+      if (nxt.seg.id === targetSeg.id) {
+        const stopAtM = nxtLen * 0.5;
+        const total = cur.costM + stopAtM;
+        if (total < bestGoalTotal) {
+          bestGoalTotal = total;
+          goalNode = {
+            key: nxtKey,
+            segId: nxt.seg.id,
+            dirSign: nxt.dirSign,
+            costM: total,
+            parentKey: cur.key,
+            startDistM: cur.startDistM,
+          };
+          nodes.set(nxtKey, goalNode);
+        }
+        continue;
+      }
+
+      const nextCost = cur.costM + nxtLen;
+      if (nextCost < (bestCost.get(nxtKey) ?? Infinity) - 1e-4) {
+        bestCost.set(nxtKey, nextCost);
+        const nxtNode: SearchNode = {
+          key: nxtKey,
+          segId: nxt.seg.id,
+          dirSign: nxt.dirSign,
+          costM: nextCost,
+          parentKey: cur.key,
+          startDistM: cur.startDistM,
+        };
+        nodes.set(nxtKey, nxtNode);
+        open.push(nxtNode);
+      }
+    }
+  }
+
+  if (!goalNode) return null;
+
+  // Reconstruct ordered TrainPathStep chain
+  const steps: TrainPathStep[] = [];
+  let cursor: SearchNode | null = goalNode;
+  let startDistAlongFirstM = goalNode.startDistM;
+  while (cursor) {
+    steps.unshift({
+      segId: cursor.segId,
+      dirSign: cursor.dirSign,
+      lengthM: segLengths.get(cursor.segId) ?? 10,
+    });
+    if (!cursor.parentKey) {
+      startDistAlongFirstM = cursor.startDistM;
+      break;
+    }
+    cursor = nodes.get(cursor.parentKey) ?? null;
+  }
+
+  const targetLen = segLengths.get(targetSeg.id) ?? TRAIN_STATION_LENGTH_M;
+  return {
+    steps,
+    startDistAlongFirstM,
+    targetStopDistM: targetLen * 0.5,
+    totalDistM: bestGoalTotal,
+  };
+}
+
+/**
+ * Rebuilds/synchronizes `state.trainConsists` from physically coupled `state.trainCars`.
+ * Preserves existing train numbers (TRAIN-01, TRAIN-02...), custom names, timetables, autopilot,
+ * and active motion state whenever a consist's car composition is unchanged!
+ */
+export function syncTrainConsists(state: WorldState): void {
+  ensureStationDesignations(state);
+  if (!Array.isArray(state.trainCars)) state.trainCars = [];
+  if (!Array.isArray(state.trainConsists)) state.trainConsists = [];
+
+  const cars = state.trainCars;
+  if (cars.length === 0) {
+    state.trainConsists = [];
+    return;
+  }
+
+  // Group physically coupled cars via exact clamp coupler connections
+  const carById = new Map(cars.map((c) => [c.id, c]));
+  const adj = new Map<string, Set<string>>();
+  for (const c of cars) adj.set(c.id, new Set());
+  for (const j of findCoupledCarPairs(cars)) {
+    adj.get(j.carAId)?.add(j.carBId);
+    adj.get(j.carBId)?.add(j.carAId);
+  }
+
+  const visited = new Set<string>();
+  const groups: TrainCarEntity[][] = [];
+  for (const c of cars) {
+    if (visited.has(c.id)) continue;
+    const comp: TrainCarEntity[] = [];
+    const q = [c.id];
+    visited.add(c.id);
+    while (q.length > 0) {
+      const id = q.shift()!;
+      const cur = carById.get(id);
+      if (cur) comp.push(cur);
+      for (const nb of adj.get(id) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          q.push(nb);
+        }
+      }
+    }
+    groups.push(comp);
+  }
+
+  const existingById = new Map(state.trainConsists.map((con) => [con.id, con]));
+  let maxTrainNum = 0;
+  for (const con of state.trainConsists) {
+    if (con.trainNumber > maxTrainNum) maxTrainNum = con.trainNumber;
+  }
+
+  const nextConsists: TrainConsistEntity[] = [];
+  const usedExistingIds = new Set<string>();
+
+  for (const comp of groups) {
+    // Match against an existing consist ID carried by any car in this connected group
+    let matched: TrainConsistEntity | undefined;
+    for (const c of comp) {
+      if (c.consistId && existingById.has(c.consistId) && !usedExistingIds.has(c.consistId)) {
+        matched = existingById.get(c.consistId);
+        break;
+      }
+    }
+
+    const compIdSet = new Set(comp.map((c) => c.id));
+    const sameComposition =
+      matched &&
+      matched.carOrder.length === comp.length &&
+      matched.carOrder.every((id) => compIdSet.has(id));
+
+    if (matched && sameComposition) {
+      usedExistingIds.add(matched.id);
+      for (const c of comp) c.consistId = matched.id;
+      nextConsists.push(matched);
+      continue;
+    }
+
+    // Order cars along the physical chain from one end to the other
+    const endpoints = comp.filter((c) => (adj.get(c.id)?.size ?? 0) <= 1);
+    // Prefer starting from a TR-01 Locomotive end so carOrder[0] is the lead locomotive!
+    endpoints.sort((a, b) => {
+      const aLoco = a.carType === 'train_locomotive' ? 0 : 1;
+      const bLoco = b.carType === 'train_locomotive' ? 0 : 1;
+      return aLoco - bLoco;
+    });
+    const startCar = endpoints[0] ?? comp[0];
+    const ordered: TrainCarEntity[] = [];
+    const seenOrd = new Set<string>();
+    let curr: TrainCarEntity | undefined = startCar;
+    while (curr && !seenOrd.has(curr.id)) {
+      seenOrd.add(curr.id);
+      ordered.push(curr);
+      const nextId: string | undefined = Array.from(adj.get(curr.id) ?? []).find((nb) => !seenOrd.has(nb));
+      curr = nextId ? carById.get(nextId) : undefined;
+    }
+    for (const c of comp) {
+      if (!seenOrd.has(c.id)) ordered.push(c);
+    }
+
+    // Pick reference car: prefer the middle freight car (TR-02 / TR-03) so it docks dead-center under TS-01's crane!
+    const freightIndices = ordered
+      .map((c, idx) => (c.carType === 'train_solid_car' || c.carType === 'train_liquid_car' ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const refIdx =
+      freightIndices.length > 0
+        ? freightIndices[Math.floor(freightIndices.length / 2)]
+        : Math.floor(ordered.length / 2);
+
+    // Compute exact signed physical offsets along chainForward (direction from ordered[last] toward ordered[0])
+    const rawFromFront: number[] = [0];
+    for (let i = 1; i < ordered.length; i++) {
+      const prev = ordered[i - 1];
+      const cur = ordered[i];
+      // Exact physical distance between adjacent coupled cars
+      const d = Math.hypot(prev.x - cur.x, prev.y - cur.y, prev.z - cur.z);
+      const specPrev = TRAIN_CAR_COUPLER_SPECS[prev.carType];
+      const specCur = TRAIN_CAR_COUPLER_SPECS[cur.carType];
+      const nominal = specPrev.rearM + specCur.frontM;
+      const step = Math.abs(d - nominal) < 0.75 ? nominal : Math.max(9.8, Math.min(11.4, d));
+      rawFromFront.push(rawFromFront[i - 1] + step);
+    }
+    const refPosFromFront = rawFromFront[refIdx];
+    // carOffsetsM[i] > 0 means ahead of refCar (toward ordered[0]); < 0 means behind refCar (toward ordered[last])
+    const carOffsetsM = rawFromFront.map((d) => refPosFromFront - d);
+
+    // Determine chainForward world vector (pointing from ordered[last] -> ordered[0], or lead car's facing if 1 car)
+    let chainFwdX: number;
+    let chainFwdZ: number;
+    if (ordered.length >= 2) {
+      const dx = ordered[0].x - ordered[ordered.length - 1].x;
+      const dz = ordered[0].z - ordered[ordered.length - 1].z;
+      const len = Math.max(1e-4, Math.hypot(dx, dz));
+      chainFwdX = dx / len;
+      chainFwdZ = dz / len;
+    } else {
+      chainFwdX = Math.sin(ordered[0].yaw);
+      chainFwdZ = Math.cos(ordered[0].yaw);
+    }
+
+    // Compute each car's fixed physical orientation relative to chainForward (+1 or -1)
+    const carChainFlip: Array<1 | -1> = ordered.map((c) => {
+      const dot = Math.sin(c.yaw) * chainFwdX + Math.cos(c.yaw) * chainFwdZ;
+      return dot >= 0 ? 1 : -1;
+    });
+
+    const refCar = ordered[refIdx];
+    const refSeg = (state.railSegments ?? []).find((s) => s.id === refCar.railSegId);
+    let initDirSign: 1 | -1 = 1;
+    let initDistM = 0;
+    let initSegLen = 18;
+    if (refSeg) {
+      const pose = evaluateRailSegment(refSeg, refCar.t);
+      const align = pose.tx * chainFwdX + pose.tz * chainFwdZ;
+      initDirSign = align >= 0 ? 1 : -1;
+      initSegLen = Math.max(0.2, getRailSegmentLength(refSeg, 20));
+      initDistM = getDistAlongSegment(refSeg, initDirSign, refCar.t);
+    }
+
+    let consistId: string;
+    let trainNumber: number;
+    let name: string;
+    if (matched) {
+      usedExistingIds.add(matched.id);
+      consistId = matched.id;
+      trainNumber = matched.trainNumber;
+      name = matched.name;
+    } else {
+      maxTrainNum++;
+      trainNumber = maxTrainNum;
+      consistId = comp[0].consistId || `consist_${state.nextEntityId++}`;
+      name = formatTrainNumber(trainNumber);
+    }
+
+    for (const c of ordered) {
+      c.consistId = consistId;
+    }
+
+    nextConsists.push({
+      id: consistId,
+      trainNumber,
+      name,
+      autopilot: matched?.autopilot ?? false,
+      timetable: matched?.timetable ? matched.timetable.slice() : [],
+      currentStopIndex: matched ? Math.min(matched.currentStopIndex, Math.max(0, matched.timetable.length - 1)) : 0,
+      status: 'idle',
+      statusMessage: 'IDLE — ASSIGN STOPS IN STATION CONSOLE',
+      speedMps: 0,
+      path: [],
+      pathStepIndex: 0,
+      distAlongStepM: initDistM,
+      targetStopDistM: initDistM,
+      dockTimerSec: 0,
+      dockDurationSec: TRAIN_DOCK_DURATION_SEC,
+      dockTransferApplied: false,
+      dockedStationKey: undefined,
+      carOrder: ordered.map((c) => c.id),
+      carOffsetsM,
+      carChainFlip,
+      trail: refSeg ? [{ segId: refSeg.id, dirSign: initDirSign, lengthM: initSegLen }] : [],
+      trailHeadDistM: initDistM,
+      chainDirSign: 1,
+    });
+  }
+
+  nextConsists.sort((a, b) => a.trainNumber - b.trainNumber);
+  state.trainConsists = nextConsists;
+}
+
+/**
+ * Walks `signedOffsetM` along the consist's active rail path (and seamlessly extends into the connected
+ * rail network past either end of the path) so every car in a multi-car consist tracks curves, slopes,
+ * and station seams locked clamp-to-clamp!
+ */
+export function sampleAlongConsistTrajectory(
+  segments: RailSegmentEntity[],
+  path: TrainPathStep[],
+  stepIndex: number,
+  distAlongStepM: number,
+  signedOffsetM: number
+): { segId: string; t: number; pose: RailPose; travelDirOnSeg: 1 | -1 } | null {
+  const byId = new Map(segments.map((s) => [s.id, s]));
+  const curStep = path[stepIndex];
+  if (!curStep) return null;
+
+  let idx = stepIndex;
+  let dist = distAlongStepM + signedOffsetM;
+
+  // Walk forward along path steps if dist exceeds current step length
+  while (dist > path[idx].lengthM) {
+    const excess = dist - path[idx].lengthM;
+    if (idx + 1 < path.length) {
+      idx++;
+      dist = excess;
+    } else {
+      // Past end of planned path -> continue naturally along connected rail network!
+      const lastSeg = byId.get(path[idx].segId);
+      if (!lastSeg) return null;
+      const startT = path[idx].dirSign > 0 ? 1 : 0;
+      const walked = walkRailNetwork(segments, lastSeg.id, startT, path[idx].dirSign * excess);
+      if (!walked) return null;
+      return {
+        segId: walked.segId,
+        t: walked.t,
+        pose: walked.pose,
+        travelDirOnSeg: walked.dirSign,
+      };
+    }
+  }
+
+  // Walk backward along path steps if dist < 0
+  while (dist < 0) {
+    const deficit = -dist;
+    if (idx - 1 >= 0) {
+      idx--;
+      dist = path[idx].lengthM - deficit;
+    } else {
+      // Behind start of planned path -> walk backward naturally along connected rail network!
+      const firstSeg = byId.get(path[idx].segId);
+      if (!firstSeg) return null;
+      const startT = path[idx].dirSign > 0 ? 0 : 1;
+      const walked = walkRailNetwork(segments, firstSeg.id, startT, -path[idx].dirSign * deficit);
+      if (!walked) return null;
+      // walked.dirSign points BACKWARD (opposite travel); negate to get forward travel direction on that segment!
+      return {
+        segId: walked.segId,
+        t: walked.t,
+        pose: walked.pose,
+        travelDirOnSeg: walked.dirSign > 0 ? -1 : 1,
+      };
+    }
+  }
+
+  const step = path[idx];
+  const seg = byId.get(step.segId);
+  if (!seg) return null;
+  const sampled = sampleRailAtDistance(seg, step.dirSign, Math.max(0, Math.min(step.lengthM, dist)));
+  return {
+    segId: seg.id,
+    t: sampled.t,
+    pose: sampled.pose,
+    travelDirOnSeg: step.dirSign,
+  };
+}
+
+/** Positions every car in `consist` along its active path while preserving exact clamp-to-clamp spacing & physical orientation. */
+export function applyConsistPoseAlongPath(state: WorldState, consist: TrainConsistEntity): void {
+  const segments = state.railSegments ?? [];
+  const carById = new Map((state.trainCars ?? []).map((c) => [c.id, c]));
+  if (consist.path.length === 0) return;
+
+  for (let i = 0; i < consist.carOrder.length; i++) {
+    const car = carById.get(consist.carOrder[i]);
+    if (!car) continue;
+    const offsetAlongTravel = consist.carOffsetsM[i] * consist.chainDirSign;
+    const sample = sampleAlongConsistTrajectory(
+      segments,
+      consist.path,
+      consist.pathStepIndex,
+      consist.distAlongStepM,
+      offsetAlongTravel
+    );
+    if (!sample) continue;
+
+    // Car's physical +Z nose direction along sample.segId's spline tangent:
+    // travelDirOnSeg * chainDirSign = chainForward direction on this segment; * carChainFlip[i] = car nose direction!
+    const carFacingOnSeg = (sample.travelDirOnSeg * consist.chainDirSign * consist.carChainFlip[i]) as 1 | -1;
+    car.railSegId = sample.segId;
+    car.t = sample.t;
+    car.x = sample.pose.x;
+    car.y = sample.pose.y;
+    car.z = sample.pose.z;
+    car.facingSign = carFacingOnSeg;
+    car.yaw = carFacingOnSeg > 0 ? sample.pose.yaw : sample.pose.yaw + Math.PI;
+    car.pitch = carFacingOnSeg > 0 ? sample.pose.pitch : -sample.pose.pitch;
+  }
 }

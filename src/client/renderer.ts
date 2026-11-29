@@ -2593,6 +2593,7 @@ export class WorldRenderer {
           b.type === 'missile_silo' ||
           b.type === 'point_defense' ||
           b.type === 'shield_generator' ||
+          b.type === 'train_station' ||
           isTurretType(b.type) ||
           b.type === 'radar_tower' ||
           b.type === 'unit_fabricator' ||
@@ -2647,6 +2648,37 @@ export class WorldRenderer {
               rig.dishAura.visible = false;
               rig.emitterGlowMat.emissiveIntensity = 0.12;
               rig.capGlowMat.emissiveIntensity = 0.08;
+            }
+          }
+        } else if (b.type === 'train_station') {
+          const rig = entry.animPart.userData.stationCraneRig as
+            | {
+                trolley: THREE.Group;
+                armPivot: THREE.Group;
+                forearm: THREE.Group;
+                clawGroup: THREE.Group;
+                cargoCrate: THREE.Group;
+              }
+            | undefined;
+          if (rig) {
+            const p = b.stationDockProgress ?? 0;
+            const act = b.stationDockAction ?? null;
+            if (p > 0.001 && act) {
+              // Smooth gantry cycle: glide out (0..0.25) -> dip hoist into TR-02 bay (0.25..0.50) -> lift (0.50..0.75) -> stow (0.75..1.0)
+              const extendT =
+                p < 0.22 ? p / 0.22 : p > 0.78 ? Math.max(0, (1 - p) / 0.22) : 1;
+              const dipT =
+                p >= 0.22 && p <= 0.78
+                  ? Math.sin(((p - 0.22) / 0.56) * Math.PI)
+                  : 0;
+              rig.trolley.position.z = -1.8 + extendT * 2.45;
+              rig.armPivot.position.y = -0.44 - dipT * 1.05;
+              rig.cargoCrate.visible = act === 'load' ? p < 0.52 : p >= 0.48;
+            } else {
+              // Idle stowed pose cleanly above portal clearance
+              rig.trolley.position.z = -1.8;
+              rig.armPivot.position.y = -0.44;
+              rig.cargoCrate.visible = false;
             }
           }
         } else if (b.type === 'uesc_command_core') {
@@ -11508,7 +11540,7 @@ export class WorldRenderer {
       // Align TS-01's built-in 18m rail dead-center on tile column lx=4 (x=+8.0) spanning lz=0..8 (z=-1.0..+17.0)!
       stationMesh.position.set(TRAIN_STATION_RAIL_LOCAL_X, 0, TRAIN_STATION_LENGTH_M * 0.5 - 1.0);
       stationWrap.add(stationMesh);
-      return { group: stationWrap, type, teamId };
+      return { group: stationWrap, type, teamId, animPart: stationMesh };
     }
     if (type === 'train_track') {
       return { group: this.createMaglevTrackMesh({ variant: 'ground', length: 8.0, castShadows: true }), type, teamId };
@@ -29348,6 +29380,17 @@ export class WorldRenderer {
       entry.group.position.set(car.x + jx, car.y + RAIL_BEAM_OFFSET_Y, car.z + jz);
       entry.group.rotation.y = car.yaw;
       entry.group.rotation.x = car.pitch;
+      if (car.carType === 'train_solid_car') {
+        const cargoRig = entry.group.userData.cargoRig as
+          | { frontHatch: THREE.Group; rearHatch: THREE.Group; roofDeckCenter: THREE.Mesh }
+          | undefined;
+        if (cargoRig) {
+          const ho = Math.max(0, Math.min(1, car.hatchOpen ?? 0));
+          cargoRig.frontHatch.position.set(0, 3.72 - ho * 0.24, 2.72 - ho * 3.15);
+          cargoRig.frontHatch.visible = ho < 0.85;
+          cargoRig.roofDeckCenter.visible = ho < 0.15;
+        }
+      }
     }
     for (const [id, entry] of this.trainCarMeshes) {
       if (!activeIds.has(id)) {
@@ -29357,7 +29400,7 @@ export class WorldRenderer {
     }
 
     // Render physical Marathon Magnetic Clamp Coupler Bridges locking every coupled pair of cars together!
-    const joints = findCoupledCarPairs(cars);
+    const joints = findCoupledCarPairs(cars, state.trainConsists);
     const activeJointIds = new Set<string>();
     for (const j of joints) {
       activeJointIds.add(j.id);

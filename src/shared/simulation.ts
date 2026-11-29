@@ -13,10 +13,23 @@ import {
   HAND_EQUIPMENT_SLOT_COUNT,
 } from './equipment';
 import {
+  applyConsistPoseAlongPath,
   computeStationBuiltInRail,
+  ensureStationDesignations,
+  evaluateRailSegment,
+  findRailPathToStation,
   getRailSegmentLength,
   isTrainCarType,
   resolveTrainCarPlacement,
+  STATION_FLUID_CAPACITY,
+  STATION_SOLID_CAPACITY,
+  syncTrainConsists,
+  TRAIN_ACCEL_MPS2,
+  TRAIN_BRAKE_MPS2,
+  TRAIN_DOCK_DURATION_SEC,
+  TRAIN_LIQUID_CAR_CAPACITY,
+  TRAIN_MAX_SPEED_MPS,
+  TRAIN_SOLID_CAR_CAPACITY,
 } from './trainSystem';
 import {
   PLAYER_EYE_HEIGHT,
@@ -262,6 +275,13 @@ export class FactorySimulation {
     if (!Array.isArray(this.state.trainCars)) {
       this.state.trainCars = [];
     }
+    if (!Array.isArray(this.state.trainConsists)) {
+      this.state.trainConsists = [];
+    }
+    ensureStationDesignations(this.state);
+    if (this.state.trainCars.length > 0) {
+      syncTrainConsists(this.state);
+    }
     for (const b of Object.values(this.state.buildings)) {
       if (!b.teamId) b.teamId = 'player';
       const defMax = getBuildingMaxHp(b.type);
@@ -397,6 +417,7 @@ export class FactorySimulation {
       ziplines: [],
       railSegments: [],
       trainCars: [],
+      trainConsists: [],
       clusterCharges: [],
       artilleryShells: [],
       strategicMissiles: [],
@@ -1193,6 +1214,7 @@ export class FactorySimulation {
             }
           }
           this.state.railSegments.push(builtInRail);
+          ensureStationDesignations(this.state);
         }
         this.solvePowerGrids(0);
         return { ok: true, message: `Placed ${def.name}${pTeam === 'uesc' ? ' [UESC]' : ''}` };
@@ -1643,6 +1665,17 @@ export class FactorySimulation {
           if (Array.isArray(this.state.trainCars) && removedIds.size > 0) {
             this.state.trainCars = this.state.trainCars.filter((c) => !removedIds.has(c.railSegId));
           }
+          if (Array.isArray(this.state.trainConsists)) {
+            for (const con of this.state.trainConsists) {
+              con.timetable = con.timetable.filter((st) => st.stationKey !== key);
+              if (con.dockedStationKey === key) {
+                con.dockedStationKey = undefined;
+                con.dockTimerSec = 0;
+              }
+              con.path = [];
+            }
+          }
+          syncTrainConsists(this.state);
         }
         // Collapse any zipline anchored directly atop this dismantled building footprint
         const bTiles = getBuildingOccupiedTiles(b.type, b.gx, b.gz, b.dir);
@@ -2381,6 +2414,12 @@ export class FactorySimulation {
         if (Array.isArray(this.state.trainCars)) {
           this.state.trainCars = this.state.trainCars.filter((c) => c.railSegId !== seg.id);
         }
+        if (Array.isArray(this.state.trainConsists)) {
+          for (const con of this.state.trainConsists) {
+            con.path = [];
+          }
+        }
+        syncTrainConsists(this.state);
         return { ok: true, message: 'Dismantled TR-00 Maglev Unirail' };
       }
 
@@ -2430,12 +2469,17 @@ export class FactorySimulation {
           facingSign: snap.facingSign,
           teamId: p.teamId ?? 'player',
           consistId,
+          cargoItems: {},
+          cargoFluids: {},
+          hatchOpen: 0,
         });
+        syncTrainConsists(this.state);
+        const syncedCon = (this.state.trainConsists ?? []).find((c) => c.carOrder.includes(carId));
         return {
           ok: true,
           message: snap.coupledToCarId
-            ? `Placed ${def.name} — Coupled to Maglev Consist`
-            : `Placed ${def.name} on ${snap.onStation ? 'TS-01 Station Rail' : 'TR-00 Maglev Rail'}`,
+            ? `Placed ${def.name} — Coupled to ${syncedCon?.name ?? 'Maglev Consist'}`
+            : `Placed ${def.name} (${syncedCon?.name ?? 'TRAIN'}) on ${snap.onStation ? 'TS-01 Station Rail' : 'TR-00 Maglev Rail'}`,
         };
       }
 
@@ -2450,8 +2494,113 @@ export class FactorySimulation {
         for (const cost of def.costs) {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
+        if (car.cargoItems) {
+          for (const [itemId, amt] of Object.entries(car.cargoItems)) {
+            if (amt && amt > 0) this.addItem(p.inventory, itemId as ItemId, amt);
+          }
+        }
         this.state.trainCars.splice(idx, 1);
+        syncTrainConsists(this.state);
         return { ok: true, message: `Dismantled ${def.name}` };
+      }
+
+      case 'SET_STATION_CONFIG': {
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!b || b.type !== 'train_station') return { ok: false, message: 'Train station not found' };
+        ensureStationDesignations(this.state);
+        if (cmd.stationName !== undefined) {
+          const clean = cmd.stationName.trim().slice(0, 24).toUpperCase();
+          if (clean.length > 0) {
+            b.stationName = clean;
+          }
+        }
+        if (cmd.transferMode === 'load' || cmd.transferMode === 'unload') {
+          b.stationTransferMode = cmd.transferMode;
+        }
+        return {
+          ok: true,
+          message: `${b.stationName} set to ${(b.stationTransferMode ?? 'load').toUpperCase()} mode`,
+        };
+      }
+
+      case 'SET_TRAIN_SCHEDULE': {
+        syncTrainConsists(this.state);
+        const con = (this.state.trainConsists ?? []).find((c) => c.id === cmd.consistId);
+        if (!con) return { ok: false, message: 'Train consist not found' };
+        if (cmd.name !== undefined) {
+          const clean = cmd.name.trim().slice(0, 24).toUpperCase();
+          if (clean.length > 0) con.name = clean;
+        }
+        if (cmd.timetable !== undefined) {
+          con.timetable = cmd.timetable.filter((st) => {
+            const sb = this.state.buildings[st.stationKey];
+            return Boolean(sb && sb.type === 'train_station');
+          });
+          if (con.currentStopIndex >= con.timetable.length) {
+            con.currentStopIndex = 0;
+          }
+          con.path = [];
+          con.dockTimerSec = 0;
+          con.dockedStationKey = undefined;
+          con.dockTransferApplied = false;
+        }
+        if (cmd.autopilot !== undefined) {
+          con.autopilot = cmd.autopilot;
+          if (!con.autopilot) {
+            con.speedMps = 0;
+            con.status = 'idle';
+            con.statusMessage = 'AUTOPILOT PAUSED';
+          } else {
+            con.path = [];
+          }
+        }
+        if (cmd.skipToNextStop && con.timetable.length > 0) {
+          con.currentStopIndex = (con.currentStopIndex + 1) % con.timetable.length;
+          con.path = [];
+          con.dockTimerSec = 0;
+          con.dockedStationKey = undefined;
+          con.dockTransferApplied = false;
+        }
+        return {
+          ok: true,
+          message: `${con.name}: ${con.autopilot ? 'AUTOPILOT ON' : 'AUTOPILOT OFF'} (${con.timetable.length} stop${con.timetable.length === 1 ? '' : 's'})`,
+        };
+      }
+
+      case 'TRANSFER_STATION_CARGO': {
+        const p = this.state.players[cmd.playerId];
+        const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
+        if (!p || !b || b.type !== 'train_station') return { ok: false, message: 'Train station not found' };
+        if (ITEMS[cmd.itemId]?.form !== 'SOLID') return { ok: false, message: 'Manual transfer supports solid cargo only' };
+        const qty = Math.max(1, Math.floor(cmd.amount));
+        if (cmd.direction === 'deposit') {
+          const have = p.inventory[cmd.itemId] ?? 0;
+          const totalIn = Object.values(b.inputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+          const room = Math.max(0, STATION_SOLID_CAPACITY - totalIn);
+          const move = Math.min(have, qty, room);
+          if (move <= 0) return { ok: false, message: room <= 0 ? 'Station freight vault full' : 'No items to deposit' };
+          this.removeItem(p.inventory, cmd.itemId, move);
+          this.addItem(b.inputs, cmd.itemId, move);
+          return { ok: true, message: `Loaded ${move}× ${itemLabel(cmd.itemId)} into ${b.stationName ?? 'TS-01'}` };
+        } else {
+          // Take from outputs first, then inputs
+          let remaining = qty;
+          const fromOut = Math.min(remaining, b.outputs[cmd.itemId] ?? 0);
+          if (fromOut > 0) {
+            this.removeItem(b.outputs, cmd.itemId, fromOut);
+            this.addItem(p.inventory, cmd.itemId, fromOut);
+            remaining -= fromOut;
+          }
+          const fromIn = Math.min(remaining, b.inputs[cmd.itemId] ?? 0);
+          if (fromIn > 0) {
+            this.removeItem(b.inputs, cmd.itemId, fromIn);
+            this.addItem(p.inventory, cmd.itemId, fromIn);
+            remaining -= fromIn;
+          }
+          const moved = qty - remaining;
+          if (moved <= 0) return { ok: false, message: 'Nothing to take from station' };
+          return { ok: true, message: `Took ${moved}× ${itemLabel(cmd.itemId)} from ${b.stationName ?? 'TS-01'}` };
+        }
       }
 
       case 'THROW_CLUSTER_CHARGE': {
@@ -3198,6 +3347,8 @@ export class FactorySimulation {
         this.tickMissileSilo(b, dt);
       } else if (b.type === 'shield_generator') {
         this.tickShieldGenerator(b, dt);
+      } else if (b.type === 'train_station') {
+        this.tryPushOutput(b);
       }
     }
 
@@ -3207,6 +3358,9 @@ export class FactorySimulation {
         this.tickBelt(b, dt);
       }
     }
+
+    // 4b. Advance Automated Maglev Unirail Consists, Bi-Directional Routing & Station Freight Transfers
+    this.tickTrainConsists(dt);
 
     // 5. Update Frontier AI Enemies (UESC Troopers + Spider Bots) & Player Health Regen
     this.tickEnemies(dt);
@@ -3229,6 +3383,302 @@ export class FactorySimulation {
 
     // 7. Advance Orbital DCON rocket launch, orbital transit & retro-landing sequence
     this.tickOrbitalRocket(dt);
+  }
+
+  private tickTrainConsists(dt: number): void {
+    const cars = this.state.trainCars ?? [];
+    if (cars.length === 0) return;
+    if (!Array.isArray(this.state.trainConsists) || this.state.trainConsists.length === 0) {
+      syncTrainConsists(this.state);
+    }
+    const consists = this.state.trainConsists;
+    const carById = new Map(cars.map((c) => [c.id, c]));
+    const segById = new Map((this.state.railSegments ?? []).map((s) => [s.id, s]));
+
+    // Reset live station dock telemetry before updating active docked consists
+    for (const b of Object.values(this.state.buildings)) {
+      if (b.type === 'train_station') {
+        b.stationDockProgress = 0;
+        b.stationDockAction = null;
+        b.stationDockedConsistId = undefined;
+      }
+    }
+
+    for (const con of consists) {
+      const conCars = con.carOrder.map((id) => carById.get(id)).filter((c): c is NonNullable<typeof c> => Boolean(c));
+      if (conCars.length === 0) continue;
+
+      const hasLoco = conCars.some((c) => c.carType === 'train_locomotive');
+      const setCarHatchTarget = (targetOpen: number) => {
+        for (const c of conCars) {
+          if (c.carType === 'train_solid_car') {
+            const cur = c.hatchOpen ?? 0;
+            const step = dt * 2.2;
+            c.hatchOpen =
+              Math.abs(targetOpen - cur) <= step
+                ? targetOpen
+                : cur + Math.sign(targetOpen - cur) * step;
+          }
+        }
+      };
+
+      // Prune any stations that were dismantled
+      con.timetable = con.timetable.filter((st) => {
+        const sb = this.state.buildings[st.stationKey];
+        return Boolean(sb && sb.type === 'train_station');
+      });
+
+      if (!con.autopilot) {
+        con.speedMps = Math.max(0, con.speedMps - TRAIN_BRAKE_MPS2 * dt);
+        con.status = 'idle';
+        con.statusMessage = con.timetable.length === 0 ? 'IDLE — ADD STOPS IN STATION MENU' : 'AUTOPILOT PAUSED';
+        setCarHatchTarget(0);
+        continue;
+      }
+
+      if (!hasLoco) {
+        con.speedMps = 0;
+        con.status = 'no_loco';
+        con.statusMessage = 'NO LOCOMOTIVE — COUPLE A TR-01 ENGINE';
+        setCarHatchTarget(0);
+        continue;
+      }
+
+      if (con.timetable.length === 0) {
+        con.speedMps = 0;
+        con.status = 'idle';
+        con.statusMessage = 'IDLE — ADD STATIONS TO SCHEDULE';
+        setCarHatchTarget(0);
+        continue;
+      }
+
+      con.currentStopIndex = con.currentStopIndex % con.timetable.length;
+      const activeStop = con.timetable[con.currentStopIndex];
+      const targetStation = this.state.buildings[activeStop.stationKey];
+      if (!targetStation || targetStation.type !== 'train_station') {
+        con.path = [];
+        continue;
+      }
+      const stLabel = targetStation.stationName ?? `STATION-${targetStation.stationNumber ?? 1}`;
+      const action: 'load' | 'unload' =
+        activeStop.action && activeStop.action !== 'station'
+          ? activeStop.action
+          : targetStation.stationTransferMode ?? 'load';
+
+      // A) Actively Docked at target station: animate crane + TR-02 hatches + execute freight transfer at mid-cycle!
+      if (con.dockTimerSec > 0 && con.dockedStationKey === activeStop.stationKey) {
+        con.speedMps = 0;
+        con.dockTimerSec = Math.max(0, con.dockTimerSec - dt);
+        const dur = Math.max(0.5, con.dockDurationSec || TRAIN_DOCK_DURATION_SEC);
+        const progress = Math.max(0, Math.min(1, 1 - con.dockTimerSec / dur));
+
+        targetStation.stationDockProgress = progress;
+        targetStation.stationDockAction = action;
+        targetStation.stationDockedConsistId = con.id;
+
+        // Open TR-02 top hatches during middle 75% of the dock cycle so overhead crane drops cleanly inside!
+        const hatchDesired = progress >= 0.12 && progress <= 0.86 ? 1 : 0;
+        setCarHatchTarget(hatchDesired);
+
+        if (!con.dockTransferApplied && progress >= 0.5) {
+          this.executeTrainCargoTransfer(targetStation, conCars, action);
+          con.dockTransferApplied = true;
+        }
+
+        const pwrNote = targetStation.powerStatus === 'powered' ? '' : ' [AUX BATTERY]';
+        con.status = action === 'load' ? 'loading' : 'unloading';
+        con.statusMessage = `${action === 'load' ? 'LOADING' : 'UNLOADING'} AT ${stLabel} (${con.dockTimerSec.toFixed(1)}s)${pwrNote}`;
+
+        if (con.dockTimerSec <= 0) {
+          con.dockedStationKey = undefined;
+          con.dockTransferApplied = false;
+          con.path = [];
+          if (con.timetable.length > 1) {
+            con.currentStopIndex = (con.currentStopIndex + 1) % con.timetable.length;
+          } else {
+            // Single-stop route: hold briefly in idle once transfer finishes
+            con.status = 'idle';
+            con.statusMessage = `DOCKED AT ${stLabel} — ADD 2ND STATION TO LOOP`;
+            con.autopilot = false;
+          }
+        }
+        continue;
+      }
+
+      setCarHatchTarget(0);
+
+      // B) Plan bi-directional rail path if no active path
+      if (con.path.length === 0) {
+        const refIdx = con.carOffsetsM.findIndex((off) => Math.abs(off) < 0.01);
+        const refCar = conCars[refIdx >= 0 ? refIdx : 0];
+        const refFlip = con.carChainFlip[refIdx >= 0 ? refIdx : 0] ?? 1;
+        const plan = findRailPathToStation(
+          this.state.railSegments ?? [],
+          refCar.railSegId,
+          refCar.t,
+          activeStop.stationKey
+        );
+        if (!plan) {
+          con.speedMps = 0;
+          con.status = 'no_path';
+          con.statusMessage = `NO RAIL PATH TO ${stLabel}`;
+          continue;
+        }
+
+        // Determine whether this path departs forward (+1) or push-pull reverse (-1) along physical carOrder
+        const firstSeg = segById.get(plan.steps[0].segId);
+        let chainDir: 1 | -1 = 1;
+        if (firstSeg) {
+          const p0 = evaluateRailSegment(firstSeg, refCar.t);
+          const travelX = p0.tx * plan.steps[0].dirSign;
+          const travelZ = p0.tz * plan.steps[0].dirSign;
+          const chainFwdX = Math.sin(refCar.yaw) * refFlip;
+          const chainFwdZ = Math.cos(refCar.yaw) * refFlip;
+          chainDir = travelX * chainFwdX + travelZ * chainFwdZ >= 0 ? 1 : -1;
+        }
+        con.chainDirSign = chainDir;
+        con.path = plan.steps;
+        con.pathStepIndex = 0;
+        con.distAlongStepM = plan.startDistAlongFirstM;
+        con.targetStopDistM = plan.targetStopDistM;
+      }
+
+      // C) Advance smoothly along planned path with realistic Maglev acceleration & braking
+      let remainingM = 0;
+      if (con.pathStepIndex >= con.path.length - 1) {
+        remainingM = Math.max(0, con.targetStopDistM - con.distAlongStepM);
+      } else {
+        remainingM = Math.max(0, con.path[con.pathStepIndex].lengthM - con.distAlongStepM);
+        for (let i = con.pathStepIndex + 1; i < con.path.length - 1; i++) {
+          remainingM += con.path[i].lengthM;
+        }
+        remainingM += con.targetStopDistM;
+      }
+
+      if (remainingM <= 0.18) {
+        // Arrived cleanly dead-center inside destination TS-01 station!
+        con.pathStepIndex = con.path.length - 1;
+        con.distAlongStepM = con.targetStopDistM;
+        con.speedMps = 0;
+        applyConsistPoseAlongPath(this.state, con);
+        const dockDur = targetStation.powerStatus === 'powered' ? TRAIN_DOCK_DURATION_SEC : 8.0;
+        con.dockDurationSec = dockDur;
+        con.dockTimerSec = dockDur;
+        con.dockedStationKey = activeStop.stationKey;
+        con.dockTransferApplied = false;
+        con.status = action === 'load' ? 'loading' : 'unloading';
+        con.statusMessage = `DOCKED AT ${stLabel} — ${action.toUpperCase()}ING`;
+        continue;
+      }
+
+      // Smooth braking curve into the station bay
+      const brakeDistM = (con.speedMps * con.speedMps) / (2 * TRAIN_BRAKE_MPS2);
+      if (remainingM <= brakeDistM + 1.8) {
+        const targetSpeed = Math.max(1.6, Math.sqrt(2 * TRAIN_BRAKE_MPS2 * remainingM));
+        con.speedMps = Math.max(targetSpeed, con.speedMps - TRAIN_BRAKE_MPS2 * dt);
+        con.status = 'docking';
+      } else {
+        con.speedMps = Math.min(TRAIN_MAX_SPEED_MPS, con.speedMps + TRAIN_ACCEL_MPS2 * dt);
+        con.status = 'en_route';
+      }
+
+      let advanceM = Math.min(remainingM, con.speedMps * dt);
+      while (advanceM > 1e-5 && con.pathStepIndex < con.path.length) {
+        const curStep = con.path[con.pathStepIndex];
+        const isLast = con.pathStepIndex === con.path.length - 1;
+        const limitM = isLast ? con.targetStopDistM : curStep.lengthM;
+        const roomM = Math.max(0, limitM - con.distAlongStepM);
+        if (advanceM <= roomM + 1e-5 || isLast) {
+          con.distAlongStepM = Math.min(limitM, con.distAlongStepM + advanceM);
+          advanceM = 0;
+        } else {
+          advanceM -= roomM;
+          con.pathStepIndex++;
+          con.distAlongStepM = 0;
+        }
+      }
+
+      applyConsistPoseAlongPath(this.state, con);
+      const kmh = Math.round(con.speedMps * 3.6);
+      con.statusMessage =
+        con.status === 'docking'
+          ? `DOCKING → ${stLabel} (${Math.round(remainingM)}m)`
+          : `EN ROUTE → ${stLabel} (${Math.round(remainingM)}m • ${kmh} km/h)`;
+    }
+  }
+
+  private executeTrainCargoTransfer(
+    station: BuildingEntity,
+    cars: Array<WorldState['trainCars'][number]>,
+    action: 'load' | 'unload'
+  ): void {
+    const solidCars = cars.filter((c) => c.carType === 'train_solid_car');
+    const liquidCars = cars.filter((c) => c.carType === 'train_liquid_car');
+
+    if (action === 'load') {
+      // 1. Transfer solid items from station.inputs -> TR-02 Solid Cargo Cars
+      for (const car of solidCars) {
+        if (!car.cargoItems) car.cargoItems = {};
+        let carTotal = Object.values(car.cargoItems).reduce<number>((s, n) => s + (n ?? 0), 0);
+        for (const [itemId, amt] of Object.entries(station.inputs)) {
+          if (!amt || amt <= 0) continue;
+          const room = Math.max(0, TRAIN_SOLID_CAR_CAPACITY - carTotal);
+          if (room <= 0) break;
+          const move = Math.min(amt, room);
+          this.removeItem(station.inputs, itemId as ItemId, move);
+          this.addItem(car.cargoItems, itemId as ItemId, move);
+          carTotal += move;
+        }
+      }
+      // 2. Transfer fluids from station.fluidBuffers -> TR-03 Liquid Tanker Cars
+      for (const car of liquidCars) {
+        if (!car.cargoFluids) car.cargoFluids = {};
+        let carTotal = Object.values(car.cargoFluids).reduce<number>((s, n) => s + (n ?? 0), 0);
+        for (const [fluidId, amt] of Object.entries(station.fluidBuffers)) {
+          if (!amt || amt <= 0.01) continue;
+          const room = Math.max(0, TRAIN_LIQUID_CAR_CAPACITY - carTotal);
+          if (room <= 0.01) break;
+          const move = Math.min(amt, room);
+          const nextSrc = amt - move;
+          if (nextSrc <= 0.01) delete station.fluidBuffers[fluidId as ItemId];
+          else station.fluidBuffers[fluidId as ItemId] = nextSrc;
+          car.cargoFluids[fluidId as ItemId] = (car.cargoFluids[fluidId as ItemId] ?? 0) + move;
+          carTotal += move;
+        }
+      }
+    } else {
+      // UNLOAD:
+      // 1. Transfer solid items from TR-02 Solid Cargo Cars -> station.outputs (feeds green Belt OUT!)
+      let stTotal = Object.values(station.outputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+      for (const car of solidCars) {
+        if (!car.cargoItems) continue;
+        for (const [itemId, amt] of Object.entries(car.cargoItems)) {
+          if (!amt || amt <= 0) continue;
+          const room = Math.max(0, STATION_SOLID_CAPACITY - stTotal);
+          if (room <= 0) break;
+          const move = Math.min(amt, room);
+          this.removeItem(car.cargoItems, itemId as ItemId, move);
+          this.addItem(station.outputs, itemId as ItemId, move);
+          stTotal += move;
+        }
+      }
+      // 2. Transfer fluids from TR-03 Liquid Tanker Cars -> station.fluidBuffers (feeds green Pipe OUT!)
+      let stFluidTotal = Object.values(station.fluidBuffers).reduce<number>((s, n) => s + (n ?? 0), 0);
+      for (const car of liquidCars) {
+        if (!car.cargoFluids) continue;
+        for (const [fluidId, amt] of Object.entries(car.cargoFluids)) {
+          if (!amt || amt <= 0.01) continue;
+          const room = Math.max(0, STATION_FLUID_CAPACITY - stFluidTotal);
+          if (room <= 0.01) break;
+          const move = Math.min(amt, room);
+          const nextSrc = amt - move;
+          if (nextSrc <= 0.01) delete car.cargoFluids[fluidId as ItemId];
+          else car.cargoFluids[fluidId as ItemId] = nextSrc;
+          station.fluidBuffers[fluidId as ItemId] = (station.fluidBuffers[fluidId as ItemId] ?? 0) + move;
+          stFluidTotal += move;
+        }
+      }
+    }
   }
 
   private triggerOrbitalRocketLaunch(launchedPhase: 1 | 2 | 3 | 4 | 5): void {
@@ -3549,6 +3999,17 @@ export class FactorySimulation {
       if (Array.isArray(this.state.trainCars) && removedIds.size > 0) {
         this.state.trainCars = this.state.trainCars.filter((c) => !removedIds.has(c.railSegId));
       }
+      if (Array.isArray(this.state.trainConsists)) {
+        for (const con of this.state.trainConsists) {
+          con.timetable = con.timetable.filter((st) => st.stationKey !== key);
+          if (con.dockedStationKey === key) {
+            con.dockedStationKey = undefined;
+            con.dockTimerSec = 0;
+          }
+          con.path = [];
+        }
+      }
+      syncTrainConsists(this.state);
     }
     if (!opts?.deferPowerSolve) {
       this.solvePowerGrids(0);
@@ -5519,6 +5980,26 @@ export class FactorySimulation {
             }
           }
         }
+      } else if (b.type === 'train_station' && (b.stationTransferMode ?? 'load') === 'unload') {
+        // Pump unloaded pressurized fluids from TS-01 out through its Green [OUT] pipe port!
+        const outPipePorts = getBuildingWorldPorts(b).filter((wp) => wp.slot.media === 'pipe' && wp.slot.kind === 'out');
+        if (outPipePorts.length === 0) continue;
+        const fluidEntries = Object.entries(b.fluidBuffers).filter(([, amt]) => (amt ?? 0) > 0.001);
+        for (const [fid] of fluidEntries) {
+          const fluidId = fid as ItemId;
+          for (const wp of outPipePorts) {
+            const nb = getBuildingAtTile(this.state.buildings, wp.outsideGx, wp.outsideGz);
+            if (!nb || nb.id === b.id) continue;
+            const entrySideOnTarget = ((wp.outwardDir + 2) % 4) as Dir;
+            const canReceiveDirect =
+              nb.type === 'pipe' ||
+              (getBuildingPipePortAtTile(nb, wp.outsideGx, wp.outsideGz, entrySideOnTarget) === 'in' &&
+                this.buildingAcceptsFluid(nb, fluidId));
+            if (canReceiveDirect) {
+              this.transferFluid(b, nb, fluidId, PIPE_FLOW_PER_SEC * dt);
+            }
+          }
+        }
       }
     }
 
@@ -5559,6 +6040,9 @@ export class FactorySimulation {
     if (b.type === 'coal_generator' || b.type === 'fission_reactor') return fluidId === 'fld_coolant';
     if (b.type === 'fuel_generator') return LIQUID_GENERATOR_FUELS[fluidId] !== undefined;
     if (b.type === 'missile_silo') return MISSILE_PIPE_FUELS.includes(fluidId);
+    if (b.type === 'train_station') {
+      return (b.stationTransferMode ?? 'load') === 'load' && ITEMS[fluidId]?.form !== 'SOLID';
+    }
     if (isProcessorBuilding(b.type) && b.recipeId) {
       const rec = RECIPES_BY_ID[b.recipeId];
       if (!rec) return false;
@@ -5576,7 +6060,8 @@ export class FactorySimulation {
       if (existingFluid && existingFluid !== fluidId) return;
     }
     const dstAmt = to.fluidBuffers[fluidId] ?? 0;
-    const room = Math.max(0, MAX_FLUID_BUFFER - dstAmt);
+    const cap = to.type === 'train_station' ? STATION_FLUID_CAPACITY : MAX_FLUID_BUFFER;
+    const room = Math.max(0, cap - dstAmt);
     const move = Math.min(srcAmt, room, maxAmt);
     if (move <= 0.0001) return;
 
@@ -5998,6 +6483,15 @@ export class FactorySimulation {
 
     if (target.type === 'storage') {
       return this.insertIntoStorageSlots(target, item, 1) === 1;
+    }
+
+    if (target.type === 'train_station') {
+      if ((target.stationTransferMode ?? 'load') !== 'load') return false;
+      if (ITEMS[item]?.form !== 'SOLID') return false;
+      const totalIn = Object.values(target.inputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+      if (totalIn >= STATION_SOLID_CAPACITY) return false;
+      this.addItem(target.inputs, item, 1);
+      return true;
     }
 
     if (target.type === 'biomass_burner' || target.type === 'coal_generator' || target.type === 'fission_reactor') {

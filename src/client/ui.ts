@@ -50,6 +50,13 @@ import {
   RECIPES_BY_ID,
   THERMAL_FUEL_BURN_SECONDS,
 } from '../shared/recipes';
+import {
+  getConnectedRailSegmentIds,
+  STATION_FLUID_CAPACITY,
+  STATION_SOLID_CAPACITY,
+  TRAIN_LIQUID_CAR_CAPACITY,
+  TRAIN_SOLID_CAR_CAPACITY,
+} from '../shared/trainSystem';
 import { GameTransport } from '../shared/transport';
 import {
   BuildingCategory,
@@ -66,6 +73,8 @@ import {
   TeamId,
   TILE_SIZE,
   tileKey,
+  TrainConsistEntity,
+  TrainTimetableStop,
   WorldState,
 } from '../shared/types';
 import { StreamingStats } from './chunkStreamer';
@@ -418,6 +427,7 @@ export class GameUI {
 
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
+  private selectedTrainConsistId: string | null = null;
   private craftOpen = false;
   /** Remembers whichever terminal view ('inventory' | 'map') the player was on last across toggles */
   private activeHubTab: RunnerHubTab = 'inventory';
@@ -1037,11 +1047,39 @@ export class GameUI {
   }
 
   public isSearchFocused(): boolean {
+    const el = document.activeElement;
+    if (!el) return false;
     return (
-      document.activeElement === this.buildSearchEl ||
-      document.activeElement === this.directorySearchEl ||
-      document.activeElement === this.savesSlotNameInputEl
+      el === this.buildSearchEl ||
+      el === this.directorySearchEl ||
+      el === this.savesSlotNameInputEl ||
+      el.tagName === 'INPUT' ||
+      el.tagName === 'TEXTAREA' ||
+      el.tagName === 'SELECT'
     );
+  }
+
+  public openTrainConsistInspector(consistId: string, state: WorldState): boolean {
+    this.selectedTrainConsistId = consistId;
+    const con = (state.trainConsists ?? []).find((c) => c.id === consistId);
+    const segs = state.railSegments ?? [];
+    const stations = Object.values(state.buildings).filter((b) => b.type === 'train_station');
+    if (stations.length === 0) return false;
+    let targetSt = stations[0];
+    if (con && con.carOrder.length > 0) {
+      const car = (state.trainCars ?? []).find((c) => c.id === con.carOrder[0]);
+      if (car) {
+        const connectedSegs = getConnectedRailSegmentIds(segs, car.railSegId);
+        const connSt = stations.find((st) => {
+          const stKey = tileKey(st.gx, st.gz);
+          const stSeg = segs.find((s) => s.style === 'station' && s.stationKey === stKey);
+          return Boolean(stSeg && connectedSegs.has(stSeg.id));
+        });
+        if (connSt) targetSt = connSt;
+      }
+    }
+    this.openInspector(targetSt.gx, targetSt.gz, state);
+    return true;
   }
 
   public setSaveBridge(bridge: SaveUiBridge): void {
@@ -2605,7 +2643,16 @@ export class GameUI {
       return;
     }
     const def = BUILDINGS[b.type];
-    this.inspectorTitle.textContent = `${def.name} (${gx}, ${gz})`;
+    this.inspectorTitle.textContent =
+      b.type === 'train_station'
+        ? `${b.stationName ?? 'STATION-01'} // ${def.name}`
+        : `${def.name} (${gx}, ${gz})`;
+
+    // Never tear down DOM while user is typing in a station/train name input!
+    const activeEl = document.activeElement;
+    if (activeEl && this.inspectorBody.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) {
+      return;
+    }
 
     const player = state.players[this.transport.localPlayerId];
     const sig = JSON.stringify({
@@ -2624,6 +2671,31 @@ export class GameUI {
       fuelActive: b.fuelBurnRemaining > 0,
       powerLines: isPowerPoleType(b.type) ? state.powerLines.length : 0,
       overclockCores: b.overclockCores,
+      trainStation:
+        b.type === 'train_station'
+          ? {
+              stName: b.stationName,
+              stMode: b.stationTransferMode,
+              dockAct: b.stationDockAction,
+              dockPct: Math.round((b.stationDockProgress ?? 0) * 20),
+              dockId: b.stationDockedConsistId,
+              selCon: this.selectedTrainConsistId,
+              stations: Object.values(state.buildings)
+                .filter((sb) => sb.type === 'train_station')
+                .map((sb) => `${tileKey(sb.gx, sb.gz)}:${sb.stationName}:${sb.stationTransferMode}`),
+              consists: (state.trainConsists ?? []).map((c) => ({
+                id: c.id,
+                n: c.trainNumber,
+                nm: c.name,
+                ap: c.autopilot,
+                st: c.status,
+                msg: c.statusMessage,
+                idx: c.currentStopIndex,
+                tt: c.timetable,
+                cars: c.carOrder.length,
+              })),
+            }
+          : null,
       shield:
         b.type === 'shield_generator'
           ? {
@@ -2671,6 +2743,7 @@ export class GameUI {
       b.type === 'missile_silo' ||
       b.type === 'point_defense' ||
       b.type === 'shield_generator' ||
+      b.type === 'train_station' ||
       b.type === 'sink'
     ) {
       let baseMW =
@@ -2728,6 +2801,8 @@ export class GameUI {
       this.renderCiwsPanel(container, b, state);
     } else if (b.type === 'shield_generator') {
       this.renderShieldGeneratorPanel(container, b, state);
+    } else if (b.type === 'train_station') {
+      this.renderTrainStationPanel(container, b, state);
     } else if (b.type === 'fluid_extractor' || b.type === 'well_pressurizer') {
       this.renderFluidExtractorPanel(container, b, state);
     } else if (b.type === 'pipe') {
@@ -5189,6 +5264,590 @@ export class GameUI {
     note.textContent =
       'Powered RD-01 Radar Towers project live hostile squad telemetry and coverage rings onto 02 TACTICAL MAP — even through unexplored Fog of War.';
     parent.appendChild(note);
+  }
+
+  private renderTrainStationPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {
+    const stKey = tileKey(b.gx, b.gz);
+    const stName = b.stationName ?? `STATION-${String(b.stationNumber ?? 1).padStart(2, '0')}`;
+    const stMode: 'load' | 'unload' = b.stationTransferMode ?? 'load';
+    const segs = state.railSegments ?? [];
+    const thisStSeg = segs.find((s) => s.style === 'station' && s.stationKey === stKey);
+    const connectedSegIds = thisStSeg ? getConnectedRailSegmentIds(segs, thisStSeg.id) : new Set<string>();
+
+    const allStations = Object.values(state.buildings)
+      .filter((sb) => sb.type === 'train_station')
+      .sort((a, c) => (a.stationNumber ?? 999) - (c.stationNumber ?? 999));
+    const allConsists = [...(state.trainConsists ?? [])].sort((a, c) => a.trainNumber - c.trainNumber);
+    const allCars = state.trainCars ?? [];
+
+    const isStationConnected = (sb: BuildingEntity): boolean => {
+      const k = tileKey(sb.gx, sb.gz);
+      if (k === stKey) return true;
+      const seg = segs.find((s) => s.style === 'station' && s.stationKey === k);
+      return Boolean(seg && connectedSegIds.has(seg.id));
+    };
+
+    const isConsistConnected = (con: TrainConsistEntity): boolean => {
+      const firstCar = allCars.find((c) => con.carOrder.includes(c.id));
+      return Boolean(firstCar && connectedSegIds.has(firstCar.railSegId));
+    };
+
+    const refresh = () => {
+      this.lastInspectorSig = '';
+      this.renderInspector(this.transport.getWorldState());
+    };
+
+    // =========================================================================
+    // 1. THIS STATION DESIGNATION, LOAD/UNLOAD SWITCH & DOCK TELEMETRY
+    // =========================================================================
+    const stCard = document.createElement('div');
+    stCard.style.cssText =
+      'background:#12171e;border:1px solid #263140;border-top:2px solid #b8e617;padding:10px;margin-bottom:10px;';
+
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;';
+
+    const stTag = document.createElement('span');
+    stTag.style.cssText =
+      'background:#b8e617;color:#0e1217;font-weight:900;font-size:11px;padding:3px 7px;letter-spacing:0.6px;';
+    stTag.textContent = `TS-01 #${String(b.stationNumber ?? 1).padStart(2, '0')}`;
+    headerRow.appendChild(stTag);
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.value = stName;
+    nameInput.maxLength = 24;
+    nameInput.placeholder = 'STATION NAME...';
+    nameInput.style.cssText =
+      'flex:1;min-width:130px;background:#0c1016;border:1px solid #334155;color:#eceff2;font-family:Consolas,monospace;font-size:12px;font-weight:700;padding:4px 8px;text-transform:uppercase;outline:none;';
+    const commitName = () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_STATION_CONFIG',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        stationName: nameInput.value,
+      });
+      if (res.message) this.showToast(res.message);
+      nameInput.blur();
+      refresh();
+    };
+    nameInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') commitName();
+    });
+    headerRow.appendChild(nameInput);
+
+    const saveNameBtn = document.createElement('button');
+    saveNameBtn.className = 'btn';
+    saveNameBtn.style.cssText = 'padding:4px 9px;font-size:11px;';
+    saveNameBtn.textContent = 'RENAME';
+    saveNameBtn.addEventListener('click', commitName);
+    headerRow.appendChild(saveNameBtn);
+    stCard.appendChild(headerRow);
+
+    // Satisfactory-style Load / Unload Mode Toggle
+    const modeRow = document.createElement('div');
+    modeRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.className = 'btn';
+    loadBtn.style.cssText =
+      stMode === 'load'
+        ? 'background:#b8e617;color:#0e1217;font-weight:900;border-color:#b8e617;padding:7px 8px;font-size:11px;'
+        : 'background:#161c25;color:#94a3b8;border-color:#2b3646;padding:7px 8px;font-size:11px;';
+    loadBtn.textContent = '▲ LOAD INTO TRAIN (BELT/PIPE IN)';
+    loadBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_STATION_CONFIG',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        transferMode: 'load',
+      });
+      if (res.message) this.showToast(res.message);
+      refresh();
+    });
+
+    const unloadBtn = document.createElement('button');
+    unloadBtn.className = 'btn';
+    unloadBtn.style.cssText =
+      stMode === 'unload'
+        ? 'background:#18d8c0;color:#0e1217;font-weight:900;border-color:#18d8c0;padding:7px 8px;font-size:11px;'
+        : 'background:#161c25;color:#94a3b8;border-color:#2b3646;padding:7px 8px;font-size:11px;';
+    unloadBtn.textContent = '▼ UNLOAD FROM TRAIN (BELT/PIPE OUT)';
+    unloadBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_STATION_CONFIG',
+        playerId: this.transport.localPlayerId,
+        gx: b.gx,
+        gz: b.gz,
+        transferMode: 'unload',
+      });
+      if (res.message) this.showToast(res.message);
+      refresh();
+    });
+
+    modeRow.appendChild(loadBtn);
+    modeRow.appendChild(unloadBtn);
+    stCard.appendChild(modeRow);
+
+    // Live crane docking bar if a train is currently docked here
+    const dockProg = b.stationDockProgress ?? 0;
+    if (dockProg > 0.001 && b.stationDockAction) {
+      const dockedCon = allConsists.find((c) => c.id === b.stationDockedConsistId);
+      const dockPct = Math.round(dockProg * 100);
+      const dockBanner = document.createElement('div');
+      dockBanner.style.cssText =
+        'background:#182422;border:1px solid #18d8c0;padding:6px 8px;margin-bottom:8px;font-size:11px;';
+      dockBanner.innerHTML = `
+        <div style="display:flex;justify-content:space-between;color:#b8e617;font-weight:800;margin-bottom:4px">
+          <span>⚡ CRANE ${b.stationDockAction.toUpperCase()}ING — ${dockedCon?.name ?? 'MAGLEV CONSIST'}</span>
+          <span>${dockPct}%</span>
+        </div>
+        <div style="height:5px;background:#0f1720;overflow:hidden">
+          <div style="height:100%;width:${dockPct}%;background:#b8e617"></div>
+        </div>
+      `;
+      stCard.appendChild(dockBanner);
+    }
+
+    // Live Station Solid & Fluid Freight Buffers
+    const solidInEntries = Object.entries(b.inputs).filter(([, n]) => (n ?? 0) > 0);
+    const solidOutEntries = Object.entries(b.outputs).filter(([, n]) => (n ?? 0) > 0);
+    const totalIn = solidInEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
+    const totalOut = solidOutEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
+    const fluidEntries = Object.entries(b.fluidBuffers).filter(([, n]) => (n ?? 0) > 0.05);
+    const totalFluid = fluidEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
+
+    const bufRow = document.createElement('div');
+    bufRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;';
+
+    const solidBox = document.createElement('div');
+    solidBox.style.cssText = 'background:#0c1016;border:1px solid #222d3a;padding:7px;';
+    const activeSolidEntries = stMode === 'load' ? solidInEntries : solidOutEntries;
+    const altSolidEntries = stMode === 'load' ? solidOutEntries : solidInEntries;
+    solidBox.innerHTML = `
+      <div style="color:#94a3b8;font-weight:800;margin-bottom:4px">
+        SOLID VAULT (${stMode === 'load' ? `LOAD IN: ${totalIn}` : `UNLOAD OUT: ${totalOut}`} / ${STATION_SOLID_CAPACITY})
+      </div>
+    `;
+    const solidChips = document.createElement('div');
+    solidChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px;';
+    const allStoredSolids = [...activeSolidEntries, ...altSolidEntries];
+    if (allStoredSolids.length === 0) {
+      solidChips.innerHTML = '<span style="color:#64748b">Empty — connect Belt IN/OUT or deposit below</span>';
+    } else {
+      for (const [id, cnt] of allStoredSolids.slice(0, 6)) {
+        const chip = document.createElement('button');
+        chip.className = 'mini-item-chip';
+        chip.style.cssText = 'cursor:pointer;border:1px solid #334155;background:#161e29;color:#eceff2;';
+        chip.title = 'Click to take up to 50 into inventory';
+        chip.innerHTML = `<img src="${getItemIcon(id as ItemId)}" alt="" />${ITEMS[id as ItemId]?.name ?? id} <strong>×${cnt}</strong>`;
+        chip.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'TRANSFER_STATION_CARGO',
+            playerId: this.transport.localPlayerId,
+            gx: b.gx,
+            gz: b.gz,
+            direction: 'take',
+            itemId: id as ItemId,
+            amount: 50,
+          });
+          if (res.message) this.showToast(res.message);
+          refresh();
+        });
+        solidChips.appendChild(chip);
+      }
+    }
+    solidBox.appendChild(solidChips);
+
+    // Quick manual deposit from player's inventory (super convenient for testing or manual seeding!)
+    const player = state.players[this.transport.localPlayerId];
+    const solidInv = Object.entries(player?.inventory ?? {})
+      .filter(([id, n]) => (n ?? 0) > 0 && ITEMS[id as ItemId]?.form === 'SOLID')
+      .slice(0, 4);
+    if (solidInv.length > 0 && stMode === 'load') {
+      const depRow = document.createElement('div');
+      depRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;border-top:1px solid #1e293b;padding-top:5px;';
+      for (const [id, n] of solidInv) {
+        const btn = document.createElement('button');
+        btn.style.cssText =
+          'background:#1a2433;border:1px solid #3b4b63;color:#b8e617;font-size:10px;padding:2px 6px;cursor:pointer;font-family:Consolas,monospace;';
+        btn.textContent = `+${Math.min(50, n ?? 0)} ${ITEMS[id as ItemId]?.name.split(' ')[0] ?? id}`;
+        btn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'TRANSFER_STATION_CARGO',
+            playerId: this.transport.localPlayerId,
+            gx: b.gx,
+            gz: b.gz,
+            direction: 'deposit',
+            itemId: id as ItemId,
+            amount: 50,
+          });
+          if (res.message) this.showToast(res.message);
+          refresh();
+        });
+        depRow.appendChild(btn);
+      }
+      solidBox.appendChild(depRow);
+    }
+
+    const fluidBox = document.createElement('div');
+    fluidBox.style.cssText = 'background:#0c1016;border:1px solid #222d3a;padding:7px;';
+    fluidBox.innerHTML = `
+      <div style="color:#18d8c0;font-weight:800;margin-bottom:4px">
+        FLUID TANK (${Math.round(totalFluid)} / ${STATION_FLUID_CAPACITY} m³)
+      </div>
+      ${
+        fluidEntries.length === 0
+          ? '<span style="color:#64748b">Empty — connect Pipe IN/OUT on rear vault</span>'
+          : fluidEntries
+              .map(
+                ([fid, amt]) =>
+                  `<div style="color:#eceff2;margin-top:2px">● ${ITEMS[fid as ItemId]?.name ?? fid}: <strong style="color:#18d8c0">${Math.round(amt ?? 0)} m³</strong></div>`
+              )
+              .join('')
+      }
+    `;
+
+    bufRow.appendChild(solidBox);
+    bufRow.appendChild(fluidBox);
+    stCard.appendChild(bufRow);
+    parent.appendChild(stCard);
+
+    // =========================================================================
+    // 2. INDIVIDUAL CONNECTED TRAIN ROSTER (TRAIN-01, TRAIN-02, ...)
+    // =========================================================================
+    const rosterHeader = document.createElement('div');
+    rosterHeader.className = 'section-label';
+    rosterHeader.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;';
+    rosterHeader.innerHTML = `
+      <span>CONNECTED MAGLEV TRAIN ROSTER (${allConsists.length})</span>
+      <span style="color:#18d8c0;font-weight:700">${allStations.filter(isStationConnected).length} / ${allStations.length} STATIONS LINKED</span>
+    `;
+    parent.appendChild(rosterHeader);
+
+    if (allConsists.length === 0) {
+      const emptyMsg = document.createElement('div');
+      emptyMsg.style.cssText =
+        'background:#12171e;border:1px dashed #334155;padding:12px;color:#94a3b8;font-size:12px;text-align:center;';
+      emptyMsg.textContent =
+        'No Maglev trains on the rails yet. Place a TR-01 Locomotive (+ TR-02/TR-03 cargo cars) onto any TR-00 rail or TS-01 station to assign delivery routes!';
+      parent.appendChild(emptyMsg);
+      return;
+    }
+
+    // Auto-select the first connected consist if none is currently selected
+    if (!this.selectedTrainConsistId || !allConsists.some((c) => c.id === this.selectedTrainConsistId)) {
+      const firstConn = allConsists.find(isConsistConnected) ?? allConsists[0];
+      this.selectedTrainConsistId = firstConn.id;
+    }
+
+    const rosterList = document.createElement('div');
+    rosterList.style.cssText = 'display:flex;flex-direction:column;gap:5px;margin-bottom:10px;max-height:150px;overflow-y:auto;';
+
+    for (const con of allConsists) {
+      const selected = con.id === this.selectedTrainConsistId;
+      const connected = isConsistConnected(con);
+      const conCars = allCars.filter((c) => con.carOrder.includes(c.id));
+      const locos = conCars.filter((c) => c.carType === 'train_locomotive').length;
+      const solids = conCars.filter((c) => c.carType === 'train_solid_car').length;
+      const liquids = conCars.filter((c) => c.carType === 'train_liquid_car').length;
+      const compStr = [
+        locos > 0 ? `${locos}×TR-01` : null,
+        solids > 0 ? `${solids}×TR-02` : null,
+        liquids > 0 ? `${liquids}×TR-03` : null,
+      ]
+        .filter(Boolean)
+        .join(' + ');
+
+      const row = document.createElement('div');
+      row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;cursor:pointer;background:${
+        selected ? '#19242e' : '#11161d'
+      };border:1px solid ${selected ? '#b8e617' : '#25303e'};`;
+
+      const statusCol =
+        con.status === 'en_route' || con.status === 'docking'
+          ? '#18d8c0'
+          : con.status === 'loading' || con.status === 'unloading'
+            ? '#b8e617'
+            : con.status === 'no_path' || con.status === 'no_loco'
+              ? '#ff4d6d'
+              : '#94a3b8';
+
+      const info = document.createElement('div');
+      info.style.cssText = 'flex:1;min-width:0;';
+      info.innerHTML = `
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span style="background:${selected ? '#b8e617' : '#263344'};color:${selected ? '#0e1217' : '#eceff2'};font-weight:900;font-size:11px;padding:1px 6px">${con.name}</span>
+          <span style="color:${connected ? '#b8e617' : '#64748b'};font-size:10px;font-weight:800">${connected ? '● LINKED' : '○ OTHER LINE'}</span>
+          <span style="color:#cbd5e1;font-size:10px">${compStr}</span>
+          <span style="color:#94a3b8;font-size:10px">• ${con.timetable.length} STOP${con.timetable.length === 1 ? '' : 'S'}</span>
+        </div>
+        <div style="color:${statusCol};font-size:11px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${con.statusMessage}</div>
+      `;
+      row.addEventListener('click', () => {
+        this.selectedTrainConsistId = con.id;
+        refresh();
+      });
+      row.appendChild(info);
+
+      const apBtn = document.createElement('button');
+      apBtn.className = 'btn';
+      apBtn.style.cssText = con.autopilot
+        ? 'background:#b8e617;color:#0e1217;font-weight:900;border-color:#b8e617;padding:4px 8px;font-size:10px;white-space:nowrap;'
+        : 'background:#1a222d;color:#cbd5e1;border-color:#334155;padding:4px 8px;font-size:10px;white-space:nowrap;';
+      apBtn.textContent = con.autopilot ? 'AUTO: ON' : 'AUTO: OFF';
+      apBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const res = this.transport.sendCommand({
+          type: 'SET_TRAIN_SCHEDULE',
+          playerId: this.transport.localPlayerId,
+          consistId: con.id,
+          autopilot: !con.autopilot,
+        });
+        if (res.message) this.showToast(res.message);
+        refresh();
+      });
+      row.appendChild(apBtn);
+      rosterList.appendChild(row);
+    }
+    parent.appendChild(rosterList);
+
+    // =========================================================================
+    // 3. SELECTED TRAIN TIMETABLE EDITOR (ASSIGN STATIONS & DISPATCH)
+    // =========================================================================
+    const selCon = allConsists.find((c) => c.id === this.selectedTrainConsistId);
+    if (!selCon) return;
+
+    const ttCard = document.createElement('div');
+    ttCard.style.cssText =
+      'background:#10151c;border:1px solid #2b3849;border-top:2px solid #18d8c0;padding:10px;';
+
+    // Header + Autopilot + Next Stop Dispatch
+    const ttTop = document.createElement('div');
+    ttTop.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;';
+    ttTop.innerHTML = `
+      <div>
+        <div style="color:#18d8c0;font-weight:900;font-size:12px;letter-spacing:0.5px">${selCon.name} // AUTOMATIC DELIVERY SCHEDULE</div>
+        <div style="color:#94a3b8;font-size:11px">${selCon.statusMessage}</div>
+      </div>
+    `;
+    const ttActions = document.createElement('div');
+    ttActions.style.cssText = 'display:flex;gap:6px;';
+
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'btn';
+    skipBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+    skipBtn.textContent = 'NEXT STOP ⏭';
+    skipBtn.disabled = selCon.timetable.length === 0;
+    skipBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_TRAIN_SCHEDULE',
+        playerId: this.transport.localPlayerId,
+        consistId: selCon.id,
+        autopilot: true,
+        skipToNextStop: true,
+      });
+      if (res.message) this.showToast(res.message);
+      refresh();
+    });
+    ttActions.appendChild(skipBtn);
+
+    const masterApBtn = document.createElement('button');
+    masterApBtn.className = 'btn';
+    masterApBtn.style.cssText = selCon.autopilot
+      ? 'background:#b8e617;color:#0e1217;font-weight:900;border-color:#b8e617;padding:4px 10px;font-size:11px;'
+      : 'background:#18d8c0;color:#0e1217;font-weight:900;border-color:#18d8c0;padding:4px 10px;font-size:11px;';
+    masterApBtn.textContent = selCon.autopilot ? '■ PAUSE AUTOPILOT' : '▶ START AUTOPILOT';
+    masterApBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_TRAIN_SCHEDULE',
+        playerId: this.transport.localPlayerId,
+        consistId: selCon.id,
+        autopilot: !selCon.autopilot,
+      });
+      if (res.message) this.showToast(res.message);
+      refresh();
+    });
+    ttActions.appendChild(masterApBtn);
+    ttTop.appendChild(ttActions);
+    ttCard.appendChild(ttTop);
+
+    // Live Onboard Cargo Summary for Selected Train
+    const selCars = allCars.filter((c) => selCon.carOrder.includes(c.id));
+    const onboardSolids: Record<string, number> = {};
+    const onboardFluids: Record<string, number> = {};
+    let solidCap = 0;
+    let fluidCap = 0;
+    for (const c of selCars) {
+      if (c.carType === 'train_solid_car') {
+        solidCap += TRAIN_SOLID_CAR_CAPACITY;
+        for (const [id, amt] of Object.entries(c.cargoItems ?? {})) {
+          if (amt && amt > 0) onboardSolids[id] = (onboardSolids[id] ?? 0) + amt;
+        }
+      } else if (c.carType === 'train_liquid_car') {
+        fluidCap += TRAIN_LIQUID_CAR_CAPACITY;
+        for (const [id, amt] of Object.entries(c.cargoFluids ?? {})) {
+          if (amt && amt > 0.05) onboardFluids[id] = (onboardFluids[id] ?? 0) + amt;
+        }
+      }
+    }
+    const cargoSum = document.createElement('div');
+    cargoSum.style.cssText =
+      'background:#0b0f14;border:1px solid #1e293b;padding:6px 8px;margin-bottom:8px;font-size:11px;color:#cbd5e1;';
+    const solidText = Object.entries(onboardSolids)
+      .map(([id, n]) => `${ITEMS[id as ItemId]?.name ?? id} ×${n}`)
+      .join(', ');
+    const fluidText = Object.entries(onboardFluids)
+      .map(([id, n]) => `${ITEMS[id as ItemId]?.name ?? id} ${Math.round(n)}m³`)
+      .join(', ');
+    cargoSum.innerHTML = `<strong style="color:#94a3b8">ONBOARD CARGO:</strong> ${
+      solidText || fluidText
+        ? [solidText, fluidText].filter(Boolean).join(' &nbsp;•&nbsp; ')
+        : `<span style="color:#64748b">Empty (Cap: ${solidCap} solids / ${fluidCap} m³ fluids)</span>`
+    }`;
+    ttCard.appendChild(cargoSum);
+
+    const saveTimetable = (nextStops: TrainTimetableStop[]) => {
+      const res = this.transport.sendCommand({
+        type: 'SET_TRAIN_SCHEDULE',
+        playerId: this.transport.localPlayerId,
+        consistId: selCon.id,
+        timetable: nextStops,
+      });
+      if (res.message) this.showToast(res.message);
+      refresh();
+    };
+
+    // Ordered Stop List
+    const stopsWrap = document.createElement('div');
+    stopsWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-bottom:9px;';
+    if (selCon.timetable.length === 0) {
+      stopsWrap.innerHTML =
+        '<div style="color:#64748b;font-size:11px;padding:8px;border:1px dashed #263242;text-align:center">No stations assigned yet — click stations below to add stops to this train\'s route.</div>';
+    } else {
+      selCon.timetable.forEach((stop, idx) => {
+        const sb = state.buildings[stop.stationKey];
+        const sbName = sb?.stationName ?? stop.stationKey;
+        const sbMode = sb?.stationTransferMode ?? 'load';
+        const effectiveAction = stop.action && stop.action !== 'station' ? stop.action : sbMode;
+        const isCurrent = idx === selCon.currentStopIndex;
+
+        const stopRow = document.createElement('div');
+        stopRow.style.cssText = `display:flex;align-items:center;gap:6px;padding:5px 8px;background:${
+          isCurrent ? '#17252b' : '#131922'
+        };border:1px solid ${isCurrent ? '#18d8c0' : '#242f3d'};font-size:11px;`;
+
+        const idxBadge = document.createElement('span');
+        idxBadge.style.cssText = `font-weight:900;min-width:24px;color:${isCurrent ? '#b8e617' : '#64748b'};`;
+        idxBadge.textContent = `${isCurrent ? '►' : ''}${String(idx + 1).padStart(2, '0')}`;
+        stopRow.appendChild(idxBadge);
+
+        const nm = document.createElement('span');
+        nm.style.cssText = 'flex:1;font-weight:800;color:#eceff2;';
+        nm.textContent = sbName;
+        stopRow.appendChild(nm);
+
+        const actBtn = document.createElement('button');
+        actBtn.style.cssText = `background:${effectiveAction === 'load' ? '#243515' : '#123133'};color:${
+          effectiveAction === 'load' ? '#b8e617' : '#18d8c0'
+        };border:1px solid ${effectiveAction === 'load' ? '#5c7c1a' : '#1a7a70'};font-size:10px;font-weight:800;padding:2px 6px;cursor:pointer;font-family:Consolas,monospace;`;
+        actBtn.title = 'Click to cycle stop mode: Station Default -> Load -> Unload';
+        actBtn.textContent =
+          !stop.action || stop.action === 'station'
+            ? `AUTO (${effectiveAction.toUpperCase()})`
+            : effectiveAction.toUpperCase();
+        actBtn.addEventListener('click', () => {
+          const next = selCon.timetable.map((s, i) => {
+            if (i !== idx) return s;
+            const cur = s.action ?? 'station';
+            const nxt: 'station' | 'load' | 'unload' =
+              cur === 'station' ? 'load' : cur === 'load' ? 'unload' : 'station';
+            return { ...s, action: nxt };
+          });
+          saveTimetable(next);
+        });
+        stopRow.appendChild(actBtn);
+
+        const upBtn = document.createElement('button');
+        upBtn.className = 'btn';
+        upBtn.style.cssText = 'padding:1px 5px;font-size:10px;';
+        upBtn.textContent = '▲';
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener('click', () => {
+          const next = [...selCon.timetable];
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          saveTimetable(next);
+        });
+        stopRow.appendChild(upBtn);
+
+        const dnBtn = document.createElement('button');
+        dnBtn.className = 'btn';
+        dnBtn.style.cssText = 'padding:1px 5px;font-size:10px;';
+        dnBtn.textContent = '▼';
+        dnBtn.disabled = idx === selCon.timetable.length - 1;
+        dnBtn.addEventListener('click', () => {
+          const next = [...selCon.timetable];
+          [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+          saveTimetable(next);
+        });
+        stopRow.appendChild(dnBtn);
+
+        const rmBtn = document.createElement('button');
+        rmBtn.className = 'btn';
+        rmBtn.style.cssText = 'padding:1px 6px;font-size:10px;color:#ff6b81;';
+        rmBtn.textContent = '✕';
+        rmBtn.addEventListener('click', () => {
+          const next = selCon.timetable.filter((_, i) => i !== idx);
+          saveTimetable(next);
+        });
+        stopRow.appendChild(rmBtn);
+
+        stopsWrap.appendChild(stopRow);
+      });
+    }
+    ttCard.appendChild(stopsWrap);
+
+    // One-click "+ Add Station to Route" Picker (lists every designated station with link status!)
+    const addLbl = document.createElement('div');
+    addLbl.style.cssText = 'color:#94a3b8;font-size:10px;font-weight:800;margin-bottom:5px;letter-spacing:0.5px;';
+    addLbl.textContent = 'ADD STATION TO ROUTE (DIRECTION-AGNOSTIC BI-DIRECTIONAL RAIL):';
+    ttCard.appendChild(addLbl);
+
+    const addGrid = document.createElement('div');
+    addGrid.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
+    for (const sb of allStations) {
+      const k = tileKey(sb.gx, sb.gz);
+      const linked = isStationConnected(sb);
+      const sbMode = sb.stationTransferMode ?? 'load';
+      const addBtn = document.createElement('button');
+      addBtn.className = 'btn';
+      addBtn.style.cssText = `padding:5px 8px;font-size:11px;display:flex;align-items:center;gap:5px;border-color:${
+        linked ? '#2e4a44' : '#334155'
+      };background:#151d27;`;
+      addBtn.innerHTML = `
+        <span style="color:#b8e617;font-weight:900">+</span>
+        <span style="font-weight:800;color:#eceff2">${sb.stationName ?? k}</span>
+        <span style="color:${sbMode === 'load' ? '#b8e617' : '#18d8c0'};font-size:10px">[${sbMode.toUpperCase()}]</span>
+        <span style="color:${linked ? '#18d8c0' : '#f59e0b'};font-size:9px">${linked ? 'LINKED' : 'NO RAIL'}</span>
+      `;
+      addBtn.addEventListener('click', () => {
+        saveTimetable([...selCon.timetable, { stationKey: k, action: 'station' }]);
+      });
+      addGrid.appendChild(addBtn);
+    }
+    ttCard.appendChild(addGrid);
+
+    const hint = document.createElement('p');
+    hint.className = 'recipe-meta';
+    hint.style.cssText = 'margin-top:8px;margin-bottom:0;font-size:10px;';
+    hint.textContent =
+      'Bi-directional Maglev routing: trains enter & depart any TS-01 station from either end automatically (push-pull reversing included — no giant loops needed).';
+    ttCard.appendChild(hint);
+
+    parent.appendChild(ttCard);
   }
 
   private renderShieldGeneratorPanel(parent: HTMLElement, b: BuildingEntity, state: WorldState): void {

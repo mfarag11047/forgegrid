@@ -164,6 +164,7 @@ export function migrateAndValidateSaveEnvelope(
   if (!Array.isArray(state.ziplines)) state.ziplines = [];
   if (!Array.isArray(state.railSegments)) state.railSegments = [];
   if (!Array.isArray(state.trainCars)) state.trainCars = [];
+  if (!Array.isArray(state.trainConsists)) state.trainConsists = [];
   if (!Array.isArray(state.clusterCharges)) state.clusterCharges = [];
   if (!Array.isArray(state.artilleryShells)) state.artilleryShells = [];
   if (!Array.isArray(state.strategicMissiles)) state.strategicMissiles = [];

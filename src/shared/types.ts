@@ -184,6 +184,76 @@ export interface TrainCarEntity {
   facingSign: 1 | -1;
   teamId?: TeamId;
   consistId?: string;
+  /** Solid freight stored inside TR-02 Solid Cargo Cars */
+  cargoItems?: Partial<Record<ItemId, number>>;
+  /** Pressurized fluids stored inside TR-03 Liquid Tanker Cars (m³) */
+  cargoFluids?: Partial<Record<ItemId, number>>;
+  /** Live 0..1 roof sliding hatch open factor for TR-02 when docking at TS-01 */
+  hatchOpen?: number;
+}
+
+export interface TrainTimetableStop {
+  /** Building tileKey(gx, gz) of the target TS-01 Maglev Freight Station */
+  stationKey: string;
+  /** Override transfer mode at this stop, or 'station' to obey the station's own LOAD/UNLOAD switch */
+  action?: 'station' | 'load' | 'unload';
+}
+
+export interface TrainPathStep {
+  segId: string;
+  /** +1 traverses start->end, -1 traverses end->start */
+  dirSign: 1 | -1;
+  lengthM: number;
+}
+
+export type TrainConsistStatus =
+  | 'idle'
+  | 'en_route'
+  | 'docking'
+  | 'loading'
+  | 'unloading'
+  | 'no_path'
+  | 'no_power'
+  | 'no_loco';
+
+/** An individual designated connected train consist (TRAIN-01, TRAIN-02, ...) with Satisfactory-style timetable. */
+export interface TrainConsistEntity {
+  id: string;
+  trainNumber: number;
+  name: string;
+  autopilot: boolean;
+  timetable: TrainTimetableStop[];
+  currentStopIndex: number;
+  status: TrainConsistStatus;
+  statusMessage: string;
+  speedMps: number;
+  /** Ordered rail path steps toward the active destination station */
+  path: TrainPathStep[];
+  pathStepIndex: number;
+  /** Distance (meters) traveled along path[pathStepIndex] by the consist's reference center */
+  distAlongStepM: number;
+  /** Target stop distance along the final path step (aligns freight car directly under TS-01 crane!) */
+  targetStopDistM: number;
+  /** Remaining seconds in active crane loading/unloading dock cycle */
+  dockTimerSec: number;
+  /** Total duration of active dock cycle (for 0..1 crane animation progress) */
+  dockDurationSec: number;
+  /** True once cargo transfer has executed at the peak of the crane cycle */
+  dockTransferApplied?: boolean;
+  /** Station tileKey where this consist is currently docked */
+  dockedStationKey?: string;
+  /** Ordered list of car IDs in physical chain order (from front to rear along initial rail) */
+  carOrder: string[];
+  /** Signed cumulative offsets (m) from consist reference point to each car in carOrder */
+  carOffsetsM: number[];
+  /** Relative orientation of each car (+1 aligned with chain forward, -1 flipped vs chain forward) */
+  carChainFlip: Array<1 | -1>;
+  /** Reference car position history along the traversed rail chain so trailing cars follow curves seamlessly */
+  trail: Array<{ segId: string; dirSign: 1 | -1; lengthM: number }>;
+  /** Distance along the last entry of `trail` where the consist reference point currently sits */
+  trailHeadDistM: number;
+  /** Current chain travel direction along `trail` (+1 forward along carOrder, -1 reversed push-pull) */
+  chainDirSign: 1 | -1;
 }
 
 export interface DeployedClusterCharge {
@@ -508,6 +578,18 @@ export interface BuildingEntity {
   shieldBlockedCount?: number;
   /** Optional explicit world Y seating height for elevated roof-mounted structures (e.g. Pinwheel wing CIWS-01 at y = 30.5m) */
   baseYOverride?: number;
+  /** Designated station index (1, 2, 3...) for TS-01 Maglev Freight Stations */
+  stationNumber?: number;
+  /** Editable designated station name (e.g. 'STATION-01', 'IRON-OUTPOST') */
+  stationName?: string;
+  /** Freight transfer direction when a train docks at this TS-01 station ('load' or 'unload') */
+  stationTransferMode?: 'load' | 'unload';
+  /** Live 0..1 overhead crane loading/unloading animation phase for TS-01 */
+  stationDockProgress?: number;
+  /** Active transfer direction while a train is docked at this TS-01 station */
+  stationDockAction?: 'load' | 'unload' | null;
+  /** Consist ID currently docked at this TS-01 station */
+  stationDockedConsistId?: string;
 }
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
@@ -717,6 +799,8 @@ export interface WorldState {
   railSegments: RailSegmentEntity[];
   /** Placed TR-01 / TR-02 / TR-03 Maglev Train cars snapped onto the rail network */
   trainCars: TrainCarEntity[];
+  /** Individual designated connected train consists (TRAIN-01, TRAIN-02...) with automatic delivery timetables */
+  trainConsists: TrainConsistEntity[];
   clusterCharges: DeployedClusterCharge[];
   /** Airborne ballistic artillery shells fired by HT-155 Batteries */
   artilleryShells: ArtilleryShellEntity[];
@@ -928,6 +1012,32 @@ export type GameCommand =
       playerId: string;
       teamId: TeamId;
       raidersOnly?: boolean;
+    }
+  | {
+      type: 'SET_STATION_CONFIG';
+      playerId: string;
+      gx: number;
+      gz: number;
+      stationName?: string;
+      transferMode?: 'load' | 'unload';
+    }
+  | {
+      type: 'SET_TRAIN_SCHEDULE';
+      playerId: string;
+      consistId: string;
+      name?: string;
+      autopilot?: boolean;
+      timetable?: TrainTimetableStop[];
+      skipToNextStop?: boolean;
+    }
+  | {
+      type: 'TRANSFER_STATION_CARGO';
+      playerId: string;
+      gx: number;
+      gz: number;
+      direction: 'deposit' | 'take';
+      itemId: ItemId;
+      amount: number;
     };
 
 export interface CommandResult {
