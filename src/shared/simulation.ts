@@ -278,6 +278,22 @@ export class FactorySimulation {
     if (!Array.isArray(this.state.trainConsists)) {
       this.state.trainConsists = [];
     }
+    for (const b of Object.values(this.state.buildings)) {
+      if (b.type === 'train_station') {
+        if (!Array.isArray(b.storageSlots) || b.storageSlots.length < STORAGE_SLOT_COUNT) {
+          b.storageSlots = Array.from({ length: STORAGE_SLOT_COUNT }, (_, i) => b.storageSlots?.[i] ?? null);
+        }
+        // Migrate any legacy inputs/outputs solid buffers cleanly into the 24-slot station storage grid
+        for (const buf of [b.inputs, b.outputs]) {
+          for (const [id, amt] of Object.entries(buf)) {
+            if (amt && amt > 0 && ITEMS[id as ItemId]?.form === 'SOLID') {
+              const moved = this.insertIntoStorageSlots(b, id as ItemId, amt);
+              if (moved > 0) this.removeItem(buf, id as ItemId, moved);
+            }
+          }
+        }
+      }
+    }
     ensureStationDesignations(this.state);
     if (this.state.trainCars.length > 0) {
       syncTrainConsists(this.state);
@@ -331,7 +347,9 @@ export class FactorySimulation {
   }
 
   private createEmptyStorageSlots(type: BuildingType): Array<ItemStack | null> {
-    return type === 'storage' ? Array.from({ length: STORAGE_SLOT_COUNT }, () => null) : [];
+    return type === 'storage' || type === 'train_station'
+      ? Array.from({ length: STORAGE_SLOT_COUNT }, () => null)
+      : [];
   }
 
   private getUescCallbacks(): UescCommanderCallbacks {
@@ -1863,7 +1881,9 @@ export class FactorySimulation {
       case 'TAKE_STORAGE_SLOT': {
         const p = this.state.players[cmd.playerId];
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
-        if (!p || !b || b.type !== 'storage') return { ok: false, message: 'Invalid storage crate' };
+        if (!p || !b || (b.type !== 'storage' && b.type !== 'train_station')) {
+          return { ok: false, message: 'Invalid storage unit' };
+        }
         const slot = b.storageSlots[cmd.slotIndex];
         if (!slot || slot.count <= 0) return { ok: false, message: 'Slot is empty' };
         this.addItem(p.inventory, slot.item, slot.count);
@@ -1875,7 +1895,9 @@ export class FactorySimulation {
       case 'TAKE_ALL_STORAGE': {
         const p = this.state.players[cmd.playerId];
         const b = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
-        if (!p || !b || b.type !== 'storage') return { ok: false, message: 'Invalid storage crate' };
+        if (!p || !b || (b.type !== 'storage' && b.type !== 'train_station')) {
+          return { ok: false, message: 'Invalid storage unit' };
+        }
         let totalTaken = 0;
         for (let i = 0; i < b.storageSlots.length; i++) {
           const slot = b.storageSlots[i];
@@ -1887,7 +1909,7 @@ export class FactorySimulation {
         }
         return totalTaken > 0
           ? { ok: true, message: `Collected ${totalTaken} item(s)` }
-          : { ok: false, message: 'Crate is empty' };
+          : { ok: false, message: 'Storage is empty' };
       }
 
       case 'INSERT_INTO_BUILDING': {
@@ -1898,9 +1920,12 @@ export class FactorySimulation {
         const amt = Math.min(have, cmd.amount);
         if (amt <= 0) return { ok: false, message: 'Not enough items' };
 
-        if (b.type === 'storage') {
+        if (b.type === 'storage' || b.type === 'train_station') {
+          if (ITEMS[cmd.item]?.form !== 'SOLID') {
+            return { ok: false, message: 'Only solid freight fits in the Solid Storage Vault' };
+          }
           const inserted = this.insertIntoStorageSlots(b, cmd.item, amt);
-          if (inserted <= 0) return { ok: false, message: 'Storage crate is full' };
+          if (inserted <= 0) return { ok: false, message: 'Solid storage vault is full' };
           this.removeItem(p.inventory, cmd.item, inserted);
           return { ok: true, message: `Stored ${inserted}x ${itemLabel(cmd.item)}` };
         }
@@ -2575,27 +2600,21 @@ export class FactorySimulation {
         const qty = Math.max(1, Math.floor(cmd.amount));
         if (cmd.direction === 'deposit') {
           const have = p.inventory[cmd.itemId] ?? 0;
-          const totalIn = Object.values(b.inputs).reduce<number>((s, n) => s + (n ?? 0), 0);
-          const room = Math.max(0, STATION_SOLID_CAPACITY - totalIn);
-          const move = Math.min(have, qty, room);
-          if (move <= 0) return { ok: false, message: room <= 0 ? 'Station freight vault full' : 'No items to deposit' };
+          const move = this.insertIntoStorageSlots(b, cmd.itemId, Math.min(have, qty));
+          if (move <= 0) return { ok: false, message: have <= 0 ? 'No items to deposit' : 'Station solid vault full' };
           this.removeItem(p.inventory, cmd.itemId, move);
-          this.addItem(b.inputs, cmd.itemId, move);
-          return { ok: true, message: `Loaded ${move}× ${itemLabel(cmd.itemId)} into ${b.stationName ?? 'TS-01'}` };
+          return { ok: true, message: `Stored ${move}× ${itemLabel(cmd.itemId)} in ${b.stationName ?? 'TS-01'}` };
         } else {
-          // Take from outputs first, then inputs
           let remaining = qty;
-          const fromOut = Math.min(remaining, b.outputs[cmd.itemId] ?? 0);
-          if (fromOut > 0) {
-            this.removeItem(b.outputs, cmd.itemId, fromOut);
-            this.addItem(p.inventory, cmd.itemId, fromOut);
-            remaining -= fromOut;
-          }
-          const fromIn = Math.min(remaining, b.inputs[cmd.itemId] ?? 0);
-          if (fromIn > 0) {
-            this.removeItem(b.inputs, cmd.itemId, fromIn);
-            this.addItem(p.inventory, cmd.itemId, fromIn);
-            remaining -= fromIn;
+          for (let i = 0; i < b.storageSlots.length && remaining > 0; i++) {
+            const slot = b.storageSlots[i];
+            if (slot && slot.item === cmd.itemId && slot.count > 0) {
+              const take = Math.min(remaining, slot.count);
+              slot.count -= take;
+              if (slot.count <= 0) b.storageSlots[i] = null;
+              this.addItem(p.inventory, cmd.itemId, take);
+              remaining -= take;
+            }
           }
           const moved = qty - remaining;
           if (moved <= 0) return { ok: false, message: 'Nothing to take from station' };
@@ -3348,7 +3367,10 @@ export class FactorySimulation {
       } else if (b.type === 'shield_generator') {
         this.tickShieldGenerator(b, dt);
       } else if (b.type === 'train_station') {
-        this.tryPushOutput(b);
+        // In UNLOAD mode, push stored solid freight out through BOTH opposite-side Green Belt OUT ports!
+        if ((b.stationTransferMode ?? 'load') === 'unload') {
+          this.tickStorage(b);
+        }
       }
     }
 
@@ -3616,21 +3638,23 @@ export class FactorySimulation {
     const liquidCars = cars.filter((c) => c.carType === 'train_liquid_car');
 
     if (action === 'load') {
-      // 1. Transfer solid items from station.inputs -> TR-02 Solid Cargo Cars
+      // 1. Transfer solid items from station 24-slot Solid Storage Vault -> TR-02 Solid Cargo Cars
       for (const car of solidCars) {
         if (!car.cargoItems) car.cargoItems = {};
         let carTotal = Object.values(car.cargoItems).reduce<number>((s, n) => s + (n ?? 0), 0);
-        for (const [itemId, amt] of Object.entries(station.inputs)) {
-          if (!amt || amt <= 0) continue;
+        for (let si = 0; si < station.storageSlots.length; si++) {
+          const slot = station.storageSlots[si];
+          if (!slot || slot.count <= 0) continue;
           const room = Math.max(0, TRAIN_SOLID_CAR_CAPACITY - carTotal);
           if (room <= 0) break;
-          const move = Math.min(amt, room);
-          this.removeItem(station.inputs, itemId as ItemId, move);
-          this.addItem(car.cargoItems, itemId as ItemId, move);
+          const move = Math.min(slot.count, room);
+          slot.count -= move;
+          if (slot.count <= 0) station.storageSlots[si] = null;
+          this.addItem(car.cargoItems, slot.item, move);
           carTotal += move;
         }
       }
-      // 2. Transfer fluids from station.fluidBuffers -> TR-03 Liquid Tanker Cars
+      // 2. Transfer fluids from station Pressurized Fluid Tank -> TR-03 Liquid Tanker Cars
       for (const car of liquidCars) {
         if (!car.cargoFluids) car.cargoFluids = {};
         let carTotal = Object.values(car.cargoFluids).reduce<number>((s, n) => s + (n ?? 0), 0);
@@ -3648,21 +3672,18 @@ export class FactorySimulation {
       }
     } else {
       // UNLOAD:
-      // 1. Transfer solid items from TR-02 Solid Cargo Cars -> station.outputs (feeds green Belt OUT!)
-      let stTotal = Object.values(station.outputs).reduce<number>((s, n) => s + (n ?? 0), 0);
+      // 1. Transfer solid items from TR-02 Solid Cargo Cars -> station 24-slot Solid Storage Vault (feeds opposite-side Belt OUT!)
       for (const car of solidCars) {
         if (!car.cargoItems) continue;
         for (const [itemId, amt] of Object.entries(car.cargoItems)) {
           if (!amt || amt <= 0) continue;
-          const room = Math.max(0, STATION_SOLID_CAPACITY - stTotal);
-          if (room <= 0) break;
-          const move = Math.min(amt, room);
-          this.removeItem(car.cargoItems, itemId as ItemId, move);
-          this.addItem(station.outputs, itemId as ItemId, move);
-          stTotal += move;
+          const moved = this.insertIntoStorageSlots(station, itemId as ItemId, amt);
+          if (moved > 0) {
+            this.removeItem(car.cargoItems, itemId as ItemId, moved);
+          }
         }
       }
-      // 2. Transfer fluids from TR-03 Liquid Tanker Cars -> station.fluidBuffers (feeds green Pipe OUT!)
+      // 2. Transfer fluids from TR-03 Liquid Tanker Cars -> station Pressurized Fluid Tank (feeds opposite-side Pipe OUT!)
       let stFluidTotal = Object.values(station.fluidBuffers).reduce<number>((s, n) => s + (n ?? 0), 0);
       for (const car of liquidCars) {
         if (!car.cargoFluids) continue;
@@ -6488,10 +6509,7 @@ export class FactorySimulation {
     if (target.type === 'train_station') {
       if ((target.stationTransferMode ?? 'load') !== 'load') return false;
       if (ITEMS[item]?.form !== 'SOLID') return false;
-      const totalIn = Object.values(target.inputs).reduce<number>((s, n) => s + (n ?? 0), 0);
-      if (totalIn >= STATION_SOLID_CAPACITY) return false;
-      this.addItem(target.inputs, item, 1);
-      return true;
+      return this.insertIntoStorageSlots(target, item, 1) === 1;
     }
 
     if (target.type === 'biomass_burner' || target.type === 'coal_generator' || target.type === 'fission_reactor') {

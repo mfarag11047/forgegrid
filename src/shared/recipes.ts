@@ -760,8 +760,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     faction: 'TRAXUS',
     category: 'logistics',
     tier: 3,
-    specs: '50 MW • 8×9 Portal • Built-in 18m Rail & Crane',
-    shortDesc: 'Monumental drive-through Maglev Freight Terminal with overhead cargo lifting arm, 2 Belt + 2 Pipe ports, and snap-ready built-in rail.',
+    specs: '50 MW • 9×9 Portal • Dual-Side Solid Vault & Fluid Tank (2+2 Belt, 2+2 Pipe)',
+    shortDesc: 'Monumental drive-through Maglev Freight Terminal with overhead cargo lifting arm, opposite-side Belt IN/OUT & Pipe IN/OUT ports, dedicated Solid Vault & Fluid Tank, and snap-ready built-in rail.',
     color: '#b8e617',
     costs: [
       { item: 'part_trax_beam', amount: 18 },
@@ -1560,7 +1560,7 @@ export const BUILDING_FOOTPRINTS: Record<BuildingType, BuildingFootprint> = {
   merger: { width: 1, depth: 1 },
   pipe: { width: 1, depth: 1 },
   train_track: { width: 2, depth: 4 },
-  train_station: { width: 8, depth: 9 },
+  train_station: { width: 9, depth: 9 },
   train_locomotive: { width: 2, depth: 6 },
   train_solid_car: { width: 2, depth: 6 },
   train_liquid_car: { width: 2, depth: 6 },
@@ -1641,10 +1641,16 @@ export const BUILDING_PORTS: Record<BuildingType, readonly BuildingPortSlot[]> =
   pipe: [],
   train_track: [],
   train_station: [
+    // LEFT WING (INBOUND — Orange): Solid Freight Vault (2× Belt IN) + Fluid Storage Tank (2× Pipe IN)
     { side: 'left', lx: 0, lz: 2, kind: 'in', media: 'belt' },
-    { side: 'left', lx: 0, lz: 3, kind: 'out', media: 'belt' },
+    { side: 'left', lx: 0, lz: 3, kind: 'in', media: 'belt' },
     { side: 'left', lx: 0, lz: 5, kind: 'in', media: 'pipe' },
-    { side: 'left', lx: 0, lz: 6, kind: 'out', media: 'pipe' },
+    { side: 'left', lx: 0, lz: 6, kind: 'in', media: 'pipe' },
+    // RIGHT WING (OPPOSITE SIDE, OUTBOUND — Green): Solid Freight Vault (2× Belt OUT) + Fluid Storage Tank (2× Pipe OUT)
+    { side: 'right', lx: 8, lz: 2, kind: 'out', media: 'belt' },
+    { side: 'right', lx: 8, lz: 3, kind: 'out', media: 'belt' },
+    { side: 'right', lx: 8, lz: 5, kind: 'out', media: 'pipe' },
+    { side: 'right', lx: 8, lz: 6, kind: 'out', media: 'pipe' },
   ],
   train_locomotive: [],
   train_solid_car: [],

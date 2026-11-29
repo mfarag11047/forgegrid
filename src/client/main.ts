@@ -1117,9 +1117,14 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   if (yardGen) yardGen.fluidBuffers.fld_hyperfuel = 50;
   const st1Bld = liveYardState.buildings[st1Key];
   if (st1Bld) {
-    st1Bld.inputs.ore_ferrite = 300;
-    st1Bld.inputs.part_deimos_plate = 120;
-    st1Bld.fluidBuffers.fld_coolant = 450;
+    // Seed 24-slot Solid Freight Vault & 2,400 m³ Pressurized Fluid Tank so station storage inventory is immediately rich & live!
+    st1Bld.storageSlots[0] = { item: 'ore_ferrite', count: 50 };
+    st1Bld.storageSlots[1] = { item: 'ore_ferrite', count: 50 };
+    st1Bld.storageSlots[2] = { item: 'ore_ferrite', count: 50 };
+    st1Bld.storageSlots[3] = { item: 'part_deimos_plate', count: 50 };
+    st1Bld.storageSlots[4] = { item: 'part_deimos_plate', count: 50 };
+    st1Bld.storageSlots[5] = { item: 'part_cond_cable', count: 40 };
+    st1Bld.fluidBuffers.fld_coolant = 650;
   }
 
   // Snap TR-02 Solid Cargo Car dead-center inside TS-01 under the overhead loading crane

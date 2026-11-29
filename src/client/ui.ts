@@ -428,6 +428,7 @@ export class GameUI {
   private toastTimer: number | null = null;
   private inspectedTile: { gx: number; gz: number } | null = null;
   private selectedTrainConsistId: string | null = null;
+  private activeStationTab: 'storage' | 'schedule' = 'storage';
   private craftOpen = false;
   /** Remembers whichever terminal view ('inventory' | 'map') the player was on last across toggles */
   private activeHubTab: RunnerHubTab = 'inventory';
@@ -1061,6 +1062,7 @@ export class GameUI {
 
   public openTrainConsistInspector(consistId: string, state: WorldState): boolean {
     this.selectedTrainConsistId = consistId;
+    this.activeStationTab = 'schedule';
     const con = (state.trainConsists ?? []).find((c) => c.id === consistId);
     const segs = state.railSegments ?? [];
     const stations = Object.values(state.buildings).filter((b) => b.type === 'train_station');
@@ -2676,8 +2678,9 @@ export class GameUI {
           ? {
               stName: b.stationName,
               stMode: b.stationTransferMode,
+              stTab: this.activeStationTab,
               dockAct: b.stationDockAction,
-              dockPct: Math.round((b.stationDockProgress ?? 0) * 20),
+              dockActive: (b.stationDockProgress ?? 0) > 0.001 && Boolean(b.stationDockAction),
               dockId: b.stationDockedConsistId,
               selCon: this.selectedTrainConsistId,
               stations: Object.values(state.buildings)
@@ -2689,7 +2692,6 @@ export class GameUI {
                 nm: c.name,
                 ap: c.autopilot,
                 st: c.status,
-                msg: c.statusMessage,
                 idx: c.currentStopIndex,
                 tt: c.timetable,
                 cars: c.carOrder.length,
@@ -2723,7 +2725,7 @@ export class GameUI {
 
     // Update live progress/burn bars in-place without rebuilding DOM while user clicks slots
     if (sig === this.lastInspectorSig && this.inspectorBody.children.length > 0) {
-      this.updateInspectorLiveBars(b);
+      this.updateInspectorLiveBars(b, state);
       return;
     }
     this.lastInspectorSig = sig;
@@ -2912,7 +2914,26 @@ export class GameUI {
     this.applyModalFocus();
   }
 
-  private updateInspectorLiveBars(b: BuildingEntity): void {
+  private updateInspectorLiveBars(b: BuildingEntity, state?: WorldState): void {
+    if (b.type === 'train_station') {
+      const dockFill = this.inspectorBody.querySelector<HTMLElement>('[data-live-station-dock-fill]');
+      const dockPctEl = this.inspectorBody.querySelector<HTMLElement>('[data-live-station-dock-pct]');
+      if (dockFill && dockPctEl) {
+        const dockPct = Math.round((b.stationDockProgress ?? 0) * 100);
+        dockFill.style.width = `${dockPct}%`;
+        dockPctEl.textContent = `${dockPct}%`;
+      }
+      if (state?.trainConsists) {
+        for (const con of state.trainConsists) {
+          const msgEl = this.inspectorBody.querySelector<HTMLElement>(`[data-live-consist-msg="${con.id}"]`);
+          if (msgEl && msgEl.textContent !== con.statusMessage) {
+            msgEl.textContent = con.statusMessage;
+          }
+        }
+      }
+      return;
+    }
+
     const fill = this.inspectorBody.querySelector<HTMLElement>('[data-live-fill]');
     const label = this.inspectorBody.querySelector<HTMLElement>('[data-live-label]');
     if (!fill || !label) return;
@@ -5403,121 +5424,238 @@ export class GameUI {
       dockBanner.innerHTML = `
         <div style="display:flex;justify-content:space-between;color:#b8e617;font-weight:800;margin-bottom:4px">
           <span>⚡ CRANE ${b.stationDockAction.toUpperCase()}ING — ${dockedCon?.name ?? 'MAGLEV CONSIST'}</span>
-          <span>${dockPct}%</span>
+          <span data-live-station-dock-pct>${dockPct}%</span>
         </div>
         <div style="height:5px;background:#0f1720;overflow:hidden">
-          <div style="height:100%;width:${dockPct}%;background:#b8e617"></div>
+          <div data-live-station-dock-fill style="height:100%;width:${dockPct}%;background:#b8e617"></div>
         </div>
       `;
       stCard.appendChild(dockBanner);
     }
 
-    // Live Station Solid & Fluid Freight Buffers
-    const solidInEntries = Object.entries(b.inputs).filter(([, n]) => (n ?? 0) > 0);
-    const solidOutEntries = Object.entries(b.outputs).filter(([, n]) => (n ?? 0) > 0);
-    const totalIn = solidInEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
-    const totalOut = solidOutEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
+    // Station Storage summary counts for tab badges
+    const slots = b.storageSlots ?? [];
+    const usedSlots = slots.filter((s) => s !== null && s.count > 0).length;
+    const totalSolidItems = slots.reduce((sum, s) => sum + (s?.count ?? 0), 0);
+    const maxSolidItems = STORAGE_SLOT_COUNT * STORAGE_STACK_SIZE;
     const fluidEntries = Object.entries(b.fluidBuffers).filter(([, n]) => (n ?? 0) > 0.05);
     const totalFluid = fluidEntries.reduce((s, [, n]) => s + (n ?? 0), 0);
 
-    const bufRow = document.createElement('div');
-    bufRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;';
+    // Crisp 2-Tab Switcher inside TS-01 Console: 01 STATION STORAGE & I/O | 02 TRAIN ROSTER & TIMETABLES
+    const tabBar = document.createElement('div');
+    tabBar.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;';
 
-    const solidBox = document.createElement('div');
-    solidBox.style.cssText = 'background:#0c1016;border:1px solid #222d3a;padding:7px;';
-    const activeSolidEntries = stMode === 'load' ? solidInEntries : solidOutEntries;
-    const altSolidEntries = stMode === 'load' ? solidOutEntries : solidInEntries;
-    solidBox.innerHTML = `
-      <div style="color:#94a3b8;font-weight:800;margin-bottom:4px">
-        SOLID VAULT (${stMode === 'load' ? `LOAD IN: ${totalIn}` : `UNLOAD OUT: ${totalOut}`} / ${STATION_SOLID_CAPACITY})
-      </div>
-    `;
-    const solidChips = document.createElement('div');
-    solidChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px;';
-    const allStoredSolids = [...activeSolidEntries, ...altSolidEntries];
-    if (allStoredSolids.length === 0) {
-      solidChips.innerHTML = '<span style="color:#64748b">Empty — connect Belt IN/OUT or deposit below</span>';
-    } else {
-      for (const [id, cnt] of allStoredSolids.slice(0, 6)) {
-        const chip = document.createElement('button');
-        chip.className = 'mini-item-chip';
-        chip.style.cssText = 'cursor:pointer;border:1px solid #334155;background:#161e29;color:#eceff2;';
-        chip.title = 'Click to take up to 50 into inventory';
-        chip.innerHTML = `<img src="${getItemIcon(id as ItemId)}" alt="" />${ITEMS[id as ItemId]?.name ?? id} <strong>×${cnt}</strong>`;
-        chip.addEventListener('click', () => {
-          const res = this.transport.sendCommand({
-            type: 'TRANSFER_STATION_CARGO',
-            playerId: this.transport.localPlayerId,
-            gx: b.gx,
-            gz: b.gz,
-            direction: 'take',
-            itemId: id as ItemId,
-            amount: 50,
-          });
-          if (res.message) this.showToast(res.message);
-          refresh();
-        });
-        solidChips.appendChild(chip);
-      }
-    }
-    solidBox.appendChild(solidChips);
+    const storageTabBtn = document.createElement('button');
+    storageTabBtn.className = 'btn';
+    storageTabBtn.style.cssText =
+      this.activeStationTab === 'storage'
+        ? 'background:#192630;color:#b8e617;border:1px solid #b8e617;font-weight:900;padding:7px 8px;font-size:11px;'
+        : 'background:#0f141b;color:#94a3b8;border:1px solid #263140;padding:7px 8px;font-size:11px;';
+    storageTabBtn.textContent = `01 STATION STORAGE (${usedSlots}/${STORAGE_SLOT_COUNT} • ${Math.round(totalFluid)}m³)`;
+    storageTabBtn.addEventListener('click', () => {
+      this.activeStationTab = 'storage';
+      refresh();
+    });
 
-    // Quick manual deposit from player's inventory (super convenient for testing or manual seeding!)
-    const player = state.players[this.transport.localPlayerId];
-    const solidInv = Object.entries(player?.inventory ?? {})
-      .filter(([id, n]) => (n ?? 0) > 0 && ITEMS[id as ItemId]?.form === 'SOLID')
-      .slice(0, 4);
-    if (solidInv.length > 0 && stMode === 'load') {
-      const depRow = document.createElement('div');
-      depRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;border-top:1px solid #1e293b;padding-top:5px;';
-      for (const [id, n] of solidInv) {
-        const btn = document.createElement('button');
-        btn.style.cssText =
-          'background:#1a2433;border:1px solid #3b4b63;color:#b8e617;font-size:10px;padding:2px 6px;cursor:pointer;font-family:Consolas,monospace;';
-        btn.textContent = `+${Math.min(50, n ?? 0)} ${ITEMS[id as ItemId]?.name.split(' ')[0] ?? id}`;
-        btn.addEventListener('click', () => {
-          const res = this.transport.sendCommand({
-            type: 'TRANSFER_STATION_CARGO',
-            playerId: this.transport.localPlayerId,
-            gx: b.gx,
-            gz: b.gz,
-            direction: 'deposit',
-            itemId: id as ItemId,
-            amount: 50,
-          });
-          if (res.message) this.showToast(res.message);
-          refresh();
-        });
-        depRow.appendChild(btn);
-      }
-      solidBox.appendChild(depRow);
-    }
+    const schedTabBtn = document.createElement('button');
+    schedTabBtn.className = 'btn';
+    schedTabBtn.style.cssText =
+      this.activeStationTab === 'schedule'
+        ? 'background:#14282b;color:#18d8c0;border:1px solid #18d8c0;font-weight:900;padding:7px 8px;font-size:11px;'
+        : 'background:#0f141b;color:#94a3b8;border:1px solid #263140;padding:7px 8px;font-size:11px;';
+    schedTabBtn.textContent = `02 TRAIN ROSTER & TIMETABLES (${allConsists.length})`;
+    schedTabBtn.addEventListener('click', () => {
+      this.activeStationTab = 'schedule';
+      refresh();
+    });
 
-    const fluidBox = document.createElement('div');
-    fluidBox.style.cssText = 'background:#0c1016;border:1px solid #222d3a;padding:7px;';
-    fluidBox.innerHTML = `
-      <div style="color:#18d8c0;font-weight:800;margin-bottom:4px">
-        FLUID TANK (${Math.round(totalFluid)} / ${STATION_FLUID_CAPACITY} m³)
-      </div>
-      ${
-        fluidEntries.length === 0
-          ? '<span style="color:#64748b">Empty — connect Pipe IN/OUT on rear vault</span>'
-          : fluidEntries
-              .map(
-                ([fid, amt]) =>
-                  `<div style="color:#eceff2;margin-top:2px">● ${ITEMS[fid as ItemId]?.name ?? fid}: <strong style="color:#18d8c0">${Math.round(amt ?? 0)} m³</strong></div>`
-              )
-              .join('')
-      }
-    `;
-
-    bufRow.appendChild(solidBox);
-    bufRow.appendChild(fluidBox);
-    stCard.appendChild(bufRow);
+    tabBar.appendChild(storageTabBtn);
+    tabBar.appendChild(schedTabBtn);
+    stCard.appendChild(tabBar);
     parent.appendChild(stCard);
 
     // =========================================================================
-    // 2. INDIVIDUAL CONNECTED TRAIN ROSTER (TRAIN-01, TRAIN-02, ...)
+    // TAB 1: FULL VIEWABLE STATION STORAGE INVENTORY (24-SLOT SOLID VAULT + 2,400m³ FLUID TANK + I/O PORTS)
+    // =========================================================================
+    if (this.activeStationTab === 'storage') {
+      // Context banner explaining pickup vs offload state
+      const stateNote = document.createElement('div');
+      stateNote.style.cssText = `background:${stMode === 'load' ? '#162112' : '#102426'};border:1px solid ${
+        stMode === 'load' ? '#4d6b18' : '#1b6d66'
+      };padding:5px 8px;margin-bottom:6px;font-size:10.5px;color:${stMode === 'load' ? '#d4f57a' : '#7ef4e6'};`;
+      stateNote.innerHTML =
+        stMode === 'load'
+          ? '<strong>▲ STAGED FOR TRAIN PICKUP (LOAD MODE):</strong> Left-side <strong>Belt IN (×2)</strong> &amp; <strong>Pipe IN (×2)</strong> fill these storage vaults. Arriving trains load directly from this inventory.'
+          : '<strong>▼ OFFLOADED FROM TRAIN (UNLOAD MODE):</strong> Arriving trains deposit cargo here. Opposite-side <strong>Right Belt OUT (×2)</strong> &amp; <strong>Pipe OUT (×2)</strong> automatically feed your factory.';
+      parent.appendChild(stateNote);
+
+      // 1a. SOLID FREIGHT STORAGE VAULT (24-slot 6x4 Visual Grid!)
+      const solidPct = Math.min(100, (totalSolidItems / Math.max(1, maxSolidItems)) * 100);
+      const isSolidFull = totalSolidItems >= maxSolidItems;
+
+      const solidTop = document.createElement('div');
+      solidTop.className = 'storage-topbar';
+      solidTop.innerHTML = `
+        <div>
+          <div class="section-label" style="margin-bottom:2px">
+            SOLID FREIGHT VAULT // ${usedSlots} / ${STORAGE_SLOT_COUNT} SLOTS
+            ${isSolidFull ? '<span class="storage-full-pill">FULL</span>' : ''}
+          </div>
+          <div class="recipe-meta">${totalSolidItems.toLocaleString()} / ${maxSolidItems.toLocaleString()} items (${
+            stMode === 'load' ? 'Ready for pickup' : 'Ready for Belt OUT'
+          })</div>
+        </div>
+      `;
+      const takeAllBtn = document.createElement('button');
+      takeAllBtn.className = 'btn';
+      takeAllBtn.textContent = 'Take All';
+      takeAllBtn.disabled = totalSolidItems === 0;
+      takeAllBtn.addEventListener('click', () => {
+        const res = this.transport.sendCommand({
+          type: 'TAKE_ALL_STORAGE',
+          playerId: this.transport.localPlayerId,
+          gx: b.gx,
+          gz: b.gz,
+        });
+        if (res.message) this.showToast(res.message);
+        refresh();
+      });
+      solidTop.appendChild(takeAllBtn);
+      parent.appendChild(solidTop);
+
+      const solidProg = document.createElement('div');
+      solidProg.className = 'progress-bar';
+      solidProg.innerHTML = `<div class="progress-fill" style="width:${solidPct}%"></div>`;
+      parent.appendChild(solidProg);
+
+      const grid = document.createElement('div');
+      grid.className = 'inv-grid cols-6';
+      for (let i = 0; i < STORAGE_SLOT_COUNT; i++) {
+        const stack = slots[i] ?? null;
+        grid.appendChild(
+          this.createIconSlot({
+            index: i,
+            stack,
+            hint: 'Click to take stack into inventory',
+            onClick: stack
+              ? () => {
+                  const res = this.transport.sendCommand({
+                    type: 'TAKE_STORAGE_SLOT',
+                    playerId: this.transport.localPlayerId,
+                    gx: b.gx,
+                    gz: b.gz,
+                    slotIndex: i,
+                  });
+                  if (res.message) this.showToast(res.message);
+                  refresh();
+                }
+              : undefined,
+          })
+        );
+      }
+      parent.appendChild(grid);
+
+      // Clickable solid items from player's pack to manually deposit straight into the Solid Vault
+      const player = state.players[this.transport.localPlayerId];
+      const solidPlayerStacks = this.bagToStacks(player?.inventory ?? {}, PLAYER_INVENTORY_SLOTS, 'item').filter(
+        (s): s is ItemStack => s !== null && ITEMS[s.item]?.form === 'SOLID'
+      );
+      if (solidPlayerStacks.length > 0) {
+        const depLbl = document.createElement('div');
+        depLbl.className = 'section-label';
+        depLbl.style.marginTop = '7px';
+        depLbl.textContent = `DEPOSIT FROM YOUR PACK (CLICK ICON TO STORE UP TO ${STORAGE_STACK_SIZE})`;
+        parent.appendChild(depLbl);
+
+        const depGrid = document.createElement('div');
+        depGrid.className = 'inv-grid cols-6';
+        depGrid.style.maxHeight = '60px';
+        depGrid.style.overflowY = 'auto';
+        solidPlayerStacks.slice(0, 18).forEach((stack, idx) => {
+          depGrid.appendChild(
+            this.createIconSlot({
+              index: idx,
+              stack,
+              maxStack: ITEMS[stack.item]?.stackSize ?? STORAGE_STACK_SIZE,
+              disabled: isSolidFull,
+              hint: `Click to store up to ${STORAGE_STACK_SIZE} in station vault`,
+              onClick: () => {
+                const res = this.transport.sendCommand({
+                  type: 'INSERT_INTO_BUILDING',
+                  playerId: this.transport.localPlayerId,
+                  gx: b.gx,
+                  gz: b.gz,
+                  item: stack.item,
+                  amount: Math.min(stack.count, STORAGE_STACK_SIZE),
+                });
+                if (res.message) this.showToast(res.message);
+                refresh();
+              },
+            })
+          );
+        });
+        parent.appendChild(depGrid);
+      }
+
+      // 1b. PRESSURIZED FLUID STORAGE CONTAINER (2,400 m³ Bio-Teal Tank Gauge!)
+      const fluidPct = Math.min(100, (totalFluid / STATION_FLUID_CAPACITY) * 100);
+      const fluidCard = document.createElement('div');
+      fluidCard.style.cssText =
+        'background:#0c1319;border:1px solid #1c3b42;border-left:3px solid #18d8c0;padding:7px 9px;margin-top:8px;';
+      fluidCard.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+          <span style="color:#18d8c0;font-weight:900;font-size:11px;letter-spacing:0.5px">PRESSURIZED FLUID STORAGE CONTAINER</span>
+          <span style="color:#eceff2;font-weight:800;font-size:11px">${Math.round(totalFluid).toLocaleString()} / ${STATION_FLUID_CAPACITY.toLocaleString()} m³ (${Math.round(fluidPct)}%)</span>
+        </div>
+        <div style="height:8px;background:#081016;border:1px solid #1d3640;overflow:hidden;margin-bottom:7px">
+          <div style="height:100%;width:${fluidPct}%;background:linear-gradient(90deg,#0ea5a4,#18d8c0)"></div>
+        </div>
+      `;
+      if (fluidEntries.length === 0) {
+        fluidCard.innerHTML += `<div style="color:#64748b;font-size:11px">Container Empty — Connect Left Pipe IN (×2) for loading or Right Pipe OUT (×2) for unloading.</div>`;
+      } else {
+        const fList = document.createElement('div');
+        fList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+        for (const [fid, amt] of fluidEntries) {
+          const itemDef = ITEMS[fid as ItemId];
+          const chip = document.createElement('div');
+          chip.className = 'mini-item-chip';
+          chip.style.cssText = 'background:#112329;border:1px solid #1d5d61;color:#eceff2;padding:3px 7px;';
+          chip.innerHTML = `<img src="${getItemIcon(fid as ItemId)}" alt="" /><span>${itemDef?.name ?? fid}</span> <strong style="color:#18d8c0">${Math.round(amt ?? 0)} m³</strong>`;
+          fList.appendChild(chip);
+        }
+        fluidCard.appendChild(fList);
+      }
+      parent.appendChild(fluidCard);
+
+      // 1c. OPPOSITE-SIDE PORT TELEMETRY (LEFT INBOUND vs RIGHT OUTBOUND)
+      const worldPorts = getBuildingWorldPorts(b);
+      const leftPorts = worldPorts.filter((wp) => wp.slot.side === 'left');
+      const rightPorts = worldPorts.filter((wp) => wp.slot.side === 'right');
+
+      const ioCard = document.createElement('div');
+      ioCard.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:7px;font-size:10px;';
+      const renderSideCol = (title: string, color: string, list: typeof worldPorts) => {
+        const col = document.createElement('div');
+        col.style.cssText = `background:#0e131a;border:1px solid #222d3a;border-top:2px solid ${color};padding:5px 7px;`;
+        col.innerHTML = `<div style="color:${color};font-weight:900;margin-bottom:4px">${title}</div>`;
+        for (const wp of list) {
+          const nb = getBuildingAtTile(state.buildings, wp.outsideGx, wp.outsideGz);
+          const mediaLabel = wp.slot.media === 'pipe' ? 'PIPE' : 'BELT';
+          const statusTxt = nb ? `● ${BUILDINGS[nb.type].code}` : '○ OPEN';
+          const statusCol = nb ? '#b8e617' : '#64748b';
+          col.innerHTML += `<div style="display:flex;justify-content:space-between;color:#cbd5e1;margin-top:2px"><span>${mediaLabel} ${wp.slot.kind.toUpperCase()}</span><span style="color:${statusCol};font-weight:700">${statusTxt}</span></div>`;
+        }
+        return col;
+      };
+      ioCard.appendChild(renderSideCol('LEFT WING // INBOUND [IN]', '#ff6a13', leftPorts));
+      ioCard.appendChild(renderSideCol('RIGHT WING // OUTBOUND [OUT]', '#22c55e', rightPorts));
+      parent.appendChild(ioCard);
+      return;
+    }
+
+    // =========================================================================
+    // TAB 2: INDIVIDUAL CONNECTED TRAIN ROSTER (TRAIN-01, TRAIN-02, ...) & TIMETABLE
     // =========================================================================
     const rosterHeader = document.createElement('div');
     rosterHeader.className = 'section-label';
@@ -5585,7 +5723,7 @@ export class GameUI {
           <span style="color:#cbd5e1;font-size:10px">${compStr}</span>
           <span style="color:#94a3b8;font-size:10px">• ${con.timetable.length} STOP${con.timetable.length === 1 ? '' : 'S'}</span>
         </div>
-        <div style="color:${statusCol};font-size:11px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${con.statusMessage}</div>
+        <div data-live-consist-msg="${con.id}" style="color:${statusCol};font-size:11px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${con.statusMessage}</div>
       `;
       row.addEventListener('click', () => {
         this.selectedTrainConsistId = con.id;

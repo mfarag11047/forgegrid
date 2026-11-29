@@ -27807,17 +27807,13 @@ export class WorldRenderer {
       root.add(endPlug);
     }
 
-    // Right Platform Slab (+X: x = +1.92 .. +6.95, z = -9.0 .. +9.0)
-    const rightBaseSkirt = addShadowMesh(createRoundedBoxGeometry(5.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
-    rightBaseSkirt.position.set(4.48, 0.17, 0);
-    const rightDeck = addShadowMesh(createRoundedBoxGeometry(5.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
-    rightDeck.position.set(4.44, 0.50, 0);
-
-    // Left Platform Slab (-X: x = -8.95 .. -1.92, z = -9.0 .. +9.0 — seats Side Logistics Buffer Vault!)
-    const leftBaseSkirt = addShadowMesh(createRoundedBoxGeometry(7.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
-    leftBaseSkirt.position.set(-5.48, 0.17, 0);
-    const leftDeck = addShadowMesh(createRoundedBoxGeometry(7.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
-    leftDeck.position.set(-5.44, 0.50, 0);
+    // Symmetrical Left & Right Platform Slabs (-X: x = -8.95 .. -1.92, +X: x = +1.92 .. +8.95 — seats Opposite-Side Solid Vaults & Fluid Tanks!)
+    for (const sx of [-1, 1] as const) {
+      const baseSkirt = addShadowMesh(createRoundedBoxGeometry(7.16, 0.34, TRAIN_STATION_LENGTH_M, 0.05, 1), matteBlackMat);
+      baseSkirt.position.set(sx * 5.48, 0.17, 0);
+      const deckSlab = addShadowMesh(createRoundedBoxGeometry(7.0, 0.44, TRAIN_STATION_LENGTH_M - 0.24, 0.06, 1), concreteMat);
+      deckSlab.position.set(sx * 5.44, 0.50, 0);
+    }
 
     // Twin glowing Bio-Teal trench alignment light strips + Acid-Lime diagonal hazard safety bands along both deck edges!
     for (const sx of [-1, 1]) {
@@ -27837,11 +27833,11 @@ export class WorldRenderer {
       }
     }
 
-    // Crisp "BAY-01" stencil plaque embedded flush into the outer right concrete apron
-    const bayDecal = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), bayDeckMat);
+    // Crisp "BAY-01" stencil plaque embedded flush in the clear concrete corridor between the hazard strip & right fluid tank
+    const bayDecal = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.45), bayDeckMat);
     bayDecal.rotation.x = -Math.PI / 2;
     bayDecal.rotation.z = -Math.PI / 2;
-    bayDecal.position.set(5.15, 0.728, 5.15);
+    bayDecal.position.set(4.15, 0.728, 4.95);
     root.add(bayDecal);
 
     // =========================================================================
@@ -28045,63 +28041,139 @@ export class WorldRenderer {
     root.userData.stationCraneRig = { trolley, armPivot, forearm, clawGroup, cargoCrate };
 
     // =========================================================================
-    // 4. SIDE LOGISTICS CARGO BUFFER VAULT + REAR BELT, PIPE & POWER I/O DOCK (x = -8.6 .. -5.0)
+    // 4. OPPOSITE-SIDE FREIGHT STORAGE WINGS (LEFT = INBOUND [IN], RIGHT = OUTBOUND [OUT]):
+    //    Each side houses BOTH an Armored Solid Freight Storage Vault (z = -6.8..-0.6, 2× Belt Chutes at z=-4,-2)
+    //    AND a Pressurized Bio-Teal Fluid Storage Container (z = +0.8..+6.8, 2× Pipe Manifolds at z=+2,+4)!
     // =========================================================================
-    const vaultWhite = addShadowMesh(createRoundedBoxGeometry(3.65, 4.55, 5.6, 0.24, 2), chalkWhiteMat);
-    vaultWhite.position.set(-6.82, 2.98, -4.45);
+    const outPortGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x0b4a22,
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+      metalness: 0.2,
+    });
+    const tankTealMat = new THREE.MeshStandardMaterial({
+      color: 0x18d8c0,
+      roughness: 0.22,
+      metalness: 0.15,
+    });
 
-    const vaultBlack = addShadowMesh(createRoundedBoxGeometry(3.55, 4.38, 3.5, 0.22, 2), matteBlackMat);
-    vaultBlack.position.set(-6.82, 2.90, -0.05);
+    for (const sx of [-1, 1] as const) {
+      const isOutbound = sx > 0;
+      const portAccentMat = isOutbound ? outPortGreenMat : safetyOrangeMat;
+      const wingCenterX = sx * 6.92;
+      const outerWallX = sx * 8.76;
 
-    const hoodWhiteSkirt = addShadowMesh(createRoundedBoxGeometry(3.62, 1.12, 2.85, 0.06, 1), chalkWhiteMat);
-    hoodWhiteSkirt.position.set(-6.82, 1.38, 0.0);
+      // 4a. SOLID FREIGHT STORAGE VAULT (Chalk-White & Matte-Black armored cargo bunker, z = -6.8 .. -0.6)
+      const solidVaultWhite = addShadowMesh(createRoundedBoxGeometry(3.62, 4.35, 5.95, 0.22, 2), chalkWhiteMat);
+      solidVaultWhite.position.set(wingCenterX, 2.90, -3.72);
 
-    const bufPlaqueInner = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), bufferWallMat);
-    bufPlaqueInner.position.set(-4.98, 3.04, -4.45);
-    bufPlaqueInner.rotation.y = Math.PI / 2;
-    root.add(bufPlaqueInner);
+      const solidVaultTrim = addShadowMesh(createRoundedBoxGeometry(3.72, 0.72, 6.02, 0.08, 1), matteBlackMat);
+      solidVaultTrim.position.set(wingCenterX, 1.08, -3.72);
 
-    // 4a. TWO RECESSED SAFETY-ORANGE CONVEYOR BELT INTAKE/OUTPUT CHUTES on outer -X wall (aligned to lz=2, 3!)
-    for (const cz of [-4.0, -2.0]) {
-      const chuteGrp = new THREE.Group();
-      chuteGrp.position.set(-8.66, 2.35, cz);
+      // Acid-Lime top structural storage frame bar + inner rail-facing plaque
+      const solidRoofBar = addShadowMesh(createRoundedBoxGeometry(3.15, 0.24, 5.45, 0.05, 1), acidLimeMat);
+      solidRoofBar.position.set(wingCenterX, 5.14, -3.72);
 
-      const chuteHood = addShadowMesh(createRoundedBoxGeometry(0.76, 1.44, 1.36, 0.08, 1), safetyOrangeMat, chuteGrp);
-      chuteHood.position.set(-0.28, 0, 0);
-      const chuteThroat = addShadowMesh(new THREE.BoxGeometry(0.62, 0.98, 0.96), matteBlackMat, chuteGrp);
-      chuteThroat.position.set(-0.38, 0.02, 0);
-      const chuteRamp = addShadowMesh(createRoundedBoxGeometry(0.58, 0.18, 1.02, 0.04, 1), darkSlateMat, chuteGrp);
-      chuteRamp.position.set(-0.48, -0.40, 0);
-      chuteRamp.rotation.z = 0.34;
-      root.add(chuteGrp);
+      const bufPlaqueInner = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), bufferWallMat);
+      bufPlaqueInner.position.set(sx * 5.08, 3.04, -3.72);
+      bufPlaqueInner.rotation.y = sx < 0 ? Math.PI / 2 : -Math.PI / 2;
+      root.add(bufPlaqueInner);
+
+      // 2× Conveyor Belt Chutes aligned millimeter-exact to lz = 2 (z = -4.0) and lz = 3 (z = -2.0)!
+      for (const cz of [-4.0, -2.0]) {
+        const chuteGrp = new THREE.Group();
+        chuteGrp.position.set(outerWallX, 1.38, cz);
+
+        const chuteHood = addShadowMesh(createRoundedBoxGeometry(0.68, 1.32, 1.38, 0.07, 1), portAccentMat, chuteGrp);
+        chuteHood.position.set(sx * 0.16, 0, 0);
+        const chuteThroat = addShadowMesh(new THREE.BoxGeometry(0.54, 0.90, 0.96), matteBlackMat, chuteGrp);
+        chuteThroat.position.set(sx * 0.26, 0.02, 0);
+        const chuteLip = addShadowMesh(createRoundedBoxGeometry(0.46, 0.14, 1.04, 0.03, 1), darkSlateMat, chuteGrp);
+        chuteLip.position.set(sx * 0.34, -0.44, 0);
+        root.add(chuteGrp);
+      }
+
+      // 4b. PRESSURIZED BIO-TEAL FLUID STORAGE CONTAINER (z = +0.8 .. +6.8, matching TR-03 & Marathon Outpost!)
+      const tankGroup = new THREE.Group();
+      tankGroup.position.set(wingCenterX, 0.72, 3.85);
+
+      // Heavy Matte-Black structural plinth & dual cradle saddles
+      const tankBase = addShadowMesh(createRoundedBoxGeometry(3.48, 0.56, 5.85, 0.08, 1), matteBlackMat, tankGroup);
+      tankBase.position.set(0, 0.28, 0);
+      for (const sz of [-1.65, 1.65]) {
+        const saddle = addShadowMesh(createRoundedBoxGeometry(3.22, 1.05, 0.62, 0.06, 1), darkSlateMat, tankGroup);
+        saddle.position.set(0, 0.88, sz);
+      }
+
+      // Glossy Bio-Teal horizontal pressurized capsule tank (cylinder + spherical end caps!)
+      const tankRadius = 1.42;
+      const tankCylLen = 3.15;
+      const tankCyl = addShadowMesh(
+        new THREE.CylinderGeometry(tankRadius, tankRadius, tankCylLen, 24),
+        tankTealMat,
+        tankGroup
+      );
+      tankCyl.rotation.x = Math.PI / 2;
+      tankCyl.position.set(0, 2.24, 0);
+      for (const sz of [-1, 1]) {
+        const domeCap = addShadowMesh(new THREE.SphereGeometry(tankRadius, 24, 14), tankTealMat, tankGroup);
+        domeCap.position.set(0, 2.24, sz * (tankCylLen * 0.5));
+      }
+
+      // Twin Chalk-White structural clamp bands wrapping the pressurized tank
+      for (const bz of [-1.12, 1.12]) {
+        const band = addShadowMesh(new THREE.CylinderGeometry(tankRadius + 0.07, tankRadius + 0.07, 0.34, 24), chalkWhiteMat, tankGroup);
+        band.rotation.x = Math.PI / 2;
+        band.position.set(0, 2.24, bz);
+      }
+
+      // Top Safety-Orange pressurized fill dome + pressure relief cap
+      const topPad = addShadowMesh(createRoundedBoxGeometry(1.18, 0.34, 1.95, 0.08, 1), matteBlackMat, tankGroup);
+      topPad.position.set(0, 3.68, 0);
+      const topDome = addShadowMesh(new THREE.CylinderGeometry(0.46, 0.52, 0.26, 18), safetyOrangeMat, tankGroup);
+      topDome.position.set(0, 3.92, -0.35);
+      const topValve = addShadowMesh(new THREE.CylinderGeometry(0.24, 0.26, 0.22, 14), safetyOrangeMat, tankGroup);
+      topValve.position.set(0, 3.90, 0.48);
+
+      // Glowing vertical Bio-Teal liquid-level sight gauge facing the central track
+      const gaugeFrame = addShadowMesh(createRoundedBoxGeometry(0.18, 1.56, 0.36, 0.04, 1), matteBlackMat, tankGroup);
+      gaugeFrame.position.set(-sx * (tankRadius + 0.02), 2.24, 0);
+      const gaugeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.32, 0.18), bioTealGlowMat);
+      gaugeGlow.position.set(-sx * (tankRadius + 0.08), 2.24, 0);
+      tankGroup.add(gaugeGlow);
+
+      root.add(tankGroup);
+
+      // 2× Pressurized Pipe Manifold Sockets aligned millimeter-exact to lz = 5 (z = +2.0) and lz = 6 (z = +4.0)!
+      for (const pz of [2.0, 4.0]) {
+        const pipeGrp = new THREE.Group();
+        pipeGrp.position.set(outerWallX, 0.72, pz);
+
+        const pipeCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-sx * 0.85, 1.52, 0),
+          new THREE.Vector3(-sx * 0.20, 1.52, 0),
+          new THREE.Vector3(sx * 0.05, 1.02, 0),
+          new THREE.Vector3(sx * 0.26, 0.62, 0),
+        ]);
+        addShadowMesh(new THREE.TubeGeometry(pipeCurve, 16, 0.26, 14, false), bioTealPipeMat, pipeGrp);
+
+        // Color-coded outer docking collar (Orange IN on -X left / Green OUT on +X right) at exact Fluid Pipe height!
+        const portCollar = addShadowMesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 16), portAccentMat, pipeGrp);
+        portCollar.rotation.z = Math.PI / 2;
+        portCollar.position.set(sx * 0.24, 0.62, 0);
+
+        const portBore = addShadowMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.25, 14), matteBlackMat, pipeGrp);
+        portBore.rotation.z = Math.PI / 2;
+        portBore.position.set(sx * 0.25, 0.62, 0);
+
+        root.add(pipeGrp);
+      }
     }
 
-    // 4b. TWO CURVED GLOSSY BIO-TEAL PRESSURIZED FLUID PIPE MANIFOLDS on outer -X wall (aligned to lz=5, 6!)
-    for (const pz of [-5.5, -6.6]) {
-      const pipeGrp = new THREE.Group();
-      pipeGrp.position.set(-8.64, 0.72, pz);
-
-      const pipeCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.42, 0.0, 0),
-        new THREE.Vector3(-0.42, 1.56, 0),
-        new THREE.Vector3(-0.28, 2.04, 0),
-        new THREE.Vector3(0.16, 2.04, 0),
-      ]);
-      const pipeMesh = addShadowMesh(new THREE.TubeGeometry(pipeCurve, 18, 0.28, 14, false), bioTealPipeMat, pipeGrp);
-      pipeMesh.position.set(0, 0, 0);
-
-      const baseFlange = addShadowMesh(new THREE.CylinderGeometry(0.36, 0.38, 0.16, 14), matteBlackMat, pipeGrp);
-      baseFlange.position.set(-0.42, 0.08, 0);
-      const wallFlange = addShadowMesh(new THREE.CylinderGeometry(0.35, 0.35, 0.16, 14), matteBlackMat, pipeGrp);
-      wallFlange.rotation.z = Math.PI / 2;
-      wallFlange.position.set(0.02, 2.04, 0);
-
-      root.add(pipeGrp);
-    }
-
-    // 4c. TALL SAFETY-ORANGE HIGH-VOLTAGE POWER TERMINAL MAST at rear-outer corner
+    // 4c. TALL SAFETY-ORANGE HIGH-VOLTAGE POWER TERMINAL MAST at rear-left corner
     const pwrGrp = new THREE.Group();
-    pwrGrp.position.set(-8.62, 0.72, -7.45);
+    pwrGrp.position.set(-8.62, 0.72, -7.65);
 
     const pwrBase = addShadowMesh(createRoundedBoxGeometry(0.76, 1.12, 0.72, 0.06, 1), safetyOrangeMat, pwrGrp);
     pwrBase.position.set(-0.22, 0.56, 0);

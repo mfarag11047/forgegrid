@@ -27,19 +27,20 @@ export const RAIL_BEAM_OFFSET_Y = 0.42;
 /** Height of the concrete TR-00 I-beam cross-section itself (beam spans [baseY + 0.42 .. baseY + 1.66]). */
 export const RAIL_BEAM_HEIGHT_M = 1.24;
 
-/** Monumental TS-01 Freight Station footprint (8 × 9 tiles = 16m wide × 18m long, ~11.6m tall). */
-export const TRAIN_STATION_WIDTH_TILES = 8;
+/** Monumental TS-01 Freight Station footprint (9 × 9 tiles = 18m wide × 18m long, ~11.6m tall). */
+export const TRAIN_STATION_WIDTH_TILES = 9;
 export const TRAIN_STATION_DEPTH_TILES = 9;
 export const TRAIN_STATION_LENGTH_M = TRAIN_STATION_DEPTH_TILES * TILE_SIZE; // 18.0 m built-in rail
-export const TRAIN_STATION_WIDTH_M = TRAIN_STATION_WIDTH_TILES * TILE_SIZE; // 16.0 m total width
+export const TRAIN_STATION_WIDTH_M = TRAIN_STATION_WIDTH_TILES * TILE_SIZE; // 18.0 m symmetrical width
 
 /**
  * Local X offset (in meters, relative to building anchor tile (gx, gz) at lx=0, lz=0) of TS-01's built-in central rail.
- * With width = 8 tiles (local X spans [-1.0 .. +15.0], center = +7.0), placing the rail centerline at localX = +8.0
- * (tile column lx = 4) leaves 9.0m on the left (-X) for the side logistics buffer vault + portal leg and 7.0m on the
- * right (+X) for the BAY-01 apron + portal leg, while keeping the rail dead-center on a grid column!
+ * With width = 9 tiles (local X spans [-1.0 .. +17.0], center = +8.0), placing the rail centerline at localX = +8.0
+ * (tile column lx = 4) splits the station into two perfectly symmetrical 9.0m wings:
+ * - Left (-X, lx=0): Inbound Solid Freight Vault (2× Belt IN) + Pressurized Fluid Container (2× Pipe IN).
+ * - Right (+X, lx=8): Outbound Solid Freight Vault (2× Belt OUT) + Pressurized Fluid Container (2× Pipe OUT).
  */
-export const TRAIN_STATION_RAIL_LOCAL_X = 8.0; // tile lx = 4 (exact grid column center!)
+export const TRAIN_STATION_RAIL_LOCAL_X = 8.0; // tile lx = 4 (exact symmetrical center!)
 export const TRAIN_STATION_RAIL_START_LOCAL_Z = -1.0; // front edge of tile lz = 0
 export const TRAIN_STATION_RAIL_END_LOCAL_Z = TRAIN_STATION_DEPTH_TILES * TILE_SIZE - 1.0; // +17.0 (back edge of lz = 8)
 
