@@ -7705,10 +7705,13 @@ export class GameUI {
         chip.type = 'button';
         chip.className = `briefing-bld-chip${unlocked ? '' : ' locked'}`;
         chip.innerHTML = `
-          <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
-          <div style="text-align:left">
-            <div style="font-weight:800;font-size:11.5px">${unlocked ? '' : '🔒 '}${def.name}</div>
-            <div style="font-family:Consolas,monospace;font-size:9.5px;color:#9aa4ae">${def.code} • ${def.specs.split('•')[0].trim()}</div>
+          <div class="briefing-bld-thumb-wrap">
+            <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
+            <span class="briefing-bld-code-tag">${def.code}</span>
+          </div>
+          <div class="briefing-bld-meta">
+            <div class="briefing-bld-name">${unlocked ? '' : '🔒 '}${def.name}</div>
+            <div class="briefing-bld-spec">${def.specs.split('•').slice(0, 2).join('•').trim()}</div>
           </div>
         `;
         if (unlocked) {
@@ -7886,10 +7889,12 @@ export class GameUI {
         row.className = 'ms-cost-row';
         row.innerHTML = `
           <div class="ms-cost-left">
-            <img src="${getItemIcon(cost.item)}" alt="${ITEMS[cost.item]?.name ?? cost.item}" />
+            <div class="ms-cost-icon-wrap">
+              <img src="${getItemIcon(cost.item)}" alt="${ITEMS[cost.item]?.name ?? cost.item}" />
+            </div>
             <div>
-              <div style="font-size:12px;font-weight:700;color:#eceff2">${ITEMS[cost.item]?.name ?? cost.item}</div>
-              <div style="font-family:Consolas,monospace;font-size:10px;color:#9aa4ae">In Inventory: ${inv}</div>
+              <div style="font-size:12.5px;font-weight:700;color:#eceff2">${ITEMS[cost.item]?.name ?? cost.item}</div>
+              <div style="font-family:Consolas,monospace;font-size:10.5px;color:#9aa4ae">In Inventory: ${inv}</div>
             </div>
           </div>
           <span class="ms-cost-prog">${done ? `${cost.amount}/${cost.amount} ✓` : `${sub}/${cost.amount}`}</span>
@@ -7981,10 +7986,13 @@ export class GameUI {
         chip.className = 'briefing-bld-chip';
         chip.style.cursor = 'default';
         chip.innerHTML = `
-          <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
-          <div>
-            <div style="font-weight:800;font-size:11.5px">${def.name}</div>
-            <div style="font-family:Consolas,monospace;font-size:9.5px;color:#9aa4ae">${def.code} • ${def.category}</div>
+          <div class="briefing-bld-thumb-wrap">
+            <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
+            <span class="briefing-bld-code-tag">${def.code}</span>
+          </div>
+          <div class="briefing-bld-meta">
+            <div class="briefing-bld-name">${def.name}</div>
+            <div class="briefing-bld-spec">${def.category.toUpperCase()} • ${def.specs.split('•')[0].trim()}</div>
           </div>
         `;
         bGrid.appendChild(chip);
@@ -8005,12 +8013,12 @@ export class GameUI {
       this.milestoneDetailBodyEl.appendChild(rHead);
 
       const rGrid = document.createElement('div');
-      rGrid.className = 'briefing-hotkeys-row';
+      rGrid.className = 'ms-recipe-grid';
       rGrid.innerHTML = unlockedRecipes
         .slice(0, 14)
         .map(
           (r) =>
-            `<span class="mini-item-chip"><img src="${getItemIcon(r.output.item)}" alt="${r.name}" />${r.name}</span>`
+            `<div class="ms-recipe-chip" title="${r.name}"><div class="ms-recipe-icon-wrap"><img src="${getItemIcon(r.output.item)}" alt="${r.name}" /></div><span class="ms-recipe-name">${r.name}</span></div>`
         )
         .join('');
       if (unlockedRecipes.length > 14) {

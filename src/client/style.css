@@ -4130,6 +4130,7 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
    ========================================================================= */
 
 .field-manual-btn {
+  pointer-events: auto;
   cursor: pointer;
   background: rgba(21, 212, 182, 0.14);
   border: 1px solid rgba(21, 212, 182, 0.55);
@@ -4471,38 +4472,79 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
   border-radius: 2px;
 }
 .briefing-related-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
 }
 .briefing-bld-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   background: #171e28;
   border: 1px solid rgba(236, 239, 242, 0.18);
   border-radius: 2px;
-  padding: 5px 9px;
+  padding: 6px 10px 6px 6px;
   color: #eceff2;
   cursor: pointer;
-  font-size: 11.5px;
-  transition: border-color 0.14s, background 0.14s;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+  min-width: 0;
 }
 .briefing-bld-chip:hover {
   border-color: #b8e617;
   background: rgba(184, 230, 23, 0.1);
 }
 .briefing-bld-chip.locked {
-  opacity: 0.55;
+  opacity: 0.62;
   cursor: default;
 }
-.briefing-bld-chip img {
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-  background: #0d1118;
+.briefing-bld-thumb-wrap {
+  position: relative;
+  width: 104px;
+  height: 65px;
+  flex-shrink: 0;
+  background: #10151c;
+  border: 1px solid rgba(236, 239, 242, 0.2);
   border-radius: 2px;
-  padding: 2px;
+  overflow: hidden;
+}
+.briefing-bld-thumb-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.briefing-bld-code-tag {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  background: rgba(16, 20, 26, 0.88);
+  border-left: 2px solid #b8e617;
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  padding: 1px 4px;
+}
+.briefing-bld-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.briefing-bld-name {
+  font-weight: 800;
+  font-size: 12px;
+  color: #eceff2;
+  line-height: 1.2;
+}
+.briefing-bld-spec {
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  color: #9aa4ae;
+  line-height: 1.25;
 }
 .briefing-protip {
   background: rgba(184, 230, 23, 0.08);
@@ -4680,19 +4722,76 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
 .ms-cost-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
-.ms-cost-left img {
-  width: 28px;
-  height: 28px;
+.ms-cost-icon-wrap {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0d1118;
+  border: 1px solid rgba(236, 239, 242, 0.18);
+  border-radius: 2px;
+  padding: 3px;
+}
+.ms-cost-icon-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
+}
+.ms-recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 7px;
+}
+.ms-recipe-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #171e28;
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-radius: 2px;
+  padding: 5px 8px 5px 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #eceff2;
+  min-width: 0;
+}
+.ms-recipe-icon-wrap {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0d1118;
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-radius: 2px;
+  padding: 3px;
+}
+.ms-recipe-icon-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
+.ms-recipe-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ms-cost-prog {
   font-family: Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: #b8e617;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 /* =========================================================================
