@@ -209,6 +209,320 @@ export function createNaturalTerrainTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Seamless stratified craggy rock texture for steep cliff walls, cliff facade buttresses,
+ * and sculpted monoliths. Uses balanced neutral-cool stone luminance so biome vertex colors
+ * tint cleanly into charcoal basalt, weathered limestone, mossy granite, or canyon sandstone.
+ */
+export function createCliffRockTexture(): THREE.CanvasTexture {
+  const key = 'marathon_cliff_rock_albedo';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  let seed = 8841;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Base neutral stone slab
+  ctx.fillStyle = '#777e85';
+  ctx.fillRect(0, 0, size, size);
+
+  // 1. Horizontal geological strata bands with subtle wavy bedding planes (seamless in X & Y)
+  const bandCount = 10;
+  const bandTones = ['#6b727a', '#878e95', '#5a6068', '#969da4', '#636970', '#7e868d'];
+  const bandYs: number[] = [];
+  for (let i = 0; i < bandCount; i++) {
+    bandYs.push((i / bandCount) * size);
+  }
+
+  for (let b = 0; b < bandCount; b++) {
+    const y0 = bandYs[b];
+    const y1 = b + 1 < bandCount ? bandYs[b + 1] : size;
+    const tone = bandTones[b % bandTones.length];
+    const amp = 4 + rand() * 7;
+    const freq = (1 + Math.floor(rand() * 2)) * ((Math.PI * 2) / size);
+    const phase = rand() * Math.PI * 2;
+
+    ctx.fillStyle = tone;
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    for (let x = 0; x <= size; x += 8) {
+      const wave = Math.sin(x * freq + phase) * amp;
+      ctx.lineTo(x, y0 + wave);
+    }
+    for (let x = size; x >= 0; x -= 8) {
+      const wave = Math.sin(x * freq + phase + 0.9) * (amp * 0.75);
+      ctx.lineTo(x, y1 + wave + 2);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Sunlit beveled rock lip just above each horizontal bedding seam + deep shadow crevice below
+    for (const oy of [-size, 0, size]) {
+      ctx.strokeStyle = 'rgba(210, 218, 224, 0.36)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 8) {
+        const y = y0 + oy + Math.sin(x * freq + phase) * amp - 2.0;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(22, 26, 31, 0.72)';
+      ctx.lineWidth = 3.0 + rand() * 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 8) {
+        const y = y0 + oy + Math.sin(x * freq + phase) * amp + 1.5;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 2. Angular fractured rock facet polygons (craggy basalt/limestone block shading)
+  for (let i = 0; i < 165; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rw = 22 + rand() * 58;
+    const rh = 12 + rand() * 30;
+    const sides = 5 + Math.floor(rand() * 3);
+    const bright = rand() > 0.45;
+    const shade = bright ? 168 + Math.floor(rand() * 44) : 44 + Math.floor(rand() * 40);
+    const pts: Array<[number, number]> = [];
+    for (let s = 0; s < sides; s++) {
+      const a = (s / sides) * Math.PI * 2 + (rand() - 0.5) * 0.4;
+      const rr = 0.7 + rand() * 0.42;
+      pts.push([Math.cos(a) * rw * rr, Math.sin(a) * rh * rr]);
+    }
+    ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 6})`;
+    ctx.globalAlpha = 0.16 + rand() * 0.18;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (cx + ox + rw < 0 || cx + ox - rw > size || cy + oy + rh < 0 || cy + oy - rh > size) continue;
+        ctx.beginPath();
+        for (let s = 0; s < pts.length; s++) {
+          const px = cx + ox + pts[s][0];
+          const py = cy + oy + pts[s][1];
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  // 3. Steep angular vertical/diagonal rock cleavage fissures breaking horizontal strata into stone blocks
+  ctx.globalAlpha = 1;
+  for (let c = 0; c < 46; c++) {
+    const startX = rand() * size;
+    const startY = rand() * size;
+    const segs = 3 + Math.floor(rand() * 4);
+    const segH = 18 + rand() * 28;
+    const pts: Array<[number, number]> = [[startX, startY]];
+    let px = startX;
+    let py = startY;
+    for (let s = 0; s < segs; s++) {
+      px += (rand() - 0.5) * 26;
+      py += segH;
+      pts.push([px, py]);
+    }
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        ctx.strokeStyle = 'rgba(20, 24, 29, 0.58)';
+        ctx.lineWidth = 1.6 + rand() * 1.8;
+        ctx.beginPath();
+        for (let k = 0; k < pts.length; k++) {
+          const x = pts[k][0] + ox;
+          const y = pts[k][1] + oy;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Catch-light rock rim beside crack
+        ctx.strokeStyle = 'rgba(205, 212, 218, 0.24)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (let k = 0; k < pts.length; k++) {
+          const x = pts[k][0] + ox + 2.2;
+          const y = pts[k][1] + oy - 0.8;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 4. Fine tactile mineral grit & weathered rock speckles
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 1.5 + rand() * 3.5;
+    const h = 1.2 + rand() * 2.4;
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = i % 3 === 0 ? '#aeb6be' : i % 3 === 1 ? '#2c3138' : '#585f66';
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Matching seamless grayscale bump/height texture for cliff rock strata & angular fissures.
+ */
+export function createCliffRockBumpTexture(): THREE.CanvasTexture {
+  const key = 'marathon_cliff_rock_bump';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  let seed = 8841;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, size);
+
+  const bandCount = 10;
+  const bandHeightTones = ['#787878', '#a6a6a6', '#666666', '#b8b8b8', '#747474', '#989898'];
+  for (let b = 0; b < bandCount; b++) {
+    const y0 = (b / bandCount) * size;
+    const y1 = ((b + 1) / bandCount) * size;
+    const amp = 4 + rand() * 7;
+    const freq = (1 + Math.floor(rand() * 2)) * ((Math.PI * 2) / size);
+    const phase = rand() * Math.PI * 2;
+
+    ctx.fillStyle = bandHeightTones[b % bandHeightTones.length];
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    for (let x = 0; x <= size; x += 8) {
+      ctx.lineTo(x, y0 + Math.sin(x * freq + phase) * amp);
+    }
+    for (let x = size; x >= 0; x -= 8) {
+      ctx.lineTo(x, y1 + Math.sin(x * freq + phase + 0.9) * (amp * 0.75) + 2);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    for (const oy of [-size, 0, size]) {
+      ctx.strokeStyle = 'rgba(245, 245, 245, 0.55)';
+      ctx.lineWidth = 4.0;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 8) {
+        const y = y0 + oy + Math.sin(x * freq + phase) * amp - 2.2;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(12, 12, 12, 0.88)';
+      ctx.lineWidth = 3.5 + rand() * 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 8) {
+        const y = y0 + oy + Math.sin(x * freq + phase) * amp + 1.5;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 165; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rw = 22 + rand() * 58;
+    const rh = 12 + rand() * 30;
+    const sides = 5 + Math.floor(rand() * 3);
+    const bright = rand() > 0.45;
+    const v = bright ? 175 + Math.floor(rand() * 65) : 35 + Math.floor(rand() * 55);
+    const pts: Array<[number, number]> = [];
+    for (let s = 0; s < sides; s++) {
+      const a = (s / sides) * Math.PI * 2 + (rand() - 0.5) * 0.4;
+      const rr = 0.7 + rand() * 0.42;
+      pts.push([Math.cos(a) * rw * rr, Math.sin(a) * rh * rr]);
+    }
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.globalAlpha = 0.24 + rand() * 0.22;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (cx + ox + rw < 0 || cx + ox - rw > size || cy + oy + rh < 0 || cy + oy - rh > size) continue;
+        ctx.beginPath();
+        for (let s = 0; s < pts.length; s++) {
+          const px = cx + ox + pts[s][0];
+          const py = cy + oy + pts[s][1];
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  ctx.globalAlpha = 1;
+  for (let c = 0; c < 46; c++) {
+    const startX = rand() * size;
+    const startY = rand() * size;
+    const segs = 3 + Math.floor(rand() * 4);
+    const segH = 18 + rand() * 28;
+    const pts: Array<[number, number]> = [[startX, startY]];
+    let px = startX;
+    let py = startY;
+    for (let s = 0; s < segs; s++) {
+      px += (rand() - 0.5) * 26;
+      py += segH;
+      pts.push([px, py]);
+    }
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        ctx.strokeStyle = 'rgba(10, 10, 10, 0.8)';
+        ctx.lineWidth = 2.0 + rand() * 2.0;
+        ctx.beginPath();
+        for (let k = 0; k < pts.length; k++) {
+          const x = pts[k][0] + ox;
+          const y = pts[k][1] + oy;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+
 
 /**
  * Radial-faded holographic placement snap grid shown ONLY under the build cursor when placing units.
