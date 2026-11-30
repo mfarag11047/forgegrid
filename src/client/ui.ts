@@ -31,6 +31,7 @@ import {
   getEquipmentSlotForItem,
   HAND_EQUIPMENT_SLOT_COUNT,
   isEquippableItem,
+  StridersStepOutput,
 } from '../shared/equipment';
 import { JetpackStepOutput } from '../shared/jetpack';
 import {
@@ -491,6 +492,10 @@ export class GameUI {
   private jetpackStatusEl = document.getElementById('jp-hud-status')!;
   private jetpackFillEl = document.getElementById('jp-hud-fill')!;
   private jetpackFuelEl = document.getElementById('jp-hud-fuel')!;
+  private stridersHudEl = document.getElementById('striders-hud')!;
+  private stridersStatusEl = document.getElementById('striders-hud-status')!;
+  private stridersFillEl = document.getElementById('striders-hud-fill')!;
+  private stridersSubEl = document.getElementById('striders-hud-sub')!;
   private damageVignetteEl = document.getElementById('damage-vignette')!;
   private healVignetteEl = document.getElementById('heal-vignette')!;
   private gasVignetteEl = document.getElementById('gas-vignette')!;
@@ -1434,6 +1439,32 @@ export class GameUI {
       this.jetpackFuelEl.textContent = `${jp.activeFuel.shortName} ×${jp.fuelCount}`;
     } else {
       this.jetpackFuelEl.textContent = 'NEED FUEL';
+    }
+  }
+
+  /** Syncs the Kinetic Striders boosted-jump charge & cooldown gauge (visible when equipped in LEGS slot). */
+  public updateStridersHud(st: StridersStepOutput): void {
+    if (st.status === 'unequipped') {
+      this.stridersHudEl.classList.add('hidden');
+      return;
+    }
+    this.stridersHudEl.classList.remove('hidden');
+
+    const pct = Math.max(0, Math.min(100, Math.round(st.charge * 100)));
+    const isRecharging = st.status === 'recharging';
+    this.stridersFillEl.style.width = `${pct}%`;
+    this.stridersFillEl.style.background = isRecharging ? '#38bdf8' : '#d946ef';
+
+    this.stridersHudEl.classList.toggle('ready', !isRecharging);
+    this.stridersHudEl.classList.toggle('recharging', isRecharging);
+    this.stridersHudEl.classList.toggle('boost-flash', st.didBoostJump || st.charge < 0.14);
+
+    if (isRecharging) {
+      this.stridersStatusEl.textContent = `RECHARGE ${st.cooldownRemaining.toFixed(1)}S`;
+      this.stridersSubEl.textContent = 'NORMAL JUMP';
+    } else {
+      this.stridersStatusEl.textContent = 'READY 100%';
+      this.stridersSubEl.textContent = 'POWER LEAP';
     }
   }
 

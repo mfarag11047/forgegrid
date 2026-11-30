@@ -3844,7 +3844,14 @@ function frame(now: number): void {
     }
   );
   const jpHud = controller.jetpackHudState;
+  const stridersHud = controller.stridersHudState;
   ui.updateJetpackHud(jpHud);
+  ui.updateStridersHud(stridersHud);
+  if (stridersHud.didBoostJump) {
+    const feetPos = controller.position.clone();
+    feetPos.y -= 1.55;
+    renderer.spawnJetpackExhaust(feetPos, '#d946ef', true);
+  }
   if (jpHud.isThrusting) {
     jetpackExhaustTimer -= dt;
     if (jpHud.didTapBurst || jetpackExhaustTimer <= 0) {
@@ -4901,6 +4908,7 @@ function frame(now: number): void {
       ridingZipline: controller.ridingZipline,
       ziplineSpeed: controller.currentZiplineSpeed,
       jetpackThrusting: jpHud.isThrusting,
+      striderBoostFired: stridersHud.didBoostJump,
       radiationIntensity: radExposure?.intensity ?? 0,
       inWater: ws.inWater,
       isSwimming: ws.isSwimming,

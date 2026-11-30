@@ -232,6 +232,7 @@ export interface PlayerMovementAudioState {
   ridingZipline: boolean;
   ziplineSpeed: number;
   jetpackThrusting: boolean;
+  striderBoostFired?: boolean;
   radiationIntensity: number; // 0..1
   inWater?: boolean;
   isSwimming?: boolean;
@@ -899,8 +900,18 @@ export class ForgeGridAudioEngine {
         this.playWaterSplash(move.waterSplashImpulse, true);
       }
 
-      // Jump detection
-      if (this.prevOnGround && !move.onGround && move.velocityY > 3.2 && !move.climbingLadder && !move.ridingZipline && !move.isSwimming) {
+      // Jump detection (with punchy boosted-jump audio layer when Kinetic Striders fire!)
+      if (move.striderBoostFired) {
+        this.play('sfx_player_jump', { volume: 1.15, rate: 0.84, ignoreCooldown: true });
+        this.play('sfx_jetpack_burst', { volume: 0.55, rate: 1.38, ignoreCooldown: true });
+      } else if (
+        this.prevOnGround &&
+        !move.onGround &&
+        move.velocityY > 3.2 &&
+        !move.climbingLadder &&
+        !move.ridingZipline &&
+        !move.isSwimming
+      ) {
         this.play('sfx_player_jump');
       }
       // Landing thud scaled by impact speed (softened to a splash if landing into water)

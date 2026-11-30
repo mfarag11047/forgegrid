@@ -558,12 +558,22 @@ html, body {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
-/* Bottom-Left Jetpack (Thruster Pack) Burst & Fuel HUD */
-#jetpack-hud {
+/* Bottom-Left Mobility Equipment Gauges Stack (Thruster Pack + Kinetic Striders) */
+#mobility-hud-stack {
   position: absolute;
   left: 16px;
   bottom: 424px;
   width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#jetpack-hud,
+#striders-hud {
+  position: relative;
+  width: 100%;
   padding: 7px 10px 6px;
   background: rgba(14, 18, 25, 0.9);
   border: 1px solid rgba(236, 239, 242, 0.24);
@@ -571,6 +581,28 @@ html, body {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
   pointer-events: none;
+}
+
+#striders-hud {
+  border-left-color: #d946ef;
+}
+
+#striders-hud.ready .jp-hud-status {
+  color: #e879f9;
+}
+
+#striders-hud.recharging {
+  border-left-color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+#striders-hud.recharging .jp-hud-status {
+  color: #38bdf8;
+}
+
+#striders-hud.boost-flash {
+  border-color: rgba(217, 70, 239, 0.85);
+  box-shadow: 0 0 18px rgba(217, 70, 239, 0.38);
 }
 
 #jetpack-hud.thrusting {

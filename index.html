@@ -117,18 +117,34 @@
       <div id="underwater-vignette" aria-hidden="true"></div>
       <div id="water-status-pill" class="hidden" aria-hidden="true"></div>
 
-      <!-- Bottom-Left Jetpack (Thruster Pack) Fuel & Burst Gauge (shown when equipped in BACK slot) -->
-      <div id="jetpack-hud" class="hidden" aria-label="Thruster Pack Fuel">
-        <div class="jp-hud-top">
-          <span class="jp-hud-label">THRUSTER PACK</span>
-          <span id="jp-hud-status" class="jp-hud-status">READY</span>
+      <!-- Bottom-Left Mobility Equipment Gauges (Thruster Pack + Kinetic Striders stack cleanly with zero overlap) -->
+      <div id="mobility-hud-stack">
+        <div id="jetpack-hud" class="hidden" aria-label="Thruster Pack Fuel">
+          <div class="jp-hud-top">
+            <span class="jp-hud-label">THRUSTER PACK</span>
+            <span id="jp-hud-status" class="jp-hud-status">READY</span>
+          </div>
+          <div class="jp-hud-track">
+            <div id="jp-hud-fill" class="jp-hud-fill" style="width:0%"></div>
+          </div>
+          <div class="jp-hud-foot">
+            <span id="jp-hud-fuel" class="jp-hud-fuel">NO FUEL</span>
+            <span class="jp-hud-hint">AIR / 2×SPACE</span>
+          </div>
         </div>
-        <div class="jp-hud-track">
-          <div id="jp-hud-fill" class="jp-hud-fill" style="width:0%"></div>
-        </div>
-        <div class="jp-hud-foot">
-          <span id="jp-hud-fuel" class="jp-hud-fuel">NO FUEL</span>
-          <span class="jp-hud-hint">AIR / 2×SPACE</span>
+
+        <div id="striders-hud" class="hidden" aria-label="Kinetic Striders Jump Charge">
+          <div class="jp-hud-top">
+            <span class="jp-hud-label">KINETIC STRIDERS</span>
+            <span id="striders-hud-status" class="jp-hud-status">READY 100%</span>
+          </div>
+          <div class="jp-hud-track">
+            <div id="striders-hud-fill" class="jp-hud-fill" style="width:100%"></div>
+          </div>
+          <div class="jp-hud-foot">
+            <span id="striders-hud-sub" class="jp-hud-fuel">POWER LEAP</span>
+            <span class="jp-hud-hint">GROUND JUMP</span>
+          </div>
         </div>
       </div>
 

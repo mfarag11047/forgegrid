@@ -6,6 +6,12 @@ import {
   WorldLadder,
 } from '../shared/collision';
 import {
+  createStridersRuntimeState,
+  stepKineticStriders,
+  STRIDERS_ITEM_ID,
+  StridersStepOutput,
+} from '../shared/equipment';
+import {
   createJetpackRuntimeState,
   JETPACK_ITEM_ID,
   JetpackStepOutput,
@@ -105,6 +111,8 @@ export class FirstPersonController {
   private ziplineReverseLock = 0;
   private prevJumpHeld = false;
   private jetpackState = createJetpackRuntimeState();
+  private stridersState = createStridersRuntimeState();
+  private striderBoostFovTimer = 0;
   private baseFov = 75;
   public jetpackHudState: JetpackStepOutput = {
     velocityY: 0,
@@ -116,6 +124,14 @@ export class FirstPersonController {
     fuelCount: 0,
     status: 'unequipped',
     charge: 0,
+  };
+  public stridersHudState: StridersStepOutput = {
+    equipped: false,
+    charge: 0,
+    cooldownRemaining: 0,
+    status: 'unequipped',
+    didBoostJump: false,
+    jumpVelocity: 0,
   };
   public lastMoveSpeed = 0;
   private keys = new Set<string>();
@@ -267,6 +283,8 @@ export class FirstPersonController {
     this.activeZiplineId = null;
     this.ziplineSpeed = 0;
     this.jetpackState = createJetpackRuntimeState();
+    this.stridersState = createStridersRuntimeState();
+    this.striderBoostFovTimer = 0;
     this.keys.clear();
   }
 
@@ -289,7 +307,12 @@ export class FirstPersonController {
 
     const player = playerId ? worldState.players[playerId] : Object.values(worldState.players)[0];
     const jetpackEquipped = player?.equipment?.back === JETPACK_ITEM_ID;
+    const stridersEquipped = player?.equipment?.legs === STRIDERS_ITEM_ID;
     const playerInventory = player?.inventory ?? {};
+
+    if (this.striderBoostFovTimer > 0) {
+      this.striderBoostFovTimer = Math.max(0, this.striderBoostFovTimer - dt);
+    }
 
     let nextX = prevX;
     let nextZ = prevZ;
@@ -353,6 +376,12 @@ export class FirstPersonController {
 
     // Active Zipline riding mode (high-speed smooth cable glide with boost, reverse, jump-off & safe terminal landing!)
     if (this.activeZiplineId) {
+      this.stridersHudState = stepKineticStriders(this.stridersState, {
+        dt,
+        equipped: stridersEquipped,
+        triggerGroundJump: false,
+        isWading: false,
+      });
       const zl = (worldState.ziplines ?? []).find((z) => z.id === this.activeZiplineId);
       if (!zl) {
         this.detachZipline(false);
@@ -417,6 +446,12 @@ export class FirstPersonController {
 
     // Active ladder climbing mode (suspend gravity, climb smoothly up/down, mantle top deck, or jump off!)
     if (this.activeLadder) {
+      this.stridersHudState = stepKineticStriders(this.stridersState, {
+        dt,
+        equipped: stridersEquipped,
+        triggerGroundJump: false,
+        isWading: false,
+      });
       const lad = this.activeLadder;
       if (!worldState.buildings[lad.buildingKey]) {
         this.activeLadder = null;
@@ -521,6 +556,12 @@ export class FirstPersonController {
     let splashImpulse = 0;
 
     if (this.inSwimMode && preWater) {
+      this.stridersHudState = stepKineticStriders(this.stridersState, {
+        dt,
+        equipped: stridersEquipped,
+        triggerGroundJump: false,
+        isWading: true,
+      });
       this.swimBobTime += dt;
       const swimSpeed = sprinting ? 8.4 : 5.6;
       const scale = len > 0 ? Math.min(1, len) : 0;
@@ -614,7 +655,8 @@ export class FirstPersonController {
       };
       this.prevInWater = nowInWater;
 
-      updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : 0);
+      const striderFovKick = this.striderBoostFovTimer > 0 ? (this.striderBoostFovTimer / 0.34) * 3.8 : 0;
+    updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : striderFovKick);
       this.camera.position.copy(this.position);
       this.camera.rotation.y = this.yaw;
       this.camera.rotation.x = this.pitch;
@@ -679,12 +721,25 @@ export class FirstPersonController {
       }
     }
 
-    if (jumpHeld && this.onGround && !this.jetpackState.suppressGroundJumpUntilRelease) {
-      this.velocityY = preSubmersion > 0.35 ? 6.4 : 7.2;
+    const triggerGroundJump =
+      jumpHeld && this.onGround && !this.jetpackState.suppressGroundJumpUntilRelease;
+    const stridersResult = stepKineticStriders(this.stridersState, {
+      dt,
+      equipped: stridersEquipped,
+      triggerGroundJump,
+      isWading: preSubmersion > 0.35,
+    });
+    this.stridersHudState = stridersResult;
+
+    if (triggerGroundJump) {
+      this.velocityY = stridersResult.jumpVelocity;
       this.onGround = false;
       this.jetpackState.mustReleaseJump = true;
+      if (stridersResult.didBoostJump) {
+        this.striderBoostFovTimer = 0.34;
+      }
       if (preSubmersion > 0.08) {
-        splashImpulse = Math.max(splashImpulse, 0.42);
+        splashImpulse = Math.max(splashImpulse, stridersResult.didBoostJump ? 0.72 : 0.42);
       }
     }
 
@@ -763,7 +818,8 @@ export class FirstPersonController {
     };
     this.prevInWater = nowInWater;
 
-    updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : 0);
+    const striderFovKick = this.striderBoostFovTimer > 0 ? (this.striderBoostFovTimer / 0.34) * 3.8 : 0;
+    updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : striderFovKick);
     this.camera.position.copy(this.position);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
