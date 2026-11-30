@@ -1163,10 +1163,12 @@ export function tickUescCommander(
     return;
   }
 
-  // Escalation tier progresses very gradually with match time & UESC economy (never from player defense!)
+  // Escalation tier progresses very gradually with match time & UESC economy (never from player defense!),
+  // AND in Survival mode is capped by the player's current Orbital DCON Phase (Riftbreaker × Satisfactory
+  // progression ceiling: players keep breathing room to build before launching the next macro Phase!).
   // Tier 0: 0–15m (Grace) | Tier 1: 15–30m | Tier 2: 30–50m | Tier 3: 50–75m | Tier 4: 75m+
   const mins = war.elapsedSec / 60;
-  const nextTier: 0 | 1 | 2 | 3 | 4 =
+  const timeTier: 0 | 1 | 2 | 3 | 4 =
     mins < war.gracePeriodSec / 60
       ? 0
       : mins < 30
@@ -1176,7 +1178,10 @@ export function tickUescCommander(
           : mins < 75
             ? 3
             : 4;
-  war.escalationTier = nextTier;
+  const phaseCeiling: 1 | 2 | 3 | 4 = state.progression.sandboxUnlockAll
+    ? 4
+    : (Math.max(1, Math.min(4, state.progression.orbitalPhase ?? 1)) as 1 | 2 | 3 | 4);
+  war.escalationTier = Math.min(timeTier, phaseCeiling) as 0 | 1 | 2 | 3 | 4;
 
   // Real economic income strictly driven by live extracted resources, resource diversity, processing & power relays!
   war.uescStockpile = Math.min(2000, war.uescStockpile + metrics.incomePerSec * dt);

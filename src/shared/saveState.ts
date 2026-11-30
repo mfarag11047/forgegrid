@@ -234,6 +234,34 @@ export function migrateAndValidateSaveEnvelope(
   if (!state.gameMode) {
     state.gameMode = state.progression.sandboxUnlockAll ? 'sandbox' : 'survival';
   }
+  if (!state.progression.milestoneSubmitted || typeof state.progression.milestoneSubmitted !== 'object') {
+    state.progression.milestoneSubmitted = {};
+  }
+  if (typeof state.progression.milestoneCooldownSec !== 'number' || !Number.isFinite(state.progression.milestoneCooldownSec)) {
+    state.progression.milestoneCooldownSec = 0;
+  }
+  if (!state.progression.tutorial || typeof state.progression.tutorial !== 'object') {
+    const playerBuildingCount = Object.values(state.buildings).filter((b) => (b.teamId ?? 'player') === 'player').length;
+    const isLegacyDevelopedSave = state.progression.sandboxUnlockAll || playerBuildingCount >= 3 || (state.progression.orbitalPhase ?? 1) > 1;
+    state.progression.tutorial = {
+      onboardingStepIndex: isLegacyDevelopedSave ? 6 : 0,
+      onboardingSkipped: isLegacyDevelopedSave,
+      popupsEnabled: !state.progression.sandboxUnlockAll,
+      seenCardIds: isLegacyDevelopedSave ? ['guide_drop_in', 'guide_milestones_dcon'] : ['guide_drop_in'],
+      queuedCardIds: isLegacyDevelopedSave ? [] : ['guide_drop_in'],
+      unreadCardIds: [],
+      discoveredFactions: [],
+      trackedFlags: {},
+    };
+    if (isLegacyDevelopedSave && !state.progression.sandboxUnlockAll) {
+      for (const mId of ['t0_scan_mine', 't0_basic_power', 't0_first_line', 't0_architecture', 't0_scripted_breach', 't0_orbital_uplink']) {
+        if (!state.progression.unlockedMilestones.includes(mId)) {
+          state.progression.unlockedMilestones.push(mId);
+        }
+      }
+    }
+    warnings.push('Backfilled guided progression & tutorial state.');
+  }
 
   // Reconcile static map resource nodes: if a Dev -> Stable update added new ore/oil/gas nodes,
   // merge them cleanly into existing saves while keeping existing nodes & extractors untouched.

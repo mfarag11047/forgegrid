@@ -1,5 +1,20 @@
 import { DEFAULT_FEATURE_FLAGS, getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import {
+  getBuildingUnlockMilestone,
+  HUB_MILESTONES_BY_ID,
+  isBuildingUnlocked,
+  isMilestoneAvailable,
+  isRecipeUnlocked,
+} from './milestones';
+import {
+  acknowledgeTutorialCard,
+  createInitialTutorialState,
+  ensureTutorialState,
+  evaluateTutorialTriggers,
+  queueTutorialCard,
+  skipTier0Onboarding,
+} from './tutorial';
+import {
   getSegmentTurnDegrees,
   MAX_BELT_RUN_LENGTH,
   MAX_BELT_TERRAIN_SLOPE,
@@ -464,6 +479,10 @@ export class FactorySimulation {
         },
         unlockedMilestones: [],
         unlockedResearch: [],
+        activeMilestoneId: null,
+        milestoneSubmitted: {},
+        milestoneCooldownSec: 0,
+        tutorial: createInitialTutorialState(mode),
         sinkPoints: 0,
         scripEarned: 0,
         scripPrinted: 0,
@@ -789,6 +808,7 @@ export class FactorySimulation {
         }
         const yieldAmt = node.purity === 'pure' ? 3 : node.purity === 'normal' ? 2 : 1;
         this.addItem(p.inventory, node.resource, yieldAmt);
+        ensureTutorialState(this.state).trackedFlags.handMinedOre = true;
         return { ok: true, message: `+${yieldAmt} ${itemLabel(node.resource)}` };
       }
 
@@ -801,6 +821,7 @@ export class FactorySimulation {
         flora.hp = Math.max(0, flora.hp - 1);
 
         if (flora.kind === 'tree') {
+          ensureTutorialState(this.state).trackedFlags.harvestedFlora = true;
           if (flora.hp <= 0) {
             this.addItem(p.inventory, 'bio_raw', 6);
             this.addItem(p.inventory, 'bio_sparkleaf', 4);
@@ -885,6 +906,7 @@ export class FactorySimulation {
             message: `Harmonizing Resonance Loop (${flora.hp}/${flora.maxHp} left)`,
           };
         } else {
+          ensureTutorialState(this.state).trackedFlags.harvestedFlora = true;
           if (flora.hp <= 0) {
             this.addItem(p.inventory, 'bio_sparkleaf', 4);
             this.addItem(p.inventory, 'bio_raw', 1);
@@ -913,6 +935,9 @@ export class FactorySimulation {
         const nextHp = Math.max(0, curHp - 1);
         this.state.chunkPropHp[cmd.propKey] = nextHp;
 
+        if (cmd.kind !== 'boulder') {
+          ensureTutorialState(this.state).trackedFlags.harvestedFlora = true;
+        }
         if (cmd.kind === 'boulder') {
           if (nextHp <= 0) {
             this.addItem(p.inventory, 'ore_regolith', 5);
@@ -1070,6 +1095,15 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         if (isStructureType(cmd.buildingType)) {
           return { ok: false, message: 'Use PLACE_STRUCTURE for architectural blocks' };
+        }
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, cmd.buildingType)) {
+          const reqM = getBuildingUnlockMilestone(cmd.buildingType);
+          return {
+            ok: false,
+            message: reqM
+              ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name} ([Tab] → 04 MILESTONES)`
+              : `${BUILDINGS[cmd.buildingType].name} is locked`,
+          };
         }
         const key = tileKey(cmd.gx, cmd.gz);
         const existingAtAnchor = getBuildingAtTile(this.state.buildings, cmd.gx, cmd.gz);
@@ -1249,6 +1283,15 @@ export class FactorySimulation {
       case 'UPGRADE_BUILDING': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, cmd.targetType)) {
+          const reqM = getBuildingUnlockMilestone(cmd.targetType);
+          return {
+            ok: false,
+            message: reqM
+              ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}`
+              : `${BUILDINGS[cmd.targetType].name} is locked`,
+          };
+        }
         const start = this.state.buildings[tileKey(cmd.gx, cmd.gz)];
         if (!start) return { ok: false, message: 'No building at target tile' };
         if (!canUpgradeBuildingInPlace(start.type, cmd.targetType)) {
@@ -1312,6 +1355,13 @@ export class FactorySimulation {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
         const beltType = cmd.beltType && isBeltType(cmd.beltType) ? cmd.beltType : 'belt';
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, beltType)) {
+          const reqM = getBuildingUnlockMilestone(beltType);
+          return {
+            ok: false,
+            message: reqM ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}` : `${BUILDINGS[beltType].name} is locked`,
+          };
+        }
         const segs = cmd.segments;
         if (!segs || segs.length === 0) return { ok: false, message: 'Empty belt run' };
         if (segs.length > MAX_BELT_RUN_LENGTH) {
@@ -1441,6 +1491,13 @@ export class FactorySimulation {
       case 'PLACE_PIPE_RUN': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, 'pipe')) {
+          const reqM = getBuildingUnlockMilestone('pipe');
+          return {
+            ok: false,
+            message: reqM ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}` : 'Fluid Pipe is locked',
+          };
+        }
         const segs = cmd.segments;
         if (!segs || segs.length === 0) return { ok: false, message: 'Empty pipeline run' };
         if (segs.length > MAX_PIPE_RUN_LENGTH) {
@@ -1513,6 +1570,15 @@ export class FactorySimulation {
       case 'PLACE_STRUCTURE': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, cmd.structureType)) {
+          const reqM = getBuildingUnlockMilestone(cmd.structureType);
+          return {
+            ok: false,
+            message: reqM
+              ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}`
+              : `${BUILDINGS[cmd.structureType].name} is locked`,
+          };
+        }
         const level = Math.round(cmd.level);
         if (level < 0 || level > MAX_STRUCTURE_LEVEL) {
           return { ok: false, message: `Elevation out of range (0–${MAX_STRUCTURE_LEVEL})` };
@@ -1582,7 +1648,9 @@ export class FactorySimulation {
         for (const cost of def.costs) {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
+        ensureTutorialState(this.state).trackedFlags.dismantledAny = true;
         delete this.state.structures[cmd.key];
+        ensureTutorialState(this.state).trackedFlags.dismantledAny = true;
         // Collapse any zipline whose anchor rested directly on this dismantled 4m×4m structure
         const { cx: stWx, cz: stWz } = getStructureWorldCenter(s.gx, s.gz);
         const stMinY = s.level * FLOOR_HEIGHT - 0.15;
@@ -1649,6 +1717,7 @@ export class FactorySimulation {
         for (const cost of def.costs) {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
+        ensureTutorialState(this.state).trackedFlags.dismantledAny = true;
         for (const [item, count] of Object.entries(b.inputs)) {
           if (count) this.addItem(p.inventory, item as ItemId, count);
         }
@@ -1842,6 +1911,9 @@ export class FactorySimulation {
           if (!recipe || recipe.machine !== b.type) {
             return { ok: false, message: 'Invalid recipe for this machine' };
           }
+          if (!isRecipeUnlocked(this.state, recipe)) {
+            return { ok: false, message: `Recipe locked — unlock via Milestones or Cradle Lab` };
+          }
         }
         b.recipeId = cmd.recipeId;
         b.craftProgress = 0;
@@ -1853,6 +1925,9 @@ export class FactorySimulation {
         if (!p) return { ok: false, message: 'Unknown player' };
         const recipe = RECIPES_BY_ID[cmd.recipeId];
         if (!recipe) return { ok: false, message: 'Unknown recipe' };
+        if (!isRecipeUnlocked(this.state, recipe)) {
+          return { ok: false, message: `Recipe locked — unlock via Milestones or Cradle Lab` };
+        }
         const hasFluidIO =
           recipe.inputs.some((i) => ITEMS[i.item]?.form !== 'SOLID') ||
           (recipe.outputs ?? [recipe.output]).some((o) => ITEMS[o.item]?.form !== 'SOLID');
@@ -2183,16 +2258,169 @@ export class FactorySimulation {
         if (!list.includes(cmd.milestoneId)) {
           list.push(cmd.milestoneId);
         }
+        const mDef = HUB_MILESTONES_BY_ID[cmd.milestoneId];
+        if (mDef?.guideCardId) {
+          queueTutorialCard(this.state, mDef.guideCardId);
+        }
         return { ok: true, message: `Recorded ${cmd.kind}: ${cmd.milestoneId}` };
+      }
+
+      case 'SELECT_MILESTONE': {
+        if (cmd.milestoneId === null) {
+          this.state.progression.activeMilestoneId = null;
+          return { ok: true, message: 'Cleared active Milestone pin' };
+        }
+        const def = HUB_MILESTONES_BY_ID[cmd.milestoneId];
+        if (!def) return { ok: false, message: 'Unknown Milestone' };
+        if (this.state.progression.unlockedMilestones.includes(def.id)) {
+          return { ok: false, message: `${def.name} is already completed` };
+        }
+        if (!this.state.progression.sandboxUnlockAll && !isMilestoneAvailable(this.state, def.id)) {
+          return { ok: false, message: `Complete Orbital Phase ${def.requiredCompletedOrbitalPhase} to unlock Tier ${def.tier}` };
+        }
+        if (this.state.progression.activeMilestoneId !== def.id) {
+          this.state.progression.activeMilestoneId = def.id;
+          if (!this.state.progression.milestoneSubmitted) {
+            this.state.progression.milestoneSubmitted = {};
+          }
+        }
+        return { ok: true, message: `Pinned Milestone ${def.code}: ${def.name}` };
+      }
+
+      case 'SUBMIT_MILESTONE_PART': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const def = HUB_MILESTONES_BY_ID[cmd.milestoneId];
+        if (!def) return { ok: false, message: 'Unknown Milestone' };
+        if (this.state.progression.unlockedMilestones.includes(def.id)) {
+          return { ok: false, message: `${def.name} already completed` };
+        }
+        if (!this.state.progression.sandboxUnlockAll && !isMilestoneAvailable(this.state, def.id)) {
+          return { ok: false, message: `Milestone ${def.code} is not available yet` };
+        }
+        if ((this.state.progression.milestoneCooldownSec ?? 0) > 0 && !this.state.progression.sandboxUnlockAll) {
+          const eta = Math.ceil(this.state.progression.milestoneCooldownSec ?? 0);
+          return { ok: false, message: `Orbital freighter returning — ready in ${eta}s` };
+        }
+        const req = def.costs.find((c) => c.item === cmd.itemId);
+        if (!req) return { ok: false, message: 'Item not required for this Milestone' };
+        if (this.state.progression.activeMilestoneId !== def.id) {
+          this.state.progression.activeMilestoneId = def.id;
+          this.state.progression.milestoneSubmitted = {};
+        }
+        if (!this.state.progression.milestoneSubmitted) {
+          this.state.progression.milestoneSubmitted = {};
+        }
+        const already = this.state.progression.milestoneSubmitted[cmd.itemId] ?? 0;
+        const needed = Math.max(0, req.amount - already);
+        const have = p.inventory[cmd.itemId] ?? 0;
+        const deliver = Math.min(needed, have, Math.max(1, cmd.amount));
+        if (deliver <= 0) return { ok: false, message: needed <= 0 ? 'Requirement already filled' : `Missing ${itemLabel(cmd.itemId)}` };
+        this.removeItem(p.inventory, cmd.itemId, deliver);
+        this.state.progression.milestoneSubmitted[cmd.itemId] = already + deliver;
+        return { ok: true, message: `Loaded ${deliver}x ${itemLabel(cmd.itemId)} into ${def.code}` };
+      }
+
+      case 'COMPLETE_MILESTONE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const def = HUB_MILESTONES_BY_ID[cmd.milestoneId];
+        if (!def) return { ok: false, message: 'Unknown Milestone' };
+        if (this.state.progression.unlockedMilestones.includes(def.id)) {
+          return { ok: false, message: `${def.name} already completed` };
+        }
+        if (!this.state.progression.sandboxUnlockAll && !isMilestoneAvailable(this.state, def.id)) {
+          return { ok: false, message: `Milestone ${def.code} is locked behind Orbital Phase ${def.requiredCompletedOrbitalPhase}` };
+        }
+        if ((this.state.progression.milestoneCooldownSec ?? 0) > 0 && !this.state.progression.sandboxUnlockAll) {
+          const eta = Math.ceil(this.state.progression.milestoneCooldownSec ?? 0);
+          return { ok: false, message: `Orbital freighter returning — ready in ${eta}s` };
+        }
+
+        // Allow one-click launch using deposited parts + remaining inventory parts
+        const submitted =
+          this.state.progression.activeMilestoneId === def.id
+            ? this.state.progression.milestoneSubmitted ?? {}
+            : {};
+        for (const cost of def.costs) {
+          const already = submitted[cost.item] ?? 0;
+          const remaining = Math.max(0, cost.amount - already);
+          if (remaining > 0 && (p.inventory[cost.item] ?? 0) < remaining) {
+            return {
+              ok: false,
+              message: `Need ${remaining} more ${itemLabel(cost.item)} for ${def.code}`,
+            };
+          }
+        }
+        for (const cost of def.costs) {
+          const already = submitted[cost.item] ?? 0;
+          const remaining = Math.max(0, cost.amount - already);
+          if (remaining > 0) this.removeItem(p.inventory, cost.item, remaining);
+        }
+
+        this.state.progression.unlockedMilestones.push(def.id);
+        this.state.progression.activeMilestoneId = null;
+        this.state.progression.milestoneSubmitted = {};
+        if (!this.state.progression.sandboxUnlockAll && def.cooldownSec > 0) {
+          this.state.progression.milestoneCooldownSec = def.cooldownSec;
+        }
+        if (def.guideCardId) {
+          queueTutorialCard(this.state, def.guideCardId);
+        }
+        return {
+          ok: true,
+          message: `★ MILESTONE UNLOCKED: ${def.code} ${def.name} ★`,
+        };
+      }
+
+      case 'SKIP_ONBOARDING': {
+        skipTier0Onboarding(this.state);
+        return {
+          ok: true,
+          message: 'Tier 0 Onboarding skipped — Tiers 1–2 Milestones are now open!',
+        };
+      }
+
+      case 'ACK_TUTORIAL_CARD': {
+        acknowledgeTutorialCard(this.state, cmd.cardId, cmd.markRead);
+        return { ok: true };
+      }
+
+      case 'MARK_TUTORIAL_FLAG': {
+        const tut = ensureTutorialState(this.state);
+        tut.trackedFlags[cmd.flag] = cmd.value ?? true;
+        return { ok: true };
+      }
+
+      case 'SET_TUTORIAL_POPUPS': {
+        const tut = ensureTutorialState(this.state);
+        tut.popupsEnabled = cmd.enabled;
+        return {
+          ok: true,
+          message: cmd.enabled ? 'Guided Pop-Ups & Objective Tracker ON' : 'Guided Pop-Ups OFF (Field Manual [H] always available)',
+        };
+      }
+
+      case 'RESET_TUTORIAL_HINTS': {
+        const tut = ensureTutorialState(this.state);
+        tut.seenCardIds = ['guide_drop_in'];
+        tut.queuedCardIds = ['guide_drop_in'];
+        tut.unreadCardIds = ['guide_drop_in'];
+        tut.popupsEnabled = true;
+        return { ok: true, message: 'Tutorial explanation cards reset & re-enabled' };
       }
 
       case 'SET_SANDBOX_UNLOCK_ALL': {
         this.state.progression.sandboxUnlockAll = cmd.enabled;
+        if (!cmd.enabled) {
+          const tut = ensureTutorialState(this.state);
+          tut.popupsEnabled = true;
+        }
         return {
           ok: true,
           message: cmd.enabled
             ? 'Sandbox Unlock-All enabled (all tech unlocked for testing)'
-            : 'Progression Milestone gating enabled',
+            : 'Progression Milestone gating enabled (Guided Pop-Ups ON)',
         };
       }
 
@@ -2391,6 +2619,13 @@ export class FactorySimulation {
       case 'PLACE_RAIL_SEGMENT': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, 'train_track')) {
+          const reqM = getBuildingUnlockMilestone('train_track');
+          return {
+            ok: false,
+            message: reqM ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}` : 'Maglev Unirail is locked',
+          };
+        }
         if (!Array.isArray(this.state.railSegments)) this.state.railSegments = [];
         const id = `rail_${this.state.nextEntityId++}`;
         const seg = {
@@ -2416,10 +2651,10 @@ export class FactorySimulation {
         if (!this.state.progression.sandboxUnlockAll) {
           const needBeam = units * 2;
           const needPlate = units * 2;
-          if ((p.inventory.part_traxus_beam ?? 0) < needBeam || (p.inventory.part_deimos_plate ?? 0) < needPlate) {
-            return { ok: false, message: `Requires ${needBeam} Traxus Beam & ${needPlate} Deimosite Plate` };
+          if ((p.inventory.part_trax_beam ?? 0) < needBeam || (p.inventory.part_deimos_plate ?? 0) < needPlate) {
+            return { ok: false, message: `Requires ${needBeam} Traxus I-Beam & ${needPlate} Deimosite Plate` };
           }
-          this.removeItem(p.inventory, 'part_traxus_beam', needBeam);
+          this.removeItem(p.inventory, 'part_trax_beam', needBeam);
           this.removeItem(p.inventory, 'part_deimos_plate', needPlate);
         }
         this.state.railSegments.push(seg);
@@ -2441,8 +2676,9 @@ export class FactorySimulation {
         }
         const lenM = getRailSegmentLength(seg, 12);
         const units = Math.max(1, Math.ceil(lenM / 8));
-        this.addItem(p.inventory, 'part_traxus_beam', units * 2);
+        this.addItem(p.inventory, 'part_trax_beam', units * 2);
         this.addItem(p.inventory, 'part_deimos_plate', units * 2);
+        ensureTutorialState(this.state).trackedFlags.dismantledAny = true;
         this.state.railSegments.splice(idx, 1);
         if (Array.isArray(this.state.trainCars)) {
           this.state.trainCars = this.state.trainCars.filter((c) => c.railSegId !== seg.id);
@@ -2460,6 +2696,13 @@ export class FactorySimulation {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
         if (!isTrainCarType(cmd.carType)) return { ok: false, message: 'Invalid train car type' };
+        if ((p.teamId ?? 'player') === 'player' && !isBuildingUnlocked(this.state, cmd.carType)) {
+          const reqM = getBuildingUnlockMilestone(cmd.carType);
+          return {
+            ok: false,
+            message: reqM ? `Locked — Complete Milestone ${reqM.code}: ${reqM.name}` : `${BUILDINGS[cmd.carType].name} is locked`,
+          };
+        }
         const snap = resolveTrainCarPlacement(
           this.state,
           cmd.carType,
@@ -2527,6 +2770,7 @@ export class FactorySimulation {
         for (const cost of def.costs) {
           this.addItem(p.inventory, cost.item, cost.amount);
         }
+        ensureTutorialState(this.state).trackedFlags.dismantledAny = true;
         if (car.cargoItems) {
           for (const [itemId, amt] of Object.entries(car.cargoItems)) {
             if (amt && amt > 0) this.addItem(p.inventory, itemId as ItemId, amt);
@@ -3413,6 +3657,44 @@ export class FactorySimulation {
 
     // 7. Advance Orbital DCON rocket launch, orbital transit & retro-landing sequence
     this.tickOrbitalRocket(dt);
+
+    // 8. Tick HUB Milestone dispatch cooldown & evaluate headless onboarding / explanation card triggers
+    if ((this.state.progression.milestoneCooldownSec ?? 0) > 0) {
+      this.state.progression.milestoneCooldownSec = Math.max(
+        0,
+        (this.state.progression.milestoneCooldownSec ?? 0) - dt
+      );
+    }
+    if (this.state.tick % 10 === 0) {
+      const playerIds = Object.keys(this.state.players);
+      if (playerIds.length > 0) {
+        const primaryPid = playerIds[0];
+        evaluateTutorialTriggers(this.state, primaryPid, {
+          spawnReconProbe: (targetX, targetZ) => {
+            const cb = this.getUescCallbacks();
+            for (const ox of [-4.5, 4.5]) {
+              const probe = cb.spawnUnit({
+                kind: 'spider_bot',
+                teamId: 'uesc',
+                x: targetX + ox,
+                z: targetZ - 42,
+                orderX: targetX + ox * 0.4,
+                orderZ: targetZ - 6,
+                isRaider: true,
+                guardLabel: 'UESC Recon Probe',
+              });
+              probe.hp = 45;
+              probe.maxHp = 45;
+            }
+            if (this.state.warState) {
+              this.state.warState.lastAlertMessage =
+                '⚠ UESC RECON PROBE (2× SKITTER DRONES) APPROACHING FROM NORTH — TEST YOUR DT-01 TURRET!';
+              this.state.warState.lastAlertTick = this.state.tick;
+            }
+          },
+        });
+      }
+    }
   }
 
   private tickTrainConsists(dt: number): void {
@@ -6764,7 +7046,15 @@ export class FactorySimulation {
       if (completed < 5) {
         this.state.progression.orbitalPhase = (completed + 1) as 1 | 2 | 3 | 4 | 5;
         this.state.progression.phaseSubmitted = {};
-        return `🚀 DCON-P${completed} LAUNCHING TO ORBIT! Rocket returning in ~30s (Phase ${completed + 1} queued)`;
+        const tierUnlockNote =
+          completed === 1
+            ? 'Tiers 3–4 Milestones Unlocked!'
+            : completed === 2
+              ? 'Tiers 5–6 Milestones Unlocked!'
+              : completed === 3
+                ? 'Tiers 7–8 Milestones Unlocked!'
+                : 'Tier 9 Endgame Milestones Unlocked!';
+        return `🚀 DCON-P${completed} LAUNCHING TO ORBIT! ${tierUnlockNote}`;
       } else if (!this.state.progression.charterCompleted) {
         this.state.progression.charterCompleted = true;
         return `★ ORBITAL PHASE 5 ROCKET LAUNCHING — TAU CETI CHARTER COMPLETE! ★`;

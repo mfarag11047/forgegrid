@@ -1963,6 +1963,11 @@ function performScannerPing(state: WorldState): void {
     completedAtSec: null,
   });
   ui.showToast('TELEMETRY PULSE EMITTED — Sweeping terrain for deposits...');
+  transport.sendCommand({
+    type: 'MARK_TUTORIAL_FLAG',
+    playerId: transport.localPlayerId,
+    flag: 'scannedNode',
+  });
 
   // Launch expanding circular 3D scan wave from the Telemetry Scanner; reveal each deposit ONLY when the wave hits it!
   const revealedSummary: typeof picked = [];
@@ -3423,6 +3428,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') {
     e.preventDefault();
     ui.toggleDirectoryModal(transport.getWorldState());
+    return;
+  }
+
+  if (e.code === 'KeyH') {
+    e.preventDefault();
+    ui.openGuideOrManual(transport.getWorldState());
     return;
   }
 

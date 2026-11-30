@@ -4123,3 +4123,683 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
   text-align: right;
   color: #15d4b6;
 }
+
+/* =========================================================================
+   GUIDED ONBOARDING, PERIODIC BRIEFING CARDS, MILESTONES & FIELD MANUAL
+   (Marathon 2025 Graphic Realism Aesthetic)
+   ========================================================================= */
+
+.field-manual-btn {
+  cursor: pointer;
+  background: rgba(21, 212, 182, 0.14);
+  border: 1px solid rgba(21, 212, 182, 0.55);
+  color: #15d4b6;
+  font-weight: 800;
+  transition: background 0.14s, transform 0.12s;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.field-manual-btn:hover {
+  background: rgba(21, 212, 182, 0.28);
+  color: #eceff2;
+}
+.field-manual-btn.has-unread {
+  border-color: #b8e617;
+  color: #b8e617;
+  box-shadow: 0 0 10px rgba(184, 230, 23, 0.25);
+}
+.unread-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: #b8e617;
+  color: #14181f;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+/* Top-Right Pinned Objective / Milestone Tracker */
+.objective-tracker {
+  position: fixed;
+  top: 56px;
+  right: 14px;
+  width: 306px;
+  background: rgba(20, 24, 31, 0.92);
+  border: 1px solid rgba(236, 239, 242, 0.18);
+  border-top: 3px solid #b8e617;
+  border-radius: 2px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  pointer-events: auto;
+  z-index: 24;
+  font-family: Consolas, monospace;
+}
+.obj-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  background: rgba(236, 239, 242, 0.04);
+  border-bottom: 1px solid rgba(236, 239, 242, 0.1);
+}
+.obj-head-title {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #b8e617;
+  text-transform: uppercase;
+}
+.obj-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.obj-mini-btn {
+  background: rgba(236, 239, 242, 0.08);
+  border: 1px solid rgba(236, 239, 242, 0.2);
+  color: #eceff2;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.obj-mini-btn:hover {
+  background: rgba(184, 230, 23, 0.22);
+  border-color: #b8e617;
+  color: #b8e617;
+}
+.obj-skip-btn {
+  color: #9aa4ae;
+}
+.obj-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.objective-tracker.collapsed .obj-body {
+  display: none;
+}
+.obj-step-name {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  color: #eceff2;
+  letter-spacing: 0.02em;
+}
+.obj-step-hint {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #9aa4ae;
+}
+.obj-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.obj-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #d6dde6;
+  padding: 3px 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border-left: 2px solid #38bdf8;
+  border-radius: 1px;
+}
+.obj-task-row.done {
+  color: #9aa4ae;
+  text-decoration: line-through;
+  border-left-color: #b8e617;
+  opacity: 0.78;
+}
+.obj-task-prog {
+  color: #b8e617;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.obj-phase-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  border-top: 1px solid rgba(236, 239, 242, 0.1);
+  font-size: 10px;
+  color: #9aa4ae;
+}
+.obj-phase-foot strong {
+  color: #15d4b6;
+}
+.obj-open-milestones-btn {
+  width: 100%;
+  margin-top: 2px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+/* Non-Blocking Slide-In Tactical Briefing Pop-Up Card */
+.briefing-toast {
+  position: fixed;
+  right: 14px;
+  bottom: 92px;
+  width: 332px;
+  background: rgba(20, 24, 31, 0.96);
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  border-radius: 2px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  z-index: 26;
+  overflow: hidden;
+  animation: briefingSlideIn 0.22s ease-out;
+}
+.briefing-toast.combat-deferred {
+  width: auto;
+  max-width: 280px;
+}
+.briefing-toast.combat-deferred .briefing-toast-summary,
+.briefing-toast.combat-deferred .briefing-toast-title {
+  display: none;
+}
+@keyframes briefingSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.briefing-toast-stripe {
+  height: 4px;
+  width: 100%;
+  background: #b8e617;
+}
+.briefing-toast-inner {
+  padding: 10px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.briefing-toast-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.briefing-code-pill {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  background: #b8e617;
+  color: #14181f;
+  border-radius: 2px;
+}
+.briefing-tag {
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #15d4b6;
+}
+.briefing-toast-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #eceff2;
+}
+.briefing-toast-summary {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #b7c1cd;
+}
+.briefing-toast-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.briefing-toast-actions .btn {
+  flex: 1;
+}
+
+/* Explanation Card Spotlight Modal */
+.briefing-spotlight-card {
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.briefing-modal-stripe {
+  height: 5px;
+  width: 100%;
+  background: #b8e617;
+  flex-shrink: 0;
+}
+.briefing-modal-head {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid rgba(236, 239, 242, 0.14);
+}
+.briefing-modal-subtitle {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #9aa4ae;
+  margin-top: 2px;
+}
+.briefing-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.briefing-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .briefing-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.briefing-step-box {
+  background: #171d26;
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-top: 2px solid #15d4b6;
+  border-radius: 2px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.briefing-step-badge {
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 900;
+  color: #b8e617;
+  letter-spacing: 0.08em;
+}
+.briefing-step-head {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #eceff2;
+}
+.briefing-step-body {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #aeb8c4;
+}
+.briefing-hotkeys-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.briefing-hotkey-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(236, 239, 242, 0.05);
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-radius: 2px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: #d6dde6;
+}
+.briefing-hotkey-pill kbd {
+  background: #0d1118;
+  border: 1px solid rgba(184, 230, 23, 0.55);
+  color: #b8e617;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+.briefing-related-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.briefing-bld-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #171e28;
+  border: 1px solid rgba(236, 239, 242, 0.18);
+  border-radius: 2px;
+  padding: 5px 9px;
+  color: #eceff2;
+  cursor: pointer;
+  font-size: 11.5px;
+  transition: border-color 0.14s, background 0.14s;
+}
+.briefing-bld-chip:hover {
+  border-color: #b8e617;
+  background: rgba(184, 230, 23, 0.1);
+}
+.briefing-bld-chip.locked {
+  opacity: 0.55;
+  cursor: default;
+}
+.briefing-bld-chip img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: #0d1118;
+  border-radius: 2px;
+  padding: 2px;
+}
+.briefing-protip {
+  background: rgba(184, 230, 23, 0.08);
+  border: 1px solid rgba(184, 230, 23, 0.35);
+  border-left: 3px solid #b8e617;
+  border-radius: 2px;
+  padding: 8px 11px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #dce6c2;
+}
+.briefing-protip strong {
+  color: #b8e617;
+  font-family: Consolas, monospace;
+}
+.briefing-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid rgba(236, 239, 242, 0.14);
+  background: rgba(13, 17, 24, 0.65);
+}
+
+/* =========================================================================
+   RUNNER TERMINAL TAB 04: COMMAND MILESTONES
+   ========================================================================= */
+.milestones-hub-shell,
+.manual-hub-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 14px;
+  height: calc(100% - 54px);
+  min-height: 0;
+}
+.milestones-tree-card,
+.milestones-detail-card,
+.manual-list-card,
+.manual-preview-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.milestones-header-right,
+.manual-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.milestones-tier-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+.ms-tier-group {
+  background: rgba(15, 20, 28, 0.72);
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-radius: 2px;
+  padding: 9px 10px;
+}
+.ms-tier-group.locked {
+  opacity: 0.62;
+}
+.ms-tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #eceff2;
+}
+.ms-tier-gate {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(21, 212, 182, 0.14);
+  color: #15d4b6;
+  border: 1px solid rgba(21, 212, 182, 0.4);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ms-tier-gate.locked {
+  background: rgba(230, 46, 77, 0.14);
+  color: #ff6b81;
+  border-color: rgba(230, 46, 77, 0.45);
+}
+.ms-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.ms-card {
+  text-align: left;
+  background: #171e28;
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  border-left: 3px solid #64748b;
+  border-radius: 2px;
+  padding: 8px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #eceff2;
+  transition: border-color 0.14s, background 0.14s;
+}
+.ms-card:hover {
+  background: #1d2633;
+  border-color: rgba(184, 230, 23, 0.55);
+}
+.ms-card.selected {
+  border-color: #b8e617;
+  box-shadow: inset 0 0 0 1px rgba(184, 230, 23, 0.4);
+}
+.ms-card.completed {
+  border-left-color: #b8e617;
+  background: rgba(184, 230, 23, 0.08);
+}
+.ms-card.active-pin {
+  border-left-color: #15d4b6;
+}
+.ms-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+}
+.ms-card-code {
+  font-weight: 900;
+  color: #15d4b6;
+}
+.ms-card-status {
+  font-weight: 800;
+  color: #9aa4ae;
+}
+.ms-card.completed .ms-card-status {
+  color: #b8e617;
+}
+.ms-card-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #eceff2;
+}
+.milestone-detail-body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+.ms-cost-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ms-cost-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #171e28;
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-radius: 2px;
+  padding: 6px 9px;
+}
+.ms-cost-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ms-cost-left img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.ms-cost-prog {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #b8e617;
+  font-weight: 800;
+}
+
+/* =========================================================================
+   RUNNER TERMINAL TAB 05: FIELD MANUAL / COMMAND CODEX
+   ========================================================================= */
+.manual-cat-tabs {
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+.manual-card-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 4px;
+}
+.manual-list-item {
+  text-align: left;
+  background: #171e28;
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-left: 3px solid #15d4b6;
+  border-radius: 2px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: #eceff2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.manual-list-item:hover {
+  background: #1e2734;
+}
+.manual-list-item.selected {
+  border-color: #b8e617;
+  box-shadow: inset 0 0 0 1px rgba(184, 230, 23, 0.35);
+}
+.manual-list-item.locked {
+  opacity: 0.55;
+  border-left-color: #475569;
+}
+.manual-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+}
+.manual-item-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.manual-item-sub {
+  font-size: 11px;
+  color: #9aa4ae;
+}
+.manual-preview-body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+.matchup-card {
+  background: #151b24;
+  border: 1px solid rgba(236, 239, 242, 0.14);
+  border-left: 3px solid #e62e4d;
+  border-radius: 2px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+}
+.matchup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 800;
+  color: #eceff2;
+}
+.matchup-row {
+  color: #b5bfcb;
+  line-height: 1.35;
+}
+.matchup-row strong {
+  color: #b8e617;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+}
+
+/* Locked Blueprint Card in Build Catalog (Survival Preview) */
+.build-card.locked-blueprint {
+  opacity: 0.62;
+  filter: saturate(0.55);
+}
+.build-locked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 2px;
+  background: rgba(230, 46, 77, 0.16);
+  border: 1px solid rgba(230, 46, 77, 0.45);
+  color: #ff8093;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+}

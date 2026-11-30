@@ -1,5 +1,27 @@
 import { getScaledPhaseTarget, ORBITAL_DCON_PHASES } from '../data/config';
 import { computeRatePerMin, FACTION_COLORS, ItemForm, MACHINE_PORT_LIMITS } from '../data/schema';
+import {
+  CradleFaction,
+  getActiveHubMilestones,
+  getBuildingUnlockMilestone,
+  getCompletedOrbitalPhaseCount,
+  getMaxUnlockedTier,
+  HUB_MILESTONES_BY_ID,
+  isBuildingUnlocked,
+  isCradleTreeDiscovered,
+  isMilestoneAvailable,
+  isOnboardingComplete,
+  isRecipeUnlocked,
+} from '../shared/milestones';
+import {
+  COMBAT_MATCHUP_CARDS,
+  TIER0_STEPS,
+  TUTORIAL_CARD_CATEGORIES,
+  TUTORIAL_CARDS,
+  TUTORIAL_CARDS_BY_ID,
+  TutorialCardCategory,
+  TutorialCardDef,
+} from '../shared/tutorial';
 import { AppChannel, formatPlaytime, SaveSlotMeta } from '../shared/saveState';
 import {
   BODY_EQUIPMENT_SLOTS,
@@ -135,7 +157,7 @@ import {
 import { MapHoverInfo, MapLayerVisibility, WorldMapRenderer } from './worldMapCanvas';
 import { AudioBus, audioEngine } from './audio';
 
-export type RunnerHubTab = 'inventory' | 'map' | 'saves';
+export type RunnerHubTab = 'inventory' | 'map' | 'saves' | 'milestones' | 'manual';
 
 export interface SaveUiBridge {
   channel: AppChannel;
@@ -353,11 +375,61 @@ export class GameUI {
   private hubTabInventoryBtn = document.getElementById('btn-hub-tab-inventory') as HTMLButtonElement;
   private hubTabMapBtn = document.getElementById('btn-hub-tab-map') as HTMLButtonElement;
   private hubTabSavesBtn = document.getElementById('btn-hub-tab-saves') as HTMLButtonElement;
+  private hubTabMilestonesBtn = document.getElementById('btn-hub-tab-milestones') as HTMLButtonElement;
+  private hubTabManualBtn = document.getElementById('btn-hub-tab-manual') as HTMLButtonElement;
   private hubMapExploredBadgeEl = document.getElementById('hub-map-explored-badge')!;
   private hubSavesCountBadgeEl = document.getElementById('hub-saves-count-badge')!;
+  private hubMilestonesBadgeEl = document.getElementById('hub-milestones-badge')!;
+  private hubManualBadgeEl = document.getElementById('hub-manual-badge')!;
   private hubViewInventoryEl = document.getElementById('hub-view-inventory')!;
   private hubViewMapEl = document.getElementById('hub-view-map')!;
   private hubViewSavesEl = document.getElementById('hub-view-saves')!;
+  private hubViewMilestonesEl = document.getElementById('hub-view-milestones')!;
+  private hubViewManualEl = document.getElementById('hub-view-manual')!;
+
+  // Guided Onboarding, Objective Tracker, Briefing Pop-Up & Field Manual DOM
+  private fieldManualBtnEl = document.getElementById('field-manual-btn') as HTMLButtonElement;
+  private fieldManualUnreadEl = document.getElementById('field-manual-unread')!;
+  private objectiveTrackerEl = document.getElementById('objective-tracker')!;
+  private objHeadTitleEl = document.getElementById('obj-head-title')!;
+  private objBodyEl = document.getElementById('objective-tracker-body')!;
+  private objSkipBtnEl = document.getElementById('obj-btn-skip') as HTMLButtonElement;
+  private objCollapseBtnEl = document.getElementById('obj-btn-collapse') as HTMLButtonElement;
+  private briefingToastEl = document.getElementById('briefing-toast')!;
+  private briefingToastStripeEl = document.getElementById('briefing-toast-stripe')!;
+  private briefingToastCodeEl = document.getElementById('briefing-toast-code')!;
+  private briefingToastTagEl = document.getElementById('briefing-toast-tag')!;
+  private briefingToastTitleEl = document.getElementById('briefing-toast-title')!;
+  private briefingToastSummaryEl = document.getElementById('briefing-toast-summary')!;
+  private briefingModal = document.getElementById('briefing-modal')!;
+  private briefingModalStripeEl = document.getElementById('briefing-modal-stripe')!;
+  private briefingModalCodeEl = document.getElementById('briefing-modal-code')!;
+  private briefingModalTitleEl = document.getElementById('briefing-modal-title')!;
+  private briefingModalSubtitleEl = document.getElementById('briefing-modal-subtitle')!;
+  private briefingModalBodyEl = document.getElementById('briefing-modal-body')!;
+  private milestonesTierBadgeEl = document.getElementById('milestones-tier-badge')!;
+  private milestonesCooldownPillEl = document.getElementById('milestones-cooldown-pill')!;
+  private milestonesToggleGatingBtn = document.getElementById('btn-milestones-toggle-gating') as HTMLButtonElement;
+  private milestonesTierListEl = document.getElementById('milestones-tier-list')!;
+  private milestoneDetailTitleEl = document.getElementById('milestone-detail-title')!;
+  private milestoneDetailCodeEl = document.getElementById('milestone-detail-code')!;
+  private milestoneDetailBodyEl = document.getElementById('milestone-detail-body')!;
+  private manualUnlockedBadgeEl = document.getElementById('manual-unlocked-badge')!;
+  private manualTogglePopupsBtn = document.getElementById('btn-manual-toggle-popups') as HTMLButtonElement;
+  private manualCatTabsEl = document.getElementById('manual-category-tabs')!;
+  private manualCardListEl = document.getElementById('manual-card-list')!;
+  private manualPreviewTitleEl = document.getElementById('manual-preview-title')!;
+  private manualPreviewCodeEl = document.getElementById('manual-preview-code')!;
+  private manualPreviewBodyEl = document.getElementById('manual-preview-body')!;
+  private briefingOpenCardId: string | null = null;
+  private activeToastCardId: string | null = null;
+  private selectedMilestoneId: string | null = null;
+  private selectedManualCardId: string = 'guide_drop_in';
+  private manualCategory: 'all' | TutorialCardCategory = 'all';
+  private objectiveCollapsed = false;
+  private lastObjectiveSig = '';
+  private lastBriefingSig = '';
+  private startSpotlightShown = false;
   private savesChannelPillEl = document.getElementById('saves-channel-pill')!;
   private savesStorageMetaEl = document.getElementById('saves-storage-meta')!;
   private savesSlotNameInputEl = document.getElementById('input-save-slot-name') as HTMLInputElement;
@@ -491,6 +563,122 @@ export class GameUI {
     });
     this.hubTabSavesBtn.addEventListener('click', () => {
       this.setRunnerHubTab('saves', this.transport.getWorldState());
+    });
+    this.hubTabMilestonesBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('milestones', this.transport.getWorldState());
+    });
+    this.hubTabManualBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('manual', this.transport.getWorldState());
+    });
+
+    // Top-bar Guide button & Objective Tracker controls
+    this.fieldManualBtnEl.addEventListener('click', () => {
+      this.openGuideOrManual(this.transport.getWorldState());
+    });
+    document.getElementById('obj-btn-guide')!.addEventListener('click', () => {
+      this.openGuideOrManual(this.transport.getWorldState());
+    });
+    this.objSkipBtnEl.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SKIP_ONBOARDING',
+        playerId: this.transport.localPlayerId,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastObjectiveSig = '';
+    });
+    this.objCollapseBtnEl.addEventListener('click', () => {
+      this.objectiveCollapsed = !this.objectiveCollapsed;
+      this.objectiveTrackerEl.classList.toggle('collapsed', this.objectiveCollapsed);
+      this.objCollapseBtnEl.textContent = this.objectiveCollapsed ? '+' : '−';
+    });
+
+    // Slide-In Briefing Toast buttons
+    document.getElementById('briefing-toast-open')!.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      if (this.activeToastCardId) {
+        this.openBriefingModal(this.activeToastCardId, st);
+      } else {
+        this.openGuideOrManual(st);
+      }
+    });
+    document.getElementById('briefing-toast-dismiss')!.addEventListener('click', () => {
+      if (this.activeToastCardId) {
+        this.transport.sendCommand({
+          type: 'ACK_TUTORIAL_CARD',
+          playerId: this.transport.localPlayerId,
+          cardId: this.activeToastCardId,
+          markRead: false,
+        });
+        this.activeToastCardId = null;
+        this.briefingToastEl.classList.add('hidden');
+        this.lastBriefingSig = '';
+      }
+    });
+
+    // Explanation Card Spotlight Modal buttons
+    const closeSpotlight = () => {
+      if (this.briefingOpenCardId) {
+        this.transport.sendCommand({
+          type: 'ACK_TUTORIAL_CARD',
+          playerId: this.transport.localPlayerId,
+          cardId: this.briefingOpenCardId,
+          markRead: true,
+        });
+      }
+      this.closeModals();
+    };
+    document.getElementById('briefing-modal-close')!.addEventListener('click', closeSpotlight);
+    document.getElementById('briefing-modal-ack')!.addEventListener('click', closeSpotlight);
+    document.getElementById('briefing-modal-open-manual')!.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      const curCard = this.briefingOpenCardId;
+      if (curCard) {
+        this.selectedManualCardId = curCard;
+        this.transport.sendCommand({
+          type: 'ACK_TUTORIAL_CARD',
+          playerId: this.transport.localPlayerId,
+          cardId: curCard,
+          markRead: true,
+        });
+      }
+      this.closeModals();
+      this.setRunnerHubTab('manual', st);
+      this.toggleCraftModal(st);
+    });
+
+    // Milestones & Field Manual header controls
+    this.milestonesToggleGatingBtn.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      const nextUnlockAll = !st.progression.sandboxUnlockAll;
+      const res = this.transport.sendCommand({
+        type: 'SET_SANDBOX_UNLOCK_ALL',
+        enabled: nextUnlockAll,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderMilestonesHub(this.transport.getWorldState());
+    });
+    this.manualTogglePopupsBtn.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      const cur = st.progression.tutorial?.popupsEnabled ?? !st.progression.sandboxUnlockAll;
+      const res = this.transport.sendCommand({
+        type: 'SET_TUTORIAL_POPUPS',
+        playerId: this.transport.localPlayerId,
+        enabled: !cur,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastObjectiveSig = '';
+      this.lastBriefingSig = '';
+      this.renderFieldManualHub(this.transport.getWorldState());
+    });
+    document.getElementById('btn-manual-reset-hints')!.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'RESET_TUTORIAL_HINTS',
+        playerId: this.transport.localPlayerId,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastObjectiveSig = '';
+      this.lastBriefingSig = '';
+      this.renderFieldManualHub(this.transport.getWorldState());
     });
 
     document.getElementById('btn-save-quick')!.addEventListener('click', () => {
@@ -1042,6 +1230,7 @@ export class GameUI {
   }
 
   public getActiveModalElement(): HTMLElement | null {
+    if (this.briefingOpenCardId !== null) return this.briefingModal;
     if (this.buildOpen) return this.buildModal;
     if (this.inspectedTile) return this.inspectorModal;
     if (this.craftOpen) return this.craftModal;
@@ -1234,6 +1423,7 @@ export class GameUI {
 
   public isAnyModalOpen(): boolean {
     return (
+      this.briefingOpenCardId !== null ||
       this.inspectedTile !== null ||
       this.craftOpen ||
       this.directoryOpen ||
@@ -1243,7 +1433,10 @@ export class GameUI {
   }
 
   public closeModals(): void {
+    this.briefingOpenCardId = null;
     this.inspectedTile = null;
+    this.briefingOpenCardId = null;
+    this.briefingModal.classList.add('hidden');
     this.craftOpen = false;
     this.directoryOpen = false;
     this.buildOpen = false;
@@ -1251,6 +1444,7 @@ export class GameUI {
     this.modalFocusIdx = 0;
     this.buildSearchEl.blur();
     this.directorySearchEl.blur();
+    this.briefingModal.classList.add('hidden');
     this.buildModal.classList.add('hidden');
     this.inspectorModal.classList.add('hidden');
     this.craftModal.classList.add('hidden');
@@ -1354,7 +1548,7 @@ export class GameUI {
 
   public cycleRunnerHubTab(state: WorldState): void {
     if (!this.craftOpen) return;
-    const order: RunnerHubTab[] = ['inventory', 'map', 'saves'];
+    const order: RunnerHubTab[] = ['inventory', 'map', 'saves', 'milestones', 'manual'];
     const idx = order.indexOf(this.activeHubTab);
     this.setRunnerHubTab(order[(idx + 1) % order.length], state);
   }
@@ -1363,6 +1557,8 @@ export class GameUI {
     const isInv = this.activeHubTab === 'inventory';
     const isMap = this.activeHubTab === 'map';
     const isSaves = this.activeHubTab === 'saves';
+    const isMilestones = this.activeHubTab === 'milestones';
+    const isManual = this.activeHubTab === 'manual';
 
     this.hubTabInventoryBtn.classList.toggle('active', isInv);
     this.hubTabInventoryBtn.setAttribute('aria-selected', String(isInv));
@@ -1370,15 +1566,22 @@ export class GameUI {
     this.hubTabMapBtn.setAttribute('aria-selected', String(isMap));
     this.hubTabSavesBtn.classList.toggle('active', isSaves);
     this.hubTabSavesBtn.setAttribute('aria-selected', String(isSaves));
+    this.hubTabMilestonesBtn.classList.toggle('active', isMilestones);
+    this.hubTabMilestonesBtn.setAttribute('aria-selected', String(isMilestones));
+    this.hubTabManualBtn.classList.toggle('active', isManual);
+    this.hubTabManualBtn.setAttribute('aria-selected', String(isManual));
 
     this.hubViewInventoryEl.classList.toggle('hidden', !isInv);
     this.hubViewMapEl.classList.toggle('hidden', !isMap);
     this.hubViewSavesEl.classList.toggle('hidden', !isSaves);
+    this.hubViewMilestonesEl.classList.toggle('hidden', !isMilestones);
+    this.hubViewManualEl.classList.toggle('hidden', !isManual);
     this.mapHoverTooltipEl.classList.add('hidden');
 
     const pct = Math.round(this.worldMap.getExploredRatio() * 100);
     this.hubMapExploredBadgeEl.textContent = `${pct}%`;
     this.updateSavesCountBadge();
+    this.updateTerminalProgressBadges(state);
 
     if (isMap) {
       if (!this.mapCenteredOnce) {
@@ -1389,6 +1592,10 @@ export class GameUI {
       this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);
     } else if (isSaves) {
       this.renderSavesPanel(state);
+    } else if (isMilestones) {
+      this.renderMilestonesHub(state);
+    } else if (isManual) {
+      this.renderFieldManualHub(state);
     } else {
       this.renderCraftModal(state);
     }
@@ -1861,6 +2068,8 @@ export class GameUI {
     if (this.directoryOpen) {
       this.closeModals();
     } else {
+      this.briefingOpenCardId = null;
+      this.briefingModal.classList.add('hidden');
       this.inspectedTile = null;
       this.buildOpen = false;
       this.craftOpen = false;
@@ -1882,6 +2091,8 @@ export class GameUI {
   public openInspector(gx: number, gz: number, state: WorldState): void {
     const b = state.buildings[tileKey(gx, gz)];
     if (!b) return;
+    this.briefingOpenCardId = null;
+    this.briefingModal.classList.add('hidden');
     this.craftOpen = false;
     this.directoryOpen = false;
     this.buildOpen = false;
@@ -2245,6 +2456,11 @@ export class GameUI {
           this.radVignetteEl.style.opacity = String(Math.min(0.9, vigStrength).toFixed(2));
           if (!this.wasInRadiation) {
             this.showToast(`☢ IONIZING RADIATION (${rad.sourceLabel})! Equip Hazard Suit + Helmet [Tab]`);
+            this.transport.sendCommand({
+              type: 'MARK_TUTORIAL_FLAG',
+              playerId: this.transport.localPlayerId,
+              flag: 'enteredRadiation',
+            });
           }
         }
         this.wasInRadiation = true;
@@ -2280,6 +2496,11 @@ export class GameUI {
           this.gasVignetteEl.style.opacity = String((0.35 + gas.intensity * 0.55).toFixed(2));
           if (!this.wasInToxicGas) {
             this.showToast('☣ TOXIC SPIRE GAS! Retreat or equip Gas Mask [Tab]');
+            this.transport.sendCommand({
+              type: 'MARK_TUTORIAL_FLAG',
+              playerId: this.transport.localPlayerId,
+              flag: 'enteredToxicGas',
+            });
           }
         }
         this.wasInToxicGas = true;
@@ -2393,13 +2614,18 @@ export class GameUI {
     this.devPassivePillEl.classList.toggle('hidden', !(isSandbox && state.devEnemyAggression === false));
     this.devFactionPillEl.classList.toggle('hidden', !(isSandbox && playerTeam === 'uesc'));
 
+    // Update top-right Objective Tracker, Slide-In Briefing Pop-Up & Guide Unread Badge
+    this.updateGuidanceHud(state);
+
     if (this.inspectedTile) {
       this.renderInspector(state);
-    } else if (this.devDirectorOpen) {
-      // Dev director updates on explicit button clicks so sliders/buttons stay crisp
+    } else if (this.devDirectorOpen || this.briefingOpenCardId !== null) {
+      // Dev director & spotlight briefing cards update on explicit button clicks
     } else if (this.craftOpen) {
       if (this.activeHubTab === 'map') {
         this.renderMapSidebar();
+      } else if (this.activeHubTab === 'milestones' || this.activeHubTab === 'manual' || this.activeHubTab === 'saves') {
+        this.updateTerminalProgressBadges(state);
       } else {
         const pct = Math.round(this.worldMap.getExploredRatio() * 100);
         this.hubMapExploredBadgeEl.textContent = `${pct}%`;
@@ -2465,16 +2691,25 @@ export class GameUI {
     this.lastBuildInvSig = JSON.stringify(player?.inventory ?? {});
     this.renderBuildCategories();
 
-    const filtered = buildList.filter((b) => {
-      if (this.buildCategory !== 'all' && b.category !== this.buildCategory) return false;
-      if (this.buildSearchQuery) {
-        const hay = `${b.name} ${b.code} ${b.category} ${b.specs} ${b.shortDesc}`.toLowerCase();
-        return hay.includes(this.buildSearchQuery);
-      }
-      return true;
-    });
+    const filtered = buildList
+      .filter((b) => {
+        if (this.buildCategory !== 'all' && b.category !== this.buildCategory) return false;
+        if (this.buildSearchQuery) {
+          const hay = `${b.name} ${b.code} ${b.category} ${b.specs} ${b.shortDesc}`.toLowerCase();
+          return hay.includes(this.buildSearchQuery);
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ua = isBuildingUnlocked(state, a.type) ? 0 : 1;
+        const ub = isBuildingUnlocked(state, b.type) ? 0 : 1;
+        return ua - ub;
+      });
 
-    this.buildCountBadgeEl.textContent = `${filtered.length} / ${buildList.length} UNITS`;
+    const unlockedCount = buildList.filter((b) => isBuildingUnlocked(state, b.type)).length;
+    this.buildCountBadgeEl.textContent = state.progression.sandboxUnlockAll
+      ? `${filtered.length} / ${buildList.length} UNITS`
+      : `${unlockedCount} / ${buildList.length} UNLOCKED`;
     this.buildGridEl.innerHTML = '';
 
     if (filtered.length === 0) {
@@ -2484,11 +2719,13 @@ export class GameUI {
 
     for (const def of filtered) {
       const card = document.createElement('div');
-      const isEquipped = this.activeTool === def.type;
-      card.className = `build-card${isEquipped ? ' equipped' : ''}`;
+      const unlocked = isBuildingUnlocked(state, def.type);
+      const isEquipped = unlocked && this.activeTool === def.type;
+      card.className = `build-card${isEquipped ? ' equipped' : ''}${unlocked ? '' : ' locked-blueprint'}`;
 
-      const stripeColor = def.color;
+      const stripeColor = unlocked ? def.color : '#475569';
       const thumbUrl = this.getBuildingThumbnail(def.type);
+      const reqMilestone = unlocked ? null : getBuildingUnlockMilestone(def.type);
       const costsHtml = def.costs
         .map((c) => {
           const have = player?.inventory[c.item] ?? 0;
@@ -2501,7 +2738,7 @@ export class GameUI {
         <div class="build-card-stripe" style="background:${stripeColor}"></div>
         <div>
           <div class="build-card-top">
-            <div class="build-name">${def.name}</div>
+            <div class="build-name">${unlocked ? '' : '🔒 '}${def.name}</div>
             <span class="build-tier">T${def.tier}</span>
           </div>
           <div class="build-thumb-wrap">
@@ -2518,26 +2755,47 @@ export class GameUI {
       const actions = document.createElement('div');
       actions.className = 'build-actions';
 
-      const equipBtn = document.createElement('button');
-      equipBtn.className = 'btn btn-equip';
-      equipBtn.textContent = isEquipped ? 'Equipped — Place' : 'Equip & Place';
-      equipBtn.addEventListener('click', () => {
-        this.onSelectTool(def.type);
-        this.closeModals();
-        this.showToast(`Equipped ${def.name}`);
-      });
-      actions.appendChild(equipBtn);
+      if (unlocked) {
+        const equipBtn = document.createElement('button');
+        equipBtn.className = 'btn btn-equip';
+        equipBtn.textContent = isEquipped ? 'Equipped — Place' : 'Equip & Place';
+        equipBtn.addEventListener('click', () => {
+          this.onSelectTool(def.type);
+          this.closeModals();
+          this.showToast(`Equipped ${def.name}`);
+        });
+        actions.appendChild(equipBtn);
 
-      const pinBtn = document.createElement('button');
-      pinBtn.className = 'btn secondary';
-      const existingSlot = HOTBAR_TOOLS.find((s) => s.id === def.type);
-      pinBtn.textContent = existingSlot ? `Slot ${existingSlot.key}` : 'Pin Slot';
-      pinBtn.title = 'Pin this blueprint into your active build hotbar slot';
-      pinBtn.addEventListener('click', () => {
-        this.pinBuildingToHotbar(def.type);
-        this.renderBuildCatalog(state);
-      });
-      actions.appendChild(pinBtn);
+        const pinBtn = document.createElement('button');
+        pinBtn.className = 'btn secondary';
+        const existingSlot = HOTBAR_TOOLS.find((s) => s.id === def.type);
+        pinBtn.textContent = existingSlot ? `Slot ${existingSlot.key}` : 'Pin Slot';
+        pinBtn.title = 'Pin this blueprint into your active build hotbar slot';
+        pinBtn.addEventListener('click', () => {
+          this.pinBuildingToHotbar(def.type);
+          this.renderBuildCatalog(state);
+        });
+        actions.appendChild(pinBtn);
+      } else {
+        const lockBtn = document.createElement('button');
+        lockBtn.className = 'btn secondary';
+        lockBtn.style.width = '100%';
+        lockBtn.style.whiteSpace = 'nowrap';
+        lockBtn.style.overflow = 'hidden';
+        lockBtn.style.textOverflow = 'ellipsis';
+        lockBtn.textContent = reqMilestone
+          ? `🔒 Unlock: ${reqMilestone.code} — ${reqMilestone.name}`
+          : '🔒 Locked — View Milestones';
+        lockBtn.title = lockBtn.textContent;
+        lockBtn.addEventListener('click', () => {
+          const st = this.transport.getWorldState();
+          if (reqMilestone) this.selectedMilestoneId = reqMilestone.id;
+          this.closeModals();
+          this.setRunnerHubTab('milestones', st);
+          this.toggleCraftModal(st);
+        });
+        actions.appendChild(lockBtn);
+      }
 
       card.appendChild(actions);
       this.buildGridEl.appendChild(card);
@@ -3326,12 +3584,15 @@ export class GameUI {
 
     const recipes = getRecipesForMachine(b.type as MachineCategory);
     for (const r of recipes) {
+      const unlocked = isRecipeUnlocked(state, r);
       const row = document.createElement('div');
       row.className = `recipe-row visual-recipe-row${b.recipeId === r.id ? ' selected' : ''}`;
+      if (!unlocked) row.style.opacity = '0.52';
       row.innerHTML = this.buildVisualRecipeFlowHtml(r, { showMachine: false, speedMult });
       const btn = document.createElement('button');
-      btn.className = `btn recipe-action-btn${b.recipeId === r.id ? ' secondary' : ''}`;
-      btn.textContent = b.recipeId === r.id ? 'Active' : 'Select';
+      btn.className = `btn recipe-action-btn${b.recipeId === r.id || !unlocked ? ' secondary' : ''}`;
+      btn.textContent = !unlocked ? '🔒 Locked' : b.recipeId === r.id ? 'Active' : 'Select';
+      btn.disabled = !unlocked;
       btn.addEventListener('click', () => {
         const res = this.transport.sendCommand({
           type: 'SET_RECIPE',
@@ -4318,19 +4579,21 @@ export class GameUI {
       this.recipeListEl.appendChild(h);
 
       for (const r of layerRecipes) {
+        const unlocked = isRecipeUnlocked(state, r);
         const hasFluidIO =
           r.inputs.some((i) => ITEMS[i.item]?.form !== 'SOLID') ||
           (r.outputs ?? [r.output]).some((o) => ITEMS[o.item]?.form !== 'SOLID');
-        const canCraft = !hasFluidIO && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
+        const canCraft = unlocked && !hasFluidIO && r.inputs.every((ing) => (player.inventory[ing.item] ?? 0) >= ing.amount);
         const row = document.createElement('div');
         row.className = `recipe-row visual-recipe-row${canCraft ? ' can-craft' : ''}`;
+        if (!unlocked) row.style.opacity = '0.52';
         row.innerHTML = this.buildVisualRecipeFlowHtml(r, {
           playerInventory: player.inventory,
           showMachine: true,
         });
         const btn = document.createElement('button');
-        btn.className = 'btn recipe-action-btn';
-        btn.textContent = hasFluidIO ? 'Pipe Req' : 'Craft';
+        btn.className = `btn recipe-action-btn${!unlocked ? ' secondary' : ''}`;
+        btn.textContent = !unlocked ? '🔒 Locked' : hasFluidIO ? 'Pipe Req' : 'Craft';
         btn.disabled = !canCraft;
         btn.addEventListener('click', () => {
           const res = this.transport.sendCommand({
@@ -6710,15 +6973,32 @@ export class GameUI {
       'SEKIGUCHI',
     ];
 
+    const discoveryHints: Record<CradleFaction, string> = {
+      CYBERACME: 'Harvest Aurelite Ore in SE Amber Spire Canyon to reveal this research tree.',
+      ARACHNE: 'Harvest Silicate Quartz in NW Obsidian Basalt Ridge to reveal this research tree.',
+      MIDA: 'Harvest Sulfuric Brimstone in SW Crimson Bamboo Basin to reveal this research tree.',
+      SEKIGUCHI: 'Collect an Anomalous Catalyst or UESC Salvage Tissue in the wild to reveal this tree.',
+    };
+
     for (const fac of factions) {
       const nodes = CRADLE_RESEARCH_NODES.filter((n) => n.faction === fac);
       const facColor = FACTION_COLORS[fac].primary;
+      const discovered = isCradleTreeDiscovered(state, fac);
       const h = document.createElement('div');
       h.className = 'section-label';
       h.style.marginTop = '10px';
-      h.style.color = facColor;
-      h.textContent = `[${fac}] ${nodes[0]?.treeName ?? fac}`;
+      h.style.color = discovered ? facColor : '#64748b';
+      h.textContent = discovered ? `[${fac}] ${nodes[0]?.treeName ?? fac}` : `[${fac}] CLASSIFIED SPECIMEN TREE`;
       parent.appendChild(h);
+
+      if (!discovered) {
+        const lockedRow = document.createElement('div');
+        lockedRow.className = 'recipe-row';
+        lockedRow.style.opacity = '0.68';
+        lockedRow.innerHTML = `<div class="recipe-meta">🔒 <strong>Undiscovered Branch</strong> — ${discoveryHints[fac]}</div>`;
+        parent.appendChild(lockedRow);
+        continue;
+      }
 
       for (const node of nodes) {
         const isDone = completed.includes(node.id);
@@ -7085,5 +7365,764 @@ export class GameUI {
     }
     buildSec.appendChild(grid);
     this.devDirectorBody.appendChild(buildSec);
+
+    // =========================================================================
+    // 4. PROGRESSION & GUIDED TUTORIAL PREVIEW (DEV SANDBOX TESTING)
+    // =========================================================================
+    const progSec = document.createElement('div');
+    progSec.className = 'dev-section';
+    const popupsOn = state.progression.tutorial?.popupsEnabled ?? false;
+    progSec.innerHTML = `
+      <div class="dev-section-head">
+        <span class="dev-section-title">04 // PROGRESSION &amp; GUIDED TUTORIAL PREVIEW</span>
+        <span class="recipe-meta">Preview Survival milestone gating &amp; periodic explanation cards right inside Sandbox</span>
+      </div>
+    `;
+    const progRow = document.createElement('div');
+    progRow.className = 'dev-row';
+
+    const togglePopupsBtn = document.createElement('button');
+    togglePopupsBtn.className = `dev-chip ${popupsOn ? 'active-lime' : ''}`;
+    togglePopupsBtn.textContent = popupsOn ? '📘 Guided Pop-Ups: ON' : '📘 Guided Pop-Ups: OFF';
+    togglePopupsBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_TUTORIAL_POPUPS',
+        playerId: this.transport.localPlayerId,
+        enabled: !popupsOn,
+      });
+      if (res.message) this.showToast(res.message);
+      this.lastObjectiveSig = '';
+      this.lastBriefingSig = '';
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const toggleGatingBtn = document.createElement('button');
+    toggleGatingBtn.className = `dev-chip ${!state.progression.sandboxUnlockAll ? 'active-amber' : ''}`;
+    toggleGatingBtn.textContent = state.progression.sandboxUnlockAll
+      ? '🔓 Sandbox Unlock-All (Click to Test Gating)'
+      : '🔒 Survival Gating Active (Click to Unlock All)';
+    toggleGatingBtn.addEventListener('click', () => {
+      const res = this.transport.sendCommand({
+        type: 'SET_SANDBOX_UNLOCK_ALL',
+        enabled: !state.progression.sandboxUnlockAll,
+      });
+      if (res.message) this.showToast(res.message);
+      this.renderDevDirectorModal(this.transport.getWorldState());
+    });
+
+    const openMsBtn = document.createElement('button');
+    openMsBtn.className = 'btn secondary';
+    openMsBtn.textContent = '04 Milestones →';
+    openMsBtn.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('milestones', st);
+      this.toggleCraftModal(st);
+    });
+
+    const openManualBtn = document.createElement('button');
+    openManualBtn.className = 'btn secondary';
+    openManualBtn.textContent = '05 Field Manual [H] →';
+    openManualBtn.addEventListener('click', () => {
+      const st = this.transport.getWorldState();
+      this.closeModals();
+      this.setRunnerHubTab('manual', st);
+      this.toggleCraftModal(st);
+    });
+
+    progRow.append(togglePopupsBtn, toggleGatingBtn, openMsBtn, openManualBtn);
+    progSec.appendChild(progRow);
+    this.devDirectorBody.appendChild(progSec);
+  }
+
+  // =========================================================================
+  // GUIDED ONBOARDING, PERIODIC BRIEFING CARDS, MILESTONES & FIELD MANUAL
+  // =========================================================================
+
+  private updateTerminalProgressBadges(state: WorldState): void {
+    const maxTier = getMaxUnlockedTier(state);
+    this.hubMilestonesBadgeEl.textContent = state.progression.sandboxUnlockAll
+      ? 'ALL'
+      : isOnboardingComplete(state)
+        ? `T${maxTier}`
+        : `T0`;
+
+    const tut = state.progression.tutorial;
+    const unread = tut?.unreadCardIds?.length ?? 0;
+    const seen = state.progression.sandboxUnlockAll ? TUTORIAL_CARDS.length : tut?.seenCardIds?.length ?? 0;
+    this.hubManualBadgeEl.textContent = unread > 0 ? `${unread} NEW` : `${seen}/${TUTORIAL_CARDS.length}`;
+    this.fieldManualUnreadEl.textContent = String(unread);
+    this.fieldManualUnreadEl.classList.toggle('hidden', unread === 0);
+    this.fieldManualBtnEl.classList.toggle('has-unread', unread > 0);
+  }
+
+  private updateGuidanceHud(state: WorldState): void {
+    this.updateTerminalProgressBadges(state);
+    const tut = state.progression.tutorial;
+    const popupsOn = tut?.popupsEnabled ?? !state.progression.sandboxUnlockAll;
+
+    // 1. Pinned Top-Right Objective Tracker
+    if (!popupsOn) {
+      this.objectiveTrackerEl.classList.add('hidden');
+      this.briefingToastEl.classList.add('hidden');
+      this.activeToastCardId = null;
+      return;
+    }
+
+    this.objectiveTrackerEl.classList.remove('hidden');
+    const onboardDone = isOnboardingComplete(state);
+    this.objSkipBtnEl.classList.toggle('hidden', onboardDone || state.progression.sandboxUnlockAll);
+
+    if (!onboardDone) {
+      const stepIdx = Math.max(0, Math.min(TIER0_STEPS.length - 1, tut?.onboardingStepIndex ?? 0));
+      const step = TIER0_STEPS[stepIdx];
+      const tasks = step.evaluate(state, this.transport.localPlayerId);
+      const sig = `t0|${step.id}|${tasks.map((t) => `${t.done ? 1 : 0}:${t.progress ?? ''}`).join(',')}`;
+      if (sig !== this.lastObjectiveSig) {
+        this.lastObjectiveSig = sig;
+        this.objHeadTitleEl.textContent = `// TIER 0 • STEP ${step.stepNum}/${TIER0_STEPS.length}`;
+        const rowsHtml = tasks
+          .map(
+            (t) => `
+              <div class="obj-task-row${t.done ? ' done' : ''}">
+                <span>${t.done ? '✓' : '○'} ${t.label}</span>
+                ${t.progress ? `<span class="obj-task-prog">${t.progress}</span>` : ''}
+              </div>
+            `
+          )
+          .join('');
+        this.objBodyEl.innerHTML = `
+          <div class="obj-step-name">${step.title}</div>
+          <div class="obj-step-hint">${step.hint}</div>
+          <div class="obj-task-list">${rowsHtml}</div>
+        `;
+      }
+    } else {
+      const activeId = state.progression.activeMilestoneId;
+      const activeDef = activeId ? HUB_MILESTONES_BY_ID[activeId] : null;
+      const player = state.players[this.transport.localPlayerId];
+      const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
+      const war = state.warState;
+      const graceLeft = war && war.elapsedSec < war.gracePeriodSec ? Math.ceil((war.gracePeriodSec - war.elapsedSec) / 60) : 0;
+      const activeSig = `t1|${activeDef?.id ?? 'none'}|${(activeDef?.costs ?? [])
+        .map((c) => `${(state.progression.milestoneSubmitted?.[c.item] ?? 0) + (player?.inventory[c.item] ?? 0)}`)
+        .join(',')}|P${state.progression.orbitalPhase}|G${graceLeft}|C${Math.ceil(state.progression.milestoneCooldownSec ?? 0)}`;
+      if (activeSig !== this.lastObjectiveSig) {
+        this.lastObjectiveSig = activeSig;
+        this.objHeadTitleEl.textContent = activeDef
+          ? `// MILESTONE ${activeDef.code}`
+          : `// ORBITAL ${phaseDef?.code ?? 'CHARTER'}`;
+
+        let rowsHtml = '';
+        if (activeDef && !state.progression.unlockedMilestones.includes(activeDef.id)) {
+          rowsHtml = `
+            <div class="obj-step-name">${activeDef.name}</div>
+            <div class="obj-task-list">
+              ${activeDef.costs
+                .map((c) => {
+                  const sub = state.progression.milestoneSubmitted?.[c.item] ?? 0;
+                  const have = Math.min(c.amount, sub + (player?.inventory[c.item] ?? 0));
+                  const ok = have >= c.amount;
+                  return `<div class="obj-task-row${ok ? ' done' : ''}"><span>${ok ? '✓' : '○'} ${ITEMS[c.item]?.name ?? c.item}</span><span class="obj-task-prog">${have}/${c.amount}</span></div>`;
+                })
+                .join('')}
+            </div>
+          `;
+        } else {
+          rowsHtml = `
+            <div class="obj-step-name">${phaseDef ? phaseDef.name : 'Tau Ceti Charter Complete!'}</div>
+            <div class="obj-step-hint">Open [Tab] → 04 MILESTONES to pin your next Tier ${getMaxUnlockedTier(state)} upgrade.</div>
+          `;
+        }
+
+        const warLine = war?.uescDefeated
+          ? '★ UESC NEUTRALIZED'
+          : graceLeft > 0
+            ? `🛡 GRACE: ${graceLeft}m`
+            : `⚔ UESC T${war?.escalationTier ?? 1} (P${state.progression.orbitalPhase} CAP)`;
+
+        this.objBodyEl.innerHTML = `
+          ${rowsHtml}
+          <div class="obj-phase-foot">
+            <span><strong>${phaseDef?.code ?? 'DCON-DONE'}</strong> • Tier 0–${getMaxUnlockedTier(state)}</span>
+            <span>${warLine}</span>
+          </div>
+          <button id="obj-open-ms-inline" class="btn secondary obj-open-milestones-btn" type="button">04 Milestones [Tab]</button>
+        `;
+        this.objBodyEl.querySelector('#obj-open-ms-inline')?.addEventListener('click', () => {
+          const st = this.transport.getWorldState();
+          this.setRunnerHubTab('milestones', st);
+          if (!this.craftOpen) this.toggleCraftModal(st);
+        });
+      }
+    }
+
+    // 2. Slide-In Non-Blocking Briefing Pop-Up (with Combat-Safe Auto-Defer!)
+    const queued = tut?.queuedCardIds ?? [];
+    const nextCardId = queued[0] ?? null;
+    if (!nextCardId || !TUTORIAL_CARDS_BY_ID[nextCardId]) {
+      this.briefingToastEl.classList.add('hidden');
+      this.activeToastCardId = null;
+      return;
+    }
+
+    const card = TUTORIAL_CARDS_BY_ID[nextCardId];
+    const player = state.players[this.transport.localPlayerId];
+    const inCombat = Boolean(player && state.tick - player.lastDamagedTick < 140);
+
+    // On a fresh Survival start (tick <= 60), open the welcome card cleanly once as a spotlight if no modal is open
+    if (
+      card.autoSpotlightOnStart &&
+      !this.startSpotlightShown &&
+      !state.progression.sandboxUnlockAll &&
+      state.tick <= 80 &&
+      !this.isAnyModalOpen() &&
+      !inCombat
+    ) {
+      this.startSpotlightShown = true;
+      this.openBriefingModal(card.id, state);
+      return;
+    }
+
+    const toastSig = `${card.id}|${inCombat ? 1 : 0}|${this.isAnyModalOpen() ? 1 : 0}`;
+    if (toastSig !== this.lastBriefingSig) {
+      this.lastBriefingSig = toastSig;
+      this.activeToastCardId = card.id;
+      this.briefingToastStripeEl.style.background = card.accentColor;
+      this.briefingToastCodeEl.style.background = card.accentColor;
+      this.briefingToastCodeEl.textContent = card.code;
+      this.briefingToastTagEl.textContent = inCombat ? 'BRIEFING DEFERRED (COMBAT)' : 'NEW EXPLANATION CARD';
+      this.briefingToastTitleEl.textContent = card.title;
+      this.briefingToastSummaryEl.textContent = card.toastSummary;
+      this.briefingToastEl.classList.toggle('combat-deferred', inCombat);
+      this.briefingToastEl.classList.toggle('hidden', this.isAnyModalOpen());
+    }
+  }
+
+  /** Triggered by `[H]` or clicking top-bar Guide button: opens active Briefing Card or 05 FIELD MANUAL. */
+  public openGuideOrManual(state: WorldState): void {
+    if (this.briefingOpenCardId !== null) {
+      this.transport.sendCommand({
+        type: 'ACK_TUTORIAL_CARD',
+        playerId: this.transport.localPlayerId,
+        cardId: this.briefingOpenCardId,
+        markRead: true,
+      });
+      this.closeModals();
+      return;
+    }
+    const queuedId = state.progression.tutorial?.queuedCardIds?.[0];
+    if (queuedId && TUTORIAL_CARDS_BY_ID[queuedId]) {
+      this.openBriefingModal(queuedId, state);
+      return;
+    }
+    if (this.craftOpen && this.activeHubTab === 'manual') {
+      this.closeModals();
+      return;
+    }
+    this.setRunnerHubTab('manual', state);
+    if (!this.craftOpen) {
+      this.toggleCraftModal(state);
+    }
+  }
+
+  public openBriefingModal(cardId: string, state: WorldState): void {
+    const card = TUTORIAL_CARDS_BY_ID[cardId];
+    if (!card) return;
+    this.inspectedTile = null;
+    this.buildOpen = false;
+    this.craftOpen = false;
+    this.directoryOpen = false;
+    this.devDirectorOpen = false;
+    this.inspectorModal.classList.add('hidden');
+    this.buildModal.classList.add('hidden');
+    this.craftModal.classList.add('hidden');
+    this.directoryModal.classList.add('hidden');
+    this.devDirectorModal.classList.add('hidden');
+    this.briefingToastEl.classList.add('hidden');
+
+    this.briefingOpenCardId = card.id;
+    this.selectedManualCardId = card.id;
+    this.briefingModalStripeEl.style.background = card.accentColor;
+    this.briefingModalCodeEl.style.background = card.accentColor;
+    this.briefingModalCodeEl.textContent = card.code;
+    this.briefingModalTitleEl.textContent = card.title;
+    this.briefingModalSubtitleEl.textContent = card.subtitle;
+    this.briefingModalBodyEl.innerHTML = '';
+    this.briefingModalBodyEl.appendChild(this.buildBriefingCardDom(card, state, true));
+    this.briefingModal.classList.remove('hidden');
+    this.renderControlsHelp();
+    this.onModalChange(true);
+    this.applyModalFocus();
+  }
+
+  private buildBriefingCardDom(card: TutorialCardDef, state: WorldState, insideSpotlight: boolean): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.style.display = 'flex';
+    wrap.style.flexDirection = 'column';
+    wrap.style.gap = '12px';
+
+    // 1. Visual 3-Step Grid
+    const stepsGrid = document.createElement('div');
+    stepsGrid.className = 'briefing-steps-grid';
+    for (const s of card.steps) {
+      const box = document.createElement('div');
+      box.className = 'briefing-step-box';
+      box.style.borderTopColor = card.accentColor;
+      box.innerHTML = `
+        <div class="briefing-step-badge">STEP ${s.badge}</div>
+        <div class="briefing-step-head">${s.heading}</div>
+        <div class="briefing-step-body">${s.body}</div>
+      `;
+      stepsGrid.appendChild(box);
+    }
+    wrap.appendChild(stepsGrid);
+
+    // 2. Explicit Hotkeys Strip
+    if (card.hotkeys.length > 0) {
+      const hkRow = document.createElement('div');
+      hkRow.className = 'briefing-hotkeys-row';
+      hkRow.innerHTML = card.hotkeys
+        .map((hk) => `<span class="briefing-hotkey-pill"><kbd>${hk.key}</kbd><span>${hk.label}</span></span>`)
+        .join('');
+      wrap.appendChild(hkRow);
+    }
+
+    // 3. Related Buildings Quick-Equip Strip
+    if (card.relatedBuildings && card.relatedBuildings.length > 0) {
+      const label = document.createElement('div');
+      label.className = 'section-label';
+      label.textContent = 'KEY UNITS & BLUEPRINTS (CLICK TO EQUIP)';
+      wrap.appendChild(label);
+
+      const relGrid = document.createElement('div');
+      relGrid.className = 'briefing-related-grid';
+      for (const bType of card.relatedBuildings) {
+        const def = BUILDINGS[bType];
+        if (!def) continue;
+        const unlocked = isBuildingUnlocked(state, bType);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `briefing-bld-chip${unlocked ? '' : ' locked'}`;
+        chip.innerHTML = `
+          <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
+          <div style="text-align:left">
+            <div style="font-weight:800;font-size:11.5px">${unlocked ? '' : '🔒 '}${def.name}</div>
+            <div style="font-family:Consolas,monospace;font-size:9.5px;color:#9aa4ae">${def.code} • ${def.specs.split('•')[0].trim()}</div>
+          </div>
+        `;
+        if (unlocked) {
+          chip.addEventListener('click', () => {
+            if (insideSpotlight && this.briefingOpenCardId) {
+              this.transport.sendCommand({
+                type: 'ACK_TUTORIAL_CARD',
+                playerId: this.transport.localPlayerId,
+                cardId: this.briefingOpenCardId,
+                markRead: true,
+              });
+            }
+            this.onSelectTool(bType);
+            this.closeModals();
+            this.showToast(`Equipped ${def.name}`);
+          });
+        }
+        relGrid.appendChild(chip);
+      }
+      wrap.appendChild(relGrid);
+    }
+
+    // 4. Pro-Tip Callout
+    if (card.proTip) {
+      const tip = document.createElement('div');
+      tip.className = 'briefing-protip';
+      tip.innerHTML = `<strong>PRO TIP //</strong> ${card.proTip}`;
+      wrap.appendChild(tip);
+    }
+
+    return wrap;
+  }
+
+  private renderMilestonesHub(state: WorldState): void {
+    const allMilestones = getActiveHubMilestones();
+    const maxTier = getMaxUnlockedTier(state);
+    const completedPhases = getCompletedOrbitalPhaseCount(state);
+    const cd = Math.ceil(state.progression.milestoneCooldownSec ?? 0);
+
+    this.milestonesTierBadgeEl.textContent = state.progression.sandboxUnlockAll
+      ? 'SANDBOX • ALL UNLOCKED'
+      : `TIER 0–${maxTier} • PHASE ${state.progression.orbitalPhase}`;
+    this.milestonesCooldownPillEl.classList.toggle('hidden', cd <= 0);
+    this.milestonesCooldownPillEl.textContent = `FREIGHTER RETURN: ${cd}s`;
+    this.milestonesToggleGatingBtn.classList.toggle('hidden', state.gameMode !== 'sandbox');
+    this.milestonesToggleGatingBtn.textContent = state.progression.sandboxUnlockAll
+      ? 'Test Survival Gating'
+      : 'Restore Sandbox Unlock-All';
+
+    // Pick a default selected milestone if none selected
+    if (!this.selectedMilestoneId || !HUB_MILESTONES_BY_ID[this.selectedMilestoneId]) {
+      this.selectedMilestoneId =
+        state.progression.activeMilestoneId ??
+        allMilestones.find((m) => isMilestoneAvailable(state, m.id))?.id ??
+        allMilestones[0]?.id ??
+        null;
+    }
+
+    const tierGroups: Array<{ label: string; tiers: number[]; reqPhase: number; gateText: string }> = [
+      { label: 'TIER 0 // DROP-POD ONBOARDING (SEQUENTIAL)', tiers: [0], reqPhase: 0, gateText: isOnboardingComplete(state) ? '✓ COMPLETE' : 'IN PROGRESS' },
+      { label: 'TIERS 1–2 // STARTER AUTOMATION & BASE DEFENSE', tiers: [1, 2], reqPhase: 0, gateText: isOnboardingComplete(state) ? 'OPEN' : 'LOCKED: TIER 0' },
+      { label: 'TIERS 3–4 // THERMAL POWER, STEEL, MAGLEV & ARTILLERY', tiers: [3, 4], reqPhase: 1, gateText: completedPhases >= 1 ? 'OPEN (P1 ✓)' : 'GATE: DCON PHASE 1' },
+      { label: 'TIERS 5–6 // PETRO-POLYMERS, IADS & ICBM SILOS', tiers: [5, 6], reqPhase: 2, gateText: completedPhases >= 2 ? 'OPEN (P2 ✓)' : 'GATE: DCON PHASE 2' },
+      { label: 'TIERS 7–8 // CETINITE, CRYO-GASES & FISSION', tiers: [7, 8], reqPhase: 3, gateText: completedPhases >= 3 ? 'OPEN (P3 ✓)' : 'GATE: DCON PHASE 3' },
+      { label: 'TIER 9 // ANOMALOUS COMPILER & JJARO ENDGAME', tiers: [9], reqPhase: 4, gateText: completedPhases >= 4 ? 'OPEN (P4 ✓)' : 'GATE: DCON PHASE 4' },
+    ];
+
+    this.milestonesTierListEl.innerHTML = '';
+    for (const grp of tierGroups) {
+      const items = allMilestones.filter((m) => grp.tiers.includes(m.tier));
+      if (items.length === 0) continue;
+      const unlockedGroup =
+        state.progression.sandboxUnlockAll ||
+        (grp.tiers[0] === 0 ? true : isOnboardingComplete(state) && completedPhases >= grp.reqPhase);
+
+      const sec = document.createElement('div');
+      sec.className = `ms-tier-group${unlockedGroup ? '' : ' locked'}`;
+      sec.innerHTML = `
+        <div class="ms-tier-head">
+          <span>${grp.label}</span>
+          <span class="ms-tier-gate${unlockedGroup ? '' : ' locked'}">${state.progression.sandboxUnlockAll ? 'SANDBOX OPEN' : grp.gateText}</span>
+        </div>
+      `;
+
+      const grid = document.createElement('div');
+      grid.className = 'ms-card-grid';
+      for (const m of items) {
+        const done = state.progression.unlockedMilestones.includes(m.id);
+        const pinned = state.progression.activeMilestoneId === m.id;
+        const selected = this.selectedMilestoneId === m.id;
+        const avail = isMilestoneAvailable(state, m.id);
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `ms-card${done ? ' completed' : ''}${pinned ? ' active-pin' : ''}${selected ? ' selected' : ''}`;
+        card.innerHTML = `
+          <div class="ms-card-top">
+            <span class="ms-card-code">${m.code}</span>
+            <span class="ms-card-status">${done ? '✓ DONE' : pinned ? '◎ PINNED' : avail ? 'READY' : 'LOCKED'}</span>
+          </div>
+          <div class="ms-card-name">${m.name}</div>
+        `;
+        card.addEventListener('click', () => {
+          this.selectedMilestoneId = m.id;
+          this.renderMilestonesHub(this.transport.getWorldState());
+        });
+        grid.appendChild(card);
+      }
+      sec.appendChild(grid);
+      this.milestonesTierListEl.appendChild(sec);
+    }
+
+    // Render Right-Hand Selected Milestone Detail Panel
+    this.milestoneDetailBodyEl.innerHTML = '';
+    const sel = this.selectedMilestoneId ? HUB_MILESTONES_BY_ID[this.selectedMilestoneId] : null;
+    if (!sel) {
+      this.milestoneDetailTitleEl.textContent = '// SELECT A MILESTONE';
+      this.milestoneDetailCodeEl.textContent = '--';
+      return;
+    }
+
+    const done = state.progression.unlockedMilestones.includes(sel.id);
+    const avail = isMilestoneAvailable(state, sel.id);
+    const player = state.players[this.transport.localPlayerId];
+    this.milestoneDetailTitleEl.textContent = `// ${sel.name.toUpperCase()}`;
+    this.milestoneDetailCodeEl.textContent = `${sel.code} • T${sel.tier}`;
+
+    const summary = document.createElement('p');
+    summary.className = 'recipe-meta';
+    summary.style.fontSize = '12.5px';
+    summary.style.color = '#d6dde6';
+    summary.textContent = sel.summary;
+    this.milestoneDetailBodyEl.appendChild(summary);
+
+    // Costs & Delivery Section
+    if (sel.tier === 0) {
+      const note = document.createElement('div');
+      note.className = 'briefing-protip';
+      note.innerHTML = done
+        ? '<strong>COMPLETED //</strong> This Tier 0 hands-on onboarding step is complete.'
+        : '<strong>HANDS-ON STEP //</strong> Complete the live checklist in your top-right Objective Tracker to unlock automatically (or click Skip Onboarding).';
+      this.milestoneDetailBodyEl.appendChild(note);
+      if (!done && !isOnboardingComplete(state)) {
+        const skipBtn = document.createElement('button');
+        skipBtn.className = 'btn secondary';
+        skipBtn.textContent = 'Skip Tier 0 Onboarding (Unlock Tiers 1–2 Immediately)';
+        skipBtn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'SKIP_ONBOARDING',
+            playerId: this.transport.localPlayerId,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastObjectiveSig = '';
+          this.renderMilestonesHub(this.transport.getWorldState());
+        });
+        this.milestoneDetailBodyEl.appendChild(skipBtn);
+      }
+    } else {
+      const costHead = document.createElement('div');
+      costHead.className = 'section-label';
+      costHead.textContent = 'DELIVERY REQUIREMENTS';
+      this.milestoneDetailBodyEl.appendChild(costHead);
+
+      const submittedMap = state.progression.activeMilestoneId === sel.id ? state.progression.milestoneSubmitted ?? {} : {};
+      const costList = document.createElement('div');
+      costList.className = 'ms-cost-list';
+      let canCompleteNow = !done && (avail || state.progression.sandboxUnlockAll) && cd <= 0;
+
+      for (const cost of sel.costs) {
+        const sub = submittedMap[cost.item] ?? 0;
+        const inv = player?.inventory[cost.item] ?? 0;
+        const rem = Math.max(0, cost.amount - sub);
+        if (rem > inv) canCompleteNow = false;
+
+        const row = document.createElement('div');
+        row.className = 'ms-cost-row';
+        row.innerHTML = `
+          <div class="ms-cost-left">
+            <img src="${getItemIcon(cost.item)}" alt="${ITEMS[cost.item]?.name ?? cost.item}" />
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#eceff2">${ITEMS[cost.item]?.name ?? cost.item}</div>
+              <div style="font-family:Consolas,monospace;font-size:10px;color:#9aa4ae">In Inventory: ${inv}</div>
+            </div>
+          </div>
+          <span class="ms-cost-prog">${done ? `${cost.amount}/${cost.amount} ✓` : `${sub}/${cost.amount}`}</span>
+        `;
+
+        if (!done && (avail || state.progression.sandboxUnlockAll) && rem > 0 && inv > 0) {
+          const loadBtn = document.createElement('button');
+          loadBtn.className = 'btn secondary btn-compact';
+          loadBtn.textContent = `Load ${Math.min(rem, inv)}`;
+          loadBtn.addEventListener('click', () => {
+            const res = this.transport.sendCommand({
+              type: 'SUBMIT_MILESTONE_PART',
+              playerId: this.transport.localPlayerId,
+              milestoneId: sel.id,
+              itemId: cost.item,
+              amount: Math.min(rem, inv),
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastObjectiveSig = '';
+            this.renderMilestonesHub(this.transport.getWorldState());
+          });
+          row.appendChild(loadBtn);
+        }
+        costList.appendChild(row);
+      }
+      this.milestoneDetailBodyEl.appendChild(costList);
+
+      // Action buttons: Pin to HUD + Launch/Complete Milestone
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.gap = '8px';
+
+      if (!done && (avail || state.progression.sandboxUnlockAll)) {
+        const isPinned = state.progression.activeMilestoneId === sel.id;
+        const pinBtn = document.createElement('button');
+        pinBtn.className = 'btn secondary';
+        pinBtn.textContent = isPinned ? '◎ Pinned to HUD' : 'Pin to HUD Tracker';
+        pinBtn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'SELECT_MILESTONE',
+            playerId: this.transport.localPlayerId,
+            milestoneId: isPinned ? null : sel.id,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastObjectiveSig = '';
+          this.renderMilestonesHub(this.transport.getWorldState());
+        });
+        actions.appendChild(pinBtn);
+
+        const completeBtn = document.createElement('button');
+        completeBtn.className = 'btn primary';
+        completeBtn.style.flex = '1';
+        completeBtn.disabled = !canCompleteNow;
+        completeBtn.textContent =
+          cd > 0 && !state.progression.sandboxUnlockAll
+            ? `Freighter Returning (${cd}s)...`
+            : canCompleteNow
+              ? `🚀 Launch & Unlock ${sel.code}`
+              : 'Collect Required Parts';
+        completeBtn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'COMPLETE_MILESTONE',
+            playerId: this.transport.localPlayerId,
+            milestoneId: sel.id,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastObjectiveSig = '';
+          this.lastBriefingSig = '';
+          this.renderMilestonesHub(this.transport.getWorldState());
+        });
+        actions.appendChild(completeBtn);
+      }
+      this.milestoneDetailBodyEl.appendChild(actions);
+    }
+
+    // Unlocks Preview: Buildings
+    if (sel.unlocksBuildings.length > 0) {
+      const bHead = document.createElement('div');
+      bHead.className = 'section-label';
+      bHead.textContent = `UNLOCKS ${sel.unlocksBuildings.length} BUILDING BLUEPRINT(S)`;
+      this.milestoneDetailBodyEl.appendChild(bHead);
+
+      const bGrid = document.createElement('div');
+      bGrid.className = 'briefing-related-grid';
+      for (const bType of sel.unlocksBuildings) {
+        const def = BUILDINGS[bType];
+        if (!def) continue;
+        const chip = document.createElement('div');
+        chip.className = 'briefing-bld-chip';
+        chip.style.cursor = 'default';
+        chip.innerHTML = `
+          <img src="${this.getBuildingThumbnail(bType)}" alt="${def.name}" />
+          <div>
+            <div style="font-weight:800;font-size:11.5px">${def.name}</div>
+            <div style="font-family:Consolas,monospace;font-size:9.5px;color:#9aa4ae">${def.code} • ${def.category}</div>
+          </div>
+        `;
+        bGrid.appendChild(chip);
+      }
+      this.milestoneDetailBodyEl.appendChild(bGrid);
+    }
+
+    // Unlocks Preview: Recipes
+    const tagSet = new Set<string>([sel.id, ...(sel.grantsRecipeTags ?? [])]);
+    const idSet = new Set<string>(sel.grantsRecipeIds ?? []);
+    const unlockedRecipes = RECIPES.filter(
+      (r) => (r.unlockMilestoneId && tagSet.has(r.unlockMilestoneId)) || idSet.has(r.id)
+    );
+    if (unlockedRecipes.length > 0) {
+      const rHead = document.createElement('div');
+      rHead.className = 'section-label';
+      rHead.textContent = `UNLOCKS ${unlockedRecipes.length} PRODUCTION RECIPE(S)`;
+      this.milestoneDetailBodyEl.appendChild(rHead);
+
+      const rGrid = document.createElement('div');
+      rGrid.className = 'briefing-hotkeys-row';
+      rGrid.innerHTML = unlockedRecipes
+        .slice(0, 14)
+        .map(
+          (r) =>
+            `<span class="mini-item-chip"><img src="${getItemIcon(r.output.item)}" alt="${r.name}" />${r.name}</span>`
+        )
+        .join('');
+      if (unlockedRecipes.length > 14) {
+        rGrid.innerHTML += `<span class="badge">+${unlockedRecipes.length - 14} more</span>`;
+      }
+      this.milestoneDetailBodyEl.appendChild(rGrid);
+    }
+
+    // Link to associated Explanation Card if present
+    if (sel.guideCardId && TUTORIAL_CARDS_BY_ID[sel.guideCardId]) {
+      const guideCard = TUTORIAL_CARDS_BY_ID[sel.guideCardId];
+      const guideBtn = document.createElement('button');
+      guideBtn.className = 'btn secondary';
+      guideBtn.textContent = `📘 Read Guide: ${guideCard.code} ${guideCard.title}`;
+      guideBtn.addEventListener('click', () => {
+        this.openBriefingModal(guideCard.id, this.transport.getWorldState());
+      });
+      this.milestoneDetailBodyEl.appendChild(guideBtn);
+    }
+  }
+
+  private renderFieldManualHub(state: WorldState): void {
+    const tut = state.progression.tutorial;
+    const seenIds = new Set(tut?.seenCardIds ?? []);
+    const unreadIds = new Set(tut?.unreadCardIds ?? []);
+    const popupsOn = tut?.popupsEnabled ?? !state.progression.sandboxUnlockAll;
+    const allUnlocked = state.progression.sandboxUnlockAll;
+
+    this.manualTogglePopupsBtn.textContent = popupsOn ? 'Pop-Ups: ON' : 'Pop-Ups: OFF';
+    this.manualUnlockedBadgeEl.textContent = allUnlocked
+      ? `${TUTORIAL_CARDS.length} / ${TUTORIAL_CARDS.length}`
+      : `${seenIds.size} / ${TUTORIAL_CARDS.length}`;
+
+    // Category tabs
+    this.manualCatTabsEl.innerHTML = '';
+    for (const cat of TUTORIAL_CARD_CATEGORIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cat-tab${this.manualCategory === cat.id ? ' active' : ''}`;
+      btn.textContent = cat.label;
+      btn.addEventListener('click', () => {
+        this.manualCategory = cat.id;
+        this.renderFieldManualHub(this.transport.getWorldState());
+      });
+      this.manualCatTabsEl.appendChild(btn);
+    }
+
+    // Filtered card list
+    const filteredCards = TUTORIAL_CARDS.filter(
+      (c) => this.manualCategory === 'all' || c.category === this.manualCategory
+    );
+    this.manualCardListEl.innerHTML = '';
+
+    for (const card of filteredCards) {
+      const unlocked = allUnlocked || seenIds.has(card.id);
+      const isUnread = unreadIds.has(card.id);
+      const isSel = this.selectedManualCardId === card.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `manual-list-item${isSel ? ' selected' : ''}${unlocked ? '' : ' locked'}`;
+      btn.style.borderLeftColor = unlocked ? card.accentColor : '#475569';
+      btn.innerHTML = `
+        <div class="manual-item-top">
+          <span style="color:${unlocked ? card.accentColor : '#64748b'};font-weight:900">${card.code}</span>
+          <span style="color:${isUnread ? '#b8e617' : '#9aa4ae'}">${isUnread ? '● NEW' : unlocked ? 'UNLOCKED' : '🔒 UNLOCK VIA PLAY'}</span>
+        </div>
+        <div class="manual-item-title">${card.title}</div>
+        <div class="manual-item-sub">${card.subtitle}</div>
+      `;
+      btn.addEventListener('click', () => {
+        this.selectedManualCardId = card.id;
+        if (isUnread) {
+          this.transport.sendCommand({
+            type: 'ACK_TUTORIAL_CARD',
+            playerId: this.transport.localPlayerId,
+            cardId: card.id,
+            markRead: true,
+          });
+        }
+        this.renderFieldManualHub(this.transport.getWorldState());
+      });
+      this.manualCardListEl.appendChild(btn);
+    }
+
+    // Right preview pane: selected Explanation Card + Warfare Matchups
+    const selCard = TUTORIAL_CARDS_BY_ID[this.selectedManualCardId] ?? TUTORIAL_CARDS[0];
+    this.manualPreviewTitleEl.textContent = `// ${selCard.title.toUpperCase()}`;
+    this.manualPreviewCodeEl.textContent = selCard.code;
+    this.manualPreviewBodyEl.innerHTML = '';
+    this.manualPreviewBodyEl.appendChild(this.buildBriefingCardDom(selCard, state, false));
+
+    // Append concise War-Effort Unit & Defense Matchup Reference Cards
+    const muHead = document.createElement('div');
+    muHead.className = 'section-label';
+    muHead.style.marginTop = '8px';
+    muHead.textContent = 'WAR-EFFORT UNIT & DEFENSE MATCHUP CODEX';
+    this.manualPreviewBodyEl.appendChild(muHead);
+
+    for (const mu of COMBAT_MATCHUP_CARDS) {
+      const mEl = document.createElement('div');
+      mEl.className = 'matchup-card';
+      mEl.style.borderLeftColor = mu.accentColor;
+      mEl.innerHTML = `
+        <div class="matchup-head">
+          <span>${mu.code} // ${mu.name}</span>
+          <span style="font-family:Consolas,monospace;font-size:10px;color:${mu.accentColor}">${mu.role}</span>
+        </div>
+        <div class="matchup-row"><strong>STRENGTH:</strong> ${mu.strengths}</div>
+        <div class="matchup-row"><strong>COUNTERS:</strong> ${mu.counteredBy}</div>
+        <div class="matchup-row"><strong>TACTIC:</strong> ${mu.tacticalNote}</div>
+      `;
+      this.manualPreviewBodyEl.appendChild(mEl);
+    }
   }
 }

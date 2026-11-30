@@ -24,6 +24,9 @@
           <button id="audio-mixer-btn" class="badge audio-mixer-btn" type="button" title="Audio Mixer & Volume [M to Mute]">
             🔊 78%
           </button>
+          <button id="field-manual-btn" class="badge field-manual-btn" type="button" title="Guided Briefings & Field Manual [H]">
+            📘 GUIDE [H] <span id="field-manual-unread" class="unread-dot hidden">0</span>
+          </button>
         </div>
         <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Audio Mixer">
           <div class="audio-pop-head">
@@ -71,7 +74,37 @@
 
       <div id="controls-help">
         <div><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; <kbd>Mouse</kbd> Look (Click / Right-Drag)</div>
-        <div><kbd>1-8</kbd> Tools &nbsp; <kbd>LMB</kbd> Place / Mine &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>HOLD X</kbd> Dismantle &nbsp; <kbd>Tab</kbd> Craft / Tech Tree</div>
+        <div><kbd>1-8</kbd> Tools &nbsp; <kbd>LMB</kbd> Place / Mine &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>HOLD X</kbd> Dismantle &nbsp; <kbd>Tab</kbd> Terminal &nbsp; <kbd>H</kbd> Guide</div>
+      </div>
+
+      <!-- Top-Right Collapsible Mission / Milestone Objective Tracker -->
+      <div id="objective-tracker" class="objective-tracker hidden" aria-label="Active Mission Objective">
+        <div class="obj-head">
+          <span id="obj-head-title" class="obj-head-title">// OBJECTIVE</span>
+          <div class="obj-head-actions">
+            <button id="obj-btn-guide" class="obj-mini-btn" type="button" title="Open Explanation Card [H]">?</button>
+            <button id="obj-btn-skip" class="obj-mini-btn obj-skip-btn hidden" type="button" title="Skip Tier 0 Onboarding">SKIP</button>
+            <button id="obj-btn-collapse" class="obj-mini-btn" type="button" title="Collapse / Expand Tracker">&minus;</button>
+          </div>
+        </div>
+        <div id="objective-tracker-body" class="obj-body"></div>
+      </div>
+
+      <!-- Non-Blocking Slide-In Tactical Briefing Pop-Up Card -->
+      <div id="briefing-toast" class="briefing-toast hidden" role="status" aria-live="polite">
+        <div id="briefing-toast-stripe" class="briefing-toast-stripe"></div>
+        <div class="briefing-toast-inner">
+          <div class="briefing-toast-meta">
+            <span id="briefing-toast-code" class="briefing-code-pill">OPS-00</span>
+            <span id="briefing-toast-tag" class="briefing-tag">NEW BRIEFING</span>
+          </div>
+          <div id="briefing-toast-title" class="briefing-toast-title">Welcome to Tau Ceti IV</div>
+          <div id="briefing-toast-summary" class="briefing-toast-summary"></div>
+          <div class="briefing-toast-actions">
+            <button id="briefing-toast-open" class="btn primary btn-compact" type="button">OPEN CARD [H]</button>
+            <button id="briefing-toast-dismiss" class="btn secondary btn-compact" type="button">DISMISS</button>
+          </div>
+        </div>
       </div>
 
       <div id="toast" class="hidden"></div>
@@ -169,6 +202,16 @@
               <span class="hub-tab-code">03</span>
               <span>SAVES</span>
               <span id="hub-saves-count-badge" class="hub-tab-badge">0</span>
+            </button>
+            <button id="btn-hub-tab-milestones" class="hub-tab" role="tab" aria-selected="false">
+              <span class="hub-tab-code">04</span>
+              <span>MILESTONES</span>
+              <span id="hub-milestones-badge" class="hub-tab-badge">T0</span>
+            </button>
+            <button id="btn-hub-tab-manual" class="hub-tab" role="tab" aria-selected="false">
+              <span class="hub-tab-code">05</span>
+              <span>FIELD MANUAL</span>
+              <span id="hub-manual-badge" class="hub-tab-badge">0</span>
             </button>
           </div>
           <div class="runner-hub-actions">
@@ -394,6 +437,81 @@
             <div class="saves-section-title">DUAL-CHANNEL WORKFLOW</div>
             <div id="saves-channel-guide" class="saves-channel-guide"></div>
           </div>
+        </div>
+
+        <!-- View 4: HUB Milestones & Orbital Progression Roadmap -->
+        <div id="hub-view-milestones" class="milestones-hub-shell hidden">
+          <div class="modal-card milestones-tree-card">
+            <div class="modal-header">
+              <div class="panel-title-wrap">
+                <h2>// COMMAND MILESTONES</h2>
+                <span id="milestones-tier-badge" class="badge">TIER 0</span>
+              </div>
+              <div class="milestones-header-right">
+                <span id="milestones-cooldown-pill" class="badge hidden">RETURN: 0s</span>
+                <button id="btn-milestones-toggle-gating" class="btn secondary btn-compact hidden" type="button">
+                  Test Survival Gating
+                </button>
+              </div>
+            </div>
+            <div id="milestones-tier-list" class="milestones-tier-list"></div>
+          </div>
+
+          <div class="modal-card milestones-detail-card">
+            <div class="modal-header">
+              <h2 id="milestone-detail-title">// SELECT A MILESTONE</h2>
+              <span id="milestone-detail-code" class="badge">--</span>
+            </div>
+            <div id="milestone-detail-body" class="milestone-detail-body"></div>
+          </div>
+        </div>
+
+        <!-- View 5: Field Manual & Tactical Command Codex -->
+        <div id="hub-view-manual" class="manual-hub-shell hidden">
+          <div class="modal-card manual-list-card">
+            <div class="modal-header">
+              <div class="panel-title-wrap">
+                <h2>// FIELD MANUAL</h2>
+                <span id="manual-unlocked-badge" class="badge">0 / 18</span>
+              </div>
+              <div class="manual-controls-row">
+                <button id="btn-manual-toggle-popups" class="btn secondary btn-compact" type="button">Pop-Ups: ON</button>
+                <button id="btn-manual-reset-hints" class="btn secondary btn-compact" type="button" title="Reset seen tutorial cards">Reset</button>
+              </div>
+            </div>
+            <div id="manual-category-tabs" class="cat-tabs manual-cat-tabs"></div>
+            <div id="manual-card-list" class="manual-card-list"></div>
+          </div>
+
+          <div class="modal-card manual-preview-card">
+            <div class="modal-header">
+              <h2 id="manual-preview-title">// BRIEFING VIEWER</h2>
+              <span id="manual-preview-code" class="badge">CODEX</span>
+            </div>
+            <div id="manual-preview-body" class="manual-preview-body"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Guided Explanation Card Spotlight Modal ([H] or Clicking Briefing Pop-Up) -->
+    <div id="briefing-modal" class="modal hidden">
+      <div class="modal-card briefing-spotlight-card">
+        <div id="briefing-modal-stripe" class="briefing-modal-stripe"></div>
+        <div class="modal-header briefing-modal-head">
+          <div class="build-header-left">
+            <span id="briefing-modal-code" class="briefing-code-pill">OPS-00</span>
+            <div>
+              <h2 id="briefing-modal-title">Welcome to Tau Ceti IV</h2>
+              <div id="briefing-modal-subtitle" class="briefing-modal-subtitle">Drop-Pod Insertion &amp; Survey Basics</div>
+            </div>
+          </div>
+          <button id="briefing-modal-close" class="icon-btn" title="Close [Esc]">&times;</button>
+        </div>
+        <div id="briefing-modal-body" class="briefing-modal-body"></div>
+        <div class="briefing-modal-footer">
+          <button id="briefing-modal-open-manual" class="btn secondary" type="button">📘 All Guides &amp; Matchups [05 FIELD MANUAL]</button>
+          <button id="briefing-modal-ack" class="btn primary" type="button">✓ Got It — Continue [Esc]</button>
         </div>
       </div>
     </div>

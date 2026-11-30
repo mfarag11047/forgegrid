@@ -708,6 +708,25 @@ export interface OrbitalRocketState {
   launchSeq: number;
 }
 
+export interface TutorialProgressState {
+  /** Sequential Tier 0 onboarding step index (0..6, where 6 = onboarding complete) */
+  onboardingStepIndex: number;
+  /** True if player clicked "Skip Onboarding" (immediately completes Tier 0 -> unlocks Tiers 1–2) */
+  onboardingSkipped: boolean;
+  /** Whether periodic slide-in Briefing Pop-Ups & HUD Objective Tracker are shown (ON in Survival, OFF by default in Sandbox) */
+  popupsEnabled: boolean;
+  /** Ordered list of explanation card IDs already triggered / unlocked in the Field Manual */
+  seenCardIds: string[];
+  /** Pending explanation card IDs waiting to be presented cleanly to the player */
+  queuedCardIds: string[];
+  /** Unlocked cards the player hasn't opened/read yet (drives unread badge on [H] / Field Manual) */
+  unreadCardIds: string[];
+  /** Cradle Telemetry Lab faction trees discovered by harvesting/holding exotic specimens in Survival */
+  discoveredFactions: Array<'CYBERACME' | 'ARACHNE' | 'MIDA' | 'SEKIGUCHI'>;
+  /** Deterministic event flags recorded by gameplay actions (e.g. scannedNode, dismantledAny, probeSpawned) */
+  trackedFlags: Record<string, boolean>;
+}
+
 export interface ProgressionState {
   orbitalPhase: 1 | 2 | 3 | 4 | 5;
   phaseSubmitted: Record<string, number>;
@@ -715,6 +734,14 @@ export interface ProgressionState {
   orbitalRocket: OrbitalRocketState;
   unlockedMilestones: string[];
   unlockedResearch: string[];
+  /** Currently selected HUB Milestone pinned to the HUD Objective Tracker */
+  activeMilestoneId?: string | null;
+  /** Items already deposited toward the currently active HUB Milestone (`itemId -> count`) */
+  milestoneSubmitted?: Record<string, number>;
+  /** Soft pacing dispatch cooldown (seconds) after completing a HUB Milestone */
+  milestoneCooldownSec?: number;
+  /** Headless onboarding, discovery, and periodic explanation card state */
+  tutorial?: TutorialProgressState;
   sinkPoints: number;
   scripEarned: number;
   scripPrinted: number;
@@ -911,6 +938,14 @@ export type GameCommand =
   | { type: 'SET_OVERCLOCK'; playerId: string; gx: number; gz: number; delta: 1 | -1 }
   | { type: 'COMPLETE_RESEARCH'; playerId: string; researchId: string }
   | { type: 'UNLOCK_MILESTONE'; playerId: string; milestoneId: string; kind: 'milestone' | 'research' }
+  | { type: 'SELECT_MILESTONE'; playerId: string; milestoneId: string | null }
+  | { type: 'SUBMIT_MILESTONE_PART'; playerId: string; milestoneId: string; itemId: ItemId; amount: number }
+  | { type: 'COMPLETE_MILESTONE'; playerId: string; milestoneId: string }
+  | { type: 'SKIP_ONBOARDING'; playerId: string }
+  | { type: 'ACK_TUTORIAL_CARD'; playerId: string; cardId: string; markRead?: boolean }
+  | { type: 'MARK_TUTORIAL_FLAG'; playerId: string; flag: string; value?: boolean }
+  | { type: 'SET_TUTORIAL_POPUPS'; playerId: string; enabled: boolean }
+  | { type: 'RESET_TUTORIAL_HINTS'; playerId: string }
   | { type: 'SET_SANDBOX_UNLOCK_ALL'; enabled: boolean }
   | { type: 'EQUIP_ITEM'; playerId: string; itemId: ItemId; handIndex?: number }
   | { type: 'UNEQUIP_ITEM'; playerId: string; slot: EquipmentSlotType; handIndex?: number }
