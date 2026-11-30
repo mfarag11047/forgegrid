@@ -3572,6 +3572,112 @@ export class WorldRenderer {
             this.spawnImpactSparks(muzzlePos, shotColor, b.type === 'turret_rail' ? 8 : 5);
           }
         }
+      } else if (entry.animPart && b.type === 'constructor') {
+        const cRig = entry.group.userData.constructorRig as
+          | {
+              carriageGroup: THREE.Group;
+              pistonRod: THREE.Mesh;
+              headGroup: THREE.Group;
+              leftArmPivot: THREE.Group;
+              rightArmPivot: THREE.Group;
+              laserBeam: THREE.Mesh;
+              laserBeamMat: THREE.MeshBasicMaterial;
+              weldSpot: THREE.Mesh;
+              laserGlowMat: THREE.MeshStandardMaterial;
+              sparkTimer: number;
+            }
+          | undefined;
+        if (cRig) {
+          const smooth = Math.min(1, syncDt * 9.5);
+          if (isWorking) {
+            const phase = (timeSec * 1.15 + b.gx * 0.47 + b.gz * 0.31) % 1;
+            const targetZ = 1.78 + Math.sin(timeSec * 1.45 + b.gx) * 0.24;
+            const targetX = Math.cos(timeSec * 1.9 + b.gz) * 0.22;
+            entry.animPart.position.z += (targetZ - entry.animPart.position.z) * smooth;
+            cRig.carriageGroup.position.x += (targetX - cRig.carriageGroup.position.x) * smooth;
+
+            // 3-phase hydraulic stamping & laser-welding cycle: plunge (0..0.24) -> dwell/weld (0.24..0.64) -> retract (0.64..0.85) -> index
+            let targetHeadY = 2.86;
+            let targetPinch = 0.28; // outward angle (open)
+            let isWelding = false;
+            if (phase < 0.24) {
+              const u = phase / 0.24;
+              const ease = u * u * (3 - 2 * u);
+              targetHeadY = 2.86 - ease * 0.38;
+              targetPinch = 0.28 - ease * 0.19;
+            } else if (phase < 0.64) {
+              targetHeadY = 2.48 + Math.sin(timeSec * 28) * 0.015;
+              targetPinch = 0.08 + Math.sin(timeSec * 18) * 0.02;
+              isWelding = true;
+            } else if (phase < 0.85) {
+              const u = (phase - 0.64) / 0.21;
+              const ease = u * u * (3 - 2 * u);
+              targetHeadY = 2.48 + ease * 0.38;
+              targetPinch = 0.09 + ease * 0.19;
+            }
+
+            cRig.headGroup.position.y += (targetHeadY - cRig.headGroup.position.y) * Math.min(1, syncDt * 14);
+            const targetTurretYaw = Math.sin(timeSec * 2.1 + b.gx * 0.6) * 0.55;
+            cRig.headGroup.rotation.y += (targetTurretYaw - cRig.headGroup.rotation.y) * smooth;
+            cRig.leftArmPivot.rotation.z += (-targetPinch - cRig.leftArmPivot.rotation.z) * Math.min(1, syncDt * 14);
+            cRig.rightArmPivot.rotation.z += (targetPinch - cRig.rightArmPivot.rotation.z) * Math.min(1, syncDt * 14);
+
+            // Keep telescopic chrome piston rod tightly seated between overhead carriage (y=3.36) and turret top
+            const rodTopY = 3.36;
+            const rodBotY = cRig.headGroup.position.y + 0.26;
+            const rodLen = Math.max(0.18, rodTopY - rodBotY);
+            cRig.pistonRod.scale.y = rodLen;
+            cRig.pistonRod.position.y = rodBotY + rodLen * 0.5;
+
+            if (isWelding) {
+              const nozzleTipY = cRig.headGroup.position.y - 0.32;
+              const anvilY = 2.04;
+              const beamLen = Math.max(0.08, nozzleTipY - anvilY);
+              cRig.laserBeam.visible = true;
+              cRig.laserBeam.scale.set(
+                0.85 + Math.sin(timeSec * 46) * 0.25,
+                beamLen,
+                0.85 + Math.sin(timeSec * 46) * 0.25
+              );
+              cRig.laserBeam.position.y = -0.32 - beamLen * 0.5;
+              cRig.laserBeamMat.opacity = 0.65 + Math.sin(timeSec * 54) * 0.25;
+              cRig.weldSpot.visible = true;
+              cRig.weldSpot.position.y = -0.32 - beamLen;
+              const spotS = 0.9 + Math.sin(timeSec * 42) * 0.3;
+              cRig.weldSpot.scale.set(1.25 * spotS, 0.42 * spotS, 1.25 * spotS);
+              cRig.laserGlowMat.emissiveIntensity = 2.4 + Math.sin(timeSec * 40) * 0.6;
+
+              // Occasional bright weld sparks on nearby visible fabricators
+              cRig.sparkTimer -= syncDt;
+              if (cRig.sparkTimer <= 0 && bDist < 42) {
+                cRig.sparkTimer = 0.22 + Math.random() * 0.22;
+                const weldWorld = new THREE.Vector3();
+                cRig.weldSpot.getWorldPosition(weldWorld);
+                this.spawnImpactSparks(weldWorld, MARATHON_PALETTE.acidLime, 3);
+              }
+            } else {
+              cRig.laserBeam.visible = false;
+              cRig.weldSpot.visible = false;
+              cRig.laserGlowMat.emissiveIntensity = 1.2;
+            }
+          } else {
+            // Smoothly stow arm cleanly at standby when idle/unpowered
+            entry.animPart.position.z += (1.78 - entry.animPart.position.z) * smooth;
+            cRig.carriageGroup.position.x += (0 - cRig.carriageGroup.position.x) * smooth;
+            cRig.headGroup.position.y += (2.88 - cRig.headGroup.position.y) * smooth;
+            cRig.headGroup.rotation.y += (0 - cRig.headGroup.rotation.y) * smooth;
+            cRig.leftArmPivot.rotation.z += (-0.26 - cRig.leftArmPivot.rotation.z) * smooth;
+            cRig.rightArmPivot.rotation.z += (0.26 - cRig.rightArmPivot.rotation.z) * smooth;
+            const rodTopY = 3.36;
+            const rodBotY = cRig.headGroup.position.y + 0.26;
+            const rodLen = Math.max(0.18, rodTopY - rodBotY);
+            cRig.pistonRod.scale.y = rodLen;
+            cRig.pistonRod.position.y = rodBotY + rodLen * 0.5;
+            cRig.laserBeam.visible = false;
+            cRig.weldSpot.visible = false;
+            cRig.laserGlowMat.emissiveIntensity = 0.45;
+          }
+        }
       } else if (entry.animPart && isWorking) {
         if (isMinerType(b.type)) {
           const spinSpeed = b.type === 'miner_mk3' ? 11.5 : b.type === 'miner_mk2' ? 7.8 : 5.2;
@@ -3580,9 +3686,6 @@ export class WorldRenderer {
           entry.animPart.position.y = 1.12 + Math.sin(timeSec * 4.6) * 0.28;
         } else if (b.type === 'well_pressurizer') {
           entry.animPart.position.y = 5.45 + Math.sin(timeSec * 3.8) * 0.42;
-        } else if (b.type === 'constructor') {
-          entry.animPart.position.y = 2.52 + Math.sin(timeSec * 5.2) * 0.24;
-          entry.animPart.rotation.y = Math.sin(timeSec * 2.6) * 0.35;
         } else if (b.type === 'foundry' || b.type === 'refinery' || b.type === 'blender') {
           entry.animPart.rotation.y = timeSec * 3.2;
         } else if (b.type === 'synchrotron') {
@@ -13912,11 +14015,19 @@ export class WorldRenderer {
       upperCanopy.receiveShadow = true;
       group.add(upperCanopy);
 
-      // Dark matte-carbon bay interior walls, beveled aperture frame & bright overhead LED light strips
+      // Dark matte-carbon bay interior floor, ceiling, open side window trims & recessed REAR bulkhead (keeps center bay 100% open!)
       addBox(3.72, 0.24, 3.05, 1.0, 1.56, 1.88, gunmetalMat);
       addBox(3.72, 0.22, 3.05, 1.0, 3.68, 1.88, carbonMat);
-      // Recessed central machinery bulkhead & dark framing trim around open side windows
-      addBox(0.86, 2.15, 2.75, 1.0, 2.62, 2.78, carbonMat);
+      // Recessed rear machinery bulkhead flush against the back wall (z = 3.24, clear of the open central workbay z = 0.45..3.10!)
+      addBox(3.46, 2.08, 0.22, 1.0, 2.62, 3.24, carbonMat);
+      for (const ribY of [2.05, 2.55, 3.05]) {
+        addBox(2.92, 0.12, 0.1, 1.0, ribY, 3.1, gunmetalMat);
+      }
+      // Subtle overhead dual steel gantry guide rails running front-to-back along the bay ceiling (y = 3.52m)
+      for (const rx of [-0.45, 2.45]) {
+        addBox(0.14, 0.12, 2.74, rx, 3.52, 1.82, gunmetalMat);
+        addBox(0.05, 0.06, 2.7, rx, 3.45, 1.82, chromeMat);
+      }
       for (const sx of [-1.02, 3.02]) {
         addBox(0.14, 2.28, 0.18, sx, 2.62, 0.42, carbonMat);
         addBox(0.14, 2.28, 0.18, sx, 2.62, 3.3, carbonMat);
@@ -13964,9 +14075,14 @@ export class WorldRenderer {
       }
 
       // 3. Precision Articulated Robotic Stamping / Laser Arm inside the open fabrication bay (animated!)
-      // Machined central fabrication anvil bed
-      addBox(1.56, 0.34, 1.48, 1.0, 1.76, 1.78, gunmetalMat);
-      addBox(1.12, 0.1, 1.04, 1.0, 1.96, 1.78, chromeMat);
+      // Machined central fabrication anvil bed with chrome platen & acid-lime corner alignment clamps
+      addBox(1.62, 0.34, 1.54, 1.0, 1.76, 1.78, gunmetalMat);
+      addBox(1.16, 0.1, 1.08, 1.0, 1.96, 1.78, chromeMat);
+      for (const cxOff of [-0.66, 0.66]) {
+        for (const czOff of [-0.62, 0.62]) {
+          addBox(0.18, 0.08, 0.18, 1.0 + cxOff, 1.97, 1.78 + czOff, glossyLimeMat);
+        }
+      }
 
       workbayAnchor = new THREE.Group();
       workbayAnchor.position.set(1.0, 2.01, 1.78);
@@ -13974,37 +14090,133 @@ export class WorldRenderer {
       workbayAnchor.visible = false;
       group.add(workbayAnchor);
 
+      // Overhead Z-traveling bridge + X-traveling telescopic robotic arm rig (all children preserved as dynamic!)
       const armGroup = new THREE.Group();
-      armGroup.position.set(1.0, 2.52, 1.78);
-      // Vertical telescopic gantry piston
-      const pistonStem = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.12, 12), chromeMat);
-      pistonStem.position.y = 0.68;
-      armGroup.add(pistonStem);
-      // Articulated robotic shoulder turret
-      const turret = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.42, 0.68), carbonMat);
-      turret.position.y = 0.18;
-      turret.castShadow = true;
-      armGroup.add(turret);
-      // Twin angled hydraulic press/welding calipers
-      for (const ax of [-0.36, 0.36]) {
-        const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.22), gunmetalMat);
-        upperArm.position.set(ax, -0.14, 0);
-        upperArm.rotation.z = ax < 0 ? 0.24 : -0.24;
-        armGroup.add(upperArm);
-        const finger = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.14), chromeMat);
-        finger.position.set(ax * 0.72, -0.42, 0);
-        armGroup.add(finger);
+      armGroup.position.set(1.0, 0, 1.78);
+
+      // Overhead transverse gantry bridge beam riding along the ceiling Z-rails (y = 3.48m)
+      const bridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.14, 0.28), glossyWhiteMat);
+      bridgeBeam.position.set(0, 3.48, 0);
+      bridgeBeam.castShadow = true;
+      armGroup.add(bridgeBeam);
+      for (const bx of [-1.44, 1.44]) {
+        const runner = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.42), carbonMat);
+        runner.position.set(bx, 3.49, 0);
+        armGroup.add(runner);
       }
+
+      // X-traveling carriage mounted on the bridge beam
+      const carriageGroup = new THREE.Group();
+      carriageGroup.position.set(0, 0, 0);
+      armGroup.add(carriageGroup);
+
+      const carriageHousing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.26, 0.44), carbonMat);
+      carriageHousing.position.set(0, 3.42, 0);
+      carriageGroup.add(carriageHousing);
+      const carriageTrim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.48), glossyLimeMat);
+      carriageTrim.position.set(0, 3.31, 0);
+      carriageGroup.add(carriageTrim);
+
+      // Telescopic hydraulic piston shaft (dynamically scaled between carriage y=3.34 and headGroup.position.y!)
+      const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 12), chromeMat);
+      pistonRod.position.set(0, 3.08, 0);
+      pistonRod.scale.y = 0.56;
+      carriageGroup.add(pistonRod);
+
+      // Articulated vertical-stroking & rotating robotic head turret
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 2.84, 0);
+      carriageGroup.add(headGroup);
+
+      const turretCore = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.62), carbonMat);
+      turretCore.position.y = 0.14;
+      turretCore.castShadow = true;
+      headGroup.add(turretCore);
+      // High-contrast chalk-white ceramic armor plates + acid-lime band so the arm pops cleanly inside the bay!
+      const turretCap = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.14, 0.68), glossyWhiteMat);
+      turretCap.position.y = 0.28;
+      turretCap.castShadow = true;
+      headGroup.add(turretCap);
+      const turretBand = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.07, 0.66), glossyLimeMat);
+      turretBand.position.y = 0.02;
+      headGroup.add(turretBand);
+
+      // Twin articulated hydraulic press/welding caliper pivots (open on retract, pinch inward on stamp/weld!)
+      const buildCaliperPivot = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.31, 0.02, 0);
+        pivot.rotation.z = side * 0.26;
+        const jointPin = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.26, 10), orangeBodyMat);
+        jointPin.rotation.x = Math.PI / 2;
+        pivot.add(jointPin);
+        const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.2), glossyWhiteMat);
+        upperArm.position.set(side * 0.04, -0.21, 0);
+        upperArm.castShadow = true;
+        pivot.add(upperArm);
+        const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.22), carbonMat);
+        knuckle.position.set(side * 0.04, -0.42, 0);
+        pivot.add(knuckle);
+        const finger = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.14), chromeMat);
+        finger.position.set(side * -0.05, -0.56, 0);
+        finger.rotation.z = side * -0.36;
+        pivot.add(finger);
+        headGroup.add(pivot);
+        return pivot;
+      };
+      const leftArmPivot = buildCaliperPivot(-1);
+      const rightArmPivot = buildCaliperPivot(1);
+
       // Glowing acid-lime precision laser/stamp nozzle
-      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.06, 0.32, 10), gunmetalMat);
-      nozzle.position.y = -0.22;
-      armGroup.add(nozzle);
-      const laserRing = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 8, 14), laserGlowMat);
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.07, 0.32, 12), gunmetalMat);
+      nozzle.position.y = -0.18;
+      headGroup.add(nozzle);
+      const laserRing = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.036, 8, 16), laserGlowMat);
       laserRing.rotation.x = Math.PI / 2;
-      laserRing.position.y = -0.34;
-      armGroup.add(laserRing);
+      laserRing.position.y = -0.32;
+      headGroup.add(laserRing);
+
+      // Pulsing Acid-Lime fabrication laser beam + glowing workpiece weld spot (visible only during active dwell!)
+      const laserBeamMat = new THREE.MeshBasicMaterial({
+        color: '#d9ff4d',
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const laserBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.052, 1.0, 10), laserBeamMat);
+      laserBeam.position.y = -0.58;
+      laserBeam.visible = false;
+      headGroup.add(laserBeam);
+
+      const weldSpot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 10, 8),
+        new THREE.MeshBasicMaterial({
+          color: '#ecffb0',
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      weldSpot.scale.set(1.25, 0.42, 1.25);
+      weldSpot.position.y = -0.82;
+      weldSpot.visible = false;
+      headGroup.add(weldSpot);
+
       group.add(armGroup);
       animPart = armGroup;
+      group.userData.constructorRig = {
+        carriageGroup,
+        pistonRod,
+        headGroup,
+        leftArmPivot,
+        rightArmPivot,
+        laserBeam,
+        laserBeamMat,
+        weldSpot,
+        laserGlowMat,
+        sparkTimer: 0,
+      };
 
       // 4. Chunky glossy bubbly Acid-Lime rounded cowling hood curving across the top rear (y = 4.35..5.52m!)
       const limeHood = new THREE.Mesh(createRoundedBoxGeometry(3.86, 1.18, 2.48, 0.44, 6), glossyLimeMat);
