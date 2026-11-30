@@ -3356,7 +3356,9 @@ function performClusterDetonate(): void {
 // Keyboard bindings
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
-    if (ui.isAnyModalOpen()) {
+    if (ui.isBriefingModalOpen()) {
+      ui.acknowledgeAndCloseBriefing();
+    } else if (ui.isAnyModalOpen()) {
       ui.closeModals();
     } else if (beltDragStart) {
       beltDragStart = null;
@@ -3567,6 +3569,9 @@ let hudTimer = 0;
 let fpsFrameCount = 0;
 let fpsAccumSec = 0;
 let smoothedFps = 60;
+let gpDpadUpHoldSec = 0;
+let gpDpadUpConsumedHold = false;
+const GP_DPAD_UP_DISMISS_HOLD_SEC = 0.42;
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -3586,18 +3591,32 @@ function frame(now: number): void {
   const gp = inputManager.poll(dt);
 
   if (gp.buildTogglePressed) {
+    gpDpadUpHoldSec = 0;
+    gpDpadUpConsumedHold = false;
     toggleBuildCatalog();
   } else if (gp.craftTogglePressed) {
+    gpDpadUpHoldSec = 0;
+    gpDpadUpConsumedHold = false;
     ui.toggleCraftModal(transport.getWorldState());
   } else if (ui.isAnyModalOpen()) {
+    gpDpadUpHoldSec = 0;
+    gpDpadUpConsumedHold = false;
     if (gp.cancelPressed) {
-      ui.closeModals();
+      if (ui.isBriefingModalOpen()) {
+        ui.acknowledgeAndCloseBriefing();
+      } else {
+        ui.closeModals();
+      }
     } else if (ui.isBuildCatalogOpen() && gp.tabPrevPressed) {
       ui.cycleBuildCategory(-1, transport.getWorldState());
     } else if (ui.isBuildCatalogOpen() && gp.tabNextPressed) {
       ui.cycleBuildCategory(1, transport.getWorldState());
-    } else if (ui.isCraftModalOpen() && !ui.isMapViewOpen() && (gp.tabPrevPressed || gp.tabNextPressed)) {
-      ui.cycleRunnerHubTab(transport.getWorldState());
+    } else if (ui.isCraftModalOpen() && !ui.isMapViewOpen() && gp.tabPrevPressed) {
+      ui.cycleRunnerHubTab(transport.getWorldState(), -1);
+    } else if (ui.isCraftModalOpen() && !ui.isMapViewOpen() && gp.tabNextPressed) {
+      ui.cycleRunnerHubTab(transport.getWorldState(), 1);
+    } else if (ui.handleGamepadModalShortcuts(gp, transport.getWorldState())) {
+      // Handled modal-specific [X]/[Y] shortcut inside Briefing Spotlight, 04 Milestones, or 05 Field Manual
     } else if (inputManager.mode === 'gamepad') {
       if (!virtualCursor.isVisible()) {
         virtualCursor.showCentered(ui.getActiveModalElement());
@@ -3611,9 +3630,24 @@ function frame(now: number): void {
       }
     }
   } else {
-    if (gp.dpadUpPressed) {
-      toggleBuildCatalog();
-    } else if (gp.dpadDownPressed) {
+    // D-Pad Up: Tap = Open Active Briefing Card / 05 Field Manual (parity with [H]);
+    // Hold (0.42s) while a Briefing Pop-Up Toast is visible = Dismiss toast cleanly.
+    if (gp.dpadUpHeld) {
+      gpDpadUpHoldSec += dt;
+      if (!gpDpadUpConsumedHold && ui.hasActiveBriefingToast() && gpDpadUpHoldSec >= GP_DPAD_UP_DISMISS_HOLD_SEC) {
+        gpDpadUpConsumedHold = true;
+        ui.dismissActiveBriefingToast();
+      }
+    } else if (gpDpadUpHoldSec > 0) {
+      const wasTap = !gpDpadUpConsumedHold;
+      gpDpadUpHoldSec = 0;
+      gpDpadUpConsumedHold = false;
+      if (wasTap) {
+        ui.openGuideOrManual(transport.getWorldState());
+      }
+    }
+
+    if (gp.dpadDownPressed) {
       selectTool('dismantle');
     } else if (gp.dpadLeftPressed) {
       if (activeTool !== 'interact') {

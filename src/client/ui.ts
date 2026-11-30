@@ -1324,11 +1324,19 @@ export class GameUI {
     this.inputBadgeEl.textContent = mode === 'gamepad' ? 'XBOX CONTROLLER' : 'KB / MOUSE';
     this.inputBadgeEl.className = `badge input-badge ${mode}`;
 
+    this.syncGuideInputLabels();
+    this.lastObjectiveSig = '';
+    this.lastBriefingSig = '';
     this.renderControlsHelp();
     this.renderHotbar(this.activeTool);
     this.renderHandEquipment(this.activeHandItem, this.activeTool);
+    const curState = this.transport.getWorldState();
+    this.updateGuidanceHud(curState);
     if (this.isAnyModalOpen()) {
       if (this.buildOpen) this.renderBuildCategories();
+      if (this.briefingOpenCardId) this.openBriefingModal(this.briefingOpenCardId, curState);
+      else if (this.craftOpen && this.activeHubTab === 'milestones') this.renderMilestonesHub(curState);
+      else if (this.craftOpen && this.activeHubTab === 'manual') this.renderFieldManualHub(curState);
       this.applyModalFocus();
     }
   }
@@ -1346,7 +1354,11 @@ export class GameUI {
       }
     }
     if (this.inputMode === 'gamepad') {
-      if (this.buildOpen) {
+      if (this.briefingOpenCardId !== null) {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Equip Unit &nbsp; <span class="xb-btn xb-y">Y</span> Field Manual &nbsp; <span class="xb-btn xb-b">B</span> Continue</div>
+        `;
+      } else if (this.buildOpen) {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">D-Pad</span> Snap &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Category &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
@@ -1354,9 +1366,17 @@ export class GameUI {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom Out/In &nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp; <span class="xb-btn xb-y">Y</span> Center &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
+      } else if (this.craftOpen && this.activeHubTab === 'milestones') {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tab &nbsp; <span class="xb-btn xb-x">X</span> Pin Milestone &nbsp; <span class="xb-btn xb-y">Y</span> Launch / Unlock &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
+      } else if (this.craftOpen && this.activeHubTab === 'manual') {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tab &nbsp; <span class="xb-btn xb-x">X</span> Next Category &nbsp; <span class="xb-btn xb-y">Y</span> Toggle Pop-Ups &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
       } else if (this.craftOpen) {
         this.controlsHelpEl.innerHTML = `
-          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Inventory ↔ Map &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tabs (01–05) &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
       } else if (this.isAnyModalOpen()) {
         this.controlsHelpEl.innerHTML = `
@@ -1365,12 +1385,12 @@ export class GameUI {
       } else {
         this.controlsHelpEl.innerHTML = `
           <div><span class="xb-btn xb-b">B</span> Swap Weapon ↔ Build &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Cycle Bar &nbsp; <span class="xb-shoulder">D-Left</span> Weapons &nbsp; <span class="xb-shoulder">D-Right</span> Build &nbsp; <span class="xb-shoulder">D-Dn</span> Dismantle &nbsp; <span class="xb-shoulder">R3</span> Scan</div>
-          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Quick Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate / Reload &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span>/<span class="xb-shoulder">D-Up</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Inventory / Map</div>
+          <div><span class="xb-shoulder">RT</span> Use / Place &nbsp; <span class="xb-shoulder">HOLD LT</span> Dismantle &nbsp; <span class="xb-btn xb-x">X</span> Rotate / Reload &nbsp; <span class="xb-btn xb-y">Y</span> Inspect &nbsp; <span class="xb-shoulder">View</span> Build Menu &nbsp; <span class="xb-shoulder">Menu</span> Terminal &nbsp; <span class="xb-shoulder">D-Up</span> Guide (Hold: Dismiss)</div>
         `;
       }
     } else {
       this.controlsHelpEl.innerHTML = `
-        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Inventory / Map &nbsp; <kbd>C</kbd> Directory</div>
+        <div><kbd>B</kbd> Swap Weapon ↔ Build &nbsp; <kbd>Scroll</kbd>/<kbd>Z</kbd> Swap Handheld &nbsp; <kbd>V</kbd> Scan &nbsp; <kbd>Q</kbd> Build Menu &nbsp; <kbd>F</kbd> Dismantle &nbsp; <kbd>Tab</kbd>/<kbd>I</kbd> Terminal &nbsp; <kbd>H</kbd> Guide &nbsp; <kbd>C</kbd> Directory</div>
         <div><kbd>1-8</kbd> Build Hotbar (<kbd>1</kbd> Cable) &nbsp; <kbd>LMB</kbd> Use / Place &nbsp; <kbd>R</kbd> Rotate / Reload &nbsp; <kbd>E</kbd> Inspect &nbsp; <kbd>ESC</kbd>/<kbd>RMB</kbd> Exit Build Gun</div>
       `;
     }
@@ -1546,11 +1566,11 @@ export class GameUI {
     }
   }
 
-  public cycleRunnerHubTab(state: WorldState): void {
+  public cycleRunnerHubTab(state: WorldState, delta: -1 | 1 = 1): void {
     if (!this.craftOpen) return;
     const order: RunnerHubTab[] = ['inventory', 'map', 'saves', 'milestones', 'manual'];
     const idx = order.indexOf(this.activeHubTab);
-    this.setRunnerHubTab(order[(idx + 1) % order.length], state);
+    this.setRunnerHubTab(order[(idx + delta + order.length) % order.length], state);
   }
 
   private applyHubTab(state: WorldState): void {
@@ -7456,6 +7476,210 @@ export class GameUI {
     this.fieldManualBtnEl.classList.toggle('has-unread', unread > 0);
   }
 
+  /** Adapts KB/M key hints inside guide text & objective tasks into Xbox Controller prompts when using a gamepad. */
+  private adaptPromptText(text: string): string {
+    if (this.inputMode !== 'gamepad') return text;
+    return text
+      .replace(/\[V\]/g, '[R3]')
+      .replace(/\[Q\]/g, '[View]')
+      .replace(/\[Tab\]/g, '[Menu]')
+      .replace(/\[H\]/g, '[D-Up]')
+      .replace(/\[E\]/g, '[Y]')
+      .replace(/\[7\]/g, '[LB/RB]')
+      .replace(/\[F\]\s*\/\s*Hold\s*\[?X\]?/gi, '[D-Dn / Hold LT]')
+      .replace(/\[F\]/g, '[D-Dn]')
+      .replace(/\[R\]/g, '[X]')
+      .replace(/\[C\]/g, '[Menu → Directory]')
+      .replace(/\bLMB\b/g, 'RT')
+      .replace(/\bRMB\b/g, 'X / RT')
+      .replace(/\bShift\+Drag\b/gi, 'LS + A');
+  }
+
+  /** Renders either a KB/M `<kbd>` or an authentic colored Xbox controller badge for Explanation Card hotkey pills. */
+  private formatGuideKeyBadge(kbmKey: string): string {
+    if (this.inputMode !== 'gamepad') {
+      return `<kbd>${kbmKey}</kbd>`;
+    }
+    const map: Record<string, string> = {
+      WASD: '<span class="xb-shoulder">LS</span>',
+      V: '<span class="xb-shoulder">R3</span>',
+      Q: '<span class="xb-shoulder">View</span>',
+      Tab: '<span class="xb-shoulder">Menu</span>',
+      H: '<span class="xb-shoulder">D-Up</span>',
+      E: '<span class="xb-btn xb-y">Y</span>',
+      '7': '<span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span>',
+      R: '<span class="xb-btn xb-x">X</span>',
+      C: '<span class="xb-shoulder">Menu</span>',
+      F: '<span class="xb-shoulder">D-Dn</span>',
+      'Hold X': '<span class="xb-shoulder">Hold LT</span>',
+      '1-8': '<span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span>',
+      'F6 / F9': '<span class="xb-shoulder">Menu → 03</span>',
+      'Shift+Drag': '<span class="xb-shoulder">LS</span>+<span class="xb-btn xb-a">A</span>',
+      RMB: '<span class="xb-btn xb-x">X</span>',
+      '2× Space': '2× <span class="xb-btn xb-a">A</span>',
+    };
+    return map[kbmKey] ?? `<span class="xb-shoulder">${kbmKey}</span>`;
+  }
+
+  /** Keeps static HUD guide/briefing buttons synchronized between KB/M and Xbox Controller prompts. */
+  private syncGuideInputLabels(): void {
+    const isGp = this.inputMode === 'gamepad';
+    const guideTextNode = this.fieldManualBtnEl.firstChild;
+    if (guideTextNode && guideTextNode.nodeType === Node.TEXT_NODE) {
+      guideTextNode.textContent = isGp ? '📘 GUIDE [D-UP] ' : '📘 GUIDE [H] ';
+    }
+    this.fieldManualBtnEl.title = isGp
+      ? 'Guided Briefings & Field Manual [D-Up]'
+      : 'Guided Briefings & Field Manual [H]';
+
+    const toastOpen = document.getElementById('briefing-toast-open');
+    const toastDismiss = document.getElementById('briefing-toast-dismiss');
+    if (toastOpen) toastOpen.textContent = isGp ? 'OPEN CARD [D-UP]' : 'OPEN CARD [H]';
+    if (toastDismiss) toastDismiss.textContent = isGp ? 'HOLD D-UP' : 'DISMISS';
+
+    const modalManual = document.getElementById('briefing-modal-open-manual');
+    const modalAck = document.getElementById('briefing-modal-ack');
+    if (modalManual) {
+      modalManual.textContent = isGp
+        ? '[Y] All Guides & Matchups [05 FIELD MANUAL]'
+        : '📘 All Guides & Matchups [05 FIELD MANUAL]';
+    }
+    if (modalAck) {
+      modalAck.textContent = isGp ? '[B] Got It — Continue' : '✓ Got It — Continue [Esc]';
+    }
+  }
+
+  public isBriefingModalOpen(): boolean {
+    return this.briefingOpenCardId !== null;
+  }
+
+  public hasActiveBriefingToast(): boolean {
+    return this.activeToastCardId !== null && !this.briefingToastEl.classList.contains('hidden');
+  }
+
+  public dismissActiveBriefingToast(): boolean {
+    if (!this.activeToastCardId) return false;
+    this.transport.sendCommand({
+      type: 'ACK_TUTORIAL_CARD',
+      playerId: this.transport.localPlayerId,
+      cardId: this.activeToastCardId,
+      markRead: false,
+    });
+    this.activeToastCardId = null;
+    this.briefingToastEl.classList.add('hidden');
+    this.lastBriefingSig = '';
+    this.showToast('Briefing archived to 05 FIELD MANUAL [D-Up]');
+    return true;
+  }
+
+  /** Marks active Briefing Spotlight Card read & closes cleanly (used by Xbox [B] and KB/M [Esc]). */
+  public acknowledgeAndCloseBriefing(): void {
+    if (this.briefingOpenCardId) {
+      this.transport.sendCommand({
+        type: 'ACK_TUTORIAL_CARD',
+        playerId: this.transport.localPlayerId,
+        cardId: this.briefingOpenCardId,
+        markRead: true,
+      });
+    }
+    this.closeModals();
+  }
+
+  /**
+   * Xbox Controller shortcuts inside Briefing Spotlight Modal, 04 MILESTONES, and 05 FIELD MANUAL.
+   * Returns true if a button press was handled so it doesn't fall through.
+   */
+  public handleGamepadModalShortcuts(gp: GamepadFrameState, state: WorldState): boolean {
+    // 1. Briefing Spotlight Modal: [Y] jumps to 05 FIELD MANUAL
+    if (this.briefingOpenCardId !== null) {
+      if (gp.inspectPressed) {
+        const curCard = this.briefingOpenCardId;
+        this.selectedManualCardId = curCard;
+        this.transport.sendCommand({
+          type: 'ACK_TUTORIAL_CARD',
+          playerId: this.transport.localPlayerId,
+          cardId: curCard,
+          markRead: true,
+        });
+        this.closeModals();
+        this.setRunnerHubTab('manual', state);
+        this.toggleCraftModal(state);
+        return true;
+      }
+      return false;
+    }
+
+    // 2. 05 FIELD MANUAL: [X] cycles Category Filters, [Y] toggles Pop-Ups ON/OFF
+    if (this.craftOpen && this.activeHubTab === 'manual') {
+      if (gp.rotatePressed) {
+        const idx = TUTORIAL_CARD_CATEGORIES.findIndex((c) => c.id === this.manualCategory);
+        const next = TUTORIAL_CARD_CATEGORIES[(idx + 1) % TUTORIAL_CARD_CATEGORIES.length];
+        this.manualCategory = next.id;
+        this.renderFieldManualHub(state);
+        return true;
+      }
+      if (gp.inspectPressed) {
+        const cur = state.progression.tutorial?.popupsEnabled ?? !state.progression.sandboxUnlockAll;
+        const res = this.transport.sendCommand({
+          type: 'SET_TUTORIAL_POPUPS',
+          playerId: this.transport.localPlayerId,
+          enabled: !cur,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastObjectiveSig = '';
+        this.lastBriefingSig = '';
+        this.renderFieldManualHub(this.transport.getWorldState());
+        return true;
+      }
+      return false;
+    }
+
+    // 3. 04 MILESTONES: [X] Pins/Unpins selected milestone, [Y] Launches/Completes selected milestone (or Skips Tier 0)
+    if (this.craftOpen && this.activeHubTab === 'milestones' && this.selectedMilestoneId) {
+      const sel = HUB_MILESTONES_BY_ID[this.selectedMilestoneId];
+      if (!sel) return false;
+      const done = state.progression.unlockedMilestones.includes(sel.id);
+      if (gp.rotatePressed && sel.tier > 0 && !done) {
+        const isPinned = state.progression.activeMilestoneId === sel.id;
+        const res = this.transport.sendCommand({
+          type: 'SELECT_MILESTONE',
+          playerId: this.transport.localPlayerId,
+          milestoneId: isPinned ? null : sel.id,
+        });
+        if (res.message) this.showToast(res.message);
+        this.lastObjectiveSig = '';
+        this.renderMilestonesHub(this.transport.getWorldState());
+        return true;
+      }
+      if (gp.inspectPressed && !done) {
+        if (sel.tier === 0 && !isOnboardingComplete(state)) {
+          const res = this.transport.sendCommand({
+            type: 'SKIP_ONBOARDING',
+            playerId: this.transport.localPlayerId,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastObjectiveSig = '';
+          this.renderMilestonesHub(this.transport.getWorldState());
+          return true;
+        }
+        if (sel.tier > 0) {
+          const res = this.transport.sendCommand({
+            type: 'COMPLETE_MILESTONE',
+            playerId: this.transport.localPlayerId,
+            milestoneId: sel.id,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastObjectiveSig = '';
+          this.lastBriefingSig = '';
+          this.renderMilestonesHub(this.transport.getWorldState());
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   private updateGuidanceHud(state: WorldState): void {
     this.updateTerminalProgressBadges(state);
     const tut = state.progression.tutorial;
@@ -7477,7 +7701,7 @@ export class GameUI {
       const stepIdx = Math.max(0, Math.min(TIER0_STEPS.length - 1, tut?.onboardingStepIndex ?? 0));
       const step = TIER0_STEPS[stepIdx];
       const tasks = step.evaluate(state, this.transport.localPlayerId);
-      const sig = `t0|${step.id}|${tasks.map((t) => `${t.done ? 1 : 0}:${t.progress ?? ''}`).join(',')}`;
+      const sig = `t0|${this.inputMode}|${step.id}|${tasks.map((t) => `${t.done ? 1 : 0}:${t.progress ?? ''}`).join(',')}`;
       if (sig !== this.lastObjectiveSig) {
         this.lastObjectiveSig = sig;
         this.objHeadTitleEl.textContent = `// TIER 0 • STEP ${step.stepNum}/${TIER0_STEPS.length}`;
@@ -7485,7 +7709,7 @@ export class GameUI {
           .map(
             (t) => `
               <div class="obj-task-row${t.done ? ' done' : ''}">
-                <span>${t.done ? '✓' : '○'} ${t.label}</span>
+                <span>${t.done ? '✓' : '○'} ${this.adaptPromptText(t.label)}</span>
                 ${t.progress ? `<span class="obj-task-prog">${t.progress}</span>` : ''}
               </div>
             `
@@ -7493,7 +7717,7 @@ export class GameUI {
           .join('');
         this.objBodyEl.innerHTML = `
           <div class="obj-step-name">${step.title}</div>
-          <div class="obj-step-hint">${step.hint}</div>
+          <div class="obj-step-hint">${this.adaptPromptText(step.hint)}</div>
           <div class="obj-task-list">${rowsHtml}</div>
         `;
       }
@@ -7504,7 +7728,7 @@ export class GameUI {
       const phaseDef = ORBITAL_DCON_PHASES.find((ph) => ph.phase === state.progression.orbitalPhase);
       const war = state.warState;
       const graceLeft = war && war.elapsedSec < war.gracePeriodSec ? Math.ceil((war.gracePeriodSec - war.elapsedSec) / 60) : 0;
-      const activeSig = `t1|${activeDef?.id ?? 'none'}|${(activeDef?.costs ?? [])
+      const activeSig = `t1|${this.inputMode}|${activeDef?.id ?? 'none'}|${(activeDef?.costs ?? [])
         .map((c) => `${(state.progression.milestoneSubmitted?.[c.item] ?? 0) + (player?.inventory[c.item] ?? 0)}`)
         .join(',')}|P${state.progression.orbitalPhase}|G${graceLeft}|C${Math.ceil(state.progression.milestoneCooldownSec ?? 0)}`;
       if (activeSig !== this.lastObjectiveSig) {
@@ -7531,7 +7755,7 @@ export class GameUI {
         } else {
           rowsHtml = `
             <div class="obj-step-name">${phaseDef ? phaseDef.name : 'Tau Ceti Charter Complete!'}</div>
-            <div class="obj-step-hint">Open [Tab] → 04 MILESTONES to pin your next Tier ${getMaxUnlockedTier(state)} upgrade.</div>
+            <div class="obj-step-hint">${this.adaptPromptText(`Open [Tab] → 04 MILESTONES to pin your next Tier ${getMaxUnlockedTier(state)} upgrade.`)}</div>
           `;
         }
 
@@ -7541,13 +7765,14 @@ export class GameUI {
             ? `🛡 GRACE: ${graceLeft}m`
             : `⚔ UESC T${war?.escalationTier ?? 1} (P${state.progression.orbitalPhase} CAP)`;
 
+        const termKey = this.inputMode === 'gamepad' ? 'Menu' : 'Tab';
         this.objBodyEl.innerHTML = `
           ${rowsHtml}
           <div class="obj-phase-foot">
             <span><strong>${phaseDef?.code ?? 'DCON-DONE'}</strong> • Tier 0–${getMaxUnlockedTier(state)}</span>
             <span>${warLine}</span>
           </div>
-          <button id="obj-open-ms-inline" class="btn secondary obj-open-milestones-btn" type="button">04 Milestones [Tab]</button>
+          <button id="obj-open-ms-inline" class="btn secondary obj-open-milestones-btn" type="button">04 Milestones [${termKey}]</button>
         `;
         this.objBodyEl.querySelector('#obj-open-ms-inline')?.addEventListener('click', () => {
           const st = this.transport.getWorldState();
@@ -7570,7 +7795,7 @@ export class GameUI {
     const player = state.players[this.transport.localPlayerId];
     const inCombat = Boolean(player && state.tick - player.lastDamagedTick < 140);
 
-    // On a fresh Survival start (tick <= 60), open the welcome card cleanly once as a spotlight if no modal is open
+    // On a fresh Survival start (tick <= 80), open the welcome card cleanly once as a spotlight if no modal is open
     if (
       card.autoSpotlightOnStart &&
       !this.startSpotlightShown &&
@@ -7584,7 +7809,7 @@ export class GameUI {
       return;
     }
 
-    const toastSig = `${card.id}|${inCombat ? 1 : 0}|${this.isAnyModalOpen() ? 1 : 0}`;
+    const toastSig = `${this.inputMode}|${card.id}|${inCombat ? 1 : 0}|${this.isAnyModalOpen() ? 1 : 0}`;
     if (toastSig !== this.lastBriefingSig) {
       this.lastBriefingSig = toastSig;
       this.activeToastCardId = card.id;
@@ -7593,7 +7818,7 @@ export class GameUI {
       this.briefingToastCodeEl.textContent = card.code;
       this.briefingToastTagEl.textContent = inCombat ? 'BRIEFING DEFERRED (COMBAT)' : 'NEW EXPLANATION CARD';
       this.briefingToastTitleEl.textContent = card.title;
-      this.briefingToastSummaryEl.textContent = card.toastSummary;
+      this.briefingToastSummaryEl.textContent = this.adaptPromptText(card.toastSummary);
       this.briefingToastEl.classList.toggle('combat-deferred', inCombat);
       this.briefingToastEl.classList.toggle('hidden', this.isAnyModalOpen());
     }
@@ -7671,19 +7896,19 @@ export class GameUI {
       box.style.borderTopColor = card.accentColor;
       box.innerHTML = `
         <div class="briefing-step-badge">STEP ${s.badge}</div>
-        <div class="briefing-step-head">${s.heading}</div>
-        <div class="briefing-step-body">${s.body}</div>
+        <div class="briefing-step-head">${this.adaptPromptText(s.heading)}</div>
+        <div class="briefing-step-body">${this.adaptPromptText(s.body)}</div>
       `;
       stepsGrid.appendChild(box);
     }
     wrap.appendChild(stepsGrid);
 
-    // 2. Explicit Hotkeys Strip
+    // 2. Explicit Hotkeys Strip (dynamically switches between KB/M <kbd> and Xbox buttons!)
     if (card.hotkeys.length > 0) {
       const hkRow = document.createElement('div');
       hkRow.className = 'briefing-hotkeys-row';
       hkRow.innerHTML = card.hotkeys
-        .map((hk) => `<span class="briefing-hotkey-pill"><kbd>${hk.key}</kbd><span>${hk.label}</span></span>`)
+        .map((hk) => `<span class="briefing-hotkey-pill">${this.formatGuideKeyBadge(hk.key)}<span>${hk.label}</span></span>`)
         .join('');
       wrap.appendChild(hkRow);
     }
@@ -7692,7 +7917,10 @@ export class GameUI {
     if (card.relatedBuildings && card.relatedBuildings.length > 0) {
       const label = document.createElement('div');
       label.className = 'section-label';
-      label.textContent = 'KEY UNITS & BLUEPRINTS (CLICK TO EQUIP)';
+      label.textContent =
+        this.inputMode === 'gamepad'
+          ? 'KEY UNITS & BLUEPRINTS (PRESS A / RT TO EQUIP)'
+          : 'KEY UNITS & BLUEPRINTS (CLICK TO EQUIP)';
       wrap.appendChild(label);
 
       const relGrid = document.createElement('div');
@@ -7738,7 +7966,7 @@ export class GameUI {
     if (card.proTip) {
       const tip = document.createElement('div');
       tip.className = 'briefing-protip';
-      tip.innerHTML = `<strong>PRO TIP //</strong> ${card.proTip}`;
+      tip.innerHTML = `<strong>PRO TIP //</strong> ${this.adaptPromptText(card.proTip)}`;
       wrap.appendChild(tip);
     }
 

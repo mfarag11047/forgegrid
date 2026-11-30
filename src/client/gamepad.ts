@@ -26,6 +26,7 @@ export interface GamepadFrameState {
   scanPressed: boolean; // R3 (Right Stick Click — Telemetry Compass Scan)
   buildTogglePressed: boolean; // View button
   dpadUpPressed: boolean; // D-Pad Up
+  dpadUpHeld: boolean; // D-Pad Up held down (hold to dismiss active briefing toast)
   dpadDownPressed: boolean; // D-Pad Down
   dpadLeftPressed: boolean; // D-Pad Left
   dpadRightPressed: boolean; // D-Pad Right
@@ -168,6 +169,7 @@ export class InputDeviceManager {
     const menuPressed = risingEdge(9);
     const l3Pressed = risingEdge(10);
     const scanPressed = risingEdge(11);
+    const dpadUpHeld = isDown(12);
     const dpadUpPressed = risingEdge(12);
     const dpadDownPressed = risingEdge(13);
     const buildTogglePressed = viewPressed;
@@ -217,6 +219,7 @@ export class InputDeviceManager {
       scanPressed,
       buildTogglePressed,
       dpadUpPressed,
+      dpadUpHeld,
       dpadDownPressed,
       dpadLeftPressed,
       dpadRightPressed,
@@ -274,6 +277,7 @@ export class InputDeviceManager {
       scanPressed: false,
       buildTogglePressed: false,
       dpadUpPressed: false,
+      dpadUpHeld: false,
       dpadDownPressed: false,
       dpadLeftPressed: false,
       dpadRightPressed: false,
