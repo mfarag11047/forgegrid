@@ -128,6 +128,11 @@ import {
   MARATHON_PALETTE,
 } from './marathonStyle';
 import {
+  generateTerrainChunkCliffPlacements,
+  STATIC_MONOLITH_LEDGES,
+  STATIC_WATERFALL_GORGE_ROCKS,
+} from '../shared/cliffCladding';
+import {
   CliffFoliageTemplates,
   createCliffFacadeTemplates,
   createCliffFoliageTemplates,
@@ -523,6 +528,7 @@ interface LoadedTerrainChunk {
   cliffGroup: THREE.Group | null;
   cliffGeos: THREE.BufferGeometry[];
   cliffShadowMeshes: THREE.Mesh[];
+  cliffSolidMeshes: THREE.Mesh[];
 }
 
 export interface StreamingStats {
@@ -2178,6 +2184,13 @@ if (cliffBlend > 0.02) {
    */
   public getNearbyZiplineSurfaces(px: number, pz: number, maxRange = 80): THREE.Object3D[] {
     const out: THREE.Object3D[] = this.getNearbyTerrainMeshes(px, pz, maxRange);
+    const cliffCutoff = maxRange + CHUNK_SIZE * 0.9;
+    for (const tc of this.terrainChunks.values()) {
+      if (tc.cliffSolidMeshes.length === 0 || !tc.cliffGroup?.visible) continue;
+      if (Math.hypot(tc.centerX - px, tc.centerZ - pz) <= cliffCutoff) {
+        for (const m of tc.cliffSolidMeshes) out.push(m);
+      }
+    }
     if (this.uescHeroGroup && this.uescHeroGroup.visible && Math.hypot(px - PINWHEEL_CENTER_X, pz - PINWHEEL_CENTER_Z) <= maxRange + 105) {
       out.push(this.uescHeroGroup);
     }
@@ -2664,17 +2677,7 @@ if (cliffBlend > 0.02) {
       new THREE.Vector3((cx + 1) * CHUNK_SIZE + 5, maxY + 8, (cz + 1) * CHUNK_SIZE + 5)
     );
 
-    const cliffCladding = this.buildTerrainChunkCliffCladding(
-      cx,
-      cz,
-      baseOriginX,
-      baseOriginZ,
-      step,
-      gridW,
-      hGrid,
-      minY,
-      maxY
-    );
+    const cliffCladding = this.buildTerrainChunkCliffCladding(cx, cz, hGrid, minY, maxY);
     if (cliffCladding) {
       this.scene.add(cliffCladding.group);
     }
@@ -2690,6 +2693,7 @@ if (cliffBlend > 0.02) {
       cliffGroup: cliffCladding ? cliffCladding.group : null,
       cliffGeos: cliffCladding ? cliffCladding.geos : [],
       cliffShadowMeshes: cliffCladding ? cliffCladding.shadowMeshes : [],
+      cliffSolidMeshes: cliffCladding ? cliffCladding.solidMeshes : [],
     });
   }
 
@@ -2845,26 +2849,25 @@ if (cliffBlend > 0.02) {
   private buildTerrainChunkCliffCladding(
     cx: number,
     cz: number,
-    baseOriginX: number,
-    baseOriginZ: number,
-    step: number,
-    gridW: number,
     hGrid: Float32Array,
     minY: number,
     maxY: number
-  ): { group: THREE.Group; geos: THREE.BufferGeometry[]; shadowMeshes: THREE.Mesh[] } | null {
+  ): {
+    group: THREE.Group;
+    geos: THREE.BufferGeometry[];
+    shadowMeshes: THREE.Mesh[];
+    solidMeshes: THREE.Mesh[];
+  } | null {
     // Fast-path skip for flat/gently rolling chunks (~80%+ of the map = 0 extra meshes & 0 draw calls!)
     if (maxY - minY < 4.8) return null;
 
-    const seed = ((cx * 73856093) ^ (cz * 19349663) ^ 0x51a7c3) >>> 0;
-    const rand = createSeededRandom(seed);
-    const invTwoStep = 1 / (2 * step);
+    const placements = generateTerrainChunkCliffPlacements(cx, cz, hGrid, minY, maxY);
+    if (placements.facades.length === 0 && placements.ledges.length === 0) return null;
 
     const rockBuf = { pos: [] as number[], norm: [] as number[], uv: [] as number[], col: [] as number[], hasUv: true };
     const capBuf = { pos: [] as number[], norm: [] as number[], uv: [] as number[], col: [] as number[], hasUv: false };
     const folBuf = { pos: [] as number[], norm: [] as number[], uv: [] as number[], col: [] as number[], hasUv: false };
 
-    const placedLedges: Array<{ x: number; y: number; z: number }> = [];
     const mat4 = new THREE.Matrix4();
     const posV = new THREE.Vector3();
     const quat = new THREE.Quaternion();
@@ -2872,183 +2875,59 @@ if (cliffBlend > 0.02) {
     const scaleV = new THREE.Vector3();
     const tint = new THREE.Color();
 
-    const isBlockedByWaterfallOrBridge = (wx: number, wz: number): boolean => {
-      for (const wf of CLIFF_WATERFALLS) {
-        const dx = wx - wf.x;
-        const dz = wz - wf.z;
-        const cosR = Math.cos(-wf.rotY);
-        const sinR = Math.sin(-wf.rotY);
-        const lx = dx * cosR - dz * sinR;
-        const lz = dx * sinR + dz * cosR;
-        if (Math.abs(lx) < wf.width * 0.44 && lz > -4.5 && lz < wf.outReach + 4.0) return true;
-      }
-      for (const wf of LAKE_FOREST_WATERFALLS) {
-        const dx = wx - wf.x;
-        const dz = wz - wf.z;
-        if (dx * dx + dz * dz < (wf.width * 0.72) ** 2) return true;
-      }
-      for (const cb of CLIFF_BRIDGES) {
-        const dx = wx - cb.x;
-        const dz = wz - cb.z;
-        if (dx * dx + dz * dz < (cb.length * 0.55) ** 2) return true;
-      }
-      return false;
-    };
+    for (const f of placements.facades) {
+      const palette = this.sampleCliffPalette(f.wx, f.wz);
+      const facadeGeo = this.cliffFacadeGeos[f.tplIdx % this.cliffFacadeGeos.length];
+      posV.set(f.x, f.y, f.z);
+      euler.set(f.pitch, f.yaw, f.roll, 'YXZ');
+      quat.setFromEuler(euler);
+      scaleV.set(f.wallW, f.halfH, f.wallD);
+      mat4.compose(posV, quat, scaleV);
+      tint.copy(palette.rock).multiplyScalar(f.shadeVar);
+      this.appendStampedGeo(rockBuf, facadeGeo, mat4, tint);
+    }
 
-    // Sample every 2nd grid cell (step * 2 ≈ 5.33m spacing -> crisp overlapping cliff rock faces!)
-    for (let gz = 1; gz < gridW - 1; gz += 2) {
-      for (let gx = 1; gx < gridW - 1; gx += 2) {
-        const hIdx = gz * gridW + gx;
-        const wy = hGrid[hIdx];
-        const dhdx = (hGrid[hIdx + 1] - hGrid[hIdx - 1]) * invTwoStep;
-        const dhdz = (hGrid[hIdx + gridW] - hGrid[hIdx - gridW]) * invTwoStep;
-        const slopeMag = Math.hypot(dhdx, dhdz);
+    for (const l of placements.ledges) {
+      const palette = this.sampleCliffPalette(l.wx, l.wz);
+      const ledgeTpl = this.cliffLedgeTemplates[l.tplIdx % this.cliffLedgeTemplates.length];
 
-        // Only clad genuinely steep, tall unwalkable cliff walls (>= ~44° slope, leaving walkable hillsides clean!)
-        if (slopeMag < 0.96) continue;
+      posV.set(l.x, l.y, l.z);
+      euler.set(l.pitch, l.yaw, l.roll, 'YXZ');
+      quat.setFromEuler(euler);
+      scaleV.set(l.ledgeW, l.ledgeH, l.ledgeD);
+      mat4.compose(posV, quat, scaleV);
 
-        const outX = -dhdx / slopeMag;
-        const outZ = -dhdz / slopeMag;
+      tint.copy(palette.rock).multiplyScalar(l.rockShade);
+      this.appendStampedGeo(rockBuf, ledgeTpl.rockGeo, mat4, tint);
 
-        // Measure local relief across ±2 grid cells along the cliff gradient
-        const stepGx = Math.round(outX * 2);
-        const stepGz = Math.round(outZ * 2);
-        const upGx = Math.max(0, Math.min(gridW - 1, gx - stepGx));
-        const upGz = Math.max(0, Math.min(gridW - 1, gz - stepGz));
-        const dnGx = Math.max(0, Math.min(gridW - 1, gx + stepGx));
-        const dnGz = Math.max(0, Math.min(gridW - 1, gz + stepGz));
-        const upY = hGrid[upGz * gridW + upGx];
-        const dnY = hGrid[dnGz * gridW + dnGx];
-        const localRelief = upY - dnY;
-        const riseAbove = upY - wy;
-        const dropBelow = wy - dnY;
+      tint.copy(palette.cap).multiplyScalar(l.capShade);
+      this.appendStampedGeo(capBuf, ledgeTpl.capGeo, mat4, tint);
 
-        if (localRelief < 6.0 || riseAbove < 1.1) continue;
-
-        const wx = baseOriginX + (gx - 1) * step;
-        const wz = baseOriginZ + (gz - 1) * step;
-
-        // Keep UESC paved base pads, waterfalls, and skybridges cleanly unobstructed
-        const bw = getBiomeWeights(wx, wz);
-        if (bw.uesc_base > 0.16) continue;
-        if (isBlockedByWaterfallOrBridge(wx, wz)) continue;
-
-        const palette = this.sampleCliffPalette(wx, wz);
-        const outYaw = Math.atan2(outX, outZ);
-
-        // 1. Sculpted Angular Stratified Rock Cliff Facade Buttress (clamped below rim so walkable crests stay clear!)
-        const tplIdx = Math.floor(rand() * this.cliffFacadeGeos.length);
-        const facadeGeo = this.cliffFacadeGeos[tplIdx];
-        const wallH = Math.min(11.0, Math.max(4.0, localRelief * (0.48 + rand() * 0.24)));
-        const halfH = wallH * 0.54;
-        const wallW = 2.7 + rand() * 2.1 + Math.min(1.8, localRelief * 0.08);
-        const wallD = 1.55 + rand() * 1.25 + Math.min(0.95, slopeMag * 0.24);
-
-        // Embed deeply into the heightfield slope & clamp top below the upper cliff lip
-        const embedOffset = wallD * 0.08 - 0.72;
-        const clampedCenterY = Math.min(wy + (rand() - 0.5) * 0.9, upY - halfH - 0.55);
-        posV.set(
-          wx + outX * embedOffset + (rand() - 0.5) * 1.0,
-          clampedCenterY,
-          wz + outZ * embedOffset + (rand() - 0.5) * 1.0
-        );
-        // Pitch slightly back to hug steep cliffs cleanly while maintaining dramatic jagged rock facets
-        const cliffAngle = Math.atan(slopeMag);
-        const pitchTilt = -(Math.PI * 0.5 - cliffAngle) * 0.36 + (rand() - 0.5) * 0.12;
-        euler.set(pitchTilt, outYaw + (rand() - 0.5) * 0.42, (rand() - 0.5) * 0.14, 'YXZ');
+      for (const sh of l.shrubs) {
+        posV.set(sh.x, sh.y, sh.z);
+        euler.set(0, sh.yaw, 0, 'YXZ');
         quat.setFromEuler(euler);
-        scaleV.set(wallW, halfH, wallD);
+        scaleV.set(sh.scaleX, sh.scaleY, sh.scaleZ);
+        mat4.compose(posV, quat, scaleV);
+        tint.copy(palette.foliage).multiplyScalar(sh.shadeVar);
+        this.appendStampedGeo(
+          folBuf,
+          sh.isBush ? this.cliffFoliageTemplates.bushGeo : this.cliffFoliageTemplates.grassTuftGeo,
+          mat4,
+          tint
+        );
+      }
+
+      if (l.tree) {
+        posV.set(l.tree.x, l.tree.y, l.tree.z);
+        euler.set(l.tree.pitch, l.tree.yaw, l.tree.roll, 'YXZ');
+        quat.setFromEuler(euler);
+        scaleV.set(l.tree.scaleX, l.tree.scaleY, l.tree.scaleZ);
         mat4.compose(posV, quat, scaleV);
 
-        const shadeVar = 0.88 + rand() * 0.28;
-        tint.copy(palette.rock).multiplyScalar(shadeVar);
-        this.appendStampedGeo(rockBuf, facadeGeo, mat4, tint);
-
-        // 2. Cantilevered Stepped Mid-Cliff Rock Ledge ("Smaller Rock Land Partway Up the Cliff")
-        // Placed on tall cliff walls where terrain continues rising above AND dropping below!
-        const isMidCliff = riseAbove >= 2.4 && dropBelow >= 2.6 && localRelief >= 7.8 && slopeMag >= 0.98;
-        if (isMidCliff && rand() < 0.58) {
-          // Maintain organic spacing between mid-cliff ledges so they read as distinct rocky terraces
-          let tooClose = false;
-          for (const pl of placedLedges) {
-            if (Math.hypot(pl.x - wx, pl.z - wz) < 8.5 && Math.abs(pl.y - wy) < 6.5) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (!tooClose) {
-            const ledgeTpl = this.cliffLedgeTemplates[Math.floor(rand() * this.cliffLedgeTemplates.length)];
-            const ledgeW = 2.6 + rand() * 2.1; // total width ~5.5–9.8m
-            const ledgeD = 2.0 + rand() * 1.45; // juts out ~2.2–4.2m cleanly from the cliff face
-            const ledgeH = 2.1 + rand() * 1.7; // tapered rock corbel underside 4.8–8.8m deep!
-            const jutOut = ledgeD * 0.48 + 0.55;
-            const shelfX = wx + outX * jutOut;
-            const shelfY = wy + 0.35 + (rand() - 0.5) * 0.8;
-            const shelfZ = wz + outZ * jutOut;
-            const shelfYaw = outYaw + (rand() - 0.5) * 0.5;
-
-            placedLedges.push({ x: shelfX, y: shelfY, z: shelfZ });
-
-            posV.set(shelfX, shelfY, shelfZ);
-            euler.set((rand() - 0.5) * 0.06, shelfYaw, (rand() - 0.5) * 0.06, 'YXZ');
-            quat.setFromEuler(euler);
-            scaleV.set(ledgeW, ledgeH, ledgeD);
-            mat4.compose(posV, quat, scaleV);
-
-            // Slightly weathered craggy rock underside
-            tint.copy(palette.rock).multiplyScalar(0.92 + rand() * 0.22);
-            this.appendStampedGeo(rockBuf, ledgeTpl.rockGeo, mat4, tint);
-
-            // Lush biome-colored grassy/mossy top land cap
-            tint.copy(palette.cap).multiplyScalar(0.92 + rand() * 0.18);
-            this.appendStampedGeo(capBuf, ledgeTpl.capGeo, mat4, tint);
-
-            // Perched scrub bushes & grass tufts clinging to the mid-cliff rock land!
-            const sideX = Math.cos(shelfYaw);
-            const sideZ = -Math.sin(shelfYaw);
-            const fwdX = Math.sin(shelfYaw);
-            const fwdZ = Math.cos(shelfYaw);
-
-            const shrubCount = 2 + Math.floor(rand() * 3);
-            for (let b = 0; b < shrubCount; b++) {
-              const alongX = (rand() - 0.5) * ledgeW * 1.15;
-              const alongZ = (rand() - 0.35) * ledgeD * 0.85;
-              const bx = shelfX + sideX * alongX + fwdX * alongZ;
-              const bz = shelfZ + sideZ * alongX + fwdZ * alongZ;
-              const by = shelfY + 0.18 * ledgeH;
-              const bScale = 0.72 + rand() * 0.85;
-              posV.set(bx, by, bz);
-              euler.set(0, rand() * Math.PI * 2, 0, 'YXZ');
-              quat.setFromEuler(euler);
-              scaleV.set(bScale, bScale * (0.8 + rand() * 0.35), bScale);
-              mat4.compose(posV, quat, scaleV);
-              tint.copy(palette.foliage).multiplyScalar(0.84 + rand() * 0.34);
-              this.appendStampedGeo(
-                folBuf,
-                b % 2 === 0 ? this.cliffFoliageTemplates.bushGeo : this.cliffFoliageTemplates.grassTuftGeo,
-                mat4,
-                tint
-              );
-            }
-
-            // Hardy miniature windswept cliffside tree crowning wider mid-cliff rock shelves!
-            if (ledgeW >= 3.2 && rand() < palette.treeChance) {
-              const tx = shelfX + sideX * ((rand() - 0.5) * ledgeW * 0.45) + fwdX * (ledgeD * 0.18);
-              const tz = shelfZ + sideZ * ((rand() - 0.5) * ledgeW * 0.45) + fwdZ * (ledgeD * 0.18);
-              const ty = shelfY + 0.2 * ledgeH;
-              const tScale = 0.78 + rand() * 0.62;
-              posV.set(tx, ty, tz);
-              euler.set((rand() - 0.5) * 0.08, rand() * Math.PI * 2, (rand() - 0.5) * 0.08, 'YXZ');
-              quat.setFromEuler(euler);
-              scaleV.set(tScale, tScale * (0.9 + rand() * 0.25), tScale);
-              mat4.compose(posV, quat, scaleV);
-
-              this.appendStampedGeo(folBuf, this.cliffFoliageTemplates.cliffTreeTrunkGeo, mat4, palette.trunk);
-              tint.copy(palette.foliage).multiplyScalar(0.95 + rand() * 0.24);
-              this.appendStampedGeo(folBuf, this.cliffFoliageTemplates.cliffTreeCanopyGeo, mat4, tint);
-            }
-          }
-        }
+        this.appendStampedGeo(folBuf, this.cliffFoliageTemplates.cliffTreeTrunkGeo, mat4, palette.trunk);
+        tint.copy(palette.foliage).multiplyScalar(l.tree.canopyShade);
+        this.appendStampedGeo(folBuf, this.cliffFoliageTemplates.cliffTreeCanopyGeo, mat4, tint);
       }
     }
 
@@ -3059,11 +2938,13 @@ if (cliffBlend > 0.02) {
     group.updateMatrix();
     const geos: THREE.BufferGeometry[] = [];
     const shadowMeshes: THREE.Mesh[] = [];
+    const solidMeshes: THREE.Mesh[] = [];
 
     const finalizeBucket = (
       buf: { pos: number[]; norm: number[]; uv: number[]; col: number[]; hasUv: boolean },
       mat: THREE.Material,
-      castShadow: boolean
+      castShadow: boolean,
+      isSolid: boolean
     ) => {
       if (buf.pos.length === 0) return;
       const g = new THREE.BufferGeometry();
@@ -3082,13 +2963,14 @@ if (cliffBlend > 0.02) {
       m.updateMatrix();
       group.add(m);
       if (castShadow) shadowMeshes.push(m);
+      if (isSolid) solidMeshes.push(m);
     };
 
-    finalizeBucket(rockBuf, this.cliffRockMat, true);
-    finalizeBucket(capBuf, this.cliffCapMat, false);
-    finalizeBucket(folBuf, this.cliffFoliageMat, false);
+    finalizeBucket(rockBuf, this.cliffRockMat, true, true);
+    finalizeBucket(capBuf, this.cliffCapMat, false, true);
+    finalizeBucket(folBuf, this.cliffFoliageMat, false, false);
 
-    return { group, geos, shadowMeshes };
+    return { group, geos, shadowMeshes, solidMeshes };
   }
 
   /** Returns destructible InstancedMeshes from chunks near `(px, pz)` for fast 60 FPS harvest raycasting. */
@@ -9213,25 +9095,18 @@ if (cliffBlend > 0.02) {
       shaft.receiveShadow = true;
       pillar.add(shaft);
 
-      // 2-3 cantilevered mid-pillar rocky ledges ("rock land partway up") with grassy caps & scrub!
-      const shelfCount = cm.height >= 36 ? 3 : 2;
-      for (let s = 0; s < shelfCount; s++) {
-        const ledgeTpl = this.cliffLedgeTemplates[(cmIdx + s) % this.cliffLedgeTemplates.length];
-        const sy = cm.height * (0.28 + s * 0.24) + (rand() - 0.5) * 2.5;
-        const sideAng = (s / shelfCount) * Math.PI * 2 + rand() * 1.1;
-        const sx = Math.sin(sideAng) * cm.width * 0.48;
-        const sz = Math.cos(sideAng) * cm.depth * 0.48;
-        const sw = 1.9 + rand() * 1.2;
-        const sd = 1.5 + rand() * 0.95;
-        const sh = 1.8 + rand() * 1.1;
+      // 2-3 cantilevered mid-pillar rocky ledges ("rock land partway up") synced 1:1 with STATIC_MONOLITH_LEDGES colliders!
+      for (const ml of STATIC_MONOLITH_LEDGES) {
+        if (ml.cmIdx !== cmIdx) continue;
+        const ledgeTpl = this.cliffLedgeTemplates[ml.tplIdx % this.cliffLedgeTemplates.length];
 
         const ledgeRock = new THREE.Mesh(
-          tintGeoColors(ledgeTpl.rockGeo.clone(), rockTint.clone().multiplyScalar(0.92 + rand() * 0.16)),
+          tintGeoColors(ledgeTpl.rockGeo.clone(), rockTint.clone().multiplyScalar(ml.rockShade)),
           this.cliffRockMat
         );
-        ledgeRock.position.set(sx, sy, sz);
-        ledgeRock.rotation.y = sideAng;
-        ledgeRock.scale.set(sw, sh, sd);
+        ledgeRock.position.set(ml.lx, ml.ly, ml.lz);
+        ledgeRock.rotation.y = ml.localRotY;
+        ledgeRock.scale.set(ml.sw, ml.sh, ml.sd);
         ledgeRock.castShadow = true;
         ledgeRock.receiveShadow = true;
         pillar.add(ledgeRock);
@@ -9240,21 +9115,21 @@ if (cliffBlend > 0.02) {
           tintGeoColors(ledgeTpl.capGeo.clone(), mossCapTint),
           this.cliffCapMat
         );
-        ledgeCap.position.set(sx, sy, sz);
-        ledgeCap.rotation.y = sideAng;
-        ledgeCap.scale.set(sw, sh, sd);
+        ledgeCap.position.set(ml.lx, ml.ly, ml.lz);
+        ledgeCap.rotation.y = ml.localRotY;
+        ledgeCap.scale.set(ml.sw, ml.sh, ml.sd);
         ledgeCap.receiveShadow = true;
         pillar.add(ledgeCap);
 
         const bush = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.85 + rand() * 0.65, 0),
-          s % 2 === 0 ? bushMat : bushBrightMat
+          new THREE.DodecahedronGeometry(ml.bushRadius, 0),
+          ml.bushBright ? bushBrightMat : bushMat
         );
         bush.scale.set(1.25, 0.72, 1.15);
         bush.position.set(
-          sx + Math.sin(sideAng) * sd * 0.35,
-          sy + 0.25 * sh + 0.45,
-          sz + Math.cos(sideAng) * sd * 0.35
+          ml.lx + Math.sin(ml.localRotY) * ml.sd * 0.35,
+          ml.ly + 0.25 * ml.sh + 0.45,
+          ml.lz + Math.cos(ml.localRotY) * ml.sd * 0.35
         );
         pillar.add(bush);
       }
@@ -9390,32 +9265,29 @@ if (cliffBlend > 0.02) {
       const lowerHoriz = Math.max(3.8, wf.outReach * 0.52);
       const impactZ = midZ + 1.6 + lowerHoriz;
 
-      // Sculpted craggy stratified gorge shoulders framing both sides of the cascade (zero boxy cubes!)
-      for (const side of [-1, 1]) {
-        const flankH = wf.topY + 4.5;
+      // Sculpted craggy stratified gorge shoulders framing both sides of the cascade (synced 1:1 with collision!)
+      for (const wg of STATIC_WATERFALL_GORGE_ROCKS) {
+        if (wg.wfIdx !== wfIdx) continue;
         const flankGeo = tintGeoColors(
-          createSculptedMonolithPillarGeo(10.8, 12.2, flankH, 9701 + wfIdx * 71 + (side > 0 ? 19 : 7)),
-          wfCharcoalTint.clone().multiplyScalar(side < 0 ? 0.94 : 1.06)
+          createSculptedMonolithPillarGeo(wg.flankWidth, wg.flankDepth, wg.flankH, wg.flankSeed),
+          wfCharcoalTint.clone().multiplyScalar(wg.flankShade)
         );
         const flank = new THREE.Mesh(flankGeo, this.cliffRockMat);
-        flank.position.set(side * (wf.width * 0.5 + 4.2), -2.0, lipZ - 1.0);
-        flank.rotation.y = side * 0.18;
+        flank.position.set(wg.flankLocalX, wg.flankLocalY, wg.flankLocalZ);
+        flank.rotation.y = wg.flankRotY;
         flank.castShadow = true;
         flank.receiveShadow = true;
         wfGroup.add(flank);
 
         // Mid-gorge mossy rock ledge jutting out beside the cascade
-        const ledgeTpl = this.cliffLedgeTemplates[(wfIdx + (side > 0 ? 1 : 0)) % this.cliffLedgeTemplates.length];
-        const ledgeY = wf.midShelfY * (side < 0 ? 0.72 : 1.15);
-        const ledgeX = side * (wf.width * 0.5 + 3.4);
-        const ledgeZ = lipZ + 3.2;
+        const ledgeTpl = this.cliffLedgeTemplates[wg.ledgeTplIdx % this.cliffLedgeTemplates.length];
         const ledgeRock = new THREE.Mesh(
           tintGeoColors(ledgeTpl.rockGeo.clone(), wfCharcoalTint),
           this.cliffRockMat
         );
-        ledgeRock.position.set(ledgeX, ledgeY, ledgeZ);
-        ledgeRock.rotation.y = side * 0.32;
-        ledgeRock.scale.set(2.4, 2.2, 2.0);
+        ledgeRock.position.set(wg.ledgeLocalX, wg.ledgeLocalY, wg.ledgeLocalZ);
+        ledgeRock.rotation.y = wg.ledgeRotY;
+        ledgeRock.scale.set(wg.ledgeW, wg.ledgeH, wg.ledgeD);
         ledgeRock.castShadow = true;
         ledgeRock.receiveShadow = true;
         wfGroup.add(ledgeRock);
@@ -9424,20 +9296,20 @@ if (cliffBlend > 0.02) {
           tintGeoColors(ledgeTpl.capGeo.clone(), mossCapTint),
           this.cliffCapMat
         );
-        ledgeCap.position.set(ledgeX, ledgeY, ledgeZ);
-        ledgeCap.rotation.y = side * 0.32;
-        ledgeCap.scale.set(2.4, 2.2, 2.0);
+        ledgeCap.position.set(wg.ledgeLocalX, wg.ledgeLocalY, wg.ledgeLocalZ);
+        ledgeCap.rotation.y = wg.ledgeRotY;
+        ledgeCap.scale.set(wg.ledgeW, wg.ledgeH, wg.ledgeD);
         ledgeCap.receiveShadow = true;
         wfGroup.add(ledgeCap);
 
         const lowerGeo = tintGeoColors(
-          this.cliffFacadeGeos[(wfIdx + (side > 0 ? 2 : 0)) % this.cliffFacadeGeos.length].clone(),
+          this.cliffFacadeGeos[wg.lowerTplIdx % this.cliffFacadeGeos.length].clone(),
           wfCharcoalTint.clone().multiplyScalar(0.88)
         );
         const lowerButtress = new THREE.Mesh(lowerGeo, this.cliffRockMat);
-        lowerButtress.scale.set(3.4, wf.midShelfY * 0.36, 3.2);
-        lowerButtress.position.set(side * (wf.width * 0.54 + 2.6), wf.midShelfY * 0.42, midZ + 0.5);
-        lowerButtress.rotation.y = side * 0.35;
+        lowerButtress.scale.set(wg.lowerW, wg.lowerHalfH, wg.lowerD);
+        lowerButtress.position.set(wg.lowerLocalX, wg.lowerLocalY, wg.lowerLocalZ);
+        lowerButtress.rotation.y = wg.lowerRotY;
         lowerButtress.castShadow = true;
         lowerButtress.receiveShadow = true;
         wfGroup.add(lowerButtress);

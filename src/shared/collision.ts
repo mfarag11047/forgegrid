@@ -1,4 +1,5 @@
 import { BUILDING_TRAVERSAL, LocalStairSpec } from './buildingTraversal';
+import { buildChunkCliffOBBs, buildStaticCliffExtraOBBs } from './cliffCladding';
 import { getPoiLocalBoxes, POI_DOOR_TRIGGER_RADIUS } from './poiLayout';
 import { BUILDING_FOOTPRINTS, getBuildingCenterWorld } from './recipes';
 import {
@@ -716,10 +717,58 @@ function buildStaticOBBs(): OBBCollider[] {
     }
   }
 
+  // 9. Sculpted monolith mid-pillar rock ledges & waterfall gorge cliff shoulders/ledges
+  for (const extra of buildStaticCliffExtraOBBs()) {
+    list.push(extra);
+  }
+
   return list;
 }
 
 const STATIC_OBB_COLLIDERS: OBBCollider[] = buildStaticOBBs();
+
+/** Lightweight LRU cache of deterministic per-chunk 3D cliff facade & mid-cliff rock ledge OBBs. */
+const chunkCliffOBBCache = new Map<string, OBBCollider[]>();
+
+function getChunkCliffOBBs(cx: number, cz: number): OBBCollider[] {
+  const key = `${cx},${cz}`;
+  const cached = chunkCliffOBBCache.get(key);
+  if (cached) return cached;
+
+  const colliders: OBBCollider[] = buildChunkCliffOBBs(cx, cz);
+  if (chunkCliffOBBCache.size > 96) {
+    const oldest = chunkCliffOBBCache.keys().next().value;
+    if (oldest) chunkCliffOBBCache.delete(oldest);
+  }
+  chunkCliffOBBCache.set(key, colliders);
+  return colliders;
+}
+
+function collectNearbyChunkCliffOBBs(px: number, pz: number, margin: number, out: OBBCollider[]): void {
+  const pcx = Math.floor(px / CHUNK_SIZE);
+  const pcz = Math.floor(pz / CHUNK_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cMinX = (pcx + dx) * CHUNK_SIZE;
+      const cMinZ = (pcz + dz) * CHUNK_SIZE;
+      if (
+        px < cMinX - margin ||
+        px > cMinX + CHUNK_SIZE + margin ||
+        pz < cMinZ - margin ||
+        pz > cMinZ + CHUNK_SIZE + margin
+      ) {
+        continue;
+      }
+      const cliffOBBs = getChunkCliffOBBs(pcx + dx, pcz + dz);
+      for (const co of cliffOBBs) {
+        const maxR = Math.hypot(co.halfX, co.halfZ) + 2.0;
+        if (Math.abs(co.cx - px) <= maxR && Math.abs(co.cz - pz) <= maxR) {
+          out.push(co);
+        }
+      }
+    }
+  }
+}
 
 /** Lightweight cache of deterministic boulder, canopy tree & coral colliders per 32m chunk (matches WorldChunkStreamer). */
 const chunkBoulderCache = new Map<string, CylinderCollider[]>();
@@ -1333,6 +1382,8 @@ export function resolvePlayerCollisions(
       obbs.push(sb);
     }
   }
+  // 1a. Gather nearby procedural 3D cliff facade & mid-cliff rock shelf OBBs
+  collectNearbyChunkCliffOBBs(px, pz, 11.0, obbs);
   const nearbyStairs: WorldStairVolume[] = [];
   for (const b of Object.values(state.buildings)) {
     const fp = BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 };
@@ -2083,6 +2134,27 @@ export function raycastCombatObstacles(
     recordHit(intersectSegmentOBB(ax, ay, az, bx, by, bz, sb), 'poi');
   }
 
+  // 3b. Procedural 3D cliff rock facades & mid-cliff rock ledges along the segment AABB
+  const minCx = Math.floor((segMinX - 8) / CHUNK_SIZE);
+  const maxCx = Math.floor((segMaxX + 8) / CHUNK_SIZE);
+  const minCz = Math.floor((segMinZ - 8) / CHUNK_SIZE);
+  const maxCz = Math.floor((segMaxZ + 8) / CHUNK_SIZE);
+  if ((maxCx - minCx + 1) * (maxCz - minCz + 1) <= 64) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const cliffOBBs = getChunkCliffOBBs(cx, cz);
+        for (const co of cliffOBBs) {
+          const r = Math.hypot(co.halfX, co.halfZ);
+          if (co.cx + r < segMinX || co.cx - r > segMaxX || co.cz + r < segMinZ || co.cz - r > segMaxZ) {
+            continue;
+          }
+          if (co.maxY < segMinY || co.minY > segMaxY) continue;
+          recordHit(intersectSegmentOBB(ax, ay, az, bx, by, bz, co), 'terrain');
+        }
+      }
+    }
+  }
+
   // 4. Natural Terrain Hills (sample along segment up to current closest obstacle hit)
   const segLen = Math.hypot(bx - ax, by - ay, bz - az);
   if (segLen > 1.2) {
@@ -2220,6 +2292,7 @@ export function resolveEnemyMovement(
       obbs.push(sb);
     }
   }
+  collectNearbyChunkCliffOBBs(px, pz, 11.0, obbs);
 
   // Anti-tunneling guard for thin architectural walls: if direct step crosses a solid OBB,
   // clamp back to the pre-crossing side before smooth push-out so fast enemies never jump through thin walls!
