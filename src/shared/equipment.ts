@@ -16,7 +16,7 @@ export const EQUIPMENT_SLOT_HINTS: Record<EquipmentSlotType, string> = {
   head: 'Gas Mask / Hazard Helmet (seals Radiation with Suit)',
   body: 'Hazard Suit / Armor (seals Radiation with Helmet)',
   back: 'Glide / Thruster / Hover Rig',
-  legs: 'Kinetic Striders (Boosted Jump + 3.5s Recharge)',
+  legs: 'Kinetic Striders (Boosted Jump + 1.75s Recharge)',
   hands: 'Handheld Tools & Weapons',
 };
 
@@ -75,7 +75,7 @@ export function createDefaultPlayerEquipment(): PlayerEquipment {
 /** Item ID for Kinetic Striders leg exosuit equipment. */
 export const STRIDERS_ITEM_ID: ItemId = 'eq_striders';
 /** Cooldown duration (seconds) before the next Kinetic Striders boosted jump is ready. */
-export const STRIDERS_COOLDOWN_SEC = 3.5;
+export const STRIDERS_COOLDOWN_SEC = 1.75;
 /** Baseline ground jump vertical velocities (m/s) under gravity = 18 m/s². */
 export const NORMAL_JUMP_VELOCITY = 7.2;
 export const NORMAL_WADE_JUMP_VELOCITY = 6.4;
@@ -114,7 +114,7 @@ export function createStridersRuntimeState(): StridersRuntimeState {
 
 /**
  * Pure deterministic Kinetic Striders step:
- * - While equipped, smoothly recharges cooldown over `STRIDERS_COOLDOWN_SEC` (3.5s).
+ * - While equipped, smoothly recharges cooldown over `STRIDERS_COOLDOWN_SEC` (1.75s).
  * - On ground jump while fully charged, fires a powerful kinetic leap and starts recharge cooldown.
  * - Normal ground jumps continue working while recharging so movement is never blocked.
  */
