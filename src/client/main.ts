@@ -40,7 +40,7 @@ import {
   structureKey,
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
-import { PLAYER_EYE_HEIGHT } from '../shared/collision';
+import { PLAYER_EYE_HEIGHT, raycastCombatObstacles } from '../shared/collision';
 import { getBuildingMaxHp, getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
 import { computePlayerRadiationExposure } from '../shared/radiation';
 import { LocalTransport } from '../shared/transport';
@@ -2399,6 +2399,30 @@ function performPrimaryAction(): void {
       if (clusterThrowCooldown > 0) return;
       const ray = controller.getAimRay();
       const origin = renderer.viewmodel.getClusterThrowOriginWorldPos();
+      // Prevent pressing hand through an armored glass fence / window wall / wall when throwing point-blank!
+      const handBlocked = raycastCombatObstacles(
+        state,
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        origin.x,
+        origin.y,
+        origin.z,
+        { ignoreGlass: false }
+      );
+      if (handBlocked) {
+        const dx = origin.x - ray.origin.x;
+        const dy = origin.y - ray.origin.y;
+        const dz = origin.z - ray.origin.z;
+        const dLen = Math.hypot(dx, dy, dz);
+        const backOff = dLen > 1e-4 ? Math.min(0.16, dLen * handBlocked.t) : 0;
+        const inv = dLen > 1e-4 ? 1 / dLen : 0;
+        origin.set(
+          handBlocked.x - dx * inv * backOff,
+          handBlocked.y - dy * inv * backOff,
+          handBlocked.z - dz * inv * backOff
+        );
+      }
       // Short-range tactical parabolic toss (~10-18m depending on pitch)
       const throwSpeed = 14.5;
       const vx = ray.direction.x * throwSpeed;
@@ -2457,6 +2481,105 @@ function performPrimaryAction(): void {
       true,
       activeHandItem === 'pulse_rifle' ? 75 : activeHandItem === 'spike_gun' ? 58 : 26
     );
+    const resolveWeaponShot = (
+      ray: { origin: { x: number; y: number; z: number; clone: () => any }; direction: { x: number; y: number; z: number } },
+      rawMuzzlePos: ReturnType<typeof renderer.viewmodel.getPulseMuzzleWorldPos>,
+      maxRange: number
+    ) => {
+      // Clamp visual muzzle behind any glass/wall if player presses gun barrel point-blank against cover
+      const muzzlePos = rawMuzzlePos.clone();
+      const muzzleBlocked = raycastCombatObstacles(
+        state,
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        muzzlePos.x,
+        muzzlePos.y,
+        muzzlePos.z,
+        { ignoreGlass: false }
+      );
+      if (muzzleBlocked) {
+        const mdx = muzzlePos.x - ray.origin.x;
+        const mdy = muzzlePos.y - ray.origin.y;
+        const mdz = muzzlePos.z - ray.origin.z;
+        const mLen = Math.hypot(mdx, mdy, mdz);
+        const pull = mLen > 1e-4 ? Math.min(0.14, mLen * muzzleBlocked.t) : 0;
+        const inv = mLen > 1e-4 ? 1 / mLen : 0;
+        muzzlePos.set(
+          muzzleBlocked.x - mdx * inv * pull,
+          muzzleBlocked.y - mdy * inv * pull,
+          muzzleBlocked.z - mdz * inv * pull
+        );
+      }
+
+      // Authoritative headless obstacle raycast (blocks ALL glass: armored_fence, window_wall, glass_foundation, walls, POIs & cliffs!)
+      const maxEndX = ray.origin.x + ray.direction.x * maxRange;
+      const maxEndY = ray.origin.y + ray.direction.y * maxRange;
+      const maxEndZ = ray.origin.z + ray.direction.z * maxRange;
+      const obstacleHit = raycastCombatObstacles(
+        state,
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        maxEndX,
+        maxEndY,
+        maxEndZ,
+        { ignoreGlass: false }
+      );
+      const obstacleDist = obstacleHit ? obstacleHit.t * maxRange : Infinity;
+      const targetDist = target ? target.distance : Infinity;
+      const useObstacleHit = Boolean(obstacleHit) && obstacleDist <= targetDist + 0.05;
+      const bestWorldDist = Math.min(obstacleDist, targetDist);
+      const hasWorldHit =
+        useObstacleHit ||
+        Boolean(target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined);
+
+      const endPoint = useObstacleHit && obstacleHit
+        ? ray.origin.clone().set(obstacleHit.x, obstacleHit.y, obstacleHit.z)
+        : target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined
+          ? ray.origin.clone().set(target.hitX, target.hitY, target.hitZ)
+          : ray.origin.clone().addScaledVector(ray.direction, Math.min(bestWorldDist, maxRange));
+
+      const hitStructureKey = useObstacleHit
+        ? obstacleHit?.structureKey
+        : target?.structureKey;
+      const hitStructure = hitStructureKey ? state.structures[hitStructureKey] : undefined;
+      const isGlassHit = Boolean(
+        hitStructure &&
+          (hitStructure.type === 'armored_fence' ||
+            hitStructure.type === 'window_wall' ||
+            hitStructure.type === 'glass_foundation')
+      );
+
+      const enemyHit = controller.getAimedEnemy(renderer, maxRange);
+      const enemyUnoccluded =
+        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
+        enemyHit!.distance < bestWorldDist - 0.04 &&
+        raycastCombatObstacles(
+          state,
+          ray.origin.x,
+          ray.origin.y,
+          ray.origin.z,
+          enemyHit!.hitPoint.x,
+          enemyHit!.hitPoint.y,
+          enemyHit!.hitPoint.z,
+          { ignoreGlass: false }
+        ) === null;
+
+      return {
+        muzzlePos,
+        endPoint,
+        hasWorldHit,
+        useObstacleHit,
+        bestWorldDist,
+        hitStructureKey,
+        hitStructure,
+        isGlassHit,
+        enemyHit,
+        enemyUnoccluded,
+      };
+    };
+
     if (activeHandItem === 'pulse_rifle') {
       if (pulseFireCooldown > 0) return;
       pulseFireCooldown = PULSE_FIRE_INTERVAL;
@@ -2476,24 +2599,20 @@ function performPrimaryAction(): void {
         transport.getWorldState().players[transport.localPlayerId]?.inventory.ammo_pulse ?? 0;
       renderer.viewmodel.setPulseAmmoLoaded(remainingPulse > 0);
 
-      const muzzlePos = renderer.viewmodel.getPulseMuzzleWorldPos();
+      const rawMuzzlePos = renderer.viewmodel.getPulseMuzzleWorldPos();
       renderer.viewmodel.triggerAction('pulse_fire');
       audioEngine.play('sfx_pulse_fire');
       const ray = controller.getAimRay();
+      const shot = resolveWeaponShot(ray, rawMuzzlePos, 75);
 
-      const enemyHit = controller.getAimedEnemy(renderer, 75);
-      const enemyUnoccluded =
-        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
-        (!target || enemyHit!.distance <= target.distance + 0.2);
-
-      if (enemyUnoccluded && enemyHit && state.enemies[enemyHit.enemyId]) {
-        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#f43f5e', 0.034);
-        renderer.spawnWeaponTracer(muzzlePos, enemyHit.hitPoint, '#fff1f2', 0.014);
-        renderer.spawnImpactSparks(enemyHit.hitPoint, '#f43f5e', 7);
+      if (shot.enemyUnoccluded && shot.enemyHit && state.enemies[shot.enemyHit.enemyId]) {
+        renderer.spawnWeaponTracer(shot.muzzlePos, shot.enemyHit.hitPoint, '#f43f5e', 0.034);
+        renderer.spawnWeaponTracer(shot.muzzlePos, shot.enemyHit.hitPoint, '#fff1f2', 0.014);
+        renderer.spawnImpactSparks(shot.enemyHit.hitPoint, '#f43f5e', 7);
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
-          enemyId: enemyHit.enemyId,
+          enemyId: shot.enemyHit.enemyId,
           damage: 16,
           weapon: 'pulse_rifle',
           knockbackX: ray.direction.x * 0.45,
@@ -2503,46 +2622,56 @@ function performPrimaryAction(): void {
         return;
       }
 
-      const hasWorldHit = Boolean(
-        target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined
-      );
-      const endPoint = hasWorldHit
-        ? ray.origin.clone().set(target!.hitX!, target!.hitY!, target!.hitZ!)
-        : ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 75) : 75);
-
-      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#f43f5e', 0.032);
-      renderer.spawnWeaponTracer(muzzlePos, endPoint, '#fff1f2', 0.013);
-      if (hasWorldHit) {
-        renderer.spawnImpactSparks(endPoint, '#fb7185', 5);
+      renderer.spawnWeaponTracer(shot.muzzlePos, shot.endPoint, '#f43f5e', 0.032);
+      renderer.spawnWeaponTracer(shot.muzzlePos, shot.endPoint, '#fff1f2', 0.013);
+      if (shot.hasWorldHit) {
+        renderer.spawnImpactSparks(shot.endPoint, shot.isGlassHit ? '#67e8f9' : '#fb7185', shot.isGlassHit ? 7 : 5);
       }
 
-      const aimedBld = target ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
-      if (aimedBld && (aimedBld.teamId ?? 'player') === 'uesc') {
-        const res = transport.sendCommand({
-          type: 'ATTACK_BUILDING',
-          playerId: transport.localPlayerId,
-          gx: aimedBld.gx,
-          gz: aimedBld.gz,
-          damage: 18,
-          weapon: 'pulse_rifle',
-        });
-        if (res.message) ui.showToast(res.message);
-      } else if (target?.floraId && state.flora[target.floraId]) {
-        const res = transport.sendCommand({
-          type: 'HARVEST_FLORA',
-          playerId: transport.localPlayerId,
-          floraId: target.floraId,
-        });
-        if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
-      } else if (target?.chunkProp) {
-        const res = transport.sendCommand({
-          type: 'HARVEST_CHUNK_PROP',
-          playerId: transport.localPlayerId,
-          propKey: target.chunkProp.propKey,
-          kind: target.chunkProp.kind,
-          maxHp: target.chunkProp.maxHp,
-        });
-        if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
+      const playerTeam = state.players[transport.localPlayerId]?.teamId ?? 'player';
+      if (shot.hitStructureKey && shot.hitStructure) {
+        if ((shot.hitStructure.teamId ?? 'player') !== playerTeam) {
+          const res = transport.sendCommand({
+            type: 'ATTACK_STRUCTURE',
+            playerId: transport.localPlayerId,
+            key: shot.hitStructureKey,
+            damage: 18,
+            weapon: 'pulse_rifle',
+          });
+          if (res.message) ui.showToast(res.message);
+        }
+        return;
+      }
+
+      if (!shot.useObstacleHit && target) {
+        const aimedBld = !target.structureKey ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
+        if (aimedBld && (aimedBld.teamId ?? 'player') !== playerTeam) {
+          const res = transport.sendCommand({
+            type: 'ATTACK_BUILDING',
+            playerId: transport.localPlayerId,
+            gx: aimedBld.gx,
+            gz: aimedBld.gz,
+            damage: 18,
+            weapon: 'pulse_rifle',
+          });
+          if (res.message) ui.showToast(res.message);
+        } else if (target.floraId && state.flora[target.floraId]) {
+          const res = transport.sendCommand({
+            type: 'HARVEST_FLORA',
+            playerId: transport.localPlayerId,
+            floraId: target.floraId,
+          });
+          if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
+        } else if (target.chunkProp) {
+          const res = transport.sendCommand({
+            type: 'HARVEST_CHUNK_PROP',
+            playerId: transport.localPlayerId,
+            propKey: target.chunkProp.propKey,
+            kind: target.chunkProp.kind,
+            maxHp: target.chunkProp.maxHp,
+          });
+          if (res.message) ui.showToast(`Pulse Impact: ${res.message}`);
+        }
       }
       return;
     }
@@ -2575,30 +2704,26 @@ function performPrimaryAction(): void {
       renderer.viewmodel.setSpikeLoadedCount(remainingLoaded);
       ui.renderHandEquipment(activeHandItem, activeTool);
 
-      const muzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos(firedBarrel);
+      const rawMuzzlePos = renderer.viewmodel.getSpikeMuzzleWorldPos(firedBarrel);
       renderer.viewmodel.triggerSpikeFire(firedBarrel);
       audioEngine.play('sfx_spike_fire');
       const ray = controller.getAimRay();
+      const shot = resolveWeaponShot(ray, rawMuzzlePos, 58);
 
-      const enemyHit = controller.getAimedEnemy(renderer, 58);
-      const enemyUnoccluded =
-        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
-        (!target || enemyHit!.distance <= target.distance + 0.2);
-
-      if (enemyUnoccluded && enemyHit && state.enemies[enemyHit.enemyId]) {
+      if (shot.enemyUnoccluded && shot.enemyHit && state.enemies[shot.enemyHit.enemyId]) {
         // Launch real 3D metal Kinetic Spike that flies & physically sticks into the moving enemy!
         renderer.spawnKineticSpikeProjectile({
-          start: muzzlePos,
-          end: enemyHit.hitPoint,
+          start: shot.muzzlePos,
+          end: shot.enemyHit.hitPoint,
           hasImpactSurface: true,
-          stickEnemyId: enemyHit.enemyId,
+          stickEnemyId: shot.enemyHit.enemyId,
         });
-        const impPt = enemyHit.hitPoint.clone();
-        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(220, enemyHit.distance * 4));
+        const impPt = shot.enemyHit.hitPoint.clone();
+        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(220, shot.enemyHit!.distance * 4));
         const res = transport.sendCommand({
           type: 'ATTACK_ENEMY',
           playerId: transport.localPlayerId,
-          enemyId: enemyHit.enemyId,
+          enemyId: shot.enemyHit.enemyId,
           damage: 26,
           weapon: 'spike_gun',
           knockbackX: ray.direction.x * 0.9,
@@ -2608,49 +2733,65 @@ function performPrimaryAction(): void {
         return;
       }
 
-      const hasWorldHit = Boolean(target && target.hitX !== undefined && target.hitY !== undefined && target.hitZ !== undefined);
-      const endPoint = hasWorldHit
-        ? ray.origin.clone().set(target!.hitX!, target!.hitY!, target!.hitZ!)
-        : ray.origin.clone().addScaledVector(ray.direction, target ? Math.min(target.distance, 58) : 60);
-
-      // Launch real 3D metal Kinetic Spike that flies & physically sticks into ground/walls/trees/rocks!
+      // Launch real 3D metal Kinetic Spike that flies & physically sticks into ground/glass/walls/trees/rocks!
       renderer.spawnKineticSpikeProjectile({
-        start: muzzlePos,
-        end: endPoint,
-        hasImpactSurface: Boolean(target),
+        start: shot.muzzlePos,
+        end: shot.endPoint,
+        hasImpactSurface: shot.hasWorldHit,
       });
-      if (target) {
-        const impPt = endPoint.clone();
-        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(240, target.distance * 4));
+      if (shot.hasWorldHit) {
+        const impPt = shot.endPoint.clone();
+        const impDist = Math.min(shot.bestWorldDist, 58);
+        setTimeout(() => audioEngine.play3D('sfx_spike_impact', impPt.x, impPt.y, impPt.z), Math.min(240, impDist * 4));
+        if (shot.isGlassHit) {
+          renderer.spawnImpactSparks(shot.endPoint, '#67e8f9', 7);
+        }
       }
 
-      const aimedBld = target ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
-      if (aimedBld && (aimedBld.teamId ?? 'player') === 'uesc') {
-        const res = transport.sendCommand({
-          type: 'ATTACK_BUILDING',
-          playerId: transport.localPlayerId,
-          gx: aimedBld.gx,
-          gz: aimedBld.gz,
-          damage: 18,
-          weapon: 'pulse_rifle',
-        });
-        if (res.message) ui.showToast(res.message);
-      } else if (target?.floraId && state.flora[target.floraId]) {
-        const res = transport.sendCommand({
-          type: 'HARVEST_FLORA',
-          playerId: transport.localPlayerId,
-          floraId: target.floraId,
-        });
-        if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
-      } else if (target?.chunkProp) {
-        const res = transport.sendCommand({
-          type: 'HARVEST_CHUNK_PROP',
-          playerId: transport.localPlayerId,
-          propKey: target.chunkProp.propKey,
-          kind: target.chunkProp.kind,
-          maxHp: target.chunkProp.maxHp,
-        });
-        if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
+      const playerTeam = state.players[transport.localPlayerId]?.teamId ?? 'player';
+      if (shot.hitStructureKey && shot.hitStructure) {
+        if ((shot.hitStructure.teamId ?? 'player') !== playerTeam) {
+          const res = transport.sendCommand({
+            type: 'ATTACK_STRUCTURE',
+            playerId: transport.localPlayerId,
+            key: shot.hitStructureKey,
+            damage: 26,
+            weapon: 'spike_gun',
+          });
+          if (res.message) ui.showToast(res.message);
+        }
+        return;
+      }
+
+      if (!shot.useObstacleHit && target) {
+        const aimedBld = !target.structureKey ? getBuildingAtTile(state.buildings, target.gx, target.gz) : null;
+        if (aimedBld && (aimedBld.teamId ?? 'player') !== playerTeam) {
+          const res = transport.sendCommand({
+            type: 'ATTACK_BUILDING',
+            playerId: transport.localPlayerId,
+            gx: aimedBld.gx,
+            gz: aimedBld.gz,
+            damage: 26,
+            weapon: 'spike_gun',
+          });
+          if (res.message) ui.showToast(res.message);
+        } else if (target.floraId && state.flora[target.floraId]) {
+          const res = transport.sendCommand({
+            type: 'HARVEST_FLORA',
+            playerId: transport.localPlayerId,
+            floraId: target.floraId,
+          });
+          if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
+        } else if (target.chunkProp) {
+          const res = transport.sendCommand({
+            type: 'HARVEST_CHUNK_PROP',
+            playerId: transport.localPlayerId,
+            propKey: target.chunkProp.propKey,
+            kind: target.chunkProp.kind,
+            maxHp: target.chunkProp.maxHp,
+          });
+          if (res.message) ui.showToast(`Spike Impact: ${res.message}`);
+        }
       }
       return;
     }
@@ -2688,6 +2829,24 @@ function performPrimaryAction(): void {
       }
 
       if (hitEnemyId && state.enemies[hitEnemyId]) {
+        const meleeBlocked = raycastCombatObstacles(
+          state,
+          ray.origin.x,
+          ray.origin.y,
+          ray.origin.z,
+          hitPoint.x,
+          hitPoint.y,
+          hitPoint.z,
+          { ignoreGlass: false }
+        );
+        if (meleeBlocked) {
+          renderer.spawnImpactSparks(
+            ray.origin.clone().set(meleeBlocked.x, meleeBlocked.y, meleeBlocked.z),
+            '#67e8f9',
+            6
+          );
+          return;
+        }
         const batonTipPos = renderer.viewmodel.getBatonTipWorldPos();
         renderer.spawnElectricArc(batonTipPos, hitPoint);
         renderer.spawnImpactSparks(hitPoint, '#e879f9', 12);
@@ -2728,7 +2887,20 @@ function performPrimaryAction(): void {
 
     // Default Handheld Utility: Kinetic Chisel (Mine Ore / Harvest Flora / Inspect / Emergency Melee)
     const chiselEnemy = controller.getAimedEnemy(renderer, 3.6);
-    if (chiselEnemy && state.enemies[chiselEnemy.enemyId]) {
+    if (
+      chiselEnemy &&
+      state.enemies[chiselEnemy.enemyId] &&
+      raycastCombatObstacles(
+        state,
+        controller.position.x,
+        controller.position.y,
+        controller.position.z,
+        chiselEnemy.hitPoint.x,
+        chiselEnemy.hitPoint.y,
+        chiselEnemy.hitPoint.z,
+        { ignoreGlass: false }
+      ) === null
+    ) {
       renderer.viewmodel.triggerAction('mine');
       audioEngine.play('sfx_chisel_mine_rock');
       renderer.spawnImpactSparks(chiselEnemy.hitPoint, '#b8e617', 6);

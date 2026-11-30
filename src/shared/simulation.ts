@@ -3251,6 +3251,25 @@ export class FactorySimulation {
         };
       }
 
+      case 'ATTACK_STRUCTURE': {
+        const p = this.state.players[cmd.playerId];
+        if (!p) return { ok: false, message: 'Unknown player' };
+        const s = this.state.structures[cmd.key];
+        if (!s) return { ok: false, message: 'No target structure' };
+        if (!areTeamsHostile(p.teamId ?? 'player', s.teamId ?? 'player')) {
+          return { ok: false, message: 'Friendly fortification — ceasefire' };
+        }
+        const dmg = Math.max(1, Math.round(cmd.damage));
+        const sName = BUILDINGS[s.type].name;
+        const destroyed = this.damageStructure(cmd.key, dmg);
+        return {
+          ok: true,
+          message: destroyed
+            ? `★ BREACHED ${sName}! Salvage Box dropped`
+            : `Hit ${sName} -${dmg} HP (${s.hp}/${s.maxHp} HP)`,
+        };
+      }
+
       case 'TRIGGER_UESC_STEP': {
         if (cmd.action === 'expand') {
           const res = executeUescNodeExpansion(this.state, this.getUescCallbacks(), true);
@@ -4080,17 +4099,41 @@ export class FactorySimulation {
         continue;
       }
 
-      // Parabolic short-throw arc
-      chg.vy -= 22 * dt;
-      chg.x += chg.vx * dt;
-      chg.y += chg.vy * dt;
-      chg.z += chg.vz * dt;
+      // Parabolic short-throw arc with swept collision against ALL glass/walls/structures/buildings/POIs/terrain!
+      const prevX = chg.x;
+      const prevY = chg.y;
+      const prevZ = chg.z;
 
-      // Stick directly onto any enemy hit mid-air!
+      chg.vy -= 22 * dt;
+      const nextX = prevX + chg.vx * dt;
+      const nextY = prevY + chg.vy * dt;
+      const nextZ = prevZ + chg.vz * dt;
+
+      // Swept solid obstacle check (`ignoreGlass: false` blocks armored glass fences, window walls & glass foundations!)
+      const obstacleHit = raycastCombatObstacles(this.state, prevX, prevY, prevZ, nextX, nextY, nextZ, {
+        ignoreGlass: false,
+      });
+
+      // Check direct mid-air stick onto any enemy along the unoccluded portion of this step
+      const stepEndX = obstacleHit ? obstacleHit.x : nextX;
+      const stepEndY = obstacleHit ? obstacleHit.y : nextY;
+      const stepEndZ = obstacleHit ? obstacleHit.z : nextZ;
+      const segDx = stepEndX - prevX;
+      const segDy = stepEndY - prevY;
+      const segDz = stepEndZ - prevZ;
+      const segLenSq = segDx * segDx + segDy * segDy + segDz * segDz;
+
       let stuck = false;
       for (const e of Object.values(this.state.enemies)) {
         const ey = e.y + (e.kind === 'trooper' ? 1.05 : 0.45);
-        if (Math.hypot(chg.x - e.x, chg.y - ey, chg.z - e.z) <= 1.25) {
+        const tProj =
+          segLenSq > 1e-6
+            ? Math.max(0, Math.min(1, ((e.x - prevX) * segDx + (ey - prevY) * segDy + (e.z - prevZ) * segDz) / segLenSq))
+            : 1;
+        const cx = prevX + segDx * tProj;
+        const cy = prevY + segDy * tProj;
+        const cz = prevZ + segDz * tProj;
+        if (Math.hypot(cx - e.x, cy - ey, cz - e.z) <= 1.15) {
           chg.landed = true;
           chg.stuckEnemyId = e.id;
           chg.vx = 0;
@@ -4104,6 +4147,28 @@ export class FactorySimulation {
         }
       }
       if (stuck) continue;
+
+      if (obstacleHit) {
+        // Stick flush on the front face of the struck glass fence, window wall, wall, building, POI, or cliff
+        const fullDx = nextX - prevX;
+        const fullDy = nextY - prevY;
+        const fullDz = nextZ - prevZ;
+        const fullLen = Math.hypot(fullDx, fullDy, fullDz);
+        const backOff = fullLen > 1e-4 ? Math.min(0.12, fullLen * obstacleHit.t) : 0;
+        const invLen = fullLen > 1e-4 ? 1 / fullLen : 0;
+        chg.x = obstacleHit.x - fullDx * invLen * backOff;
+        chg.y = obstacleHit.y - fullDy * invLen * backOff;
+        chg.z = obstacleHit.z - fullDz * invLen * backOff;
+        chg.vx = 0;
+        chg.vy = 0;
+        chg.vz = 0;
+        chg.landed = true;
+        continue;
+      }
+
+      chg.x = nextX;
+      chg.y = nextY;
+      chg.z = nextZ;
 
       // Land cleanly on terrain or elevated structure deck
       const gx = Math.round(chg.x / TILE_SIZE);

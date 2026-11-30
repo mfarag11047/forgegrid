@@ -1001,6 +1001,13 @@ export type GameCommand =
       damage: number;
       weapon: 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle';
     }
+  | {
+      type: 'ATTACK_STRUCTURE';
+      playerId: string;
+      key: string;
+      damage: number;
+      weapon: 'chisel' | 'arc_baton' | 'spike_gun' | 'pulse_rifle';
+    }
   | { type: 'TRIGGER_UESC_STEP'; playerId: string; action: 'expand' | 'raid' }
   | { type: 'SET_UNIT_BLUEPRINT'; playerId: string; gx: number; gz: number; unitKind: EnemyKind }
   | { type: 'SET_UNIT_RALLY'; playerId: string; gx: number; gz: number; rallyX: number; rallyZ: number }

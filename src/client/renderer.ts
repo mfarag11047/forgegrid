@@ -9784,6 +9784,7 @@ export class WorldRenderer {
         roughness: 0.08,
         metalness: 0.14,
         reflectivity: 0.92,
+        side: THREE.DoubleSide,
         depthWrite: false,
       });
 
@@ -9947,6 +9948,8 @@ export class WorldRenderer {
         const merged = mergeGeometries(bucket.geos, false);
         for (const g of bucket.geos) g.dispose();
         if (!merged) continue;
+        merged.computeBoundingBox();
+        merged.computeBoundingSphere();
         template.push({
           geo: merged,
           mat,
@@ -11213,6 +11216,7 @@ export class WorldRenderer {
         roughness: 0.07,
         metalness: 0.12,
         reflectivity: 0.92,
+        side: THREE.DoubleSide,
         depthWrite: false,
       });
 

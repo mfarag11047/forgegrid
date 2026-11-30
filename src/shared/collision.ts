@@ -1748,6 +1748,8 @@ export interface CombatRayHit {
   y: number;
   z: number;
   kind: 'structure' | 'building' | 'poi' | 'terrain';
+  /** Present when `kind === 'structure'`, identifying the exact struck architectural structure key. */
+  structureKey?: string;
 }
 
 function intersectSegmentOBB(
@@ -1948,16 +1950,18 @@ export function raycastCombatObstacles(
 
   let bestT = Infinity;
   let bestKind: CombatRayHit['kind'] | null = null;
+  let bestStructureKey: string | undefined;
 
-  const recordHit = (t: number | null, kind: CombatRayHit['kind']) => {
+  const recordHit = (t: number | null, kind: CombatRayHit['kind'], sKey?: string) => {
     if (t !== null && t < bestT) {
       bestT = t;
       bestKind = kind;
+      bestStructureKey = kind === 'structure' ? sKey : undefined;
     }
   };
 
   // 1. Player-built Architectural Structures (4m×4m Foundations, Glass Foundations, Walls, Windows, Ramps, Ramp Walls, Blast Doors, Armored Fences)
-  for (const s of Object.values(state.structures)) {
+  for (const [sKey, s] of Object.entries(state.structures)) {
     if (ignoreGlass && (s.type === 'window_wall' || s.type === 'glass_foundation' || s.type === 'armored_fence')) {
       continue;
     }
@@ -1987,10 +1991,11 @@ export function raycastCombatObstacles(
           { cx: sx, cz: sz, halfX: STRUCTURE_HALF, halfZ: STRUCTURE_HALF, rotY: 0, minY, maxY },
           0.02
         ),
-        'structure'
+        'structure',
+        sKey
       );
     } else if (s.type === 'ramp') {
-      recordHit(intersectSegmentRamp(ax, ay, az, bx, by, bz, s), 'structure');
+      recordHit(intersectSegmentRamp(ax, ay, az, bx, by, bz, s), 'structure', sKey);
     } else if (s.type === 'blast_door' && s.doorOpen) {
       // Open 4m×4m AR-07 Blast Door: only the armored side stanchions & overhead header block sight/shots; center portal is open!
       const { dx, dz } = dirDelta(s.dir);
@@ -2021,7 +2026,8 @@ export function raycastCombatObstacles(
             },
             0.01
           ),
-          'structure'
+          'structure',
+          sKey
         );
       }
       // Overhead lift header housing
@@ -2044,7 +2050,8 @@ export function raycastCombatObstacles(
           },
           0.01
         ),
-        'structure'
+        'structure',
+        sKey
       );
     } else {
       const { dx, dz } = dirDelta(s.dir);
@@ -2068,7 +2075,8 @@ export function raycastCombatObstacles(
           },
           0.02
         ),
-        'structure'
+        'structure',
+        sKey
       );
     }
   }
@@ -2180,6 +2188,7 @@ export function raycastCombatObstacles(
     y: ay + (by - ay) * bestT,
     z: az + (bz - az) * bestT,
     kind: bestKind,
+    structureKey: bestStructureKey,
   };
 }
 
