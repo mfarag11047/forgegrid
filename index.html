@@ -214,18 +214,23 @@
               <span>TACTICAL MAP</span>
               <span id="hub-map-explored-badge" class="hub-tab-badge">0%</span>
             </button>
-            <button id="btn-hub-tab-saves" class="hub-tab" role="tab" aria-selected="false">
+            <button id="btn-hub-tab-war" class="hub-tab hub-tab-war" role="tab" aria-selected="false">
               <span class="hub-tab-code">03</span>
+              <span>WAR ROOM</span>
+              <span id="hub-war-badge" class="hub-tab-badge war">0</span>
+            </button>
+            <button id="btn-hub-tab-saves" class="hub-tab" role="tab" aria-selected="false">
+              <span class="hub-tab-code">04</span>
               <span>SAVES</span>
               <span id="hub-saves-count-badge" class="hub-tab-badge">0</span>
             </button>
             <button id="btn-hub-tab-milestones" class="hub-tab" role="tab" aria-selected="false">
-              <span class="hub-tab-code">04</span>
+              <span class="hub-tab-code">05</span>
               <span>MILESTONES</span>
               <span id="hub-milestones-badge" class="hub-tab-badge">T0</span>
             </button>
             <button id="btn-hub-tab-manual" class="hub-tab" role="tab" aria-selected="false">
-              <span class="hub-tab-code">05</span>
+              <span class="hub-tab-code">06</span>
               <span>FIELD MANUAL</span>
               <span id="hub-manual-badge" class="hub-tab-badge">0</span>
             </button>
@@ -407,7 +412,52 @@
           </div>
         </div>
 
-        <!-- View 3: Save States & Channel Manager -->
+        <!-- View 3: Dedicated War Effort Command & Fire Control Room -->
+        <div id="hub-view-war" class="war-room-shell hidden">
+          <!-- Top Theater Telemetry & Airborne Ordnance Strip -->
+          <div id="war-room-telemetry-strip" class="war-telemetry-strip"></div>
+
+          <!-- 3-Column Command Deck -->
+          <div class="war-room-grid">
+            <!-- Column 1: Friendly AI Army Command (Attack, Follow Player, Patrol Area, Hold Position) -->
+            <div class="modal-card war-card war-card-army">
+              <div class="modal-header war-card-head">
+                <div class="panel-title-wrap">
+                  <h2>// ARMY COMMAND</h2>
+                  <span id="war-army-count-badge" class="badge">0 / 36</span>
+                </div>
+                <span id="war-army-sel-badge" class="war-mini-tag">ALL UNITS</span>
+              </div>
+              <div id="war-army-body" class="war-card-scroll"></div>
+            </div>
+
+            <!-- Column 2: Fire Control (HT-155 Heavy Artillery & MS-01 Strategic Missile Silos) -->
+            <div class="modal-card war-card war-card-fire">
+              <div class="modal-header war-card-head">
+                <div class="panel-title-wrap">
+                  <h2>// FIRE CONTROL</h2>
+                  <span id="war-fire-ready-badge" class="badge">0 ARMED</span>
+                </div>
+                <span class="war-mini-tag orange">HT-155 • MS-01</span>
+              </div>
+              <div id="war-fire-body" class="war-card-scroll"></div>
+            </div>
+
+            <!-- Column 3: War Production, Dome Shields, IADS & Salvage Grid -->
+            <div class="modal-card war-card war-card-grid">
+              <div class="modal-header war-card-head">
+                <div class="panel-title-wrap">
+                  <h2>// DEFENSE GRID</h2>
+                  <span id="war-iads-badge" class="badge">IADS</span>
+                </div>
+                <span class="war-mini-tag teal">UF-01 • SG-01</span>
+              </div>
+              <div id="war-defense-body" class="war-card-scroll"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- View 4: Save States & Channel Manager -->
         <div id="hub-view-saves" class="saves-hub-shell hidden">
           <div class="modal-card saves-main-card">
             <div class="modal-header">

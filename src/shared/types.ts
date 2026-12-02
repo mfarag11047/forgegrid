@@ -602,6 +602,7 @@ export interface BuildingEntity {
 
 export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
 export type EnemyAlertState = 'neutral' | 'suspicious' | 'combat';
+export type FriendlyUnitOrderMode = 'attack' | 'follow' | 'patrol' | 'hold';
 
 export interface EnemyEntity {
   id: string;
@@ -633,6 +634,12 @@ export interface EnemyEntity {
   /** Optional tactical move/attack-move destination ordered from the Tactical Map or AI Commander */
   orderX?: number;
   orderZ?: number;
+  /** Explicit tactical order mode for friendly combat units ('attack' | 'follow' | 'patrol' | 'hold') */
+  orderMode?: FriendlyUnitOrderMode;
+  /** Target player ID to escort when orderMode === 'follow' */
+  followPlayerId?: string;
+  /** Patrol area radius in meters when orderMode === 'patrol' */
+  orderPatrolRadius?: number;
   /** True for raiding squads that march directly toward hostile buildings without home-leash tether */
   isRaider?: boolean;
   lastShotTick: number;
@@ -977,7 +984,15 @@ export type GameCommand =
     }
   | { type: 'DETONATE_CLUSTER_CHARGES'; playerId: string }
   | { type: 'COLLECT_SALVAGE_CRATE'; playerId: string; crateId: string }
-  | { type: 'ORDER_UNITS'; playerId: string; unitIds: string[]; targetX: number; targetZ: number }
+  | {
+      type: 'ORDER_UNITS';
+      playerId: string;
+      unitIds: string[];
+      mode?: FriendlyUnitOrderMode;
+      targetX?: number;
+      targetZ?: number;
+      patrolRadius?: number;
+    }
   | {
       type: 'SPAWN_COMBAT_UNIT';
       playerId: string;

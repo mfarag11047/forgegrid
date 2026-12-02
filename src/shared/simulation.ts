@@ -180,6 +180,7 @@ import {
   Dir,
   dirDelta,
   EnemyEntity,
+  FriendlyUnitOrderMode,
   GameCommand,
   GameMode,
   ItemId,
@@ -3153,19 +3154,108 @@ export class FactorySimulation {
         if (validUnits.length === 0) {
           return { ok: false, message: 'No friendly units selected' };
         }
-        const clampedX = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetX));
-        const clampedZ = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetZ));
+        const mode: FriendlyUnitOrderMode = cmd.mode ?? 'attack';
         const total = validUnits.length;
+        const unitLabel = `${total} unit${total === 1 ? '' : 's'}`;
+
+        if (mode === 'follow') {
+          validUnits.forEach((u) => {
+            u.orderMode = 'follow';
+            u.followPlayerId = cmd.playerId;
+            u.orderX = undefined;
+            u.orderZ = undefined;
+            u.orderPatrolRadius = undefined;
+            u.homeX = p.x;
+            u.homeZ = p.z;
+            u.patrolRadius = 5;
+            u.returningHome = false;
+          });
+          return {
+            ok: true,
+            message: `🏃 ${unitLabel} set to FOLLOW PLAYER (Escort Formation)`,
+          };
+        }
+
+        if (mode === 'hold') {
+          const hasExplicitTarget = cmd.targetX !== undefined && cmd.targetZ !== undefined;
+          const clampedX = hasExplicitTarget
+            ? Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetX!))
+            : undefined;
+          const clampedZ = hasExplicitTarget
+            ? Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, cmd.targetZ!))
+            : undefined;
+          validUnits.forEach((u, i) => {
+            u.orderMode = 'hold';
+            u.followPlayerId = undefined;
+            u.orderPatrolRadius = undefined;
+            u.patrolRadius = 2.5;
+            u.returningHome = false;
+            if (clampedX !== undefined && clampedZ !== undefined) {
+              const ringRadius = total <= 1 ? 0 : 1.9 + Math.floor(i / 6) * 2.1;
+              const angle = total <= 1 ? 0 : (i / Math.min(total, 6)) * Math.PI * 2;
+              const destX = clampedX + Math.cos(angle) * ringRadius;
+              const destZ = clampedZ + Math.sin(angle) * ringRadius;
+              u.orderX = destX;
+              u.orderZ = destZ;
+              u.homeX = destX;
+              u.homeZ = destZ;
+            } else {
+              u.orderX = undefined;
+              u.orderZ = undefined;
+              u.homeX = u.x;
+              u.homeZ = u.z;
+            }
+          });
+          return {
+            ok: true,
+            message:
+              clampedX !== undefined && clampedZ !== undefined
+                ? `⚓ ${unitLabel} ordered to HOLD POSITION at (${Math.round(clampedX)}, ${Math.round(clampedZ)})`
+                : `⚓ ${unitLabel} HOLDING CURRENT POSITION`,
+          };
+        }
+
+        const rawX = cmd.targetX ?? p.x;
+        const rawZ = cmd.targetZ ?? p.z;
+        const clampedX = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, rawX));
+        const clampedZ = Math.max(-WORLD_PLAYABLE_RADIUS + 20, Math.min(WORLD_PLAYABLE_RADIUS - 20, rawZ));
+
+        if (mode === 'patrol') {
+          const patrolR = Math.max(10, Math.min(60, Math.round(cmd.patrolRadius ?? 24)));
+          validUnits.forEach((u, i) => {
+            const phase = (i / Math.max(1, total)) * Math.PI * 2;
+            u.orderMode = 'patrol';
+            u.followPlayerId = undefined;
+            u.homeX = clampedX;
+            u.homeZ = clampedZ;
+            u.patrolRadius = patrolR;
+            u.orderPatrolRadius = patrolR;
+            u.patrolPhase = phase;
+            u.orderX = clampedX + Math.cos(phase) * patrolR;
+            u.orderZ = clampedZ + Math.sin(phase) * patrolR;
+            u.returningHome = false;
+          });
+          return {
+            ok: true,
+            message: `🛡 ${unitLabel} PATROLLING (${Math.round(clampedX)}, ${Math.round(clampedZ)}) • ${patrolR}m radius`,
+          };
+        }
+
+        // Default: 'attack' (Assault / Attack-Move to coordinates)
         validUnits.forEach((u, i) => {
           const ringRadius = total <= 1 ? 0 : 1.9 + Math.floor(i / 6) * 2.1;
           const angle = total <= 1 ? 0 : (i / Math.min(total, 6)) * Math.PI * 2;
+          u.orderMode = 'attack';
+          u.followPlayerId = undefined;
+          u.orderPatrolRadius = undefined;
+          u.patrolRadius = 10;
           u.orderX = clampedX + Math.cos(angle) * ringRadius;
           u.orderZ = clampedZ + Math.sin(angle) * ringRadius;
           u.returningHome = false;
         });
         return {
           ok: true,
-          message: `Ordered ${validUnits.length} unit${validUnits.length === 1 ? '' : 's'} to (${Math.round(clampedX)}, ${Math.round(clampedZ)})`,
+          message: `⚔ ${unitLabel} ATTACK-MOVING to (${Math.round(clampedX)}, ${Math.round(clampedZ)})`,
         };
       }
 
@@ -4494,45 +4584,160 @@ export class FactorySimulation {
       const spec = COMBAT_UNIT_SPECS[e.kind] ?? COMBAT_UNIT_SPECS.trooper;
       const isTrooper = spec.ranged;
       const hasOrder = e.orderX !== undefined && e.orderZ !== undefined;
+      const orderMode = e.orderMode;
+      const isFollowMode = myTeam === 'player' && orderMode === 'follow';
+      const isPatrolMode = myTeam === 'player' && orderMode === 'patrol';
+      const isHoldMode = myTeam === 'player' && orderMode === 'hold';
+      const isAttackMode = myTeam === 'player' && orderMode === 'attack';
       const isRaider = Boolean(e.isRaider);
+
+      // Resolve escort target player when unit is in FOLLOW PLAYER mode
+      let escortPlayer: PlayerState | null = null;
+      let escortSlotX = e.x;
+      let escortSlotZ = e.z;
+      let escortDist = 0;
+      if (isFollowMode) {
+        escortPlayer =
+          (e.followPlayerId ? this.state.players[e.followPlayerId] : null) ??
+          players.find((pl) => (pl.teamId ?? 'player') === myTeam) ??
+          null;
+        if (escortPlayer) {
+          e.homeX = escortPlayer.x;
+          e.homeZ = escortPlayer.z;
+          let idHash = 0;
+          for (let ci = 0; ci < e.id.length; ci++) {
+            idHash = (idHash * 31 + e.id.charCodeAt(ci)) | 0;
+          }
+          const slotIdx = Math.abs(idHash) % 12;
+          const ring = Math.floor(slotIdx / 6);
+          const spoke = slotIdx % 6;
+          // Fan behind & flanking the player so escorts never crowd the player's crosshair
+          const spreadAngle = escortPlayer.yaw + Math.PI + ((spoke - 2.5) / 3.0) * 1.15;
+          const slotRadius = 4.6 + ring * 2.2;
+          escortSlotX = Math.max(
+            -WORLD_PLAYABLE_RADIUS + 16,
+            Math.min(WORLD_PLAYABLE_RADIUS - 16, escortPlayer.x + Math.sin(spreadAngle) * slotRadius)
+          );
+          escortSlotZ = Math.max(
+            -WORLD_PLAYABLE_RADIUS + 16,
+            Math.min(WORLD_PLAYABLE_RADIUS - 16, escortPlayer.z + Math.cos(spreadAngle) * slotRadius)
+          );
+          escortDist = Math.hypot(escortPlayer.x - e.x, escortPlayer.z - e.z);
+        }
+      }
+
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
       const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
 
-      // Dev Sandbox: when Enemy Aggression is OFF, units hold fire and calmly obey explicit move orders or patrol
+      const moveStep = (mx: number, mz: number, maxSpeed: number) => {
+        const len = Math.hypot(mx, mz);
+        if (len < 0.001) return;
+        const step = Math.min(len, maxSpeed * dt);
+        const dirX = mx / len;
+        const dirZ = mz / len;
+        const rad = isTrooper ? 0.46 : 0.42;
+        const ht = isTrooper ? 1.85 : 0.95;
+
+        const tryDir = (
+          dx: number,
+          dz: number
+        ): { x: number; y: number; z: number; moved: number; forward: number } | null => {
+          const nx = e.x + dx * step;
+          const nz = e.z + dz * step;
+          if (Math.hypot(nx, nz) >= WORLD_PLAYABLE_RADIUS - 12 || getTerrainSlope(nx, nz) >= 1.15) return null;
+          const res = resolveEnemyMovement(this.state, e.x, e.z, nx, nz, e.y, rad, ht);
+          const rx = res.x - e.x;
+          const rz = res.z - e.z;
+          return { x: res.x, y: res.y, z: res.z, moved: Math.hypot(rx, rz), forward: rx * dx + rz * dz };
+        };
+
+        let best = tryDir(dirX, dirZ);
+        if (!best || best.forward < step * 0.35) {
+          // Steer around factory buildings, corners, walls & boulders when blocked head-on
+          const detours: Array<[number, number, boolean]> = [
+            [0.342, 0.9397 * e.strafeDir, false],   // +70 deg preferred side
+            [0.342, -0.9397 * e.strafeDir, true],   // -70 deg flip side
+            [-0.342, 0.9397 * e.strafeDir, false],  // +110 deg corner escape
+            [-0.342, -0.9397 * e.strafeDir, true],  // -110 deg flip corner escape
+          ];
+          for (const [cA, sA, flip] of detours) {
+            const alt = tryDir(dirX * cA - dirZ * sA, dirX * sA + dirZ * cA);
+            if (alt && alt.forward >= step * 0.4) {
+              best = alt;
+              if (flip) e.strafeDir = e.strafeDir === 1 ? -1 : 1;
+              break;
+            }
+          }
+        }
+        if (best) {
+          e.x = best.x;
+          e.z = best.z;
+          e.y = best.y;
+        }
+      };
+
+      // Dev Sandbox: when Enemy Aggression is OFF, units hold fire and calmly obey explicit move, follow, or patrol orders
       if (!aggressionOn) {
         e.perception = 0;
         e.alertState = 'neutral';
-        if (hasOrder && e.orderX !== undefined && e.orderZ !== undefined) {
+        if (isFollowMode && escortPlayer) {
+          const fdx = escortSlotX - e.x;
+          const fdz = escortSlotZ - e.z;
+          const fdist = Math.hypot(fdx, fdz);
+          if (fdist > 2.2) {
+            e.yaw = Math.atan2(fdx, fdz);
+            moveStep(fdx, fdz, spec.moveSpeed * (fdist > 12 ? 1.25 : 1.0));
+          }
+        } else if (hasOrder && e.orderX !== undefined && e.orderZ !== undefined) {
           const odx = e.orderX - e.x;
           const odz = e.orderZ - e.z;
           const odist = Math.hypot(odx, odz);
           if (odist <= 2.4) {
-            e.homeX = e.x;
-            e.homeZ = e.z;
+            if (!isPatrolMode) {
+              e.homeX = e.x;
+              e.homeZ = e.z;
+            }
             e.orderX = undefined;
             e.orderZ = undefined;
           } else {
             e.yaw = Math.atan2(odx, odz);
-            const stepLen = Math.min(odist, spec.moveSpeed * dt);
-            const moved = resolveEnemyMovement(
-              this.state,
-              e.x,
-              e.z,
-              e.x + (odx / odist) * stepLen,
-              e.z + (odz / odist) * stepLen,
-              isTrooper ? 0.42 : 0.48
-            );
-            e.x = moved.x;
-            e.z = moved.z;
-            e.y = getTerrainHeight(e.x, e.z);
+            moveStep(odx, odz, spec.moveSpeed);
+          }
+        } else if (isPatrolMode) {
+          const patrolSpeed = Math.min(spec.moveSpeed * 0.78, 4.4);
+          e.patrolPhase += (patrolSpeed / Math.max(5, e.patrolRadius)) * dt;
+          const goalX = e.homeX + Math.cos(e.patrolPhase) * e.patrolRadius;
+          const goalZ = e.homeZ + Math.sin(e.patrolPhase) * e.patrolRadius;
+          const pdx = goalX - e.x;
+          const pdz = goalZ - e.z;
+          if (Math.hypot(pdx, pdz) > 0.35) {
+            e.yaw = Math.atan2(pdx, pdz);
+            moveStep(pdx, pdz, patrolSpeed);
           }
         }
         continue;
       }
 
+      // If escorting player and fallen far behind (>30m), sprint immediately back to player!
+      if (isFollowMode && escortPlayer && escortDist > 30) {
+        const fdx = escortSlotX - e.x;
+        const fdz = escortSlotZ - e.z;
+        e.yaw = Math.atan2(fdx, fdz);
+        moveStep(fdx, fdz, spec.moveSpeed * 1.28);
+        continue;
+      }
+
       // Tight territorial tether for passive patrol guards; ordered squads & raiders roam freely!
       const detectRange = spec.detectRangeM;
-      const maxChaseRadius = e.patrolRadius + (isTrooper ? 12 : 10);
+      const maxChaseRadius = isHoldMode
+        ? isTrooper
+          ? 3.0
+          : 6.5
+        : isPatrolMode
+          ? e.patrolRadius + 16
+          : isFollowMode
+            ? 24
+            : e.patrolRadius + (isTrooper ? 12 : 10);
       const zoneAggroRadius = maxChaseRadius + (isTrooper ? 8 : 5);
 
       // Find nearest hostile player (for UESC units; or opposing PvP players)
@@ -4577,6 +4782,8 @@ export class FactorySimulation {
       if (
         !isRaider &&
         !hasOrder &&
+        !isFollowMode &&
+        !isPatrolMode &&
         !e.returningHome &&
         homeDist <= e.patrolRadius + 2 &&
         bestPlayerDist > 95 &&
@@ -4598,7 +4805,7 @@ export class FactorySimulation {
 
       const scanHostileBuildings = isRaider || hasOrder || myTeam === 'player';
       if (scanHostileBuildings) {
-        const maxBldScanDist = isRaider ? Infinity : 26;
+        const maxBldScanDist = isRaider ? Infinity : isAttackMode ? 40 : isHoldMode ? spec.attackRangeM : 26;
         for (const [bKey, b] of buildingEntries) {
           if (!this.state.buildings[bKey]) continue;
           if (!areTeamsHostile(myTeam, b.teamId ?? 'player')) continue;
@@ -4634,29 +4841,6 @@ export class FactorySimulation {
           }
         }
       }
-
-      const moveStep = (mx: number, mz: number, maxSpeed: number) => {
-        const len = Math.hypot(mx, mz);
-        if (len < 0.001) return;
-        const step = Math.min(len, maxSpeed * dt);
-        const nx = e.x + (mx / len) * step;
-        const nz = e.z + (mz / len) * step;
-        if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
-          const resolved = resolveEnemyMovement(
-            this.state,
-            e.x,
-            e.z,
-            nx,
-            nz,
-            e.y,
-            isTrooper ? 0.46 : 0.42,
-            isTrooper ? 1.85 : 0.95
-          );
-          e.x = resolved.x;
-          e.z = resolved.z;
-          e.y = resolved.y;
-        }
-      };
 
       const enemyEyeY = e.y + (isTrooper ? 1.55 : 0.62);
 
@@ -5002,13 +5186,41 @@ export class FactorySimulation {
         const odz = e.orderZ - e.z;
         const odist = Math.hypot(odx, odz);
         if (odist <= 2.4) {
-          e.homeX = e.x;
-          e.homeZ = e.z;
+          if (!isPatrolMode) {
+            e.homeX = e.x;
+            e.homeZ = e.z;
+          }
           e.orderX = undefined;
           e.orderZ = undefined;
         } else {
           e.yaw = Math.atan2(odx, odz);
           moveStep(odx, odz, spec.moveSpeed);
+        }
+        continue;
+      }
+
+      // --- FOLLOW PLAYER ESCORT FORMATION ---
+      if (isFollowMode && escortPlayer) {
+        const fdx = escortSlotX - e.x;
+        const fdz = escortSlotZ - e.z;
+        const fdist = Math.hypot(fdx, fdz);
+        if (fdist > 2.2) {
+          e.yaw = Math.atan2(fdx, fdz);
+          moveStep(fdx, fdz, spec.moveSpeed * (fdist > 12 ? 1.22 : 1.0));
+        } else {
+          // Hold crisp guard orientation facing player's look heading
+          e.yaw = escortPlayer.yaw;
+        }
+        continue;
+      }
+
+      // --- HOLD POSITION ANCHOR ---
+      if (isHoldMode) {
+        const hdx = e.homeX - e.x;
+        const hdz = e.homeZ - e.z;
+        if (Math.hypot(hdx, hdz) > 1.4) {
+          e.yaw = Math.atan2(hdx, hdz);
+          moveStep(hdx, hdz, spec.moveSpeed * 0.85);
         }
         continue;
       }
@@ -5020,6 +5232,17 @@ export class FactorySimulation {
         e.yaw = Math.atan2(dxToTarget, dzToTarget);
         if (mobileDist > (isTrooper ? 14 : 8)) {
           moveWithinZone(dxToTarget, dzToTarget, isTrooper ? 1.6 : 2.6);
+        }
+      } else if (isPatrolMode) {
+        const patrolSpeed = Math.min(spec.moveSpeed * 0.78, 4.4);
+        e.patrolPhase += (patrolSpeed / Math.max(5, e.patrolRadius)) * dt;
+        const goalX = e.homeX + Math.cos(e.patrolPhase) * e.patrolRadius;
+        const goalZ = e.homeZ + Math.sin(e.patrolPhase) * e.patrolRadius;
+        const pdx = goalX - e.x;
+        const pdz = goalZ - e.z;
+        if (Math.hypot(pdx, pdz) > 0.35) {
+          e.yaw = Math.atan2(pdx, pdz);
+          moveStep(pdx, pdz, patrolSpeed);
         }
       } else {
         e.patrolPhase += (isTrooper ? 0.34 : 0.75) * dt;

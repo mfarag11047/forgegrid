@@ -87,6 +87,7 @@ import {
   BuildingEntity,
   BuildingType,
   EnemyKind,
+  FriendlyUnitOrderMode,
   ItemId,
   ItemStack,
   MachineCategory,
@@ -117,6 +118,7 @@ import {
   getActiveCiwsAmmoProfile,
   getActiveMissileSilos,
   getActiveRadarTowers,
+  getActiveShieldGenerators,
   getActiveTurretAmmoProfile,
   getArtilleryTotalShells,
   getBuildingMaxHp,
@@ -146,7 +148,13 @@ import {
 import { getBuildingCenterWorld } from '../shared/recipes';
 import { countUescAssets, getUescRelayEfficiency } from '../shared/uescCommander';
 import { getItemIcon } from './itemIcons';
-import { getBiomeAt, getTerrainHeight, getToxicGasExposureAt } from '../shared/worldGen';
+import {
+  getBiomeAt,
+  getTerrainHeight,
+  getToxicGasExposureAt,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
+} from '../shared/worldGen';
 import { computePlayerRadiationExposure, getPlayerRadiationShield } from '../shared/radiation';
 import {
   BIOME_MAP_META,
@@ -155,10 +163,10 @@ import {
   MapWaypoint,
   WorldMapTracker,
 } from '../shared/worldMap';
-import { MapHoverInfo, MapLayerVisibility, WorldMapRenderer } from './worldMapCanvas';
+import { MapHoverInfo, MapLayerVisibility, MapWarOrderTargetMode, WorldMapRenderer } from './worldMapCanvas';
 import { AudioBus, audioEngine } from './audio';
 
-export type RunnerHubTab = 'inventory' | 'map' | 'saves' | 'milestones' | 'manual';
+export type RunnerHubTab = 'inventory' | 'map' | 'war' | 'saves' | 'milestones' | 'manual';
 
 export interface SaveUiBridge {
   channel: AppChannel;
@@ -375,18 +383,41 @@ export class GameUI {
   private craftModal = document.getElementById('craft-modal')!;
   private hubTabInventoryBtn = document.getElementById('btn-hub-tab-inventory') as HTMLButtonElement;
   private hubTabMapBtn = document.getElementById('btn-hub-tab-map') as HTMLButtonElement;
+  private hubTabWarBtn = document.getElementById('btn-hub-tab-war') as HTMLButtonElement;
   private hubTabSavesBtn = document.getElementById('btn-hub-tab-saves') as HTMLButtonElement;
   private hubTabMilestonesBtn = document.getElementById('btn-hub-tab-milestones') as HTMLButtonElement;
   private hubTabManualBtn = document.getElementById('btn-hub-tab-manual') as HTMLButtonElement;
   private hubMapExploredBadgeEl = document.getElementById('hub-map-explored-badge')!;
+  private hubWarBadgeEl = document.getElementById('hub-war-badge')!;
   private hubSavesCountBadgeEl = document.getElementById('hub-saves-count-badge')!;
   private hubMilestonesBadgeEl = document.getElementById('hub-milestones-badge')!;
   private hubManualBadgeEl = document.getElementById('hub-manual-badge')!;
   private hubViewInventoryEl = document.getElementById('hub-view-inventory')!;
   private hubViewMapEl = document.getElementById('hub-view-map')!;
+  private hubViewWarEl = document.getElementById('hub-view-war')!;
   private hubViewSavesEl = document.getElementById('hub-view-saves')!;
   private hubViewMilestonesEl = document.getElementById('hub-view-milestones')!;
   private hubViewManualEl = document.getElementById('hub-view-manual')!;
+
+  // War Room Command Center DOM & Interactive State
+  private warTelemetryStripEl = document.getElementById('war-room-telemetry-strip')!;
+  private warArmyCountBadgeEl = document.getElementById('war-army-count-badge')!;
+  private warArmySelBadgeEl = document.getElementById('war-army-sel-badge')!;
+  private warArmyBodyEl = document.getElementById('war-army-body')!;
+  private warFireReadyBadgeEl = document.getElementById('war-fire-ready-badge')!;
+  private warFireBodyEl = document.getElementById('war-fire-body')!;
+  private warIadsBadgeEl = document.getElementById('war-iads-badge')!;
+  private warDefenseBodyEl = document.getElementById('war-defense-body')!;
+  private warClassFilter: 'all' | EnemyKind = 'all';
+  private warPatrolRadiusM = 25;
+  private warArtySalvoCount = 3;
+  private warArtyCoordX = '';
+  private warArtyCoordZ = '';
+  private warMissileCoordX = '';
+  private warMissileCoordZ = '';
+  private warArmedMissileKey: string | null = null;
+  private warPendingRallyTile: { gx: number; gz: number } | null = null;
+  private lastWarRoomSig = '';
 
   // Guided Onboarding, Objective Tracker, Briefing Pop-Up & Field Manual DOM
   private fieldManualBtnEl = document.getElementById('field-manual-btn') as HTMLButtonElement;
@@ -565,6 +596,9 @@ export class GameUI {
     });
     this.hubTabMapBtn.addEventListener('click', () => {
       this.setRunnerHubTab('map', this.transport.getWorldState());
+    });
+    this.hubTabWarBtn.addEventListener('click', () => {
+      this.setRunnerHubTab('war', this.transport.getWorldState());
     });
     this.hubTabSavesBtn.addEventListener('click', () => {
       this.setRunnerHubTab('saves', this.transport.getWorldState());
@@ -749,11 +783,12 @@ export class GameUI {
           playerId: this.transport.localPlayerId,
           targetX: wx,
           targetZ: wz,
-          salvoCount: 3,
+          salvoCount: this.warArtySalvoCount,
         });
         if (res.ok) audioEngine.play('sfx_map_waypoint');
         if (res.message) this.showToast(res.message);
         this.lastMapSidebarSig = '';
+        this.lastWarRoomSig = '';
         this.renderMapSidebar();
       },
       (artyMode) => {
@@ -776,6 +811,7 @@ export class GameUI {
           this.mapRenderer.setMissileTargetMode(false);
         }
         this.lastMapSidebarSig = '';
+        this.lastWarRoomSig = '';
         this.renderMapSidebar();
       },
       (missileMode) => {
@@ -784,6 +820,51 @@ export class GameUI {
           msBtn.classList.toggle('active', missileMode);
         }
         this.updateMapSquadButtons();
+      }
+    );
+
+    this.mapRenderer.setWarOrderCallbacks(
+      (mode, wx, wz) => {
+        const st = this.transport.getWorldState();
+        if (mode === 'rally') {
+          if (this.warPendingRallyTile) {
+            const res = this.transport.sendCommand({
+              type: 'SET_UNIT_RALLY',
+              playerId: this.transport.localPlayerId,
+              gx: this.warPendingRallyTile.gx,
+              gz: this.warPendingRallyTile.gz,
+              rallyX: wx,
+              rallyZ: wz,
+            });
+            if (res.ok) audioEngine.play('sfx_map_waypoint');
+            if (res.message) this.showToast(res.message);
+            this.warPendingRallyTile = null;
+          }
+        } else {
+          const unitIds = this.getWarTargetUnitIds(st);
+          if (unitIds.length === 0) {
+            this.showToast('No friendly combat units deployed yet — build a UF-01 Unit Fabricator Bay!');
+          } else {
+            const res = this.transport.sendCommand({
+              type: 'ORDER_UNITS',
+              playerId: this.transport.localPlayerId,
+              unitIds,
+              mode,
+              targetX: wx,
+              targetZ: wz,
+              patrolRadius: mode === 'patrol' ? this.warPatrolRadiusM : undefined,
+            });
+            if (res.ok) audioEngine.play('sfx_unit_select_order');
+            if (res.message) this.showToast(res.message);
+          }
+        }
+        this.lastMapSidebarSig = '';
+        this.lastWarRoomSig = '';
+        this.renderControlsHelp();
+        this.renderMapSidebar();
+      },
+      () => {
+        this.renderControlsHelp();
       }
     );
 
@@ -1348,7 +1429,19 @@ export class GameUI {
 
   private renderControlsHelp(): void {
     if (this.mapViewportHintEl) {
-      if (this.mapRenderer?.devSummonMode) {
+      if (this.mapRenderer?.warOrderTargetMode) {
+        const m = this.mapRenderer.warOrderTargetMode;
+        const label =
+          m === 'patrol'
+            ? `🛡 PATROL AREA (${this.mapRenderer.warOrderPatrolRadiusM}m)`
+            : m === 'attack'
+              ? '⚔ ATTACK-MOVE TARGET'
+              : m === 'hold'
+                ? '⚓ HOLD POSITION TARGET'
+                : '🤖 UF-01 RALLY POINT';
+        const color = m === 'patrol' ? '#15d4b6' : m === 'attack' ? '#f97316' : m === 'hold' ? '#38bdf8' : '#b8e617';
+        this.mapViewportHintEl.innerHTML = `<strong style="color:${color}">${label}</strong> &nbsp;•&nbsp; <strong>LEFT-CLICK MAP</strong> Confirm Location &nbsp;•&nbsp; <strong>RIGHT-CLICK</strong> Cancel`;
+      } else if (this.mapRenderer?.devSummonMode) {
         this.mapViewportHintEl.innerHTML = `<strong style="color:#ff4d6d">☠ DEV SUMMON MODE</strong> &nbsp;•&nbsp; <strong>LEFT-CLICK MAP</strong> Drop ${this.mapRenderer.devSummonLabel || 'UESC Squad'} &nbsp;•&nbsp; <strong>RIGHT-CLICK</strong> Cancel`;
       } else if (this.inputMode === 'gamepad') {
         this.mapViewportHintEl.innerHTML =
@@ -1381,7 +1474,7 @@ export class GameUI {
         `;
       } else if (this.craftOpen) {
         this.controlsHelpEl.innerHTML = `
-          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tabs (01–05) &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+          <div><span class="xb-shoulder">LS</span> Move Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tabs (01–06) &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
       } else if (this.isAnyModalOpen()) {
         this.controlsHelpEl.innerHTML = `
@@ -1592,6 +1685,8 @@ export class GameUI {
     this.activeHubTab = tab;
     this.lastCraftInvSig = '';
     this.lastMapSidebarSig = '';
+    this.lastWarRoomSig = '';
+    if (tab !== 'war') this.warArmedMissileKey = null;
     if (this.craftOpen) {
       this.applyHubTab(state);
     }
@@ -1599,7 +1694,7 @@ export class GameUI {
 
   public cycleRunnerHubTab(state: WorldState, delta: -1 | 1 = 1): void {
     if (!this.craftOpen) return;
-    const order: RunnerHubTab[] = ['inventory', 'map', 'saves', 'milestones', 'manual'];
+    const order: RunnerHubTab[] = ['inventory', 'map', 'war', 'saves', 'milestones', 'manual'];
     const idx = order.indexOf(this.activeHubTab);
     this.setRunnerHubTab(order[(idx + delta + order.length) % order.length], state);
   }
@@ -1607,6 +1702,7 @@ export class GameUI {
   private applyHubTab(state: WorldState): void {
     const isInv = this.activeHubTab === 'inventory';
     const isMap = this.activeHubTab === 'map';
+    const isWar = this.activeHubTab === 'war';
     const isSaves = this.activeHubTab === 'saves';
     const isMilestones = this.activeHubTab === 'milestones';
     const isManual = this.activeHubTab === 'manual';
@@ -1615,6 +1711,8 @@ export class GameUI {
     this.hubTabInventoryBtn.setAttribute('aria-selected', String(isInv));
     this.hubTabMapBtn.classList.toggle('active', isMap);
     this.hubTabMapBtn.setAttribute('aria-selected', String(isMap));
+    this.hubTabWarBtn.classList.toggle('active', isWar);
+    this.hubTabWarBtn.setAttribute('aria-selected', String(isWar));
     this.hubTabSavesBtn.classList.toggle('active', isSaves);
     this.hubTabSavesBtn.setAttribute('aria-selected', String(isSaves));
     this.hubTabMilestonesBtn.classList.toggle('active', isMilestones);
@@ -1624,6 +1722,7 @@ export class GameUI {
 
     this.hubViewInventoryEl.classList.toggle('hidden', !isInv);
     this.hubViewMapEl.classList.toggle('hidden', !isMap);
+    this.hubViewWarEl.classList.toggle('hidden', !isWar);
     this.hubViewSavesEl.classList.toggle('hidden', !isSaves);
     this.hubViewMilestonesEl.classList.toggle('hidden', !isMilestones);
     this.hubViewManualEl.classList.toggle('hidden', !isManual);
@@ -1641,6 +1740,9 @@ export class GameUI {
       }
       this.renderMapSidebar();
       this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);
+    } else if (isWar) {
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(state);
     } else if (isSaves) {
       this.renderSavesPanel(state);
     } else if (isMilestones) {
@@ -2113,6 +2215,1359 @@ export class GameUI {
       `;
       this.mapBiomesLegendEl.appendChild(item);
     }
+  }
+
+  /** Returns currently selected friendly unit IDs, or all friendly units (optionally class-filtered) if none are selected. */
+  private getWarTargetUnitIds(state: WorldState): string[] {
+    const myTeam = state.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    const friendly = Object.values(state.enemies).filter((u) => getUnitTeam(u) === myTeam);
+    const friendlyIds = new Set(friendly.map((u) => u.id));
+    const selected: string[] = [];
+    for (const id of [...this.mapRenderer.selectedUnitIds]) {
+      if (friendlyIds.has(id)) selected.push(id);
+      else this.mapRenderer.selectedUnitIds.delete(id);
+    }
+    if (selected.length > 0) return selected;
+    if (this.warClassFilter !== 'all') {
+      return friendly.filter((u) => u.kind === this.warClassFilter).map((u) => u.id);
+    }
+    return friendly.map((u) => u.id);
+  }
+
+  private getPlayerBaseCenter(state: WorldState): { x: number; z: number } {
+    const myTeam = state.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    for (const b of Object.values(state.buildings)) {
+      if ((b.teamId ?? 'player') !== myTeam) continue;
+      if (b.type === 'orbital_uplink') {
+        const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        return { x: c.cx, z: c.cz };
+      }
+    }
+    return { x: 0, z: 0 };
+  }
+
+  private getPriorityUescTargets(
+    state: WorldState
+  ): Array<{ id: string; label: string; x: number; z: number; priority: number; hpPct: number }> {
+    const myTeam = state.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    const targets: Array<{ id: string; label: string; x: number; z: number; priority: number; hpPct: number }> = [];
+    for (const [key, b] of Object.entries(state.buildings)) {
+      if ((b.teamId ?? 'player') === myTeam) continue;
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
+      const hpPct = Math.max(0, Math.min(100, Math.round(((b.hp ?? maxHp) / Math.max(1, maxHp)) * 100)));
+      let priority = 10;
+      let label = BUILDINGS[b.type]?.name ?? b.type;
+      if (b.type === 'uesc_command_core') {
+        priority = 100;
+        label = 'UESC Sector 07 Command Core';
+      } else if (b.type === 'uesc_power_relay') {
+        priority = 85;
+        label = `UESC Power Relay (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'unit_fabricator') {
+        priority = 75;
+        label = `UESC Unit Fabricator (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'missile_silo') {
+        priority = 72;
+        label = `UESC Missile Silo (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'artillery_battery') {
+        priority = 68;
+        label = `UESC Artillery (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'uesc_node_extractor') {
+        priority = 60;
+        label = `UESC Resource Rig (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'point_defense') {
+        priority = 50;
+        label = `UESC CIWS-01 (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (b.type === 'shield_generator') {
+        priority = 55;
+        label = `UESC Shield Dome (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else if (isTurretType(b.type)) {
+        priority = 35;
+        label = `UESC Turret (${Math.round(c.cx)}, ${Math.round(c.cz)})`;
+      } else {
+        continue;
+      }
+      targets.push({ id: key, label, x: c.cx, z: c.cz, priority, hpPct });
+    }
+    targets.sort((a, b) => b.priority - a.priority || Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+    return targets;
+  }
+
+  private openMapForWarOrder(
+    mode: Exclude<MapWarOrderTargetMode, null>,
+    state: WorldState,
+    opts?: { patrolRadiusM?: number; rallyTile?: { gx: number; gz: number } }
+  ): void {
+    if (opts?.rallyTile) {
+      this.warPendingRallyTile = opts.rallyTile;
+    }
+    this.setRunnerHubTab('map', state);
+    this.mapRenderer.setWarOrderTargetMode(mode, {
+      patrolRadiusM: opts?.patrolRadiusM ?? this.warPatrolRadiusM,
+    });
+    this.renderControlsHelp();
+    const toastMsg =
+      mode === 'patrol'
+        ? `🛡 Patrol Area (${this.warPatrolRadiusM}m) — Left-Click anywhere on the Tactical Map (RMB to cancel)`
+        : mode === 'attack'
+          ? '⚔ Attack-Move Target — Left-Click anywhere on the map (auto-snaps to UESC targets; RMB to cancel)'
+          : mode === 'hold'
+            ? '⚓ Hold Position — Left-Click the ground position to guard (RMB to cancel)'
+            : '🤖 UF-01 Rally Point — Left-Click anywhere on the map to set rally destination (RMB to cancel)';
+    this.showToast(toastMsg);
+  }
+
+  /** Renders the dedicated 03 WAR ROOM command center: Army Orders, Artillery/Missile Fire Control, Fabricators, Shields & IADS. */
+  public renderWarRoom(state: WorldState): void {
+    if (!this.craftOpen || this.activeHubTab !== 'war') return;
+
+    // Never clobber focused coordinate text inputs while the player is typing!
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && activeEl.tagName === 'INPUT' && this.hubViewWarEl.contains(activeEl)) {
+      return;
+    }
+
+    const myTeam = state.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    const allUnits = Object.values(state.enemies);
+    const friendlyUnits = allUnits.filter((u) => getUnitTeam(u) === myTeam);
+    const hostileUnits = allUnits.filter((u) => getUnitTeam(u) !== myTeam);
+    const batteries = getActiveArtilleryBatteries(state, myTeam);
+    const silos = getActiveMissileSilos(state, myTeam);
+    const shields = getActiveShieldGenerators(state, myTeam);
+    const radars = getActiveRadarTowers(state, myTeam);
+    const fabricators = Object.values(state.buildings).filter(
+      (b) => b.type === 'unit_fabricator' && (b.teamId ?? 'player') === myTeam
+    );
+    const ciwsList = Object.values(state.buildings).filter(
+      (b) => b.type === 'point_defense' && (b.teamId ?? 'player') === myTeam
+    );
+    const turrets = Object.values(state.buildings).filter(
+      (b) => isTurretType(b.type) && (b.teamId ?? 'player') === myTeam
+    );
+    const salvageCrates = Object.values(state.salvageCrates ?? {});
+    const war = state.warState;
+    const assets = countUescAssets(state);
+    const relay = getUescRelayEfficiency(state);
+    const wp = this.worldMap.getWaypoint();
+    const missilesInFlight = state.strategicMissiles ?? [];
+    const shellsInFlight = state.artilleryShells ?? [];
+
+    const readyBatteries = batteries.filter(
+      (bat) =>
+        bat.building.powerStatus === 'powered' &&
+        (bat.building.empDisabledSec ?? 0) <= 0 &&
+        getActiveArtilleryShellProfile(bat.building) !== null
+    );
+    const readySilos = silos.filter((s) => s.ready);
+    const activeShields = shields.filter((s) => s.active);
+    const onlineRadars = radars.filter((r) => r.building.powerStatus === 'powered' && (r.building.empDisabledSec ?? 0) <= 0);
+
+    // Build compact dedup signature so DOM stays crisp & doesn't flicker at 20Hz
+    const raidBucket = war ? Math.floor(war.nextRaidInSec) : 0;
+    const graceBucket = war ? Math.floor(Math.max(0, war.gracePeriodSec - war.elapsedSec)) : 0;
+    const unitSig = friendlyUnits
+      .map((u) => `${u.id}:${Math.round(u.hp)}:${u.orderMode ?? ''}:${u.orderX !== undefined ? 1 : 0}:${u.orderPatrolRadius ?? ''}`)
+      .join(',');
+    const selSig = [...this.mapRenderer.selectedUnitIds].sort().join(',');
+    const batSig = batteries
+      .map(
+        (b) =>
+          `${b.key}:${b.building.powerStatus}:${getArtilleryTotalShells(b.building)}:${b.building.artillerySalvoRemaining ?? 0}:${b.building.artilleryAutoFire !== false ? 1 : 0}:${Math.ceil(b.building.empDisabledSec ?? 0)}`
+      )
+      .join(',');
+    const siloSig = silos
+      .map(
+        (s) =>
+          `${s.key}:${s.ready ? 1 : 0}:${s.building.missileWarheadType ?? 'he'}:${Math.round(getMissileSiloFuelM3(s.building))}:${Math.round(s.building.craftProgress)}:${s.building.missilesLaunched ?? 0}:${Math.ceil(s.building.empDisabledSec ?? 0)}`
+      )
+      .join(',');
+    const fabSig = fabricators
+      .map(
+        (f) =>
+          `${f.gx},${f.gz}:${f.unitBlueprintId ?? 'spider_bot'}:${f.powerStatus}:${Math.round(f.craftProgress)}:${Math.round(f.unitRallyX ?? 0)},${Math.round(f.unitRallyZ ?? 0)}`
+      )
+      .join(',');
+    const shieldSig = shields
+      .map(
+        (s) =>
+          `${s.key}:${s.targetRadiusM}:${Math.round(s.building.shieldHp ?? 0)}:${Math.ceil(s.building.shieldRebootSec ?? 0)}:${s.active ? 1 : 0}:${s.building.shieldBlockedCount ?? 0}`
+      )
+      .join(',');
+    const airSig = `${missilesInFlight.map((m) => `${m.id}:${Math.round(m.elapsedSec)}`).join(',')}|${shellsInFlight.length}`;
+    const sig = `${war?.escalationTier ?? 0}|${war?.uescDefeated ? 1 : 0}|${war?.uescResourceStarved ? 1 : 0}|${raidBucket}|${graceBucket}|${assets.claimedNodes}|${assets.extractionPerMin}|${relay.activeRelays}|${hostileUnits.length}|${this.warClassFilter}|${this.warPatrolRadiusM}|${this.warArtySalvoCount}|${this.warArmedMissileKey ?? ''}|${wp ? `${Math.round(wp.wx)},${Math.round(wp.wz)}` : ''}|${unitSig}|${selSig}|${batSig}|${siloSig}|${fabSig}|${shieldSig}|${onlineRadars.length}/${radars.length}|${ciwsList.length}|${turrets.length}|${salvageCrates.length}|${airSig}`;
+    if (sig === this.lastWarRoomSig) return;
+    this.lastWarRoomSig = sig;
+
+    const prevArmyScroll = this.warArmyBodyEl.scrollTop;
+    const prevFireScroll = this.warFireBodyEl.scrollTop;
+    const prevDefScroll = this.warDefenseBodyEl.scrollTop;
+
+    const fmtCountdown = (sec: number): string => {
+      const s = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r.toString().padStart(2, '0')}`;
+    };
+
+    const targetUnitIds = this.getWarTargetUnitIds(state);
+    const hasExplicitSel = this.mapRenderer.selectedUnitIds.size > 0;
+    const uescTargets = this.getPriorityUescTargets(state);
+
+    // Update top badges
+    this.updateTerminalProgressBadges(state);
+    this.warArmyCountBadgeEl.textContent = `${friendlyUnits.length} / ${MAX_FRIENDLY_ARMY_UNITS}`;
+    this.warArmySelBadgeEl.textContent = hasExplicitSel
+      ? `${targetUnitIds.length} SELECTED`
+      : this.warClassFilter === 'all'
+        ? `ALL ${targetUnitIds.length} UNITS`
+        : `ALL ${targetUnitIds.length} ${COMBAT_UNIT_SPECS[this.warClassFilter].code}`;
+    this.warFireReadyBadgeEl.textContent = `${readyBatteries.length} ARTY • ${readySilos.length} ICBM`;
+    this.warIadsBadgeEl.textContent = onlineRadars.length > 0 ? 'IADS LINKED' : 'STANDALONE';
+
+    // =========================================================================
+    // 1. TOP THEATER TELEMETRY & AIRBORNE ORDNANCE STRIP
+    // =========================================================================
+    let statusCls = 'raid';
+    let statusText = 'STANDBY';
+    if (war?.uescDefeated) {
+      statusCls = 'victory';
+      statusText = '★ MILITARY VICTORY — SECTOR 07 NEUTRALIZED';
+    } else if (war && war.elapsedSec < war.gracePeriodSec) {
+      statusCls = 'grace';
+      statusText = `GRACE PERIOD • ${fmtCountdown(war.gracePeriodSec - war.elapsedSec)}`;
+    } else if (war?.uescResourceStarved) {
+      statusCls = 'starved';
+      statusText = 'UESC RAIDS STARVED (0/m)';
+    } else if (war) {
+      statusCls = 'raid';
+      statusText = `NEXT UESC RAID • ${fmtCountdown(war.nextRaidInSec)}`;
+    }
+
+    let airborneHtml = '';
+    if (missilesInFlight.length > 0 || shellsInFlight.length > 0) {
+      const chips: string[] = [];
+      for (const m of missilesInFlight) {
+        const totalFlight = (m.launchPrepSec ?? 0) + m.flightDurationSec;
+        const eta = Math.max(0, totalFlight - m.elapsedSec);
+        const sideTag = m.teamId === myTeam ? 'FRIENDLY' : '⚠ HOSTILE';
+        const col = m.teamId === myTeam ? m.color : '#ff2a55';
+        chips.push(
+          `<span style="color:${col};font-weight:800">[${sideTag} ${MISSILE_WARHEAD_SPECS[m.warheadType]?.code ?? 'ICBM'} → (${Math.round(m.targetX)},${Math.round(m.targetZ)}) ETA ${eta.toFixed(1)}s]</span>`
+        );
+      }
+      if (shellsInFlight.length > 0) {
+        chips.push(`<span style="color:#fb923c;font-weight:800">[${shellsInFlight.length}× 155mm SHELLS IN FLIGHT]</span>`);
+      }
+      airborneHtml = `<div class="war-airborne-banner"><span>⚡ AIRBORNE ORDNANCE:</span> ${chips.join(' ')}</div>`;
+    }
+
+    this.warTelemetryStripEl.innerHTML = `
+      <div class="war-tel-left">
+        <span class="war-tel-status ${statusCls}">${statusText}</span>
+        <span class="war-kpi-chip crimson">UESC TIER <strong>T${war?.escalationTier ?? 0}</strong></span>
+        <span class="war-kpi-chip crimson">UESC NODES <strong>${assets.claimedNodes}</strong> (${assets.extractionPerMin}/m)</span>
+        <span class="war-kpi-chip crimson">RELAYS <strong>${relay.activeRelays}/${relay.maxRelays}</strong></span>
+      </div>
+      <div class="war-tel-kpis">
+        <span class="war-kpi-chip lime">ARMY <strong>${friendlyUnits.length}</strong></span>
+        <span class="war-kpi-chip orange">HT-155 <strong>${readyBatteries.length}/${batteries.length}</strong></span>
+        <span class="war-kpi-chip crimson">MS-01 <strong>${readySilos.length}/${silos.length}</strong></span>
+        <span class="war-kpi-chip teal">SG-01 <strong>${activeShields.length}/${shields.length}</strong></span>
+        <span class="war-kpi-chip teal">RADAR <strong>${onlineRadars.length}</strong></span>
+      </div>
+      ${airborneHtml}
+    `;
+
+    // =========================================================================
+    // 2. COLUMN 1 — FRIENDLY AI ARMY COMMAND
+    // =========================================================================
+    this.warArmyBodyEl.innerHTML = '';
+
+    const dispatchArmyOrder = (
+      mode: FriendlyUnitOrderMode,
+      opts?: { targetX?: number; targetZ?: number; patrolRadius?: number }
+    ) => {
+      const curState = this.transport.getWorldState();
+      const ids = this.getWarTargetUnitIds(curState);
+      if (ids.length === 0) {
+        this.showToast('No friendly combat units deployed yet — build a UF-01 Unit Fabricator Bay!');
+        return;
+      }
+      const res = this.transport.sendCommand({
+        type: 'ORDER_UNITS',
+        playerId: this.transport.localPlayerId,
+        unitIds: ids,
+        mode,
+        targetX: opts?.targetX,
+        targetZ: opts?.targetZ,
+        patrolRadius: opts?.patrolRadius,
+      });
+      if (res.ok) audioEngine.play('sfx_unit_select_order');
+      if (res.message) this.showToast(res.message);
+      this.lastWarRoomSig = '';
+      this.lastMapSidebarSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    };
+
+    // 2a. Class Filter & Squad Selection Block
+    const selBlock = document.createElement('div');
+    selBlock.className = 'war-block accent-lime';
+    selBlock.innerHTML = `<div class="war-block-head"><span>SQUAD SELECTION &amp; FILTER</span><span class="war-block-sub">${friendlyUnits.length} ACTIVE</span></div>`;
+
+    const filterRow = document.createElement('div');
+    filterRow.className = 'war-btn-row';
+    const classCounts: Record<'all' | EnemyKind, number> = {
+      all: friendlyUnits.length,
+      spider_bot: 0,
+      trooper: 0,
+      siege_walker: 0,
+      apex_mech: 0,
+    };
+    for (const u of friendlyUnits) classCounts[u.kind] = (classCounts[u.kind] ?? 0) + 1;
+
+    const filterDefs: Array<{ key: 'all' | EnemyKind; label: string }> = [
+      { key: 'all', label: `ALL (${classCounts.all})` },
+      ...UNIT_BLUEPRINT_ORDER.map((k) => ({ key: k as EnemyKind, label: `${COMBAT_UNIT_SPECS[k].code} (${classCounts[k]})` })),
+    ];
+    for (const f of filterDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `war-btn chip${this.warClassFilter === f.key ? ' active' : ''}`;
+      btn.textContent = f.label;
+      btn.addEventListener('click', () => {
+        this.warClassFilter = f.key;
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+      });
+      filterRow.appendChild(btn);
+    }
+    selBlock.appendChild(filterRow);
+
+    const selActions = document.createElement('div');
+    selActions.className = 'war-btn-grid-3';
+    const btnSelAll = document.createElement('button');
+    btnSelAll.type = 'button';
+    btnSelAll.className = 'war-btn chip';
+    btnSelAll.textContent = this.warClassFilter === 'all' ? '★ Select All' : `★ Select ${COMBAT_UNIT_SPECS[this.warClassFilter].code}`;
+    btnSelAll.disabled = friendlyUnits.length === 0;
+    btnSelAll.addEventListener('click', () => {
+      this.mapRenderer.selectedUnitIds.clear();
+      for (const u of friendlyUnits) {
+        if (this.warClassFilter === 'all' || u.kind === this.warClassFilter) {
+          this.mapRenderer.selectedUnitIds.add(u.id);
+        }
+      }
+      this.updateMapSquadButtons(this.mapRenderer.selectedUnitIds.size);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    const btnSelIdle = document.createElement('button');
+    btnSelIdle.type = 'button';
+    btnSelIdle.className = 'war-btn chip';
+    btnSelIdle.textContent = 'Select Idle';
+    btnSelIdle.disabled = friendlyUnits.length === 0;
+    btnSelIdle.addEventListener('click', () => {
+      this.mapRenderer.selectedUnitIds.clear();
+      for (const u of friendlyUnits) {
+        if (!u.orderMode && u.orderX === undefined) {
+          this.mapRenderer.selectedUnitIds.add(u.id);
+        }
+      }
+      this.updateMapSquadButtons(this.mapRenderer.selectedUnitIds.size);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    const btnSelClear = document.createElement('button');
+    btnSelClear.type = 'button';
+    btnSelClear.className = 'war-btn chip';
+    btnSelClear.textContent = 'Clear Sel';
+    btnSelClear.disabled = !hasExplicitSel;
+    btnSelClear.addEventListener('click', () => {
+      this.mapRenderer.clearUnitSelection();
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    selActions.append(btnSelAll, btnSelIdle, btnSelClear);
+    selBlock.appendChild(selActions);
+    this.warArmyBodyEl.appendChild(selBlock);
+
+    // 2b. Attack / Assault Orders Block
+    const atkBlock = document.createElement('div');
+    atkBlock.className = 'war-block accent-orange';
+    atkBlock.innerHTML = `<div class="war-block-head"><span>⚔ ATTACK / ASSAULT ORDERS</span><span class="war-block-sub">ENGAGE EN ROUTE</span></div>`;
+
+    const atkGrid = document.createElement('div');
+    atkGrid.className = 'war-btn-grid-2';
+
+    const btnAtkMap = document.createElement('button');
+    btnAtkMap.type = 'button';
+    btnAtkMap.className = 'war-btn orange';
+    btnAtkMap.textContent = '🗺 Attack on Map';
+    btnAtkMap.disabled = targetUnitIds.length === 0;
+    btnAtkMap.addEventListener('click', () => {
+      this.openMapForWarOrder('attack', this.transport.getWorldState());
+    });
+
+    const btnAtkNearest = document.createElement('button');
+    btnAtkNearest.type = 'button';
+    btnAtkNearest.className = 'war-btn orange';
+    btnAtkNearest.textContent = '⚔ Nearest UESC Threat';
+    btnAtkNearest.disabled = targetUnitIds.length === 0 || (hostileUnits.length === 0 && uescTargets.length === 0);
+    btnAtkNearest.addEventListener('click', () => {
+      let bestX: number | null = null;
+      let bestZ: number | null = null;
+      let bestD = Infinity;
+      for (const h of hostileUnits) {
+        const d = Math.hypot(h.x - this.lastPlayerX, h.z - this.lastPlayerZ);
+        if (d < bestD) {
+          bestD = d;
+          bestX = h.x;
+          bestZ = h.z;
+        }
+      }
+      for (const t of uescTargets) {
+        const d = Math.hypot(t.x - this.lastPlayerX, t.z - this.lastPlayerZ);
+        if (d < bestD) {
+          bestD = d;
+          bestX = t.x;
+          bestZ = t.z;
+        }
+      }
+      if (bestX !== null && bestZ !== null) {
+        dispatchArmyOrder('attack', { targetX: bestX, targetZ: bestZ });
+      }
+    });
+
+    const coreTarget = uescTargets.find((t) => t.priority >= 100);
+    const btnAtkHq = document.createElement('button');
+    btnAtkHq.type = 'button';
+    btnAtkHq.className = 'war-btn crimson';
+    btnAtkHq.textContent = '☠ Assault Sector 07 HQ';
+    btnAtkHq.disabled = targetUnitIds.length === 0;
+    btnAtkHq.addEventListener('click', () => {
+      dispatchArmyOrder('attack', {
+        targetX: coreTarget ? coreTarget.x : UESC_BASE_CENTER_X,
+        targetZ: coreTarget ? coreTarget.z : UESC_BASE_CENTER_Z + 45,
+      });
+    });
+
+    const btnAtkPin = document.createElement('button');
+    btnAtkPin.type = 'button';
+    btnAtkPin.className = 'war-btn orange';
+    btnAtkPin.textContent = wp ? `◎ Attack Pin (${Math.round(wp.wx)},${Math.round(wp.wz)})` : '◎ Attack Compass Pin';
+    btnAtkPin.disabled = targetUnitIds.length === 0 || !wp;
+    btnAtkPin.addEventListener('click', () => {
+      if (wp) dispatchArmyOrder('attack', { targetX: wp.wx, targetZ: wp.wz });
+    });
+
+    atkGrid.append(btnAtkMap, btnAtkNearest, btnAtkHq, btnAtkPin);
+    atkBlock.appendChild(atkGrid);
+    this.warArmyBodyEl.appendChild(atkBlock);
+
+    // 2c. Follow Player / Escort Order Block
+    const followBlock = document.createElement('div');
+    followBlock.className = 'war-block accent-lime';
+    followBlock.innerHTML = `<div class="war-block-head"><span>🏃 FOLLOW PLAYER (ESCORT)</span><span class="war-block-sub">DYNAMIC FORMATION</span></div>`;
+    const btnFollow = document.createElement('button');
+    btnFollow.type = 'button';
+    btnFollow.className = 'war-btn primary';
+    btnFollow.textContent = `🏃 FOLLOW ME — ESCORT RUNNER (${targetUnitIds.length} UNIT${targetUnitIds.length === 1 ? '' : 'S'})`;
+    btnFollow.disabled = targetUnitIds.length === 0;
+    btnFollow.addEventListener('click', () => {
+      dispatchArmyOrder('follow');
+    });
+    followBlock.appendChild(btnFollow);
+    this.warArmyBodyEl.appendChild(followBlock);
+
+    // 2d. Patrol Area Orders Block
+    const patrolBlock = document.createElement('div');
+    patrolBlock.className = 'war-block accent-teal';
+    patrolBlock.innerHTML = `<div class="war-block-head"><span>🛡 PATROL AREA ORDERS</span><span class="war-block-sub">RADIUS: ${this.warPatrolRadiusM}m</span></div>`;
+
+    const radiusRow = document.createElement('div');
+    radiusRow.className = 'war-btn-grid-3';
+    for (const rOpt of [
+      { r: 15, label: '15m TIGHT' },
+      { r: 25, label: '25m AREA' },
+      { r: 40, label: '40m WIDE' },
+    ]) {
+      const rb = document.createElement('button');
+      rb.type = 'button';
+      rb.className = `war-btn chip teal${this.warPatrolRadiusM === rOpt.r ? ' active' : ''}`;
+      rb.textContent = rOpt.label;
+      rb.addEventListener('click', () => {
+        this.warPatrolRadiusM = rOpt.r;
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+      });
+      radiusRow.appendChild(rb);
+    }
+    patrolBlock.appendChild(radiusRow);
+
+    const patrolBtnGrid = document.createElement('div');
+    patrolBtnGrid.className = 'war-btn-grid-3';
+    const btnPatrolMap = document.createElement('button');
+    btnPatrolMap.type = 'button';
+    btnPatrolMap.className = 'war-btn teal';
+    btnPatrolMap.textContent = '🗺 Pick Zone';
+    btnPatrolMap.disabled = targetUnitIds.length === 0;
+    btnPatrolMap.addEventListener('click', () => {
+      this.openMapForWarOrder('patrol', this.transport.getWorldState(), { patrolRadiusM: this.warPatrolRadiusM });
+    });
+
+    const btnPatrolMe = document.createElement('button');
+    btnPatrolMe.type = 'button';
+    btnPatrolMe.className = 'war-btn teal';
+    btnPatrolMe.textContent = '📍 Around Me';
+    btnPatrolMe.disabled = targetUnitIds.length === 0;
+    btnPatrolMe.addEventListener('click', () => {
+      dispatchArmyOrder('patrol', {
+        targetX: this.lastPlayerX,
+        targetZ: this.lastPlayerZ,
+        patrolRadius: this.warPatrolRadiusM,
+      });
+    });
+
+    const btnPatrolBase = document.createElement('button');
+    btnPatrolBase.type = 'button';
+    btnPatrolBase.className = 'war-btn teal';
+    btnPatrolBase.textContent = '🏠 Patrol Base';
+    btnPatrolBase.disabled = targetUnitIds.length === 0;
+    btnPatrolBase.addEventListener('click', () => {
+      const base = this.getPlayerBaseCenter(this.transport.getWorldState());
+      dispatchArmyOrder('patrol', {
+        targetX: base.x,
+        targetZ: base.z,
+        patrolRadius: this.warPatrolRadiusM,
+      });
+    });
+
+    patrolBtnGrid.append(btnPatrolMap, btnPatrolMe, btnPatrolBase);
+    patrolBlock.appendChild(patrolBtnGrid);
+    this.warArmyBodyEl.appendChild(patrolBlock);
+
+    // 2e. Hold Position Block
+    const holdBlock = document.createElement('div');
+    holdBlock.className = 'war-block accent-cyan';
+    holdBlock.innerHTML = `<div class="war-block-head"><span>⚓ HOLD POSITION / GUARD</span><span class="war-block-sub">NO CHASE</span></div>`;
+    const holdGrid = document.createElement('div');
+    holdGrid.className = 'war-btn-grid-2';
+
+    const btnHoldHere = document.createElement('button');
+    btnHoldHere.type = 'button';
+    btnHoldHere.className = 'war-btn cyan';
+    btnHoldHere.textContent = '⚓ Hold Current Spot';
+    btnHoldHere.disabled = targetUnitIds.length === 0;
+    btnHoldHere.addEventListener('click', () => {
+      dispatchArmyOrder('hold');
+    });
+
+    const btnHoldMap = document.createElement('button');
+    btnHoldMap.type = 'button';
+    btnHoldMap.className = 'war-btn cyan';
+    btnHoldMap.textContent = '🗺 Hold Point on Map';
+    btnHoldMap.disabled = targetUnitIds.length === 0;
+    btnHoldMap.addEventListener('click', () => {
+      this.openMapForWarOrder('hold', this.transport.getWorldState());
+    });
+    holdGrid.append(btnHoldHere, btnHoldMap);
+    holdBlock.appendChild(holdGrid);
+    this.warArmyBodyEl.appendChild(holdBlock);
+
+    // 2f. Live Friendly Unit Roster
+    const rosterBlock = document.createElement('div');
+    rosterBlock.className = 'war-block';
+    const filteredUnits =
+      this.warClassFilter === 'all' ? friendlyUnits : friendlyUnits.filter((u) => u.kind === this.warClassFilter);
+    rosterBlock.innerHTML = `<div class="war-block-head"><span>ACTIVE UNIT ROSTER</span><span class="war-block-sub">CLICK TO TOGGLE</span></div>`;
+
+    if (filteredUnits.length === 0) {
+      rosterBlock.innerHTML += `<div class="war-empty">No friendly combat units in this filter.<br/>Build a <strong>UF-01 Unit Fabricator Bay</strong> to manufacture SK-01, FG-02, SB-05 &amp; AM-08 units.</div>`;
+    } else {
+      const rosterList = document.createElement('div');
+      rosterList.className = 'war-list';
+      for (const u of filteredUnits) {
+        const spec = COMBAT_UNIT_SPECS[u.kind] ?? COMBAT_UNIT_SPECS.trooper;
+        const isSel = this.mapRenderer.selectedUnitIds.has(u.id);
+        const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
+        const distM = Math.round(Math.hypot(u.x - this.lastPlayerX, u.z - this.lastPlayerZ));
+        const modeTag =
+          u.orderMode === 'follow'
+            ? { cls: 'follow', txt: '🏃 FOLLOW' }
+            : u.orderMode === 'patrol'
+              ? { cls: 'patrol', txt: `🛡 PATROL ${Math.round(u.orderPatrolRadius ?? u.patrolRadius)}m` }
+              : u.orderMode === 'hold'
+                ? { cls: 'hold', txt: '⚓ HOLD' }
+                : u.orderMode === 'attack' || u.orderX !== undefined
+                  ? { cls: 'attack', txt: '⚔ ATTACK' }
+                  : { cls: '', txt: 'IDLE' };
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `war-unit-row${isSel ? ' selected' : ''}`;
+        row.style.borderLeftColor = spec.accentColor;
+        row.innerHTML = `
+          <div class="war-unit-meta">
+            <div class="war-unit-name">${isSel ? '☑ ' : '☐ '}${spec.code} • ${Math.round(u.hp)}/${u.maxHp} HP • ${distM}m</div>
+            <div class="war-unit-hpbar"><div class="war-unit-hpfill" style="width:${hpPct}%;background:${hpPct < 35 ? '#e62e4d' : spec.accentColor}"></div></div>
+          </div>
+          <span class="war-order-pill ${modeTag.cls}">${modeTag.txt}</span>
+        `;
+        row.addEventListener('click', () => {
+          if (this.mapRenderer.selectedUnitIds.has(u.id)) this.mapRenderer.selectedUnitIds.delete(u.id);
+          else this.mapRenderer.selectedUnitIds.add(u.id);
+          this.updateMapSquadButtons(this.mapRenderer.selectedUnitIds.size);
+          this.lastWarRoomSig = '';
+          this.renderWarRoom(this.transport.getWorldState());
+        });
+        rosterList.appendChild(row);
+      }
+      rosterBlock.appendChild(rosterList);
+    }
+    this.warArmyBodyEl.appendChild(rosterBlock);
+
+    // =========================================================================
+    // 3. COLUMN 2 — FIRE CONTROL (HT-155 ARTILLERY & MS-01 STRATEGIC MISSILES)
+    // =========================================================================
+    this.warFireBodyEl.innerHTML = '';
+
+    // 3a. HT-155 Heavy Artillery Block
+    const artyBlock = document.createElement('div');
+    artyBlock.className = 'war-block accent-orange';
+    artyBlock.innerHTML = `
+      <div class="war-block-head">
+        <span>🎯 HT-155 ARTILLERY BATTERIES</span>
+        <span class="war-block-sub">${readyBatteries.length}/${batteries.length} READY • ${ARTILLERY_MIN_RANGE_M}–${ARTILLERY_MAX_RANGE_M}m</span>
+      </div>
+    `;
+
+    // Salvo count selector
+    const salvoRow = document.createElement('div');
+    salvoRow.className = 'war-btn-grid-4';
+    for (const cnt of [1, 3, 5, 10]) {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = `war-btn chip orange${this.warArtySalvoCount === cnt ? ' active' : ''}`;
+      sb.textContent = `${cnt} RD${cnt === 1 ? '' : 'S'}`;
+      sb.addEventListener('click', () => {
+        this.warArtySalvoCount = cnt;
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+      });
+      salvoRow.appendChild(sb);
+    }
+    artyBlock.appendChild(salvoRow);
+
+    // Primary Artillery Fire Mission Buttons
+    const artyActions = document.createElement('div');
+    artyActions.className = 'war-btn-grid-2';
+
+    const btnArtyMap = document.createElement('button');
+    btnArtyMap.type = 'button';
+    btnArtyMap.className = 'war-btn orange';
+    btnArtyMap.textContent = `🎯 Target on Map (${this.warArtySalvoCount} rds)`;
+    btnArtyMap.disabled = readyBatteries.length === 0;
+    btnArtyMap.addEventListener('click', () => {
+      const curState = this.transport.getWorldState();
+      this.setRunnerHubTab('map', curState);
+      this.mapRenderer.setArtilleryTargetMode(true);
+      this.updateMapSquadButtons();
+      this.showToast(`🎯 Artillery Mode ON — Left-Click inside an orange HT-155 ring to fire ${this.warArtySalvoCount}-round salvo!`);
+    });
+
+    const btnArtyPin = document.createElement('button');
+    btnArtyPin.type = 'button';
+    btnArtyPin.className = 'war-btn orange';
+    btnArtyPin.textContent = wp ? `◎ Fire at Pin (${Math.round(wp.wx)},${Math.round(wp.wz)})` : '◎ Fire at Compass Pin';
+    btnArtyPin.disabled = readyBatteries.length === 0 || !wp;
+    btnArtyPin.addEventListener('click', () => {
+      if (!wp) return;
+      const res = this.transport.sendCommand({
+        type: 'ORDER_ARTILLERY_STRIKE',
+        playerId: this.transport.localPlayerId,
+        targetX: wp.wx,
+        targetZ: wp.wz,
+        salvoCount: this.warArtySalvoCount,
+      });
+      if (res.ok) audioEngine.play('sfx_map_waypoint');
+      if (res.message) this.showToast(res.message);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    const activeSalvosCount = batteries.filter((b) => (b.building.artillerySalvoRemaining ?? 0) > 0).length;
+    const allAutoOn = batteries.length > 0 && batteries.every((b) => b.building.artilleryAutoFire !== false);
+
+    const btnArtyAutoAll = document.createElement('button');
+    btnArtyAutoAll.type = 'button';
+    btnArtyAutoAll.className = `war-btn chip${allAutoOn ? ' active' : ''}`;
+    btnArtyAutoAll.textContent = allAutoOn ? 'Auto-Fire ALL: ON' : 'Auto-Fire ALL: OFF';
+    btnArtyAutoAll.disabled = batteries.length === 0;
+    btnArtyAutoAll.addEventListener('click', () => {
+      const nextAuto = !allAutoOn;
+      for (const bat of batteries) {
+        this.transport.sendCommand({
+          type: 'SET_ARTILLERY_MODE',
+          playerId: this.transport.localPlayerId,
+          gx: bat.building.gx,
+          gz: bat.building.gz,
+          autoFire: nextAuto,
+        });
+      }
+      this.showToast(`All ${batteries.length} HT-155 batteries set to ${nextAuto ? 'AUTO-FIRE ON' : 'MANUAL ONLY'}`);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    const btnArtyCease = document.createElement('button');
+    btnArtyCease.type = 'button';
+    btnArtyCease.className = 'war-btn chip crimson';
+    btnArtyCease.textContent = `🛑 Cease Fire (${activeSalvosCount})`;
+    btnArtyCease.disabled = activeSalvosCount === 0;
+    btnArtyCease.addEventListener('click', () => {
+      for (const bat of batteries) {
+        if ((bat.building.artillerySalvoRemaining ?? 0) > 0) {
+          this.transport.sendCommand({
+            type: 'SET_ARTILLERY_MODE',
+            playerId: this.transport.localPlayerId,
+            gx: bat.building.gx,
+            gz: bat.building.gz,
+            autoFire: bat.building.artilleryAutoFire !== false,
+            clearMission: true,
+          });
+        }
+      }
+      this.showToast('🛑 All active HT-155 artillery salvos cancelled');
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+
+    artyActions.append(btnArtyMap, btnArtyPin, btnArtyAutoAll, btnArtyCease);
+    artyBlock.appendChild(artyActions);
+
+    // Direct X/Z Artillery Fire Mission Row
+    const artyCoordRow = document.createElement('div');
+    artyCoordRow.className = 'war-coord-row';
+    const artyInX = document.createElement('input');
+    artyInX.type = 'number';
+    artyInX.className = 'war-coord-input';
+    artyInX.placeholder = 'X';
+    artyInX.value = this.warArtyCoordX;
+    artyInX.addEventListener('input', () => {
+      this.warArtyCoordX = artyInX.value;
+    });
+    const artyInZ = document.createElement('input');
+    artyInZ.type = 'number';
+    artyInZ.className = 'war-coord-input';
+    artyInZ.placeholder = 'Z';
+    artyInZ.value = this.warArtyCoordZ;
+    artyInZ.addEventListener('input', () => {
+      this.warArtyCoordZ = artyInZ.value;
+    });
+    const btnArtyCoordFire = document.createElement('button');
+    btnArtyCoordFire.type = 'button';
+    btnArtyCoordFire.className = 'war-btn orange';
+    btnArtyCoordFire.textContent = `FIRE ${this.warArtySalvoCount} RDS`;
+    btnArtyCoordFire.disabled = readyBatteries.length === 0;
+    btnArtyCoordFire.addEventListener('click', () => {
+      const tx = Number(this.warArtyCoordX);
+      const tz = Number(this.warArtyCoordZ);
+      if (!Number.isFinite(tx) || !Number.isFinite(tz) || this.warArtyCoordX.trim() === '' || this.warArtyCoordZ.trim() === '') {
+        this.showToast('Enter valid X and Z coordinates to fire artillery salvo');
+        return;
+      }
+      const res = this.transport.sendCommand({
+        type: 'ORDER_ARTILLERY_STRIKE',
+        playerId: this.transport.localPlayerId,
+        targetX: tx,
+        targetZ: tz,
+        salvoCount: this.warArtySalvoCount,
+      });
+      if (res.ok) audioEngine.play('sfx_map_waypoint');
+      if (res.message) this.showToast(res.message);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+    artyCoordRow.append(artyInX, artyInZ, btnArtyCoordFire);
+    artyBlock.appendChild(artyCoordRow);
+
+    // In-Range High-Value UESC Targets for HT-155
+    const inRangeArtyTargets = uescTargets
+      .map((t) => {
+        const batsInRange = readyBatteries.filter((bat) => {
+          const d = Math.hypot(t.x - bat.cx, t.z - bat.cz);
+          return d >= ARTILLERY_MIN_RANGE_M && d <= ARTILLERY_MAX_RANGE_M;
+        });
+        return { ...t, inRangeCount: batsInRange.length };
+      })
+      .filter((t) => t.inRangeCount > 0)
+      .slice(0, 4);
+
+    if (inRangeArtyTargets.length > 0) {
+      const tHead = document.createElement('div');
+      tHead.className = 'war-block-sub';
+      tHead.textContent = 'IN-RANGE HOSTILE TARGETS:';
+      artyBlock.appendChild(tHead);
+      for (const tgt of inRangeArtyTargets) {
+        const row = document.createElement('div');
+        row.className = 'war-target-row';
+        row.innerHTML = `<span class="war-target-name">${tgt.label} (${tgt.hpPct}% HP • ${tgt.inRangeCount} gun${tgt.inRangeCount === 1 ? '' : 's'})</span>`;
+        const fireBtn = document.createElement('button');
+        fireBtn.type = 'button';
+        fireBtn.className = 'war-btn chip orange';
+        fireBtn.textContent = `FIRE ${this.warArtySalvoCount}`;
+        fireBtn.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'ORDER_ARTILLERY_STRIKE',
+            playerId: this.transport.localPlayerId,
+            targetX: tgt.x,
+            targetZ: tgt.z,
+            salvoCount: this.warArtySalvoCount,
+          });
+          if (res.ok) audioEngine.play('sfx_map_waypoint');
+          if (res.message) this.showToast(res.message);
+          this.lastWarRoomSig = '';
+          this.renderWarRoom(this.transport.getWorldState());
+        });
+        row.appendChild(fireBtn);
+        artyBlock.appendChild(row);
+      }
+    }
+
+    // Per-Battery Roster
+    if (batteries.length === 0) {
+      artyBlock.innerHTML += `<div class="war-empty">No HT-155 Heavy Artillery Batteries built yet.<br/>Build an HT-155 (45 MW) &amp; belt 155mm Breach/Cluster/EMP shells.</div>`;
+    } else {
+      const batList = document.createElement('div');
+      batList.className = 'war-list';
+      batteries.forEach((bat, idx) => {
+        const b = bat.building;
+        const prof = getActiveArtilleryShellProfile(b);
+        const totalShells = getArtilleryTotalShells(b);
+        const salvoRem = b.artillerySalvoRemaining ?? 0;
+        const autoOn = b.artilleryAutoFire !== false;
+        const empSec = Math.ceil(b.empDisabledSec ?? 0);
+        const statusStr =
+          empSec > 0
+            ? `<span style="color:#38bdf8">EMP ${empSec}s</span>`
+            : b.powerStatus !== 'powered'
+              ? `<span style="color:#ff6b81">NO POWER</span>`
+              : !prof
+                ? `<span style="color:#fbbf24">NO SHELLS</span>`
+                : salvoRem > 0
+                  ? `<span style="color:#f97316">FIRING ${salvoRem} RDS</span>`
+                  : `<span style="color:#b8e617">READY</span>`;
+        const card = document.createElement('div');
+        card.className = 'war-asset-card';
+        card.innerHTML = `
+          <div class="war-asset-top">
+            <span>HT-155 #${idx + 1} (${Math.round(bat.cx)}, ${Math.round(bat.cz)})</span>
+            <span>${statusStr}</span>
+          </div>
+          <div class="war-asset-meta">
+            Shells: <strong>${totalShells}</strong> (${prof ? prof.label : 'Empty'}) • Fired: ${b.artilleryShotsFired ?? 0}
+            ${salvoRem > 0 && b.artilleryTargetX !== undefined && b.artilleryTargetZ !== undefined ? ` • Target (${Math.round(b.artilleryTargetX)}, ${Math.round(b.artilleryTargetZ)})` : ''}
+          </div>
+        `;
+        const bRow = document.createElement('div');
+        bRow.className = 'war-btn-row';
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = `war-btn chip${autoOn ? ' active' : ''}`;
+        autoBtn.textContent = autoOn ? 'Auto-Fire ON' : 'Manual Only';
+        autoBtn.addEventListener('click', () => {
+          this.transport.sendCommand({
+            type: 'SET_ARTILLERY_MODE',
+            playerId: this.transport.localPlayerId,
+            gx: b.gx,
+            gz: b.gz,
+            autoFire: !autoOn,
+          });
+          this.lastWarRoomSig = '';
+          this.renderWarRoom(this.transport.getWorldState());
+        });
+        bRow.appendChild(autoBtn);
+        if (salvoRem > 0) {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'war-btn chip crimson';
+          cBtn.textContent = 'Cancel Salvo';
+          cBtn.addEventListener('click', () => {
+            this.transport.sendCommand({
+              type: 'SET_ARTILLERY_MODE',
+              playerId: this.transport.localPlayerId,
+              gx: b.gx,
+              gz: b.gz,
+              autoFire: autoOn,
+              clearMission: true,
+            });
+            this.lastWarRoomSig = '';
+            this.renderWarRoom(this.transport.getWorldState());
+          });
+          bRow.appendChild(cBtn);
+        }
+        card.appendChild(bRow);
+        batList.appendChild(card);
+      });
+      artyBlock.appendChild(batList);
+    }
+    this.warFireBodyEl.appendChild(artyBlock);
+
+    // 3b. MS-01 Strategic Missile Silos Block
+    const siloBlock = document.createElement('div');
+    siloBlock.className = 'war-block accent-crimson';
+    siloBlock.innerHTML = `
+      <div class="war-block-head">
+        <span>🚀 MS-01 STRATEGIC MISSILE SILOS</span>
+        <span class="war-block-sub">${readySilos.length}/${silos.length} ARMED • MAP-WIDE</span>
+      </div>
+    `;
+
+    const siloTopActions = document.createElement('div');
+    siloTopActions.className = 'war-btn-grid-2';
+
+    const btnMsMap = document.createElement('button');
+    btnMsMap.type = 'button';
+    btnMsMap.className = 'war-btn crimson';
+    btnMsMap.textContent = `🚀 Target Strike on Map (${readySilos.length})`;
+    btnMsMap.disabled = readySilos.length === 0;
+    btnMsMap.addEventListener('click', () => {
+      const curState = this.transport.getWorldState();
+      this.setRunnerHubTab('map', curState);
+      this.mapRenderer.setMissileTargetMode(true);
+      this.updateMapSquadButtons();
+      this.showToast('🚀 Strategic Missile Targeting ON — Left-Click ANYWHERE on the map to launch ICBM!');
+    });
+
+    const addSafeMissileBtn = (btn: HTMLButtonElement, key: string, defaultLabel: string, tx: number, tz: number) => {
+      const armed = this.warArmedMissileKey === key;
+      btn.textContent = armed ? '☢ CONFIRM LAUNCH!' : defaultLabel;
+      btn.className = `war-btn ${armed ? 'crimson confirm-armed' : 'crimson'}`;
+      btn.addEventListener('click', () => {
+        if (this.warArmedMissileKey !== key) {
+          this.warArmedMissileKey = key;
+          this.lastWarRoomSig = '';
+          this.renderWarRoom(this.transport.getWorldState());
+          return;
+        }
+        this.warArmedMissileKey = null;
+        const res = this.transport.sendCommand({
+          type: 'LAUNCH_MISSILE',
+          playerId: this.transport.localPlayerId,
+          targetX: tx,
+          targetZ: tz,
+        });
+        if (res.ok) audioEngine.play('sfx_map_waypoint');
+        if (res.message) this.showToast(res.message);
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+      });
+    };
+
+    const btnMsPin = document.createElement('button');
+    btnMsPin.type = 'button';
+    btnMsPin.disabled = readySilos.length === 0 || !wp;
+    if (wp) {
+      addSafeMissileBtn(btnMsPin, 'pin', `◎ Strike Pin (${Math.round(wp.wx)},${Math.round(wp.wz)})`, wp.wx, wp.wz);
+    } else {
+      btnMsPin.className = 'war-btn crimson';
+      btnMsPin.textContent = '◎ Strike Compass Pin';
+    }
+    siloTopActions.append(btnMsMap, btnMsPin);
+    siloBlock.appendChild(siloTopActions);
+
+    // Direct X/Z ICBM Strike Row (with 2-click safety confirm)
+    const msCoordRow = document.createElement('div');
+    msCoordRow.className = 'war-coord-row';
+    const msInX = document.createElement('input');
+    msInX.type = 'number';
+    msInX.className = 'war-coord-input';
+    msInX.placeholder = 'X';
+    msInX.value = this.warMissileCoordX;
+    msInX.addEventListener('input', () => {
+      this.warMissileCoordX = msInX.value;
+      if (this.warArmedMissileKey === 'coord') this.warArmedMissileKey = null;
+    });
+    const msInZ = document.createElement('input');
+    msInZ.type = 'number';
+    msInZ.className = 'war-coord-input';
+    msInZ.placeholder = 'Z';
+    msInZ.value = this.warMissileCoordZ;
+    msInZ.addEventListener('input', () => {
+      this.warMissileCoordZ = msInZ.value;
+      if (this.warArmedMissileKey === 'coord') this.warArmedMissileKey = null;
+    });
+    const btnMsCoord = document.createElement('button');
+    btnMsCoord.type = 'button';
+    btnMsCoord.disabled = readySilos.length === 0;
+    const coordArmed = this.warArmedMissileKey === 'coord';
+    btnMsCoord.className = `war-btn ${coordArmed ? 'crimson confirm-armed' : 'crimson'}`;
+    btnMsCoord.textContent = coordArmed ? '☢ CONFIRM ICBM!' : 'LAUNCH AT X/Z';
+    btnMsCoord.addEventListener('click', () => {
+      const tx = Number(this.warMissileCoordX);
+      const tz = Number(this.warMissileCoordZ);
+      if (!Number.isFinite(tx) || !Number.isFinite(tz) || this.warMissileCoordX.trim() === '' || this.warMissileCoordZ.trim() === '') {
+        this.showToast('Enter valid X and Z coordinates for Strategic Missile Strike');
+        return;
+      }
+      if (this.warArmedMissileKey !== 'coord') {
+        this.warArmedMissileKey = 'coord';
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+        return;
+      }
+      this.warArmedMissileKey = null;
+      const res = this.transport.sendCommand({
+        type: 'LAUNCH_MISSILE',
+        playerId: this.transport.localPlayerId,
+        targetX: tx,
+        targetZ: tz,
+      });
+      if (res.ok) audioEngine.play('sfx_map_waypoint');
+      if (res.message) this.showToast(res.message);
+      this.lastWarRoomSig = '';
+      this.renderWarRoom(this.transport.getWorldState());
+    });
+    msCoordRow.append(msInX, msInZ, btnMsCoord);
+    siloBlock.appendChild(msCoordRow);
+
+    // High-Value Strategic Targets (2-click safety confirm)
+    const strategicTargets = uescTargets.filter((t) => t.priority >= 60).slice(0, 4);
+    if (strategicTargets.length > 0 && readySilos.length > 0) {
+      const stHead = document.createElement('div');
+      stHead.className = 'war-block-sub';
+      stHead.textContent = 'STRATEGIC PRIORITY TARGETS (2-CLICK SAFETY):';
+      siloBlock.appendChild(stHead);
+      for (const tgt of strategicTargets) {
+        const row = document.createElement('div');
+        row.className = 'war-target-row';
+        row.innerHTML = `<span class="war-target-name">${tgt.label} (${tgt.hpPct}% HP)</span>`;
+        const launchBtn = document.createElement('button');
+        launchBtn.type = 'button';
+        addSafeMissileBtn(launchBtn, `tgt:${tgt.id}`, 'ARM STRIKE', tgt.x, tgt.z);
+        launchBtn.classList.add('chip');
+        row.appendChild(launchBtn);
+        siloBlock.appendChild(row);
+      }
+    }
+
+    // Per-Silo Cards + Remote Warhead Switcher
+    if (silos.length === 0) {
+      siloBlock.innerHTML += `<div class="war-empty">No MS-01 Strategic Missile Silos built yet.<br/>Build an MS-01 (85 MW), pipe Rocket/Hyper Fuel &amp; belt warhead components.</div>`;
+    } else {
+      const siloList = document.createElement('div');
+      siloList.className = 'war-list';
+      silos.forEach((silo, idx) => {
+        const b = silo.building;
+        const wh = b.missileWarheadType ?? 'he';
+        const spec = MISSILE_WARHEAD_SPECS[wh];
+        const fuelM3 = getMissileSiloFuelM3(b);
+        const prepPct = b.missileReady
+          ? 100
+          : Math.min(99, Math.round((b.craftProgress / Math.max(0.1, MISSILE_PREP_TIME_SEC)) * 100));
+        const empSec = Math.ceil(b.empDisabledSec ?? 0);
+        const statusHtml =
+          empSec > 0
+            ? `<span style="color:#38bdf8">EMP ${empSec}s</span>`
+            : b.powerStatus !== 'powered'
+              ? `<span style="color:#ff6b81">NO POWER</span>`
+              : silo.ready
+                ? `<span style="color:#b8e617">🚀 ARMED</span>`
+                : `<span style="color:#fbbf24">PREP ${prepPct}%</span>`;
+
+        const card = document.createElement('div');
+        card.className = 'war-asset-card';
+        card.style.borderLeft = `3px solid ${spec.accentColor}`;
+        card.innerHTML = `
+          <div class="war-asset-top">
+            <span>MS-01 #${idx + 1} (${Math.round(silo.cx)}, ${Math.round(silo.cz)})</span>
+            <span>${statusHtml}</span>
+          </div>
+          <div class="war-asset-meta">
+            Payload: <strong style="color:${spec.accentColor}">${spec.name}</strong> • Fuel: ${fuelM3.toFixed(1)}/${MISSILE_FUEL_REQUIRED_M3} m³ • Fired: ${b.missilesLaunched ?? 0}
+          </div>
+        `;
+        const whRow = document.createElement('div');
+        whRow.className = 'war-btn-grid-3';
+        for (const wt of MISSILE_WARHEAD_ORDER) {
+          const ws = MISSILE_WARHEAD_SPECS[wt];
+          const wb = document.createElement('button');
+          wb.type = 'button';
+          wb.className = `war-btn chip${wt === wh ? ' active' : ''}`;
+          wb.style.borderLeft = `2px solid ${ws.accentColor}`;
+          wb.textContent = ws.code;
+          wb.title = `${ws.name}: ${ws.summary}`;
+          wb.addEventListener('click', () => {
+            const res = this.transport.sendCommand({
+              type: 'SET_MISSILE_WARHEAD',
+              playerId: this.transport.localPlayerId,
+              gx: b.gx,
+              gz: b.gz,
+              warheadType: wt,
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastWarRoomSig = '';
+            this.renderWarRoom(this.transport.getWorldState());
+          });
+          whRow.appendChild(wb);
+        }
+        card.appendChild(whRow);
+        siloList.appendChild(card);
+      });
+      siloBlock.appendChild(siloList);
+    }
+    this.warFireBodyEl.appendChild(siloBlock);
+
+    // =========================================================================
+    // 4. COLUMN 3 — WAR PRODUCTION (UF-01), DOME SHIELDS (SG-01) & IADS GRID
+    // =========================================================================
+    this.warDefenseBodyEl.innerHTML = '';
+
+    // 4a. UF-01 Unit Fabricator Bays Remote Production Control
+    const fabBlock = document.createElement('div');
+    fabBlock.className = 'war-block accent-lime';
+    fabBlock.innerHTML = `
+      <div class="war-block-head">
+        <span>🤖 UF-01 UNIT FABRICATORS</span>
+        <span class="war-block-sub">${fabricators.length} BAY${fabricators.length === 1 ? '' : 'S'}</span>
+      </div>
+    `;
+
+    if (fabricators.length === 0) {
+      fabBlock.innerHTML += `<div class="war-empty">No UF-01 Unit Fabricator Bays built yet.<br/>Build a UF-01 to automate robot army production.</div>`;
+    } else {
+      const fabList = document.createElement('div');
+      fabList.className = 'war-list';
+      fabricators.forEach((b, idx) => {
+        const bp: EnemyKind = b.unitBlueprintId ?? 'spider_bot';
+        const spec = COMBAT_UNIT_SPECS[bp];
+        const progPct = Math.min(100, Math.round((b.craftProgress / Math.max(0.1, spec.buildTimeSec)) * 100));
+        const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        const rallyX = Math.round(b.unitRallyX ?? c.cx);
+        const rallyZ = Math.round(b.unitRallyZ ?? c.cz);
+        const card = document.createElement('div');
+        card.className = 'war-asset-card';
+        card.innerHTML = `
+          <div class="war-asset-top">
+            <span>UF-01 #${idx + 1} • ${spec.code}</span>
+            <span style="color:${b.powerStatus === 'powered' ? '#b8e617' : '#ff6b81'}">${b.powerStatus === 'powered' ? `${progPct}%` : 'NO POWER'}</span>
+          </div>
+          <div class="war-unit-hpbar"><div class="war-unit-hpfill" style="width:${progPct}%;background:${spec.accentColor}"></div></div>
+          <div class="war-asset-meta">Rally: (${rallyX}, ${rallyZ}) • Build: ${spec.playerName}</div>
+        `;
+        const bpRow = document.createElement('div');
+        bpRow.className = 'war-btn-grid-4';
+        for (const kind of UNIT_BLUEPRINT_ORDER) {
+          const ks = COMBAT_UNIT_SPECS[kind];
+          const kb = document.createElement('button');
+          kb.type = 'button';
+          kb.className = `war-btn chip${kind === bp ? ' active' : ''}`;
+          kb.textContent = ks.code;
+          kb.title = `Switch bay to ${ks.playerName}`;
+          kb.addEventListener('click', () => {
+            const res = this.transport.sendCommand({
+              type: 'SET_UNIT_BLUEPRINT',
+              playerId: this.transport.localPlayerId,
+              gx: b.gx,
+              gz: b.gz,
+              unitKind: kind,
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastWarRoomSig = '';
+            this.renderWarRoom(this.transport.getWorldState());
+          });
+          bpRow.appendChild(kb);
+        }
+        const rallyRow = document.createElement('div');
+        rallyRow.className = 'war-btn-grid-2';
+        const btnRallyMe = document.createElement('button');
+        btnRallyMe.type = 'button';
+        btnRallyMe.className = 'war-btn chip teal';
+        btnRallyMe.textContent = '📍 Rally to Me';
+        btnRallyMe.addEventListener('click', () => {
+          const res = this.transport.sendCommand({
+            type: 'SET_UNIT_RALLY',
+            playerId: this.transport.localPlayerId,
+            gx: b.gx,
+            gz: b.gz,
+            rallyX: this.lastPlayerX,
+            rallyZ: this.lastPlayerZ,
+          });
+          if (res.message) this.showToast(res.message);
+          this.lastWarRoomSig = '';
+          this.renderWarRoom(this.transport.getWorldState());
+        });
+        const btnRallyMap = document.createElement('button');
+        btnRallyMap.type = 'button';
+        btnRallyMap.className = 'war-btn chip';
+        btnRallyMap.textContent = '🗺 Rally on Map';
+        btnRallyMap.addEventListener('click', () => {
+          this.openMapForWarOrder('rally', this.transport.getWorldState(), { rallyTile: { gx: b.gx, gz: b.gz } });
+        });
+        rallyRow.append(btnRallyMe, btnRallyMap);
+        card.append(bpRow, rallyRow);
+        fabList.appendChild(card);
+      });
+      fabBlock.appendChild(fabList);
+    }
+    this.warDefenseBodyEl.appendChild(fabBlock);
+
+    // 4b. SG-01 Dome Shield Generators Remote Power & Radius Control
+    const shieldBlock = document.createElement('div');
+    shieldBlock.className = 'war-block accent-teal';
+    const totalShieldMw = shields.reduce((s, sh) => s + computeShieldPowerMW(sh.targetRadiusM), 0);
+    shieldBlock.innerHTML = `
+      <div class="war-block-head">
+        <span>🛡 SG-01 DOME SHIELDS</span>
+        <span class="war-block-sub">${activeShields.length}/${shields.length} UP • ${totalShieldMw} MW</span>
+      </div>
+    `;
+
+    if (shields.length === 0) {
+      shieldBlock.innerHTML += `<div class="war-empty">No SG-01 Dome Shield Generators built yet.<br/>SG-01 blocks incoming fire, artillery &amp; missiles while allowing friendly fire outward.</div>`;
+    } else {
+      const shList = document.createElement('div');
+      shList.className = 'war-list';
+      shields.forEach((sh, idx) => {
+        const b = sh.building;
+        const maxHp = b.shieldMaxHp ?? computeShieldMaxHp(sh.targetRadiusM);
+        const curHp = Math.round(b.shieldHp ?? 0);
+        const hpPct = Math.max(0, Math.min(100, Math.round((curHp / Math.max(1, maxHp)) * 100)));
+        const mw = computeShieldPowerMW(sh.targetRadiusM);
+        const empSec = Math.ceil(b.empDisabledSec ?? 0);
+        const rebootSec = Math.ceil(b.shieldRebootSec ?? 0);
+        const stHtml =
+          empSec > 0
+            ? `<span style="color:#38bdf8">EMP ${empSec}s</span>`
+            : b.powerStatus !== 'powered'
+              ? `<span style="color:#ff6b81">NO POWER</span>`
+              : rebootSec > 0
+                ? `<span style="color:#fbbf24">REBOOT ${rebootSec}s</span>`
+                : `<span style="color:#15d4b6">ONLINE • ${sh.targetRadiusM}m</span>`;
+        const card = document.createElement('div');
+        card.className = 'war-asset-card';
+        card.innerHTML = `
+          <div class="war-asset-top">
+            <span>SG-01 #${idx + 1} (${mw} MW)</span>
+            <span>${stHtml}</span>
+          </div>
+          <div class="war-unit-hpbar"><div class="war-unit-hpfill" style="width:${hpPct}%;background:#15d4b6"></div></div>
+          <div class="war-asset-meta">Dome: ${curHp}/${maxHp} HP • Intercepted: ${b.shieldBlockedCount ?? 0}</div>
+        `;
+        const presetRow = document.createElement('div');
+        presetRow.className = 'war-btn-row';
+        for (const p of SHIELD_SIZE_PRESETS) {
+          const pb = document.createElement('button');
+          pb.type = 'button';
+          pb.className = `war-btn chip teal${sh.targetRadiusM === p.radiusM ? ' active' : ''}`;
+          pb.textContent = `${p.radiusM}m`;
+          pb.title = `${p.label}: ${p.radiusM}m dome (${computeShieldPowerMW(p.radiusM)} MW)`;
+          pb.addEventListener('click', () => {
+            const res = this.transport.sendCommand({
+              type: 'SET_SHIELD_RADIUS',
+              playerId: this.transport.localPlayerId,
+              gx: b.gx,
+              gz: b.gz,
+              radiusM: p.radiusM,
+            });
+            if (res.message) this.showToast(res.message);
+            this.lastWarRoomSig = '';
+            this.renderWarRoom(this.transport.getWorldState());
+          });
+          presetRow.appendChild(pb);
+        }
+        card.appendChild(presetRow);
+        shList.appendChild(card);
+      });
+      shieldBlock.appendChild(shList);
+    }
+    this.warDefenseBodyEl.appendChild(shieldBlock);
+
+    // 4c. IADS Air Defense, Turrets & Salvage Overview
+    const iadsBlock = document.createElement('div');
+    iadsBlock.className = 'war-block accent-cyan';
+    const armedCiws = ciwsList.filter(
+      (b) => b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0 && getActiveCiwsAmmoProfile(b) !== null
+    ).length;
+    const lowAmmoCiws = ciwsList.filter((b) => getCiwsTotalAmmo(b) < 25).length;
+    const armedTurrets = turrets.filter(
+      (b) => b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0 && getActiveTurretAmmoProfile(b) !== null
+    ).length;
+    const lowAmmoTurrets = turrets.filter((b) => getTurretTotalAmmo(b) < 20).length;
+    const damagedForts = Object.values(state.structures).filter(
+      (s) => (s.teamId ?? 'player') === myTeam && s.hp !== undefined && s.maxHp !== undefined && s.hp < s.maxHp
+    ).length;
+
+    const iadsBannerText =
+      onlineRadars.length > 0
+        ? `📡 RADAR DATA-LINK ACTIVE — CIWS ${CIWS_RADAR_RANGE_M}m ENGAGE • ${RADAR_AERIAL_DETECT_RANGE_M}m DETECT`
+        : `⚠ STANDALONE OPTICS — CIWS ${CIWS_RANGE_M}m (BUILD RD-01 FOR ${CIWS_RADAR_RANGE_M}m IADS)`;
+
+    iadsBlock.innerHTML = `
+      <div class="war-block-head">
+        <span>📡 IADS &amp; PERIMETER GRID</span>
+        <span class="war-block-sub">${damagedForts > 0 ? `${damagedForts} DMG FORTS` : 'NOMINAL'}</span>
+      </div>
+      <div class="war-asset-meta" style="color:${onlineRadars.length > 0 ? '#15d4b6' : '#fbbf24'};font-weight:700">${iadsBannerText}</div>
+      <div class="war-stat-grid">
+        <div class="war-stat-box">
+          <div class="war-stat-lbl">RD-01 RADARS</div>
+          <div class="war-stat-val" style="color:${onlineRadars.length > 0 ? '#15d4b6' : '#9aa4ae'}">${onlineRadars.length} / ${radars.length} ONLINE</div>
+        </div>
+        <div class="war-stat-box">
+          <div class="war-stat-lbl">CIWS-01 IADS</div>
+          <div class="war-stat-val" style="color:${armedCiws > 0 ? '#38bdf8' : '#9aa4ae'}">${armedCiws} / ${ciwsList.length} ARMED${lowAmmoCiws > 0 ? ` • <span style="color:#fbbf24">${lowAmmoCiws} LOW</span>` : ''}</div>
+        </div>
+        <div class="war-stat-box">
+          <div class="war-stat-lbl">DT-01 / DT-02 GUNS</div>
+          <div class="war-stat-val" style="color:${armedTurrets > 0 ? '#b8e617' : '#9aa4ae'}">${armedTurrets} / ${turrets.length} ARMED${lowAmmoTurrets > 0 ? ` • <span style="color:#fbbf24">${lowAmmoTurrets} LOW</span>` : ''}</div>
+        </div>
+        <div class="war-stat-box">
+          <div class="war-stat-lbl">50% SALVAGE DROPS</div>
+          <div class="war-stat-val" style="color:${salvageCrates.length > 0 ? '#fbbf24' : '#9aa4ae'}">${salvageCrates.length} CRATE${salvageCrates.length === 1 ? '' : 'S'}</div>
+        </div>
+      </div>
+    `;
+
+    if (salvageCrates.length > 0) {
+      const btnPinSalvage = document.createElement('button');
+      btnPinSalvage.type = 'button';
+      btnPinSalvage.className = 'war-btn chip primary';
+      btnPinSalvage.textContent = `◎ Pin Nearest 50% Salvage Crate (${salvageCrates.length})`;
+      btnPinSalvage.addEventListener('click', () => {
+        let best = salvageCrates[0];
+        let bestD = Infinity;
+        for (const sc of salvageCrates) {
+          const d = Math.hypot(sc.x - this.lastPlayerX, sc.z - this.lastPlayerZ);
+          if (d < bestD) {
+            bestD = d;
+            best = sc;
+          }
+        }
+        const nextWp: MapWaypoint = {
+          wx: best.x,
+          wz: best.z,
+          label: `SLV-50 Salvage (${best.sourceBuildingName})`,
+          color: '#fbbf24',
+        };
+        this.worldMap.setWaypoint(nextWp);
+        this.onMapWaypointChanged(nextWp);
+        this.showToast(`◎ Pinned nearest 50% Salvage Crate (${Math.round(bestD)}m away)`);
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(this.transport.getWorldState());
+      });
+      iadsBlock.appendChild(btnPinSalvage);
+    }
+
+    this.warDefenseBodyEl.appendChild(iadsBlock);
+
+    // Preserve scroll offsets across live refreshes
+    this.warArmyBodyEl.scrollTop = prevArmyScroll;
+    this.warFireBodyEl.scrollTop = prevFireScroll;
+    this.warDefenseBodyEl.scrollTop = prevDefScroll;
   }
 
   public toggleDirectoryModal(state: WorldState): void {
@@ -2675,6 +4130,8 @@ export class GameUI {
     } else if (this.craftOpen) {
       if (this.activeHubTab === 'map') {
         this.renderMapSidebar();
+      } else if (this.activeHubTab === 'war') {
+        this.renderWarRoom(state);
       } else if (this.activeHubTab === 'milestones' || this.activeHubTab === 'manual' || this.activeHubTab === 'saves') {
         this.updateTerminalProgressBadges(state);
       } else {
@@ -7505,6 +8962,17 @@ export class GameUI {
     this.fieldManualUnreadEl.textContent = String(unread);
     this.fieldManualUnreadEl.classList.toggle('hidden', unread === 0);
     this.fieldManualBtnEl.classList.toggle('has-unread', unread > 0);
+
+    // Live War Room tab badge: active friendly army count + armed silos
+    const friendlyUnits = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'player').length;
+    const readySilos = getActiveMissileSilos(state, 'player').filter((s) => s.ready).length;
+    const airborne = (state.strategicMissiles?.length ?? 0) + (state.artilleryShells?.length ?? 0);
+    this.hubWarBadgeEl.textContent =
+      airborne > 0
+        ? `⚡ ${airborne}`
+        : readySilos > 0
+          ? `${friendlyUnits} • 🚀${readySilos}`
+          : String(friendlyUnits);
   }
 
   /** Adapts KB/M key hints inside guide text & objective tasks into Xbox Controller prompts when using a gamepad. */

@@ -102,6 +102,8 @@ export interface MapLayerVisibility {
   contours: boolean;
 }
 
+export type MapWarOrderTargetMode = null | 'attack' | 'patrol' | 'hold' | 'rally';
+
 export interface MapHoverInfo {
   screenX: number;
   screenY: number;
@@ -211,8 +213,14 @@ export class WorldMapRenderer {
   public missileTargetMode = false;
   public devSummonMode = false;
   public devSummonLabel = '';
+  public warOrderTargetMode: MapWarOrderTargetMode = null;
+  public warOrderPatrolRadiusM = 24;
+  public warOrderLabel = '';
+  private hoverCursorScreen: { sx: number; sy: number } | null = null;
   private onDevSummonOrdered?: (wx: number, wz: number) => void;
   private onDevSummonModeChange?: (enabled: boolean) => void;
+  private onWarOrderPicked?: (mode: Exclude<MapWarOrderTargetMode, null>, wx: number, wz: number) => void;
+  private onWarOrderModeChange?: (mode: MapWarOrderTargetMode) => void;
   private orderPulse: { wx: number; wz: number; startedAt: number } | null = null;
   private artilleryPulse: { wx: number; wz: number; startedAt: number } | null = null;
   private missilePulse: { wx: number; wz: number; startedAt: number } | null = null;
@@ -256,11 +264,52 @@ export class WorldMapRenderer {
     this.onDevSummonModeChange = onModeChange;
   }
 
+  public setWarOrderCallbacks(
+    onPicked: (mode: Exclude<MapWarOrderTargetMode, null>, wx: number, wz: number) => void,
+    onModeChange?: (mode: MapWarOrderTargetMode) => void
+  ): void {
+    this.onWarOrderPicked = onPicked;
+    this.onWarOrderModeChange = onModeChange;
+  }
+
+  public setWarOrderTargetMode(
+    mode: MapWarOrderTargetMode,
+    opts?: { patrolRadiusM?: number; label?: string }
+  ): void {
+    this.warOrderTargetMode = mode;
+    if (opts?.patrolRadiusM !== undefined) {
+      this.warOrderPatrolRadiusM = Math.max(10, Math.min(60, Math.round(opts.patrolRadiusM)));
+    }
+    this.warOrderLabel = opts?.label ?? '';
+    if (mode !== null) {
+      if (this.boxSelectMode) this.boxSelectMode = false;
+      if (this.devSummonMode) {
+        this.devSummonMode = false;
+        this.onDevSummonModeChange?.(false);
+      }
+      if (this.artilleryTargetMode) {
+        this.artilleryTargetMode = false;
+        this.onArtilleryModeChange?.(false);
+      }
+      if (this.missileTargetMode) {
+        this.missileTargetMode = false;
+        this.onMissileModeChange?.(false);
+      }
+    }
+    this.canvas.style.cursor = 'crosshair';
+    this.onWarOrderModeChange?.(mode);
+    this.redrawImmediate();
+  }
+
   public setDevSummonMode(enabled: boolean, label = ''): void {
     this.devSummonMode = enabled;
     this.devSummonLabel = label;
     if (enabled) {
       if (this.boxSelectMode) this.boxSelectMode = false;
+      if (this.warOrderTargetMode !== null) {
+        this.warOrderTargetMode = null;
+        this.onWarOrderModeChange?.(null);
+      }
       if (this.artilleryTargetMode) {
         this.artilleryTargetMode = false;
         this.onArtilleryModeChange?.(false);
@@ -277,6 +326,10 @@ export class WorldMapRenderer {
 
   public setBoxSelectMode(enabled: boolean): void {
     this.boxSelectMode = enabled;
+    if (enabled && this.warOrderTargetMode !== null) {
+      this.warOrderTargetMode = null;
+      this.onWarOrderModeChange?.(null);
+    }
     if (enabled && this.devSummonMode) {
       this.devSummonMode = false;
       this.onDevSummonModeChange?.(false);
@@ -294,6 +347,10 @@ export class WorldMapRenderer {
 
   public setArtilleryTargetMode(enabled: boolean): void {
     this.artilleryTargetMode = enabled;
+    if (enabled && this.warOrderTargetMode !== null) {
+      this.warOrderTargetMode = null;
+      this.onWarOrderModeChange?.(null);
+    }
     if (enabled && this.devSummonMode) {
       this.devSummonMode = false;
       this.onDevSummonModeChange?.(false);
@@ -312,6 +369,10 @@ export class WorldMapRenderer {
 
   public setMissileTargetMode(enabled: boolean): void {
     this.missileTargetMode = enabled;
+    if (enabled && this.warOrderTargetMode !== null) {
+      this.warOrderTargetMode = null;
+      this.onWarOrderModeChange?.(null);
+    }
     if (enabled && this.devSummonMode) {
       this.devSummonMode = false;
       this.onDevSummonModeChange?.(false);
@@ -385,6 +446,10 @@ export class WorldMapRenderer {
 
       if (e.button === 2) {
         e.preventDefault();
+        if (this.warOrderTargetMode !== null) {
+          this.setWarOrderTargetMode(null);
+          return;
+        }
         if (this.devSummonMode) {
           this.setDevSummonMode(false);
           return;
@@ -476,6 +541,7 @@ export class WorldMapRenderer {
       }
 
       if (e.target !== this.canvas) {
+        this.hoverCursorScreen = null;
         this.onHoverChange(null);
         return;
       }
@@ -483,8 +549,12 @@ export class WorldMapRenderer {
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+        this.hoverCursorScreen = { sx, sy };
         const hover = this.hitTest(sx, sy, rect.width, rect.height);
         this.onHoverChange(hover);
+        if (this.warOrderTargetMode !== null) {
+          this.redrawImmediate();
+        }
       }
     });
 
@@ -2559,6 +2629,9 @@ export class WorldMapRenderer {
     }
 
     // 3. Live Combat Units: Active-team units ALWAYS visible; opposing units visible in Radar coverage, within 68m, or in Dev Summon/UESC Sandbox view
+    const drawnPatrolZones = new Set<string>();
+    const pxPerMeterForOrders = this.getPixelsPerMeter(viewW, viewH);
+    const playerScreenPos = this.worldToScreen(playerX, playerZ, viewW, viewH);
     for (const u of Object.values(state.enemies)) {
       const team = getUnitTeam(u);
       const isFriendly = team === 'player';
@@ -2577,10 +2650,59 @@ export class WorldMapRenderer {
 
       if (isFriendly) {
         const isSelected = this.selectedUnitIds.has(u.id);
+        // Draw active Patrol Area perimeter ring (deduplicated per center+radius)
+        if (u.orderMode === 'patrol') {
+          const pRad = Math.max(10, u.orderPatrolRadius ?? u.patrolRadius ?? 24);
+          const pzKey = `${Math.round(u.homeX / 2)},${Math.round(u.homeZ / 2)},${Math.round(pRad)}`;
+          if (!drawnPatrolZones.has(pzKey)) {
+            drawnPatrolZones.add(pzKey);
+            const ctr = this.worldToScreen(u.homeX, u.homeZ, viewW, viewH);
+            const rPx = pRad * pxPerMeterForOrders;
+            ctx.fillStyle = 'rgba(21, 212, 182, 0.08)';
+            ctx.beginPath();
+            ctx.arc(ctr.sx, ctr.sy, rPx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(21, 212, 182, 0.72)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.arc(ctr.sx, ctr.sy, rPx, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(21, 212, 182, 0.9)';
+            ctx.font = 'bold 9px Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(`PATROL ${Math.round(pRad)}m`, ctr.sx, ctr.sy - rPx - 4);
+          }
+        } else if (u.orderMode === 'follow') {
+          // Subtle Acid-Lime escort tether toward player
+          ctx.strokeStyle = isSelected ? 'rgba(184, 230, 23, 0.65)' : 'rgba(184, 230, 23, 0.28)';
+          ctx.lineWidth = isSelected ? 1.5 : 1.0;
+          ctx.setLineDash([2, 4]);
+          ctx.beginPath();
+          ctx.moveTo(p.sx, p.sy);
+          ctx.lineTo(playerScreenPos.sx, playerScreenPos.sy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (u.orderMode === 'hold') {
+          // Cyan hold-position anchor ticks
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, 9.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         // Draw active order vector if marching to a waypoint
         if (u.orderX !== undefined && u.orderZ !== undefined) {
           const dest = this.worldToScreen(u.orderX, u.orderZ, viewW, viewH);
-          ctx.strokeStyle = isSelected ? 'rgba(184, 230, 23, 0.88)' : 'rgba(184, 230, 23, 0.52)';
+          const isAtk = u.orderMode === 'attack' || !u.orderMode;
+          ctx.strokeStyle = isAtk
+            ? isSelected
+              ? 'rgba(249, 115, 22, 0.92)'
+              : 'rgba(249, 115, 22, 0.52)'
+            : isSelected
+              ? 'rgba(21, 212, 182, 0.88)'
+              : 'rgba(21, 212, 182, 0.48)';
           ctx.lineWidth = isSelected ? 1.8 : 1.2;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
@@ -2588,9 +2710,9 @@ export class WorldMapRenderer {
           ctx.lineTo(dest.sx, dest.sy);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = '#b8e617';
+          ctx.fillStyle = isAtk ? '#f97316' : '#15d4b6';
           ctx.beginPath();
-          ctx.arc(dest.sx, dest.sy, 2.4, 0, Math.PI * 2);
+          ctx.arc(dest.sx, dest.sy, 2.6, 0, Math.PI * 2);
           ctx.fill();
         }
         const unitRad =
@@ -2707,6 +2829,62 @@ export class WorldMapRenderer {
         ctx.stroke();
       } else if (age > 1.6) {
         this.missilePulse = null;
+      }
+    }
+
+    // 4d. Live Cursor Preview Ring when placing a War Room Attack / Patrol / Hold / Rally order
+    if (this.warOrderTargetMode !== null && this.hoverCursorScreen) {
+      const { sx, sy } = this.hoverCursorScreen;
+      const pxPerM = this.getPixelsPerMeter(viewW, viewH);
+      if (this.warOrderTargetMode === 'patrol') {
+        const rPx = this.warOrderPatrolRadiusM * pxPerM;
+        ctx.fillStyle = 'rgba(21, 212, 182, 0.14)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#15d4b6';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#15d4b6';
+        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`CLICK TO SET PATROL (${this.warOrderPatrolRadiusM}m)`, sx, sy - rPx - 6);
+      } else {
+        const accent =
+          this.warOrderTargetMode === 'attack'
+            ? '#f97316'
+            : this.warOrderTargetMode === 'hold'
+              ? '#38bdf8'
+              : '#b8e617';
+        const tag =
+          this.warOrderTargetMode === 'attack'
+            ? 'CLICK TO ATTACK-MOVE'
+            : this.warOrderTargetMode === 'hold'
+              ? 'CLICK TO HOLD POSITION'
+              : 'CLICK TO SET UF-01 RALLY';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(sx - 20, sy);
+        ctx.lineTo(sx - 7, sy);
+        ctx.moveTo(sx + 7, sy);
+        ctx.lineTo(sx + 20, sy);
+        ctx.moveTo(sx, sy - 20);
+        ctx.lineTo(sx, sy - 7);
+        ctx.moveTo(sx, sy + 7);
+        ctx.lineTo(sx, sy + 20);
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(tag, sx, sy - 22);
       }
     }
 
@@ -2975,6 +3153,32 @@ export class WorldMapRenderer {
   }
 
   private handleMapClick(sx: number, sy: number, viewW: number, viewH: number, shiftHeld = false): void {
+    // -2. Active War Room Order Target Picker (Attack / Patrol Area / Hold Position / UF-01 Rally)!
+    if (this.warOrderTargetMode !== null && this.onWarOrderPicked) {
+      let { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
+      if (this.warOrderTargetMode === 'attack' && this.lastWorldState) {
+        for (const b of Object.values(this.lastWorldState.buildings)) {
+          if ((b.teamId ?? 'player') !== 'uesc') continue;
+          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+          const bp = this.worldToScreen(c.cx, c.cz, viewW, viewH);
+          if (Math.hypot(bp.sx - sx, bp.sy - sy) <= 22) {
+            wx = c.cx;
+            wz = c.cz;
+            break;
+          }
+        }
+      }
+      const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
+      const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+      const pickedMode = this.warOrderTargetMode;
+      this.orderPulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+      this.warOrderTargetMode = null;
+      this.onWarOrderModeChange?.(null);
+      this.onWarOrderPicked(pickedMode, clampedX, clampedZ);
+      this.redrawImmediate();
+      return;
+    }
+
     // -1. Active Dev Sandbox UESC Summon Location Picker!
     if (this.devSummonMode && this.onDevSummonOrdered) {
       const { wx, wz } = this.screenToWorld(sx, sy, viewW, viewH);
