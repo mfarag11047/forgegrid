@@ -5498,3 +5498,339 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+   SAT-07 LIVE ORBITAL RECON SATELLITE VIEW (TIER 7 UPGRADE)
+   ========================================================================= */
+#game-canvas.sat-flir {
+  filter: saturate(0.28) contrast(1.42) brightness(0.95) hue-rotate(82deg);
+}
+
+.map-ctrl-btn.sat-launch-btn {
+  border-color: rgba(21, 212, 182, 0.65);
+  color: #7bf4e2;
+  background: rgba(21, 212, 182, 0.14);
+}
+
+.map-ctrl-btn.sat-launch-btn:hover {
+  background: rgba(21, 212, 182, 0.28);
+  border-color: #15d4b6;
+  color: #ffffff;
+}
+
+.map-ctrl-btn.sat-launch-btn.locked {
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.sat-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: auto;
+  user-select: none;
+  overflow: hidden;
+  cursor: crosshair;
+  font-family: Consolas, monospace;
+}
+
+.sat-hud.hidden {
+  display: none;
+}
+
+.sat-hud.dragging {
+  cursor: grabbing;
+}
+
+.sat-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sat-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(21, 212, 182, 0.03) 0px,
+    rgba(21, 212, 182, 0.03) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+.sat-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  box-shadow: inset 0 0 95px rgba(8, 12, 18, 0.68), inset 0 0 0 2px rgba(21, 212, 182, 0.25);
+}
+
+.sat-topbar {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(13, 18, 26, 0.88);
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  border-top: 3px solid #15d4b6;
+  border-radius: 2px;
+  padding: 6px 10px;
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.sat-top-left,
+.sat-top-jumps,
+.sat-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sat-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 2px;
+  background: rgba(21, 212, 182, 0.18);
+  border: 1px solid #15d4b6;
+  color: #7bf4e2;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.sat-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b8e617;
+  box-shadow: 0 0 8px #b8e617;
+  animation: satPulseDot 1.2s ease-in-out infinite;
+}
+
+@keyframes satPulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+.sat-meta-pill {
+  padding: 3px 7px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(236, 239, 242, 0.16);
+  color: #dbe4ee;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sat-meta-pill.accent {
+  color: #b8e617;
+  border-color: rgba(184, 230, 23, 0.45);
+}
+
+.sat-meta-pill.teal {
+  color: #15d4b6;
+  border-color: rgba(21, 212, 182, 0.45);
+}
+
+.sat-meta-pill.crimson {
+  color: #ff8093;
+  border-color: rgba(230, 46, 77, 0.5);
+  background: rgba(230, 46, 77, 0.14);
+}
+
+.sat-btn,
+.sat-mode-btn,
+.sat-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 2px;
+  border: 1px solid rgba(236, 239, 242, 0.22);
+  background: rgba(20, 27, 38, 0.9);
+  color: #e2e8f0;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.sat-btn:hover,
+.sat-mode-btn:hover,
+.sat-chip-btn:hover {
+  background: rgba(184, 230, 23, 0.18);
+  border-color: #b8e617;
+  color: #ffffff;
+}
+
+.sat-btn.active,
+.sat-mode-btn.active,
+.sat-chip-btn.active {
+  background: rgba(184, 230, 23, 0.26);
+  border-color: #b8e617;
+  color: #f3ffad;
+  box-shadow: inset 0 -2px 0 #b8e617;
+}
+
+.sat-btn.teal,
+.sat-mode-btn.teal {
+  border-color: rgba(21, 212, 182, 0.55);
+  color: #7bf4e2;
+}
+
+.sat-btn.teal.active,
+.sat-mode-btn.teal.active,
+.sat-btn.teal:hover,
+.sat-mode-btn.teal:hover {
+  background: rgba(21, 212, 182, 0.28);
+  border-color: #15d4b6;
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 #15d4b6;
+}
+
+.sat-btn.orange,
+.sat-mode-btn.orange {
+  border-color: rgba(249, 115, 22, 0.6);
+  color: #fdba74;
+}
+
+.sat-btn.orange.active,
+.sat-mode-btn.orange.active,
+.sat-btn.orange:hover,
+.sat-mode-btn.orange:hover {
+  background: rgba(249, 115, 22, 0.32);
+  border-color: #f97316;
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 #f97316;
+}
+
+.sat-btn.crimson,
+.sat-mode-btn.crimson {
+  border-color: rgba(230, 46, 77, 0.65);
+  color: #ff99aa;
+}
+
+.sat-btn.crimson.active,
+.sat-mode-btn.crimson.active,
+.sat-btn.crimson:hover,
+.sat-mode-btn.crimson:hover {
+  background: rgba(230, 46, 77, 0.36);
+  border-color: #e62e4d;
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 #e62e4d;
+}
+
+.sat-btn.crimson.confirm-armed {
+  background: #e62e4d;
+  border-color: #ffccd5;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(230, 46, 77, 0.7);
+}
+
+.sat-bottombar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(13, 18, 26, 0.9);
+  border: 1px solid rgba(236, 239, 242, 0.24);
+  border-bottom: 3px solid #b8e617;
+  border-radius: 2px;
+  padding: 7px 10px;
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.sat-mode-group,
+.sat-bottom-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sat-salvo-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  background: rgba(249, 115, 22, 0.12);
+  border: 1px solid rgba(249, 115, 22, 0.45);
+  border-radius: 2px;
+}
+
+.sat-salvo-chips.hidden {
+  display: none;
+}
+
+.sat-chip-btn {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+.sat-controls-hint {
+  font-size: 10px;
+  color: #9aa7b8;
+  letter-spacing: 0.03em;
+}
+
+.sat-controls-hint strong {
+  color: #eceff2;
+}
+
+.sat-missile-confirm {
+  position: absolute;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(28, 12, 18, 0.95);
+  border: 1px solid #e62e4d;
+  border-top: 3px solid #e62e4d;
+  border-radius: 2px;
+  padding: 8px 14px;
+  color: #ffccd5;
+  font-size: 11.5px;
+  font-weight: 800;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.sat-missile-confirm.hidden {
+  display: none;
+}

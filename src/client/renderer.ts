@@ -946,6 +946,14 @@ export class WorldRenderer {
   private itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private thumbnailCache = new Map<BuildingType, string>();
   private beltSurfaceTexByTier: Record<BeltBuildingType, THREE.CanvasTexture>;
+  public satelliteMode = false;
+  public satelliteTargetX = 0;
+  public satelliteTargetZ = 0;
+  public satelliteAltitude = 120;
+  private satProjScratch = new THREE.Vector3();
+  private satRaycaster = new THREE.Raycaster();
+  private satNdcScratch = new THREE.Vector2();
+  private satGroundPtScratch = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
@@ -1600,6 +1608,22 @@ export class WorldRenderer {
     this.sceneBgColor.copy(this.sceneFog.color);
     this.sceneFog.density += (targetFogDensity - this.sceneFog.density) * blendRate;
 
+    // Orbital Satellite Recon Optics: cut ground haze so top-down 3D imagery stays razor-sharp from 42m–240m altitude!
+    if (this.satelliteMode) {
+      this.sceneFog.density = 0.0012;
+      this.sunLight.color.copy(WorldRenderer.ATMO_SUN_OPEN);
+      this.sunLight.intensity = 1.88;
+      this.hemiLight.color.copy(WorldRenderer.ATMO_SKY_OPEN);
+      this.hemiLight.groundColor.copy(WorldRenderer.ATMO_GROUND_OPEN);
+      this.hemiLight.intensity = 0.96;
+      this.rimLight.intensity = 0.42;
+      this.scene.environmentIntensity = 0.78;
+      this.renderer.toneMappingExposure = 1.06;
+      this.playerFillLight.intensity = 0;
+      this.underwaterBlend = 0;
+      return;
+    }
+
     // 3. Modulate filtered sunlight, shadow hemisphere, IBL, exposure & close-range suit fill
     this.atmoSunScratch.copy(WorldRenderer.ATMO_SUN_OPEN).lerp(WorldRenderer.ATMO_SUN_CANOPY, c * canopyShadeMul);
     this.sunLight.color.copy(this.atmoSunScratch);
@@ -2080,12 +2104,27 @@ export class WorldRenderer {
       tex.offset.y = -(timeSec * getBeltSpeedTilesPerSec(bt)) % 1;
     }
 
-    // Keep directional sunlight shadow frustum & infinite skybox centered around player across the entire 1.5 km map
+    // Keep directional sunlight shadow frustum & infinite skybox centered around player (or satellite ground center)
     const snapX = Math.round(this.camera.position.x / 2) * 2;
     const snapZ = Math.round(this.camera.position.z / 2) * 2;
-    const snapY = Math.round(this.camera.position.y / 2) * 2;
-    this.sunLight.target.position.set(snapX, snapY, snapZ);
-    this.sunLight.position.set(snapX + 48, snapY + 33, snapZ - 30);
+    if (this.satelliteMode) {
+      const groundY = Math.round(Math.max(0, getTerrainHeight(snapX, snapZ)) / 2) * 2;
+      this.sunLight.target.position.set(snapX, groundY, snapZ);
+      this.sunLight.position.set(snapX + 86, groundY + 128, snapZ - 54);
+      const shadowHalf = Math.max(76, Math.min(185, Math.round(this.satelliteAltitude * 0.82)));
+      if (Math.abs(this.sunLight.shadow.camera.right - shadowHalf) >= 4) {
+        this.sunLight.shadow.camera.left = -shadowHalf;
+        this.sunLight.shadow.camera.right = shadowHalf;
+        this.sunLight.shadow.camera.top = shadowHalf;
+        this.sunLight.shadow.camera.bottom = -shadowHalf;
+        this.sunLight.shadow.camera.far = 380;
+        this.sunLight.shadow.camera.updateProjectionMatrix();
+      }
+    } else {
+      const snapY = Math.round(this.camera.position.y / 2) * 2;
+      this.sunLight.target.position.set(snapX, snapY, snapZ);
+      this.sunLight.position.set(snapX + 48, snapY + 33, snapZ - 30);
+    }
     if (this.skyGroup) {
       this.skyGroup.position.set(this.camera.position.x, 0, this.camera.position.z);
     }
@@ -2099,12 +2138,13 @@ export class WorldRenderer {
     this.updateAtmosphere(state, syncDt);
 
     // 1. Sync resource nodes (solid mineral deposits & ground liquid/gas fissures + frustum culled)
+    const nodeVisRange = this.satelliteMode ? 290 : 165;
     for (const [key, node] of Object.entries(state.nodes)) {
       let mesh = this.nodeMeshes.get(key);
       const wx = node.gx * TILE_SIZE;
       const wz = node.gz * TILE_SIZE;
       const dist = Math.hypot(wx - this.camera.position.x, wz - this.camera.position.z);
-      if (!mesh && dist <= 165) {
+      if (!mesh && dist <= nodeVisRange) {
         mesh = this.createNodeMesh(node);
         mesh.position.set(wx, getTerrainHeight(wx, wz), wz);
         mesh.userData.tile = { gx: node.gx, gz: node.gz };
@@ -2113,7 +2153,7 @@ export class WorldRenderer {
       }
       if (mesh) {
         this.floraSphere.set(mesh.position, 3.6);
-        mesh.visible = dist <= 165 && viewFrustum.intersectsSphere(this.floraSphere);
+        mesh.visible = dist <= nodeVisRange && viewFrustum.intersectsSphere(this.floraSphere);
 
         // Animate liquid seepage swell / surface ripples, crude oil spurt geyser, or gas vent mist rings
         const fluidAnim = mesh.userData.fluidAnim as
@@ -2443,7 +2483,7 @@ export class WorldRenderer {
       // Distance + frustum visibility culling for buildings so distant factories cost 0 GPU draw calls
       // Keep the colossal 44m Orbital DCON megastructure visible from anywhere across the Tau Ceti basin!
       const bDist = Math.hypot(bwx - this.camera.position.x, bwz - this.camera.position.z);
-      const bVisRange = b.type === 'orbital_uplink' ? 1450 : 225;
+      const bVisRange = b.type === 'orbital_uplink' ? 1450 : this.satelliteMode ? 340 : 225;
       const bVis = bDist <= bVisRange;
       entry.group.visible = bVis;
       if (!bVis) continue;
@@ -4700,6 +4740,93 @@ export class WorldRenderer {
       const edgeFade = Math.sin(t * Math.PI);
       orb.scale.setScalar(0.55 + edgeFade * 0.75);
     }
+  }
+
+  /**
+   * Switches the live Three.js camera between First-Person Runner view and Top-Down SAT-07 Orbital Recon Satellite feed.
+   * North (-Z) aligns strictly UP on screen to match the 02 Tactical Map.
+   */
+  public setSatelliteCamera(active: boolean, targetX = 0, targetZ = 0, altitude = 120): void {
+    if (active) {
+      const wasActive = this.satelliteMode;
+      this.satelliteMode = true;
+      this.satelliteTargetX = targetX;
+      this.satelliteTargetZ = targetZ;
+      this.satelliteAltitude = Math.max(42, Math.min(240, altitude));
+      const groundY = Math.max(0, getTerrainHeight(targetX, targetZ));
+      this.camera.position.set(targetX, groundY + this.satelliteAltitude, targetZ);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(-Math.PI / 2, 0, 0);
+      this.viewmodel.root.visible = false;
+      if (!wasActive || this.camera.fov !== 44 || this.camera.far !== 960) {
+        this.camera.fov = 44;
+        this.camera.near = 2.0;
+        this.camera.far = 960;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.updateMatrixWorld(true);
+    } else if (this.satelliteMode) {
+      this.satelliteMode = false;
+      this.viewmodel.root.visible = true;
+      this.camera.fov = 72;
+      this.camera.near = 0.05;
+      this.camera.far = 650;
+      this.camera.updateProjectionMatrix();
+      const d = 58;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.far = 170;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Projects a 3D world position into viewport CSS pixels for real-time Satellite target brackets. */
+  public projectWorldToScreen(
+    wx: number,
+    wy: number,
+    wz: number
+  ): { sx: number; sy: number; visible: boolean } {
+    this.satProjScratch.set(wx, wy, wz).project(this.camera);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const sx = (this.satProjScratch.x * 0.5 + 0.5) * w;
+    const sy = (-this.satProjScratch.y * 0.5 + 0.5) * h;
+    const visible =
+      this.satProjScratch.z >= -1 &&
+      this.satProjScratch.z <= 1 &&
+      sx >= -80 &&
+      sx <= w + 80 &&
+      sy >= -80 &&
+      sy <= h + 80;
+    return { sx, sy, visible };
+  }
+
+  /** Casts a screen-space cursor ray down onto Tau Ceti IV terrain for pinpoint Satellite targeting. */
+  public screenToGroundWorld(clientX: number, clientY: number): { wx: number; wy: number; wz: number } | null {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.satNdcScratch.set((clientX / w) * 2 - 1, -(clientY / h) * 2 + 1);
+    this.satRaycaster.setFromCamera(this.satNdcScratch, this.camera);
+    const origin = this.satRaycaster.ray.origin;
+    const dir = this.satRaycaster.ray.direction;
+    if (dir.y >= -0.05) return null;
+
+    // Fast iterative terrain-height intersection (converges to <0.02m in ~10 steps)
+    let estY = getTerrainHeight(this.satelliteTargetX, this.satelliteTargetZ);
+    let t = (estY - origin.y) / dir.y;
+    for (let i = 0; i < 10; i++) {
+      this.satGroundPtScratch.copy(origin).addScaledVector(dir, Math.max(1, t));
+      const hGround = getTerrainHeight(this.satGroundPtScratch.x, this.satGroundPtScratch.z);
+      const err = this.satGroundPtScratch.y - hGround;
+      if (Math.abs(err) < 0.04) break;
+      t += -err / dir.y;
+    }
+    this.satGroundPtScratch.copy(origin).addScaledVector(dir, Math.max(1, t));
+    const wx = Math.max(-742, Math.min(742, this.satGroundPtScratch.x));
+    const wz = Math.max(-742, Math.min(742, this.satGroundPtScratch.z));
+    return { wx, wy: getTerrainHeight(wx, wz), wz };
   }
 
   public render(): void {
@@ -31044,9 +31171,10 @@ export class WorldRenderer {
     const blendFollow = 1 - Math.exp(-10 * safeDt);
     const aimFollow = 1 - Math.exp(-9 * safeDt);
 
+    const enemyMaxDist = this.satelliteMode ? 320 : 125;
     for (const [id, e] of Object.entries(state.enemies)) {
       const dist = Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z);
-      if (dist > 125) continue;
+      if (dist > enemyMaxDist) continue;
       activeIds.add(id);
 
       const teamId = getUnitTeam(e);
@@ -31589,9 +31717,10 @@ export class WorldRenderer {
     const globalPulse = 0.5 + 0.5 * Math.sin(timeSec * 4.2);
     this.salvageBeaconMat.opacity = 0.55 + globalPulse * 0.4;
 
+    const crateMaxDist = this.satelliteMode ? 280 : 140;
     for (const c of crates) {
       const dist = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z);
-      if (dist > 140) continue;
+      if (dist > crateMaxDist) continue;
       activeIds.add(c.id);
 
       let entry = this.salvageCrateMeshes.get(c.id);

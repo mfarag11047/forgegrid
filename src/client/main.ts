@@ -100,6 +100,7 @@ import {
   HOTBAR_TOOLS,
   ToolSelection,
 } from './ui';
+import { SatelliteViewController } from './satelliteView';
 import {
   SPIKE_RELOAD_ONE_DURATION,
   SPIKE_RELOAD_ONE_SEAT_T1,
@@ -1449,6 +1450,31 @@ const ui = new GameUI(
   () => toggleBuildCatalog(),
   (type) => renderer.getBuildingThumbnail(type)
 );
+
+const satelliteView = new SatelliteViewController(renderer, transport, worldMap, {
+  onShowToast: (msg) => ui.showToast(msg),
+  onWaypointChanged: (wp) => {
+    ui.notifyWarStateChanged();
+    ui.updateCompass(controller.position.x, controller.position.z, controller.yaw, performance.now() / 1000);
+    if (wp) audioEngine.play('sfx_map_waypoint');
+  },
+  onSwitchToMap: (cx, cz) => {
+    const st = transport.getWorldState();
+    ui.setRunnerHubTab('map', st);
+    if (!ui.isCraftModalOpen()) ui.toggleCraftModal(st);
+    ui.centerMapOn(cx, cz, 2.2);
+  },
+  onGetTargetUnitIds: (st) => ui.getWarTargetUnitIdsForExternal(st),
+  onGetSalvoCount: () => ui.getWarArtySalvoCount(),
+  onSetSalvoCount: (c) => ui.setWarArtySalvoCount(c),
+  onStateChanged: () => ui.notifyWarStateChanged(),
+});
+
+ui.setSatelliteBridge({
+  isOpen: () => satelliteView.active,
+  open: (x, z, opts) => satelliteView.open(transport.getWorldState(), x, z, opts),
+  close: () => satelliteView.close(controller.position.x, controller.position.z),
+});
 
 // Sync initial handheld weapon/utility state on launch
 renderer.viewmodel.setHandItem(activeHandItem, true);
@@ -3587,26 +3613,43 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.code === 'KeyO') {
+    e.preventDefault();
+    if (satelliteView.active) {
+      satelliteView.close(controller.position.x, controller.position.z);
+    } else {
+      ui.requestOpenSatelliteView(transport.getWorldState(), controller.position.x, controller.position.z, {
+        altitude: 120,
+        initialMode: 'scout',
+      });
+    }
+    return;
+  }
+
   if (e.code === 'KeyQ') {
     e.preventDefault();
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     toggleBuildCatalog();
     return;
   }
 
   if (e.code === 'Tab' || e.code === 'KeyI') {
     e.preventDefault();
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     ui.toggleCraftModal(transport.getWorldState());
     return;
   }
 
   if (e.code === 'KeyC') {
     e.preventDefault();
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     ui.toggleDirectoryModal(transport.getWorldState());
     return;
   }
 
   if (e.code === 'KeyH') {
     e.preventDefault();
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     ui.openGuideOrManual(transport.getWorldState());
     return;
   }
@@ -5015,7 +5058,10 @@ function frame(now: number): void {
           : HAND_EQUIPMENT_BY_ID[activeHandItem].color;
   }
 
-  // 5. Render 3D scene from immutable snapshot
+  // 5. Render 3D scene from immutable snapshot (apply live SAT-07 Orbital Recon overhead camera when active)
+  if (satelliteView.active) {
+    satelliteView.update(state, controller.position.x, controller.position.z, dt, now / 1000);
+  }
   const dismantleVisual =
     dismantleTargetKey && dismantleProgress > 0
       ? { key: dismantleTargetKey, progress: dismantleProgress }

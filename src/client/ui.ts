@@ -12,6 +12,8 @@ import {
   isMilestoneAvailable,
   isOnboardingComplete,
   isRecipeUnlocked,
+  isSatelliteReconUnlocked,
+  SATELLITE_RECON_MILESTONE_ID,
 } from '../shared/milestones';
 import {
   COMBAT_MATCHUP_CARDS,
@@ -164,6 +166,7 @@ import {
   WorldMapTracker,
 } from '../shared/worldMap';
 import { MapHoverInfo, MapLayerVisibility, MapWarOrderTargetMode, WorldMapRenderer } from './worldMapCanvas';
+import { SatelliteToolMode } from './satelliteView';
 import { AudioBus, audioEngine } from './audio';
 
 export type RunnerHubTab = 'inventory' | 'map' | 'war' | 'saves' | 'milestones' | 'manual';
@@ -418,6 +421,11 @@ export class GameUI {
   private warArmedMissileKey: string | null = null;
   private warPendingRallyTile: { gx: number; gz: number } | null = null;
   private lastWarRoomSig = '';
+  private satelliteBridge: {
+    isOpen: () => boolean;
+    open: (x: number, z: number, opts?: { altitude?: number; initialMode?: SatelliteToolMode }) => void;
+    close: () => void;
+  } | null = null;
 
   // Guided Onboarding, Objective Tracker, Briefing Pop-Up & Field Manual DOM
   private fieldManualBtnEl = document.getElementById('field-manual-btn') as HTMLButtonElement;
@@ -944,6 +952,21 @@ export class GameUI {
             ? '🚀 Strategic Missile Targeting ON — Left-Click ANYWHERE on the map (auto-snaps to UESC HQ-07 / Rigs) to launch ICBM (RMB to cancel)'
             : 'Strategic Missile Targeting OFF'
         );
+      });
+    }
+
+    const satViewMapBtn = document.getElementById('map-btn-sat-view');
+    if (satViewMapBtn) {
+      satViewMapBtn.addEventListener('click', () => {
+        const st = this.transport.getWorldState();
+        this.requestOpenSatelliteView(st, this.mapRenderer.centerX, this.mapRenderer.centerZ, {
+          altitude: 120,
+          initialMode: this.mapRenderer.artilleryTargetMode
+            ? 'artillery'
+            : this.mapRenderer.missileTargetMode
+              ? 'missile'
+              : 'scout',
+        });
       });
     }
 
@@ -1565,6 +1588,59 @@ export class GameUI {
     this.devCrosshairPosProvider = fn;
   }
 
+  public setSatelliteBridge(bridge: {
+    isOpen: () => boolean;
+    open: (x: number, z: number, opts?: { altitude?: number; initialMode?: SatelliteToolMode }) => void;
+    close: () => void;
+  }): void {
+    this.satelliteBridge = bridge;
+  }
+
+  public getWarTargetUnitIdsForExternal(state: WorldState): string[] {
+    return this.getWarTargetUnitIds(state);
+  }
+
+  public getWarArtySalvoCount(): number {
+    return this.warArtySalvoCount;
+  }
+
+  public setWarArtySalvoCount(count: number): void {
+    this.warArtySalvoCount = Math.max(1, Math.min(10, Math.floor(count)));
+    this.lastWarRoomSig = '';
+  }
+
+  public notifyWarStateChanged(): void {
+    this.lastWarRoomSig = '';
+    this.lastMapSidebarSig = '';
+  }
+
+  public centerMapOn(wx: number, wz: number, zoom = 2.2): void {
+    this.mapRenderer.centerOn(wx, wz, zoom);
+  }
+
+  public requestOpenSatelliteView(
+    state: WorldState,
+    targetX: number,
+    targetZ: number,
+    opts?: { altitude?: number; initialMode?: SatelliteToolMode }
+  ): void {
+    if (!isSatelliteReconUnlocked(state)) {
+      this.showToast('🔒 SAT-07 Orbital Recon Satellite requires Tier 7 Milestone T7-SAT (Orbital Recon Satellite Uplink)');
+      this.selectedMilestoneId = SATELLITE_RECON_MILESTONE_ID;
+      if (!this.craftOpen) {
+        this.toggleCraftModal(state);
+      }
+      this.setRunnerHubTab('milestones', state);
+      return;
+    }
+    if (!this.satelliteBridge) return;
+    if (this.isAnyModalOpen() && !this.satelliteBridge.isOpen()) {
+      this.closeModals();
+    }
+    this.satelliteBridge.open(targetX, targetZ, opts);
+    this.onModalChange(true);
+  }
+
   public isAnyModalOpen(): boolean {
     return (
       this.briefingOpenCardId !== null ||
@@ -1572,11 +1648,15 @@ export class GameUI {
       this.craftOpen ||
       this.directoryOpen ||
       this.buildOpen ||
-      this.devDirectorOpen
+      this.devDirectorOpen ||
+      Boolean(this.satelliteBridge?.isOpen())
     );
   }
 
   public closeModals(): void {
+    if (this.satelliteBridge?.isOpen()) {
+      this.satelliteBridge.close();
+    }
     this.briefingOpenCardId = null;
     this.inspectedTile = null;
     this.briefingOpenCardId = null;
@@ -2068,6 +2148,12 @@ export class GameUI {
         : `🚀 Missile (${readySilos})`;
       missileBtn.classList.toggle('active', this.mapRenderer.missileTargetMode);
     }
+    const satBtn = document.getElementById('map-btn-sat-view');
+    if (satBtn) {
+      const satUnlocked = isSatelliteReconUnlocked(state);
+      satBtn.textContent = satUnlocked ? '🛰 Sat View [O]' : '🔒 Sat View [T7]';
+      satBtn.classList.toggle('locked', !satUnlocked);
+    }
   }
 
   private renderMapSidebar(): void {
@@ -2395,7 +2481,7 @@ export class GameUI {
       )
       .join(',');
     const airSig = `${missilesInFlight.map((m) => `${m.id}:${Math.round(m.elapsedSec)}`).join(',')}|${shellsInFlight.length}`;
-    const sig = `${war?.escalationTier ?? 0}|${war?.uescDefeated ? 1 : 0}|${war?.uescResourceStarved ? 1 : 0}|${raidBucket}|${graceBucket}|${assets.claimedNodes}|${assets.extractionPerMin}|${relay.activeRelays}|${hostileUnits.length}|${this.warClassFilter}|${this.warPatrolRadiusM}|${this.warArtySalvoCount}|${this.warArmedMissileKey ?? ''}|${wp ? `${Math.round(wp.wx)},${Math.round(wp.wz)}` : ''}|${unitSig}|${selSig}|${batSig}|${siloSig}|${fabSig}|${shieldSig}|${onlineRadars.length}/${radars.length}|${ciwsList.length}|${turrets.length}|${salvageCrates.length}|${airSig}`;
+    const sig = `${isSatelliteReconUnlocked(state) ? 1 : 0}|${war?.escalationTier ?? 0}|${war?.uescDefeated ? 1 : 0}|${war?.uescResourceStarved ? 1 : 0}|${raidBucket}|${graceBucket}|${assets.claimedNodes}|${assets.extractionPerMin}|${relay.activeRelays}|${hostileUnits.length}|${this.warClassFilter}|${this.warPatrolRadiusM}|${this.warArtySalvoCount}|${this.warArmedMissileKey ?? ''}|${wp ? `${Math.round(wp.wx)},${Math.round(wp.wz)}` : ''}|${unitSig}|${selSig}|${batSig}|${siloSig}|${fabSig}|${shieldSig}|${onlineRadars.length}/${radars.length}|${ciwsList.length}|${turrets.length}|${salvageCrates.length}|${airSig}`;
     if (sig === this.lastWarRoomSig) return;
     this.lastWarRoomSig = sig;
 
@@ -2462,6 +2548,7 @@ export class GameUI {
       airborneHtml = `<div class="war-airborne-banner"><span>⚡ AIRBORNE ORDNANCE:</span> ${chips.join(' ')}</div>`;
     }
 
+    const satUnlocked = isSatelliteReconUnlocked(state);
     this.warTelemetryStripEl.innerHTML = `
       <div class="war-tel-left">
         <span class="war-tel-status ${statusCls}">${statusText}</span>
@@ -2474,10 +2561,20 @@ export class GameUI {
         <span class="war-kpi-chip orange">HT-155 <strong>${readyBatteries.length}/${batteries.length}</strong></span>
         <span class="war-kpi-chip crimson">MS-01 <strong>${readySilos.length}/${silos.length}</strong></span>
         <span class="war-kpi-chip teal">SG-01 <strong>${activeShields.length}/${shields.length}</strong></span>
-        <span class="war-kpi-chip teal">RADAR <strong>${onlineRadars.length}</strong></span>
+        <button id="war-btn-open-sat" class="war-btn chip ${satUnlocked ? 'teal active' : ''}" type="button" title="${satUnlocked ? 'Open Live Top-Down SAT-07 Orbital Recon Satellite View [O]' : 'Unlock Tier 7 Milestone T7-SAT to deploy SAT-07 Orbital Recon Satellite'}">${satUnlocked ? '🛰 SAT-07 LIVE FEED [O]' : '🔒 SAT-07 [T7-SAT]'}</button>
       </div>
       ${airborneHtml}
     `;
+    this.warTelemetryStripEl.querySelector('#war-btn-open-sat')?.addEventListener('click', () => {
+      const curState = this.transport.getWorldState();
+      const core = uescTargets.find((t) => t.priority >= 100);
+      this.requestOpenSatelliteView(
+        curState,
+        core ? core.x : UESC_BASE_CENTER_X,
+        core ? core.z : UESC_BASE_CENTER_Z,
+        { altitude: 150, initialMode: 'scout' }
+      );
+    });
 
     // =========================================================================
     // 2. COLUMN 1 — FRIENDLY AI ARMY COMMAND
@@ -9725,6 +9822,29 @@ export class GameUI {
         bGrid.appendChild(chip);
       }
       this.milestoneDetailBodyEl.appendChild(bGrid);
+    }
+
+    // Unlocks Preview: Special System / Capability Upgrades (e.g. SAT-07 Orbital Recon Satellite)
+    if (sel.unlocksCapabilities && sel.unlocksCapabilities.length > 0) {
+      const cHead = document.createElement('div');
+      cHead.className = 'section-label';
+      cHead.textContent = `UNLOCKS ${sel.unlocksCapabilities.length} TACTICAL SYSTEM UPGRADE(S)`;
+      this.milestoneDetailBodyEl.appendChild(cHead);
+
+      const cBox = document.createElement('div');
+      cBox.style.display = 'flex';
+      cBox.style.flexDirection = 'column';
+      cBox.style.gap = '6px';
+      cBox.style.marginBottom = '10px';
+      for (const cap of sel.unlocksCapabilities) {
+        const row = document.createElement('div');
+        row.className = 'briefing-protip';
+        row.style.margin = '0';
+        row.style.borderLeft = '3px solid #15d4b6';
+        row.innerHTML = `<strong style="color:#7bf4e2">🛰 UPGRADE //</strong> ${cap}`;
+        cBox.appendChild(row);
+      }
+      this.milestoneDetailBodyEl.appendChild(cBox);
     }
 
     // Unlocks Preview: Recipes

@@ -35,6 +35,8 @@ export interface HubMilestoneDef {
   costs: MilestoneCost[];
   /** Buildings unlocked immediately upon completing this milestone */
   unlocksBuildings: BuildingType[];
+  /** Special non-building command/system upgrades unlocked by this milestone (e.g. SAT-07 Orbital Recon Satellite) */
+  unlocksCapabilities?: string[];
   /** Additional recipe `unlockMilestoneId` tags granted by this milestone (in addition to its own `id`) */
   grantsRecipeTags?: string[];
   /** Specific individual recipe IDs granted early by this milestone (e.g., Kinetic Spike at Tier 0.5) */
@@ -543,6 +545,29 @@ export const HUB_MILESTONES: HubMilestoneDef[] = [
     cooldownSec: 45,
   },
   {
+    id: 'tier7_orbital_recon_sat',
+    code: 'T7-SAT',
+    tier: 7,
+    requiredCompletedOrbitalPhase: 3,
+    name: 'Orbital Recon Satellite Uplink (SAT-07)',
+    faction: 'CYBERACME',
+    category: 'warfare',
+    summary:
+      'Deploys live top-down SAT-07 Orbital Recon Satellite optics with real-time 3D battlefield picture, FLIR thermal mode, live enemy brackets, and pinpoint Artillery/ICBM/Army targeting.',
+    costs: [
+      { item: 'elec_compute', amount: 15 },
+      { item: 'part_opt_crys', amount: 30 },
+      { item: 'part_clad_cet', amount: 25 },
+    ],
+    unlocksBuildings: [],
+    unlocksCapabilities: [
+      'SAT-07 Live Top-Down 3D Orbital Satellite Feed ([O] / Map / War Room)',
+      'Optical & FLIR Thermal Modes + Real-Time Hostile Unit & UESC Structure Tracking Brackets',
+      'Pinpoint Live Targeting for HT-155 Artillery, MS-01 Strategic Missiles & Friendly Army Orders',
+    ],
+    cooldownSec: 45,
+  },
+  {
     id: 'tier8_cryo_gases',
     code: 'T8-SYNC',
     tier: 8,
@@ -711,6 +736,17 @@ const BUILDING_UNLOCK_MILESTONE_MAP: Partial<Record<BuildingType, string>> = (()
 export function getBuildingUnlockMilestone(type: BuildingType): HubMilestoneDef | null {
   const id = BUILDING_UNLOCK_MILESTONE_MAP[type];
   return id ? HUB_MILESTONES_BY_ID[id] ?? null : null;
+}
+
+export const SATELLITE_RECON_MILESTONE_ID = 'tier7_orbital_recon_sat';
+
+/**
+ * Authoritative check: has the player unlocked the late-game SAT-07 Orbital Recon Satellite upgrade?
+ * Always true in Sandbox (`sandboxUnlockAll === true`); in Survival requires Tier 7 Milestone `T7-SAT`.
+ */
+export function isSatelliteReconUnlocked(state: WorldState): boolean {
+  if (state.progression.sandboxUnlockAll) return true;
+  return state.progression.unlockedMilestones.includes(SATELLITE_RECON_MILESTONE_ID);
 }
 
 /**
