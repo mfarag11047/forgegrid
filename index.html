@@ -413,48 +413,31 @@
           </div>
         </div>
 
-        <!-- View 3: Dedicated War Effort Command & Fire Control Room -->
+        <!-- View 3: Streamlined War Effort Command & Fire Control Room -->
         <div id="hub-view-war" class="war-room-shell hidden">
-          <!-- Top Theater Telemetry & Airborne Ordnance Strip -->
+          <!-- Top Theater Status & Live Satellite Strip -->
           <div id="war-room-telemetry-strip" class="war-telemetry-strip"></div>
 
-          <!-- 3-Column Command Deck -->
-          <div class="war-room-grid">
-            <!-- Column 1: Friendly AI Army Command (Attack, Follow Player, Patrol Area, Hold Position) -->
-            <div class="modal-card war-card war-card-army">
-              <div class="modal-header war-card-head">
-                <div class="panel-title-wrap">
-                  <h2>// ARMY COMMAND</h2>
-                  <span id="war-army-count-badge" class="badge">0 / 36</span>
-                </div>
-                <span id="war-army-sel-badge" class="war-mini-tag">ALL UNITS</span>
-              </div>
-              <div id="war-army-body" class="war-card-scroll"></div>
-            </div>
+          <!-- Clean 3-Section War Room Sub-Navigation -->
+          <div class="war-subtabs" role="tablist" aria-label="War Room Sections">
+            <button id="war-subtab-fire" class="war-subtab active" type="button" role="tab" aria-selected="true">
+              <span class="war-subtab-label">🎯 FIRE CONTROL</span>
+              <span id="war-subtab-fire-badge" class="war-subtab-count">0 ARMED</span>
+            </button>
+            <button id="war-subtab-army" class="war-subtab" type="button" role="tab" aria-selected="false">
+              <span class="war-subtab-label">🤖 ARMY COMMAND</span>
+              <span id="war-subtab-army-badge" class="war-subtab-count">0 / 36</span>
+            </button>
+            <button id="war-subtab-defense" class="war-subtab" type="button" role="tab" aria-selected="false">
+              <span class="war-subtab-label">🛡 DEFENSE &amp; PRODUCTION</span>
+              <span id="war-subtab-defense-badge" class="war-subtab-count">IADS</span>
+            </button>
+          </div>
 
-            <!-- Column 2: Fire Control (HT-155 Heavy Artillery & MS-01 Strategic Missile Silos) -->
-            <div class="modal-card war-card war-card-fire">
-              <div class="modal-header war-card-head">
-                <div class="panel-title-wrap">
-                  <h2>// FIRE CONTROL</h2>
-                  <span id="war-fire-ready-badge" class="badge">0 ARMED</span>
-                </div>
-                <span class="war-mini-tag orange">HT-155 • MS-01</span>
-              </div>
-              <div id="war-fire-body" class="war-card-scroll"></div>
-            </div>
-
-            <!-- Column 3: War Production, Dome Shields, IADS & Salvage Grid -->
-            <div class="modal-card war-card war-card-grid">
-              <div class="modal-header war-card-head">
-                <div class="panel-title-wrap">
-                  <h2>// DEFENSE GRID</h2>
-                  <span id="war-iads-badge" class="badge">IADS</span>
-                </div>
-                <span class="war-mini-tag teal">UF-01 • SG-01</span>
-              </div>
-              <div id="war-defense-body" class="war-card-scroll"></div>
-            </div>
+          <!-- Spacious 2-Pane Focused Command Workspace -->
+          <div id="war-room-stage" class="war-stage-grid">
+            <div id="war-pane-left" class="modal-card war-pane"></div>
+            <div id="war-pane-right" class="modal-card war-pane"></div>
           </div>
         </div>
 
