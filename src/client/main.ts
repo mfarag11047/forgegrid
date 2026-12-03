@@ -1441,7 +1441,11 @@ const ui = new GameUI(
       ui.setDismantleRingProgress(0);
       controller.unlock();
       if (inputManager.mode === 'gamepad') {
-        virtualCursor.showCentered(ui.getActiveModalElement());
+        if (satelliteView?.active) {
+          virtualCursor.hide();
+        } else {
+          virtualCursor.showCentered(ui.getActiveModalElement());
+        }
       }
     } else {
       virtualCursor.hide();
@@ -1763,9 +1767,12 @@ window.addEventListener('beforeunload', () => {
 // Automatically switch HUD prompts, PointerLock, and virtual menu cursor between KB/M and Xbox controller
 inputManager.onModeChange((mode) => {
   ui.setInputMode(mode);
+  satelliteView.setInputMode(mode);
   if (mode === 'gamepad') {
     controller.unlock();
-    if (ui.isAnyModalOpen()) {
+    if (satelliteView.active) {
+      virtualCursor.hide();
+    } else if (ui.isAnyModalOpen()) {
       virtualCursor.showCentered(ui.getActiveModalElement());
     }
   } else {
@@ -3808,11 +3815,18 @@ function frame(now: number): void {
   if (gp.buildTogglePressed) {
     gpDpadUpHoldSec = 0;
     gpDpadUpConsumedHold = false;
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     toggleBuildCatalog();
   } else if (gp.craftTogglePressed) {
     gpDpadUpHoldSec = 0;
     gpDpadUpConsumedHold = false;
+    if (satelliteView.active) satelliteView.close(controller.position.x, controller.position.z);
     ui.toggleCraftModal(transport.getWorldState());
+  } else if (satelliteView.active) {
+    gpDpadUpHoldSec = 0;
+    gpDpadUpConsumedHold = false;
+    virtualCursor.hide();
+    satelliteView.handleGamepadInput(dt, gp, transport.getWorldState());
   } else if (ui.isAnyModalOpen()) {
     gpDpadUpHoldSec = 0;
     gpDpadUpConsumedHold = false;

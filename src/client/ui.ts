@@ -1444,7 +1444,11 @@ export class GameUI {
     if (this.isAnyModalOpen()) {
       if (this.buildOpen) this.renderBuildCategories();
       if (this.briefingOpenCardId) this.openBriefingModal(this.briefingOpenCardId, curState);
-      else if (this.craftOpen && this.activeHubTab === 'milestones') this.renderMilestonesHub(curState);
+      else if (this.craftOpen && this.activeHubTab === 'map') this.updateMapSquadButtons();
+      else if (this.craftOpen && this.activeHubTab === 'war') {
+        this.lastWarRoomSig = '';
+        this.renderWarRoom(curState);
+      } else if (this.craftOpen && this.activeHubTab === 'milestones') this.renderMilestonesHub(curState);
       else if (this.craftOpen && this.activeHubTab === 'manual') this.renderFieldManualHub(curState);
       this.applyModalFocus();
     }
@@ -1485,7 +1489,11 @@ export class GameUI {
         `;
       } else if (this.craftOpen && this.activeHubTab === 'map') {
         this.controlsHelpEl.innerHTML = `
-          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom Out/In &nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp; <span class="xb-btn xb-y">Y</span> Center &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Pan &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Zoom Out/In &nbsp; <span class="xb-btn xb-x">X</span> Pin Location &nbsp; <span class="xb-btn xb-y">Y</span> Center &nbsp; <span class="xb-shoulder">R3</span> Sat View &nbsp; <span class="xb-btn xb-a">A</span> Select &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
+        `;
+      } else if (this.craftOpen && this.activeHubTab === 'war') {
+        this.controlsHelpEl.innerHTML = `
+          <div><span class="xb-shoulder">LS</span> Cursor &nbsp; <span class="xb-shoulder">RS</span> Scroll &nbsp; <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Switch Tab &nbsp; <span class="xb-shoulder">R3</span> Live Sat View &nbsp; <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Execute Order &nbsp; <span class="xb-btn xb-b">B</span> Close</div>
         `;
       } else if (this.craftOpen && this.activeHubTab === 'milestones') {
         this.controlsHelpEl.innerHTML = `
@@ -2151,7 +2159,8 @@ export class GameUI {
     const satBtn = document.getElementById('map-btn-sat-view');
     if (satBtn) {
       const satUnlocked = isSatelliteReconUnlocked(state);
-      satBtn.textContent = satUnlocked ? '🛰 Sat View [O]' : '🔒 Sat View [T7]';
+      const keyTag = this.inputMode === 'gamepad' ? 'R3' : 'O';
+      satBtn.textContent = satUnlocked ? `🛰 Sat View [${keyTag}]` : '🔒 Sat View [T7]';
       satBtn.classList.toggle('locked', !satUnlocked);
     }
   }
@@ -2549,6 +2558,7 @@ export class GameUI {
     }
 
     const satUnlocked = isSatelliteReconUnlocked(state);
+    const satKeyTag = this.inputMode === 'gamepad' ? 'R3' : 'O';
     this.warTelemetryStripEl.innerHTML = `
       <div class="war-tel-left">
         <span class="war-tel-status ${statusCls}">${statusText}</span>
@@ -2561,7 +2571,7 @@ export class GameUI {
         <span class="war-kpi-chip orange">HT-155 <strong>${readyBatteries.length}/${batteries.length}</strong></span>
         <span class="war-kpi-chip crimson">MS-01 <strong>${readySilos.length}/${silos.length}</strong></span>
         <span class="war-kpi-chip teal">SG-01 <strong>${activeShields.length}/${shields.length}</strong></span>
-        <button id="war-btn-open-sat" class="war-btn chip ${satUnlocked ? 'teal active' : ''}" type="button" title="${satUnlocked ? 'Open Live Top-Down SAT-07 Orbital Recon Satellite View [O]' : 'Unlock Tier 7 Milestone T7-SAT to deploy SAT-07 Orbital Recon Satellite'}">${satUnlocked ? '🛰 SAT-07 LIVE FEED [O]' : '🔒 SAT-07 [T7-SAT]'}</button>
+        <button id="war-btn-open-sat" class="war-btn chip ${satUnlocked ? 'teal active' : ''}" type="button" title="${satUnlocked ? 'Open Live Top-Down SAT-07 Orbital Recon Satellite View [O / R3]' : 'Unlock Tier 7 Milestone T7-SAT to deploy SAT-07 Orbital Recon Satellite'}">${satUnlocked ? `🛰 SAT-07 LIVE FEED [${satKeyTag}]` : '🔒 SAT-07 [T7-SAT]'}</button>
       </div>
       ${airborneHtml}
     `;
@@ -9203,6 +9213,29 @@ export class GameUI {
         return true;
       }
       return false;
+    }
+
+    // 1b. 02 TACTICAL MAP or 03 WAR ROOM: [R3] launches live SAT-07 Orbital Recon Satellite View directly!
+    if (this.craftOpen && (this.activeHubTab === 'map' || this.activeHubTab === 'war') && gp.scanPressed) {
+      if (this.activeHubTab === 'map') {
+        this.requestOpenSatelliteView(state, this.mapRenderer.centerX, this.mapRenderer.centerZ, {
+          altitude: 120,
+          initialMode: this.mapRenderer.artilleryTargetMode
+            ? 'artillery'
+            : this.mapRenderer.missileTargetMode
+              ? 'missile'
+              : 'scout',
+        });
+      } else {
+        const core = this.getPriorityUescTargets(state).find((t) => t.priority >= 100);
+        this.requestOpenSatelliteView(
+          state,
+          core ? core.x : UESC_BASE_CENTER_X,
+          core ? core.z : UESC_BASE_CENTER_Z,
+          { altitude: 150, initialMode: 'scout' }
+        );
+      }
+      return true;
     }
 
     // 2. 05 FIELD MANUAL: [X] cycles Category Filters, [Y] toggles Pop-Ups ON/OFF

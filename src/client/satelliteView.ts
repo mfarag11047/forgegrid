@@ -22,6 +22,7 @@ import {
 } from '../shared/worldGen';
 import { BIOME_MAP_META, MapWaypoint, WorldMapTracker } from '../shared/worldMap';
 import { audioEngine } from './audio';
+import { GamepadFrameState, InputMode } from './gamepad';
 import { WorldRenderer } from './renderer';
 
 export type SatelliteToolMode = 'scout' | 'artillery' | 'missile' | 'attack' | 'patrol' | 'pin';
@@ -39,6 +40,8 @@ export interface SatelliteViewCallbacks {
 const SAT_MIN_ALTITUDE = 42;
 const SAT_MAX_ALTITUDE = 240;
 const SAT_BOUNDS_M = WORLD_PLAYABLE_RADIUS - 24;
+const SAT_MODE_ORDER: readonly SatelliteToolMode[] = ['scout', 'artillery', 'missile', 'attack', 'patrol', 'pin'];
+const SAT_SALVO_OPTIONS: readonly number[] = [1, 3, 5, 10];
 
 /**
  * Live Real-Time Top-Down SAT-07 Orbital Recon Satellite Controller (Late-Game Tier 7 Upgrade).
@@ -67,9 +70,14 @@ export class SatelliteViewController {
   private contactsPillEl = document.getElementById('sat-contacts-pill')!;
   private opticsBtnEl = document.getElementById('sat-btn-optics') as HTMLButtonElement;
   private tagsBtnEl = document.getElementById('sat-btn-tags') as HTMLButtonElement;
+  private exitBtnEl = document.getElementById('sat-btn-exit') as HTMLButtonElement;
+  private controlsHintEl = document.getElementById('sat-controls-hint')!;
   private missileConfirmEl = document.getElementById('sat-missile-confirm')!;
   private missileConfirmTextEl = document.getElementById('sat-missile-confirm-text')!;
+  private missileConfirmFireBtn = document.getElementById('sat-missile-confirm-fire') as HTMLButtonElement;
   private artySalvoGroupEl = document.getElementById('sat-arty-salvo-group')!;
+  private inputMode: InputMode = 'kbm';
+  private jumpPresetIdx = 0;
 
   private modeButtons: Record<SatelliteToolMode, HTMLButtonElement> = {
     scout: document.getElementById('sat-mode-scout') as HTMLButtonElement,
@@ -135,9 +143,148 @@ export class SatelliteViewController {
     this.renderer.chunkStreamer.preloadTerrainAround(this.satX, this.satZ);
     this.renderer.setSatelliteCamera(true, this.satX, this.satZ, this.altitude);
     this.worldMap.revealAround(this.satX, this.satZ);
+    if (this.inputMode === 'gamepad') {
+      this.hoverClientX = window.innerWidth * 0.5;
+      this.hoverClientY = window.innerHeight * 0.5;
+      this.hoverActive = true;
+    }
     this.syncOverlayCanvasSize();
     this.syncSalvoChips();
+    this.syncInputModeLabels();
     audioEngine.play('sfx_ui_click');
+  }
+
+  /** Syncs SAT-07 controls hints & button badges between KB/Mouse and Xbox Controller. */
+  public setInputMode(mode: InputMode): void {
+    if (this.inputMode === mode) return;
+    this.inputMode = mode;
+    if (mode === 'gamepad') {
+      this.hoverClientX = window.innerWidth * 0.5;
+      this.hoverClientY = window.innerHeight * 0.5;
+      this.hoverActive = true;
+    }
+    this.syncInputModeLabels();
+  }
+
+  private syncInputModeLabels(): void {
+    const isGp = this.inputMode === 'gamepad';
+    this.exitBtnEl.textContent = isGp ? '✕ Exit [B]' : '✕ Exit [O]';
+    this.missileConfirmFireBtn.textContent = isGp ? '☢ CONFIRM [A / RT]' : '☢ CONFIRM ICBM LAUNCH';
+    if (isGp) {
+      this.controlsHintEl.innerHTML =
+        '<span class="xb-shoulder">LS</span> Pan (L3 Fast) • <span class="xb-shoulder">RS</span> Zoom • <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Mode • <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Execute • <span class="xb-btn xb-x">X</span> FLIR • <span class="xb-btn xb-y">Y</span> UESC • <span class="xb-shoulder">D-Pad</span> Jump/Salvo • <span class="xb-shoulder">LT</span> Tags • <span class="xb-btn xb-b">B</span> Exit';
+    } else {
+      this.controlsHintEl.innerHTML =
+        '<strong>WASD / DRAG</strong> Pan • <strong>SCROLL</strong> Zoom • <strong>CLICK</strong> Target / Order • <strong>RMB</strong> Pan / Cancel';
+    }
+  }
+
+  /**
+   * Native Xbox / standard controller input handler for SAT-07 Orbital Recon Satellite View.
+   * Locks live pinpoint targeting reticle to the center optical crosshair so LS pans onto any target cleanly.
+   */
+  public handleGamepadInput(dt: number, gp: GamepadFrameState, _state: WorldState): void {
+    if (!this.active) return;
+
+    // Keep targeting reticle, blast radius preview & coordinate telemetry centered on optical crosshair
+    this.hoverClientX = window.innerWidth * 0.5;
+    this.hoverClientY = window.innerHeight * 0.5;
+    this.hoverActive = true;
+
+    // 1. Left Stick: Smooth camera pan (L3 sprint = 2.05x fast recon sweep)
+    if (Math.abs(gp.moveX) > 0.01 || Math.abs(gp.moveY) > 0.01) {
+      const panSpeed = this.altitude * (gp.sprint ? 2.25 : 1.15);
+      this.satX = Math.max(-SAT_BOUNDS_M, Math.min(SAT_BOUNDS_M, this.satX + gp.moveX * panSpeed * dt));
+      this.satZ = Math.max(-SAT_BOUNDS_M, Math.min(SAT_BOUNDS_M, this.satZ - gp.moveY * panSpeed * dt));
+    }
+
+    // 2. Right Stick Vertical: Smooth continuous optical zoom (Up = zoom in closer, Down = zoom out wider)
+    if (Math.abs(gp.lookY) > 0.04) {
+      const zoomFactor = Math.pow(0.28, gp.lookY * dt);
+      this.targetAltitude = Math.max(SAT_MIN_ALTITUDE, Math.min(SAT_MAX_ALTITUDE, this.targetAltitude * zoomFactor));
+    }
+
+    // 3. LB / RB: Cycle targeting modes (Scout <-> Artillery <-> Missile <-> Army Attack <-> Army Patrol <-> Drop Pin)
+    if (gp.tabPrevPressed) {
+      const idx = SAT_MODE_ORDER.indexOf(this.mode);
+      this.setMode(SAT_MODE_ORDER[(idx - 1 + SAT_MODE_ORDER.length) % SAT_MODE_ORDER.length]);
+      audioEngine.play('sfx_ui_click');
+    } else if (gp.tabNextPressed) {
+      const idx = SAT_MODE_ORDER.indexOf(this.mode);
+      this.setMode(SAT_MODE_ORDER[(idx + 1) % SAT_MODE_ORDER.length]);
+      audioEngine.play('sfx_ui_click');
+    }
+
+    // 4. B: Cancel armed ICBM lock first, otherwise exit Satellite View cleanly
+    if (gp.cancelPressed) {
+      if (this.lockedMissileTarget) {
+        this.lockedMissileTarget = null;
+        this.missileConfirmEl.classList.add('hidden');
+        audioEngine.play('sfx_ui_click');
+      } else {
+        this.close(this.lastPlayerX, this.lastPlayerZ);
+      }
+      return;
+    }
+
+    // 5. A or RT: Execute pinpoint order / Fire Artillery / Lock or Confirm ICBM at center crosshair
+    if (gp.jumpPressed || gp.primaryPressed) {
+      if (this.lockedMissileTarget) {
+        this.confirmLockedMissile();
+      } else if (this.mode === 'scout') {
+        // In Scout mode, A/RT drops a quick precision compass recon pin at the center crosshair
+        this.executeViewportClick(window.innerWidth * 0.5, window.innerHeight * 0.5, false, 'pin');
+      } else {
+        this.executeViewportClick(window.innerWidth * 0.5, window.innerHeight * 0.5, false);
+      }
+    }
+
+    // 6. X: Toggle OPTICAL <-> FLIR THERMAL optics
+    if (gp.rotatePressed) {
+      this.toggleOptics();
+    }
+
+    // 7. Y: Jump straight to Next UESC Outpost / HQ-07
+    if (gp.inspectPressed) {
+      this.jumpToNextOutpost();
+    }
+
+    // 8. LT: Toggle live target callout brackets (TAGS ON / OFF)
+    if (gp.dismantlePressed) {
+      this.toggleTags();
+    }
+
+    // 9. R3: Center directly on Runner (Me)
+    if (gp.scanPressed) {
+      this.jumpToPlayer();
+    }
+
+    // 10. D-Pad Left / Right: Cycle Quick Sector Jumps (Me <-> Base <-> UESC HQ-07 <-> Next Outpost <-> Pin)
+    if (gp.dpadLeftPressed || gp.dpadRightPressed) {
+      const dir = gp.dpadRightPressed ? 1 : -1;
+      this.jumpPresetIdx = (this.jumpPresetIdx + dir + 5) % 5;
+      if (this.jumpPresetIdx === 0) this.jumpToPlayer();
+      else if (this.jumpPresetIdx === 1) this.jumpToBase();
+      else if (this.jumpPresetIdx === 2) this.jumpToHq();
+      else if (this.jumpPresetIdx === 3) this.jumpToNextOutpost();
+      else this.jumpToPin();
+    }
+
+    // 11. D-Pad Up / Down: Cycle HT-155 Salvo Size (1/3/5/10) in Artillery mode, or crisp Zoom step in other modes
+    if (gp.dpadUpPressed || gp.dpadDownPressed) {
+      if (this.mode === 'artillery') {
+        const cur = this.callbacks.onGetSalvoCount();
+        const curIdx = Math.max(0, SAT_SALVO_OPTIONS.indexOf(cur));
+        const nextIdx = (curIdx + (gp.dpadUpPressed ? 1 : -1) + SAT_SALVO_OPTIONS.length) % SAT_SALVO_OPTIONS.length;
+        this.callbacks.onSetSalvoCount(SAT_SALVO_OPTIONS[nextIdx]);
+        this.syncSalvoChips();
+        audioEngine.play('sfx_ui_click');
+      } else {
+        this.targetAltitude = gp.dpadUpPressed
+          ? Math.max(SAT_MIN_ALTITUDE, this.targetAltitude * 0.8)
+          : Math.min(SAT_MAX_ALTITUDE, this.targetAltitude * 1.25);
+      }
+    }
   }
 
   public close(playerX: number, playerZ: number): void {
@@ -304,90 +451,14 @@ export class SatelliteViewController {
       }
     });
 
-    // Topbar buttons
-    document.getElementById('sat-jump-player')?.addEventListener('click', () => {
-      this.jumpTo(this.lastPlayerX, this.lastPlayerZ, 95);
-    });
-
-    document.getElementById('sat-jump-base')?.addEventListener('click', () => {
-      const st = this.transport.getWorldState();
-      const myTeam = st.players[this.transport.localPlayerId]?.teamId ?? 'player';
-      let bx = 0;
-      let bz = 0;
-      for (const b of Object.values(st.buildings)) {
-        if ((b.teamId ?? 'player') !== myTeam) continue;
-        if (b.type === 'orbital_uplink') {
-          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-          bx = c.cx;
-          bz = c.cz;
-          break;
-        }
-      }
-      this.jumpTo(bx, bz, 125);
-    });
-
-    document.getElementById('sat-jump-hq')?.addEventListener('click', () => {
-      const st = this.transport.getWorldState();
-      let hqx = UESC_BASE_CENTER_X;
-      let hqz = UESC_BASE_CENTER_Z;
-      for (const b of Object.values(st.buildings)) {
-        if (b.type === 'uesc_command_core') {
-          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-          hqx = c.cx;
-          hqz = c.cz;
-          break;
-        }
-      }
-      this.jumpTo(hqx, hqz, 165);
-    });
-
-    document.getElementById('sat-jump-outpost')?.addEventListener('click', () => {
-      const st = this.transport.getWorldState();
-      const myTeam = st.players[this.transport.localPlayerId]?.teamId ?? 'player';
-      const outposts: Array<{ x: number; z: number; label: string }> = [];
-      for (const b of Object.values(st.buildings)) {
-        if ((b.teamId ?? 'player') === myTeam) continue;
-        if (
-          b.type === 'uesc_node_extractor' ||
-          b.type === 'uesc_power_relay' ||
-          b.type === 'unit_fabricator' ||
-          b.type === 'uesc_command_core'
-        ) {
-          const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-          outposts.push({ x: c.cx, z: c.cz, label: b.type });
-        }
-      }
-      if (outposts.length === 0) {
-        this.callbacks.onShowToast('No active UESC installations detected across Tau Ceti IV');
-        return;
-      }
-      const target = outposts[this.outpostCycleIdx % outposts.length];
-      this.outpostCycleIdx = (this.outpostCycleIdx + 1) % outposts.length;
-      this.jumpTo(target.x, target.z, 110);
-    });
-
-    document.getElementById('sat-jump-pin')?.addEventListener('click', () => {
-      const wp = this.worldMap.getWaypoint();
-      if (!wp) {
-        this.callbacks.onShowToast('No active Compass Pin set');
-        return;
-      }
-      this.jumpTo(wp.wx, wp.wz, 105);
-    });
-
-    this.opticsBtnEl.addEventListener('click', () => {
-      this.flirEnabled = !this.flirEnabled;
-      this.gameCanvasEl.classList.toggle('sat-flir', this.flirEnabled);
-      this.opticsBtnEl.textContent = this.flirEnabled ? 'FLIR THERMAL' : 'OPTICAL';
-      this.opticsBtnEl.classList.toggle('active', this.flirEnabled);
-      audioEngine.play('sfx_ui_click');
-    });
-
-    this.tagsBtnEl.addEventListener('click', () => {
-      this.showTags = !this.showTags;
-      this.tagsBtnEl.textContent = this.showTags ? 'TAGS ON' : 'TAGS OFF';
-      this.tagsBtnEl.classList.toggle('active', this.showTags);
-    });
+    // Topbar buttons (wired to shared helpers used by both mouse clicks & Xbox controller)
+    document.getElementById('sat-jump-player')?.addEventListener('click', () => this.jumpToPlayer());
+    document.getElementById('sat-jump-base')?.addEventListener('click', () => this.jumpToBase());
+    document.getElementById('sat-jump-hq')?.addEventListener('click', () => this.jumpToHq());
+    document.getElementById('sat-jump-outpost')?.addEventListener('click', () => this.jumpToNextOutpost());
+    document.getElementById('sat-jump-pin')?.addEventListener('click', () => this.jumpToPin());
+    this.opticsBtnEl.addEventListener('click', () => this.toggleOptics());
+    this.tagsBtnEl.addEventListener('click', () => this.toggleTags());
 
     document.getElementById('sat-btn-to-map')?.addEventListener('click', () => {
       const cx = this.satX;
@@ -424,29 +495,121 @@ export class SatelliteViewController {
     });
 
     // ICBM safety confirmation bar
-    document.getElementById('sat-missile-confirm-fire')?.addEventListener('click', () => {
-      if (!this.lockedMissileTarget) return;
-      const { wx, wz } = this.lockedMissileTarget;
-      this.lockedMissileTarget = null;
-      this.missileConfirmEl.classList.add('hidden');
-      const res = this.transport.sendCommand({
-        type: 'LAUNCH_MISSILE',
-        playerId: this.transport.localPlayerId,
-        targetX: wx,
-        targetZ: wz,
-      });
-      if (res.ok) {
-        audioEngine.play('sfx_map_waypoint');
-        this.orderPulses.push({ wx, wz, color: '#e62e4d', startedAt: this.lastNowSec });
-      }
-      if (res.message) this.callbacks.onShowToast(res.message);
-      this.callbacks.onStateChanged?.();
-    });
+    this.missileConfirmFireBtn.addEventListener('click', () => this.confirmLockedMissile());
 
     document.getElementById('sat-missile-confirm-cancel')?.addEventListener('click', () => {
       this.lockedMissileTarget = null;
       this.missileConfirmEl.classList.add('hidden');
     });
+  }
+
+  private jumpToPlayer(): void {
+    this.jumpTo(this.lastPlayerX, this.lastPlayerZ, 95);
+    this.callbacks.onShowToast('◎ SAT-07 centered on Runner');
+  }
+
+  private jumpToBase(): void {
+    const st = this.transport.getWorldState();
+    const myTeam = st.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    let bx = 0;
+    let bz = 0;
+    for (const b of Object.values(st.buildings)) {
+      if ((b.teamId ?? 'player') !== myTeam) continue;
+      if (b.type === 'orbital_uplink') {
+        const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        bx = c.cx;
+        bz = c.cz;
+        break;
+      }
+    }
+    this.jumpTo(bx, bz, 125);
+    this.callbacks.onShowToast('🏠 SAT-07 centered on Home Base');
+  }
+
+  private jumpToHq(): void {
+    const st = this.transport.getWorldState();
+    let hqx = UESC_BASE_CENTER_X;
+    let hqz = UESC_BASE_CENTER_Z;
+    for (const b of Object.values(st.buildings)) {
+      if (b.type === 'uesc_command_core') {
+        const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        hqx = c.cx;
+        hqz = c.cz;
+        break;
+      }
+    }
+    this.jumpTo(hqx, hqz, 165);
+    this.callbacks.onShowToast('☠ SAT-07 locked onto UESC Sector 07 HQ');
+  }
+
+  private jumpToNextOutpost(): void {
+    const st = this.transport.getWorldState();
+    const myTeam = st.players[this.transport.localPlayerId]?.teamId ?? 'player';
+    const outposts: Array<{ x: number; z: number; label: string }> = [];
+    for (const b of Object.values(st.buildings)) {
+      if ((b.teamId ?? 'player') === myTeam) continue;
+      if (
+        b.type === 'uesc_node_extractor' ||
+        b.type === 'uesc_power_relay' ||
+        b.type === 'unit_fabricator' ||
+        b.type === 'uesc_command_core'
+      ) {
+        const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        outposts.push({ x: c.cx, z: c.cz, label: b.type.replace(/_/g, ' ').toUpperCase() });
+      }
+    }
+    if (outposts.length === 0) {
+      this.callbacks.onShowToast('No active UESC installations detected across Tau Ceti IV');
+      return;
+    }
+    const target = outposts[this.outpostCycleIdx % outposts.length];
+    this.outpostCycleIdx = (this.outpostCycleIdx + 1) % outposts.length;
+    this.jumpTo(target.x, target.z, 115);
+    this.callbacks.onShowToast(`🎯 SAT-07 tracked: ${target.label}`);
+  }
+
+  private jumpToPin(): void {
+    const wp = this.worldMap.getWaypoint();
+    if (!wp) {
+      this.callbacks.onShowToast('No active Compass Pin set');
+      return;
+    }
+    this.jumpTo(wp.wx, wp.wz, 105);
+    this.callbacks.onShowToast(`📍 SAT-07 centered on ${wp.label}`);
+  }
+
+  private toggleOptics(): void {
+    this.flirEnabled = !this.flirEnabled;
+    this.gameCanvasEl.classList.toggle('sat-flir', this.flirEnabled);
+    this.opticsBtnEl.textContent = this.flirEnabled ? 'FLIR THERMAL' : 'OPTICAL';
+    this.opticsBtnEl.classList.toggle('active', this.flirEnabled);
+    audioEngine.play('sfx_ui_click');
+  }
+
+  private toggleTags(): void {
+    this.showTags = !this.showTags;
+    this.tagsBtnEl.textContent = this.showTags ? 'TAGS ON' : 'TAGS OFF';
+    this.tagsBtnEl.classList.toggle('active', this.showTags);
+    audioEngine.play('sfx_ui_click');
+  }
+
+  private confirmLockedMissile(): void {
+    if (!this.lockedMissileTarget) return;
+    const { wx, wz } = this.lockedMissileTarget;
+    this.lockedMissileTarget = null;
+    this.missileConfirmEl.classList.add('hidden');
+    const res = this.transport.sendCommand({
+      type: 'LAUNCH_MISSILE',
+      playerId: this.transport.localPlayerId,
+      targetX: wx,
+      targetZ: wz,
+    });
+    if (res.ok) {
+      audioEngine.play('sfx_map_waypoint');
+      this.orderPulses.push({ wx, wz, color: '#e62e4d', startedAt: this.lastNowSec });
+    }
+    if (res.message) this.callbacks.onShowToast(res.message);
+    this.callbacks.onStateChanged?.();
   }
 
   /** Resolves cursor position to exact ground world coordinates, snapping onto nearby hostile UESC units or buildings! */
@@ -492,13 +655,19 @@ export class SatelliteViewController {
     return { wx: ground.wx, wz: ground.wz };
   }
 
-  private executeViewportClick(clientX: number, clientY: number, shiftHeld: boolean): void {
+  private executeViewportClick(
+    clientX: number,
+    clientY: number,
+    shiftHeld: boolean,
+    overrideMode?: SatelliteToolMode
+  ): void {
+    const activeMode = overrideMode ?? this.mode;
     const state = this.transport.getWorldState();
-    const snapHostiles = this.mode === 'artillery' || this.mode === 'missile' || this.mode === 'attack';
+    const snapHostiles = activeMode === 'artillery' || activeMode === 'missile' || activeMode === 'attack' || activeMode === 'pin';
     const hit = this.resolveSnapTarget(clientX, clientY, state, snapHostiles);
     if (!hit) return;
 
-    if (this.mode === 'artillery') {
+    if (activeMode === 'artillery') {
       const salvo = this.callbacks.onGetSalvoCount();
       const res = this.transport.sendCommand({
         type: 'ORDER_ARTILLERY_STRIKE',
@@ -516,7 +685,7 @@ export class SatelliteViewController {
       return;
     }
 
-    if (this.mode === 'missile') {
+    if (activeMode === 'missile') {
       const label = hit.snappedLabel
         ? `${hit.snappedLabel} (${Math.round(hit.wx)}, ${Math.round(hit.wz)})`
         : `(${Math.round(hit.wx)}, ${Math.round(hit.wz)})`;
@@ -542,7 +711,7 @@ export class SatelliteViewController {
       return;
     }
 
-    if (this.mode === 'attack' || this.mode === 'patrol') {
+    if (activeMode === 'attack' || activeMode === 'patrol') {
       const unitIds = this.callbacks.onGetTargetUnitIds(state);
       if (unitIds.length === 0) {
         this.callbacks.onShowToast('No friendly combat units deployed — build a UF-01 Unit Fabricator Bay!');
@@ -552,17 +721,17 @@ export class SatelliteViewController {
         type: 'ORDER_UNITS',
         playerId: this.transport.localPlayerId,
         unitIds,
-        mode: this.mode,
+        mode: activeMode,
         targetX: hit.wx,
         targetZ: hit.wz,
-        patrolRadius: this.mode === 'patrol' ? 25 : undefined,
+        patrolRadius: activeMode === 'patrol' ? 25 : undefined,
       });
       if (res.ok) {
         audioEngine.play('sfx_unit_select_order');
         this.orderPulses.push({
           wx: hit.wx,
           wz: hit.wz,
-          color: this.mode === 'attack' ? '#f97316' : '#15d4b6',
+          color: activeMode === 'attack' ? '#f97316' : '#15d4b6',
           startedAt: this.lastNowSec,
         });
       }
@@ -571,7 +740,7 @@ export class SatelliteViewController {
       return;
     }
 
-    if (this.mode === 'pin') {
+    if (activeMode === 'pin') {
       const wp: MapWaypoint = {
         wx: hit.wx,
         wz: hit.wz,
@@ -662,21 +831,30 @@ export class SatelliteViewController {
     const p1 = this.renderer.projectWorldToScreen(this.satX + 20, centerGroundY, this.satZ);
     const pxPerMeter = Math.max(0.5, Math.abs(p1.sx - p0.sx) / 20);
 
-    // A. Subtle Optical Frame Brackets, Center Micro-Crosshair & Scale Bar
-    ctx.strokeStyle = 'rgba(21, 212, 182, 0.42)';
-    ctx.lineWidth = 1.5;
+    // A. Subtle Optical Frame Brackets, Center Micro-Crosshair (brightened drone aim reticle in Gamepad mode) & Scale Bar
+    const isGp = this.inputMode === 'gamepad';
+    ctx.strokeStyle = isGp ? 'rgba(184, 230, 23, 0.92)' : 'rgba(21, 212, 182, 0.42)';
+    ctx.lineWidth = isGp ? 2.0 : 1.5;
     const cx = w * 0.5;
     const cy = h * 0.5;
+    const armOut = isGp ? 24 : 18;
+    const armIn = isGp ? 7 : 6;
     ctx.beginPath();
-    ctx.moveTo(cx - 18, cy);
-    ctx.lineTo(cx - 6, cy);
-    ctx.moveTo(cx + 6, cy);
-    ctx.lineTo(cx + 18, cy);
-    ctx.moveTo(cx, cy - 18);
-    ctx.lineTo(cx, cy - 6);
-    ctx.moveTo(cx, cy + 6);
-    ctx.lineTo(cx, cy + 18);
+    ctx.moveTo(cx - armOut, cy);
+    ctx.lineTo(cx - armIn, cy);
+    ctx.moveTo(cx + armIn, cy);
+    ctx.lineTo(cx + armOut, cy);
+    ctx.moveTo(cx, cy - armOut);
+    ctx.lineTo(cx, cy - armIn);
+    ctx.moveTo(cx, cy + armIn);
+    ctx.lineTo(cx, cy + armOut);
     ctx.stroke();
+    if (isGp) {
+      ctx.fillStyle = '#b8e617';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Bottom-left physical 50m scale bar & North arrow
     const scaleM = this.altitude < 85 ? 25 : 50;
