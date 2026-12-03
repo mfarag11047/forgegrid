@@ -1102,6 +1102,53 @@ export class SatelliteViewController {
       }
     }
 
+    // E2. Lingering Tactical Fission Isotope Fallout Radiation Zones
+    for (const fz of state.falloutZones ?? []) {
+      if (fz.remainingSec <= 0) continue;
+      const fp = this.renderer.projectWorldToScreen(fz.x, getTerrainHeight(fz.x, fz.z) + 1.0, fz.z);
+      const rPx = fz.radius * pxPerMeter;
+      if (fp.sx < -rPx - 40 || fp.sx > w + rPx + 40 || fp.sy < -rPx - 40 || fp.sy > h + rPx + 40) continue;
+      const fade = Math.min(1, fz.remainingSec / 12);
+      const pulse = 0.78 + 0.22 * Math.sin(nowSec * 3.6);
+
+      ctx.save();
+      ctx.fillStyle = `rgba(184, 230, 23, ${(0.1 * fade * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(fp.sx, fp.sy, rPx, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(184, 230, 23, ${(0.88 * fade * pulse).toFixed(3)})`;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.arc(fp.sx, fp.sy, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Ground-zero radiation marker & countdown badge
+      ctx.strokeStyle = `rgba(217, 249, 157, ${(0.9 * fade).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fp.sx - 7, fp.sy);
+      ctx.lineTo(fp.sx + 7, fp.sy);
+      ctx.moveTo(fp.sx, fp.sy - 7);
+      ctx.lineTo(fp.sx, fp.sy + 7);
+      ctx.stroke();
+
+      const lbl = `☢ ISOTOPE FALLOUT • ${Math.ceil(fz.remainingSec)}s`;
+      ctx.font = 'bold 10px Consolas, monospace';
+      const tw = ctx.measureText(lbl).width + 12;
+      ctx.fillStyle = `rgba(14, 20, 12, ${(0.86 * fade).toFixed(3)})`;
+      ctx.fillRect(fp.sx - tw / 2, fp.sy - 26, tw, 17);
+      ctx.strokeStyle = `rgba(184, 230, 23, ${(0.85 * fade).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(fp.sx - tw / 2, fp.sy - 26, tw, 17);
+      ctx.fillStyle = `rgba(217, 249, 157, ${(0.98 * fade).toFixed(3)})`;
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, fp.sx, fp.sy - 14);
+      ctx.restore();
+    }
+
     // F. Locked ICBM Target Ring (while waiting for safety confirmation)
     if (this.lockedMissileTarget) {
       const lp = this.renderer.projectWorldToScreen(

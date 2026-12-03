@@ -6337,6 +6337,7 @@ export class FactorySimulation {
       radius: Math.max(14, m.splashRadius * 0.65),
       createdTick: this.state.tick,
       color: m.color,
+      kind: m.warheadType === 'fission' ? 'fission' : m.warheadType === 'emp' ? 'emp' : 'standard',
     });
 
     const rad = m.splashRadius;
@@ -6439,11 +6440,12 @@ export class FactorySimulation {
       }
 
       // Continuous ionizing radiation damage to combat units lingering inside fallout zone
+      const fade = Math.min(1, fz.remainingSec / 10);
       for (const [eid, e] of Object.entries(this.state.enemies)) {
         const d = Math.hypot(e.x - fz.x, e.z - fz.z);
         if (d > fz.radius) continue;
         const falloff = Math.max(0.3, 1 - d / fz.radius);
-        e.hp = Math.max(0, e.hp - 14 * falloff * dt);
+        e.hp = Math.max(0, e.hp - 14 * falloff * fade * dt);
         if (e.hp <= 0) {
           delete this.state.enemies[eid];
         }

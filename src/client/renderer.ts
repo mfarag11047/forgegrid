@@ -691,8 +691,20 @@ export class WorldRenderer {
     string,
     {
       group: THREE.Group;
-      ringMat: THREE.MeshBasicMaterial;
-      discMat: THREE.MeshBasicMaterial;
+      groundMat: THREE.ShaderMaterial;
+      domeMat: THREE.ShaderMaterial;
+      moteMat: THREE.MeshBasicMaterial;
+      motes: Array<{
+        mesh: THREE.Mesh;
+        x: number;
+        z: number;
+        baseY: number;
+        speed: number;
+        phase: number;
+        maxH: number;
+        baseScale: number;
+      }>;
+      nextSparkAt: number;
     }
   >();
   private damagedHpBars = new Map<
@@ -903,6 +915,47 @@ export class WorldRenderer {
     opacity: 0.88,
     side: THREE.DoubleSide,
   });
+
+  // Shared reusable geometries for colossal Tactical Fission nuclear mushroom clouds
+  private readonly mushroomLobeGeo = new THREE.IcosahedronGeometry(1, 1);
+  private readonly mushroomDomeGeo = new THREE.IcosahedronGeometry(1, 2);
+  private readonly mushroomTorusGeo = new THREE.TorusGeometry(1, 0.34, 10, 26);
+  private readonly mushroomStemGeo = new THREE.CylinderGeometry(0.58, 1.12, 1, 16, 4, true);
+  private readonly mushroomRingGeo = new THREE.RingGeometry(0.84, 1.0, 48);
+
+  private activeMushroomClouds: Array<{
+    group: THREE.Group;
+    x: number;
+    y: number;
+    z: number;
+    blastRadius: number;
+    age: number;
+    maxAge: number;
+    nextSparkAt: number;
+    flashMesh: THREE.Mesh;
+    flashMat: THREE.MeshBasicMaterial;
+    shockOuter: THREE.Mesh;
+    shockOuterMat: THREE.MeshBasicMaterial;
+    shockInner: THREE.Mesh;
+    shockInnerMat: THREE.MeshBasicMaterial;
+    wilsonRing: THREE.Mesh;
+    wilsonMat: THREE.MeshBasicMaterial;
+    collarRing: THREE.Mesh;
+    collarMat: THREE.MeshStandardMaterial;
+    baseSurgeTorus: THREE.Mesh;
+    baseSurgeMat: THREE.MeshStandardMaterial;
+    baseSurgeLobes: Array<{ mesh: THREE.Mesh; angle: number; phase: number; baseScale: number }>;
+    stemCore: THREE.Mesh;
+    stemCoreMat: THREE.MeshBasicMaterial;
+    stemSmokeMat: THREE.MeshStandardMaterial;
+    stemLobes: Array<{ mesh: THREE.Mesh; hFrac: number; angle: number; baseR: number; baseScale: number }>;
+    capGroup: THREE.Group;
+    capAnvilMesh: THREE.Mesh;
+    capSmokeMat: THREE.MeshStandardMaterial;
+    capGlowMat: THREE.MeshBasicMaterial;
+    capOuterLobes: Array<{ mesh: THREE.Mesh; angle: number; elev: number; radial: number; baseScale: number; phase: number }>;
+    capCoreLobes: Array<{ mesh: THREE.Mesh; angle: number; radial: number; baseScale: number; phase: number }>;
+  }> = [];
 
   private activeExplosions: Array<{
     group: THREE.Group;
@@ -2035,6 +2088,10 @@ export class WorldRenderer {
       }
     }
     this.activeExplosions.length = 0;
+    for (const mc of this.activeMushroomClouds) {
+      this.disposeMushroomCloudEntry(mc);
+    }
+    this.activeMushroomClouds.length = 0;
     for (const slot of this.impactSparkSlots) {
       slot.active = false;
     }
@@ -2056,6 +2113,14 @@ export class WorldRenderer {
     }
     this.strategicMissileMeshes.clear();
     for (const entry of this.falloutZoneMeshes.values()) {
+      entry.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry && m.geometry !== this.mushroomLobeGeo) m.geometry.dispose();
+        if (m.material) {
+          if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+          else m.material.dispose();
+        }
+      });
       this.scene.remove(entry.group);
     }
     this.falloutZoneMeshes.clear();
@@ -4840,6 +4905,521 @@ export class WorldRenderer {
     };
   }
 
+  private disposeMushroomCloudEntry(mc: (typeof this.activeMushroomClouds)[number]): void {
+    mc.flashMat.dispose();
+    mc.shockOuterMat.dispose();
+    mc.shockInnerMat.dispose();
+    mc.wilsonMat.dispose();
+    mc.collarMat.dispose();
+    mc.baseSurgeMat.dispose();
+    mc.stemCoreMat.dispose();
+    mc.stemSmokeMat.dispose();
+    mc.capSmokeMat.dispose();
+    mc.capGlowMat.dispose();
+    this.scene.remove(mc.group);
+  }
+
+  /**
+   * Spawns a towering Marathon-aesthetic 3D Tactical Fission Nuclear Mushroom Cloud:
+   *  - Blinding thermal fireball + 180m dynamic flash illumination
+   *  - Double supersonic Mach-stem ground shockwave + radial Base Surge torus
+   *  - Mid-stem white-cyan Wilson condensation ring & skirt collar
+   *  - Rising ~95m superheated stem column + ~66m toroidal rolling mushroom anvil cap
+   *    shifting from blinding white/safety-orange -> glowing acid-lime radioactive core -> ominous charcoal ash!
+   */
+  private spawnNuclearMushroomCloudVfx(x: number, y: number, z: number, blastRadius: number): void {
+    const MAX_ACTIVE_MUSHROOM_CLOUDS = 3;
+    while (this.activeMushroomClouds.length >= MAX_ACTIVE_MUSHROOM_CLOUDS) {
+      const oldest = this.activeMushroomClouds.shift();
+      if (oldest) this.disposeMushroomCloudEntry(oldest);
+    }
+
+    const groundY = getTerrainHeight(x, z);
+    const group = new THREE.Group();
+    group.position.set(x, groundY, z);
+
+    const disableCull = (m: THREE.Object3D) => {
+      m.frustumCulled = false;
+      return m;
+    };
+
+    // 1. Blinding Initial Thermal Fireball Core
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashMesh = disableCull(new THREE.Mesh(this.mushroomDomeGeo, flashMat)) as THREE.Mesh;
+    flashMesh.position.y = 4.0;
+    group.add(flashMesh);
+
+    // 2. Double Ground Mach-Stem Supersonic Shockwave Rings
+    const shockOuterMat = new THREE.MeshBasicMaterial({
+      color: '#f7fee7',
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockOuter = disableCull(new THREE.Mesh(this.mushroomRingGeo, shockOuterMat)) as THREE.Mesh;
+    shockOuter.rotation.x = -Math.PI / 2;
+    shockOuter.position.y = 0.85;
+    group.add(shockOuter);
+
+    const shockInnerMat = new THREE.MeshBasicMaterial({
+      color: '#b8e617',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockInner = disableCull(new THREE.Mesh(this.mushroomRingGeo, shockInnerMat)) as THREE.Mesh;
+    shockInner.rotation.x = -Math.PI / 2;
+    shockInner.position.y = 1.25;
+    group.add(shockInner);
+
+    // 3. Mid-Air Supersonic Wilson Condensation Halo Ring
+    const wilsonMat = new THREE.MeshBasicMaterial({
+      color: '#e6fffb',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const wilsonRing = disableCull(new THREE.Mesh(this.mushroomTorusGeo, wilsonMat)) as THREE.Mesh;
+    wilsonRing.rotation.x = Math.PI / 2;
+    wilsonRing.position.y = 26;
+    group.add(wilsonRing);
+
+    // 4. Secondary Mid-Stem Condensation Skirt Collar
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: '#d4dce6',
+      emissive: '#3f5208',
+      emissiveIntensity: 0.35,
+      roughness: 0.85,
+      metalness: 0.04,
+      flatShading: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const collarRing = disableCull(new THREE.Mesh(this.mushroomTorusGeo, collarMat)) as THREE.Mesh;
+    collarRing.rotation.x = Math.PI / 2;
+    collarRing.position.y = 34;
+    group.add(collarRing);
+
+    // 5. Ground-Level Rolling Base Surge Torus + 10 Billowing Ash Lobes
+    const baseSurgeMat = new THREE.MeshStandardMaterial({
+      color: '#2c3440',
+      emissive: '#ff6a13',
+      emissiveIntensity: 0.85,
+      roughness: 0.88,
+      metalness: 0.05,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const baseSurgeTorus = disableCull(new THREE.Mesh(this.mushroomTorusGeo, baseSurgeMat)) as THREE.Mesh;
+    baseSurgeTorus.rotation.x = Math.PI / 2;
+    baseSurgeTorus.position.y = 3.2;
+    group.add(baseSurgeTorus);
+
+    const baseSurgeLobes: (typeof this.activeMushroomClouds)[number]['baseSurgeLobes'] = [];
+    for (let i = 0; i < 10; i++) {
+      const angle = (i / 10) * Math.PI * 2 + (x * 0.13 + z * 0.17);
+      const lobe = disableCull(new THREE.Mesh(this.mushroomLobeGeo, baseSurgeMat)) as THREE.Mesh;
+      lobe.rotation.set(i * 0.7, angle, i * 0.4);
+      group.add(lobe);
+      baseSurgeLobes.push({
+        mesh: lobe,
+        angle,
+        phase: i * 0.63,
+        baseScale: 3.4 + (i % 3) * 0.85,
+      });
+    }
+
+    // 6. Rising Superheated Stem Column (Glowing Inner Core + 12 Swirling Faceted Smoke Billows)
+    const stemCoreMat = new THREE.MeshBasicMaterial({
+      color: '#ff9e2c',
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const stemCore = disableCull(new THREE.Mesh(this.mushroomStemGeo, stemCoreMat)) as THREE.Mesh;
+    stemCore.position.y = 4;
+    group.add(stemCore);
+
+    const stemSmokeMat = new THREE.MeshStandardMaterial({
+      color: '#262d38',
+      emissive: '#ff6a13',
+      emissiveIntensity: 0.95,
+      roughness: 0.86,
+      metalness: 0.04,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const stemLobes: (typeof this.activeMushroomClouds)[number]['stemLobes'] = [];
+    for (let i = 0; i < 12; i++) {
+      const hFrac = i / 11;
+      const angle = i * 2.15 + (x * 0.09);
+      const waist = 1.0 - Math.sin(hFrac * Math.PI) * 0.34;
+      const lobe = disableCull(new THREE.Mesh(this.mushroomLobeGeo, stemSmokeMat)) as THREE.Mesh;
+      lobe.rotation.set(i * 0.5, angle, i * 0.35);
+      group.add(lobe);
+      stemLobes.push({
+        mesh: lobe,
+        hFrac,
+        angle,
+        baseR: 4.8 * waist,
+        baseScale: (4.6 + (i % 3) * 0.95) * waist,
+      });
+    }
+
+    // 7. Towering Toroidal Mushroom Cap (Anvil Crown + 12 Outer Convective Lobes + 6 Glowing Under-Cap Core Lobes)
+    const capGroup = new THREE.Group();
+    capGroup.position.y = 8;
+    group.add(capGroup);
+
+    const capSmokeMat = new THREE.MeshStandardMaterial({
+      color: '#202630',
+      emissive: '#ff6a13',
+      emissiveIntensity: 1.35,
+      roughness: 0.84,
+      metalness: 0.05,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    });
+
+    const capGlowMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const capAnvilMesh = disableCull(new THREE.Mesh(this.mushroomDomeGeo, capSmokeMat)) as THREE.Mesh;
+    capAnvilMesh.position.y = 5.5;
+    capAnvilMesh.scale.set(1.38, 0.72, 1.38);
+    capGroup.add(capAnvilMesh);
+
+    const capOuterLobes: (typeof this.activeMushroomClouds)[number]['capOuterLobes'] = [];
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const upperRing = i % 2 === 0;
+      const lobe = disableCull(new THREE.Mesh(this.mushroomLobeGeo, capSmokeMat)) as THREE.Mesh;
+      lobe.rotation.set(i * 0.8, angle, i * 0.5);
+      capGroup.add(lobe);
+      capOuterLobes.push({
+        mesh: lobe,
+        angle,
+        elev: upperRing ? 3.8 : -0.6,
+        radial: upperRing ? 0.72 : 1.0,
+        baseScale: upperRing ? 0.56 : 0.62,
+        phase: i * 0.52,
+      });
+    }
+
+    const capCoreLobes: (typeof this.activeMushroomClouds)[number]['capCoreLobes'] = [];
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2 + 0.3;
+      const lobe = disableCull(new THREE.Mesh(this.mushroomLobeGeo, capGlowMat)) as THREE.Mesh;
+      lobe.rotation.set(i * 0.6, angle, i * 0.4);
+      capGroup.add(lobe);
+      capCoreLobes.push({
+        mesh: lobe,
+        angle,
+        radial: 0.52,
+        baseScale: 0.46,
+        phase: i * 1.05,
+      });
+    }
+
+    this.scene.add(group);
+
+    // Massive initial incandescent & radioactive ember burst
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 3.0, z), '#fef08a', 26);
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 4.5, z), '#ff6a13', 24);
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 6.0, z), '#b8e617', 22);
+
+    this.activeMushroomClouds.push({
+      group,
+      x,
+      y: groundY,
+      z,
+      blastRadius: Math.max(28, blastRadius),
+      age: 0,
+      maxAge: 18.0,
+      nextSparkAt: 0.35,
+      flashMesh,
+      flashMat,
+      shockOuter,
+      shockOuterMat,
+      shockInner,
+      shockInnerMat,
+      wilsonRing,
+      wilsonMat,
+      collarRing,
+      collarMat,
+      baseSurgeTorus,
+      baseSurgeMat,
+      baseSurgeLobes,
+      stemCore,
+      stemCoreMat,
+      stemSmokeMat,
+      stemLobes,
+      capGroup,
+      capAnvilMesh,
+      capSmokeMat,
+      capGlowMat,
+      capOuterLobes,
+      capCoreLobes,
+    });
+  }
+
+  private updateNuclearMushroomClouds(dt: number, timeSec: number): void {
+    if (this.activeMushroomClouds.length === 0) return;
+    const tmpColorA = new THREE.Color();
+    const tmpColorB = new THREE.Color();
+    const cWhite = new THREE.Color('#ffffff');
+    const cCream = new THREE.Color('#fef08a');
+    const cOrange = new THREE.Color('#ff6a13');
+    const cLime = new THREE.Color('#b8e617');
+    const cDarkLime = new THREE.Color('#4d6b08');
+    const cAsh = new THREE.Color('#202630');
+    const cSlate = new THREE.Color('#2d3644');
+
+    for (let i = this.activeMushroomClouds.length - 1; i >= 0; i--) {
+      const mc = this.activeMushroomClouds[i];
+      mc.age += dt;
+      const age = mc.age;
+      const t = Math.min(1, age / mc.maxAge);
+
+      if (age >= mc.maxAge) {
+        this.disposeMushroomCloudEntry(mc);
+        this.activeMushroomClouds.splice(i, 1);
+        continue;
+      }
+
+      // Smooth fade-out envelope during final 35% of cloud lifespan (11.7s -> 18.0s)
+      const fadeOut = t < 0.65 ? 1.0 : Math.max(0, 1.0 - (t - 0.65) / 0.35);
+
+      // 1. Blinding Thermal Flash Fireball (0.0s -> 2.8s)
+      const flashT = Math.min(1, age / 2.6);
+      const flashScale = 3.5 + Math.pow(flashT, 0.42) * 26.0;
+      mc.flashMesh.visible = flashT < 1;
+      mc.flashMesh.scale.setScalar(flashScale);
+      mc.flashMesh.position.y = 4.0 + Math.pow(flashT, 0.65) * 34.0;
+      if (flashT < 0.32) {
+        tmpColorA.lerpColors(cWhite, cCream, flashT / 0.32);
+      } else if (flashT < 0.68) {
+        tmpColorA.lerpColors(cCream, cOrange, (flashT - 0.32) / 0.36);
+      } else {
+        tmpColorA.lerpColors(cOrange, cLime, (flashT - 0.68) / 0.32);
+      }
+      mc.flashMat.color.copy(tmpColorA);
+      mc.flashMat.opacity = Math.max(0, (1 - Math.pow(flashT, 1.35)) * 0.96);
+
+      // Intense flash & lingering radioactive ground-zero dynamic lighting
+      if (age < 8.5) {
+        const lightT = age / 8.5;
+        const lightInt = age < 1.5 ? 72 * (1 - (age / 1.5) * 0.55) : 32 * Math.max(0, 1 - (age - 1.5) / 7.0);
+        const lightHex = age < 1.2 ? '#fff7cc' : age < 3.5 ? '#ff7a1a' : '#b8e617';
+        this.requestDynamicLight(mc.x, mc.y + 18 + Math.min(36, age * 8), mc.z, lightHex, lightInt, 185, 1.15, 12);
+        if (lightT < 0.35) {
+          this.requestDynamicLight(mc.x, mc.y + 4, mc.z, '#ff6a13', 42 * (1 - lightT / 0.35), 120, 1.3, 11);
+        }
+      }
+
+      // 2. Supersonic Double Ground Mach-Stem Shockwave (0.0s -> 2.4s)
+      const shockT = Math.min(1, age / 2.4);
+      mc.shockOuter.visible = shockT < 1;
+      const outerR = 5.0 + Math.pow(shockT, 0.56) * Math.max(88, mc.blastRadius * 2.4);
+      mc.shockOuter.scale.set(outerR, outerR, 1);
+      mc.shockOuterMat.opacity = Math.max(0, (1 - shockT) * 0.92);
+
+      const shock2T = Math.max(0, Math.min(1, (age - 0.16) / 2.2));
+      mc.shockInner.visible = age > 0.16 && shock2T < 1;
+      const innerR = 4.0 + Math.pow(shock2T, 0.54) * Math.max(70, mc.blastRadius * 1.9);
+      mc.shockInner.scale.set(innerR, innerR, 1);
+      mc.shockInnerMat.opacity = Math.max(0, (1 - shock2T) * 0.84);
+
+      // 3. Mid-Air Supersonic Wilson Condensation Halo (0.35s -> 4.6s)
+      const wilsonT = (age - 0.35) / 4.25;
+      if (wilsonT > 0 && wilsonT < 1) {
+        mc.wilsonRing.visible = true;
+        const wR = 14 + Math.pow(wilsonT, 0.52) * 34;
+        mc.wilsonRing.scale.set(wR, wR, 2.2 + wilsonT * 1.8);
+        mc.wilsonRing.position.y = 22 + wilsonT * 32;
+        const wEnv = wilsonT < 0.2 ? wilsonT / 0.2 : Math.max(0, 1 - (wilsonT - 0.2) / 0.8);
+        mc.wilsonMat.opacity = wEnv * 0.44;
+      } else {
+        mc.wilsonRing.visible = false;
+      }
+
+      // 4. Mid-Stem Condensation Skirt Collar (1.1s -> 15.0s)
+      const collarAppear = Math.max(0, Math.min(1, (age - 1.0) / 1.4));
+      const collarFade = age < 9.5 ? 1 : Math.max(0, 1 - (age - 9.5) / 6.0);
+      mc.collarRing.visible = collarAppear > 0 && collarFade > 0;
+      if (mc.collarRing.visible) {
+        const cR = 12 + Math.pow(Math.min(1, age / 7.5), 0.55) * 14;
+        mc.collarRing.scale.set(cR, cR, 3.0 + collarAppear * 1.6);
+        mc.collarRing.position.y = 26 + Math.min(1, age / 8.0) * 24;
+        mc.collarRing.rotation.z = timeSec * 0.14;
+        mc.collarMat.opacity = collarAppear * collarFade * 0.52;
+      }
+
+      // 5. Ground Base Surge Torus & Rolling Billows (0.12s -> 14.5s)
+      const surgeGrow = Math.min(1, age / 6.2);
+      const surgeFade = age < 7.5 ? 1.0 : Math.max(0, 1.0 - (age - 7.5) / 7.5);
+      const surgeR = 7.0 + Math.pow(surgeGrow, 0.52) * 44.0;
+      mc.baseSurgeTorus.visible = surgeFade > 0.01;
+      mc.baseSurgeTorus.scale.set(surgeR, surgeR, 3.6 + surgeGrow * 4.2);
+      mc.baseSurgeTorus.position.y = 2.6 + surgeGrow * 3.8;
+      mc.baseSurgeTorus.rotation.z = timeSec * 0.08;
+      const surgeHeat = Math.max(0, 1 - age / 4.8);
+      tmpColorA.lerpColors(cDarkLime, cOrange, surgeHeat);
+      mc.baseSurgeMat.emissive.copy(tmpColorA);
+      mc.baseSurgeMat.emissiveIntensity = 0.2 + surgeHeat * 0.95;
+      mc.baseSurgeMat.opacity = Math.min(1, age / 0.35) * surgeFade * 0.74;
+
+      for (const l of mc.baseSurgeLobes) {
+        l.mesh.visible = surgeFade > 0.01;
+        const a = l.angle + timeSec * 0.07;
+        const r = surgeR * (0.94 + Math.sin(timeSec * 1.4 + l.phase) * 0.06);
+        l.mesh.position.set(
+          Math.cos(a) * r,
+          2.2 + surgeGrow * 4.4 + Math.sin(timeSec * 1.6 + l.phase) * 0.9,
+          Math.sin(a) * r
+        );
+        const s = l.baseScale * (0.65 + surgeGrow * 1.55);
+        l.mesh.scale.set(s * 1.2, s * 0.72, s * 1.2);
+        l.mesh.rotation.y = a;
+        l.mesh.rotation.x += dt * 0.45;
+      }
+
+      // 6. Rising Superheated Stem Column (climbs rapidly to ~82m, drifts slowly to ~96m!)
+      const climbFast = Math.min(1, age / 6.5);
+      const climbEase = 1 - Math.pow(1 - climbFast, 2.35);
+      const driftExtra = Math.max(0, age - 6.5) * 1.15;
+      const stemHeight = 6.0 + climbEase * 74.0 + driftExtra;
+      const stemCoreR = 5.4 + climbEase * 4.6 + Math.max(0, age - 6.5) * 0.25;
+
+      mc.stemCore.scale.set(stemCoreR, stemHeight, stemCoreR);
+      mc.stemCore.position.y = stemHeight * 0.5;
+      mc.stemCore.rotation.y = timeSec * 0.32;
+      const stemHeat = Math.max(0, 1 - age / 6.8);
+      if (age < 2.2) {
+        tmpColorA.lerpColors(cCream, cOrange, age / 2.2);
+      } else {
+        tmpColorA.lerpColors(cOrange, cLime, Math.min(1, (age - 2.2) / 4.0));
+      }
+      mc.stemCoreMat.color.copy(tmpColorA);
+      mc.stemCoreMat.opacity = Math.max(0, (0.14 + stemHeat * 0.72) * fadeOut);
+
+      // Stem outer smoke billows ascending continuously
+      const stemSmokeGlow = Math.max(0, 1 - age / 7.2);
+      tmpColorB.lerpColors(cDarkLime, cOrange, stemSmokeGlow);
+      mc.stemSmokeMat.emissive.copy(tmpColorB);
+      mc.stemSmokeMat.emissiveIntensity = 0.22 + stemSmokeGlow * 1.05;
+      mc.stemSmokeMat.color.lerpColors(cSlate, cAsh, Math.min(1, age / 5.5));
+      mc.stemSmokeMat.opacity = Math.min(1, age / 0.4) * fadeOut * 0.88;
+
+      for (const sl of mc.stemLobes) {
+        const y = 3.0 + sl.hFrac * (stemHeight - 6.0);
+        const swirl = sl.angle + age * (0.28 + (1 - sl.hFrac) * 0.16);
+        const rad = sl.baseR * (0.72 + climbEase * 0.62);
+        sl.mesh.position.set(Math.cos(swirl) * rad * 0.55, y, Math.sin(swirl) * rad * 0.55);
+        const sc = sl.baseScale * (0.62 + climbEase * 0.92 + Math.max(0, age - 6.5) * 0.03);
+        sl.mesh.scale.set(sc * 1.15, sc * 0.82, sc * 1.15);
+        sl.mesh.rotation.y = swirl;
+        sl.mesh.rotation.x += dt * 0.35;
+      }
+
+      // 7. Colossal Rolling Mushroom Cap (~62–72m wide anvil!)
+      mc.capGroup.position.y = stemHeight - 4.0;
+      mc.capGroup.rotation.y = age * 0.09;
+
+      const capRadius = 9.0 + climbEase * 24.5 + Math.max(0, age - 6.5) * 0.55;
+      const capHeight = 6.5 + climbEase * 14.5 + Math.max(0, age - 6.5) * 0.22;
+
+      // Cap outer smoke color transition: blazing orange-white -> glowing radioactive acid-lime underlit charcoal ash
+      const capHeat = Math.max(0, 1 - age / 5.2);
+      if (age < 1.5) {
+        mc.capSmokeMat.color.lerpColors(cCream, cOrange, age / 1.5);
+        mc.capSmokeMat.emissive.lerpColors(cWhite, cOrange, age / 1.5);
+        mc.capSmokeMat.emissiveIntensity = 1.65 - (age / 1.5) * 0.35;
+      } else if (age < 6.0) {
+        const u = (age - 1.5) / 4.5;
+        mc.capSmokeMat.color.lerpColors(cOrange, cAsh, u);
+        mc.capSmokeMat.emissive.lerpColors(cOrange, cLime, u);
+        mc.capSmokeMat.emissiveIntensity = 1.3 - u * 0.82;
+      } else {
+        mc.capSmokeMat.color.copy(cAsh);
+        mc.capSmokeMat.emissive.lerpColors(cLime, cDarkLime, Math.min(1, (age - 6.0) / 8.0));
+        mc.capSmokeMat.emissiveIntensity = 0.48 * fadeOut;
+      }
+      mc.capSmokeMat.opacity = Math.min(1, age / 0.25) * fadeOut * 0.95;
+
+      // Inner toroidal thermal / isotope core lobes
+      if (age < 2.2) {
+        mc.capGlowMat.color.lerpColors(cWhite, cOrange, age / 2.2);
+      } else {
+        mc.capGlowMat.color.lerpColors(cOrange, cLime, Math.min(1, (age - 2.2) / 3.8));
+      }
+      mc.capGlowMat.opacity = Math.max(0, (0.26 + capHeat * 0.68) * fadeOut);
+
+      mc.capAnvilMesh.position.y = capHeight * 0.42;
+      mc.capAnvilMesh.scale.set(capRadius * 0.92, capHeight * 0.64, capRadius * 0.92);
+
+      for (const cl of mc.capOuterLobes) {
+        const roll = Math.sin(age * 0.95 + cl.phase) * 0.14;
+        const r = capRadius * (cl.radial + roll * 0.22);
+        const yOff = cl.elev * (capHeight / 12.0) + Math.cos(age * 0.95 + cl.phase) * 1.4;
+        cl.mesh.position.set(Math.cos(cl.angle) * r, yOff, Math.sin(cl.angle) * r);
+        const s = capRadius * cl.baseScale * (0.94 + Math.sin(age * 1.2 + cl.phase) * 0.06);
+        cl.mesh.scale.set(s * 1.08, s * 0.82, s * 1.08);
+        cl.mesh.rotation.x += dt * 0.42;
+      }
+
+      for (const gl of mc.capCoreLobes) {
+        const r = capRadius * gl.radial;
+        const a = gl.angle - age * 0.22;
+        gl.mesh.position.set(
+          Math.cos(a) * r,
+          -capHeight * 0.18 + Math.sin(age * 1.8 + gl.phase) * 1.2,
+          Math.sin(a) * r
+        );
+        const s = capRadius * gl.baseScale;
+        gl.mesh.scale.set(s * 1.1, s * 0.72, s * 1.1);
+      }
+
+      // 8. Rising radioactive embers & updraft sparks during active climb phase
+      if (age < 6.0 && age >= mc.nextSparkAt) {
+        mc.nextSparkAt = age + 0.42;
+        const sparkCol = age < 2.8 ? '#ff6a13' : '#b8e617';
+        const sparkY = mc.y + Math.min(stemHeight * 0.7, 10 + age * 9);
+        this.spawnImpactSparks(
+          new THREE.Vector3(mc.x + (Math.random() - 0.5) * 12, sparkY, mc.z + (Math.random() - 0.5) * 12),
+          sparkCol,
+          10
+        );
+      }
+    }
+  }
+
   private disposeExplosionEntry(ex: (typeof this.activeExplosions)[number]): void {
     ex.coreMat.dispose();
     ex.fireballMat.dispose();
@@ -5025,12 +5605,19 @@ export class WorldRenderer {
     for (const exp of state.explosions ?? []) {
       if (this.seenExplosionIds.has(exp.id)) continue;
       this.seenExplosionIds.add(exp.id);
-      this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius, exp.color);
+      if (exp.kind === 'fission' || (exp.radius >= 24 && exp.color === '#b8e617')) {
+        this.spawnNuclearMushroomCloudVfx(exp.x, exp.y, exp.z, exp.radius);
+      } else {
+        this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius, exp.color);
+      }
       if (this.seenExplosionIds.size > 128) {
         const oldest = this.seenExplosionIds.values().next().value;
         if (oldest) this.seenExplosionIds.delete(oldest);
       }
     }
+
+    // Animate & dispose towering Tactical Fission Nuclear Mushroom Clouds
+    this.updateNuclearMushroomClouds(dt, timeSec);
 
     // Animate & dispose active cluster explosion fireballs, shockwaves & staggered submunition pops
     for (let i = this.activeExplosions.length - 1; i >= 0; i--) {
@@ -6085,6 +6672,12 @@ export class WorldRenderer {
     }
   }
 
+  /**
+   * Renders terrain-conforming lingering Isotope Radiation Fallout Zones left by Tactical Fission warheads:
+   *  - Terrain-hugging scorched ground-zero blast crater + pulsing Acid-Lime hazard perimeter
+   *  - Volumetric Fresnel isotope radiation haze dome with drifting Geiger scan bands
+   *  - Slowly rising glowing isotope mist/ash motes + ambient ground-zero radiation glow
+   */
   private syncFalloutZones(state: WorldState, timeSec: number): void {
     const activeIds = new Set<string>();
     const zones = state.falloutZones ?? [];
@@ -6094,49 +6687,245 @@ export class WorldRenderer {
       let entry = this.falloutZoneMeshes.get(fz.id);
       if (!entry) {
         const g = new THREE.Group();
-        const groundY = getTerrainHeight(fz.x, fz.z) + 0.5;
+        const groundY = getTerrainHeight(fz.x, fz.z);
         g.position.set(fz.x, groundY, fz.z);
 
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: '#b8e617',
-          transparent: true,
-          opacity: 0.55,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const ring = new THREE.Mesh(new THREE.RingGeometry(fz.radius * 0.92, fz.radius, 48), ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        g.add(ring);
+        // 1. Terrain-conforming radial disc (scorched ground-zero crater + pulsing Acid-Lime isotope perimeter)
+        const radSegs = 12;
+        const angSegs = 56;
+        const vertCount = (radSegs + 1) * (angSegs + 1);
+        const positions = new Float32Array(vertCount * 3);
+        const uvs = new Float32Array(vertCount * 2);
+        const indices: number[] = [];
 
-        const discMat = new THREE.MeshBasicMaterial({
-          color: '#a3e635',
+        let vIdx = 0;
+        for (let r = 0; r <= radSegs; r++) {
+          const rFrac = r / radSegs;
+          const dist = rFrac * fz.radius;
+          for (let a = 0; a <= angSegs; a++) {
+            const aFrac = a / angSegs;
+            const theta = aFrac * Math.PI * 2;
+            const lx = Math.cos(theta) * dist;
+            const lz = Math.sin(theta) * dist;
+            const ly = getTerrainHeight(fz.x + lx, fz.z + lz) - groundY + 0.42;
+            positions[vIdx * 3] = lx;
+            positions[vIdx * 3 + 1] = ly;
+            positions[vIdx * 3 + 2] = lz;
+            uvs[vIdx * 2] = rFrac;
+            uvs[vIdx * 2 + 1] = aFrac;
+            vIdx++;
+          }
+        }
+        const stride = angSegs + 1;
+        for (let r = 0; r < radSegs; r++) {
+          for (let a = 0; a < angSegs; a++) {
+            const i0 = r * stride + a;
+            const i1 = i0 + 1;
+            const i2 = i0 + stride;
+            const i3 = i2 + 1;
+            indices.push(i0, i2, i1, i1, i2, i3);
+          }
+        }
+        const groundGeo = new THREE.BufferGeometry();
+        groundGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        groundGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        groundGeo.setIndex(indices);
+
+        const groundMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uFade: { value: 1 },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform float uFade;
+            varying vec2 vUv;
+            void main() {
+              float r = vUv.x;
+              float ang = vUv.y * 6.2831853;
+
+              // Scorched carbonized crater at ground zero with hot radioactive fissures
+              float craterMask = 1.0 - smoothstep(0.18, 0.44, r);
+              float fissureWave = sin(ang * 9.0 + r * 18.0) * sin(ang * 5.0 - r * 12.0 + 1.1);
+              float hotCore = (1.0 - smoothstep(0.0, 0.28, r)) * (0.55 + 0.45 * smoothstep(0.15, 0.7, fissureWave));
+
+              // Expanding concentric Geiger pulse rings across the 65m zone
+              float pulseWave = smoothstep(0.86, 0.99, sin(r * 22.0 - uTime * 3.4));
+              float outerEdge = smoothstep(0.92, 0.975, r) * (1.0 - smoothstep(0.985, 1.0, r));
+              float hazardDash = 0.55 + 0.45 * step(0.0, sin(ang * 36.0 + uTime * 1.4));
+
+              vec3 scorchCol = vec3(0.055, 0.065, 0.075);
+              vec3 limeCol = vec3(0.72, 0.90, 0.09);
+              vec3 brightCol = vec3(0.92, 1.0, 0.45);
+
+              vec3 col = mix(limeCol, scorchCol, craterMask * 0.78);
+              col = mix(col, brightCol, clamp(hotCore * 0.65 + outerEdge * 0.8 + pulseWave * 0.35, 0.0, 1.0));
+
+              float baseAlpha = craterMask * 0.62
+                + (1.0 - r) * 0.16
+                + pulseWave * 0.16 * (1.0 - r * 0.4)
+                + outerEdge * (0.72 * hazardDash);
+              float alpha = clamp(baseAlpha, 0.0, 0.85) * uFade;
+              if (alpha < 0.01) discard;
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
           transparent: true,
-          opacity: 0.14,
+          depthWrite: false,
           side: THREE.DoubleSide,
+        });
+        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+        groundMesh.frustumCulled = false;
+        g.add(groundMesh);
+
+        // 2. Volumetric Translucent Isotope Radiation Dome (Fresnel + vertical radioactive scan bands)
+        const domeGeo = new THREE.SphereGeometry(fz.radius, 36, 18, 0, Math.PI * 2, 0, Math.PI * 0.52);
+        const domeMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uFade: { value: 1 },
+            uRadius: { value: fz.radius },
+          },
+          vertexShader: `
+            varying vec3 vNormalW;
+            varying vec3 vViewDirW;
+            varying vec3 vLocalPos;
+            void main() {
+              vLocalPos = position;
+              vec4 worldPos = modelMatrix * vec4(position, 1.0);
+              vNormalW = normalize(mat3(modelMatrix) * normal);
+              vViewDirW = normalize(cameraPosition - worldPos.xyz);
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform float uFade;
+            uniform float uRadius;
+            varying vec3 vNormalW;
+            varying vec3 vViewDirW;
+            varying vec3 vLocalPos;
+            void main() {
+              float ndv = abs(dot(normalize(vNormalW), normalize(vViewDirW)));
+              float fresnel = pow(1.0 - ndv, 2.35);
+              float hNorm = clamp(vLocalPos.y / max(1.0, uRadius), 0.0, 1.0);
+              float band = 0.5 + 0.5 * sin(vLocalPos.y * 0.45 - uTime * 2.4 + vLocalPos.x * 0.07);
+              float shimmer = smoothstep(0.68, 0.98, band);
+              float pulse = 0.82 + 0.18 * sin(uTime * 3.2);
+
+              vec3 baseLime = vec3(0.62, 0.86, 0.08);
+              vec3 brightIso = vec3(0.85, 0.99, 0.36);
+              vec3 col = mix(baseLime, brightIso, clamp(fresnel * 0.65 + shimmer * 0.45, 0.0, 1.0));
+
+              float alpha = (0.045 + fresnel * 0.24 + shimmer * 0.055) * (1.0 - hNorm * 0.35) * pulse * uFade;
+              if (alpha < 0.008) discard;
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+        domeMesh.scale.set(1.0, 0.44, 1.0);
+        domeMesh.position.y = -2.2;
+        domeMesh.frustumCulled = false;
+        g.add(domeMesh);
+
+        // 3. Slowly Rising & Swirling Glowing Isotope Mist / Fallout Motes inside the zone
+        const moteMat = new THREE.MeshBasicMaterial({
+          color: '#c7f929',
+          transparent: true,
+          opacity: 0.28,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(fz.radius, 36), discMat);
-        disc.rotation.x = -Math.PI / 2;
-        g.add(disc);
+        const motes: NonNullable<ReturnType<typeof this.falloutZoneMeshes.get>>['motes'] = [];
+        const MOTE_COUNT = 20;
+        for (let i = 0; i < MOTE_COUNT; i++) {
+          const frac = (i + 0.5) / MOTE_COUNT;
+          const r = Math.sqrt(frac) * (fz.radius * 0.84);
+          const ang = i * 2.39996 + (fz.x * 0.11 + fz.z * 0.07);
+          const lx = Math.cos(ang) * r;
+          const lz = Math.sin(ang) * r;
+          const localGround = getTerrainHeight(fz.x + lx, fz.z + lz) - groundY;
+          const mMesh = new THREE.Mesh(this.mushroomLobeGeo, moteMat);
+          mMesh.frustumCulled = false;
+          const baseScale = i < 7 ? 3.2 + (i % 3) * 1.1 : 1.4 + (i % 4) * 0.55;
+          mMesh.scale.set(baseScale * 1.35, baseScale * 0.65, baseScale * 1.35);
+          mMesh.position.set(lx, localGround + 2.0, lz);
+          g.add(mMesh);
+          motes.push({
+            mesh: mMesh,
+            x: lx,
+            z: lz,
+            baseY: localGround + 0.8,
+            speed: 0.14 + (i % 5) * 0.035,
+            phase: i * 0.73,
+            maxH: i < 7 ? 12.0 : 21.0,
+            baseScale,
+          });
+        }
 
         this.scene.add(g);
-        entry = { group: g, ringMat, discMat };
+        entry = { group: g, groundMat, domeMat, moteMat, motes, nextSparkAt: timeSec + 0.4 };
         this.falloutZoneMeshes.set(fz.id, entry);
       }
 
-      const fade = Math.min(1, fz.remainingSec / 12);
-      const pulse = 0.78 + 0.22 * Math.sin(timeSec * 3.5);
-      entry.ringMat.opacity = 0.52 * fade * pulse;
-      entry.discMat.opacity = 0.14 * fade * pulse;
+      const fade = Math.min(1, fz.remainingSec / 14);
+      const pulse = 0.84 + 0.16 * Math.sin(timeSec * 3.4);
+      entry.groundMat.uniforms.uTime.value = timeSec;
+      entry.groundMat.uniforms.uFade.value = fade;
+      entry.domeMat.uniforms.uTime.value = timeSec;
+      entry.domeMat.uniforms.uFade.value = fade;
+      entry.moteMat.opacity = 0.24 * fade * pulse;
+
+      // Animate rising swirling radioactive isotope haze motes
+      for (const m of entry.motes) {
+        const cycle = (timeSec * m.speed + m.phase) % 1;
+        const swirlX = Math.sin(timeSec * 0.6 + m.phase) * 2.4;
+        const swirlZ = Math.cos(timeSec * 0.55 + m.phase) * 2.4;
+        m.mesh.position.set(m.x + swirlX, m.baseY + cycle * m.maxH, m.z + swirlZ);
+        const env = Math.sin(cycle * Math.PI);
+        const sc = m.baseScale * (0.65 + env * 0.75);
+        m.mesh.scale.set(sc * 1.35, sc * 0.65, sc * 1.35);
+        m.mesh.rotation.y = timeSec * 0.35 + m.phase;
+      }
+
+      // Ambient ground-zero radioactive isotope glow + occasional rising Geiger sparks
+      this.requestDynamicLight(
+        fz.x,
+        getTerrainHeight(fz.x, fz.z) + 5.5,
+        fz.z,
+        '#b8e617',
+        11.0 * fade * pulse,
+        fz.radius * 1.2,
+        1.5,
+        5
+      );
+      if (fade > 0.25 && timeSec >= entry.nextSparkAt) {
+        entry.nextSparkAt = timeSec + 0.85;
+        const ang = Math.random() * Math.PI * 2;
+        const rr = Math.random() * fz.radius * 0.55;
+        const sx = fz.x + Math.cos(ang) * rr;
+        const sz = fz.z + Math.sin(ang) * rr;
+        this.spawnImpactSparks(new THREE.Vector3(sx, getTerrainHeight(sx, sz) + 1.2, sz), '#b8e617', 4);
+      }
     }
 
     for (const [id, entry] of this.falloutZoneMeshes) {
       if (!activeIds.has(id)) {
         entry.group.traverse((o) => {
           const m = o as THREE.Mesh;
-          if (m.geometry) m.geometry.dispose();
+          if (m.geometry && m.geometry !== this.mushroomLobeGeo) m.geometry.dispose();
           if (m.material) {
             if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
             else m.material.dispose();

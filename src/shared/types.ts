@@ -279,6 +279,8 @@ export interface WorldExplosionEvent {
   createdTick: number;
   /** Optional accent color override (e.g. '#38bdf8' for EMP artillery blasts) */
   color?: string;
+  /** Semantic detonation class so client VFX can spawn specialized effects (e.g. nuclear mushroom cloud) */
+  kind?: 'standard' | 'emp' | 'fission';
 }
 
 export interface ArtilleryShellEntity {
