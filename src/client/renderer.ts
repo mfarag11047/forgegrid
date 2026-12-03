@@ -19,6 +19,7 @@ import {
   getMinerTier,
   getPowerPoleTier,
   isBeltType,
+  isElectronicallyEnabledBuilding,
   isMinerType,
   isPowerPoleType,
   isProcessorBuilding,
@@ -707,6 +708,24 @@ export class WorldRenderer {
       nextSparkAt: number;
     }
   >();
+  private empGlitchOverlays = new Map<
+    string,
+    {
+      group: THREE.Group;
+      shellMesh: THREE.Mesh;
+      shellMat: THREE.ShaderMaterial;
+      sliceMesh: THREE.Mesh;
+      sliceMat: THREE.MeshBasicMaterial;
+      arcMat: THREE.LineBasicMaterial;
+      arcs: Array<{ line: THREE.Line; geo: THREE.BufferGeometry }>;
+      w: number;
+      h: number;
+      d: number;
+      phase: number;
+      nextArcAt: number;
+      nextSparkAt: number;
+    }
+  >();
   private damagedHpBars = new Map<
     string,
     {
@@ -922,6 +941,33 @@ export class WorldRenderer {
   private readonly mushroomTorusGeo = new THREE.TorusGeometry(1, 0.34, 10, 26);
   private readonly mushroomStemGeo = new THREE.CylinderGeometry(0.58, 1.12, 1, 16, 4, true);
   private readonly mushroomRingGeo = new THREE.RingGeometry(0.84, 1.0, 48);
+
+  // Shared reusable geometries for EMP electrical shockwaves & electronic machine glitch shells
+  private readonly empDomeGeo = new THREE.SphereGeometry(1, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.54);
+  private readonly empRingGeo = new THREE.RingGeometry(0.86, 1.0, 56);
+  private readonly empPillarGeo = new THREE.CylinderGeometry(0.65, 1.8, 1, 16, 1, true);
+  private readonly empGlitchBoxGeo = new THREE.BoxGeometry(1, 1, 1, 2, 6, 2);
+
+  private activeEmpPulses: Array<{
+    group: THREE.Group;
+    x: number;
+    y: number;
+    z: number;
+    maxRadius: number;
+    age: number;
+    maxAge: number;
+    nextBoltJitterAt: number;
+    nextSparkAt: number;
+    flashMesh: THREE.Mesh;
+    flashMat: THREE.MeshBasicMaterial;
+    ionPillar: THREE.Mesh;
+    ionPillarMat: THREE.MeshBasicMaterial;
+    domeMesh: THREE.Mesh;
+    domeMat: THREE.ShaderMaterial;
+    groundRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; delay: number; dur: number }>;
+    boltMat: THREE.LineBasicMaterial;
+    bolts: Array<{ line: THREE.Line; geo: THREE.BufferGeometry; angle: number; elevation: number }>;
+  }> = [];
 
   private activeMushroomClouds: Array<{
     group: THREE.Group;
@@ -2092,6 +2138,10 @@ export class WorldRenderer {
       this.disposeMushroomCloudEntry(mc);
     }
     this.activeMushroomClouds.length = 0;
+    for (const ep of this.activeEmpPulses) {
+      this.disposeEmpPulseEntry(ep);
+    }
+    this.activeEmpPulses.length = 0;
     for (const slot of this.impactSparkSlots) {
       slot.active = false;
     }
@@ -2124,6 +2174,14 @@ export class WorldRenderer {
       this.scene.remove(entry.group);
     }
     this.falloutZoneMeshes.clear();
+    for (const entry of this.empGlitchOverlays.values()) {
+      entry.shellMat.dispose();
+      entry.sliceMat.dispose();
+      entry.arcMat.dispose();
+      for (const a of entry.arcs) a.geo.dispose();
+      this.scene.remove(entry.group);
+    }
+    this.empGlitchOverlays.clear();
     for (const entry of this.damagedHpBars.values()) {
       entry.fillMat.dispose();
       this.scene.remove(entry.group);
@@ -4155,6 +4213,7 @@ export class WorldRenderer {
     this.syncArtilleryShells(state, timeSec);
     this.syncStrategicMissiles(state, timeSec);
     this.syncFalloutZones(state, timeSec);
+    this.syncEmpGlitchEffects(state, timeSec);
     this.syncShieldDomes(state, timeSec, syncDt);
 
     // 5. Sync ghost placement holograms + live multi-segment curved belt, pipe, rail & train car holograms
@@ -4905,6 +4964,336 @@ export class WorldRenderer {
     };
   }
 
+  private disposeEmpPulseEntry(ep: (typeof this.activeEmpPulses)[number]): void {
+    ep.flashMat.dispose();
+    ep.ionPillarMat.dispose();
+    ep.domeMat.dispose();
+    for (const gr of ep.groundRings) gr.mat.dispose();
+    ep.boltMat.dispose();
+    for (const b of ep.bolts) b.geo.dispose();
+    this.scene.remove(ep.group);
+  }
+
+  /**
+   * Spawns a large multi-pulse 3D EMP Electrical Shockwave across the full warhead area of effect:
+   *  - Blinding white-cyan arc-flash core + vertical ionized discharge spire + dynamic blue illumination
+   *  - Expanding Fresnel electromagnetic energy dome with scanline interference & procedural lightning streaks
+   *  - 3 staggered ground-hugging radial electrical shockwave rings sweeping to full AOE radius (55m+)
+   *  - 12 jagged 3D arc-lightning tendrils snapping outward along the advancing shockwave front
+   */
+  private spawnEmpShockwaveVfx(x: number, y: number, z: number, aoeRadius: number): void {
+    const MAX_ACTIVE_EMP_PULSES = 4;
+    while (this.activeEmpPulses.length >= MAX_ACTIVE_EMP_PULSES) {
+      const oldest = this.activeEmpPulses.shift();
+      if (oldest) this.disposeEmpPulseEntry(oldest);
+    }
+
+    const isStrategic = aoeRadius >= 28;
+    const maxRadius = Math.max(12, aoeRadius * 1.05);
+    const maxAge = isStrategic ? 4.6 : 2.3;
+    const groundY = getTerrainHeight(x, z);
+
+    const group = new THREE.Group();
+    group.position.set(x, groundY, z);
+
+    // 1. Blinding Electric Arc-Flash Core Sphere
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#e0faff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashMesh = new THREE.Mesh(this.mushroomDomeGeo, flashMat);
+    flashMesh.position.y = 2.5;
+    flashMesh.frustumCulled = false;
+    group.add(flashMesh);
+
+    // 2. Vertical Ionized Electromagnetic Spire
+    const ionPillarMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ionPillar = new THREE.Mesh(this.empPillarGeo, ionPillarMat);
+    ionPillar.frustumCulled = false;
+    group.add(ionPillar);
+
+    // 3. Expanding 3D Electromagnetic Energy Dome (Custom Fresnel + Scanline + Electric Arc Shader)
+    const domeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uAge: { value: 0 },
+        uOpacity: { value: 1 },
+      },
+      vertexShader: `
+        varying vec3 vNormalW;
+        varying vec3 vViewDirW;
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          vViewDirW = normalize(cameraPosition - worldPos.xyz);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uAge;
+        uniform float uOpacity;
+        varying vec3 vNormalW;
+        varying vec3 vViewDirW;
+        varying vec3 vLocalPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          vec3 n = normalize(vNormalW);
+          vec3 v = normalize(vViewDirW);
+          float ndv = abs(dot(n, v));
+          float fresnel = pow(1.0 - ndv, 2.0);
+
+          float ang = atan(vLocalPos.z, vLocalPos.x);
+          float elev = clamp(vLocalPos.y, 0.0, 1.0);
+
+          // High-speed digital scanlines + 3 pulsing harmonic latitude waves
+          float scan = 0.5 + 0.5 * sin(elev * 62.0 - uTime * 22.0);
+          float harmonicWave = smoothstep(0.74, 0.99, sin(elev * 14.0 - uAge * 9.5));
+
+          // Procedural electric lightning forks crackling across the dome surface
+          float boltCoord = ang * 6.0 + sin(elev * 16.0 + floor(uTime * 16.0) * 2.7) * 0.7;
+          float boltLine = smoothstep(0.93, 0.995, abs(sin(boltCoord)));
+          float boltFlicker = step(0.35, hash21(vec2(floor(ang * 4.0), floor(uTime * 18.0))));
+          float electricArc = boltLine * boltFlicker;
+
+          vec3 colCobalt = vec3(0.09, 0.36, 0.95);
+          vec3 colCyan = vec3(0.11, 0.85, 0.92);
+          vec3 colWhite = vec3(0.88, 0.99, 1.0);
+
+          vec3 col = mix(colCobalt, colCyan, clamp(fresnel * 0.75 + scan * 0.35, 0.0, 1.0));
+          col = mix(col, colWhite, clamp(electricArc * 0.95 + harmonicWave * 0.65 + pow(fresnel, 3.0) * 0.6, 0.0, 1.0));
+
+          float alpha = (0.08 + fresnel * 0.52 + harmonicWave * 0.24 + electricArc * 0.55 + scan * 0.06) * uOpacity;
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const domeMesh = new THREE.Mesh(this.empDomeGeo, domeMat);
+    domeMesh.position.y = -0.5;
+    domeMesh.frustumCulled = false;
+    group.add(domeMesh);
+
+    // 4. Staggered Ground-Hugging Radial Electrical Shockwave Rings (3 waves for Strategic EMP, 2 for shell)
+    const ringConfigs = isStrategic
+      ? [
+          { delay: 0.0, dur: 2.1, col: '#e0faff' },
+          { delay: 0.72, dur: 2.2, col: '#18d8c0' },
+          { delay: 1.5, dur: 2.3, col: '#38bdf8' },
+        ]
+      : [
+          { delay: 0.0, dur: 1.35, col: '#e0faff' },
+          { delay: 0.45, dur: 1.45, col: '#38bdf8' },
+        ];
+    const groundRings: (typeof this.activeEmpPulses)[number]['groundRings'] = [];
+    for (let i = 0; i < ringConfigs.length; i++) {
+      const cfg = ringConfigs[i];
+      const mat = new THREE.MeshBasicMaterial({
+        color: cfg.col,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.empRingGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.85 + i * 0.3;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+      groundRings.push({ mesh, mat, delay: cfg.delay, dur: cfg.dur });
+    }
+
+    // 5. Radial Jagged 3D Arc-Lightning Tendrils snapping outward across the AOE
+    const boltMat = new THREE.LineBasicMaterial({
+      color: '#d8f9ff',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const BOLT_COUNT = isStrategic ? 12 : 7;
+    const BOLT_SEGS = 9;
+    const bolts: (typeof this.activeEmpPulses)[number]['bolts'] = [];
+    for (let i = 0; i < BOLT_COUNT; i++) {
+      const angle = (i / BOLT_COUNT) * Math.PI * 2 + (x * 0.13 + z * 0.09);
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(BOLT_SEGS * 3);
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const line = new THREE.Line(geo, boltMat);
+      line.frustumCulled = false;
+      group.add(line);
+      bolts.push({ line, geo, angle, elevation: i % 3 === 0 ? 0.34 : 0.12 });
+    }
+
+    this.scene.add(group);
+
+    // Initial electric spark shower
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 2.5, z), '#e0faff', isStrategic ? 24 : 14);
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 3.5, z), '#38bdf8', isStrategic ? 24 : 14);
+    this.spawnImpactSparks(new THREE.Vector3(x, groundY + 4.0, z), '#18d8c0', isStrategic ? 18 : 10);
+
+    this.activeEmpPulses.push({
+      group,
+      x,
+      y: groundY,
+      z,
+      maxRadius,
+      age: 0,
+      maxAge,
+      nextBoltJitterAt: 0,
+      nextSparkAt: 0.28,
+      flashMesh,
+      flashMat,
+      ionPillar,
+      ionPillarMat,
+      domeMesh,
+      domeMat,
+      groundRings,
+      boltMat,
+      bolts,
+    });
+  }
+
+  private updateEmpPulses(dt: number, timeSec: number): void {
+    if (this.activeEmpPulses.length === 0) return;
+
+    for (let i = this.activeEmpPulses.length - 1; i >= 0; i--) {
+      const ep = this.activeEmpPulses[i];
+      ep.age += dt;
+      const age = ep.age;
+      const t = Math.min(1, age / ep.maxAge);
+
+      if (age >= ep.maxAge) {
+        this.disposeEmpPulseEntry(ep);
+        this.activeEmpPulses.splice(i, 1);
+        continue;
+      }
+
+      // 1. Arc-flash core (0.0s -> 1.1s)
+      const flashT = Math.min(1, age / 1.1);
+      ep.flashMesh.visible = flashT < 1;
+      const flashScale = 2.4 + Math.pow(flashT, 0.45) * Math.min(22, ep.maxRadius * 0.36);
+      ep.flashMesh.scale.setScalar(flashScale);
+      ep.flashMat.opacity = Math.max(0, (1 - Math.pow(flashT, 1.35)) * 0.96);
+
+      // 2. Vertical Ionized Spire (0.0s -> 1.4s)
+      const pilT = Math.min(1, age / 1.4);
+      ep.ionPillar.visible = pilT < 1;
+      const pilH = (ep.maxRadius >= 30 ? 64 : 26) * Math.min(1, pilT * 3.5);
+      const pilR = (1.6 + pilT * 4.2) * (1 - pilT * 0.5);
+      ep.ionPillar.scale.set(pilR, Math.max(1, pilH), pilR);
+      ep.ionPillar.position.y = pilH * 0.5;
+      ep.ionPillarMat.opacity = Math.max(0, (1 - pilT) * 0.85);
+
+      // Dynamic electric-blue lighting pulsing with each wave
+      const lightPulse = 0.72 + 0.28 * Math.sin(age * 18);
+      const lightFade = Math.max(0, 1 - t * 1.25);
+      if (lightFade > 0.02) {
+        this.requestDynamicLight(
+          ep.x,
+          ep.y + 12,
+          ep.z,
+          age < 0.5 ? '#e0faff' : '#38bdf8',
+          (ep.maxRadius >= 30 ? 62 : 28) * lightFade * lightPulse,
+          ep.maxRadius * 2.4,
+          1.2,
+          12
+        );
+      }
+
+      // 3. Expanding 3D Electromagnetic Energy Dome sweeping across full AOE
+      const domeGrow = Math.min(1, age / (ep.maxAge * 0.62));
+      const domeEase = 1 - Math.pow(1 - domeGrow, 2.4);
+      const curR = 3.0 + domeEase * (ep.maxRadius - 3.0);
+      ep.domeMesh.scale.set(curR, curR * 0.58, curR);
+      ep.domeMesh.rotation.y = age * 0.35;
+      const domeOpacity = t < 0.12 ? t / 0.12 : Math.max(0, 1 - Math.pow((t - 0.12) / 0.88, 1.35));
+      ep.domeMat.uniforms.uTime.value = timeSec;
+      ep.domeMat.uniforms.uAge.value = age;
+      ep.domeMat.uniforms.uOpacity.value = domeOpacity * 0.92;
+
+      // 4. Staggered Ground-Hugging Radial Shockwave Rings
+      for (const gr of ep.groundRings) {
+        const rgAge = age - gr.delay;
+        if (rgAge <= 0 || rgAge >= gr.dur) {
+          gr.mesh.visible = false;
+          continue;
+        }
+        gr.mesh.visible = true;
+        const u = rgAge / gr.dur;
+        const rScale = 3.0 + Math.pow(u, 0.58) * (ep.maxRadius * 1.04);
+        gr.mesh.scale.set(rScale, rScale, 1);
+        const env = u < 0.12 ? u / 0.12 : Math.max(0, 1 - (u - 0.12) / 0.88);
+        gr.mat.opacity = env * 0.92;
+      }
+
+      // 5. Re-jitter radial jagged 3D arc-lightning tendrils every ~0.065s
+      const boltFade = Math.max(0, 1 - age / (ep.maxAge * 0.78));
+      ep.boltMat.opacity = boltFade * (0.65 + 0.35 * Math.sin(timeSec * 48));
+      if (boltFade > 0.02 && age >= ep.nextBoltJitterAt) {
+        ep.nextBoltJitterAt = age + 0.065;
+        const boltReach = Math.min(ep.maxRadius * 0.96, curR * 1.02);
+        for (const b of ep.bolts) {
+          b.line.visible = true;
+          const attr = b.geo.getAttribute('position') as THREE.BufferAttribute;
+          const count = attr.count;
+          const ang = b.angle + (Math.random() - 0.5) * 0.24;
+          const cosA = Math.cos(ang);
+          const sinA = Math.sin(ang);
+          const perpX = -sinA;
+          const perpZ = cosA;
+          for (let k = 0; k < count; k++) {
+            const frac = k / (count - 1);
+            const dist = 1.5 + frac * (boltReach - 1.5);
+            const jitterAmp = Math.sin(frac * Math.PI) * (ep.maxRadius >= 30 ? 3.8 : 1.5);
+            const sideOff = (Math.random() - 0.5) * jitterAmp * 2;
+            const lx = cosA * dist + perpX * sideOff;
+            const lz = sinA * dist + perpZ * sideOff;
+            const archY = Math.sin(frac * Math.PI) * (boltReach * b.elevation) + (Math.random() - 0.5) * 1.8;
+            const terrainOff = getTerrainHeight(ep.x + lx, ep.z + lz) - ep.y;
+            attr.setXYZ(k, lx, Math.max(terrainOff + 0.65, terrainOff + 1.2 + archY), lz);
+          }
+          attr.needsUpdate = true;
+        }
+      } else if (boltFade <= 0.02) {
+        for (const b of ep.bolts) b.line.visible = false;
+      }
+
+      // 6. Periodic electric sparks along the expanding ring
+      if (age < ep.maxAge * 0.55 && age >= ep.nextSparkAt) {
+        ep.nextSparkAt = age + 0.32;
+        const sAng = Math.random() * Math.PI * 2;
+        const sx = ep.x + Math.cos(sAng) * (curR * 0.85);
+        const sz = ep.z + Math.sin(sAng) * (curR * 0.85);
+        this.spawnImpactSparks(new THREE.Vector3(sx, getTerrainHeight(sx, sz) + 1.6, sz), '#38bdf8', 7);
+      }
+    }
+  }
+
   private disposeMushroomCloudEntry(mc: (typeof this.activeMushroomClouds)[number]): void {
     mc.flashMat.dispose();
     mc.shockOuterMat.dispose();
@@ -5607,6 +5996,8 @@ export class WorldRenderer {
       this.seenExplosionIds.add(exp.id);
       if (exp.kind === 'fission' || (exp.radius >= 24 && exp.color === '#b8e617')) {
         this.spawnNuclearMushroomCloudVfx(exp.x, exp.y, exp.z, exp.radius);
+      } else if (exp.kind === 'emp' || exp.color === '#38bdf8') {
+        this.spawnEmpShockwaveVfx(exp.x, exp.y, exp.z, exp.radius);
       } else {
         this.spawnClusterExplosionVfx(exp.x, exp.y, exp.z, exp.radius, exp.color);
       }
@@ -5616,8 +6007,9 @@ export class WorldRenderer {
       }
     }
 
-    // Animate & dispose towering Tactical Fission Nuclear Mushroom Clouds
+    // Animate & dispose towering Tactical Fission Nuclear Mushroom Clouds & EMP Electrical Shockwaves
     this.updateNuclearMushroomClouds(dt, timeSec);
+    this.updateEmpPulses(dt, timeSec);
 
     // Animate & dispose active cluster explosion fireballs, shockwaves & staggered submunition pops
     for (let i = this.activeExplosions.length - 1; i >= 0; i--) {
@@ -6933,6 +7325,296 @@ export class WorldRenderer {
         });
         this.scene.remove(entry.group);
         this.falloutZoneMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Renders a persistent Marathon cyber-glitch & crackling electrical arc effect on EVERY
+   * electronically enabled machine currently disrupted by an EMP (`empDisabledSec > 0`):
+   *  - Horizontally shearing holographic glitch shell with cyan/white/magenta scanline tears
+   *  - Erratically jumping chromatic fault slice across the machine silhouette
+   *  - 3 crackling 3D corner-to-corner electric lightning arcs + periodic cyan sparks
+   *  - Flickering machine status LEDs while offline, cleanly disappearing on reboot
+   */
+  private syncEmpGlitchEffects(state: WorldState, timeSec: number): void {
+    const activeKeys = new Set<string>();
+    const camPos = this.camera.position;
+
+    for (const [bKey, b] of Object.entries(state.buildings)) {
+      const empSec = b.empDisabledSec ?? 0;
+      if (empSec <= 0 || !isElectronicallyEnabledBuilding(b.type)) continue;
+
+      const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+      const distSq = (c.cx - camPos.x) * (c.cx - camPos.x) + (c.cz - camPos.z) * (c.cz - camPos.z);
+      if (!this.satelliteMode && distSq > 260 * 260) continue;
+
+      activeKeys.add(bKey);
+      const bMeshEntry = this.buildingMeshes.get(bKey);
+      let entry = this.empGlitchOverlays.get(bKey);
+
+      if (!entry) {
+        const bounds = getFootprintLocalBounds(BUILDING_FOOTPRINTS[b.type] ?? { width: 1, depth: 1 });
+        const rawW = (bounds.lxMax - bounds.lxMin + 1) * TILE_SIZE;
+        const rawD = (bounds.lzMax - bounds.lzMin + 1) * TILE_SIZE;
+        const rotated = b.dir === 1 || b.dir === 3;
+        const w = (rotated ? rawD : rawW) + 0.35;
+        const d = (rotated ? rawW : rawD) + 0.35;
+        let h = 3.8;
+        if (bMeshEntry) {
+          const box = new THREE.Box3().setFromObject(bMeshEntry.group);
+          if (isFinite(box.min.y) && isFinite(box.max.y)) {
+            h = Math.max(2.1, Math.min(16.0, box.max.y - box.min.y + 0.35));
+          }
+        }
+
+        let seed = 0;
+        for (let ci = 0; ci < bKey.length; ci++) seed = (seed * 31 + bKey.charCodeAt(ci)) & 0xffff;
+        const phase = (seed % 360) * 0.0174533;
+
+        const group = new THREE.Group();
+        const baseY = getBuildingBaseY(state, b);
+        group.position.set(c.cx, baseY + h * 0.5, c.cz);
+
+        // 1. Cyber-Glitch Holographic Shell (horizontal band shear + RGB chromatic static bars)
+        const shellMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uPhase: { value: phase },
+            uIntensity: { value: 1 },
+          },
+          vertexShader: `
+            uniform float uTime;
+            uniform float uPhase;
+            uniform float uIntensity;
+            varying vec2 vUv;
+            varying vec3 vNormalW;
+            varying vec3 vViewDirW;
+            varying float vSlice;
+
+            float hash11(float p) {
+              p = fract(p * 0.1031);
+              p *= p + 33.33;
+              p *= p + p;
+              return fract(p);
+            }
+
+            void main() {
+              vUv = uv;
+              vec3 pos = position;
+              float tick = floor(uTime * 15.0 + uPhase * 7.0);
+              float band = floor((pos.y + 0.5) * 6.0);
+              float rnd = hash11(tick * 13.7 + band * 5.3 + uPhase);
+              float glitchOn = step(0.62, rnd) * uIntensity;
+              float shift = (hash11(tick * 3.1 + band * 11.1) - 0.5) * 0.24 * glitchOn;
+              pos.x += shift;
+              pos.z += shift * 0.65;
+              vSlice = glitchOn;
+
+              vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+              vNormalW = normalize(mat3(modelMatrix) * normal);
+              vViewDirW = normalize(cameraPosition - worldPos.xyz);
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform float uPhase;
+            uniform float uIntensity;
+            varying vec2 vUv;
+            varying vec3 vNormalW;
+            varying vec3 vViewDirW;
+            varying float vSlice;
+
+            float hash21(vec2 p) {
+              p = fract(p * vec2(123.34, 456.21));
+              p += dot(p, p + 45.32);
+              return fract(p.x * p.y);
+            }
+
+            void main() {
+              float ndv = abs(dot(normalize(vNormalW), normalize(vViewDirW)));
+              float edge = pow(1.0 - ndv, 1.55);
+
+              float tick = floor(uTime * 16.0 + uPhase * 9.0);
+              float scanLine = 0.5 + 0.5 * sin(vUv.y * 54.0 + uTime * 28.0);
+              float rowId = floor(vUv.y * 14.0);
+              float cellNoise = hash21(vec2(rowId + floor(vUv.x * 6.0) * 0.17, tick));
+              float glitchBar = step(0.76, cellNoise);
+              float magentaTear = step(0.91, hash21(vec2(rowId * 2.1, tick + 7.0)));
+
+              // Crisp Marathon holographic wireframe box border
+              float bx = min(vUv.x, 1.0 - vUv.x);
+              float by = min(vUv.y, 1.0 - vUv.y);
+              float wire = 1.0 - smoothstep(0.015, 0.045, min(bx, by));
+
+              vec3 colCyan = vec3(0.09, 0.85, 0.92);
+              vec3 colBlue = vec3(0.22, 0.74, 0.98);
+              vec3 colWhite = vec3(0.90, 0.99, 1.0);
+              vec3 colMagenta = vec3(0.94, 0.18, 0.48);
+
+              vec3 col = mix(colBlue, colCyan, scanLine);
+              col = mix(col, colWhite, clamp(wire * 0.75 + vSlice * 0.55 + glitchBar * 0.65, 0.0, 1.0));
+              col = mix(col, colMagenta, magentaTear * 0.85);
+
+              float flicker = 0.58 + 0.42 * step(0.22, hash21(vec2(tick, uPhase)));
+              float alpha = (edge * 0.34 + wire * 0.48 + glitchBar * 0.42 + vSlice * 0.24 + magentaTear * 0.35 + scanLine * 0.05)
+                * flicker * uIntensity;
+              if (alpha < 0.02) discard;
+              gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+            }
+          `,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const shellMesh = new THREE.Mesh(this.empGlitchBoxGeo, shellMat);
+        shellMesh.scale.set(w, h, d);
+        shellMesh.frustumCulled = false;
+        group.add(shellMesh);
+
+        // 2. Erratic Horizontal Chromatic Fault Slice jumping up & down the chassis
+        const sliceMat = new THREE.MeshBasicMaterial({
+          color: '#38bdf8',
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const sliceMesh = new THREE.Mesh(this.empGlitchBoxGeo, sliceMat);
+        sliceMesh.scale.set(w * 1.06, Math.max(0.14, h * 0.06), d * 1.06);
+        sliceMesh.frustumCulled = false;
+        group.add(sliceMesh);
+
+        // 3. 3 Crackling 3D Electric Arc-Lightning Lines snapping across the machine
+        const arcMat = new THREE.LineBasicMaterial({
+          color: '#e0faff',
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const arcs: Array<{ line: THREE.Line; geo: THREE.BufferGeometry }> = [];
+        const ARC_VERTS = 7;
+        for (let i = 0; i < 3; i++) {
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_VERTS * 3), 3));
+          const line = new THREE.Line(geo, arcMat);
+          line.frustumCulled = false;
+          group.add(line);
+          arcs.push({ line, geo });
+        }
+
+        this.scene.add(group);
+        entry = {
+          group,
+          shellMesh,
+          shellMat,
+          sliceMesh,
+          sliceMat,
+          arcMat,
+          arcs,
+          w,
+          h,
+          d,
+          phase,
+          nextArcAt: timeSec,
+          nextSparkAt: timeSec + 0.25 + (seed % 10) * 0.12,
+        };
+        this.empGlitchOverlays.set(bKey, entry);
+      }
+
+      const rebootFade = Math.min(1, empSec / 3.0);
+      const baseY = getBuildingBaseY(state, b);
+      // Brief horizontal micro-glitch stutter on erratic burst ticks
+      const burstHash = Math.sin(Math.floor(timeSec * 14 + entry.phase * 5) * 12.9898 + entry.phase) * 43758.5453;
+      const burstFrac = burstHash - Math.floor(burstHash);
+      const jitterX = burstFrac > 0.78 ? (burstFrac - 0.89) * 0.45 * rebootFade : 0;
+      const jitterZ = burstFrac > 0.84 ? (burstFrac - 0.92) * 0.45 * rebootFade : 0;
+      entry.group.position.set(c.cx + jitterX, baseY + entry.h * 0.5, c.cz + jitterZ);
+
+      entry.shellMat.uniforms.uTime.value = timeSec;
+      entry.shellMat.uniforms.uIntensity.value = rebootFade;
+
+      // Jump chromatic fault slice erratically across machine height
+      const sliceOn = burstFrac > 0.42;
+      entry.sliceMesh.visible = sliceOn;
+      if (sliceOn) {
+        const yOff = ((burstFrac * 3.7) % 1 - 0.5) * entry.h * 0.88;
+        entry.sliceMesh.position.set(jitterX * 1.8, yOff, jitterZ * 1.8);
+        entry.sliceMat.color.set(burstFrac > 0.86 ? '#eb3678' : burstFrac > 0.65 ? '#e0faff' : '#18d8c0');
+        entry.sliceMat.opacity = (0.35 + burstFrac * 0.45) * rebootFade;
+      }
+
+      // Re-randomize crackling 3D corner-to-corner lightning arcs
+      entry.arcMat.opacity = (0.55 + 0.45 * Math.sin(timeSec * 38 + entry.phase)) * rebootFade;
+      if (timeSec >= entry.nextArcAt) {
+        entry.nextArcAt = timeSec + 0.085 + (burstFrac * 0.065);
+        const hw = entry.w * 0.52;
+        const hh = entry.h * 0.5;
+        const hd = entry.d * 0.52;
+        for (const a of entry.arcs) {
+          const attr = a.geo.getAttribute('position') as THREE.BufferAttribute;
+          const cnt = attr.count;
+          // Pick two random anchor points on opposite/adjacent faces of the machine bounds
+          const sx = (Math.random() > 0.5 ? 1 : -1) * hw * (0.65 + Math.random() * 0.38);
+          const sy = (Math.random() - 0.5) * hh * 1.85;
+          const sz = (Math.random() > 0.5 ? 1 : -1) * hd * (0.65 + Math.random() * 0.38);
+          const ex = -sx * (0.4 + Math.random() * 0.6);
+          const ey = (Math.random() - 0.5) * hh * 1.9;
+          const ez = (Math.random() > 0.5 ? 1 : -1) * hd * (0.6 + Math.random() * 0.42);
+          for (let k = 0; k < cnt; k++) {
+            const frac = k / (cnt - 1);
+            const jAmp = Math.sin(frac * Math.PI) * 0.55;
+            attr.setXYZ(
+              k,
+              sx + (ex - sx) * frac + (Math.random() - 0.5) * jAmp,
+              sy + (ey - sy) * frac + (Math.random() - 0.5) * jAmp,
+              sz + (ez - sz) * frac + (Math.random() - 0.5) * jAmp
+            );
+          }
+          attr.needsUpdate = true;
+        }
+      }
+
+      // Strobe machine's own status LED (cyan <-> crimson fault flicker)
+      if (bMeshEntry?.led) {
+        const ledMat = bMeshEntry.led.material as THREE.MeshStandardMaterial;
+        if (ledMat && ledMat.color) {
+          const faultCol = burstFrac > 0.72 ? '#38bdf8' : burstFrac > 0.48 ? '#eb3678' : '#0f172a';
+          ledMat.color.set(faultCol);
+          if (ledMat.emissive) {
+            ledMat.emissive.set(faultCol);
+            ledMat.emissiveIntensity = burstFrac > 0.48 ? 2.4 : 0.1;
+          }
+        }
+      }
+
+      // Periodic electric cyan sparks popping off EMP'd machines (rate-capped for high FPS)
+      if (rebootFade > 0.2 && timeSec >= entry.nextSparkAt) {
+        entry.nextSparkAt = timeSec + 1.05 + Math.random() * 0.75;
+        this.spawnImpactSparks(
+          new THREE.Vector3(
+            c.cx + (Math.random() - 0.5) * entry.w * 0.7,
+            baseY + entry.h * (0.35 + Math.random() * 0.55),
+            c.cz + (Math.random() - 0.5) * entry.d * 0.7
+          ),
+          burstFrac > 0.75 ? '#e0faff' : '#38bdf8',
+          4
+        );
+      }
+    }
+
+    for (const [k, entry] of this.empGlitchOverlays) {
+      if (!activeKeys.has(k)) {
+        entry.shellMat.dispose();
+        entry.sliceMat.dispose();
+        entry.arcMat.dispose();
+        for (const a of entry.arcs) a.geo.dispose();
+        this.scene.remove(entry.group);
+        this.empGlitchOverlays.delete(k);
       }
     }
   }

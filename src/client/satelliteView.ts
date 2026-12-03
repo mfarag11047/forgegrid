@@ -10,7 +10,7 @@ import {
   isTurretType,
   MISSILE_WARHEAD_SPECS,
 } from '../shared/combatUnits';
-import { getBuildingCenterWorld } from '../shared/recipes';
+import { BUILDINGS, getBuildingCenterWorld, isElectronicallyEnabledBuilding } from '../shared/recipes';
 import { GameTransport } from '../shared/transport';
 import { WorldState } from '../shared/types';
 import {
@@ -1004,6 +1004,13 @@ export class SatelliteViewController {
           boxR = 12;
         }
       }
+      const empSec = Math.ceil(b.empDisabledSec ?? 0);
+      const isEmpGlitched = empSec > 0 && isElectronicallyEnabledBuilding(b.type);
+      if (!label && isEmpGlitched) {
+        label = BUILDINGS[b.type]?.code ?? b.type.toUpperCase();
+        color = '#38bdf8';
+        boxR = 10;
+      }
       if (!label) continue;
 
       const by = getTerrainHeight(c.cx, c.cz) + 3.0;
@@ -1011,18 +1018,22 @@ export class SatelliteViewController {
       if (!proj.visible) continue;
       if (isHostile) visibleHostiles++;
 
-      drawCornerBox(proj.sx, proj.sy, boxR, color, isHostile ? 2.0 : 1.3);
-      if (this.showTags) {
+      const glitchTick = Math.floor(nowSec * 14 + b.gx * 3.1 + b.gz * 1.7);
+      const glitchJit = isEmpGlitched && glitchTick % 5 === 0 ? (glitchTick % 2 === 0 ? 2.5 : -2.5) : 0;
+      const boxCol = isEmpGlitched ? (glitchTick % 4 === 0 ? '#eb3678' : '#38bdf8') : color;
+      drawCornerBox(proj.sx + glitchJit, proj.sy, boxR, boxCol, isHostile || isEmpGlitched ? 2.0 : 1.3);
+      if (this.showTags || isEmpGlitched) {
         const maxHp = b.maxHp ?? getBuildingMaxHp(b.type);
         const hpPct = Math.round(((b.hp ?? maxHp) / Math.max(1, maxHp)) * 100);
-        const txt = isHostile ? `${label} ${hpPct}%` : label;
+        const baseTxt = isHostile ? `${label} ${hpPct}%` : label;
+        const txt = isEmpGlitched ? `⚡ EMP ${empSec}s • ${baseTxt}` : baseTxt;
         ctx.font = 'bold 9.5px Consolas, monospace';
         const tw = ctx.measureText(txt).width + 8;
-        ctx.fillStyle = 'rgba(12, 16, 24, 0.84)';
-        ctx.fillRect(proj.sx - tw * 0.5, proj.sy - boxR - 15, tw, 13);
-        ctx.fillStyle = color;
+        ctx.fillStyle = isEmpGlitched ? 'rgba(8, 22, 38, 0.88)' : 'rgba(12, 16, 24, 0.84)';
+        ctx.fillRect(proj.sx + glitchJit - tw * 0.5, proj.sy - boxR - 15, tw, 13);
+        ctx.fillStyle = isEmpGlitched ? '#7dd3fc' : color;
         ctx.textAlign = 'center';
-        ctx.fillText(txt, proj.sx, proj.sy - boxR - 5);
+        ctx.fillText(txt, proj.sx + glitchJit, proj.sy - boxR - 5);
       }
     }
 

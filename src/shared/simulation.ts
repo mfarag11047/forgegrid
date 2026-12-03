@@ -157,6 +157,7 @@ import {
   getPowerPoleRangeTiles,
   getRecipesForMachine,
   isBeltType,
+  isElectronicallyEnabledBuilding,
   isMinerType,
   isOverclockable,
   isPowerCapable,
@@ -5696,9 +5697,10 @@ export class FactorySimulation {
       x: s.targetX,
       y: s.targetY + 0.85,
       z: s.targetZ,
-      radius: Math.max(6.5, s.splashRadius * 0.72),
+      radius: s.empDurationSec && s.empDurationSec > 0 ? s.splashRadius : Math.max(6.5, s.splashRadius * 0.72),
       createdTick: this.state.tick,
       color: s.color,
+      kind: s.empDurationSec && s.empDurationSec > 0 ? 'emp' : 'standard',
     });
 
     const rad = s.splashRadius;
@@ -5722,17 +5724,20 @@ export class FactorySimulation {
       }
     }
 
-    // 2. Splash demolition (+ EMP turret jam) against hostile buildings
+    // 2. Splash demolition (+ EMP disable & glitch on ALL electronically enabled machines in radius)
     let anyArtilleryBuildingDestroyed = false;
+    let anyArtilleryEmpApplied = false;
     let artillerySecondaryPops = 0;
     for (const [bKey, b] of Object.entries(this.state.buildings)) {
-      if (!areTeamsHostile(s.teamId, b.teamId ?? 'player')) continue;
       const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
       const d = Math.hypot(c.cx - s.targetX, c.cz - s.targetZ);
       if (d > rad + 2.5) continue;
-      if (s.empDurationSec && s.empDurationSec > 0 && (isTurretType(b.type) || b.type === 'artillery_battery')) {
-        b.turretCooldown = Math.max(b.turretCooldown ?? 0, 12);
+      if (s.empDurationSec && s.empDurationSec > 0 && isElectronicallyEnabledBuilding(b.type)) {
+        b.empDisabledSec = Math.max(b.empDisabledSec ?? 0, s.empDurationSec);
+        b.turretCooldown = Math.max(b.turretCooldown ?? 0, s.empDurationSec);
+        anyArtilleryEmpApplied = true;
       }
+      if (!areTeamsHostile(s.teamId, b.teamId ?? 'player')) continue;
       const falloff = Math.max(0.45, 1 - (d / (rad + 2.5)) * 0.55);
       if (
         this.damageBuilding(bKey, Math.round(s.buildingDamage * falloff), {
@@ -5743,6 +5748,9 @@ export class FactorySimulation {
         anyArtilleryBuildingDestroyed = true;
         artillerySecondaryPops++;
       }
+    }
+    if (anyArtilleryEmpApplied && !anyArtilleryBuildingDestroyed) {
+      this.solvePowerGrids(0);
     }
 
     // 3. Splash demolition against hostile modular structures
@@ -6334,7 +6342,7 @@ export class FactorySimulation {
       x: m.targetX,
       y: m.targetY + 1.4,
       z: m.targetZ,
-      radius: Math.max(14, m.splashRadius * 0.65),
+      radius: m.warheadType === 'emp' ? m.splashRadius : Math.max(14, m.splashRadius * 0.65),
       createdTick: this.state.tick,
       color: m.color,
       kind: m.warheadType === 'fission' ? 'fission' : m.warheadType === 'emp' ? 'emp' : 'standard',
@@ -6360,18 +6368,20 @@ export class FactorySimulation {
       }
     }
 
-    // 2. Strategic demolition (+ 45s EMP shutdown on hostile turrets, CIWS, artillery & silos!)
+    // 2. Strategic demolition (+ 45s EMP shutdown & glitch on ALL electronically enabled machines in AOE!)
     let anyMissileBuildingDestroyed = false;
+    let anyMissileEmpApplied = false;
     let missileSecondaryPops = 0;
     for (const [bKey, b] of Object.entries(this.state.buildings)) {
-      if (!areTeamsHostile(m.teamId, b.teamId ?? 'player')) continue;
       const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
       const d = Math.hypot(c.cx - m.targetX, c.cz - m.targetZ);
       if (d > rad + 4.0) continue;
-      if (m.empDurationSec && m.empDurationSec > 0) {
+      if (m.empDurationSec && m.empDurationSec > 0 && isElectronicallyEnabledBuilding(b.type)) {
         b.empDisabledSec = Math.max(b.empDisabledSec ?? 0, m.empDurationSec);
         b.turretCooldown = Math.max(b.turretCooldown ?? 0, m.empDurationSec);
+        anyMissileEmpApplied = true;
       }
+      if (!areTeamsHostile(m.teamId, b.teamId ?? 'player')) continue;
       const falloff = Math.max(0.5, 1 - (d / (rad + 4.0)) * 0.5);
       if (
         this.damageBuilding(bKey, Math.round(m.buildingDamage * falloff), {
@@ -6399,7 +6409,7 @@ export class FactorySimulation {
         missileSecondaryPops++;
       }
     }
-    if (anyMissileBuildingDestroyed) {
+    if (anyMissileBuildingDestroyed || anyMissileEmpApplied) {
       this.solvePowerGrids(0);
     }
 
@@ -6642,20 +6652,23 @@ export class FactorySimulation {
         if (b.overclockCores > 0 && machineDemand > 0) {
           machineDemand = Math.round(machineDemand * getOverclockPowerMult(b.overclockCores));
         }
-        demandMW += machineDemand;
-        if (b.type === 'solar_panel') {
-          capacityMW += spec.capacityMW;
-        } else if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
-          capacityMW += spec.capacityMW;
-        } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
-          capacityMW += spec.capacityMW;
-        } else if (b.type === 'fuel_generator') {
-          const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
-          if (activeFuel) capacityMW += spec.capacityMW;
-        } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2) {
-          capacityMW += spec.capacityMW;
-        } else if (b.type === 'uesc_command_core' || b.type === 'uesc_power_relay') {
-          capacityMW += spec.capacityMW;
+        const empOffline = (b.empDisabledSec ?? 0) > 0;
+        if (!empOffline) {
+          demandMW += machineDemand;
+          if (b.type === 'solar_panel') {
+            capacityMW += spec.capacityMW;
+          } else if (b.type === 'biomass_burner' && b.fuelBurnRemaining > 0) {
+            capacityMW += spec.capacityMW;
+          } else if (b.type === 'coal_generator' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.05) {
+            capacityMW += spec.capacityMW;
+          } else if (b.type === 'fuel_generator') {
+            const activeFuel = Object.keys(LIQUID_GENERATOR_FUELS).find((fid) => (b.fluidBuffers[fid] ?? 0) >= 0.05);
+            if (activeFuel) capacityMW += spec.capacityMW;
+          } else if (b.type === 'fission_reactor' && b.fuelBurnRemaining > 0 && (b.fluidBuffers.fld_coolant ?? 0) >= 0.2) {
+            capacityMW += spec.capacityMW;
+          } else if (b.type === 'uesc_command_core' || b.type === 'uesc_power_relay') {
+            capacityMW += spec.capacityMW;
+          }
         }
       }
 
@@ -6690,6 +6703,7 @@ export class FactorySimulation {
         b.powerStatus = status;
         b.gridCapacityMW = capacityMW;
         b.gridDemandMW = demandMW;
+        if ((b.empDisabledSec ?? 0) > 0) continue;
 
         // Burn active generator fuel proportionally to grid load
         if (dt > 0 && b.type === 'biomass_burner' && b.fuelBurnRemaining > 0 && status === 'powered') {
@@ -6747,7 +6761,7 @@ export class FactorySimulation {
         const fluidId: ItemId = node && ITEMS[node.resource]?.form !== 'SOLID' ? node.resource : fallbackFluid;
         const baseRate = b.type === 'well_pressurizer' ? FLUID_EXTRACTOR_PER_SEC * 2 : FLUID_EXTRACTOR_PER_SEC; // 240 m³/min vs 120 m³/min
 
-        if (b.powerStatus === 'powered') {
+        if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
           const cur = b.fluidBuffers[fluidId] ?? 0;
           const speedMult = getOverclockSpeedMult(b.overclockCores);
           b.fluidBuffers[fluidId] = Math.min(MAX_FLUID_BUFFER, cur + baseRate * speedMult * dt);
@@ -6951,7 +6965,7 @@ export class FactorySimulation {
     const node = this.state.nodes[tileKey(b.gx, b.gz)];
     if (!node) return;
 
-    if (b.powerStatus === 'powered') {
+    if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
       // Tiered Extractor rates (Mk.1: 30/60/120, Mk.2: 60/120/240, Mk.3: 120/240/480 /min), boosted by Overclock Cores
       const basePerMin = getMinerBaseRatePerMin(b.type, node.purity);
       const interval = 60 / basePerMin;
@@ -7029,7 +7043,7 @@ export class FactorySimulation {
 
   private tickProcessor(b: BuildingEntity, dt: number): void {
     const recipe = b.recipeId ? RECIPES_BY_ID[b.recipeId] : null;
-    if (recipe && b.powerStatus === 'powered') {
+    if (recipe && b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
       const outputs = recipe.outputs && recipe.outputs.length > 0 ? recipe.outputs : [recipe.output];
       // Multi-output backpressure across BOTH solid and fluid/gas outputs: if ANY buffer is full, machine stalls cleanly
       const canStoreAllOutputs = outputs.every((out) => {

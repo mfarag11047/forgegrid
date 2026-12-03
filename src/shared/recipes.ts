@@ -530,6 +530,20 @@ export function isPowerCapable(type: BuildingType): boolean {
   return POWER_SPECS[type].maxConnections > 0;
 }
 
+/** True for any building with active electronics, power generation/consumption, or grid wiring (susceptible to EMP shutdown & glitching). */
+export function isElectronicallyEnabledBuilding(type: BuildingType): boolean {
+  const spec = POWER_SPECS[type];
+  return (
+    spec.demandMW > 0 ||
+    spec.capacityMW > 0 ||
+    spec.maxConnections > 0 ||
+    type === 'uesc_node_extractor' ||
+    type === 'orbital_uplink' ||
+    type === 'telemetry_lab' ||
+    type === 'shell_armory'
+  );
+}
+
 export const BUILDING_CATEGORIES: Array<{ id: 'all' | BuildingCategory; label: string }> = [
   { id: 'all', label: 'All Units' },
   { id: 'power', label: 'Power' },
