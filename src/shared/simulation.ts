@@ -624,6 +624,91 @@ export class FactorySimulation {
         'elec_nq_core',
         'part_sing_cell',
       ]);
+
+      // Pre-built Dev Sandbox Ordnance Test Yard (SSW open sunlit meadow, clear of Titan mega-trees) —
+      // 3x powered & fully loaded HT-155 Artillery Batteries + 3x powered & ARMED MS-01 Strategic Missile Silos
+      // (HE, EMP, Tactical Fission) + 500 MW Power Hub so War Room, Tactical Map & SAT-07 strike controls can be tested immediately!
+      const addOrdnanceWire = (ax: number, az: number, bx: number, bz: number) => {
+        state.powerLines.push({
+          id: `wire_${state.nextEntityId++}`,
+          fromKey: tileKey(ax, az),
+          toKey: tileKey(bx, bz),
+        });
+      };
+
+      // Central Power Pole Mk.3 Hub (10 connection slots) + 2x Fuel Generators (500 MW vs 390 MW ordnance demand)
+      addInitial('power_pole_mk3', -12, 24, 0);
+      for (const [fgx, fgz] of [
+        [-20, 31],
+        [-13, 31],
+      ] as const) {
+        const gen = addInitial('fuel_generator', fgx, fgz, 0);
+        gen.fluidBuffers.gas_ion_fuel = MAX_FLUID_BUFFER;
+        addOrdnanceWire(fgx, fgz, -12, 24);
+      }
+
+      // 3x HT-155 Heavy Artillery Batteries (4x4, fully loaded with Cluster, High-Explosive & EMP 155mm shells)
+      // Start in Manual Only mode so they stay fully stocked at 120 shells until you fire or toggle Auto-Fire ON.
+      for (const [agx, agz] of [
+        [-19, 20],
+        [-14, 20],
+        [-9, 20],
+      ] as const) {
+        const arty = addInitial('artillery_battery', agx, agz, 0);
+        arty.inputs.ord_cluster = ARTILLERY_MAX_SHELLS_PER_TYPE;
+        arty.inputs.ord_breach_chg = ARTILLERY_MAX_SHELLS_PER_TYPE;
+        arty.inputs.ord_emp_chg = ARTILLERY_MAX_SHELLS_PER_TYPE;
+        arty.artilleryAutoFire = false;
+        addOrdnanceWire(agx, agz, -12, 24);
+      }
+
+      // 3x MS-01 Strategic Missile Silos (5x5, ALL 3 pre-armed + extra fuel & warhead parts for repeated launches!)
+      const sandboxSilos: ReadonlyArray<{ gx: number; gz: number; warhead: 'he' | 'emp' | 'fission' }> = [
+        { gx: -20, gz: 25, warhead: 'he' },
+        { gx: -14, gz: 25, warhead: 'emp' },
+        { gx: -8, gz: 25, warhead: 'fission' },
+      ];
+      for (const sCfg of sandboxSilos) {
+        const silo = addInitial('missile_silo', sCfg.gx, sCfg.gz, 0);
+        silo.missileWarheadType = sCfg.warhead;
+        silo.fluidBuffers.gas_rocket_fuel = 120; // 6 full launches (20 m3 each)
+        const spec = MISSILE_WARHEAD_SPECS[sCfg.warhead];
+        for (const ing of spec.ingredients) {
+          silo.inputs[ing.item] = ing.amount * 5;
+        }
+        silo.craftProgress = MISSILE_PREP_TIME_SEC;
+        silo.missileReady = true;
+        addOrdnanceWire(sCfg.gx, sCfg.gz, -12, 24);
+      }
+
+      // Clear starter flora & streamed forest trees, bamboo, coral, ferns & boulders overlapping the SSW Sandbox Ordnance Test Yard so all 6 launchers are sunlit & unobstructed!
+      const inOrdnancePad = (wx: number, wz: number, margin = 4) =>
+        wx >= -42 - margin && wx <= -4 + margin && wz >= 38 - margin && wz <= 70 + margin;
+      for (const [fId, f] of Object.entries(state.flora)) {
+        if (inOrdnancePad(f.x, f.z, 9)) delete state.flora[fId];
+      }
+      for (let cx = -2; cx <= 1; cx++) {
+        for (let cz = 0; cz <= 3; cz++) {
+          const content = generateChunkContent(cx, cz, worldNodes);
+          content.canopyTrees.forEach((t, i) => {
+            if (inOrdnancePad(t.x, t.z, 8)) state.chunkPropHp[chunkPropKey(cx, cz, 'tree', i)] = 0;
+          });
+          content.bambooClusters.forEach((b, i) => {
+            if (inOrdnancePad(b.x, b.z, 5)) state.chunkPropHp[chunkPropKey(cx, cz, 'bamboo', i)] = 0;
+          });
+          content.coralClusters.forEach((c, i) => {
+            if (inOrdnancePad(c.x, c.z, 4)) state.chunkPropHp[chunkPropKey(cx, cz, 'coral', i)] = 0;
+          });
+          content.ferns.forEach((f, i) => {
+            if (inOrdnancePad(f.x, f.z, 3)) state.chunkPropHp[chunkPropKey(cx, cz, 'fern', i)] = 0;
+          });
+          content.boulders.forEach((b, i) => {
+            if (isChunkBoulderMineable(b) && inOrdnancePad(b.x, b.z, 4)) {
+              state.chunkPropHp[chunkPropKey(cx, cz, 'boulder', i)] = 0;
+            }
+          });
+        }
+      }
     }
 
     // Seed UESC Sector 07 Command Core, Power Relays & Perimeter Turrets up North
