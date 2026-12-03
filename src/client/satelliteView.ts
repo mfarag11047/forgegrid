@@ -1,6 +1,9 @@
 import {
   ARTILLERY_MAX_RANGE_M,
   ARTILLERY_MIN_RANGE_M,
+  CLUSTER_STRIKE_ZONE_RADIUS_M,
+  CLUSTER_SUBMUNITION_COUNT,
+  CLUSTER_SUBMUNITION_SPLASH_M,
   COMBAT_UNIT_SPECS,
   getActiveArtilleryBatteries,
   getActiveArtilleryShellProfile,
@@ -100,6 +103,12 @@ export class SatelliteViewController {
   private hoverActive = false;
 
   private lockedMissileTarget: { wx: number; wz: number; label: string } | null = null;
+  private lockedClusterPlan: {
+    zoneX: number;
+    zoneZ: number;
+    zoneLabel: string;
+    subTargets: Array<{ wx: number; wz: number; label: string }>;
+  } | null = null;
   private outpostCycleIdx = 0;
   private orderPulses: Array<{ wx: number; wz: number; color: string; startedAt: number }> = [];
   private lastNowSec = 0;
@@ -128,6 +137,7 @@ export class SatelliteViewController {
     this.altitude = Math.max(SAT_MIN_ALTITUDE, Math.min(SAT_MAX_ALTITUDE, opts?.altitude ?? 120));
     this.targetAltitude = this.altitude;
     this.lockedMissileTarget = null;
+    this.lockedClusterPlan = null;
     this.missileConfirmEl.classList.add('hidden');
     this.setMode(opts?.initialMode ?? 'scout');
 
@@ -166,10 +176,37 @@ export class SatelliteViewController {
     this.syncInputModeLabels();
   }
 
+  private syncMissileConfirmBar(): void {
+    const isGp = this.inputMode === 'gamepad';
+    if (this.lockedClusterPlan) {
+      const n = this.lockedClusterPlan.subTargets.length;
+      const rem = CLUSTER_SUBMUNITION_COUNT - n;
+      this.missileConfirmEl.classList.remove('hidden');
+      if (n < CLUSTER_SUBMUNITION_COUNT) {
+        this.missileConfirmTextEl.textContent = isGp
+          ? `🎯 MIRV CLUSTER [${n}/${CLUSTER_SUBMUNITION_COUNT}] — Aim & press [A/RT] for ${rem} more precision target${rem === 1 ? '' : 's'} • [B] Undo`
+          : `🎯 MIRV CLUSTER [${n}/${CLUSTER_SUBMUNITION_COUNT}] — Click ${rem} precision target${rem === 1 ? '' : 's'} inside 65m zone (RMB Undo)`;
+        this.missileConfirmFireBtn.textContent =
+          n === 0 ? '🚀 AUTO-SPREAD & LAUNCH' : `🚀 LAUNCH (${n}/${CLUSTER_SUBMUNITION_COUNT} + AUTO)`;
+      } else {
+        this.missileConfirmTextEl.textContent = `🎯 MIRV CLUSTER [4/4 PRECISION TARGETS LOCKED] → ${this.lockedClusterPlan.zoneLabel}`;
+        this.missileConfirmFireBtn.textContent = isGp ? '🚀 CONFIRM 4× MIRV [A / RT]' : '🚀 CONFIRM 4× MIRV LAUNCH';
+      }
+      return;
+    }
+    if (this.lockedMissileTarget) {
+      this.missileConfirmEl.classList.remove('hidden');
+      this.missileConfirmTextEl.textContent = `☢ ICBM TARGET LOCKED → ${this.lockedMissileTarget.label}`;
+      this.missileConfirmFireBtn.textContent = isGp ? '☢ CONFIRM [A / RT]' : '☢ CONFIRM ICBM LAUNCH';
+      return;
+    }
+    this.missileConfirmEl.classList.add('hidden');
+  }
+
   private syncInputModeLabels(): void {
     const isGp = this.inputMode === 'gamepad';
     this.exitBtnEl.textContent = isGp ? '✕ Exit [B]' : '✕ Exit [O]';
-    this.missileConfirmFireBtn.textContent = isGp ? '☢ CONFIRM [A / RT]' : '☢ CONFIRM ICBM LAUNCH';
+    this.syncMissileConfirmBar();
     if (isGp) {
       this.controlsHintEl.innerHTML =
         '<span class="xb-shoulder">LS</span> Pan (L3 Fast) • <span class="xb-shoulder">RS</span> Zoom • <span class="xb-shoulder">LB</span>/<span class="xb-shoulder">RB</span> Mode • <span class="xb-btn xb-a">A</span>/<span class="xb-shoulder">RT</span> Execute • <span class="xb-btn xb-x">X</span> FLIR • <span class="xb-btn xb-y">Y</span> UESC • <span class="xb-shoulder">D-Pad</span> Jump/Salvo • <span class="xb-shoulder">LT</span> Tags • <span class="xb-btn xb-b">B</span> Exit';
@@ -215,11 +252,19 @@ export class SatelliteViewController {
       audioEngine.play('sfx_ui_click');
     }
 
-    // 4. B: Cancel armed ICBM lock first, otherwise exit Satellite View cleanly
+    // 4. B: Undo MIRV submunition / Cancel armed ICBM lock first, otherwise exit Satellite View cleanly
     if (gp.cancelPressed) {
-      if (this.lockedMissileTarget) {
+      if (this.lockedClusterPlan) {
+        if (this.lockedClusterPlan.subTargets.length > 0) {
+          this.lockedClusterPlan.subTargets.pop();
+        } else {
+          this.lockedClusterPlan = null;
+        }
+        this.syncMissileConfirmBar();
+        audioEngine.play('sfx_ui_click');
+      } else if (this.lockedMissileTarget) {
         this.lockedMissileTarget = null;
-        this.missileConfirmEl.classList.add('hidden');
+        this.syncMissileConfirmBar();
         audioEngine.play('sfx_ui_click');
       } else {
         this.close(this.lastPlayerX, this.lastPlayerZ);
@@ -227,9 +272,13 @@ export class SatelliteViewController {
       return;
     }
 
-    // 5. A or RT: Execute pinpoint order / Fire Artillery / Lock or Confirm ICBM at center crosshair
+    // 5. A or RT: Execute pinpoint order / Fire Artillery / Mark 4 MIRV targets or Confirm ICBM at center crosshair
     if (gp.jumpPressed || gp.primaryPressed) {
-      if (this.lockedMissileTarget) {
+      if (this.lockedClusterPlan && this.lockedClusterPlan.subTargets.length >= CLUSTER_SUBMUNITION_COUNT) {
+        this.confirmLockedMissile();
+      } else if (this.lockedClusterPlan) {
+        this.executeViewportClick(window.innerWidth * 0.5, window.innerHeight * 0.5, false, 'missile');
+      } else if (this.lockedMissileTarget) {
         this.confirmLockedMissile();
       } else if (this.mode === 'scout') {
         // In Scout mode, A/RT drops a quick precision compass recon pin at the center crosshair
@@ -293,6 +342,7 @@ export class SatelliteViewController {
     this.isDragging = false;
     this.keysDown.clear();
     this.lockedMissileTarget = null;
+    this.lockedClusterPlan = null;
     this.missileConfirmEl.classList.add('hidden');
     this.satHudEl.classList.remove('dragging');
     this.satHudEl.classList.add('hidden');
@@ -306,6 +356,7 @@ export class SatelliteViewController {
     this.mode = next;
     if (next !== 'missile') {
       this.lockedMissileTarget = null;
+      this.lockedClusterPlan = null;
       this.missileConfirmEl.classList.add('hidden');
     }
     for (const [k, btn] of Object.entries(this.modeButtons)) {
@@ -392,9 +443,19 @@ export class SatelliteViewController {
       if ((e.target as HTMLElement).closest('.sat-topbar, .sat-bottombar, .sat-missile-confirm')) return;
 
       if (e.button === 2) {
+        if (this.lockedClusterPlan) {
+          if (this.lockedClusterPlan.subTargets.length > 0) {
+            this.lockedClusterPlan.subTargets.pop();
+          } else {
+            this.lockedClusterPlan = null;
+          }
+          this.syncMissileConfirmBar();
+          audioEngine.play('sfx_ui_click');
+          return;
+        }
         if (this.lockedMissileTarget) {
           this.lockedMissileTarget = null;
-          this.missileConfirmEl.classList.add('hidden');
+          this.syncMissileConfirmBar();
           return;
         }
         // Right-drag pans in any mode, or quick right-click resets to Scout mode
@@ -594,9 +655,37 @@ export class SatelliteViewController {
   }
 
   private confirmLockedMissile(): void {
+    if (this.lockedClusterPlan) {
+      const plan = this.lockedClusterPlan;
+      this.lockedClusterPlan = null;
+      this.lockedMissileTarget = null;
+      this.missileConfirmEl.classList.add('hidden');
+      const subTargets = plan.subTargets.map((pt) => ({ x: pt.wx, z: pt.wz }));
+      const res = this.transport.sendCommand({
+        type: 'LAUNCH_MISSILE',
+        playerId: this.transport.localPlayerId,
+        targetX: plan.zoneX,
+        targetZ: plan.zoneZ,
+        subTargets: subTargets.length > 0 ? subTargets : undefined,
+      });
+      if (res.ok) {
+        audioEngine.play('sfx_map_waypoint');
+        for (const pt of plan.subTargets) {
+          this.orderPulses.push({ wx: pt.wx, wz: pt.wz, color: '#f97316', startedAt: this.lastNowSec });
+        }
+        if (plan.subTargets.length === 0) {
+          this.orderPulses.push({ wx: plan.zoneX, wz: plan.zoneZ, color: '#f97316', startedAt: this.lastNowSec });
+        }
+      }
+      if (res.message) this.callbacks.onShowToast(res.message);
+      this.callbacks.onStateChanged?.();
+      return;
+    }
+
     if (!this.lockedMissileTarget) return;
     const { wx, wz } = this.lockedMissileTarget;
     this.lockedMissileTarget = null;
+    this.lockedClusterPlan = null;
     this.missileConfirmEl.classList.add('hidden');
     const res = this.transport.sendCommand({
       type: 'LAUNCH_MISSILE',
@@ -686,9 +775,62 @@ export class SatelliteViewController {
     }
 
     if (activeMode === 'missile') {
+      const myTeam = state.players[this.transport.localPlayerId]?.teamId ?? 'player';
+      const readySilos = getActiveMissileSilos(state, myTeam).filter((s) => s.ready);
+      const nextWarhead = readySilos[0]?.building.missileWarheadType ?? 'he';
       const label = hit.snappedLabel
         ? `${hit.snappedLabel} (${Math.round(hit.wx)}, ${Math.round(hit.wz)})`
         : `(${Math.round(hit.wx)}, ${Math.round(hit.wz)})`;
+
+      // 2-Step MIRV Cluster ICBM (WH-HE): Step 1 sets 65m general area -> Step 2 picks 4 precise submunition strike locations!
+      if (nextWarhead === 'he') {
+        if (!this.lockedClusterPlan) {
+          if (shiftHeld) {
+            const res = this.transport.sendCommand({
+              type: 'LAUNCH_MISSILE',
+              playerId: this.transport.localPlayerId,
+              targetX: hit.wx,
+              targetZ: hit.wz,
+            });
+            if (res.ok) {
+              audioEngine.play('sfx_map_waypoint');
+              this.orderPulses.push({ wx: hit.wx, wz: hit.wz, color: '#f97316', startedAt: this.lastNowSec });
+            }
+            if (res.message) this.callbacks.onShowToast(res.message);
+            this.callbacks.onStateChanged?.();
+          } else {
+            this.lockedMissileTarget = null;
+            this.lockedClusterPlan = {
+              zoneX: hit.wx,
+              zoneZ: hit.wz,
+              zoneLabel: label,
+              subTargets: [],
+            };
+            this.syncMissileConfirmBar();
+            this.orderPulses.push({ wx: hit.wx, wz: hit.wz, color: '#f97316', startedAt: this.lastNowSec });
+            audioEngine.play('sfx_ui_click');
+          }
+          return;
+        }
+
+        // Already inside 65m MIRV zone: mark up to 4 precise submunition points!
+        const distFromZone = Math.hypot(hit.wx - this.lockedClusterPlan.zoneX, hit.wz - this.lockedClusterPlan.zoneZ);
+        if (distFromZone > CLUSTER_STRIKE_ZONE_RADIUS_M + 4) {
+          this.callbacks.onShowToast('Pick precision targets inside the 65m orange MIRV zone (RMB to undo/reset)');
+          audioEngine.play('sfx_ui_click');
+          return;
+        }
+        if (this.lockedClusterPlan.subTargets.length < CLUSTER_SUBMUNITION_COUNT) {
+          this.lockedClusterPlan.subTargets.push({ wx: hit.wx, wz: hit.wz, label });
+          this.orderPulses.push({ wx: hit.wx, wz: hit.wz, color: '#f97316', startedAt: this.lastNowSec });
+          this.syncMissileConfirmBar();
+          audioEngine.play('sfx_map_waypoint');
+        } else {
+          this.confirmLockedMissile();
+        }
+        return;
+      }
+
       if (shiftHeld) {
         const res = this.transport.sendCommand({
           type: 'LAUNCH_MISSILE',
@@ -703,9 +845,9 @@ export class SatelliteViewController {
         if (res.message) this.callbacks.onShowToast(res.message);
         this.callbacks.onStateChanged?.();
       } else {
+        this.lockedClusterPlan = null;
         this.lockedMissileTarget = { wx: hit.wx, wz: hit.wz, label };
-        this.missileConfirmTextEl.textContent = `☢ ICBM TARGET LOCKED → ${label}`;
-        this.missileConfirmEl.classList.remove('hidden');
+        this.syncMissileConfirmBar();
         audioEngine.play('sfx_ui_click');
       }
       return;
@@ -1081,34 +1223,68 @@ export class SatelliteViewController {
     for (const m of state.strategicMissiles ?? []) {
       const p = this.renderer.projectWorldToScreen(m.x, m.y, m.z);
       const t = this.renderer.projectWorldToScreen(m.targetX, m.targetY, m.targetZ);
-      if (p.visible || t.visible) {
-        ctx.strokeStyle = m.color || '#e62e4d';
-        ctx.lineWidth = 2.0;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(p.sx, p.sy);
-        ctx.lineTo(t.sx, t.sy);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (t.visible) {
-          const rPx = m.splashRadius * pxPerMeter;
-          ctx.strokeStyle = 'rgba(230, 46, 77, 0.78)';
-          ctx.lineWidth = 1.6;
+      const hasSubs = !m.isSubmunition && Array.isArray(m.subTargets) && m.subTargets.length > 0;
+      if (p.visible || t.visible || hasSubs) {
+        const col = m.color || '#e62e4d';
+        if (hasSubs && m.subTargets) {
+          for (let si = 0; si < m.subTargets.length; si++) {
+            const st = m.subTargets[si];
+            const sp = this.renderer.projectWorldToScreen(st.x, getTerrainHeight(st.x, st.z) + 1.0, st.z);
+            ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(p.sx, p.sy);
+            ctx.lineTo(sp.sx, sp.sy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            if (sp.visible) {
+              const rPx = CLUSTER_SUBMUNITION_SPLASH_M * pxPerMeter;
+              ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.fillStyle = '#fed7aa';
+              ctx.font = 'bold 9.5px Consolas, monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`RV-${si + 1}`, sp.sx, sp.sy - rPx - 4);
+            }
+          }
+        } else {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = m.isSubmunition ? 1.7 : 2.0;
+          ctx.setLineDash([6, 4]);
           ctx.beginPath();
-          ctx.arc(t.sx, t.sy, rPx, 0, Math.PI * 2);
+          ctx.moveTo(p.sx, p.sy);
+          ctx.lineTo(t.sx, t.sy);
           ctx.stroke();
+          ctx.setLineDash([]);
+          if (t.visible) {
+            const rPx = m.splashRadius * pxPerMeter;
+            ctx.strokeStyle = m.isSubmunition ? 'rgba(249, 115, 22, 0.88)' : 'rgba(230, 46, 77, 0.78)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(t.sx, t.sy, rPx, 0, Math.PI * 2);
+            ctx.stroke();
+          }
         }
         if (p.visible) {
           const totalFlight = (m.launchPrepSec ?? 0) + m.flightDurationSec;
           const eta = Math.max(0, totalFlight - m.elapsedSec);
-          ctx.fillStyle = m.color || '#e62e4d';
+          ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(p.sx, p.sy, 6.5, 0, Math.PI * 2);
+          ctx.arc(p.sx, p.sy, m.isSubmunition ? 4.8 : 6.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 10px Consolas, monospace';
           ctx.textAlign = 'center';
-          ctx.fillText(`🚀 ${MISSILE_WARHEAD_SPECS[m.warheadType]?.code ?? 'ICBM'} ${eta.toFixed(1)}s`, p.sx, p.sy - 11);
+          const tag = m.isSubmunition
+            ? `🎯 RV-${(m.submunitionIndex ?? 0) + 1} ${eta.toFixed(1)}s`
+            : hasSubs
+              ? `🚀 MIRV 4× ${eta.toFixed(1)}s`
+              : `🚀 ${MISSILE_WARHEAD_SPECS[m.warheadType]?.code ?? 'ICBM'} ${eta.toFixed(1)}s`;
+          ctx.fillText(tag, p.sx, p.sy - 11);
         }
       }
     }
@@ -1160,8 +1336,76 @@ export class SatelliteViewController {
       ctx.restore();
     }
 
-    // F. Locked ICBM Target Ring (while waiting for safety confirmation)
-    if (this.lockedMissileTarget) {
+    // F. Locked ICBM Target Ring / 2-Step MIRV Cluster Strike Zone + 4 Precision Submunition Pins
+    if (this.lockedClusterPlan) {
+      const zp = this.renderer.projectWorldToScreen(
+        this.lockedClusterPlan.zoneX,
+        getTerrainHeight(this.lockedClusterPlan.zoneX, this.lockedClusterPlan.zoneZ) + 1.0,
+        this.lockedClusterPlan.zoneZ
+      );
+      const zonePx = CLUSTER_STRIKE_ZONE_RADIUS_M * pxPerMeter;
+      ctx.save();
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.08)';
+      ctx.beginPath();
+      ctx.arc(zp.sx, zp.sy, zonePx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.9)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(zp.sx, zp.sy, zonePx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Zone header label
+      ctx.fillStyle = '#fdba74';
+      ctx.font = 'bold 10.5px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `🎯 MIRV CLUSTER STRIKE ZONE (${CLUSTER_STRIKE_ZONE_RADIUS_M}m) • ${this.lockedClusterPlan.subTargets.length}/${CLUSTER_SUBMUNITION_COUNT} LOCKED`,
+        zp.sx,
+        zp.sy - zonePx - 8
+      );
+
+      // Each marked precision submunition pin (RV-1 .. RV-4)
+      const pulse = 1 + 0.07 * Math.sin(nowSec * 9);
+      const subPx = CLUSTER_SUBMUNITION_SPLASH_M * pxPerMeter;
+      this.lockedClusterPlan.subTargets.forEach((pt, idx) => {
+        const sp = this.renderer.projectWorldToScreen(pt.wx, getTerrainHeight(pt.wx, pt.wz) + 1.1, pt.wz);
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(zp.sx, zp.sy);
+        ctx.lineTo(sp.sx, sp.sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, subPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ff6a13';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, subPx * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Numbered RV pill badge
+        const badge = `RV-${idx + 1}`;
+        ctx.font = 'bold 10px Consolas, monospace';
+        const bw = ctx.measureText(badge).width + 10;
+        ctx.fillStyle = 'rgba(18, 12, 8, 0.92)';
+        ctx.fillRect(sp.sx - bw / 2, sp.sy - 8, bw, 16);
+        ctx.strokeStyle = '#ff6a13';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(sp.sx - bw / 2, sp.sy - 8, bw, 16);
+        ctx.fillStyle = '#fed7aa';
+        ctx.textAlign = 'center';
+        ctx.fillText(badge, sp.sx, sp.sy + 3.5);
+      });
+      ctx.restore();
+    } else if (this.lockedMissileTarget) {
       const lp = this.renderer.projectWorldToScreen(
         this.lockedMissileTarget.wx,
         getTerrainHeight(this.lockedMissileTarget.wx, this.lockedMissileTarget.wz) + 1.0,
@@ -1227,28 +1471,82 @@ export class SatelliteViewController {
       } else if (this.mode === 'missile') {
         const wh = readySilos[0]?.building.missileWarheadType ?? 'he';
         const spec = MISSILE_WARHEAD_SPECS[wh];
-        const rPx = spec.splashRadiusM * pxPerMeter;
-        ctx.fillStyle = 'rgba(230, 46, 77, 0.14)';
-        ctx.beginPath();
-        ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ff3355';
-        ctx.lineWidth = 2.0;
-        ctx.setLineDash([7, 4]);
-        ctx.beginPath();
-        ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#ff8093';
-        ctx.font = 'bold 11px Consolas, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(
-          readySilos.length > 0
-            ? `🚀 CLICK TO LOCK ${spec.code} (${spec.splashRadiusM}m BLAST)`
-            : 'NO ARMED MS-01 SILO READY',
-          sp.sx,
-          sp.sy - rPx - 8
-        );
+        if (wh === 'he' && this.lockedClusterPlan) {
+          const inZone =
+            Math.hypot(tx - this.lockedClusterPlan.zoneX, tz - this.lockedClusterPlan.zoneZ) <=
+            CLUSTER_STRIKE_ZONE_RADIUS_M + 4;
+          const rPx = CLUSTER_SUBMUNITION_SPLASH_M * pxPerMeter;
+          const n = this.lockedClusterPlan.subTargets.length;
+          ctx.fillStyle = inZone ? 'rgba(249, 115, 22, 0.18)' : 'rgba(230, 46, 77, 0.16)';
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = inZone ? '#ff6a13' : '#ff3355';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = inZone ? '#fdba74' : '#ff8093';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            !inZone
+              ? 'OUTSIDE 65m MIRV STRIKE ZONE'
+              : n < CLUSTER_SUBMUNITION_COUNT
+                ? `🎯 MARK PRECISION RV-${n + 1} (${CLUSTER_SUBMUNITION_SPLASH_M}m)`
+                : '🚀 CLICK TO LAUNCH ALL 4 SUBMUNITIONS',
+            sp.sx,
+            sp.sy - rPx - 8
+          );
+        } else if (wh === 'he') {
+          const rPx = CLUSTER_STRIKE_ZONE_RADIUS_M * pxPerMeter;
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.10)';
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ff6a13';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([9, 5]);
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#fdba74';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            readySilos.length > 0
+              ? `🎯 CLICK TO SET ${CLUSTER_STRIKE_ZONE_RADIUS_M}m MIRV ZONE (THEN PICK 4 TARGETS)`
+              : 'NO ARMED MS-01 SILO READY',
+            sp.sx,
+            sp.sy - rPx - 8
+          );
+        } else {
+          const rPx = spec.splashRadiusM * pxPerMeter;
+          ctx.fillStyle = 'rgba(230, 46, 77, 0.14)';
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ff3355';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([7, 4]);
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#ff8093';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            readySilos.length > 0
+              ? `🚀 CLICK TO LOCK ${spec.code} (${spec.splashRadiusM}m BLAST)`
+              : 'NO ARMED MS-01 SILO READY',
+            sp.sx,
+            sp.sy - rPx - 8
+          );
+        }
       } else if (this.mode === 'patrol') {
         const rPx = 25 * pxPerMeter;
         ctx.fillStyle = 'rgba(21, 212, 182, 0.12)';

@@ -1383,8 +1383,8 @@ export class ForgeGridAudioEngine {
             targetX: m.targetX,
             targetY: m.targetY,
             targetZ: m.targetZ,
-            hatchPlayed: false,
-            launchPlayed: prep <= 0 && m.elapsedSec > 0.5,
+            hatchPlayed: Boolean(m.isSubmunition),
+            launchPlayed: Boolean(m.isSubmunition) || (prep <= 0 && m.elapsedSec > 0.5),
             interceptHp: m.interceptHp,
           };
           this.trackedMissiles.set(m.id, prev);

@@ -1,5 +1,8 @@
 import {
   CIWS_RANGE_M,
+  CLUSTER_STRIKE_ZONE_RADIUS_M,
+  CLUSTER_SUBMUNITION_COUNT,
+  CLUSTER_SUBMUNITION_SPLASH_M,
   getActiveArtilleryBatteries,
   getActiveArtilleryShellProfile,
   getActiveMissileSilos,
@@ -211,6 +214,8 @@ export class WorldMapRenderer {
   public boxSelectMode = false;
   public artilleryTargetMode = false;
   public missileTargetMode = false;
+  /** Active 2-step MIRV Cluster strike plan (Step 1: 65m general zone -> Step 2: 4 precision submunition pins) */
+  public clusterPlan: { zoneX: number; zoneZ: number; subTargets: Array<{ x: number; z: number }> } | null = null;
   public devSummonMode = false;
   public devSummonLabel = '';
   public warOrderTargetMode: MapWarOrderTargetMode = null;
@@ -243,7 +248,7 @@ export class WorldMapRenderer {
     private onSelectionChange?: (selectedCount: number) => void,
     private onArtilleryOrdered?: (wx: number, wz: number) => void,
     private onArtilleryModeChange?: (enabled: boolean) => void,
-    private onMissileOrdered?: (wx: number, wz: number) => void,
+    private onMissileOrdered?: (wx: number, wz: number, subTargets?: Array<{ x: number; z: number }>) => void,
     private onMissileModeChange?: (enabled: boolean) => void
   ) {
     this.bindEvents();
@@ -369,6 +374,7 @@ export class WorldMapRenderer {
 
   public setMissileTargetMode(enabled: boolean): void {
     this.missileTargetMode = enabled;
+    this.clusterPlan = null;
     if (enabled && this.warOrderTargetMode !== null) {
       this.warOrderTargetMode = null;
       this.onWarOrderModeChange?.(null);
@@ -455,6 +461,15 @@ export class WorldMapRenderer {
           return;
         }
         if (this.missileTargetMode) {
+          if (this.clusterPlan) {
+            if (this.clusterPlan.subTargets.length > 0) {
+              this.clusterPlan.subTargets.pop();
+            } else {
+              this.clusterPlan = null;
+            }
+            this.redrawImmediate();
+            return;
+          }
           this.setMissileTargetMode(false);
           return;
         }
@@ -2495,40 +2510,78 @@ export class WorldMapRenderer {
       }
     }
 
-    // In-Flight Strategic Missiles (ICBM arcs + blast radius rings!)
+    // In-Flight Strategic Missiles (ICBM arcs + MIRV branching trajectories + blast radius rings!)
     for (const m of state.strategicMissiles ?? []) {
       const sp = this.worldToScreen(m.startX, m.startZ, viewW, viewH);
       const tp = this.worldToScreen(m.targetX, m.targetZ, viewW, viewH);
       const cp = this.worldToScreen(m.x, m.z, viewW, viewH);
       const col = m.color || '#e62e4d';
+      const hasSubs = !m.isSubmunition && Array.isArray(m.subTargets) && m.subTargets.length > 0;
 
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([7, 4]);
-      ctx.beginPath();
-      ctx.moveTo(sp.sx, sp.sy);
-      ctx.lineTo(tp.sx, tp.sy);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (hasSubs && m.subTargets) {
+        const splitX = m.startX + (m.targetX - m.startX) * (m.splitFlightU ?? 0.5);
+        const splitZ = m.startZ + (m.targetZ - m.startZ) * (m.splitFlightU ?? 0.5);
+        const splitP = this.worldToScreen(splitX, splitZ, viewW, viewH);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sp.sx, sp.sy);
+        ctx.lineTo(splitP.sx, splitP.sy);
+        ctx.stroke();
 
-      // Target blast radius & pulsing crosshair
-      const blastPx = Math.max(8, m.splashRadius * ppm);
-      ctx.fillStyle = `${col}22`;
-      ctx.beginPath();
-      ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
-      ctx.stroke();
+        ctx.lineWidth = 1.6;
+        for (const st of m.subTargets) {
+          const stp = this.worldToScreen(st.x, st.z, viewW, viewH);
+          ctx.beginPath();
+          ctx.moveTo(splitP.sx, splitP.sy);
+          ctx.lineTo(stp.sx, stp.sy);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
 
-      // Moving ICBM diamond marker
+        const subPx = Math.max(5, CLUSTER_SUBMUNITION_SPLASH_M * ppm);
+        for (let si = 0; si < m.subTargets.length; si++) {
+          const stp = this.worldToScreen(m.subTargets[si].x, m.subTargets[si].z, viewW, viewH);
+          ctx.fillStyle = `${col}26`;
+          ctx.beginPath();
+          ctx.arc(stp.sx, stp.sy, subPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(stp.sx, stp.sy, subPx, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = m.isSubmunition ? 1.8 : 2.4;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sp.sx, sp.sy);
+        ctx.lineTo(tp.sx, tp.sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Target blast radius & pulsing crosshair
+        const blastPx = Math.max(m.isSubmunition ? 5 : 8, m.splashRadius * ppm);
+        ctx.fillStyle = `${col}22`;
+        ctx.beginPath();
+        ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(tp.sx, tp.sy, blastPx, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Moving ICBM / MIRV submunition marker
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = col;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = m.isSubmunition ? 1.9 : 2.4;
       ctx.beginPath();
-      ctx.arc(cp.sx, cp.sy, 5.2, 0, Math.PI * 2);
+      ctx.arc(cp.sx, cp.sy, m.isSubmunition ? 3.8 : 5.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -2888,6 +2941,111 @@ export class WorldMapRenderer {
       }
     }
 
+    // 4e. Active 2-Step MIRV Cluster Strike Zone & 4 Precision Submunition Pins + Cursor Preview
+    if (this.missileTargetMode) {
+      const pxPerM = this.getPixelsPerMeter(viewW, viewH);
+      const readySilos = this.lastWorldState
+        ? getActiveMissileSilos(this.lastWorldState, this.activeTeamId).filter((s) => s.ready)
+        : [];
+      const nextWh = readySilos[0]?.building.missileWarheadType ?? 'he';
+
+      if (this.clusterPlan) {
+        const zp = this.worldToScreen(this.clusterPlan.zoneX, this.clusterPlan.zoneZ, viewW, viewH);
+        const zonePx = CLUSTER_STRIKE_ZONE_RADIUS_M * pxPerM;
+        ctx.save();
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.10)';
+        ctx.beginPath();
+        ctx.arc(zp.sx, zp.sy, zonePx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ff6a13';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([9, 5]);
+        ctx.beginPath();
+        ctx.arc(zp.sx, zp.sy, zonePx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const subPx = Math.max(6, CLUSTER_SUBMUNITION_SPLASH_M * pxPerM);
+        this.clusterPlan.subTargets.forEach((pt, idx) => {
+          const sp = this.worldToScreen(pt.x, pt.z, viewW, viewH);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.26)';
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, subPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ff6a13';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, subPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#fed7aa';
+          ctx.font = 'bold 10px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`RV-${idx + 1}`, sp.sx, sp.sy + 3.5);
+        });
+
+        ctx.fillStyle = '#fdba74';
+        ctx.font = 'bold 10.5px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `🎯 MIRV CLUSTER [${this.clusterPlan.subTargets.length}/${CLUSTER_SUBMUNITION_COUNT}] — CLICK ${CLUSTER_SUBMUNITION_COUNT - this.clusterPlan.subTargets.length} PRECISION TARGETS INSIDE 65m ZONE (RMB UNDO)`,
+          zp.sx,
+          zp.sy - zonePx - 8
+        );
+        ctx.restore();
+      }
+
+      if (this.hoverCursorScreen) {
+        const { sx, sy } = this.hoverCursorScreen;
+        ctx.save();
+        if (nextWh === 'he' && this.clusterPlan) {
+          const hw = this.screenToWorld(sx, sy, viewW, viewH);
+          const inZone =
+            Math.hypot(hw.wx - this.clusterPlan.zoneX, hw.wz - this.clusterPlan.zoneZ) <=
+            CLUSTER_STRIKE_ZONE_RADIUS_M + 4;
+          const rPx = Math.max(6, CLUSTER_SUBMUNITION_SPLASH_M * pxPerM);
+          ctx.fillStyle = inZone ? 'rgba(249, 115, 22, 0.22)' : 'rgba(230, 46, 77, 0.18)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = inZone ? '#ff6a13' : '#ff3355';
+          ctx.lineWidth = 1.9;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = inZone ? '#fdba74' : '#ff8093';
+          ctx.font = 'bold 10px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            inZone
+              ? `MARK RV-${this.clusterPlan.subTargets.length + 1}/${CLUSTER_SUBMUNITION_COUNT}`
+              : 'OUTSIDE 65m ZONE',
+            sx,
+            sy - rPx - 6
+          );
+        } else if (nextWh === 'he') {
+          const rPx = CLUSTER_STRIKE_ZONE_RADIUS_M * pxPerM;
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.10)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ff6a13';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([8, 5]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#fdba74';
+          ctx.font = 'bold 10px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`CLICK TO SET ${CLUSTER_STRIKE_ZONE_RADIUS_M}m MIRV CLUSTER ZONE`, sx, sy - rPx - 6);
+        }
+        ctx.restore();
+      }
+    }
+
     // 5. Active RTS Box-Selection Drag Rectangle
     if (this.isBoxSelecting && this.dragMovedPx >= 4) {
       const bx = Math.min(this.boxStartX, this.boxCurX);
@@ -3207,6 +3365,39 @@ export class WorldMapRenderer {
       }
       const clampedX = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wx));
       const clampedZ = Math.max(-MAP_HALF_SPAN, Math.min(MAP_HALF_SPAN, wz));
+
+      const readySilos = this.lastWorldState
+        ? getActiveMissileSilos(this.lastWorldState, this.activeTeamId).filter((s) => s.ready)
+        : [];
+      const nextWh = readySilos[0]?.building.missileWarheadType ?? 'he';
+
+      // 2-Step MIRV Cluster ICBM on Tactical Map: Click 1 sets 65m zone -> Clicks 2..5 pick 4 precise targets!
+      if (nextWh === 'he') {
+        if (!this.clusterPlan) {
+          this.clusterPlan = { zoneX: clampedX, zoneZ: clampedZ, subTargets: [] };
+          this.missilePulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+          if (this.zoom < 3.2) {
+            this.centerOn(clampedX, clampedZ, 3.5);
+          }
+          this.redrawImmediate();
+          return;
+        }
+        const dZone = Math.hypot(clampedX - this.clusterPlan.zoneX, clampedZ - this.clusterPlan.zoneZ);
+        if (dZone > CLUSTER_STRIKE_ZONE_RADIUS_M + 4) {
+          this.redrawImmediate();
+          return;
+        }
+        this.clusterPlan.subTargets.push({ x: clampedX, z: clampedZ });
+        this.missilePulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
+        if (this.clusterPlan.subTargets.length >= CLUSTER_SUBMUNITION_COUNT) {
+          const plan = this.clusterPlan;
+          this.clusterPlan = null;
+          this.onMissileOrdered(plan.zoneX, plan.zoneZ, plan.subTargets);
+        }
+        this.redrawImmediate();
+        return;
+      }
+
       this.missilePulse = { wx: clampedX, wz: clampedZ, startedAt: this.lastNowSec };
       this.onMissileOrdered(clampedX, clampedZ);
       this.redrawImmediate();

@@ -67,6 +67,10 @@ import {
   CIWS_SHELL_INTERCEPT_HP,
   CIWS_SOLO_TRACK_RANGE_M,
   CIWS_TARGET_SWITCH_DELAY_SEC,
+  CLUSTER_SPLIT_FLIGHT_U,
+  CLUSTER_STRIKE_ZONE_RADIUS_M,
+  CLUSTER_SUBMUNITION_COUNT,
+  CLUSTER_SUBMUNITION_SPLASH_M,
   COMBAT_UNIT_SPECS,
   computeArtilleryBallisticPitch,
   computeArtilleryMuzzleWorldPos,
@@ -3662,11 +3666,72 @@ export class FactorySimulation {
 
         const c = getBuildingCenterWorld(chosen.type, chosen.gx, chosen.gz, chosen.dir);
         const startY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(this.state, chosen)) + 1.2;
-        const targetY = getTerrainHeight(tx, tz);
-        const dist = Math.hypot(tx - c.cx, tz - c.cz);
+
+        // Resolve 4 precise MIRV submunition targets when launching a Cluster ICBM (WH-HE)
+        let resolvedSubTargets: Array<{ x: number; z: number }> | undefined;
+        let aimX = tx;
+        let aimZ = tz;
+        if (wh === 'he') {
+          const clampCoord = (v: number) => Math.max(-WORLD_PLAYABLE_RADIUS + 18, Math.min(WORLD_PLAYABLE_RADIUS - 18, v));
+          const list: Array<{ x: number; z: number }> = [];
+          if (Array.isArray(cmd.subTargets) && cmd.subTargets.length > 0) {
+            for (const pt of cmd.subTargets.slice(0, CLUSTER_SUBMUNITION_COUNT)) {
+              const px = clampCoord(pt.x);
+              const pz = clampCoord(pt.z);
+              // Keep submunitions inside the general strike zone (generous margin so snapped buildings on the edge still qualify)
+              const dZone = Math.hypot(px - tx, pz - tz);
+              if (dZone > CLUSTER_STRIKE_ZONE_RADIUS_M + 10) {
+                const sc = (CLUSTER_STRIKE_ZONE_RADIUS_M + 10) / dZone;
+                list.push({ x: clampCoord(tx + (px - tx) * sc), z: clampCoord(tz + (pz - tz) * sc) });
+              } else {
+                list.push({ x: px, z: pz });
+              }
+            }
+          }
+          // If fewer than 4 points were specified (e.g. quick-fire or War Room manual coords), auto-fill remaining onto nearby hostile structures or a tight 18m precision diamond
+          if (list.length < CLUSTER_SUBMUNITION_COUNT) {
+            const hostilePts: Array<{ x: number; z: number; d: number }> = [];
+            for (const hb of Object.values(this.state.buildings)) {
+              if (!areTeamsHostile(myTeam, hb.teamId ?? 'player')) continue;
+              const hc = getBuildingCenterWorld(hb.type, hb.gx, hb.gz, hb.dir);
+              const hd = Math.hypot(hc.cx - tx, hc.cz - tz);
+              if (hd <= CLUSTER_STRIKE_ZONE_RADIUS_M) hostilePts.push({ x: hc.cx, z: hc.cz, d: hd });
+            }
+            hostilePts.sort((a, b) => a.d - b.d);
+            for (const hp of hostilePts) {
+              if (list.length >= CLUSTER_SUBMUNITION_COUNT) break;
+              if (list.some((p) => Math.hypot(p.x - hp.x, p.z - hp.z) < 7)) continue;
+              list.push({ x: clampCoord(hp.x), z: clampCoord(hp.z) });
+            }
+            const fallbackOffsets: ReadonlyArray<[number, number]> = [
+              [-14, -10],
+              [14, -10],
+              [14, 12],
+              [-14, 12],
+            ];
+            let fi = 0;
+            while (list.length < CLUSTER_SUBMUNITION_COUNT && fi < fallbackOffsets.length) {
+              const [ox, oz] = fallbackOffsets[fi++];
+              const fx = clampCoord(tx + ox);
+              const fz = clampCoord(tz + oz);
+              if (!list.some((p) => Math.hypot(p.x - fx, p.z - fz) < 6)) {
+                list.push({ x: fx, z: fz });
+              }
+            }
+            while (list.length < CLUSTER_SUBMUNITION_COUNT) {
+              list.push({ x: tx, z: tz });
+            }
+          }
+          resolvedSubTargets = list;
+          aimX = list.reduce((acc, p) => acc + p.x, 0) / list.length;
+          aimZ = list.reduce((acc, p) => acc + p.z, 0) / list.length;
+        }
+
+        const targetY = getTerrainHeight(aimX, aimZ);
+        const dist = Math.hypot(aimX - c.cx, aimZ - c.cz);
         const launchPrepSec = MISSILE_LAUNCH_PREP_SEC;
-        const flightDurationSec = Math.max(4.0, Math.min(7.2, 2.0 + dist / 90));
-        const peakHeightM = Math.max(startY, targetY) + Math.max(95, Math.min(230, dist * 0.42));
+        const flightDurationSec = Math.max(4.4, Math.min(7.6, 2.2 + dist / 88));
+        const peakHeightM = Math.max(startY, targetY) + Math.max(100, Math.min(235, dist * 0.44));
 
         if (!Array.isArray(this.state.strategicMissiles)) this.state.strategicMissiles = [];
         const missile: StrategicMissileEntity = {
@@ -3676,9 +3741,9 @@ export class FactorySimulation {
           startX: c.cx,
           startY,
           startZ: c.cz,
-          targetX: tx,
+          targetX: aimX,
           targetY,
-          targetZ: tz,
+          targetZ: aimZ,
           peakHeightM,
           elapsedSec: 0,
           launchPrepSec,
@@ -3694,13 +3759,17 @@ export class FactorySimulation {
           falloutRadiusM: spec.falloutRadiusM,
           interceptHp: CIWS_MISSILE_INTERCEPT_HP,
           color: spec.accentColor,
+          subTargets: resolvedSubTargets,
+          splitFlightU: resolvedSubTargets ? CLUSTER_SPLIT_FLIGHT_U : undefined,
         };
         this.state.strategicMissiles.push(missile);
 
         const totalEta = launchPrepSec + flightDurationSec;
         return {
           ok: true,
-          message: `🚀 ${spec.name.toUpperCase()} LAUNCH SEQUENCE INITIATED → (${Math.round(tx)}, ${Math.round(tz)})! ETA ${totalEta.toFixed(1)}s`,
+          message: resolvedSubTargets
+            ? `🚀 MIRV CLUSTER ICBM LAUNCHED (4× PRECISION SUBMUNITIONS) → (${Math.round(aimX)}, ${Math.round(aimZ)})! ETA ${totalEta.toFixed(1)}s`
+            : `🚀 ${spec.name.toUpperCase()} LAUNCH SEQUENCE INITIATED → (${Math.round(aimX)}, ${Math.round(aimZ)})! ETA ${totalEta.toFixed(1)}s`,
         };
       }
 
@@ -6158,6 +6227,73 @@ export class FactorySimulation {
         }
       }
 
+      // Mid-flight MIRV Cluster Stage Separation: halfway along trajectory, carrier breaks apart into 4 independent precision submunitions!
+      if (
+        !m.isSubmunition &&
+        m.subTargets &&
+        m.subTargets.length > 0 &&
+        pose.phase === 'flight' &&
+        pose.flightU >= (m.splitFlightU ?? CLUSTER_SPLIT_FLIGHT_U)
+      ) {
+        if (!Array.isArray(this.state.explosions)) this.state.explosions = [];
+        this.state.explosions.push({
+          id: `exp_${this.state.nextEntityId++}`,
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          radius: 7.5,
+          createdTick: this.state.tick,
+          color: '#fb923c',
+          kind: 'standard',
+        });
+
+        const remDur = Math.max(1.8, m.flightDurationSec * (1 - pose.flightU));
+        const subInterceptHp = Math.max(3, Math.round(CIWS_MISSILE_INTERCEPT_HP * 0.45));
+        const count = m.subTargets.length;
+        for (let si = 0; si < count; si++) {
+          const st = m.subTargets[si];
+          const stY = getTerrainHeight(st.x, st.z);
+          // Compute radial peel-out fan vector so all 4 submunitions visibly burst apart from the carrier bus before diving!
+          const ang = (si / Math.max(1, count)) * Math.PI * 2 + Math.PI * 0.25;
+          const dxT = st.x - m.targetX;
+          const dzT = st.z - m.targetZ;
+          const dLen = Math.hypot(dxT, dzT);
+          const fanMag = 14.0;
+          const fanX = dLen > 2 ? (dxT / dLen) * fanMag * 0.65 + Math.cos(ang) * fanMag * 0.45 : Math.cos(ang) * fanMag;
+          const fanZ = dLen > 2 ? (dzT / dLen) * fanMag * 0.65 + Math.sin(ang) * fanMag * 0.45 : Math.sin(ang) * fanMag;
+
+          missiles.push({
+            id: `mirv_${this.state.nextEntityId++}`,
+            teamId: m.teamId,
+            warheadType: m.warheadType,
+            startX: m.x,
+            startY: m.y,
+            startZ: m.z,
+            targetX: st.x,
+            targetY: stY,
+            targetZ: st.z,
+            peakHeightM: m.y + 12 + (si % 2) * 5,
+            elapsedSec: 0,
+            launchPrepSec: 0,
+            flightDurationSec: remDur * (0.9 + si * 0.065),
+            x: m.x,
+            y: m.y,
+            z: m.z,
+            splashRadius: CLUSTER_SUBMUNITION_SPLASH_M,
+            unitDamage: m.unitDamage,
+            buildingDamage: m.buildingDamage,
+            interceptHp: subInterceptHp,
+            color: m.color,
+            isSubmunition: true,
+            submunitionIndex: si,
+            fanX,
+            fanZ,
+          });
+        }
+        missiles.splice(i, 1);
+        continue;
+      }
+
       if (m.elapsedSec >= prep + m.flightDurationSec) {
         this.detonateStrategicMissile(m);
         missiles.splice(i, 1);
@@ -6342,7 +6478,11 @@ export class FactorySimulation {
       x: m.targetX,
       y: m.targetY + 1.4,
       z: m.targetZ,
-      radius: m.warheadType === 'emp' ? m.splashRadius : Math.max(14, m.splashRadius * 0.65),
+      radius: m.warheadType === 'emp'
+        ? m.splashRadius
+        : m.isSubmunition
+          ? Math.max(9.5, m.splashRadius * 0.95)
+          : Math.max(14, m.splashRadius * 0.65),
       createdTick: this.state.tick,
       color: m.color,
       kind: m.warheadType === 'fission' ? 'fission' : m.warheadType === 'emp' ? 'emp' : 'standard',

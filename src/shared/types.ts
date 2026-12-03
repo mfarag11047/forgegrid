@@ -339,6 +339,17 @@ export interface StrategicMissileEntity {
   /** Interception HP pool (CIWS-01 point-defense turrets chip this down to shoot missiles out of the sky!) */
   interceptHp: number;
   color: string;
+  /** True for separated MIRV cluster submunitions diving independently onto individual precision targets */
+  isSubmunition?: boolean;
+  /** 0..3 submunition index for staggered separation & RV-1..RV-4 telemetry */
+  submunitionIndex?: number;
+  /** Up to 4 precise submunition ground targets carried by a MIRV Cluster booster prior to mid-flight split */
+  subTargets?: Array<{ x: number; z: number }>;
+  /** Normalized flight progress (0..1) at which a MIRV Cluster carrier separates into its 4 submunitions */
+  splitFlightU?: number;
+  /** Mid-air lateral separation fan offset (world meters) for MIRV submunitions */
+  fanX?: number;
+  fanZ?: number;
 }
 
 export interface FalloutZoneEntity {
@@ -1059,6 +1070,8 @@ export type GameCommand =
       targetZ: number;
       siloGx?: number;
       siloGz?: number;
+      /** Optional 4 precise submunition strike coordinates for MIRV Cluster ICBM (WH-HE) */
+      subTargets?: Array<{ x: number; z: number }>;
     }
   | {
       type: 'SET_SHIELD_RADIUS';

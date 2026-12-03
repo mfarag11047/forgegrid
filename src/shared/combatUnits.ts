@@ -93,11 +93,51 @@ export function evaluateStrategicMissileArc(
     peakHeightM: number;
     flightDurationSec: number;
     launchPrepSec?: number;
+    isSubmunition?: boolean;
+    fanX?: number;
+    fanZ?: number;
   },
   tSec: number
 ): StrategicMissilePose {
-  const prep = Math.max(0, m.launchPrepSec ?? 0);
+  const prep = m.isSubmunition ? 0 : Math.max(0, m.launchPrepSec ?? 0);
   const flightDur = Math.max(0.1, m.flightDurationSec);
+
+  // Separated MIRV precision submunitions peel smoothly outward from mid-air separation before diving straight into their exact target!
+  if (m.isSubmunition) {
+    const u = Math.max(0, Math.min(1, tSec / flightDur));
+    const liftBonus = Math.max(8, m.peakHeightM - m.startY);
+    const fanX = m.fanX ?? 0;
+    const fanZ = m.fanZ ?? 0;
+    const sampleSub = (su: number) => {
+      const fanEnv = Math.sin(su * Math.PI) * (1 - su * 0.35);
+      const diveY = m.startY + (m.targetY - m.startY) * (su * su * 0.68 + su * 0.32) + Math.sin(su * Math.PI) * liftBonus;
+      return {
+        x: m.startX + (m.targetX - m.startX) * su + fanX * fanEnv,
+        y: diveY,
+        z: m.startZ + (m.targetZ - m.startZ) * su + fanZ * fanEnv,
+      };
+    };
+    const pos = sampleSub(u);
+    const eps = 0.005;
+    const pPrev = sampleSub(Math.max(0, u - eps));
+    const pNext = sampleSub(Math.min(1, u + eps));
+    const vx = pNext.x - pPrev.x;
+    const vy = pNext.y - pPrev.y;
+    const vz = pNext.z - pPrev.z;
+    const vLen = Math.hypot(vx, vy, vz) || 1;
+    return {
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      dirX: vx / vLen,
+      dirY: vy / vLen,
+      dirZ: vz / vLen,
+      phase: 'flight',
+      flightU: 0.5 + u * 0.5,
+      thrust: u < 0.78 ? 0.92 : 0.65,
+    };
+  }
+
   const liftOffsetY = prep > 0 ? 15.5 : 0;
   const padY = m.startY - (prep > 0 ? 3.8 : 0);
 
@@ -295,6 +335,11 @@ export const MISSILE_PACKAGED_FUEL_MAP: Partial<Record<ItemId, { fluidId: ItemId
   pkg_fuel: { fluidId: 'fld_hyperfuel', m3PerUnit: 5 },
 };
 
+export const CLUSTER_SUBMUNITION_COUNT = 4;
+export const CLUSTER_STRIKE_ZONE_RADIUS_M = 65;
+export const CLUSTER_SUBMUNITION_SPLASH_M = 11;
+export const CLUSTER_SPLIT_FLIGHT_U = 0.5;
+
 export interface MissileWarheadSpec {
   type: MissileWarheadType;
   code: string;
@@ -307,6 +352,8 @@ export interface MissileWarheadSpec {
   empDurationSec?: number;
   falloutDurationSec?: number;
   falloutRadiusM?: number;
+  submunitionCount?: number;
+  strikeZoneRadiusM?: number;
   accentColor: string;
   ingredients: readonly BuildingCost[];
 }
@@ -315,12 +362,14 @@ export const MISSILE_WARHEAD_SPECS: Record<MissileWarheadType, MissileWarheadSpe
   he: {
     type: 'he',
     code: 'WH-HE',
-    name: 'HE Cluster ICBM',
+    name: 'MIRV Cluster ICBM',
     tier: 5,
-    summary: 'Massive high-explosive warhead — levels UESC outposts & turrets',
-    unitDamage: 550,
-    buildingDamage: 1100,
-    splashRadiusM: 28,
+    summary: '4× precision MIRV submunitions — splits mid-flight to hit 4 exact targets',
+    unitDamage: 480,
+    buildingDamage: 1050,
+    splashRadiusM: CLUSTER_SUBMUNITION_SPLASH_M,
+    submunitionCount: CLUSTER_SUBMUNITION_COUNT,
+    strikeZoneRadiusM: CLUSTER_STRIKE_ZONE_RADIUS_M,
     accentColor: '#f97316',
     ingredients: [
       { item: 'part_heavy_frame', amount: 2 },

@@ -6543,6 +6543,9 @@ export class WorldRenderer {
         // Rotate upright (+Y) hero missile onto +Z (nozzle at z = -4.2, nosecone tip at z = +4.2)
         hero.root.rotation.x = Math.PI / 2;
         hero.root.position.z = -4.2;
+        if (m.isSubmunition) {
+          rollGroup.scale.setScalar(0.58);
+        }
         rollGroup.add(hero.root);
 
         g.position.set(m.x, m.y, m.z);
@@ -6550,19 +6553,28 @@ export class WorldRenderer {
 
         // 2. Physical 3D Ballistic Trajectory Arc + Growing Exhaust Contrail Ribbon + Target Ground Impact Reticle!
         const arcGroup = new THREE.Group();
-        const totalDur = prep + Math.max(0.1, m.flightDurationSec);
+        const hasSplit = !m.isSubmunition && Array.isArray(m.subTargets) && m.subTargets.length > 0;
+        const splitU = hasSplit ? (m.splitFlightU ?? 0.5) : 1.0;
+        const arcEndSec = prep + Math.max(0.1, m.flightDurationSec) * splitU;
+        const arcStartSec = m.isSubmunition ? 0 : prep * 0.56;
         const samplePoints: THREE.Vector3[] = [];
-        const ARC_SAMPLES = 56;
+        const ARC_SAMPLES = m.isSubmunition ? 32 : 56;
         for (let si = 0; si <= ARC_SAMPLES; si++) {
           const frac = si / ARC_SAMPLES;
-          const tSample = prep * 0.56 + frac * (totalDur - prep * 0.56);
+          const tSample = arcStartSec + frac * Math.max(0.05, arcEndSec - arcStartSec);
           const p = evaluateStrategicMissileArc(m, tSample);
           samplePoints.push(new THREE.Vector3(p.x, p.y, p.z));
         }
         const curve = new THREE.CatmullRomCurve3(samplePoints);
 
         // Translucent projected trajectory corridor showing the full soaring physical arc across the sky
-        const arcTubeGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.55 : 0.42, 6, false);
+        const arcTubeGeo = new THREE.TubeGeometry(
+          curve,
+          m.isSubmunition ? 32 : 64,
+          m.isSubmunition ? 0.24 : isHostile ? 0.55 : 0.42,
+          6,
+          false
+        );
         const arcTubeMat = new THREE.MeshBasicMaterial({
           color: accentCol,
           transparent: true,
@@ -6574,23 +6586,27 @@ export class WorldRenderer {
         arcGroup.add(arcTube);
 
         // Bright solid exhaust contrail ribbon that physically grows behind the missile along the exact flown arc!
-        const contrailGeo = new THREE.TubeGeometry(curve, 64, isHostile ? 0.88 : 0.78, 6, false);
+        const contrailGeo = new THREE.TubeGeometry(
+          curve,
+          m.isSubmunition ? 32 : 64,
+          m.isSubmunition ? 0.44 : isHostile ? 0.88 : 0.78,
+          6,
+          false
+        );
         const contrailTotalCount = contrailGeo.index ? contrailGeo.index.count : contrailGeo.attributes.position.count;
         contrailGeo.setDrawRange(0, 0);
         const contrailMat = new THREE.MeshBasicMaterial({
           color: isHostile ? '#fda4af' : '#fef3c7',
           transparent: true,
-          opacity: 0.64,
+          opacity: m.isSubmunition ? 0.72 : 0.64,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const contrailTube = new THREE.Mesh(contrailGeo, contrailMat);
         arcGroup.add(contrailTube);
 
-        // Pulsing Target Ground Impact Reticle on terrain so players see exact strike point!
+        // Pulsing Target Ground Impact Reticle(s) on terrain!
         const reticleGroup = new THREE.Group();
-        reticleGroup.position.set(m.targetX, m.targetY + 0.35, m.targetZ);
-        const retRad = Math.max(6, Math.min(22, m.splashRadius * 0.45));
         const reticleMat = new THREE.MeshBasicMaterial({
           color: accentCol,
           transparent: true,
@@ -6599,29 +6615,92 @@ export class WorldRenderer {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        const reticleOuter = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.86, retRad, 32), reticleMat);
-        reticleOuter.rotation.x = -Math.PI / 2;
-        reticleGroup.add(reticleOuter);
+        const retRad = m.isSubmunition
+          ? Math.max(4.5, m.splashRadius * 0.65)
+          : Math.max(6, Math.min(22, m.splashRadius * 0.45));
+        let reticleOuter: THREE.Mesh;
 
-        const reticleInner = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.28, retRad * 0.36, 24), reticleMat);
-        reticleInner.rotation.x = -Math.PI / 2;
-        reticleGroup.add(reticleInner);
-
-        // Vertical targeting beacon pin rising from the impact zone
-        const pinMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.55, 22, 8, 1, true),
-          new THREE.MeshBasicMaterial({
+        if (hasSplit && m.subTargets) {
+          // For a MIRV Cluster carrier prior to separation: draw the 4 branching precision arcs & 4 ground reticles!
+          const splitPose = evaluateStrategicMissileArc(m, arcEndSec);
+          const subArcMat = new THREE.MeshBasicMaterial({
             color: accentCol,
             transparent: true,
-            opacity: 0.36,
-            side: THREE.DoubleSide,
+            opacity: 0.28,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
-          })
-        );
-        pinMesh.position.y = 11;
-        reticleGroup.add(pinMesh);
-        arcGroup.add(reticleGroup);
+          });
+          const count = m.subTargets.length;
+          const remDur = Math.max(1.8, m.flightDurationSec * (1 - splitU));
+          for (let bi = 0; bi < count; bi++) {
+            const st = m.subTargets[bi];
+            const stY = getTerrainHeight(st.x, st.z);
+            const ang = (bi / Math.max(1, count)) * Math.PI * 2 + Math.PI * 0.25;
+            const dxT = st.x - m.targetX;
+            const dzT = st.z - m.targetZ;
+            const dLen = Math.hypot(dxT, dzT);
+            const fanMag = 14.0;
+            const fanX = dLen > 2 ? (dxT / dLen) * fanMag * 0.65 + Math.cos(ang) * fanMag * 0.45 : Math.cos(ang) * fanMag;
+            const fanZ = dLen > 2 ? (dzT / dLen) * fanMag * 0.65 + Math.sin(ang) * fanMag * 0.45 : Math.sin(ang) * fanMag;
+            const subMock = {
+              startX: splitPose.x,
+              startY: splitPose.y,
+              startZ: splitPose.z,
+              targetX: st.x,
+              targetY: stY,
+              targetZ: st.z,
+              peakHeightM: splitPose.y + 12 + (bi % 2) * 5,
+              flightDurationSec: remDur * (0.9 + bi * 0.065),
+              isSubmunition: true,
+              fanX,
+              fanZ,
+            };
+            const branchPts: THREE.Vector3[] = [];
+            for (let k = 0; k <= 20; k++) {
+              const bp = evaluateStrategicMissileArc(subMock, (k / 20) * subMock.flightDurationSec);
+              branchPts.push(new THREE.Vector3(bp.x, bp.y, bp.z));
+            }
+            const branchCurve = new THREE.CatmullRomCurve3(branchPts);
+            arcGroup.add(new THREE.Mesh(new THREE.TubeGeometry(branchCurve, 24, 0.2, 5, false), subArcMat));
+
+            const subRet = new THREE.Mesh(new THREE.RingGeometry(5.6, 6.8, 28), reticleMat);
+            subRet.rotation.x = -Math.PI / 2;
+            subRet.position.set(st.x, stY + 0.35, st.z);
+            arcGroup.add(subRet);
+          }
+          // Subtle central MIRV cluster area marker
+          reticleGroup.position.set(m.targetX, m.targetY + 0.35, m.targetZ);
+          reticleOuter = new THREE.Mesh(new THREE.RingGeometry(4.2, 5.2, 24), reticleMat);
+          reticleOuter.rotation.x = -Math.PI / 2;
+          reticleGroup.add(reticleOuter);
+          arcGroup.add(reticleGroup);
+        } else {
+          reticleGroup.position.set(m.targetX, m.targetY + 0.35, m.targetZ);
+          reticleOuter = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.86, retRad, 32), reticleMat);
+          reticleOuter.rotation.x = -Math.PI / 2;
+          reticleGroup.add(reticleOuter);
+
+          const reticleInner = new THREE.Mesh(new THREE.RingGeometry(retRad * 0.28, retRad * 0.36, 24), reticleMat);
+          reticleInner.rotation.x = -Math.PI / 2;
+          reticleGroup.add(reticleInner);
+
+          // Vertical targeting beacon pin rising from the impact zone
+          const pinH = m.isSubmunition ? 14 : 22;
+          const pinMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.14, 0.42, pinH, 8, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: accentCol,
+              transparent: true,
+              opacity: 0.36,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          pinMesh.position.y = pinH * 0.5;
+          reticleGroup.add(pinMesh);
+          arcGroup.add(reticleGroup);
+        }
 
         this.scene.add(arcGroup);
 
@@ -6749,8 +6828,11 @@ export class WorldRenderer {
       }
 
       // Grow illuminated exhaust contrail ribbon strictly up to the missile's current position along the arc!
-      const totalDur = prep + Math.max(0.1, m.flightDurationSec);
-      const arcFrac = Math.max(0, Math.min(1, (m.elapsedSec - prep * 0.56) / Math.max(0.1, totalDur - prep * 0.56)));
+      const hasSplit = !m.isSubmunition && Array.isArray(m.subTargets) && m.subTargets.length > 0;
+      const splitU = hasSplit ? (m.splitFlightU ?? 0.5) : 1.0;
+      const arcEndSec = prep + Math.max(0.1, m.flightDurationSec) * splitU;
+      const arcStartSec = m.isSubmunition ? 0 : prep * 0.56;
+      const arcFrac = Math.max(0, Math.min(1, (m.elapsedSec - arcStartSec) / Math.max(0.1, arcEndSec - arcStartSec)));
       const drawCount = Math.floor((entry.contrailTotalCount * arcFrac) / 3) * 3;
       entry.contrailGeo.setDrawRange(0, drawCount);
 

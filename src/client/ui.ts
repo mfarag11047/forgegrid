@@ -814,12 +814,13 @@ export class GameUI {
         }
         this.updateMapSquadButtons();
       },
-      (wx, wz) => {
+      (wx, wz, subTargets) => {
         const res = this.transport.sendCommand({
           type: 'LAUNCH_MISSILE',
           playerId: this.transport.localPlayerId,
           targetX: wx,
           targetZ: wz,
+          subTargets,
         });
         if (res.message) this.showToast(res.message);
         if (res.ok) {
