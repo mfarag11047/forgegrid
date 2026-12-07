@@ -526,6 +526,8 @@ export interface BuildingEntity {
   turretYaw?: number;
   /** Live turret barrel elevation pitch (radians, negative = elevated skyward) */
   turretPitch?: number;
+  /** True on ticks when this defense turret has a live hostile target in LOS */
+  turretHasTarget?: boolean;
   /** Seconds remaining before next automated turret shot */
   turretCooldown?: number;
   /** Simulation tick when this turret last fired (drives 3D tracer FX) */

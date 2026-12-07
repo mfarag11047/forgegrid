@@ -5425,14 +5425,19 @@ export class FactorySimulation {
     const players = Object.values(this.state.players);
     for (const b of Object.values(this.state.buildings)) {
       if (!isTurretType(b.type)) continue;
+      b.turretHasTarget = false;
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
-      if (!aggressionOn) continue;
-      if (b.powerStatus !== 'powered') continue;
-      if ((b.empDisabledSec ?? 0) > 0) continue;
+      if (!aggressionOn || b.powerStatus !== 'powered' || (b.empDisabledSec ?? 0) > 0) {
+        b.turretPitch = undefined;
+        continue;
+      }
       const ammo = getActiveTurretAmmoProfile(b);
-      if (!ammo) continue;
+      if (!ammo) {
+        b.turretPitch = undefined;
+        continue;
+      }
 
       const spec = TURRET_SPECS[b.type];
       const myTeam = b.teamId ?? 'player';
@@ -5492,9 +5497,17 @@ export class FactorySimulation {
         bestTargetZ = p.z;
       }
 
-      if (!bestUnit && !bestPlayer) continue;
+      if (!bestUnit && !bestPlayer) {
+        b.turretPitch = undefined;
+        continue;
+      }
 
+      b.turretHasTarget = true;
       b.turretYaw = Math.atan2(bestTargetX - center.cx, bestTargetZ - center.cz);
+      const horizDist = Math.max(0.5, Math.hypot(bestTargetX - center.cx, bestTargetZ - center.cz));
+      const rawPitch = -Math.atan2(bestTargetY - muzzleY, horizDist);
+      const maxDownPitch = b.type === 'turret_kinetic' ? 0.44 : 0.48;
+      b.turretPitch = Math.max(-0.62, Math.min(maxDownPitch, rawPitch));
 
       if ((b.turretCooldown ?? 0) <= 0) {
         b.turretCooldown = ammo.fireIntervalSec;

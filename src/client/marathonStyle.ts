@@ -3937,10 +3937,11 @@ export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
 }
 
 /**
- * SB-05 Siege Breacher Walker glossy chalk-white chestplate texture ("SB-05 + TRAXUS // SIEGE BREACHER").
+ * SB-05 Siege Breacher Walker glossy chalk-white chestplate texture ("SB-05 + TRAXUS // SIEGE BREACHER")
+ * or UESC-05 Siege Enforcer tactical alloy variant when isFriendly === false.
  */
-export function createSB05ChestTexture(): THREE.CanvasTexture {
-  const key = 'marathon_sb05_chest_v1';
+export function createSB05ChestTexture(isFriendly = true): THREE.CanvasTexture {
+  const key = isFriendly ? 'marathon_sb05_chest_v2_ally' : 'marathon_sb05_chest_v2_uesc';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -3952,9 +3953,15 @@ export function createSB05ChestTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#f4f7fa');
-  grad.addColorStop(0.7, '#e6ebf0');
-  grad.addColorStop(1, '#cfd8e0');
+  if (isFriendly) {
+    grad.addColorStop(0, '#f4f7fa');
+    grad.addColorStop(0.7, '#e6ebf0');
+    grad.addColorStop(1, '#cfd8e0');
+  } else {
+    grad.addColorStop(0, '#d0d8e2');
+    grad.addColorStop(0.7, '#bcc6d4');
+    grad.addColorStop(1, '#a8b4c4');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
@@ -3963,26 +3970,26 @@ export function createSB05ChestTexture(): THREE.CanvasTexture {
   ctx.lineWidth = 5;
   ctx.strokeRect(12, 12, W - 24, H - 24);
 
-  // Small Acid-Lime tactical indicator pips at upper corners
-  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  // Corner tactical indicator pips
+  ctx.fillStyle = isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d';
   ctx.fillRect(36, 36, 42, 14);
   ctx.fillRect(W - 78, 36, 42, 14);
 
-  // Bold matte-black "SB-05" chest stencil
+  // Bold matte-black unit stencil
   ctx.fillStyle = '#151b23';
-  ctx.font = '900 116px "Segoe UI", "Arial Black", sans-serif';
+  ctx.font = isFriendly ? '900 116px "Segoe UI", "Arial Black", sans-serif' : '900 94px "Segoe UI", "Arial Black", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SB-05', W * 0.5, H * 0.44);
+  ctx.fillText(isFriendly ? 'SB-05' : 'UESC-05', W * 0.5, H * 0.44);
 
   // Corporate monospace sub-label
   ctx.fillStyle = '#2c3745';
   ctx.font = '800 22px Consolas, "Courier New", monospace';
-  ctx.fillText('+ TRAXUS // SIEGE BREACHER', W * 0.5, H * 0.67);
+  ctx.fillText(isFriendly ? '+ TRAXUS // SIEGE BREACHER' : '+ UESC // SIEGE ENFORCER', W * 0.5, H * 0.67);
   ctx.textAlign = 'left';
 
-  // Bold Signal-Orange lower breastplate accent band
-  ctx.fillStyle = '#f97316';
+  // Bold lower breastplate accent band
+  ctx.fillStyle = isFriendly ? '#f97316' : '#e62e4d';
   ctx.fillRect(58, H - 62, W - 116, 22);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -3993,14 +4000,14 @@ export function createSB05ChestTexture(): THREE.CanvasTexture {
 }
 
 /**
- * SB-05 Siege Breacher Walker curved Signal-Orange shoulder pauldron texture ("SB-05" white stencil).
+ * SB-05 Siege Breacher Walker shoulder pauldron outer plaque texture ("SB-05" or "UESC" white stencil).
  */
-export function createSB05PauldronTexture(): THREE.CanvasTexture {
-  const key = 'marathon_sb05_pauldron_v1';
+export function createSB05PauldronTexture(isFriendly = true): THREE.CanvasTexture {
+  const key = isFriendly ? 'marathon_sb05_pauldron_v2_ally' : 'marathon_sb05_pauldron_v2_uesc';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const W = 256;
+  const W = 384;
   const H = 256;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -4008,21 +4015,32 @@ export function createSB05PauldronTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#ff8528');
-  grad.addColorStop(0.6, '#f97316');
-  grad.addColorStop(1, '#d95b0b');
+  if (isFriendly) {
+    grad.addColorStop(0, '#ff8528');
+    grad.addColorStop(0.6, '#f97316');
+    grad.addColorStop(1, '#d95b0b');
+  } else {
+    grad.addColorStop(0, '#ef3354');
+    grad.addColorStop(0.6, '#e62e4d');
+    grad.addColorStop(1, '#b51534');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  ctx.strokeStyle = 'rgba(20, 24, 31, 0.28)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.strokeStyle = 'rgba(20, 24, 31, 0.32)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, W - 20, H - 20);
+
+  // Subtle top registration bar
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.85)';
+  ctx.fillRect(28, 28, 56, 8);
+  ctx.fillRect(W - 84, 28, 56, 8);
 
   ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
-  ctx.font = '900 58px "Segoe UI", "Arial Black", sans-serif';
+  ctx.font = '900 94px "Segoe UI", "Arial Black", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SB-05', W * 0.5, H * 0.5);
+  ctx.fillText(isFriendly ? 'SB-05' : 'UESC', W * 0.5, H * 0.54);
   ctx.textAlign = 'left';
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -4033,10 +4051,11 @@ export function createSB05PauldronTexture(): THREE.CanvasTexture {
 }
 
 /**
- * SB-05 Ballistic Breacher Riot Shield face texture (Chalk-White upper blast cap + diagonal Signal-Orange hazard stripes lower half).
+ * SB-05 Ballistic Breacher Riot Shield face texture (Chalk-White upper blast cap + diagonal Signal-Orange hazard stripes,
+ * or Cobalt Ultramarine + Signal-Crimson UESC Enforcer variant when isFriendly === false).
  */
-export function createSB05ShieldTexture(): THREE.CanvasTexture {
-  const key = 'marathon_sb05_shield_v1';
+export function createSB05ShieldTexture(isFriendly = true): THREE.CanvasTexture {
+  const key = isFriendly ? 'marathon_sb05_shield_v2_ally' : 'marathon_sb05_shield_v2_uesc';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -4051,35 +4070,36 @@ export function createSB05ShieldTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#1b222c';
   ctx.fillRect(0, 0, W, H);
 
-  // Upper Stark Chalk-White ceramic upper armor slab
-  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  // Upper blast slab (Chalk-White for Player SB-05, Cobalt Ultramarine for UESC-05)
+  ctx.fillStyle = isFriendly ? MARATHON_PALETTE.chalkWhite : '#1b3578';
   ctx.fillRect(14, 18, W - 28, 178);
 
-  // "+" registration crosshairs & stencil on upper white plate
+  const upperInk = isFriendly ? '#1a2029' : '#f4f7fa';
+  // "+" registration crosshairs & stencil on upper slab
   const drawPlus = (px: number, py: number) => {
-    ctx.fillStyle = '#1a2029';
+    ctx.fillStyle = upperInk;
     ctx.fillRect(px - 8, py - 2, 16, 4);
     ctx.fillRect(px - 2, py - 8, 4, 16);
   };
   drawPlus(38, 44);
   drawPlus(W - 38, 44);
 
-  ctx.fillStyle = '#1a2029';
-  ctx.font = '900 40px "Segoe UI", "Arial Black", sans-serif';
+  ctx.fillStyle = upperInk;
+  ctx.font = isFriendly ? '900 40px "Segoe UI", "Arial Black", sans-serif' : '900 34px "Segoe UI", "Arial Black", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SB-05', W * 0.5, 118);
+  ctx.fillText(isFriendly ? 'SB-05' : 'UESC-05', W * 0.5, 118);
   ctx.font = '800 15px Consolas, "Courier New", monospace';
-  ctx.fillText('+ TRAXUS // BREACHER', W * 0.5, 162);
+  ctx.fillText(isFriendly ? '+ TRAXUS // BREACHER' : '+ UESC // ENFORCER', W * 0.5, 162);
   ctx.textAlign = 'left';
 
-  // Lower bold Signal-Orange (#f97316) diagonal demolition hazard stripes (Page 9 Side & Hero!)
+  // Lower bold diagonal demolition hazard stripes (Signal-Orange for Player, Signal-Crimson for UESC)
   ctx.save();
   ctx.beginPath();
   ctx.rect(14, 212, W - 28, H - 230);
   ctx.clip();
   ctx.fillStyle = '#171c24';
   ctx.fillRect(14, 212, W - 28, H - 230);
-  ctx.fillStyle = '#f97316';
+  ctx.fillStyle = isFriendly ? '#f97316' : '#e62e4d';
   for (let y = 120; y < H + 260; y += 44) {
     ctx.beginPath();
     ctx.moveTo(0, y + 72);
@@ -4103,10 +4123,10 @@ export function createSB05ShieldTexture(): THREE.CanvasTexture {
 }
 
 /**
- * SB-05 Armored Knee Guard hazard-stripe plate texture (matte-carbon + bold Signal-Orange diagonal bars).
+ * SB-05 Armored Knee Guard hazard-stripe plate texture (matte-carbon + Signal-Orange or UESC Signal-Crimson diagonal bars).
  */
-export function createSB05HazardKneeTexture(): THREE.CanvasTexture {
-  const key = 'marathon_sb05_knee_v1';
+export function createSB05HazardKneeTexture(isFriendly = true): THREE.CanvasTexture {
+  const key = isFriendly ? 'marathon_sb05_knee_v2_ally' : 'marathon_sb05_knee_v2_uesc';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -4119,7 +4139,7 @@ export function createSB05HazardKneeTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = '#181e26';
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#f97316';
+  ctx.fillStyle = isFriendly ? '#f97316' : '#e62e4d';
   for (let i = -128; i < 256; i += 32) {
     ctx.beginPath();
     ctx.moveTo(i, H);
@@ -4142,10 +4162,10 @@ export function createSB05HazardKneeTexture(): THREE.CanvasTexture {
 
 /**
  * AM-08 Compiler Apex Mech precision glossy chalk-white ceramic chest cuirass texture
- * (razor-sharp angular panel seams, subtle COMPILER // AM-08 micro-stencil, registration marks).
+ * (or UESC-08 Colossus Mech cobalt/crimson tactical alloy variant when isFriendly === false).
  */
-export function createAM08ChestTexture(): THREE.CanvasTexture {
-  const key = 'marathon_am08_chest_v1';
+export function createAM08ChestTexture(isFriendly = true): THREE.CanvasTexture {
+  const key = isFriendly ? 'marathon_am08_chest_v2_ally' : 'marathon_am08_chest_v2_uesc';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -4157,19 +4177,38 @@ export function createAM08ChestTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#f5f8fb');
-  grad.addColorStop(0.65, '#e8edf2');
-  grad.addColorStop(1, '#d3dce4');
+  if (isFriendly) {
+    grad.addColorStop(0, '#f5f8fb');
+    grad.addColorStop(0.65, '#e8edf2');
+    grad.addColorStop(1, '#d3dce4');
+  } else {
+    grad.addColorStop(0, '#ced7e2');
+    grad.addColorStop(0.65, '#b6c2d0');
+    grad.addColorStop(1, '#9aa7b8');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // Sleek aerodynamic V-chevron armor seams (Page 10 Front & Hero 3/4)
-  ctx.strokeStyle = 'rgba(22, 29, 38, 0.25)';
-  ctx.lineWidth = 5;
+  // Dark Cobalt Ultramarine upper V-chevron band for UESC-08 Colossus
+  if (!isFriendly) {
+    ctx.fillStyle = '#1b3578';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(W, 0);
+    ctx.lineTo(W, 56);
+    ctx.lineTo(W * 0.5, 122);
+    ctx.lineTo(0, 56);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Sleek aerodynamic V-chevron armor seams
+  ctx.strokeStyle = isFriendly ? 'rgba(22, 29, 38, 0.28)' : 'rgba(15, 22, 34, 0.42)';
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.moveTo(20, 48);
-  ctx.lineTo(W * 0.5, 118);
-  ctx.lineTo(W - 20, 48);
+  ctx.moveTo(16, 52);
+  ctx.lineTo(W * 0.5, 122);
+  ctx.lineTo(W - 16, 52);
   ctx.stroke();
 
   ctx.beginPath();
@@ -4178,24 +4217,25 @@ export function createAM08ChestTexture(): THREE.CanvasTexture {
   ctx.lineTo(W - 42, H - 72);
   ctx.stroke();
 
-  // Subtle Acid-Lime precision telemetry ticks on collar
-  ctx.fillStyle = MARATHON_PALETTE.acidLime;
-  ctx.fillRect(54, 24, 52, 10);
-  ctx.fillRect(W - 106, 24, 52, 10);
+  // Precision telemetry ticks on collar
+  ctx.fillStyle = isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d';
+  ctx.fillRect(48, 22, 58, 12);
+  ctx.fillRect(W - 106, 22, 58, 12);
 
-  // Clean precision corporate micro-stencils
-  ctx.fillStyle = '#1b2430';
-  ctx.font = '900 44px "Segoe UI", "Arial Black", sans-serif';
+  // Bold corporate chassis stencil
+  ctx.fillStyle = '#141b26';
+  ctx.font = isFriendly ? '900 72px "Segoe UI", "Arial Black", sans-serif' : '900 66px "Segoe UI", "Arial Black", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('AM-08', W * 0.5, 206);
-  ctx.fillStyle = '#3b4a5c';
-  ctx.font = '800 20px Consolas, "Courier New", monospace';
-  ctx.fillText('+ COMPILER // APEX', W * 0.5, 248);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(isFriendly ? 'AM-08' : 'UESC-08', W * 0.5, 198);
+  ctx.fillStyle = '#2d3b4e';
+  ctx.font = '800 22px Consolas, "Courier New", monospace';
+  ctx.fillText(isFriendly ? '+ COMPILER // APEX' : '+ UESC // COLOSSUS', W * 0.5, 250);
   ctx.textAlign = 'left';
 
-  // Crisp Bio-Teal sternum indicator dash
-  ctx.fillStyle = MARATHON_PALETTE.bioTeal;
-  ctx.fillRect(W * 0.5 - 32, 286, 64, 12);
+  // Crisp sternum indicator dash
+  ctx.fillStyle = isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d';
+  ctx.fillRect(W * 0.5 - 42, 286, 84, 14);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

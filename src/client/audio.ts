@@ -1517,7 +1517,7 @@ export class ForgeGridAudioEngine {
       } else if (b.type === 'fission_reactor') {
         if (b.fuelBurnRemaining > 0 || powered) consider('fam_fission', bx, by + 2.5, bz, 64, ocRate, 1.0);
       } else if (b.type === 'radar_tower') {
-        if (powered) consider('fam_radar', bx, by + 4.5, bz, 50, 1.0, 1.0);
+        if (powered && (b.empDisabledSec ?? 0) <= 0) consider('fam_radar', bx, by + 4.5, bz, 50, 1.0, 1.0);
       } else if (b.type === 'unit_fabricator') {
         if (powered && b.craftProgress > 0.01) consider('fam_unit_fab', bx, by + 1.5, bz, 46, 1.0, 1.0);
       } else if (b.type === 'point_defense') {

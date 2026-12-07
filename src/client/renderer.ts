@@ -26,6 +26,7 @@ import {
   ITEMS,
   LIQUID_GENERATOR_FUELS,
   localSideToWorldDir,
+  MAX_FLUID_BUFFER,
   RECIPES_BY_ID,
 } from '../shared/recipes';
 import {
@@ -57,6 +58,8 @@ import {
   getUnitTeam,
   isTurretType,
   MISSILE_WARHEAD_SPECS,
+  RADAR_AERIAL_DETECT_RANGE_M,
+  RADAR_TOWER_RANGE_M,
   SHIELD_DEFAULT_RADIUS_M,
   TURRET_SPECS,
 } from '../shared/combatUnits';
@@ -301,6 +304,10 @@ interface BeltElevationProfile {
   sig: string;
   /** True when completely horizontal with zero slope or elevation delta. */
   isFlat: boolean;
+  /** Local ground Y offset relative to tile baseY under the belt support pylon (default 0). */
+  supportGroundRelY?: number;
+  /** Whether this belt tile mounts a support pylon and side stencil fascia (default true; spaced every 4m along straight runs). */
+  hasSupport?: boolean;
 }
 
 const FLAT_BELT_PROFILE: BeltElevationProfile = {
@@ -563,6 +570,21 @@ export class WorldRenderer {
       workbayItemId?: ItemId | null;
       workbayMesh?: THREE.Object3D | null;
       lastTurretShotTick?: number;
+      dtBarrelIdx?: number;
+      dtLeftRecoil?: number;
+      dtRightRecoil?: number;
+      dtLeftFlash?: number;
+      dtRightFlash?: number;
+      dtPitchKick?: number;
+      dtBarrelHeat?: number;
+      dtHoldTimer?: number;
+      railRecoilTimer?: number;
+      railBlastTimer?: number;
+      railPitchKick?: number;
+      railHoldTimer?: number;
+      railBlastColor?: string;
+      radarSpinSpeed?: number;
+      radarPingPhase?: number;
       artilleryRecoilTimer?: number;
       artilleryBlastColor?: string;
       siloLaunchTimer?: number;
@@ -628,7 +650,61 @@ export class WorldRenderer {
         side: -1 | 1;
         baseYaw: number;
         phaseOffset: number;
+        isFront?: boolean;
       }>;
+      bodyBaseY?: number;
+      skitterRig?: {
+        leftMandible: THREE.Group;
+        rightMandible: THREE.Group;
+        antennaPivot: THREE.Group;
+        wasAttacking: boolean;
+      };
+      forgeGuardRig?: {
+        headPivot: THREE.Group;
+        rElbow: THREE.Group;
+        lElbow: THREE.Group;
+        rifleGrp: THREE.Group;
+        rifleBaseZ: number;
+        muzzleFlashGroup: THREE.Group;
+        packGlowMat: THREE.MeshStandardMaterial;
+        flashTimer: number;
+        recoilTimer: number;
+        combatBlend: number;
+      };
+      siegeWalkerRig?: {
+        headPivot: THREE.Group;
+        rElbow: THREE.Group;
+        lElbow: THREE.Group;
+        shieldPivot: THREE.Group;
+        barrelSlideGrp: THREE.Group;
+        muzzleFlashGroup: THREE.Group;
+        reactorGlowMat: THREE.MeshStandardMaterial;
+        chargePipMat: THREE.MeshStandardMaterial;
+        flashTimer: number;
+        recoilTimer: number;
+        combatBlend: number;
+      };
+      apexMechRig?: {
+        headPivot: THREE.Group;
+        rElbow: THREE.Group;
+        lElbow: THREE.Group;
+        rCannonSlide: THREE.Group;
+        lCannonSlide: THREE.Group;
+        rMuzzleObj: THREE.Object3D;
+        lMuzzleObj: THREE.Object3D;
+        rMuzzleFlash: THREE.Group;
+        lMuzzleFlash: THREE.Group;
+        rCannonCoreMat: THREE.MeshStandardMaterial;
+        lCannonCoreMat: THREE.MeshStandardMaterial;
+        coreCellMats: THREE.MeshStandardMaterial[];
+        thrusterGlowMat: THREE.MeshStandardMaterial;
+        rFlashTimer: number;
+        lFlashTimer: number;
+        rRecoilTimer: number;
+        lRecoilTimer: number;
+        altSide: -1 | 1;
+        combatBlend: number;
+      };
       bodyPivot: THREE.Object3D;
       hpBarGroup: THREE.Group;
       hpFill: THREE.Mesh;
@@ -2575,6 +2651,9 @@ export class WorldRenderer {
             for (const r of builtPipe.flowRings) skip.add(r.material as THREE.Material);
             applyUescBuildingTheme(builtPipe.group, skip);
           }
+          if (builtPipe.led) builtPipe.led.userData.dynamic = true;
+          for (const r of builtPipe.flowRings) r.userData.dynamic = true;
+          optimizeStaticGroup(builtPipe.group, false);
           entry = {
             group: builtPipe.group,
             type: 'pipe',
@@ -2665,6 +2744,8 @@ export class WorldRenderer {
           const fluidEntry = Object.entries(b.fluidBuffers).find(([, amt]) => (amt ?? 0) > 0.05);
           const hasFluid = Boolean(fluidEntry);
           const fluidId = fluidEntry?.[0];
+          const fluidAmt = fluidEntry?.[1] ?? 0;
+          const fillFrac = hasFluid ? Math.max(0.15, Math.min(1, fluidAmt / MAX_FLUID_BUFFER)) : 0;
           const pipeColor =
             fluidId === 'fld_crude'
               ? '#9333ea'
@@ -2673,12 +2754,13 @@ export class WorldRenderer {
                 : '#1e293b';
           mat.emissive.set(pipeColor);
           mat.color.set(pipeColor);
-          mat.emissiveIntensity = hasFluid ? 0.92 : 0.15;
+          mat.emissiveIntensity = hasFluid ? 0.55 + fillFrac * 0.65 : 0.12;
 
-          // Subtle Satisfactory-style pulsing flow indicator rings when liquid/gas is flowing through the pipe
+          // Crisp Satisfactory-style traveling pressure pulse across flow indicator rings
           if (entry.flowRings && entry.flowRings.length > 0) {
             entry.flowRings.forEach((ring, idx) => {
-              const pulse = hasFluid ? 1.0 + Math.max(0, Math.sin(timeSec * 4.2 - idx * 1.1)) * 0.11 : 1.0;
+              const wave = Math.pow(0.5 + 0.5 * Math.sin(timeSec * 5.0 - idx * 1.25), 2);
+              const pulse = hasFluid ? 1.0 + wave * (0.045 + fillFrac * 0.085) : 1.0;
               ring.scale.set(pulse, pulse, 1);
             });
           }
@@ -3378,8 +3460,103 @@ export class WorldRenderer {
             }
           }
         } else if (b.type === 'radar_tower') {
-          if (b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0) {
-            entry.animPart.rotation.y = timeSec * 1.15;
+          const rig = entry.group.userData.radarRig as
+            | {
+                dishPivot: THREE.Group;
+                dishTilt: THREE.Group;
+                waveRings: THREE.Mesh[];
+                pingRing: THREE.Mesh;
+                pingMat: THREE.MeshBasicMaterial;
+                coreGlowMat: THREE.MeshStandardMaterial;
+                hornGlowMat: THREE.MeshStandardMaterial;
+                beaconMat: THREE.MeshStandardMaterial;
+                isUesc: boolean;
+              }
+            | undefined;
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isOnline = b.powerStatus === 'powered' && !isEmp;
+          if (rig) {
+            const myTeam = b.teamId ?? 'player';
+            const seed = b.gx * 0.37 + b.gz * 0.53;
+            let hasAerialThreat = false;
+            let hasGroundThreat = false;
+            if (isOnline) {
+              const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+              for (const sh of state.artilleryShells) {
+                if (sh.teamId !== myTeam && Math.hypot(sh.x - c.cx, sh.z - c.cz) <= RADAR_AERIAL_DETECT_RANGE_M) {
+                  hasAerialThreat = true;
+                  break;
+                }
+              }
+              if (!hasAerialThreat) {
+                for (const ms of state.strategicMissiles) {
+                  if (ms.teamId !== myTeam && Math.hypot(ms.x - c.cx, ms.z - c.cz) <= RADAR_AERIAL_DETECT_RANGE_M) {
+                    hasAerialThreat = true;
+                    break;
+                  }
+                }
+              }
+              for (const en of Object.values(state.enemies)) {
+                if (en.hp > 0 && getUnitTeam(en) !== myTeam && Math.hypot(en.x - c.cx, en.z - c.cz) <= RADAR_TOWER_RANGE_M) {
+                  hasGroundThreat = true;
+                  break;
+                }
+              }
+            }
+
+            // Smooth inertia rotation (matches 1.15 rad/s Tactical Map sweep cadence; zero snap on power/EMP toggle!)
+            const targetSpin = isOnline ? (hasAerialThreat ? 1.62 : hasGroundThreat ? 1.32 : 1.15) : 0;
+            const curSpin = entry.radarSpinSpeed ?? (isOnline ? 1.15 : 0);
+            entry.radarSpinSpeed = curSpin + (targetSpin - curSpin) * Math.min(1, syncDt * (isOnline ? 2.6 : 1.8));
+            rig.dishPivot.rotation.y += entry.radarSpinSpeed * syncDt;
+
+            // Gentle sky-search elevation nod (pitches higher when tracking incoming aerial threats)
+            const targetTilt = isOnline
+              ? hasAerialThreat
+                ? -0.76 + Math.sin(timeSec * 1.6 + seed) * 0.04
+                : -0.66 + Math.sin(timeSec * 0.55 + seed) * 0.07
+              : -0.52;
+            rig.dishTilt.rotation.x += (targetTilt - rig.dishTilt.rotation.x) * Math.min(1, syncDt * 2.8);
+
+            if (isOnline) {
+              const ringSpeed = hasAerialThreat ? 0.65 : 0.38;
+              for (let i = 0; i < rig.waveRings.length; i++) {
+                const u = (timeSec * ringSpeed + i / rig.waveRings.length + Math.abs(seed * 0.1)) % 1;
+                rig.waveRings[i].visible = true;
+                rig.waveRings[i].position.y = 3.25 + u * 6.8;
+              }
+              const pulse = 0.5 + 0.5 * Math.sin(timeSec * (hasAerialThreat ? 7.5 : 2.8) + seed);
+              rig.coreGlowMat.emissiveIntensity = (hasAerialThreat ? 2.1 : 1.55) + pulse * (hasAerialThreat ? 1.1 : 0.45);
+              rig.hornGlowMat.emissiveIntensity = (hasAerialThreat ? 2.4 : 1.75) + pulse * (hasAerialThreat ? 1.3 : 0.55);
+              const beaconBlink = 0.5 + 0.5 * Math.sin(timeSec * (hasAerialThreat ? 9.2 : 3.6) + seed);
+              rig.beaconMat.emissiveIntensity = (hasAerialThreat ? 1.8 : 1.2) + beaconBlink * (hasAerialThreat ? 1.5 : 0.9);
+
+              // Subtle expanding holographic radar ping ring along dish bore axis
+              const pingPeriod = hasAerialThreat ? 1.45 : 2.6;
+              const prevPhase = entry.radarPingPhase ?? ((Math.abs(seed) * 0.7) % 1);
+              const nextPhase = (prevPhase + syncDt / pingPeriod) % 1;
+              entry.radarPingPhase = nextPhase;
+              rig.pingRing.visible = true;
+              rig.pingRing.position.z = 1.0 + nextPhase * 1.45;
+              const sc = 0.55 + nextPhase * 2.8;
+              rig.pingRing.scale.set(sc, sc, 1);
+              rig.pingMat.opacity = Math.sin(nextPhase * Math.PI) * (hasAerialThreat ? 0.44 : 0.3);
+            } else if (isEmp) {
+              for (const wr of rig.waveRings) wr.visible = false;
+              rig.pingRing.visible = false;
+              const flicker = Math.sin(timeSec * 37 + seed) * Math.cos(timeSec * 19.3) > 0.35 ? 0.42 : 0.06;
+              rig.coreGlowMat.emissiveIntensity = flicker;
+              rig.hornGlowMat.emissiveIntensity = flicker * 0.85;
+              rig.beaconMat.emissiveIntensity = flicker;
+            } else {
+              for (const wr of rig.waveRings) wr.visible = false;
+              rig.pingRing.visible = false;
+              rig.coreGlowMat.emissiveIntensity = 0.08;
+              rig.hornGlowMat.emissiveIntensity = 0.08;
+              rig.beaconMat.emissiveIntensity = 0.08;
+            }
+          } else if (isOnline) {
+            entry.animPart.rotation.y += 1.15 * syncDt;
           }
         } else if (b.type === 'shield_generator') {
           const rig = entry.animPart.userData.shieldRig as
@@ -4318,18 +4495,41 @@ export class WorldRenderer {
               entry.ciwsTracerAcc = 0;
             }
           }
-        } else if (isTurretType(b.type)) {
+        } else if (b.type === 'turret_kinetic') {
           const bRotY = -b.dir * (Math.PI / 2);
-          if (b.turretYaw !== undefined) {
-            // Convert world yaw (0 = +Z) to local turret head rotation (0 = +Z) relative to building rotation
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
-          } else if (b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0) {
-            entry.animPart.rotation.y = Math.sin(timeSec * 0.85 + b.gx * 0.7) * 0.75;
+          const rig = entry.group.userData.kineticTurretRig as
+            | {
+                headPivot: THREE.Group;
+                gunPivot: THREE.Group;
+                leftBarrelSlide: THREE.Group;
+                rightBarrelSlide: THREE.Group;
+                leftMuzzleAnchor: THREE.Object3D;
+                rightMuzzleAnchor: THREE.Object3D;
+                leftFlashGroup: THREE.Group;
+                rightFlashGroup: THREE.Group;
+                flashMat: THREE.MeshBasicMaterial;
+                barrelHeatMat: THREE.MeshStandardMaterial;
+                visorMat: THREE.MeshStandardMaterial;
+                opticMat: THREE.MeshStandardMaterial;
+                isUesc: boolean;
+              }
+            | undefined;
+
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isOnline = b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0 && !isEmp;
+          const isEngaging = isOnline && Boolean(b.turretHasTarget) && b.turretYaw !== undefined;
+
+          // Post-combat bearing hold (1.6s) before calmly resuming autonomous sector surveillance
+          if (isEngaging) {
+            entry.dtHoldTimer = 1.6;
+          } else if ((entry.dtHoldTimer ?? 0) > 0) {
+            entry.dtHoldTimer = Math.max(0, (entry.dtHoldTimer ?? 0) - syncDt);
           }
+
+          // 1. Trigger alternating twin-barrel shooting animation, 3D muzzle flash, exact-tip tracer & heat
+          const RECOIL_DUR = 0.22;
+          const FLASH_DUR = 0.068;
+          const PITCH_KICK_DUR = 0.14;
           if (
             b.turretLastShotTick !== undefined &&
             b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
@@ -4338,15 +4538,403 @@ export class WorldRenderer {
             b.turretShotTargetZ !== undefined
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
-            const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
-            const baseY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(state, b));
+            const barrelIdx = entry.dtBarrelIdx ?? 0;
+            entry.dtBarrelIdx = (barrelIdx + 1) % 2;
+
+            if (barrelIdx === 0) {
+              entry.dtLeftRecoil = RECOIL_DUR;
+              entry.dtLeftFlash = FLASH_DUR;
+            } else {
+              entry.dtRightRecoil = RECOIL_DUR;
+              entry.dtRightFlash = FLASH_DUR;
+            }
+            entry.dtPitchKick = PITCH_KICK_DUR;
+            entry.dtBarrelHeat = Math.min(1.0, (entry.dtBarrelHeat ?? 0) + 0.22);
+
             const spec = TURRET_SPECS[b.type];
-            const muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
-            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
             const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
             const shotColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : prof.tracerColor;
-            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, b.type === 'turret_rail' ? 0.095 : 0.055);
-            this.spawnImpactSparks(muzzlePos, shotColor, b.type === 'turret_rail' ? 8 : 5);
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+
+            let muzzlePos: THREE.Vector3;
+            if (rig) {
+              if (b.turretYaw !== undefined) {
+                rig.headPivot.rotation.y = b.turretYaw - bRotY;
+              }
+              rig.gunPivot.rotation.x = b.turretPitch ?? 0;
+              if (barrelIdx === 0) {
+                rig.leftBarrelSlide.position.z = 0;
+                rig.leftFlashGroup.rotation.z = Math.random() * Math.PI * 2;
+              } else {
+                rig.rightBarrelSlide.position.z = 0;
+                rig.rightFlashGroup.rotation.z = Math.random() * Math.PI * 2;
+              }
+              rig.flashMat.color.set(shotColor);
+              entry.group.updateMatrixWorld(true);
+              muzzlePos = new THREE.Vector3();
+              (barrelIdx === 0 ? rig.leftMuzzleAnchor : rig.rightMuzzleAnchor).getWorldPosition(muzzlePos);
+            } else {
+              const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+              const baseY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(state, b));
+              muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
+            }
+
+            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, 0.055);
+            this.spawnImpactSparks(muzzlePos, shotColor, 6);
+            this.requestDynamicLight(muzzlePos.x, muzzlePos.y, muzzlePos.z, shotColor, 14, 18, 1.5, 5);
+          }
+
+          // 2. Yaw & Pitch Tracking vs. 4-Phase Tactical Sweep-and-Dwell Surveillance Scan (centered on forward -Z = Math.PI)
+          let desiredYawLocal = entry.animPart.rotation.y;
+          let yawSlewRate = 4.5;
+          let desiredPitch = 0;
+          let pitchSlewRate = 5.5;
+
+          if (isEngaging && b.turretYaw !== undefined) {
+            desiredYawLocal = b.turretYaw - bRotY;
+            yawSlewRate = 18;
+            desiredPitch = b.turretPitch ?? 0;
+            pitchSlewRate = 16;
+          } else if (isOnline && (entry.dtHoldTimer ?? 0) <= 0) {
+            // Smooth 4-phase periodic sweep-and-dwell across forward ±57° firing arc (out-of-sync per turret)
+            const cycleLen = 11.2;
+            const phase = ((timeSec + Math.abs(b.gx * 1.37 + b.gz * 0.91)) % cycleLen) / cycleLen;
+            const smoothStep = (t: number) => t * t * (3 - 2 * t);
+            const maxScan = 1.0; // ~57° left/right
+            let scanOffset = 0;
+            let scanNod = -0.02;
+            if (phase < 0.22) {
+              scanOffset = maxScan * smoothStep(phase / 0.22);
+            } else if (phase < 0.36) {
+              scanOffset = maxScan;
+              scanNod = -0.055 * Math.sin(((phase - 0.22) / 0.14) * Math.PI);
+            } else if (phase < 0.52) {
+              scanOffset = maxScan * (1 - smoothStep((phase - 0.36) / 0.16));
+            } else if (phase < 0.72) {
+              scanOffset = -maxScan * smoothStep((phase - 0.52) / 0.2);
+            } else if (phase < 0.86) {
+              scanOffset = -maxScan;
+              scanNod = -0.055 * Math.sin(((phase - 0.72) / 0.14) * Math.PI);
+            } else {
+              scanOffset = -maxScan * (1 - smoothStep((phase - 0.86) / 0.14));
+            }
+            desiredYawLocal = Math.PI + scanOffset;
+            desiredPitch = scanNod;
+          } else if (!isOnline) {
+            // Powered-down / empty / EMP standby barrel droop (~14° downward)
+            desiredPitch = 0.24;
+            pitchSlewRate = 3.2;
+          }
+
+          let yawDiff = desiredYawLocal - entry.animPart.rotation.y;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          entry.animPart.rotation.y += yawDiff * Math.min(1, syncDt * yawSlewRate);
+
+          // 3. Per-Frame Alternating Twin-Barrel Recoil, Muzzle Flash, Pitch Kick, Thermal Heat & Visor Telemetry
+          if (rig) {
+            const evalRecoilOffset = (timer: number): number => {
+              if (timer <= 0) return 0;
+              const elapsed = RECOIL_DUR - timer;
+              if (elapsed < 0.035) {
+                const u = elapsed / 0.035;
+                return -0.24 * (1 - Math.pow(1 - u, 2.5));
+              }
+              const u = Math.min(1, (elapsed - 0.035) / (RECOIL_DUR - 0.035));
+              return -0.24 * Math.pow(1 - u, 2.1);
+            };
+
+            if ((entry.dtLeftRecoil ?? 0) > 0) {
+              entry.dtLeftRecoil = Math.max(0, (entry.dtLeftRecoil ?? 0) - syncDt);
+            }
+            if ((entry.dtRightRecoil ?? 0) > 0) {
+              entry.dtRightRecoil = Math.max(0, (entry.dtRightRecoil ?? 0) - syncDt);
+            }
+            rig.leftBarrelSlide.position.z = evalRecoilOffset(entry.dtLeftRecoil ?? 0);
+            rig.rightBarrelSlide.position.z = evalRecoilOffset(entry.dtRightRecoil ?? 0);
+
+            // Subtle muzzle-climb pitch kick & head shudder during firing bursts
+            let pitchKickOffset = 0;
+            if ((entry.dtPitchKick ?? 0) > 0) {
+              entry.dtPitchKick = Math.max(0, (entry.dtPitchKick ?? 0) - syncDt);
+              const u = (entry.dtPitchKick ?? 0) / PITCH_KICK_DUR;
+              pitchKickOffset = -0.042 * Math.sin(u * Math.PI);
+              rig.headPivot.position.y = 2.12 - 0.014 * u;
+            } else {
+              rig.headPivot.position.y = 2.12;
+            }
+
+            rig.gunPivot.rotation.x += (desiredPitch + pitchKickOffset - rig.gunPivot.rotation.x) * Math.min(1, syncDt * pitchSlewRate);
+
+            // Crisp 3D starburst muzzle flashes
+            if ((entry.dtLeftFlash ?? 0) > 0) {
+              entry.dtLeftFlash = Math.max(0, (entry.dtLeftFlash ?? 0) - syncDt);
+              const s = 0.55 + ((entry.dtLeftFlash ?? 0) / FLASH_DUR) * 0.7;
+              rig.leftFlashGroup.visible = true;
+              rig.leftFlashGroup.scale.setScalar(s);
+            } else {
+              rig.leftFlashGroup.visible = false;
+            }
+            if ((entry.dtRightFlash ?? 0) > 0) {
+              entry.dtRightFlash = Math.max(0, (entry.dtRightFlash ?? 0) - syncDt);
+              const s = 0.55 + ((entry.dtRightFlash ?? 0) / FLASH_DUR) * 0.7;
+              rig.rightFlashGroup.visible = true;
+              rig.rightFlashGroup.scale.setScalar(s);
+            } else {
+              rig.rightFlashGroup.visible = false;
+            }
+
+            // Barrel thermal ember glow buildup & cooldown
+            if ((entry.dtBarrelHeat ?? 0) > 0) {
+              entry.dtBarrelHeat = Math.max(0, (entry.dtBarrelHeat ?? 0) - syncDt * 0.45);
+            }
+            rig.barrelHeatMat.emissiveIntensity = (entry.dtBarrelHeat ?? 0) * 1.15;
+
+            // Visor & chin targeting optic telemetry state
+            const isFlashing = (entry.dtLeftFlash ?? 0) > 0 || (entry.dtRightFlash ?? 0) > 0;
+            if (!isOnline) {
+              rig.visorMat.color.set('#334155');
+              rig.visorMat.emissive.set('#1e293b');
+              rig.visorMat.emissiveIntensity = 0.25;
+              rig.opticMat.emissiveIntensity = 0.2;
+            } else if (isEngaging || isFlashing) {
+              const pulse = 2.4 + Math.sin(timeSec * 28) * 0.75;
+              const lockCol = rig.isUesc ? '#ff1744' : '#ff5514';
+              rig.visorMat.color.set(lockCol);
+              rig.visorMat.emissive.set(lockCol);
+              rig.visorMat.emissiveIntensity = pulse;
+              rig.opticMat.color.set('#ff3b30');
+              rig.opticMat.emissive.set('#ff1744');
+              rig.opticMat.emissiveIntensity = 2.6;
+            } else {
+              const idleCol = rig.isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.acidLime;
+              rig.visorMat.color.set(idleCol);
+              rig.visorMat.emissive.set(idleCol);
+              rig.visorMat.emissiveIntensity = 1.65 + Math.sin(timeSec * 3.2 + b.gx) * 0.25;
+              rig.opticMat.color.set(rig.isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.bioTeal);
+              rig.opticMat.emissive.set(rig.isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.bioTeal);
+              rig.opticMat.emissiveIntensity = 1.45;
+            }
+          }
+        } else if (b.type === 'turret_rail') {
+          const bRotY = -b.dir * (Math.PI / 2);
+          const rig = entry.group.userData.railTurretRig as
+            | {
+                headPivot: THREE.Group;
+                gunPivot: THREE.Group;
+                barrelSlide: THREE.Group;
+                muzzleAnchor: THREE.Object3D;
+                muzzleBlastGroup: THREE.Group;
+                blastCone: THREE.Mesh;
+                shockRing: THREE.Mesh;
+                blastMat: THREE.MeshBasicMaterial;
+                shockMat: THREE.MeshBasicMaterial;
+                railGlowMat: THREE.MeshStandardMaterial;
+                capGlowMat: THREE.MeshStandardMaterial;
+                ventGlowMat: THREE.MeshStandardMaterial;
+                opticMat: THREE.MeshStandardMaterial;
+                coilMats: THREE.MeshStandardMaterial[];
+                isUesc: boolean;
+              }
+            | undefined;
+
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isOnline = b.powerStatus === 'powered' && getTurretTotalAmmo(b) > 0 && !isEmp;
+          const isEngaging = isOnline && Boolean(b.turretHasTarget) && b.turretYaw !== undefined;
+
+          // Post-combat bearing hold (2.0s) before resuming heavy deliberate sector surveillance
+          if (isEngaging) {
+            entry.railHoldTimer = 2.0;
+          } else if ((entry.railHoldTimer ?? 0) > 0) {
+            entry.railHoldTimer = Math.max(0, (entry.railHoldTimer ?? 0) - syncDt);
+          }
+
+          // 1. Trigger heavy railgun discharge, hydraulic recoil, shockwave blast & exact-tip beam tracer!
+          const RECOIL_DUR = 0.68;
+          const BLAST_DUR = 0.18;
+          const PITCH_KICK_DUR = 0.38;
+          if (
+            b.turretLastShotTick !== undefined &&
+            b.turretLastShotTick > (entry.lastTurretShotTick ?? -100) &&
+            b.turretShotTargetX !== undefined &&
+            b.turretShotTargetY !== undefined &&
+            b.turretShotTargetZ !== undefined
+          ) {
+            entry.lastTurretShotTick = b.turretLastShotTick;
+            entry.railRecoilTimer = RECOIL_DUR;
+            entry.railBlastTimer = BLAST_DUR;
+            entry.railPitchKick = PITCH_KICK_DUR;
+
+            const spec = TURRET_SPECS[b.type];
+            const prof = spec.ammoProfiles.find((p) => p.itemId === b.turretLastAmmo) ?? spec.ammoProfiles[0];
+            const shotColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : prof.tracerColor;
+            entry.railBlastColor = shotColor;
+            const aimTarget = new THREE.Vector3(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
+
+            let muzzlePos: THREE.Vector3;
+            if (rig) {
+              if (b.turretYaw !== undefined) {
+                rig.headPivot.rotation.y = b.turretYaw - bRotY;
+              }
+              rig.gunPivot.rotation.x = Math.min(0.36, b.turretPitch ?? 0);
+              rig.barrelSlide.position.set(0, 0, 0);
+              rig.blastMat.color.set(shotColor);
+              rig.shockMat.color.set(shotColor);
+              entry.group.updateMatrixWorld(true);
+              muzzlePos = new THREE.Vector3();
+              rig.muzzleAnchor.getWorldPosition(muzzlePos);
+            } else {
+              const c = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+              const baseY = Math.max(getTerrainHeight(c.cx, c.cz), getBuildingBaseY(state, b));
+              muzzlePos = new THREE.Vector3(c.cx, baseY + spec.muzzleHeightM, c.cz);
+            }
+
+            this.spawnWeaponTracer(muzzlePos, aimTarget, shotColor, 0.105);
+            this.spawnImpactSparks(muzzlePos, shotColor, 12);
+            this.requestDynamicLight(muzzlePos.x, muzzlePos.y, muzzlePos.z, shotColor, 28, 32, 1.4, 7);
+          }
+
+          // 2. Heavy Deliberate Sector Surveillance Scan vs. Authoritative Combat Tracking
+          let desiredYawLocal = entry.animPart.rotation.y;
+          let yawSlewRate = 3.0;
+          let desiredPitch = 0;
+          let pitchSlewRate = 4.2;
+
+          if (isEngaging && b.turretYaw !== undefined) {
+            desiredYawLocal = b.turretYaw - bRotY;
+            yawSlewRate = 12;
+            desiredPitch = Math.min(0.36, b.turretPitch ?? 0);
+            pitchSlewRate = 11;
+          } else if (isOnline && (entry.railHoldTimer ?? 0) <= 0) {
+            // Heavy 4-phase sweep-and-dwell across forward ±52° arc (centered around forward -Z = Math.PI)
+            const cycleLen = 14.4;
+            const phase = ((timeSec + Math.abs(b.gx * 1.13 + b.gz * 1.71)) % cycleLen) / cycleLen;
+            const smoothStep = (t: number) => t * t * (3 - 2 * t);
+            const maxScan = 0.9; // ~52° left/right
+            let scanOffset = 0;
+            let scanPitch = -0.02;
+            if (phase < 0.22) {
+              scanOffset = maxScan * smoothStep(phase / 0.22);
+            } else if (phase < 0.37) {
+              scanOffset = maxScan;
+              scanPitch = -0.045 * Math.sin(((phase - 0.22) / 0.15) * Math.PI);
+            } else if (phase < 0.52) {
+              scanOffset = maxScan * (1 - smoothStep((phase - 0.37) / 0.15));
+            } else if (phase < 0.72) {
+              scanOffset = -maxScan * smoothStep((phase - 0.52) / 0.2);
+            } else if (phase < 0.87) {
+              scanOffset = -maxScan;
+              scanPitch = -0.045 * Math.sin(((phase - 0.72) / 0.15) * Math.PI);
+            } else {
+              scanOffset = -maxScan * (1 - smoothStep((phase - 0.87) / 0.13));
+            }
+            desiredYawLocal = Math.PI + scanOffset;
+            desiredPitch = scanPitch;
+          } else if (!isOnline) {
+            desiredPitch = 0.18;
+            pitchSlewRate = 2.6;
+          }
+
+          let yawDiff = desiredYawLocal - entry.animPart.rotation.y;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          entry.animPart.rotation.y += yawDiff * Math.min(1, syncDt * yawSlewRate);
+
+          // 3. Per-Frame Hydraulic Recoil, Pitch Buck, Expanding Shockwave Blast & Sequential 5-Coil Charge-Up!
+          if (rig) {
+            // A. Heavy hydraulic recoil carriage (-0.58m kick in 0.045s -> brief dwell -> damped return)
+            let recoilZ = 0;
+            if ((entry.railRecoilTimer ?? 0) > 0) {
+              entry.railRecoilTimer = Math.max(0, (entry.railRecoilTimer ?? 0) - syncDt);
+              const elapsed = RECOIL_DUR - entry.railRecoilTimer;
+              if (elapsed < 0.045) {
+                const u = elapsed / 0.045;
+                recoilZ = -0.58 * (1 - Math.pow(1 - u, 3));
+              } else if (elapsed < 0.11) {
+                recoilZ = -0.58;
+              } else {
+                const u = Math.min(1, (elapsed - 0.11) / (RECOIL_DUR - 0.11));
+                recoilZ = -0.58 * Math.pow(1 - u, 2.2);
+              }
+            }
+
+            // B. Heavy breech muzzle-climb pitch buck
+            let pitchKickOffset = 0;
+            if ((entry.railPitchKick ?? 0) > 0) {
+              entry.railPitchKick = Math.max(0, (entry.railPitchKick ?? 0) - syncDt);
+              const u = (entry.railPitchKick ?? 0) / PITCH_KICK_DUR;
+              pitchKickOffset = -0.065 * Math.sin(u * Math.PI) * u;
+            }
+            rig.gunPivot.rotation.x += (desiredPitch + pitchKickOffset - rig.gunPivot.rotation.x) * Math.min(1, syncDt * pitchSlewRate);
+
+            // C. Expanding 3D electromagnetic muzzle blast cone & shockwave torus ring
+            if ((entry.railBlastTimer ?? 0) > 0) {
+              entry.railBlastTimer = Math.max(0, (entry.railBlastTimer ?? 0) - syncDt);
+              const frac = (entry.railBlastTimer ?? 0) / BLAST_DUR; // 1 -> 0
+              const inv = 1 - frac;
+              rig.muzzleBlastGroup.visible = true;
+              rig.shockRing.scale.setScalar(0.45 + inv * 2.15);
+              rig.shockRing.position.z = 0.08 + inv * 0.72;
+              rig.blastCone.scale.set(0.75 + frac * 0.65, 0.75 + frac * 0.65, 0.6 + frac * 0.75);
+              rig.blastMat.opacity = frac * 0.92;
+              rig.shockMat.opacity = frac * 0.88;
+            } else {
+              rig.muzzleBlastGroup.visible = false;
+            }
+
+            // D. Pre-fire electromagnetic charge-up wave across rear capacitors, vents, rails & 5 sequential coils!
+            const activeProf =
+              TURRET_SPECS.turret_rail.ammoProfiles.find((p) => (b.inputs[p.itemId] ?? 0) > 0) ??
+              TURRET_SPECS.turret_rail.ammoProfiles[0];
+            let humX = 0;
+
+            if (!isOnline) {
+              rig.capGlowMat.emissiveIntensity = 0.2;
+              rig.ventGlowMat.emissiveIntensity = 0.2;
+              rig.railGlowMat.emissiveIntensity = 0.22;
+              rig.opticMat.emissiveIntensity = 0.2;
+              for (const cm of rig.coilMats) cm.emissiveIntensity = 0.12;
+            } else if ((entry.railRecoilTimer ?? 0) > 0.45) {
+              // Just discharged: flash white-hot briefly during blast, then drop to depleted capacitor state!
+              const flashBoost = (entry.railBlastTimer ?? 0) > 0.1 ? 5.5 : 0.35;
+              rig.capGlowMat.emissiveIntensity = flashBoost;
+              rig.ventGlowMat.emissiveIntensity = flashBoost > 1 ? 3.5 : 0.5;
+              rig.railGlowMat.emissiveIntensity = flashBoost;
+              rig.opticMat.emissiveIntensity = 2.6;
+              for (const cm of rig.coilMats) cm.emissiveIntensity = flashBoost;
+            } else if (isEngaging) {
+              const chargeFrac = Math.max(
+                0,
+                Math.min(1, 1 - (b.turretCooldown ?? 0) / Math.max(0.25, activeProf.fireIntervalSec))
+              );
+              rig.capGlowMat.emissiveIntensity = 1.1 + chargeFrac * 2.9;
+              rig.ventGlowMat.emissiveIntensity = 1.0 + chargeFrac * 1.9;
+              rig.railGlowMat.emissiveIntensity = 1.5 + chargeFrac * 3.1;
+              rig.opticMat.emissiveIntensity = 2.2 + chargeFrac * 1.4;
+              // Sequential 5-coil electromagnetic accelerator wave racing forward from breech (0) -> muzzle (4)
+              for (let ci = 0; ci < rig.coilMats.length; ci++) {
+                const thresh = 0.18 + ci * 0.15;
+                const lit = Math.max(0, Math.min(1, (chargeFrac - thresh) / 0.18));
+                rig.coilMats[ci].emissiveIntensity = 0.45 + lit * 3.2;
+              }
+              if (chargeFrac > 0.85) {
+                humX = Math.sin(timeSec * 120) * 0.006;
+              }
+            } else {
+              // Online calm surveillance hum with gentle traveling idle coil pulse
+              const idlePulse = 0.18 * Math.sin(timeSec * 2.6 + b.gx);
+              rig.capGlowMat.emissiveIntensity = 1.7 + idlePulse;
+              rig.ventGlowMat.emissiveIntensity = 1.5 + idlePulse;
+              rig.railGlowMat.emissiveIntensity = 1.9 + idlePulse;
+              rig.opticMat.emissiveIntensity = 1.8;
+              const waveIdx = (timeSec * 2.2 + Math.abs(b.gx * 0.7)) % rig.coilMats.length;
+              for (let ci = 0; ci < rig.coilMats.length; ci++) {
+                const dist = Math.min(Math.abs(ci - waveIdx), rig.coilMats.length - Math.abs(ci - waveIdx));
+                rig.coilMats[ci].emissiveIntensity = 0.65 + Math.max(0, 1 - dist) * 1.45;
+              }
+            }
+
+            rig.barrelSlide.position.set(humX, 0, recoilZ);
           }
         }
       } else if (entry.animPart && b.type === 'constructor') {
@@ -4928,8 +5516,8 @@ export class WorldRenderer {
       belt_mk3: 0.8,
       belt_mk4: 0.8,
       belt_mk5: 0.8,
-      splitter: 2.02,
-      merger: 2.02,
+      splitter: 2.54,
+      merger: 2.54,
       pipe: 1.12,
       train_track: 1.66,
       train_station: 5.16,
@@ -9529,10 +10117,25 @@ export class WorldRenderer {
       Math.abs(slope0) < 0.015 &&
       Math.abs(slope1) < 0.015;
 
-    if (isFlat) return FLAT_BELT_PROFILE;
+    // Clean 4m industrial pylon & stencil cadence on long straight runs (always supported on curves, slopes, ends, or machine docks)
+    const isStraightRun = entryDir === ((dir + 2) % 4);
+    let hasSupport = true;
+    if (isStraightRun && isFlat) {
+      const prevBld = getBuildingAtTile(state.buildings, gx + e0d.dx, gz + e0d.dz);
+      const nextBld = getBuildingAtTile(state.buildings, gx + e1d.dx, gz + e1d.dz);
+      if (prevBld && isBeltType(prevBld.type) && nextBld && isBeltType(nextBld.type)) {
+        const axisCoord = dir === 0 || dir === 2 ? Math.abs(gz) : Math.abs(gx);
+        hasSupport = axisCoord % 2 === 0;
+      }
+    }
 
-    const sig = `${Math.round(ry0 * 100)},${Math.round(ry1 * 100)},${Math.round(slope0 * 100)},${Math.round(slope1 * 100)}`;
-    return { ry0, ry1, slope0, slope1, sig, isFlat: false };
+    if (isFlat) {
+      if (hasSupport) return FLAT_BELT_PROFILE;
+      return { ry0: 0, ry1: 0, slope0: 0, slope1: 0, sig: 'flat|s0', isFlat: true, hasSupport: false };
+    }
+
+    const sig = `${Math.round(ry0 * 100)},${Math.round(ry1 * 100)},${Math.round(slope0 * 100)},${Math.round(slope1 * 100)}|s${hasSupport ? 1 : 0}`;
+    return { ry0, ry1, slope0, slope1, sig, isFlat: false, hasSupport };
   }
 
   /**
@@ -9547,6 +10150,7 @@ export class WorldRenderer {
     x: number;
     z: number;
     relY: number;
+    dyDs: number;
     tx: number;
     tz: number;
     rx: number;
@@ -9617,7 +10221,7 @@ export class WorldRenderer {
     const uy = invLen;
     const uz = -tz * dyDs * invLen;
 
-    return { x, z, relY, tx, tz, rx, rz, ux, uy, uz };
+    return { x, z, relY, dyDs, tx, tz, rx, rz, ux, uy, uz };
   }
 
   private syncGhost(state: WorldState, ghost: GhostPreview | null): void {
@@ -10152,10 +10756,13 @@ export class WorldRenderer {
     const pipeY = 0.8;
     const pipeR = 0.42;
 
-    // Glossy copper-orange pressure tube + matte-carbon armor cladding + bubbly chalk-white couplings (Page 26)
+    // Glossy copper-orange pressure tube + matte-carbon armor cladding + hollow chalk-white couplings (Page 26)
     const pipeMat = new THREE.MeshStandardMaterial({ color: '#d96226', roughness: 0.2, metalness: 0.58 });
     const carbonCladMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.carbon, roughness: 0.44, metalness: 0.42 });
     const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.46, metalness: 0.62 });
+    const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#2b3441', roughness: 0.36, metalness: 0.68 });
+    const deepVoidMat = new THREE.MeshStandardMaterial({ color: '#070a0f', roughness: 0.96, metalness: 0.06, side: THREE.BackSide });
+    const deepVoidCapMat = new THREE.MeshStandardMaterial({ color: '#06090e', roughness: 0.96, metalness: 0.06 });
     const glossyWhiteMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.18, metalness: 0.08 });
     const acidLimeMat = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.acidLime,
@@ -10172,6 +10779,14 @@ export class WorldRenderer {
       emissiveIntensity: previewFluidColor ? 0.95 : 0.18,
       roughness: 0.12,
       metalness: 0.1,
+    });
+    const clearGlassMat = new THREE.MeshStandardMaterial({
+      color: '#e2f4ff',
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.06,
+      metalness: 0.1,
+      depthWrite: false,
     });
 
     const pipeCladTex = createMarathonBannerTexture({
@@ -10194,58 +10809,192 @@ export class WorldRenderer {
     let led: THREE.Mesh | undefined;
     const flowRings: THREE.Mesh[] = [];
 
-    // Height-adaptive matte-carbon twin-pillar A-frame pipe support bracket seated cleanly on any terrain or slope
+    // Helper: true hollow extruded annular ring centered along local Z (never plugs open pipe bores!)
+    const makeHollowRingGeo = (
+      outerR: number,
+      innerR: number,
+      depth: number,
+      bevel = 0,
+      curveSegs = 22
+    ): THREE.ExtrudeGeometry => {
+      const shape = new THREE.Shape();
+      shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth,
+        curveSegments: curveSegs,
+        bevelEnabled: bevel > 0,
+        bevelThickness: bevel,
+        bevelSize: bevel * 0.85,
+        bevelSegments: 2,
+      });
+      geo.translate(0, 0, -depth * 0.5);
+      return geo;
+    };
+
+    // Helper: true concave 140° bottom U-cradle arc hugging circular pipes/couplings cleanly
+    const makeConcaveSaddleGeo = (clampRadius: number, depth = 0.26, spanFrac = 0.76): THREE.ExtrudeGeometry => {
+      const innerR = clampRadius - 0.004;
+      const outerR = clampRadius + 0.068;
+      const halfArc = Math.PI * 0.5 * spanFrac;
+      const aStart = -Math.PI * 0.5 - halfArc;
+      const aEnd = -Math.PI * 0.5 + halfArc;
+      const shape = new THREE.Shape();
+      shape.absarc(0, 0, outerR, aStart, aEnd, false);
+      shape.absarc(0, 0, innerR, aEnd, aStart, true);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth,
+        curveSegments: 16,
+        bevelEnabled: false,
+      });
+      geo.translate(0, 0, -depth * 0.5);
+      return geo;
+    };
+
+    // Pitch-aligned concave U-saddle A-frame pipe support seated cleanly on flat, sloped, or elevated runs
     const addSupportBracket = (
       sx = 0,
       sz = 0,
       rotY = 0,
       pipeCenterY = pipeY,
-      groundRelY = 0
+      groundRelY = 0,
+      pipePitchRad = 0,
+      clampRadius = pipeR
     ) => {
-      const saddleY = pipeCenterY - pipeR + 0.04;
-      const spanH = saddleY - groundRelY;
-      if (spanH < 0.08) return;
+      const saddleBottomY = pipeCenterY - clampRadius - 0.068;
+      const spanH = saddleBottomY - groundRelY;
+      if (spanH < 0.02) return;
 
       const brk = new THREE.Group();
       brk.position.set(sx, 0, sz);
       brk.rotation.y = rotY;
 
-      // Wide bolted matte-carbon base footpad (slightly recessed into slopes so corners never float)
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.14, 0.38), darkSteelMat);
-      foot.position.y = groundRelY + 0.015;
+      // Deeply grounded matte-carbon pier footpad (extends 32cm below groundRelY so sloped terrain corners never float!)
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.39, 0.38), darkSteelMat);
+      foot.position.y = groundRelY - 0.125;
       foot.castShadow = true;
       foot.receiveShadow = true;
       brk.add(foot);
 
-      // Twin angled matte-carbon A-frame support pillars spanning cleanly from footpad to cradle saddle
-      const legBottomY = groundRelY + 0.05;
-      const legTopY = saddleY - 0.02;
-      const legH = Math.max(0.12, legTopY - legBottomY);
-      const legMidY = legBottomY + legH * 0.5;
-      const legTilt = Math.min(0.22, 0.09 / Math.max(0.32, legH));
+      for (const bx of [-0.42, 0.42]) {
+        const boltBoss = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.24), gunmetalMat);
+        boltBoss.position.set(bx, groundRelY + 0.095, 0);
+        brk.add(boltBoss);
+      }
 
-      for (const lx of [-0.35, 0.35]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, legH + 0.04, 0.28), carbonCladMat);
+      // Twin tapered A-frame pillars spanning cleanly from pier deck up to clevis collar under the U-cradle
+      const legBottomY = groundRelY + 0.06;
+      const legTopY = saddleBottomY + 0.03;
+      const legH = Math.max(0.08, legTopY - legBottomY);
+      const legMidY = legBottomY + legH * 0.5;
+      const legTilt = Math.min(0.24, 0.11 / Math.max(0.32, legH));
+
+      for (const lx of [-0.31, 0.31]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, legH + 0.04, 0.24), carbonCladMat);
         leg.position.set(lx, legMidY, 0);
         leg.rotation.z = lx < 0 ? -legTilt : legTilt;
         leg.castShadow = true;
         brk.add(leg);
       }
 
-      // Cross tie bar + brushed-steel pipe cradle saddle
-      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 0.2), darkSteelMat);
-      tie.position.y = legBottomY + legH * 0.44;
-      brk.add(tie);
+      if (legH > 0.22) {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.085, 0.18), darkSteelMat);
+        tie.position.y = legBottomY + legH * 0.45;
+        brk.add(tie);
+      }
 
-      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.13, 0.3), chromeMat);
-      saddle.position.y = saddleY;
-      saddle.castShadow = true;
-      brk.add(saddle);
+      const clevis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.26), darkSteelMat);
+      clevis.position.y = saddleBottomY + 0.01;
+      brk.add(clevis);
+
+      // Pitch-aligned concave brushed-steel U-cradle hugging the bottom curvature of the pipe/collar
+      const cradleGrp = new THREE.Group();
+      cradleGrp.position.set(0, pipeCenterY, 0);
+      cradleGrp.rotation.x = pipePitchRad;
+
+      const saddleMesh = new THREE.Mesh(makeConcaveSaddleGeo(clampRadius, 0.26, 0.76), chromeMat);
+      saddleMesh.castShadow = true;
+      cradleGrp.add(saddleMesh);
+
+      for (const earSign of [-1, 1]) {
+        const earAng = -Math.PI * 0.5 + earSign * Math.PI * 0.38;
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.22), darkSteelMat);
+        ear.position.set(Math.cos(earAng) * (clampRadius + 0.055), Math.sin(earAng) * (clampRadius + 0.055), 0);
+        ear.rotation.z = earAng;
+        cradleGrp.add(ear);
+      }
+      brk.add(cradleGrp);
 
       group.add(brk);
     };
 
-    // Chunky bubbly rounded chalk-white pressure-collar coupling oriented flush along any 3D pipe tangent
+    // Twin-collar pitched bridge support for 'gauge' tiles — leaves sight glass & all 3 pulsing flow rings 100% clear!
+    const addGaugeBridgeSupport = (curve: PipeSplineCurve, rotY: number, groundRelY = 0) => {
+      const midPos = curve.evalPosAtT(0.5);
+      const midTan = curve.evalTangentAtT(0.5);
+      const midPitchRad = -Math.atan2(midTan.y, Math.hypot(midTan.x, midTan.z));
+      const beamLocalY = -0.64; // World y ~ 0.16m on flat tiles (clear of 1.13x max-pulse flow rings at y=0.215m!)
+      const beamWorldY = midPos.y + beamLocalY;
+
+      const brk = new THREE.Group();
+      brk.position.set(0, 0, 0);
+      brk.rotation.y = rotY;
+
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.39, 0.44), darkSteelMat);
+      foot.position.y = groundRelY - 0.125;
+      foot.castShadow = true;
+      foot.receiveShadow = true;
+      brk.add(foot);
+
+      const legBottomY = groundRelY + 0.05;
+      const legTopY = beamWorldY;
+      const legH = Math.max(0.08, legTopY - legBottomY);
+      const legMidY = legBottomY + legH * 0.5;
+      const legTilt = Math.min(0.22, 0.09 / Math.max(0.32, legH));
+
+      for (const lx of [-0.28, 0.28]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, legH + 0.04, 0.26), carbonCladMat);
+        leg.position.set(lx, legMidY, 0);
+        leg.rotation.z = lx < 0 ? -legTilt : legTilt;
+        leg.castShadow = true;
+        brk.add(leg);
+      }
+      if (legH > 0.24) {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.085, 0.2), darkSteelMat);
+        tie.position.y = legBottomY + legH * 0.48;
+        brk.add(tie);
+      }
+
+      // Pitched bridge beam spanning under the sight glass to twin U-saddles cradling both Chalk-White couplings
+      const bridgeGrp = new THREE.Group();
+      bridgeGrp.position.set(0, midPos.y, 0);
+      bridgeGrp.rotation.x = midPitchRad;
+
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, 1.12), darkSteelMat);
+      beam.position.set(0, beamLocalY, 0);
+      beam.castShadow = true;
+      bridgeGrp.add(beam);
+
+      const couplingClampR = pipeR + 0.115;
+      const twinSaddleGeo = makeConcaveSaddleGeo(couplingClampR, 0.18, 0.64);
+      for (const czOff of [-0.48, 0.48]) {
+        const riser = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.18), gunmetalMat);
+        riser.position.set(0, beamLocalY + 0.06, czOff);
+        bridgeGrp.add(riser);
+
+        const cradle = new THREE.Mesh(twinSaddleGeo, chromeMat);
+        cradle.position.set(0, 0, czOff);
+        cradle.castShadow = true;
+        bridgeGrp.add(cradle);
+      }
+      brk.add(bridgeGrp);
+      group.add(brk);
+    };
+
+    // True hollow bubbly chalk-white pressure-collar coupling oriented flush along any 3D pipe tangent
     const addPressureCouplingAt = (
       pos: THREE.Vector3,
       tangent: THREE.Vector3,
@@ -10255,38 +11004,53 @@ export class WorldRenderer {
       cGrp.position.copy(pos);
       orientObjectAlongPipeTangent(cGrp, tangent);
 
-      // Inflated bubbly chalk-white collar body (cylinder + dual rounded torus bevel shoulders)
-      const whiteCore = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.12, pipeR + 0.12, 0.19, 20), glossyWhiteMat);
-      whiteCore.rotation.x = Math.PI / 2;
+      // True hollow beveled glossy chalk-white coupling collar (never plugs open pipe bore!)
+      const whiteCore = new THREE.Mesh(makeHollowRingGeo(pipeR + 0.115, pipeR - 0.012, 0.145, 0.024, 22), glossyWhiteMat);
       whiteCore.castShadow = true;
       cGrp.add(whiteCore);
-      for (const ez of [-0.088, 0.088]) {
-        const bevel = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.09, 0.042, 8, 20), glossyWhiteMat);
-        bevel.position.z = ez;
-        cGrp.add(bevel);
-      }
 
-      // Matte-carbon flange collar + crisp acid-lime pressure indicator ring right beside the white coupling
-      const darkNeck = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.078, pipeR + 0.078, 0.11, 18), darkSteelMat);
-      darkNeck.rotation.x = Math.PI / 2;
+      // Hollow matte-carbon seal neck + crisp acid-lime pressure indicator ring
+      const darkNeck = new THREE.Mesh(makeHollowRingGeo(pipeR + 0.075, pipeR - 0.012, 0.085, 0, 20), darkSteelMat);
       darkNeck.position.z = limeDir * 0.135;
       cGrp.add(darkNeck);
 
-      const limeBand = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.09, pipeR + 0.09, 0.055, 18), acidLimeMat);
-      limeBand.rotation.x = Math.PI / 2;
-      limeBand.position.z = limeDir * 0.16;
+      const limeBand = new THREE.Mesh(new THREE.TorusGeometry(pipeR + 0.076, 0.028, 8, 22), acidLimeMat);
+      limeBand.position.z = limeDir * 0.165;
       cGrp.add(limeBand);
 
-      // 8 radial industrial flange bolts around the chalk-white coupling face
+      // 8 radial brushed-chrome flange bolts around the chalk-white coupling face
       for (let bi = 0; bi < 8; bi++) {
         const a = (bi / 8) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.26, 6), chromeMat);
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.24, 6), chromeMat);
         bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(Math.cos(a) * (pipeR + 0.088), Math.sin(a) * (pipeR + 0.088), 0);
+        bolt.position.set(Math.cos(a) * (pipeR + 0.086), Math.sin(a) * (pipeR + 0.086), 0);
         cGrp.add(bolt);
       }
 
       group.add(cGrp);
+    };
+
+    // Thick-walled beveled steel open pipe rim + recessed matte-black bore interior (for isolated/thumbnail open ends)
+    const addOpenEndRimAt = (pos: THREE.Vector3, tangent: THREE.Vector3, outwardSign: -1 | 1) => {
+      const eGrp = new THREE.Group();
+      eGrp.position.copy(pos);
+      orientObjectAlongPipeTangent(eGrp, tangent);
+
+      const rim = new THREE.Mesh(makeHollowRingGeo(pipeR + 0.018, pipeR - 0.068, 0.06, 0.01, 22), darkSteelMat);
+      rim.castShadow = true;
+      eGrp.add(rim);
+
+      const innerWall = new THREE.Mesh(new THREE.CylinderGeometry(pipeR - 0.068, pipeR - 0.068, 0.24, 18, 1, true), deepVoidMat);
+      innerWall.rotation.x = Math.PI / 2;
+      innerWall.position.z = -outwardSign * 0.12;
+      eGrp.add(innerWall);
+
+      const innerBack = new THREE.Mesh(new THREE.CylinderGeometry(pipeR - 0.065, pipeR - 0.065, 0.03, 18), deepVoidCapMat);
+      innerBack.rotation.x = Math.PI / 2;
+      innerBack.position.z = -outwardSign * 0.23;
+      eGrp.add(innerBack);
+
+      group.add(eGrp);
     };
 
     const addTubeSegment = (
@@ -10330,13 +11094,36 @@ export class WorldRenderer {
         m1: profile.slopeOut[d1] * arcLen,
       });
 
-      // Continuous 3D curved pipe tube extended slightly past both tile borders for watertight seams
-      addTubeSegment(elbowCurve, -0.02, 1.02, pipeR, 22, 20, pipeMat);
+      // Continuous 3D curved copper tube with tight 4mm watertight butt seam (eliminates tile-border Z-fighting!)
+      addTubeSegment(elbowCurve, -0.002, 1.002, pipeR, 24, 22, pipeMat);
 
-      // Height-adaptive support bracket seated under the exact elbow midpoint (clean sleek bend without double collars)
+      // Sleek matte-carbon structural elbow clamp strap seated inside a pitch-aligned curved U-saddle A-frame support
       const midPos = elbowCurve.evalPosAtT(0.5);
       const midTan = elbowCurve.evalTangentAtT(0.5);
-      addSupportBracket(midPos.x, midPos.z, Math.atan2(midTan.x, midTan.z), midPos.y, profile.supportGroundRelY);
+      const midPitchRad = -Math.atan2(midTan.y, Math.hypot(midTan.x, midTan.z));
+
+      const strapGrp = new THREE.Group();
+      strapGrp.position.copy(midPos);
+      orientObjectAlongPipeTangent(strapGrp, midTan);
+      const clampStrap = new THREE.Mesh(makeHollowRingGeo(pipeR + 0.046, pipeR - 0.005, 0.24, 0.012, 20), darkSteelMat);
+      clampStrap.castShadow = true;
+      strapGrp.add(clampStrap);
+      for (const sx of [-1, 1]) {
+        const boltTab = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.18), gunmetalMat);
+        boltTab.position.set(sx * (pipeR + 0.055), 0, 0);
+        strapGrp.add(boltTab);
+      }
+      group.add(strapGrp);
+
+      addSupportBracket(
+        midPos.x,
+        midPos.z,
+        Math.atan2(midTan.x, midTan.z),
+        midPos.y,
+        profile.supportGroundRelY,
+        midPitchRad,
+        pipeR + 0.046
+      );
       return { group, led, flowRings };
     }
 
@@ -10362,24 +11149,45 @@ export class WorldRenderer {
       });
 
       const tubeSegs = profile.isFlat ? 6 : 18;
-      if (straightStyle === 'gauge') {
-        // Two continuous copper-orange barrels meeting a smoothly curved central glowing sight-glass tube
-        addTubeSegment(straightCurve, -0.018, 0.34, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 20, pipeMat);
-        addTubeSegment(straightCurve, 0.66, 1.018, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 20, pipeMat);
+      const midPos = straightCurve.evalPosAtT(0.5);
+      const midTan = straightCurve.evalTangentAtT(0.5);
+      const midRotY = Math.atan2(midTan.x, midTan.z);
+      const midPitchRad = -Math.atan2(midTan.y, Math.hypot(midTan.x, midTan.z));
 
-        const win = addTubeSegment(straightCurve, 0.31, 0.69, pipeR + 0.018, 10, 20, glassMat, false);
+      if (straightStyle === 'gauge') {
+        const startT = mask === 0 ? 0.04 : -0.002;
+        const endT = mask === 0 ? 0.96 : 1.002;
+        addTubeSegment(straightCurve, startT, 0.32, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 20, pipeMat);
+        addTubeSegment(straightCurve, 0.68, endT, pipeR, Math.max(4, Math.round(tubeSegs * 0.4)), 20, pipeMat);
+
+        // Pressurized glowing fluid core + glossy clear outer sight-glass jacket
+        const win = addTubeSegment(straightCurve, 0.29, 0.71, pipeR - 0.015, 10, 20, glassMat, false);
         win.userData.isFluidWindow = true;
         led = win;
+        addTubeSegment(straightCurve, 0.3, 0.7, pipeR + 0.018, 10, 20, clearGlassMat, false);
 
-        // Bubbly chalk-white pressure-collar couplings framing both ends of the sight glass
+        // 4 longitudinal dark-steel protective viewport guard bars spanning coupling-to-coupling
+        const cageGrp = new THREE.Group();
+        cageGrp.position.copy(midPos);
+        orientObjectAlongPipeTangent(cageGrp, midTan);
+        for (let gi = 0; gi < 4; gi++) {
+          const ang = Math.PI * 0.25 + (gi * Math.PI) / 2;
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.88, 6), darkSteelMat);
+          bar.rotation.x = Math.PI / 2;
+          bar.position.set(Math.cos(ang) * (pipeR + 0.024), Math.sin(ang) * (pipeR + 0.024), 0);
+          cageGrp.add(bar);
+        }
+        group.add(cageGrp);
+
+        // Hollow bubbly chalk-white pressure-collar couplings framing both ends of the sight glass
         addPressureCouplingAt(straightCurve.evalPosAtT(0.26), straightCurve.evalTangentAtT(0.26), 1);
         addPressureCouplingAt(straightCurve.evalPosAtT(0.74), straightCurve.evalTangentAtT(0.74), -1);
 
-        // 3 tangent-aligned pulsing flow-indicator rings encircling the glass window
+        // 3 tangent-aligned pulsing flow-indicator rings encircling the armored sight glass (100% unobstructed!)
         const ringTs = [0.395, 0.5, 0.605];
         ringTs.forEach((rt, idx) => {
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(pipeR + 0.052, idx === 1 ? 0.042 : 0.032, 8, 20),
+            new THREE.TorusGeometry(pipeR + 0.056, idx === 1 ? 0.04 : 0.03, 8, 20),
             idx === 1 ? acidLimeMat : chromeMat
           );
           ring.position.copy(straightCurve.evalPosAtT(rt));
@@ -10387,46 +11195,59 @@ export class WorldRenderer {
           group.add(ring);
           flowRings.push(ring);
         });
-      } else if (straightStyle === 'junction') {
-        // Periodic matte-carbon "P-04" junction collar + chalk-white pressure couplings
-        addTubeSegment(straightCurve, -0.018, 1.018, pipeR, tubeSegs, 18, pipeMat);
-        addTubeSegment(straightCurve, 0.265, 0.735, pipeR + 0.055, Math.max(6, Math.round(tubeSegs * 0.6)), 18, carbonCladMat);
 
-        // Upright side stencil decals mounted flush on the matte-carbon cladding sleeve at tile center
+        if (mask === 0) {
+          addOpenEndRimAt(straightCurve.evalPosAtT(0.04), straightCurve.evalTangentAtT(0.04), -1);
+          addOpenEndRimAt(straightCurve.evalPosAtT(0.96), straightCurve.evalTangentAtT(0.96), 1);
+        }
+
+        addGaugeBridgeSupport(straightCurve, midRotY, profile.supportGroundRelY);
+      } else if (straightStyle === 'junction') {
+        // Armored chamfered matte-carbon "P-04" Marathon junction housing + flush side decals + twin chalk-white couplings
+        addTubeSegment(straightCurve, -0.002, 1.002, pipeR, tubeSegs, 18, pipeMat);
+
         const midFrame = new THREE.Group();
-        midFrame.position.copy(straightCurve.evalPosAtT(0.5));
-        orientObjectAlongPipeTangent(midFrame, straightCurve.evalTangentAtT(0.5));
+        midFrame.position.copy(midPos);
+        orientObjectAlongPipeTangent(midFrame, midTan);
+
+        const shroud = new THREE.Mesh(
+          createRoundedBoxGeometry(pipeR * 2 + 0.14, pipeR * 2 + 0.1, 0.96, 0.14, 2),
+          carbonCladMat
+        );
+        shroud.castShadow = true;
+        shroud.receiveShadow = true;
+        midFrame.add(shroud);
+
+        for (const sy of [-1, 1]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.78), gunmetalMat);
+          rib.position.set(0, sy * (pipeR + 0.065), 0);
+          midFrame.add(rib);
+        }
         for (const sSign of [-1, 1]) {
-          const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.34), pipeCladStencilMat);
-          decal.position.set(sSign * (pipeR + 0.062), 0.02, 0);
+          const limeTrim = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.86), acidLimeMat);
+          limeTrim.position.set(sSign * (pipeR + 0.062), pipeR * 0.72, 0);
+          midFrame.add(limeTrim);
+
+          // 100% flush P-04 // NUCALORIC decal seated flat on the vertical armored shroud flank!
+          const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.32), pipeCladStencilMat);
+          decal.position.set(sSign * (pipeR + 0.074), -0.02, 0);
           decal.rotation.y = sSign > 0 ? Math.PI / 2 : -Math.PI / 2;
           midFrame.add(decal);
         }
         group.add(midFrame);
 
-        // Bubbly chalk-white pressure-collar couplings framing the armor sleeve
-        addPressureCouplingAt(straightCurve.evalPosAtT(0.21), straightCurve.evalTangentAtT(0.21), 1);
-        addPressureCouplingAt(straightCurve.evalPosAtT(0.79), straightCurve.evalTangentAtT(0.79), -1);
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.19), straightCurve.evalTangentAtT(0.19), 1);
+        addPressureCouplingAt(straightCurve.evalPosAtT(0.81), straightCurve.evalTangentAtT(0.81), -1);
+
+        addSupportBracket(0, 0, midRotY, midPos.y, profile.supportGroundRelY, midPitchRad, pipeR + 0.06);
       } else {
-        // Clean, sleek, uninterrupted copper-orange 3D spline pipe span (no collars or legs!)
-        addTubeSegment(straightCurve, -0.018, 1.018, pipeR, tubeSegs, 20, pipeMat);
+        // Clean, sleek, uninterrupted copper-orange 3D spline pipe span (4mm butt seam, zero Z-fighting!)
+        addTubeSegment(straightCurve, -0.002, 1.002, pipeR, tubeSegs, 20, pipeMat);
       }
 
-      if (mask === 0) {
-        // Bolted end-caps on isolated single pipe
-        addPressureCouplingAt(straightCurve.evalPosAtT(0.06), straightCurve.evalTangentAtT(0.06), 1);
-        addPressureCouplingAt(straightCurve.evalPosAtT(0.94), straightCurve.evalTangentAtT(0.94), -1);
-      }
-
-      // Grounded A-frame supports sit only under spaced hardware nodes (every 8m along straight runs) or isolated pipes
-      if (straightStyle !== 'plain' || mask === 0) {
-        const midPos = straightCurve.evalPosAtT(0.5);
-        addSupportBracket(0, 0, isStraightX ? Math.PI / 2 : 0, midPos.y, 0);
-      }
       return { group, led, flowRings };
     }
 
-    // Case 3: Single-connection capped end (1,2,4,8) OR T-Junction (3-way) OR 4-Way Cross Manifold (Page 26!)
     const arms: Array<{ dir: Dir; bit: number; dx: number; dz: number; axis: 'x' | 'z' }> = [
       { dir: 0, bit: 1, dx: 0, dz: -1, axis: 'z' }, // N
       { dir: 1, bit: 2, dx: 1, dz: 0, axis: 'x' },  // E
@@ -10434,6 +11255,92 @@ export class WorldRenderer {
       { dir: 3, bit: 8, dx: -1, dz: 0, axis: 'x' }, // W
     ];
 
+    // Case 3: Dedicated Pressurized Capped Pipeline End Terminal (mask === 1, 2, 4, or 8)
+    if (mask === 1 || mask === 2 || mask === 4 || mask === 8) {
+      const connArm = arms.find((a) => (mask & a.bit) !== 0)!;
+      const endCurve = new PipeSplineCurve({
+        kind: 'linear',
+        x0: 0,
+        z0: 0,
+        x1: connArm.dx,
+        z1: connArm.dz,
+        y0: pipeY + profile.ry[connArm.dir] * 0.5,
+        y1: pipeY + profile.ry[connArm.dir],
+        m0: 0,
+        m1: profile.slopeOut[connArm.dir],
+      });
+
+      addTubeSegment(endCurve, 0.25, 1.002, pipeR, profile.isFlat ? 5 : 12, 20, pipeMat);
+      addPressureCouplingAt(endCurve.evalPosAtT(0.36), endCurve.evalTangentAtT(0.36), 1);
+
+      // Heavy bolted dark-steel domed blind-flange end cap sealing the terminal cleanly
+      const capPos = endCurve.evalPosAtT(0.24);
+      const capTan = endCurve.evalTangentAtT(0.24);
+      const capGrp = new THREE.Group();
+      capGrp.position.copy(capPos);
+      orientObjectAlongPipeTangent(capGrp, capTan);
+
+      const flangeDisc = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.068, pipeR + 0.075, 0.11, 20), darkSteelMat);
+      flangeDisc.rotation.x = Math.PI / 2;
+      flangeDisc.castShadow = true;
+      capGrp.add(flangeDisc);
+
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(pipeR - 0.015, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45),
+        gunmetalMat
+      );
+      dome.rotation.x = -Math.PI / 2;
+      dome.position.z = -0.02;
+      dome.castShadow = true;
+      capGrp.add(dome);
+
+      for (let bi = 0; bi < 8; bi++) {
+        const a = (bi / 8) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.15, 6), chromeMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(Math.cos(a) * (pipeR + 0.03), Math.sin(a) * (pipeR + 0.03), -0.01);
+        capGrp.add(bolt);
+      }
+      group.add(capGrp);
+
+      // Compact top circular pressure-check glass & Acid-Lime indicator ring on short stem
+      const supPos = endCurve.evalPosAtT(0.62);
+      const supTan = endCurve.evalTangentAtT(0.62);
+      const supPitchRad = -Math.atan2(supTan.y, Math.hypot(supTan.x, supTan.z));
+
+      const gaugeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.16, 12), darkSteelMat);
+      gaugeStem.position.set(supPos.x, supPos.y + pipeR + 0.04, supPos.z);
+      group.add(gaugeStem);
+
+      const gaugeBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.09, 16), glossyWhiteMat);
+      gaugeBezel.position.set(supPos.x, supPos.y + pipeR + 0.14, supPos.z);
+      group.add(gaugeBezel);
+
+      const gaugeGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.06, 16), glassMat);
+      gaugeGlass.position.set(supPos.x, supPos.y + pipeR + 0.17, supPos.z);
+      gaugeGlass.userData.isFluidWindow = true;
+      group.add(gaugeGlass);
+      led = gaugeGlass;
+
+      const gaugeRim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.026, 8, 18), acidLimeMat);
+      gaugeRim.rotation.x = Math.PI / 2;
+      gaugeRim.position.set(supPos.x, supPos.y + pipeR + 0.195, supPos.z);
+      group.add(gaugeRim);
+      flowRings.push(gaugeRim);
+
+      addSupportBracket(
+        supPos.x,
+        supPos.z,
+        Math.atan2(supTan.x, supTan.z),
+        supPos.y,
+        profile.supportGroundRelY,
+        supPitchRad,
+        pipeR
+      );
+      return { group, led, flowRings };
+    }
+
+    // Case 4: 3-Way T-Junction (7, 11, 13, 14) OR 4-Way Cross Manifold Hub (15)
     let rySum = 0;
     let connCount = 0;
     for (const arm of arms) {
@@ -10445,27 +11352,59 @@ export class WorldRenderer {
     const avgRy = connCount > 0 ? rySum / connCount : 0;
     const hubY = Math.max(0.62, pipeY + avgRy);
 
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.16, pipeR + 0.16, pipeR * 2.1, 20), carbonCladMat);
+    // Compact central matte-carbon pressurized manifold drum (r = 0.50m) with top & bottom dark-steel flange caps
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.84, 20), carbonCladMat);
     hub.position.set(0, hubY, 0);
     hub.castShadow = true;
     hub.receiveShadow = true;
     group.add(hub);
 
-    // Top circular glowing fluid-color pressure sight dome/window on the manifold hub
-    const lensBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.15, 20), glossyWhiteMat);
-    lensBezel.position.set(0, hubY + pipeR + 0.08, 0);
+    for (const fy of [-0.42, 0.42]) {
+      const hubFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 0.08, 20), darkSteelMat);
+      hubFlange.position.set(0, hubY + fy, 0);
+      hubFlange.castShadow = true;
+      group.add(hubFlange);
+    }
+
+    // Solid grounded octagonal manifold pedestal pier reaching cleanly down to profile.supportGroundRelY - 0.32
+    const pierTopY = hubY - 0.44;
+    const pierBotY = profile.supportGroundRelY - 0.32;
+    const pierH = Math.max(0.18, pierTopY - pierBotY);
+    const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.46, pierH, 8), darkSteelMat);
+    pier.position.set(0, pierBotY + pierH * 0.5, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    group.add(pier);
+
+    const pierPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.38, 8), carbonCladMat);
+    pierPlinth.position.set(0, profile.supportGroundRelY - 0.12, 0);
+    pierPlinth.castShadow = true;
+    pierPlinth.receiveShadow = true;
+    group.add(pierPlinth);
+
+    for (let fi = 0; fi < 4; fi++) {
+      const a = Math.PI * 0.25 + (fi * Math.PI) / 2;
+      const footLug = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.26), gunmetalMat);
+      footLug.position.set(Math.cos(a) * 0.54, profile.supportGroundRelY + 0.05, Math.sin(a) * 0.54);
+      footLug.rotation.y = -a;
+      group.add(footLug);
+    }
+
+    // Top circular glowing fluid-color pressure sight dome on the manifold hub
+    const lensBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.44, 0.14, 20), glossyWhiteMat);
+    lensBezel.position.set(0, hubY + 0.5, 0);
     lensBezel.castShadow = true;
     group.add(lensBezel);
 
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.13, 18), glassMat);
-    lens.position.set(0, hubY + pipeR + 0.15, 0);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.12, 18), glassMat);
+    lens.position.set(0, hubY + 0.56, 0);
     lens.userData.isFluidWindow = true;
     group.add(lens);
     led = lens;
 
-    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.042, 8, 20), acidLimeMat);
+    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.038, 8, 20), acidLimeMat);
     lensRim.rotation.x = Math.PI / 2;
-    lensRim.position.set(0, hubY + pipeR + 0.19, 0);
+    lensRim.position.set(0, hubY + 0.6, 0);
     group.add(lensRim);
     flowRings.push(lensRim);
 
@@ -10482,19 +11421,36 @@ export class WorldRenderer {
           m0: 0,
           m1: profile.slopeOut[arm.dir],
         });
-        addTubeSegment(armCurve, 0.15, 1.03, pipeR, profile.isFlat ? 5 : 12, 18, pipeMat);
-        addPressureCouplingAt(armCurve.evalPosAtT(0.66), armCurve.evalTangentAtT(0.66), -1);
+        addTubeSegment(armCurve, 0.15, 1.002, pipeR, profile.isFlat ? 5 : 12, 18, pipeMat);
+        // Placed at t = 0.74 with outward limeDir = 1 so inner collar edge (0.64) clears the 0.50m hub cleanly!
+        addPressureCouplingAt(armCurve.evalPosAtT(0.74), armCurve.evalTangentAtT(0.74), 1);
       } else {
-        // Bolted copper/carbon circular blind cover plate sealing the unused port on the T-junction manifold
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.045, pipeR + 0.065, 0.11, 16), darkSteelMat);
-        if (arm.axis === 'z') cap.rotation.x = Math.PI / 2;
-        else cap.rotation.z = Math.PI / 2;
-        cap.position.set(arm.dx * 0.56, hubY, arm.dz * 0.56);
-        group.add(cap);
+        // Short copper port stub + bolted dark-steel circular blind flange sealing unused T-junction port cleanly
+        const stubGrp = new THREE.Group();
+        stubGrp.position.set(arm.dx * 0.54, hubY, arm.dz * 0.54);
+        orientObjectAlongPipeTangent(stubGrp, new THREE.Vector3(arm.dx, 0, arm.dz));
+
+        const stub = new THREE.Mesh(new THREE.CylinderGeometry(pipeR, pipeR, 0.16, 18), pipeMat);
+        stub.rotation.x = Math.PI / 2;
+        stubGrp.add(stub);
+
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(pipeR + 0.055, pipeR + 0.06, 0.1, 18), darkSteelMat);
+        cap.rotation.x = Math.PI / 2;
+        cap.position.z = 0.08;
+        cap.castShadow = true;
+        stubGrp.add(cap);
+
+        for (let bi = 0; bi < 6; bi++) {
+          const a = (bi / 6) * Math.PI * 2;
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.13, 6), chromeMat);
+          bolt.rotation.x = Math.PI / 2;
+          bolt.position.set(Math.cos(a) * (pipeR + 0.02), Math.sin(a) * (pipeR + 0.02), 0.08);
+          stubGrp.add(bolt);
+        }
+        group.add(stubGrp);
       }
     }
 
-    addSupportBracket(0, 0, 0, hubY, 0);
     return { group, led, flowRings };
   }
 
@@ -10610,10 +11566,13 @@ export class WorldRenderer {
     sideRight: number,
     upBottom: number,
     upTop: number,
-    steps = 12
+    steps = 12,
+    opts?: { topOnly?: boolean; capEnds?: boolean }
   ): THREE.BufferGeometry {
     const positions: number[] = [];
     const uvs: number[] = [];
+    const topOnly = Boolean(opts?.topOnly);
+    const capEnds = Boolean(opts?.capEnds) && !topOnly;
 
     const pushTri = (
       ax: number, ay: number, az: number, au: number, av: number,
@@ -10685,12 +11644,20 @@ export class WorldRenderer {
 
       // Top face (+U)
       pushQuadOriented(l0Top, [0, v0], r0Top, [1, v0], r1Top, [1, v1], l1Top, [0, v1], umx, umy, umz);
-      // Bottom face (-U)
-      pushQuadOriented(l0Bot, [0, v0], r0Bot, [1, v0], r1Bot, [1, v1], l1Bot, [0, v1], -umx, -umy, -umz);
-      // Right outer wall (+R)
-      pushQuadOriented(r0Bot, [0, v0], r0Top, [1, v0], r1Top, [1, v1], r1Bot, [0, v1], rmx, 0, rmz);
-      // Left outer wall (-R)
-      pushQuadOriented(l0Bot, [0, v0], l0Top, [1, v0], l1Top, [1, v1], l1Bot, [0, v1], -rmx, 0, -rmz);
+      if (!topOnly) {
+        // Bottom face (-U)
+        pushQuadOriented(l0Bot, [0, v0], r0Bot, [1, v0], r1Bot, [1, v1], l1Bot, [0, v1], -umx, -umy, -umz);
+        // Right outer wall (+R)
+        pushQuadOriented(r0Bot, [0, v0], r0Top, [1, v0], r1Top, [1, v1], r1Bot, [0, v1], rmx, 0, rmz);
+        // Left outer wall (-R)
+        pushQuadOriented(l0Bot, [0, v0], l0Top, [1, v0], l1Top, [1, v1], l1Bot, [0, v1], -rmx, 0, -rmz);
+        if (capEnds && i === 0) {
+          pushQuadOriented(l0Bot, [0, 0], l0Top, [0, 1], r0Top, [1, 1], r0Bot, [1, 0], -f0.tx, -f0.dyDs, -f0.tz);
+        }
+        if (capEnds && i === steps - 1) {
+          pushQuadOriented(l1Bot, [0, 0], l1Top, [0, 1], r1Top, [1, 1], r1Bot, [1, 0], f1.tx, f1.dyDs, f1.tz);
+        }
+      }
 
       f0 = f1;
     }
@@ -14822,25 +15789,40 @@ export class WorldRenderer {
         metalness: 0.12,
       });
 
-      const railH = tier === 5 ? 0.34 : tier === 4 ? 0.34 : tier === 3 ? 0.31 : tier === 2 ? 0.29 : 0.27;
-      const railTopOff = -0.07 + railH;
+      const hasSupport = beltProfile.hasSupport ?? true;
+      const steps = beltCurve === 'straight' && beltProfile.isFlat ? 1 : beltCurve === 'straight' ? 10 : 14;
+      const tierTopOff = tier >= 4 ? 0.305 : tier === 3 ? 0.265 : tier === 2 ? 0.235 : 0.235;
+      const railH = tierTopOff + 0.1;
 
-      // Helper: sleek Marathon telescopic / architectural support pylon (shared by flat & curved belts!)
-      const buildBeltPylon = (beamY: number, footY: number): THREE.Group => {
+      // Helper: sleek Marathon telescopic / architectural support pylon w/ pitched cradle & grounded sub-plinth skirt
+      const buildBeltPylon = (beamY: number, groundY: number, pitchRad: number): THREE.Group => {
         const pylon = new THREE.Group();
-        const colH = Math.max(0.32, beamY - footY);
-        const colMidY = (beamY + footY) * 0.5;
+        const colH = Math.max(0.28, beamY - groundY);
+        const colMidY = (beamY + groundY) * 0.5;
 
-        // Wide cradle crossbeam hugging the 1.2m underside of the belt
-        const cradle = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.09, 0.24), darkSteelMat);
-        cradle.position.y = beamY;
+        // Pitched underside cradle crossbeam + outer rail cheek clamps hugging flat, curved, or sloped belts flush!
+        const cradleGrp = new THREE.Group();
+        cradleGrp.position.y = beamY;
+        cradleGrp.rotation.x = pitchRad;
+        const cradle = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.085, 0.24), darkSteelMat);
         cradle.castShadow = true;
-        pylon.add(cradle);
+        cradleGrp.add(cradle);
+        for (const cx of [-0.59, 0.59]) {
+          const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.12, 0.24), gunmetalMat);
+          cheek.position.set(cx, 0.045, 0);
+          cradleGrp.add(cheek);
+        }
+        pylon.add(cradleGrp);
 
         if (tier === 2 || tier === 3) {
-          // Architectural chamfered twin-flange carbon support stanchion (L-02 & L-03)
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.08, 0.34), darkSteelMat);
-          foot.position.y = footY + 0.04;
+          // Architectural chamfered twin-flange carbon support stanchion (L-02 & L-03) + deep ground sub-plinth skirt
+          const subPlinth = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.38, 0.34), darkSteelMat);
+          subPlinth.position.y = groundY - 0.19;
+          subPlinth.receiveShadow = true;
+          pylon.add(subPlinth);
+
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.085, 0.36), darkSteelMat);
+          foot.position.y = groundY + 0.042;
           foot.castShadow = true;
           foot.receiveShadow = true;
           pylon.add(foot);
@@ -14860,61 +15842,75 @@ export class WorldRenderer {
           accentBand.position.y = beamY - 0.12;
           pylon.add(accentBand);
         } else {
-          // Sleek matte-carbon cylindrical telescopic support pylon with glowing trim collar (L-01, L-04, L-05)
-          const footDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.08, 14), darkSteelMat);
-          footDisc.position.y = footY + 0.04;
+          // Sleek matte-carbon cylindrical telescopic support pylon (L-01, L-04, L-05) + deep ground sub-plinth skirt
+          const subSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.38, 14), darkSteelMat);
+          subSkirt.position.y = groundY - 0.19;
+          subSkirt.receiveShadow = true;
+          pylon.add(subSkirt);
+
+          const footDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.085, 14), darkSteelMat);
+          footDisc.position.y = groundY + 0.042;
           footDisc.castShadow = true;
           footDisc.receiveShadow = true;
           pylon.add(footDisc);
 
           const lowerSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, colH * 0.62, 12), carbonMat);
-          lowerSleeve.position.y = footY + colH * 0.31;
+          lowerSleeve.position.y = groundY + colH * 0.31;
           lowerSleeve.castShadow = true;
           pylon.add(lowerSleeve);
 
-          const upperPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, colH * 0.48, 12), gunmetalMat);
-          upperPiston.position.y = beamY - colH * 0.24;
+          const upperPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, colH * 0.5, 12), gunmetalMat);
+          upperPiston.position.y = beamY - colH * 0.25;
           upperPiston.castShadow = true;
           pylon.add(upperPiston);
 
           // Signature Marathon glowing/accent trim collar ring around the telescopic joint
           const collarRing = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.185, 0.185, 0.055, 14),
+            new THREE.CylinderGeometry(0.188, 0.188, 0.055, 14),
             tier >= 4 ? beltGlowMat : beltTierAccentMat
           );
-          collarRing.position.y = footY + colH * 0.58;
+          collarRing.position.y = groundY + colH * 0.58;
           pylon.add(collarRing);
 
-          // Subtle foot trim ring
-          const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.31, 0.025, 14), chromeMat);
-          baseRing.position.y = footY + 0.085;
+          // Brushed-chrome base collar ring sitting cleanly at ground level
+          const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.31, 0.028, 14), chromeMat);
+          baseRing.position.y = groundY + 0.088;
           pylon.add(baseRing);
         }
         return pylon;
       };
 
+      // Clean 90-degree side feeder spur with inward-scrolling top-only tread (zero smeared side chevrons!)
       const createSideSpur = (signX: -1 | 1, spurYOff = 0): THREE.Group => {
         const spur = new THREE.Group();
         spur.position.y = spurYOff;
-        const spurBed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.155, 0.9), beltBedMat);
-        spurBed.position.set(signX * 0.74, 0.618, 0);
-        spurBed.castShadow = true;
-        spurBed.receiveShadow = true;
-        spur.add(spurBed);
+        const spurChassis = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.92), darkSteelMat);
+        spurChassis.position.set(signX * 0.74, 0.605, 0);
+        spurChassis.castShadow = true;
+        spurChassis.receiveShadow = true;
+        spur.add(spurChassis);
 
-        for (const sz of [-0.52, 0.52]) {
+        const spurTread = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.56), beltBedMat);
+        spurTread.rotation.x = -Math.PI / 2;
+        spurTread.rotation.z = signX > 0 ? Math.PI / 2 : -Math.PI / 2;
+        spurTread.position.set(signX * 0.74, 0.698, 0);
+        spurTread.userData.isBeltDeck = true;
+        spurTread.receiveShadow = true;
+        spur.add(spurTread);
+
+        for (const sz of [-0.53, 0.53]) {
           const sRail = new THREE.Mesh(
-            new THREE.BoxGeometry(0.56, railH, 0.12),
-            tier === 4 ? beltTierAccentMat : carbonMat
+            new THREE.BoxGeometry(0.56, railH - 0.05, 0.13),
+            tier === 4 || tier === 2 ? beltTierAccentMat : tier === 5 ? glossyWhiteMat : carbonMat
           );
-          sRail.position.set(signX * 0.74, 0.68, sz);
+          sRail.position.set(signX * 0.74, 0.52 + (railH - 0.05) * 0.5, sz);
           spur.add(sRail);
 
           const sCap = new THREE.Mesh(
-            new THREE.BoxGeometry(0.56, 0.06, 0.135),
+            new THREE.BoxGeometry(0.56, 0.06, 0.14),
             tier === 4 ? beltGlowMat : beltTierAccentMat
           );
-          sCap.position.set(signX * 0.74, 0.68 + railH * 0.5, sz);
+          sCap.position.set(signX * 0.74, 0.62 + tierTopOff - 0.03, sz);
           spur.add(sCap);
         }
         spur.visible = false;
@@ -14922,326 +15918,301 @@ export class WorldRenderer {
         return spur;
       };
 
-      if (beltCurve !== 'straight' || !beltProfile.isFlat) {
-        // Unified C1-continuous 3D swept conveyor ribbon (seamlessly bends vertically over hills, crests,
-        // valleys, foundation transitions & 90° horizontal curves with tier-accurate L-01..L-05 profiles!)
-        const steps = beltCurve === 'straight' ? 10 : 14;
+      // 1. Unified C1-continuous 3D swept belt chassis tray (solid dark steel, zero vertical end chevrons!)
+      const ribbonChassis = new THREE.Mesh(
+        this.createBeltRibbonGeometry(beltCurve, beltProfile, -0.468, 0.468, -0.115, 0.074, steps, { capEnds: true }),
+        darkSteelMat
+      );
+      ribbonChassis.castShadow = true;
+      ribbonChassis.receiveShadow = true;
+      group.add(ribbonChassis);
 
-        const ribbonBed = new THREE.Mesh(
-          this.createBeltRibbonGeometry(beltCurve, beltProfile, -0.46, 0.46, -0.08, 0.08, steps),
-          beltBedMat
-        );
-        ribbonBed.userData.isBeltDeck = true;
-        ribbonBed.castShadow = true;
-        ribbonBed.receiveShadow = true;
-        group.add(ribbonBed);
+      // 2. Top-only scrolling conveyor tread surface at exact y = 0.62 + 0.08 = 0.70m (zero smeared end chevrons!)
+      const ribbonTread = new THREE.Mesh(
+        this.createBeltRibbonGeometry(beltCurve, beltProfile, -0.46, 0.46, 0.08, 0.08, steps, { topOnly: true }),
+        beltBedMat
+      );
+      ribbonTread.userData.isBeltDeck = true;
+      ribbonTread.receiveShadow = true;
+      group.add(ribbonTread);
 
-        for (const [sL, sR] of [
-          [-0.6, -0.465],
-          [0.465, 0.6],
-        ]) {
-          const isLeft = sL < 0;
-          if (tier === 1) {
-            // L-01: Matte-carbon rail + chalk-white lower outer trim + beveled Acid-Lime cap
-            const rMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.07, railTopOff, steps),
-              carbonMat
+      // Subtle brushed-steel drive drums recessed inside straight flat ends (visible on open ends/thumbnails, hidden at joins)
+      if (beltCurve === 'straight' && beltProfile.isFlat) {
+        for (const rz of [-0.938, 0.938]) {
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.89, 10), chromeMat);
+          drum.rotation.z = Math.PI / 2;
+          drum.position.set(0, 0.635, rz);
+          group.add(drum);
+        }
+      }
+
+      // 3. Unified Tier-Accurate Side Rails (100% identical cross-section across flat, curved & sloped segments!)
+      for (const [sL, sR] of [
+        [-0.6, -0.465],
+        [0.465, 0.6],
+      ]) {
+        const isLeft = sL < 0;
+        if (tier === 1) {
+          // L-01: Matte-carbon rail + Chalk-White outer fascia strip + beveled Acid-Lime top rail cap
+          const rMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.1, 0.18, steps, { capEnds: true }),
+            carbonMat
+          );
+          rMesh.castShadow = true;
+          group.add(rMesh);
+
+          const wTrim = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.614 : 0.592,
+              isLeft ? -0.592 : 0.614,
+              -0.06,
+              0.1,
+              steps,
+              { capEnds: true }
+            ),
+            glossyWhiteMat
+          );
+          group.add(wTrim);
+
+          const cMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, 0.18, 0.235, steps, { capEnds: true }),
+            beltTierAccentMat
+          );
+          cMesh.castShadow = true;
+          group.add(cMesh);
+        } else if (tier === 2) {
+          // L-02: Reinforced glossy Bio-Teal side bumpers + dark-steel inner lip + Chalk-White outer inlay
+          const rMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.006, sR + 0.006, -0.1, 0.225, steps, { capEnds: true }),
+            beltTierAccentMat
+          );
+          rMesh.castShadow = true;
+          group.add(rMesh);
+
+          const innerLip = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.495 : 0.46,
+              isLeft ? -0.46 : 0.495,
+              0.175,
+              0.235,
+              steps,
+              { capEnds: true }
+            ),
+            darkSteelMat
+          );
+          group.add(innerLip);
+
+          const wInlay = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.618 : 0.596,
+              isLeft ? -0.596 : 0.618,
+              -0.02,
+              0.155,
+              steps,
+              { capEnds: true }
+            ),
+            glossyWhiteMat
+          );
+          group.add(wInlay);
+        } else if (tier === 3) {
+          // L-03: Solid matte-carbon core + brushed-steel mid roller strip + continuous Industrial-Orange cap (0 gap!)
+          const rMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.1, 0.2, steps, { capEnds: true }),
+            carbonMat
+          );
+          rMesh.castShadow = true;
+          group.add(rMesh);
+
+          const steelBand = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.612 : 0.588,
+              isLeft ? -0.588 : 0.612,
+              -0.05,
+              0.05,
+              steps,
+              { capEnds: true }
+            ),
+            chromeMat
+          );
+          group.add(steelBand);
+
+          const oCap = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, 0.195, 0.265, steps, { capEnds: true }),
+            beltTierAccentMat
+          );
+          oCap.castShadow = true;
+          group.add(oCap);
+        } else if (tier === 4) {
+          // L-04: Enclosed glossy Cobalt-Blue semi-shrouded polymer rails + inner Electric-Cyan glow strip
+          const rMesh = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, -0.1, 0.255, steps, { capEnds: true }),
+            beltTierAccentMat
+          );
+          rMesh.castShadow = true;
+          group.add(rMesh);
+
+          const shroudLip = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.595 : 0.355,
+              isLeft ? -0.355 : 0.595,
+              0.245,
+              0.305,
+              steps,
+              { capEnds: true }
+            ),
+            beltTierAccentMat
+          );
+          shroudLip.castShadow = true;
+          group.add(shroudLip);
+
+          const glowStrip = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.476 : 0.452,
+              isLeft ? -0.452 : 0.476,
+              0.1,
+              0.16,
+              steps,
+              { capEnds: true }
+            ),
+            beltGlowMat
+          );
+          group.add(glowStrip);
+        } else {
+          // L-05: Glossy Chalk-White lower aero cowling + seamless Hot-Magenta upper rail + anchored mag-lev guide strip
+          const lowerCowling = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.012, sR + 0.012, -0.1, 0.095, steps, { capEnds: true }),
+            glossyWhiteMat
+          );
+          lowerCowling.castShadow = true;
+          group.add(lowerCowling);
+
+          const upperCowling = new THREE.Mesh(
+            this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, 0.095, 0.255, steps, { capEnds: true }),
+            beltTierAccentMat
+          );
+          upperCowling.castShadow = true;
+          group.add(upperCowling);
+
+          const crownCap = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.585 : 0.48,
+              isLeft ? -0.48 : 0.585,
+              0.255,
+              0.305,
+              steps,
+              { capEnds: true }
+            ),
+            beltTierAccentMat
+          );
+          crownCap.castShadow = true;
+          group.add(crownCap);
+
+          const magStrip = new THREE.Mesh(
+            this.createBeltRibbonGeometry(
+              beltCurve,
+              beltProfile,
+              isLeft ? -0.464 : 0.432,
+              isLeft ? -0.432 : 0.464,
+              0.13,
+              0.188,
+              steps,
+              { capEnds: true }
+            ),
+            beltGlowMat
+          );
+          group.add(magStrip);
+
+          // 3 dark-steel magnetic insulator standoff brackets per side anchoring the glowing mag-lev rail cleanly!
+          const sSign = isLeft ? -1 : 1;
+          for (const st of [0.18, 0.5, 0.82]) {
+            const sf = this.evalBeltRibbonFrame(beltCurve, beltProfile, st);
+            const lug = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.085), darkSteelMat);
+            const sOff = sSign * 0.472;
+            const uOff = 0.158;
+            lug.position.set(
+              sf.x + sf.rx * sOff + sf.ux * uOff,
+              sf.relY + 0.62 + sf.uy * uOff,
+              sf.z + sf.rz * sOff + sf.uz * uOff
             );
-            rMesh.castShadow = true;
-            group.add(rMesh);
-            const wTrim = new THREE.Mesh(
-              this.createBeltRibbonGeometry(
-                beltCurve,
-                beltProfile,
-                isLeft ? sL - 0.014 : sR - 0.015,
-                isLeft ? sL + 0.015 : sR + 0.014,
-                -0.06,
-                0.08,
-                steps
-              ),
-              glossyWhiteMat
-            );
-            group.add(wTrim);
-            const cMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, railTopOff - 0.01, railTopOff + 0.05, steps),
-              beltTierAccentMat
-            );
-            group.add(cMesh);
-          } else if (tier === 2) {
-            // L-02: Reinforced Bio-Teal glossy side bumpers + chalk-white upper inlay strip
-            const rMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.08, railTopOff + 0.02, steps),
-              beltTierAccentMat
-            );
-            rMesh.castShadow = true;
-            group.add(rMesh);
-            const wInlay = new THREE.Mesh(
-              this.createBeltRibbonGeometry(
-                beltCurve,
-                beltProfile,
-                isLeft ? sL - 0.012 : sR - 0.01,
-                isLeft ? sL + 0.01 : sR + 0.012,
-                0.02,
-                railTopOff - 0.03,
-                steps
-              ),
-              glossyWhiteMat
-            );
-            group.add(wInlay);
-          } else if (tier === 3) {
-            // L-03: Matte-carbon rail core + brushed-steel roller track + heavy Industrial-Orange cap
-            const rMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL, sR, -0.08, railTopOff - 0.02, steps),
-              carbonMat
-            );
-            rMesh.castShadow = true;
-            group.add(rMesh);
-            const steelBand = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.012, sR + 0.012, -0.04, 0.04, steps),
-              chromeMat
-            );
-            group.add(steelBand);
-            const oCap = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, railTopOff - 0.04, railTopOff + 0.055, steps),
-              beltTierAccentMat
-            );
-            group.add(oCap);
-          } else if (tier === 4) {
-            // L-04: Enclosed glossy Cobalt-Blue semi-shrouded curved polymer rails + inner Cyan glow strip
-            const rMesh = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.01, sR + 0.01, -0.09, railTopOff + 0.02, steps),
-              beltTierAccentMat
-            );
-            rMesh.castShadow = true;
-            group.add(rMesh);
-            // Semi-shroud inward lip curving over outer track edge
-            const shroudLip = new THREE.Mesh(
-              this.createBeltRibbonGeometry(
-                beltCurve,
-                beltProfile,
-                isLeft ? -0.58 : 0.34,
-                isLeft ? -0.34 : 0.58,
-                railTopOff - 0.03,
-                railTopOff + 0.055,
-                steps
-              ),
-              beltTierAccentMat
-            );
-            shroudLip.castShadow = true;
-            group.add(shroudLip);
-            const glowStrip = new THREE.Mesh(
-              this.createBeltRibbonGeometry(
-                beltCurve,
-                beltProfile,
-                isLeft ? -0.47 : 0.44,
-                isLeft ? -0.44 : 0.47,
-                0.085,
-                0.135,
-                steps
-              ),
-              beltGlowMat
-            );
-            group.add(glowStrip);
-          } else {
-            // L-05: Hot-Magenta & Chalk-White aerodynamic mag-lev cowlings + floating glowing guide strips
-            const lowerCowling = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.014, sR + 0.014, -0.08, 0.1, steps),
-              glossyWhiteMat
-            );
-            lowerCowling.castShadow = true;
-            group.add(lowerCowling);
-            const upperCowling = new THREE.Mesh(
-              this.createBeltRibbonGeometry(beltCurve, beltProfile, sL - 0.008, sR + 0.008, 0.1, railTopOff + 0.04, steps),
-              beltTierAccentMat
-            );
-            upperCowling.castShadow = true;
-            group.add(upperCowling);
-            // Floating glowing Hot-Magenta mag-lev accelerator guide rails hovering along inner channel!
-            const magStrip = new THREE.Mesh(
-              this.createBeltRibbonGeometry(
-                beltCurve,
-                beltProfile,
-                isLeft ? -0.46 : 0.42,
-                isLeft ? -0.42 : 0.46,
-                0.12,
-                0.185,
-                steps
-              ),
-              beltGlowMat
-            );
-            group.add(magStrip);
+            lug.rotation.set(Math.atan(sf.dyDs), Math.atan2(-sf.tx, -sf.tz), 0, 'YXZ');
+            group.add(lug);
           }
         }
+      }
 
-        // Centered adaptive-height Marathon telescopic support pylon cleanly anchored into terrain
-        const mid = this.evalBeltRibbonFrame(beltCurve, beltProfile, 0.5);
-        const pylon = buildBeltPylon(mid.relY + 0.52, Math.min(0, mid.relY) - 0.48);
-        pylon.position.set(mid.x, 0, mid.z);
-        pylon.rotation.y = Math.atan2(-mid.tx, -mid.tz);
-        group.add(pylon);
+      const mid = this.evalBeltRibbonFrame(beltCurve, beltProfile, 0.5);
+      const midPitchRad = Math.atan(mid.dyDs);
 
-        if (beltCurve === 'straight') {
-          beltSpurs = {
-            left: createSideSpur(-1, mid.relY),
-            right: createSideSpur(1, mid.relY),
-          };
-        }
-      } else {
-        // Crisp flat straight Marathon conveyor belt mesh (1.2m wide, seamless 2.02m tile overlap)
-        const beltLen = TILE_SIZE + 0.02;
-        const trackGroup = new THREE.Group();
-        trackGroup.position.set(0, 0.62, 0);
+      // 4. Flush pitched side stencil plates ("L-01".."L-05") & L-03 end rib clamps on supported straight tiles
+      if (beltCurve === 'straight') {
+        const midFrame = new THREE.Group();
+        midFrame.position.set(mid.x, mid.relY + 0.62, mid.z);
+        midFrame.rotation.x = midPitchRad;
 
-        // Main scrolling track bed (top surface at y = 0.62 + 0.08 = 0.70m)
-        const bed = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, beltLen), beltBedMat);
-        bed.userData.isBeltDeck = true;
-        bed.castShadow = true;
-        bed.receiveShadow = true;
-        trackGroup.add(bed);
-
-        // Underside structural chassis spine
-        const underPan = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, beltLen), darkSteelMat);
-        underPan.position.y = -0.09;
-        trackGroup.add(underPan);
-
-        // Tier-specific side rails, armored ribs, cowlings & crisp side stencil plates (matching Page 25!)
-        for (const sxSign of [-1, 1] as const) {
-          const sx = sxSign * 0.535;
-          if (tier === 1) {
-            // L-01: Matte-carbon rail body, chalk-white lower stencil skirt ("L-01"), beveled Acid-Lime top rail cap
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.25, beltLen), carbonMat);
-            rail.position.set(sx, 0.055, 0);
-            rail.castShadow = true;
-            trackGroup.add(rail);
-
-            const cap = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.06, beltLen), beltTierAccentMat);
-            cap.position.set(sx, 0.205, 0);
-            cap.castShadow = true;
-            trackGroup.add(cap);
-
-            // Chalk-white & carbon "L-01" side fascia plate
-            const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 1.56), glossyWhiteMat);
-            skirt.position.set(sxSign * 0.605, 0.03, 0);
-            trackGroup.add(skirt);
-            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.145), sideStencilMat);
-            plate.position.set(sxSign * 0.622, 0.03, 0);
-            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-            trackGroup.add(plate);
-          } else if (tier === 2) {
-            // L-02: Reinforced Bio-Teal polymer side bumpers + recessed chalk-white "L-02" stencil plates
-            const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.28, beltLen), beltTierAccentMat);
-            bumper.position.set(sx, 0.075, 0);
-            bumper.castShadow = true;
-            trackGroup.add(bumper);
-
-            const innerTrim = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, beltLen), darkSteelMat);
-            innerTrim.position.set(sxSign * 0.47, 0.19, 0);
-            trackGroup.add(innerTrim);
-
-            // Crisp chalk-white side stencil inlay ("L-02" + hazard stripes)
-            const plateBack = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.18, 1.48), glossyWhiteMat);
-            plateBack.position.set(sxSign * 0.612, 0.075, 0);
-            trackGroup.add(plateBack);
-            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.165), sideStencilMat);
-            plate.position.set(sxSign * 0.63, 0.075, 0);
-            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-            trackGroup.add(plate);
-          } else if (tier === 3) {
-            // L-03: Heavy Industrial-Orange armored side ribs & exposed brushed-steel roller housings
-            const coreRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, beltLen), carbonMat);
-            coreRail.position.set(sx, 0.055, 0);
-            coreRail.castShadow = true;
-            trackGroup.add(coreRail);
-
-            // Exposed brushed-steel cylindrical roller bearings along the rail flank
-            for (const rz of [-0.72, -0.24, 0.24, 0.72]) {
-              const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 10), chromeMat);
+        if (tier === 3) {
+          // Compact Industrial-Orange vertical rib clamps + exposed brushed-steel roller hubs flanking the center L-03 bay
+          for (const sxSign of [-1, 1] as const) {
+            for (const rz of [-0.76, 0.76]) {
+              const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.15, 10), chromeMat);
               roller.rotation.z = Math.PI / 2;
-              roller.position.set(sxSign * 0.56, 0.01, rz);
-              trackGroup.add(roller);
-              // Heavy Industrial-Orange armored rib bracket clamping each roller bay
-              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.24, 0.22), beltTierAccentMat);
-              rib.position.set(sxSign * 0.545, 0.095, rz);
+              roller.position.set(sxSign * 0.555, 0.0, rz);
+              midFrame.add(roller);
+
+              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.25, 0.2), beltTierAccentMat);
+              rib.position.set(sxSign * 0.54, 0.095, rz);
               rib.castShadow = true;
-              trackGroup.add(rib);
+              midFrame.add(rib);
             }
-            const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.06, beltLen), beltTierAccentMat);
-            topBar.position.set(sx, 0.22, 0);
-            trackGroup.add(topBar);
-
-            const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.13), sideStencilMat);
-            plate.position.set(sxSign * 0.636, 0.095, 0);
-            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-            trackGroup.add(plate);
-          } else if (tier === 4) {
-            // L-04: Sleek enclosed Cobalt-Blue semi-shrouded glossy rounded polymer rails + glowing Cyan strips
-            const outerShell = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.31, beltLen), beltTierAccentMat);
-            outerShell.position.set(sxSign * 0.54, 0.095, 0);
-            outerShell.castShadow = true;
-            trackGroup.add(outerShell);
-
-            // Rounded glossy cylindrical shoulder bevel along upper outer edge
-            const bevelCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, beltLen, 10), beltTierAccentMat);
-            bevelCyl.rotation.x = Math.PI / 2;
-            bevelCyl.position.set(sxSign * 0.54, 0.245, 0);
-            trackGroup.add(bevelCyl);
-
-            // Semi-shrouded inward hood lip overhanging outer track edge (matching Page 25 L-04!)
-            const shroudHood = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, beltLen), beltTierAccentMat);
-            shroudHood.position.set(sxSign * 0.45, 0.275, 0);
-            shroudHood.castShadow = true;
-            trackGroup.add(shroudHood);
-
-            // Glowing Cyan inner accelerator guide strip
-            const cyanStrip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, beltLen), beltGlowMat);
-            cyanStrip.position.set(sxSign * 0.455, 0.135, 0);
-            trackGroup.add(cyanStrip);
-
-            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 0.16), sideStencilMat);
-            plate.position.set(sxSign * 0.625, 0.095, 0);
-            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-            trackGroup.add(plate);
-          } else {
-            // L-05: Apex Hot-Magenta & Chalk-White mag-lev accelerator rails + floating glowing guide strips
-            // Sleek bubbly chalk-white lower aerodynamic side cowling
-            const whiteCowl = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.16, beltLen), glossyWhiteMat);
-            whiteCowl.position.set(sxSign * 0.545, 0.025, 0);
-            whiteCowl.castShadow = true;
-            trackGroup.add(whiteCowl);
-
-            // Glossy Hot-Magenta upper sculpted aerodynamic accelerator rail
-            const magRail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, beltLen), beltTierAccentMat);
-            magRail.position.set(sxSign * 0.54, 0.185, 0);
-            magRail.castShadow = true;
-            trackGroup.add(magRail);
-
-            const magBevel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, beltLen, 10), beltTierAccentMat);
-            magBevel.rotation.x = Math.PI / 2;
-            magBevel.position.set(sxSign * 0.535, 0.255, 0);
-            trackGroup.add(magBevel);
-
-            // Floating glowing Hot-Magenta mag-lev guide strip suspended cleanly inside the rail channel
-            const floatStrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.058, beltLen), beltGlowMat);
-            floatStrip.position.set(sxSign * 0.43, 0.16, 0);
-            trackGroup.add(floatStrip);
-
-            // White aerodynamic cowling side stencil ("L-05")
-            const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.14), sideStencilMat);
-            plate.position.set(sxSign * 0.632, 0.025, 0);
-            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-            trackGroup.add(plate);
           }
         }
-        group.add(trackGroup);
+
+        if (hasSupport) {
+          const plateCfg =
+            tier === 1
+              ? { x: 0.616, y: 0.02, w: 1.38, h: 0.14 }
+              : tier === 2
+                ? { x: 0.62, y: 0.068, w: 1.36, h: 0.155 }
+                : tier === 3
+                  ? { x: 0.614, y: 0.095, w: 1.02, h: 0.14 }
+                  : tier === 4
+                    ? { x: 0.614, y: 0.08, w: 1.24, h: 0.16 }
+                    : { x: 0.616, y: 0.0, w: 1.18, h: 0.14 };
+
+          for (const sxSign of [-1, 1] as const) {
+            const plate = new THREE.Mesh(new THREE.PlaneGeometry(plateCfg.w, plateCfg.h), sideStencilMat);
+            plate.position.set(sxSign * plateCfg.x, plateCfg.y, 0);
+            plate.rotation.y = sxSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+            midFrame.add(plate);
+          }
+        }
+        group.add(midFrame);
 
         beltSpurs = {
-          left: createSideSpur(-1, 0),
-          right: createSideSpur(1, 0),
+          left: createSideSpur(-1, mid.relY),
+          right: createSideSpur(1, mid.relY),
         };
+      }
 
-        // Single clean centered telescopic / architectural Marathon support pylon per 2m segment
-        const pylon = buildBeltPylon(0.51, 0);
-        pylon.position.set(0, 0, 0);
+      // 5. Pitched Grounded Marathon Support Pylon (every 4m on straight runs; always on curves, slopes & ends)
+      if (hasSupport) {
+        const groundY = beltProfile.supportGroundRelY ?? 0;
+        const pylon = buildBeltPylon(mid.relY + 0.495, groundY, midPitchRad);
+        pylon.position.set(mid.x, 0, mid.z);
+        pylon.rotation.y = Math.atan2(-mid.tx, -mid.tz);
         group.add(pylon);
       }
     } else if (type === 'miner') {
@@ -21082,9 +22053,9 @@ export class WorldRenderer {
       group.add(feLed);
       led = feLed;
     } else if (type === 'pipe') {
-      // NuCaloric Fluid Pipe (P-04): Satisfactory-style industrial pipe with central glass fluid-color sight window
+      // NuCaloric Fluid Pipe (P-04): Satisfactory-style industrial pipe with central armored sight glass & thick hollow open rims
       // (Used for Build Catalog thumbnail & single-tile start anchor ghost; placed pipes dynamically adapt in sync())
-      const builtPipe = this.createConnectedPipeMesh(5, 0, 'gauge', '#38bdf8');
+      const builtPipe = this.createConnectedPipeMesh(0, 0, 'gauge', '#38bdf8');
       group.add(builtPipe.group);
       led = builtPipe.led;
     } else if (type === 'coal_generator') {
@@ -22152,24 +23123,37 @@ export class WorldRenderer {
       led = ctlLed;
     } else if (type === 'turret_kinetic') {
       // =========================================================================
-      // WAR-EFFORT ASSET 01/15: KINETIC AUTO-TURRET (DT-01) — 2×2 footprint (~3.2m tall)
-      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 2)
-      // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
-      // Back belt IN port at (lx=0 -> x=0.0, z=+3.0) integrated directly into rear armor wall
+      // WAR-EFFORT ASSET 01/15: KINETIC AUTO-TURRET (DT-01) — 2×2 footprint (~3.38m tall)
+      // Audited Marathon Graphic Realism hero model with:
+      //  - Uniform standardized rear belt input port (`createStandardPortSlotMesh` at x=0, z=+2.86..+3.04)
+      //    anchored cleanly into an armored rear ammo-feed riser fairing,
+      //  - Zero-collision corner stabilizer clamps & unobstructed corner Marathon power terminal (y=2.10),
+      //  - Forward-facing default pose (`headPivot.rotation.y = Math.PI` -> barrels point -Z away from belt!),
+      //  - Full UESC Cobalt + Crimson faction color-blocking when `teamId === 'uesc'`,
+      //  - Articulated `kineticTurretRig`: azimuth yaw head, sealed cylindrical pitch trunnion (`gunPivot`),
+      //    alternating recoiling twin barrels (`leftBarrelSlide` / `rightBarrelSlide`), thermal barrel glow,
+      //    exact-tip muzzle anchors & 3D additive starburst muzzle flashes!
       // =========================================================================
-      hasCustomBeltPorts = true;
       const cx = 1.0;
       const cz = 1.0;
+      const isUesc = teamId === 'uesc';
+      const accentHex = isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.acidLime;
+      const cowlHex = isUesc ? MARATHON_PALETTE.cobalt : MARATHON_PALETTE.chalkWhite;
 
-      const darkBaseMat = new THREE.MeshStandardMaterial({ color: '#1b212a', roughness: 0.52, metalness: 0.58 });
-      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#45505e', roughness: 0.44, metalness: 0.36 });
-      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#27303c', roughness: 0.38, metalness: 0.68 });
+      const darkBaseMat = new THREE.MeshStandardMaterial({ color: '#1b212a', roughness: 0.5, metalness: 0.56 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#2c3748' : '#45505e',
+        roughness: 0.44,
+        metalness: 0.36,
+      });
+      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#27303c', roughness: 0.36, metalness: 0.68 });
       const slewingMetalMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.78 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.1 });
-      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.3, metalness: 0.14 });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.22 });
-      const barrelPerfMat = new THREE.MeshStandardMaterial({
+      const cowlMat = new THREE.MeshStandardMaterial({ color: cowlHex, roughness: 0.22, metalness: 0.1 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.28, metalness: 0.14 });
+      const barrelHeatMat = new THREE.MeshStandardMaterial({
         map: createPerforatedBarrelTexture(),
+        emissive: '#ff4500',
+        emissiveIntensity: 0,
         roughness: 0.34,
         metalness: 0.76,
       });
@@ -22202,42 +23186,39 @@ export class WorldRenderer {
       skirtMesh.receiveShadow = true;
       group.add(skirtMesh);
 
-      // 2. Four vibrant Acid-Lime (#b8e617) diagonal corner stabilizer anchor clamps
-      const clampCoords: Array<[number, number, number]> = [
-        [-1, -1, Math.PI * 0.25],
-        [1, -1, -Math.PI * 0.25],
-        [1, 1, -Math.PI * 0.75],
-        [-1, 1, Math.PI * 0.75],
+      // 2. Four Accent-Colored Stabilizer Anchor Clamps (rear-left shifted onto -X flank cleanly clear of belt port!)
+      const clampDefs: Array<{ x: number; z: number; rotY: number }> = [
+        { x: cx - 1.56, z: cz - 1.56, rotY: Math.PI * 0.25 },  // Front-left (-X, -Z)
+        { x: cx + 1.56, z: cz - 1.56, rotY: -Math.PI * 0.25 }, // Front-right (+X, -Z)
+        { x: cx + 1.56, z: cz + 1.56, rotY: -Math.PI * 0.75 }, // Rear-right (+X, +Z)
+        { x: cx - 1.82, z: cz + 0.96, rotY: Math.PI * 0.5 },   // Rear-left shifted onto -X flank (100% clear of x=0 belt port!)
       ];
-      for (const [sx, sz, rotY] of clampCoords) {
+      for (const cd of clampDefs) {
         const clampGrp = new THREE.Group();
-        clampGrp.position.set(cx + sx * 1.56, 0, cz + sz * 1.56);
-        clampGrp.rotation.y = rotY;
+        clampGrp.position.set(cd.x, 0, cd.z);
+        clampGrp.rotation.y = cd.rotY;
 
-        // Sloped trapezoidal acid-lime anchor foot
-        const footGeo = createChamferedFrustumGeometry(0.68, 0.62, 0.48, 0.44, 0.42, 0.1, 0.08);
-        const footMesh = new THREE.Mesh(footGeo, limeMat);
+        const footGeo = createChamferedFrustumGeometry(0.66, 0.6, 0.46, 0.42, 0.42, 0.1, 0.08);
+        const footMesh = new THREE.Mesh(footGeo, accentMat);
         footMesh.position.set(0, 0.01, -0.04);
         footMesh.castShadow = true;
         footMesh.receiveShadow = true;
         clampGrp.add(footMesh);
 
-        // Dark recessed ground-bolt pin sockets on outer clamp face
         for (const bx of [-0.14, 0.14]) {
           const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 8), darkBaseMat);
           pin.rotation.x = Math.PI * 0.36;
-          pin.position.set(bx, 0.24, -0.26);
+          pin.position.set(bx, 0.24, -0.25);
           clampGrp.add(pin);
         }
-        // Upper dark clamping bracket saddle
         const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.26), darkBaseMat);
         saddle.position.set(0, 0.42, 0.1);
         clampGrp.add(saddle);
         group.add(clampGrp);
       }
 
-      // 3. Main sloped armored chamfered-frustum bunker plinth (y = 0.28..1.34m)
-      const plinthH = 1.06;
+      // 3. Main sloped armored chamfered-frustum bunker plinth (y = 0.28..1.42m, plinthH = 1.14m)
+      const plinthH = 1.14;
       const plinthGeo = createChamferedFrustumGeometry(3.52, 3.52, 2.74, 2.74, plinthH, 0.44, 0.34);
       const plinthMesh = new THREE.Mesh(plinthGeo, slateArmorMat);
       plinthMesh.position.set(cx, 0.28, cz);
@@ -22246,82 +23227,55 @@ export class WorldRenderer {
       group.add(plinthMesh);
 
       // Sloped Swiss-brutalist armored decal faceplates flush on all 4 wide walls
-      // Wall slope angle: atan2((3.52 - 2.74)/2, 1.06) = atan2(0.39, 1.06) = ~0.3525 rad
       const wallSlope = Math.atan2(0.39, plinthH);
-      const wallMidDist = (3.52 + 2.74) * 0.25 + 0.018; // ~1.583m from center
+      const wallMidDist = (3.52 + 2.74) * 0.25 + 0.016;
       const wallMidY = 0.28 + plinthH * 0.5;
       const wallSlantH = Math.hypot(0.39, plinthH) - 0.06;
 
-      // Left (-X), Right (+X), and Front (-Z) bold "DT-01 + MIDA // DEFENSE" panels
       const labelPanels: Array<[number, number, number, number]> = [
-        [-wallMidDist, 0, -Math.PI / 2, -wallSlope], // -X face (Hero 3/4 left face!)
+        [-wallMidDist, 0, -Math.PI / 2, -wallSlope], // -X face
         [wallMidDist, 0, Math.PI / 2, -wallSlope],   // +X face
-        [0, -wallMidDist, Math.PI, -wallSlope],      // -Z face
+        [0, -wallMidDist, Math.PI, -wallSlope],      // -Z front face
       ];
       for (const [ox, oz, ry, tiltX] of labelPanels) {
         const panelPivot = new THREE.Group();
         panelPivot.position.set(cx + ox, wallMidY, cz + oz);
         panelPivot.rotation.y = ry;
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.03), baseLabelMat);
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.024), baseLabelMat);
         plate.rotation.x = tiltX;
         panelPivot.add(plate);
         group.add(panelPivot);
       }
 
-      // Rear (+Z) armor faceplate with graphics flanking the belt port
+      // Rear (+Z) armor faceplate cleanly visible on right half beside the uniform belt port
       const rearPivot = new THREE.Group();
       rearPivot.position.set(cx, wallMidY, cz + wallMidDist);
-      const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.03), baseRearMat);
+      const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(2.14, wallSlantH, 0.024), baseRearMat);
       rearPlate.rotation.x = -wallSlope;
       rearPivot.add(rearPlate);
       group.add(rearPivot);
 
-      // 4. Sculpted Signal Orange (#f97316) recessed conveyor belt ammo intake collar on rear (+Z)
-      // Aligned authoritatively to BUILDING_PORTS.turret_kinetic (side:'back', lx:0 -> x = 0.0, z = +2.64..+2.94)
-      const portGrp = new THREE.Group();
-      portGrp.position.set(0.0, 0.0, 2.66);
-      // Outer dark armored housing sleeve cleanly embedded into sloped rear plinth wall
-      const portHousing = new THREE.Mesh(createRoundedBoxGeometry(1.44, 1.02, 0.54, 0.07, 2), darkBaseMat);
-      portHousing.position.set(0, 0.78, -0.06);
-      portHousing.castShadow = true;
-      portGrp.add(portHousing);
-      // Sloped upper collar fairing bridging cleanly back into the angled bunker wall
-      const portHood = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.22, 0.38), darkBaseMat);
-      portHood.position.set(0, 1.24, -0.22);
-      portHood.rotation.x = 0.42;
-      portGrp.add(portHood);
-      // Deep dark interior chute cavity swallowing incoming conveyor belt items
-      const portVoid = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.78, 0.46), deepVoidMat);
-      portVoid.position.set(0, 0.78, 0.02);
-      portGrp.add(portVoid);
-      // Thick chamfered Signal Orange (#f97316) perimeter frame bezel (top, bottom, left, right)
-      const orangeTop = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.13, 0.22, 0.04, 2), orangeMat);
-      orangeTop.position.set(0, 1.22, 0.16);
-      portGrp.add(orangeTop);
-      const orangeBot = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.13, 0.22, 0.04, 2), orangeMat);
-      orangeBot.position.set(0, 0.34, 0.16);
-      portGrp.add(orangeBot);
-      for (const sx of [-0.61, 0.61]) {
-        const orangeSide = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.96, 0.22, 0.04, 2), orangeMat);
-        orangeSide.position.set(sx, 0.78, 0.16);
-        portGrp.add(orangeSide);
-      }
-      // Internal chrome transfer roller at belt height (y = 0.52m)
-      const feedRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 12), slewingMetalMat);
-      feedRoller.rotation.z = Math.PI / 2;
-      feedRoller.position.set(0, 0.52, 0.12);
-      portGrp.add(feedRoller);
-      group.add(portGrp);
+      // 4. Armored Rear Ammunition-Feed Riser Fairing seamlessly housing the uniform game belt port at (x = 0.0, z = +2.86..+3.04)
+      const ammoRiser = new THREE.Mesh(createRoundedBoxGeometry(1.52, 1.38, 0.72, 0.06, 2), darkBaseMat);
+      ammoRiser.position.set(0.0, 0.96, 2.46);
+      ammoRiser.castShadow = true;
+      ammoRiser.receiveShadow = true;
+      group.add(ammoRiser);
 
-      // 5. Plinth top deck rim, Acid-Lime hydraulic U-tube loops, and tie-down bolt posts (y = 1.34..1.66m)
+      const ammoRiserHood = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.22, 0.52), gunmetalMat);
+      ammoRiserHood.position.set(0.0, 1.56, 2.26);
+      ammoRiserHood.rotation.x = 0.36;
+      ammoRiserHood.castShadow = true;
+      group.add(ammoRiserHood);
+
+      // 5. Plinth top deck rim, Accent hydraulic U-tube loops, and 3 unobstructed corner tie-down bolt posts (y = 1.42..1.74m)
       const deckCap = new THREE.Mesh(createChamferedFrustumGeometry(2.68, 2.68, 2.52, 2.52, 0.08, 0.32, 0.3), darkBaseMat);
-      deckCap.position.set(cx, 1.34, cz);
+      deckCap.position.set(cx, 1.42, cz);
       group.add(deckCap);
 
-      // Paired curved Acid-Lime hydraulic conduit loops arching from top deck into turret collar
       for (const angle of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
         const loopHolder = new THREE.Group();
-        loopHolder.position.set(cx, 1.38, cz);
+        loopHolder.position.set(cx, 1.46, cz);
         loopHolder.rotation.y = angle;
         for (const ox of [-0.14, 0.14]) {
           const arcCurve = new THREE.QuadraticBezierCurve3(
@@ -22329,7 +23283,7 @@ export class WorldRenderer {
             new THREE.Vector3(ox, 0.34, 1.16),
             new THREE.Vector3(ox, 0.14, 0.94)
           );
-          const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 10, 0.036, 8, false), limeMat);
+          const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 10, 0.036, 8, false), accentMat);
           loopHolder.add(tubeMesh);
           const grommet = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.05, 8), darkBaseMat);
           grommet.position.set(ox, 0.02, 1.18);
@@ -22338,42 +23292,49 @@ export class WorldRenderer {
         group.add(loopHolder);
       }
 
-      // Corner Acid-Lime threaded tie-down bolt posts on plinth deck corners
+      // 3 corner threaded tie-down bolt posts (skip [+0.98, +0.98] where the power terminal mounts cleanly!)
       for (const [bx, bz] of [
         [-0.98, -0.98],
         [0.98, -0.98],
-        [0.98, 0.98],
         [-0.98, 0.98],
       ]) {
         const washer = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.06, 10), darkBaseMat);
-        washer.position.set(cx + bx, 1.43, cz + bz);
+        washer.position.set(cx + bx, 1.51, cz + bz);
         group.add(washer);
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.22, 10), limeMat);
-        post.position.set(cx + bx, 1.55, cz + bz);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.22, 10), accentMat);
+        post.position.set(cx + bx, 1.63, cz + bz);
         group.add(post);
       }
 
-      // 6. Multi-tiered machined precision slewing bearing ring (y = 1.40..1.94m)
-      const lowerFlange = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.2, 0.14, 24), darkBaseMat);
-      lowerFlange.position.set(cx, 1.47, cz);
+      // Solid beveled dark-steel mounting boss + insulated Marathon power terminal at exact getPowerPinPos (cx+1.04, y=2.10, cz+1.04)
+      const termBoss = new THREE.Mesh(createRoundedBoxGeometry(0.42, 0.14, 0.42, 0.04, 2), darkBaseMat);
+      termBoss.position.set(cx + 1.04, 1.44, cz + 1.04);
+      termBoss.castShadow = true;
+      group.add(termBoss);
+      this.addMarathonPowerTerminal(group, cx + 1.04, 1.48, cz + 1.04, 2.1, accentHex, 0.84);
+
+      // 6. Multi-tiered machined precision slewing bearing ring (y = 1.48..2.12m)
+      const lowerFlange = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.2, 0.16, 24), darkBaseMat);
+      lowerFlange.position.set(cx, 1.56, cz);
       lowerFlange.castShadow = true;
       group.add(lowerFlange);
 
-      const brightSlewRing = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.1, 0.16, 24), slewingMetalMat);
-      brightSlewRing.position.set(cx, 1.61, cz);
+      const brightSlewRing = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.1, 0.18, 24), slewingMetalMat);
+      brightSlewRing.position.set(cx, 1.73, cz);
       group.add(brightSlewRing);
 
-      const gearGroove = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.0, 0.14, 24), gunmetalMat);
-      gearGroove.position.set(cx, 1.75, cz);
+      const gearGroove = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.0, 0.16, 24), gunmetalMat);
+      gearGroove.position.set(cx, 1.9, cz);
       group.add(gearGroove);
 
-      const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.05, 0.12, 24), darkBaseMat);
-      upperRing.position.set(cx, 1.87, cz);
+      const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 1.06, 0.14, 24), darkBaseMat);
+      upperRing.position.set(cx, 2.04, cz);
       group.add(upperRing);
 
-      // 7. Rotating Twin-Barrel Kinetic Turret Head (dynamic pivot at y = 1.93m, barrels point +Z)
+      // 7. Articulated Twin-Barrel Kinetic Turret Head (`headPivot` at y = 2.12m, initialized facing -Z FRONT via rotation.y = Math.PI!)
       const headPivot = new THREE.Group();
-      headPivot.position.set(cx, 1.93, cz);
+      headPivot.position.set(cx, 2.12, cz);
+      headPivot.rotation.y = Math.PI; // Barrels point FORWARD (-Z) away from rear belt port at rest/placement/preview!
       headPivot.userData.dynamic = true;
 
       // Angular matte-carbon lower turret receiver housing
@@ -22384,31 +23345,40 @@ export class WorldRenderer {
       cradleMesh.receiveShadow = true;
       headPivot.add(cradleMesh);
 
-      // Side matte-carbon graphic armor plates (+ MIDA // DEFENSE & diagonal white stripes)
+      // Flush side matte-carbon graphic armor plates (+ MIDA // DEFENSE & diagonal white stripes)
       for (const sx of [-1, 1]) {
-        const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.56, 1.42), cradleSideMat);
-        sidePlate.position.set(sx * 0.85, 0.38, -0.08);
+        const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.54, 1.4), cradleSideMat);
+        sidePlate.position.set(sx * 0.845, 0.37, -0.08);
         sidePlate.rotation.z = -sx * 0.14;
         headPivot.add(sidePlate);
       }
 
-      // Recessed dark front armored mantlet faceplate & lower optic sensor chin
-      const frontMantlet = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.52, 0.14), gunmetalMat);
-      frontMantlet.position.set(0, 0.34, 0.92);
-      headPivot.add(frontMantlet);
+      // Recessed dark front armored mantlet surround & centered lower optic chin sensor pod
+      const frontMantletFrame = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.56, 0.14), gunmetalMat);
+      frontMantletFrame.position.set(0, 0.35, 0.86);
+      headPivot.add(frontMantletFrame);
 
-      const lowerChinSensor = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.18, 0.22, 0.04, 2), darkBaseMat);
-      lowerChinSensor.position.set(0, 0.12, 0.96);
+      const lowerChinSensor = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.18, 0.24, 0.04, 2), darkBaseMat);
+      lowerChinSensor.position.set(0, 0.11, 0.94);
       headPivot.add(lowerChinSensor);
-      const microLens = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.04, 0.04, 0.05, 10),
-        new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.bioTeal, emissive: MARATHON_PALETTE.bioTeal, emissiveIntensity: 1.4 })
-      );
+
+      const opticRing = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.05, 14), gunmetalMat);
+      opticRing.rotation.x = Math.PI / 2;
+      opticRing.position.set(0, 0.11, 1.055);
+      headPivot.add(opticRing);
+
+      const opticMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.bioTeal,
+        emissive: isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.bioTeal,
+        emissiveIntensity: 1.45,
+        roughness: 0.14,
+      });
+      const microLens = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 12), opticMat);
       microLens.rotation.x = Math.PI / 2;
-      microLens.position.set(0.18, 0.12, 1.07);
+      microLens.position.set(0, 0.11, 1.072);
       headPivot.add(microLens);
 
-      // Rear cylindrical twin-lobed armored recoil/ammo bustle drum (Page 2 Rear & Side views)
+      // Rear cylindrical armored recoil/ammo bustle drum
       const rearBustle = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.24, 16), gunmetalMat);
       rearBustle.rotation.z = Math.PI / 2;
       rearBustle.position.set(0, 0.48, -1.04);
@@ -22421,119 +23391,222 @@ export class WorldRenderer {
         headPivot.add(bustleRib);
       }
 
-      // Glossy Chalk-White beveled Marathon ceramic helmet cowl shell (y = 0.68..1.20m local)
+      // Glossy Chalk-White (player) / Cobalt (UESC) beveled Marathon ceramic helmet cowl shell (y = 0.68..1.14m local)
       const cowlGeo = createChamferedFrustumGeometry(1.82, 2.16, 1.28, 1.42, 0.46, 0.28, 0.22);
-      const cowlMesh = new THREE.Mesh(cowlGeo, chalkMat);
+      const cowlMesh = new THREE.Mesh(cowlGeo, cowlMat);
       cowlMesh.position.set(0, 0.68, -0.06);
       cowlMesh.castShadow = true;
       cowlMesh.receiveShadow = true;
       headPivot.add(cowlMesh);
 
-      // Sloped front chalk-white stencil brow plaque ("DT-01") flush with cowl bevel
-      const cowlBrowSlope = Math.atan2(0.37, 0.46);
-      const cowlBrowPlate = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.54, 0.024), cowlStencilMat);
-      cowlBrowPlate.position.set(0, 0.91, 0.84);
-      cowlBrowPlate.rotation.x = -cowlBrowSlope;
-      headPivot.add(cowlBrowPlate);
+      // Flush front stencil brow decal ("DT-01") seated mathematically parallel to the sloped cowl bevel (zero box edges!)
+      if (!isUesc) {
+        const cowlBrowSlope = Math.atan2(0.37, 0.46);
+        const cowlBrowPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.44), cowlStencilMat);
+        cowlBrowPlate.position.set(0, 0.915, 0.842);
+        cowlBrowPlate.rotation.x = -cowlBrowSlope;
+        headPivot.add(cowlBrowPlate);
+      }
 
-      // Subtle central ridge spine along top of chalk-white cowl
-      const cowlSpine = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.07, 1.34, 0.02, 2), chalkMat);
-      cowlSpine.position.set(0, 1.15, -0.08);
+      // Subtle central ridge spine along top of helmet cowl
+      const cowlSpine = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.065, 1.32, 0.02, 2), cowlMat);
+      cowlSpine.position.set(0, 1.145, -0.08);
       headPivot.add(cowlSpine);
 
-      // Iconic glowing Acid-Lime horizontal visor status light tucked right under the front cowl brow
-      const dtLed = new THREE.Mesh(
-        new THREE.BoxGeometry(1.16, 0.085, 0.12),
-        new THREE.MeshStandardMaterial({
-          color: MARATHON_PALETTE.acidLime,
-          emissive: MARATHON_PALETTE.acidLime,
-          emissiveIntensity: 1.9,
-          roughness: 0.2,
-        })
-      );
-      dtLed.position.set(0, 0.67, 0.99);
+      // Recessed dark-steel visor bezel housing + glowing status visor bar tucked cleanly under front cowl brow
+      const visorHousing = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.14, 0.16), darkBaseMat);
+      visorHousing.position.set(0, 0.665, 0.95);
+      headPivot.add(visorHousing);
+
+      const visorMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: accentHex,
+        emissiveIntensity: 1.8,
+        roughness: 0.18,
+      });
+      const dtLed = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.075, 0.08), visorMat);
+      dtLed.position.set(0, 0.665, 1.005);
       headPivot.add(dtLed);
       led = dtLed;
 
-      // Twin parallel perforated kinetic autocannon barrels pointing +Z (matches world yaw 0 = +Z!)
-      for (const bx of [-0.28, 0.28]) {
-        // Armored circular barrel socket collar on mantlet
-        const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.22, 14), darkBaseMat);
-        socket.rotation.x = Math.PI / 2;
-        socket.position.set(bx, 0.36, 0.96);
-        headPivot.add(socket);
+      // 8. Elevation Pitch Trunnion (`gunPivot`) + Sealed Mantlet Drum + Independent Recoiling Twin Barrels!
+      const gunPivot = new THREE.Group();
+      gunPivot.position.set(0, 0.36, 0.72);
+      gunPivot.userData.dynamic = true;
+      headPivot.add(gunPivot);
 
-        // Heavy ribbed recoil damper sleeve (z = 1.02..1.44m)
-        const recoilCore = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.165, 0.44, 14), gunmetalMat);
+      // Cylindrical armored mantlet drum rotating inside the mantlet recess so pitch angles never expose gaps
+      const mantletDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 1.18, 16), darkBaseMat);
+      mantletDrum.rotation.z = Math.PI / 2;
+      mantletDrum.position.set(0, 0, 0.06);
+      gunPivot.add(mantletDrum);
+
+      const flashMat = new THREE.MeshBasicMaterial({
+        color: isUesc ? '#ff2255' : '#15d4b6',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const flashCoreMat = new THREE.MeshBasicMaterial({
+        color: '#fffbeb',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const buildKineticBarrel = (bx: number) => {
+        // Stationary armored circular collar socket mounted on the pitching mantlet drum
+        const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.24, 14), darkBaseMat);
+        socket.rotation.x = Math.PI / 2;
+        socket.position.set(bx, 0, 0.22);
+        gunPivot.add(socket);
+
+        // Recoiling barrel slide group (punches backward -0.24m into socket on each shot!)
+        const slide = new THREE.Group();
+        slide.position.set(bx, 0, 0);
+        slide.userData.dynamic = true;
+
+        // Ribbed recoil damper sleeve (z = 0.28..0.72)
+        const recoilCore = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.165, 0.46, 14), gunmetalMat);
         recoilCore.rotation.x = Math.PI / 2;
-        recoilCore.position.set(bx, 0.36, 1.24);
+        recoilCore.position.set(0, 0, 0.52);
         recoilCore.castShadow = true;
-        headPivot.add(recoilCore);
+        slide.add(recoilCore);
         for (let ri = 0; ri < 4; ri++) {
-          const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.045, 14), darkBaseMat);
+          const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.044, 14), darkBaseMat);
           rib.rotation.x = Math.PI / 2;
-          rib.position.set(bx, 0.36, 1.1 + ri * 0.095);
-          headPivot.add(rib);
+          rib.position.set(0, 0, 0.38 + ri * 0.095);
+          slide.add(rib);
         }
 
-        // Perforated machined cooling barrel shroud (z = 1.44..2.40m)
-        const perfShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, 0.96, 16), barrelPerfMat);
+        // Perforated machined cooling barrel shroud w/ dynamic thermal heat glow (z = 0.72..1.68)
+        const perfShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.135, 0.96, 16), barrelHeatMat);
         perfShroud.rotation.x = Math.PI / 2;
-        perfShroud.position.set(bx, 0.36, 1.92);
+        perfShroud.position.set(0, 0, 1.2);
         perfShroud.castShadow = true;
-        headPivot.add(perfShroud);
+        slide.add(perfShroud);
 
         // Inner steel rifled barrel core extending into muzzle brake
         const innerBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 1.18, 12), slewingMetalMat);
         innerBarrel.rotation.x = Math.PI / 2;
-        innerBarrel.position.set(bx, 0.36, 1.98);
-        headPivot.add(innerBarrel);
+        innerBarrel.position.set(0, 0, 1.26);
+        slide.add(innerBarrel);
 
         // Heavy stepped dark gunmetal muzzle brake & recessed dark bore
         const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.18, 14), darkBaseMat);
         muzzleRing.rotation.x = Math.PI / 2;
-        muzzleRing.position.set(bx, 0.36, 2.46);
-        headPivot.add(muzzleRing);
+        muzzleRing.position.set(0, 0, 1.74);
+        slide.add(muzzleRing);
 
         const boreCap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 10), deepVoidMat);
         boreCap.rotation.x = Math.PI / 2;
-        boreCap.position.set(bx, 0.36, 2.54);
-        headPivot.add(boreCap);
-      }
+        boreCap.position.set(0, 0, 1.82);
+        slide.add(boreCap);
 
-      // Insulated power terminal post mounted on stationary rear-right bunker plinth deck (matches getPowerPinPos ox=+1.04, oz=+1.04, y=2.10)
-      this.addMarathonPowerTerminal(group, cx + 1.04, 1.32, cz + 1.04, 2.1, MARATHON_PALETTE.acidLime, 0.84);
+        // Exact 3D muzzle tip anchor for world-space tracer & spark spawns
+        const muzzleAnchor = new THREE.Object3D();
+        muzzleAnchor.position.set(0, 0, 1.85);
+        slide.add(muzzleAnchor);
+
+        // 3D additive starburst muzzle flash (hidden at rest, flickers dynamically on shots!)
+        const flashGroup = new THREE.Group();
+        flashGroup.position.set(0, 0, 1.88);
+        flashGroup.visible = false;
+        const flashCore = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), flashCoreMat);
+        flashGroup.add(flashCore);
+        const flashConeGeo = new THREE.ConeGeometry(0.19, 0.85, 8, 1, true);
+        flashConeGeo.rotateX(Math.PI / 2);
+        flashConeGeo.translate(0, 0, 0.42);
+        const flashCone = new THREE.Mesh(flashConeGeo, flashMat);
+        flashGroup.add(flashCone);
+        for (let fi = 0; fi < 2; fi++) {
+          const starFin = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.18), flashMat);
+          starFin.rotation.z = (fi * Math.PI) / 2;
+          starFin.position.z = 0.06;
+          flashGroup.add(starFin);
+        }
+        slide.add(flashGroup);
+
+        gunPivot.add(slide);
+        return { slide, muzzleAnchor, flashGroup };
+      };
+
+      const leftB = buildKineticBarrel(-0.28);
+      const rightB = buildKineticBarrel(0.28);
 
       group.add(headPivot);
       animPart = headPivot;
+      group.userData.kineticTurretRig = {
+        headPivot,
+        gunPivot,
+        leftBarrelSlide: leftB.slide,
+        rightBarrelSlide: rightB.slide,
+        leftMuzzleAnchor: leftB.muzzleAnchor,
+        rightMuzzleAnchor: rightB.muzzleAnchor,
+        leftFlashGroup: leftB.flashGroup,
+        rightFlashGroup: rightB.flashGroup,
+        flashMat,
+        barrelHeatMat,
+        visorMat,
+        opticMat,
+        isUesc,
+      };
     } else if (type === 'turret_rail') {
       // =========================================================================
       // WAR-EFFORT ASSET 02/15: HEAVY RAIL TURRET (DT-02) — 3×3 footprint (~4.3m tall)
-      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 3)
-      // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
-      // Back belt IN port at (lx=1 -> x=+2.0, z=+5.0) dead-center on rear armor wall
+      // Audited Marathon Graphic Realism hero model with:
+      //  - Uniform standardized rear belt input port (`createStandardPortSlotMesh` at lx=1 -> x=2.0, z=4.86..5.04)
+      //    seated cleanly into an armored dark-steel rear ordnance riser bay,
+      //  - Cantilevered dark-steel corner power terminal boss at exact getPowerPinPos (ox=-1.48, oz=+1.48, y=2.48),
+      //  - Brushed-steel visible telemetry whip antenna mast,
+      //  - Full UESC Cobalt + Signal-Crimson faction palette when `teamId === 'uesc'`,
+      //  - Forward-facing default pose (`headPivot.rotation.y = Math.PI` -> railgun points -Z away from belt!),
+      //  - Articulated `railTurretRig`: azimuth yoke + machined steel elevation trunnion (`gunPivot`),
+      //    heavy hydraulic recoiling barrel slide (`barrelSlide`), 5 sequential electromagnetic charge coils,
+      //    charging rear capacitor drums & louvered vents, exact-tip `muzzleAnchor`, and 3D blast shockwave!
       // =========================================================================
-      hasCustomBeltPorts = true;
       const cx = 2.0;
       const cz = 2.0;
+      const isUesc = teamId === 'uesc';
+      const cowlHex = isUesc ? MARATHON_PALETTE.cobalt : MARATHON_PALETTE.chalkWhite;
+      const glowHex = isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.bioTeal;
+      const railHex = isUesc ? '#ff3366' : '#5eead4';
 
       const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1a2029', roughness: 0.48, metalness: 0.6 });
-      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#333d4a', roughness: 0.44, metalness: 0.44 });
+      const slateArmorMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#263042' : '#333d4a',
+        roughness: 0.44,
+        metalness: 0.44,
+      });
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#242c38', roughness: 0.36, metalness: 0.72 });
       const steelMat = new THREE.MeshStandardMaterial({ color: '#8e9ba9', roughness: 0.25, metalness: 0.8 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.32, metalness: 0.22 });
-      const bioGlowMat = new THREE.MeshStandardMaterial({
-        color: '#22ebd0',
-        emissive: MARATHON_PALETTE.bioTeal,
-        emissiveIntensity: 1.9,
+      const cowlMat = new THREE.MeshStandardMaterial({ color: cowlHex, roughness: 0.22, metalness: 0.12 });
+      const ventGlowMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
+        emissiveIntensity: 1.7,
         roughness: 0.18,
       });
-      const cyanRailGlowMat = new THREE.MeshStandardMaterial({
-        color: '#5eead4',
-        emissive: '#14b8a6',
+      const capGlowMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
+        emissiveIntensity: 1.9,
+        roughness: 0.16,
+      });
+      const railGlowMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
         emissiveIntensity: 2.1,
         roughness: 0.15,
+      });
+      const opticMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
+        emissiveIntensity: 2.0,
+        roughness: 0.16,
       });
       const breechCheekMat = new THREE.MeshStandardMaterial({
         map: createDT02BreechCheekTexture(),
@@ -22572,7 +23645,7 @@ export class WorldRenderer {
       plinthBody.receiveShadow = true;
       group.add(plinthBody);
 
-      // 3. Four heavy structural diagonal corner buttress legs & lock-tab pylons (Page 3 Hero 3/4)
+      // 3. Four heavy structural diagonal corner buttress legs & lock-tab pylons
       const buttressCorners: Array<[number, number, number]> = [
         [-1, -1, Math.PI * 0.25],
         [1, -1, -Math.PI * 0.25],
@@ -22584,20 +23657,17 @@ export class WorldRenderer {
         legGrp.position.set(cx + sx * 2.02, 0, cz + sz * 2.02);
         legGrp.rotation.y = ry;
 
-        // Ground stabilizer foot pad
         const foot = new THREE.Mesh(createChamferedFrustumGeometry(0.92, 0.92, 0.72, 0.74, 0.28, 0.14, 0.1), darkCarbonMat);
         foot.position.set(0, 0, -0.18);
         foot.castShadow = true;
         legGrp.add(foot);
 
-        // Angled heavy armored leg rib leaning inward into bunker corner
         const rib = new THREE.Mesh(createRoundedBoxGeometry(0.68, 1.24, 0.54, 0.06, 2), slateArmorMat);
         rib.position.set(0, 0.72, 0.04);
         rib.rotation.x = 0.34;
         rib.castShadow = true;
         legGrp.add(rib);
 
-        // Recessed dark vertical spine channel + metallic lock-tab badge on outer face
         const spine = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.06, 0.1), darkCarbonMat);
         spine.position.set(0, 0.72, -0.22);
         spine.rotation.x = 0.34;
@@ -22610,16 +23680,16 @@ export class WorldRenderer {
         group.add(legGrp);
       }
 
-      // 4. Sloped armor wall faceplates + Glowing Bio-Teal Capacitor Status Vent Bays (-X, +X, -Z)
-      const wallSlope = Math.atan2(0.61, plinthH); // ~0.438 rad
-      const wallMidDist = (5.1 + 3.88) * 0.25 + 0.02; // ~2.265m
+      // 4. Sloped armor wall faceplates + Glowing Capacitor Status Vent Bays (-X, +X, -Z)
+      const wallSlope = Math.atan2(0.61, plinthH);
+      const wallMidDist = (5.1 + 3.88) * 0.25 + 0.02;
       const wallMidY = 0.28 + plinthH * 0.5;
       const wallSlantH = Math.hypot(0.61, plinthH) - 0.08;
 
       const ventSides: Array<[number, number, number]> = [
-        [-wallMidDist, 0, -Math.PI / 2], // -X face (Hero 3/4 left face!)
+        [-wallMidDist, 0, -Math.PI / 2], // -X face
         [wallMidDist, 0, Math.PI / 2],   // +X face
-        [0, -wallMidDist, Math.PI],      // -Z face
+        [0, -wallMidDist, Math.PI],      // -Z front face
       ];
       for (const [ox, oz, ry] of ventSides) {
         const sideGrp = new THREE.Group();
@@ -22630,23 +23700,20 @@ export class WorldRenderer {
         plate.rotation.x = -wallSlope;
         sideGrp.add(plate);
 
-        // Recessed Bio-Teal illuminated louvered capacitor vent housing (clean depth separation, zero z-fighting)
         const ventPivot = new THREE.Group();
         ventPivot.rotation.x = -wallSlope;
         ventPivot.position.set(0, -0.04, 0.055);
 
         const ventFrame = new THREE.Mesh(createRoundedBoxGeometry(1.54, 0.72, 0.1, 0.04, 2), darkCarbonMat);
         ventPivot.add(ventFrame);
-        const ventGlowBack = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.5, 0.02), bioGlowMat);
+        const ventGlowBack = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.5, 0.02), ventGlowMat);
         ventGlowBack.position.set(0, 0, 0.062);
         ventPivot.add(ventGlowBack);
-        // Horizontal dark cooling louver slats sitting cleanly proud of the glowing capacitor core
         for (let li = -2; li <= 2; li++) {
           const slat = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.042, 0.04), darkCarbonMat);
           slat.position.set(0, li * 0.092, 0.092);
           ventPivot.add(slat);
         }
-        // Vertical outer trim posts framing the louver slats cleanly
         for (const vx of [-0.68, 0.68]) {
           const vPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.06), darkCarbonMat);
           vPost.position.set(vx, 0, 0.085);
@@ -22656,7 +23723,7 @@ export class WorldRenderer {
         group.add(sideGrp);
       }
 
-      // Rear (+Z) armor wall framing the centered conveyor belt intake
+      // Rear (+Z) armor wall framing the centered uniform conveyor belt intake
       const rearWallGrp = new THREE.Group();
       rearWallGrp.position.set(cx, wallMidY, cz + wallMidDist);
       const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(2.58, wallSlantH, 0.04), plinthRearMat);
@@ -22664,41 +23731,20 @@ export class WorldRenderer {
       rearWallGrp.add(rearPlate);
       group.add(rearWallGrp);
 
-      // 5. Centered Rear (+Z) Signal Orange Conveyor Belt Ordnance Intake Chute (lx=1 -> x=2.0, z=4.55..4.95)
-      const chuteGrp = new THREE.Group();
-      chuteGrp.position.set(cx, 0, 4.46);
-      const chuteBody = new THREE.Mesh(createRoundedBoxGeometry(1.66, 1.24, 0.86, 0.07, 2), darkCarbonMat);
-      chuteBody.position.set(0, 0.84, -0.08);
-      chuteBody.castShadow = true;
-      chuteGrp.add(chuteBody);
-      // Sloped armored fairing hood tying chute into sloped plinth wall
-      const chuteHood = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.28, 0.56), slateArmorMat);
-      chuteHood.position.set(0, 1.44, -0.34);
-      chuteHood.rotation.x = 0.42;
-      chuteGrp.add(chuteHood);
-      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.92, 0.72), deepVoidMat);
-      chuteVoid.position.set(0, 0.84, 0.06);
-      chuteGrp.add(chuteVoid);
-      // Bold Signal Orange (#f97316) chamfered U-collar bezel
-      const chuteTop = new THREE.Mesh(createRoundedBoxGeometry(1.52, 0.14, 0.24, 0.04, 2), orangeMat);
-      chuteTop.position.set(0, 1.36, 0.32);
-      chuteGrp.add(chuteTop);
-      const chuteBot = new THREE.Mesh(createRoundedBoxGeometry(1.52, 0.12, 0.24, 0.04, 2), orangeMat);
-      chuteBot.position.set(0, 0.34, 0.32);
-      chuteGrp.add(chuteBot);
-      for (const sx of [-0.69, 0.69]) {
-        const chuteSide = new THREE.Mesh(createRoundedBoxGeometry(0.15, 1.12, 0.24, 0.04, 2), orangeMat);
-        chuteSide.position.set(sx, 0.85, 0.32);
-        chuteGrp.add(chuteSide);
-      }
-      // Internal chrome transfer roller
-      const chuteRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.22, 12), steelMat);
-      chuteRoller.rotation.z = Math.PI / 2;
-      chuteRoller.position.set(0, 0.54, 0.24);
-      chuteGrp.add(chuteRoller);
-      group.add(chuteGrp);
+      // 5. Armored Rear Ordnance-Feed Riser Bay seamlessly anchoring the uniform game belt port at (lx=1 -> x=2.0, z=4.86..5.04)
+      const riserBay = new THREE.Mesh(createRoundedBoxGeometry(1.64, 1.48, 0.86, 0.06, 2), darkCarbonMat);
+      riserBay.position.set(cx, 0.96, 4.38);
+      riserBay.castShadow = true;
+      riserBay.receiveShadow = true;
+      group.add(riserBay);
 
-      // 6. Upper Bunker Deck Cap with Glowing Bio-Teal Perimeter Accent Strips & Lock-Tabs (y = 1.56..1.76m)
+      const riserHood = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.26, 0.56), slateArmorMat);
+      riserHood.position.set(cx, 1.56, 4.02);
+      riserHood.rotation.x = 0.36;
+      riserHood.castShadow = true;
+      group.add(riserHood);
+
+      // 6. Upper Bunker Deck Cap with Glowing Perimeter Accent Strips (y = 1.56..1.70m)
       const topDeck = new THREE.Mesh(
         createChamferedFrustumGeometry(3.84, 3.84, 3.6, 3.6, 0.14, 0.76, 0.72),
         darkCarbonMat
@@ -22706,7 +23752,6 @@ export class WorldRenderer {
       topDeck.position.set(cx, 1.56, cz);
       group.add(topDeck);
 
-      // Crisp glowing Bio-Teal edge accent light bars along the 4 deck edges
       const deckStripOffsets: Array<[number, number, number]> = [
         [0, -1.86, 0],
         [0, 1.86, 0],
@@ -22714,11 +23759,22 @@ export class WorldRenderer {
         [1.86, 0, Math.PI / 2],
       ];
       for (const [dx, dz, ry] of deckStripOffsets) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.055, 0.06), bioGlowMat);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.055, 0.06), ventGlowMat);
         strip.position.set(cx + dx, 1.62, cz + dz);
         strip.rotation.y = ry;
         group.add(strip);
       }
+
+      // Grounded cantilevered dark-steel corner power terminal boss + Marathon power terminal at exact getPowerPinPos (ox=-1.48, oz=+1.48, y=2.48)
+      const termBoss = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.26, 0.46, 0.04, 2), darkCarbonMat);
+      termBoss.position.set(cx - 1.48, 1.52, cz + 1.48);
+      termBoss.castShadow = true;
+      group.add(termBoss);
+      const termBrace = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.38), gunmetalMat);
+      termBrace.position.set(cx - 1.38, 1.36, cz + 1.38);
+      termBrace.rotation.set(-0.32, Math.PI * 0.75, 0);
+      group.add(termBrace);
+      this.addMarathonPowerTerminal(group, cx - 1.48, 1.62, cz + 1.48, 2.48, glowHex, 0.92);
 
       // 7. Heavy Machined Precision Slewing Bearing Ring & Turntable Collar (y = 1.68..2.34m)
       const slewFlange = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.68, 0.18, 28), darkCarbonMat);
@@ -22735,66 +23791,42 @@ export class WorldRenderer {
       slewCrown.castShadow = true;
       group.add(slewCrown);
 
-      // 8. Rotating Heavy Electromagnetic Railgun Head (dynamic pivot at y = 2.34m, barrels point +Z!)
+      // 8. Articulated Heavy Electromagnetic Railgun Head (`headPivot` at y = 2.34m, initialized facing -Z FRONT via rotation.y = Math.PI!)
       const headPivot = new THREE.Group();
       headPivot.position.set(cx, 2.34, cz);
+      headPivot.rotation.y = Math.PI; // Railgun points FORWARD (-Z) away from rear belt port at rest/placement/preview!
       headPivot.userData.dynamic = true;
 
-      // Dark matte-carbon yoke cradle & trunnion base
-      const yokeBase = new THREE.Mesh(createChamferedFrustumGeometry(2.08, 2.38, 1.88, 2.12, 0.42, 0.24, 0.2), darkCarbonMat);
+      // Dark matte-carbon yoke cradle & recessed inner trunnion stanchions (keeps white cheek DT-02 plates 100% unobstructed!)
+      const yokeBase = new THREE.Mesh(createChamferedFrustumGeometry(2.64, 2.38, 2.54, 2.12, 0.44, 0.24, 0.2), darkCarbonMat);
       yokeBase.position.set(0, 0, -0.18);
       yokeBase.castShadow = true;
       headPivot.add(yokeBase);
 
-      // Central matte-carbon breech block housing the rail accelerator core
-      const coreBreech = new THREE.Mesh(createRoundedBoxGeometry(1.16, 1.24, 2.32, 0.08, 2), gunmetalMat);
-      coreBreech.position.set(0, 0.92, -0.22);
-      coreBreech.castShadow = true;
-      headPivot.add(coreBreech);
-
-      // Twin sculpted glossy Chalk-White ceramic armored breech cheek pods ("DT-02 + CYBERACME // RAIL")
       for (const sx of [-1, 1]) {
-        const cheekGrp = new THREE.Group();
-        cheekGrp.position.set(sx * 0.86, 0.96, -0.28);
+        // Internal load-bearing trunnion stanchions rising cleanly into central breech cradle
+        const innerStanchion = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.78, 0.76, 0.04, 2), darkCarbonMat);
+        innerStanchion.position.set(sx * 0.54, 0.72, -0.1);
+        innerStanchion.castShadow = true;
+        headPivot.add(innerStanchion);
 
-        // Main angular chalk-white ceramic armor housing
-        const cheekShell = new THREE.Mesh(createRoundedBoxGeometry(0.62, 1.28, 2.28, 0.09, 2), chalkMat);
-        cheekShell.castShadow = true;
-        cheekShell.receiveShadow = true;
-        cheekGrp.add(cheekShell);
+        // Sleek low-profile outer cradle bolster hugging the lower cheek seam cleanly below the DT-02 stencil plate
+        const outerBolster = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.26, 0.94, 0.04, 2), darkCarbonMat);
+        outerBolster.position.set(sx * 1.24, 0.42, -0.14);
+        outerBolster.castShadow = true;
+        headPivot.add(outerBolster);
 
-        // Sloped forward nose bevel on each cheek shroud
-        const cheekNose = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.96, 0.56, 0.06, 2), chalkMat);
-        cheekNose.position.set(-sx * 0.04, -0.06, 1.16);
-        cheekNose.rotation.x = 0.28;
-        cheekGrp.add(cheekNose);
-
-        // Outer Swiss stencil graphic plate ("DT-02 + CYBERACME // RAIL")
-        const stencilPlate = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.06, 1.72), breechCheekMat);
-        stencilPlate.position.set(sx * 0.315, 0.02, -0.04);
-        cheekGrp.add(stencilPlate);
-
-        // Dark recessed rear cooling louvers cleanly positioned behind the cheek stencil plaque
-        for (let vi = 0; vi < 4; vi++) {
-          const vent = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.055), darkCarbonMat);
-          vent.position.set(sx * 0.31, -0.44, -0.96 + vi * 0.11);
-          cheekGrp.add(vent);
-        }
-        headPivot.add(cheekGrp);
+        const bolsterRail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.74), gunmetalMat);
+        bolsterRail.position.set(sx * 1.33, 0.44, -0.14);
+        headPivot.add(bolsterRail);
       }
 
-      // Glossy Chalk-White upper bridge arch / overhead recoil spine connecting both cheeks
-      const topArch = new THREE.Mesh(createRoundedBoxGeometry(1.88, 0.34, 1.98, 0.07, 2), chalkMat);
-      topArch.position.set(0, 1.66, -0.24);
-      topArch.castShadow = true;
-      headPivot.add(topArch);
+      const trunnionAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.56, 16), steelMat);
+      trunnionAxle.rotation.z = Math.PI / 2;
+      trunnionAxle.position.set(0, 1.12, -0.1);
+      headPivot.add(trunnionAxle);
 
-      // Dark carbon central dorsal cooling spine & carry handle rail
-      const dorsalSpine = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.16, 1.62, 0.04, 2), darkCarbonMat);
-      dorsalSpine.position.set(0, 1.84, -0.18);
-      headPivot.add(dorsalSpine);
-
-      // Rear twin cylindrical high-voltage capacitor canisters with glowing Bio-Teal charge end-caps
+      // Rear twin cylindrical high-voltage capacitor canisters mounted on yoke rear (visible charge/discharge!)
       for (const cxOff of [-0.46, 0.46]) {
         const capDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.92, 16), gunmetalMat);
         capDrum.rotation.x = Math.PI / 2;
@@ -22802,117 +23834,273 @@ export class WorldRenderer {
         capDrum.castShadow = true;
         headPivot.add(capDrum);
 
-        const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.14, 16), chalkMat);
+        const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.14, 16), cowlMat);
         capBand.rotation.x = Math.PI / 2;
         capBand.position.set(cxOff, 1.04, -1.58);
         headPivot.add(capBand);
 
-        const capGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), bioGlowMat);
+        const capGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), capGlowMat);
         capGlow.rotation.x = Math.PI / 2;
         capGlow.position.set(cxOff, 1.04, -2.18);
         headPivot.add(capGlow);
       }
 
-      // Vertical telemetry whip antenna rising from rear-left cheek (matches Page 3 Hero/Rear silhouette!)
-      const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.18, 10), darkCarbonMat);
-      antBase.position.set(-0.92, 1.72, -1.08);
-      headPivot.add(antBase);
-      const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.86, 8), darkCarbonMat);
-      antMast.position.set(-0.92, 2.2, -1.08);
+      // Visible brushed-steel vertical telemetry whip antenna mounted on rear-left yoke pod (clear of side DT-02 decals!)
+      const antPod = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.42, 0.32, 0.04, 2), darkCarbonMat);
+      antPod.position.set(-1.14, 0.36, -1.36);
+      antPod.castShadow = true;
+      headPivot.add(antPod);
+      const antCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, 0.16, 10), gunmetalMat);
+      antCollar.position.set(-1.14, 0.62, -1.4);
+      headPivot.add(antCollar);
+      const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.036, 1.72, 8), steelMat);
+      antMast.position.set(-1.14, 1.52, -1.4);
       headPivot.add(antMast);
-      const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), bioGlowMat);
-      antTip.position.set(-0.92, 2.64, -1.08);
+      const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), opticMat);
+      antTip.position.set(-1.14, 2.39, -1.4);
       headPivot.add(antTip);
 
-      // 9. Iconic Long Stacked Electromagnetic Railgun Accelerator Assembly (z = +0.55..+4.15m pointing +Z!)
-      // Upper & Lower glossy Chalk-White outer ceramic rail shrouds
-      const upperShroud = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.34, 3.35, 0.05, 2), chalkMat);
-      upperShroud.position.set(0, 1.38, 2.38);
+      // 9. Elevation Pitch Trunnion (`gunPivot` at y=1.12, z=-0.10) + Breech Assembly + Recoiling `barrelSlide`!
+      const gunPivot = new THREE.Group();
+      gunPivot.position.set(0, 1.12, -0.1);
+      gunPivot.userData.dynamic = true;
+      headPivot.add(gunPivot);
+
+      // Central matte-carbon breech block housing the rail accelerator core
+      const coreBreech = new THREE.Mesh(createRoundedBoxGeometry(1.16, 1.24, 2.32, 0.08, 2), gunmetalMat);
+      coreBreech.position.set(0, -0.1, -0.12);
+      coreBreech.castShadow = true;
+      gunPivot.add(coreBreech);
+
+      // Twin sculpted glossy Chalk-White (player) / Cobalt (UESC) ceramic armored breech cheek pods
+      for (const sx of [-1, 1]) {
+        const cheekGrp = new THREE.Group();
+        cheekGrp.position.set(sx * 0.86, -0.06, -0.18);
+
+        const cheekShell = new THREE.Mesh(createRoundedBoxGeometry(0.62, 1.28, 2.28, 0.09, 2), cowlMat);
+        cheekShell.castShadow = true;
+        cheekShell.receiveShadow = true;
+        cheekGrp.add(cheekShell);
+
+        const cheekNose = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.96, 0.56, 0.06, 2), cowlMat);
+        cheekNose.position.set(-sx * 0.04, -0.06, 1.16);
+        cheekNose.rotation.x = 0.28;
+        cheekGrp.add(cheekNose);
+
+        if (!isUesc) {
+          const stencilPlate = new THREE.Mesh(new THREE.BoxGeometry(0.026, 1.02, 1.6), breechCheekMat);
+          stencilPlate.position.set(sx * 0.313, 0.06, 0.06);
+          cheekGrp.add(stencilPlate);
+        }
+
+        for (let vi = 0; vi < 4; vi++) {
+          const vent = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.052), darkCarbonMat);
+          vent.position.set(sx * 0.31, -0.46, -1.02 + vi * 0.085);
+          cheekGrp.add(vent);
+        }
+        gunPivot.add(cheekGrp);
+
+        // Stationary machined steel hydraulic recoil guide rails flanking the breech opening
+        const guideRail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 1.15), steelMat);
+        guideRail.position.set(sx * 0.39, -0.01, 0.85);
+        gunPivot.add(guideRail);
+      }
+
+      // Upper bridge arch & dark carbon dorsal cooling spine
+      const topArch = new THREE.Mesh(createRoundedBoxGeometry(1.88, 0.34, 1.98, 0.07, 2), cowlMat);
+      topArch.position.set(0, 0.64, -0.14);
+      topArch.castShadow = true;
+      gunPivot.add(topArch);
+
+      const dorsalSpine = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.16, 1.62, 0.04, 2), darkCarbonMat);
+      dorsalSpine.position.set(0, 0.82, -0.08);
+      gunPivot.add(dorsalSpine);
+
+      // 10. Heavy Hydraulic Recoiling Electromagnetic Railgun Accelerator Carriage (`barrelSlide`)
+      const barrelSlide = new THREE.Group();
+      barrelSlide.userData.dynamic = true;
+      gunPivot.add(barrelSlide);
+
+      const upperShroud = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.34, 3.35, 0.05, 2), cowlMat);
+      upperShroud.position.set(0, 0.36, 2.48);
       upperShroud.castShadow = true;
-      headPivot.add(upperShroud);
+      barrelSlide.add(upperShroud);
 
-      const lowerShroud = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.28, 3.25, 0.05, 2), chalkMat);
-      lowerShroud.position.set(0, 0.64, 2.32);
+      const lowerShroud = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.28, 3.25, 0.05, 2), cowlMat);
+      lowerShroud.position.set(0, -0.38, 2.42);
       lowerShroud.castShadow = true;
-      headPivot.add(lowerShroud);
+      barrelSlide.add(lowerShroud);
 
-      // Dark carbon heavy side rail clamp frames & muzzle cooling vent hashes
       for (const sx of [-1, 1]) {
         const sideRailBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 3.12), darkCarbonMat);
-        sideRailBar.position.set(sx * 0.32, 1.34, 2.34);
-        headPivot.add(sideRailBar);
+        sideRailBar.position.set(sx * 0.32, 0.32, 2.44);
+        barrelSlide.add(sideRailBar);
 
         const lowerRailBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 3.02), darkCarbonMat);
-        lowerRailBar.position.set(sx * 0.31, 0.68, 2.28);
-        headPivot.add(lowerRailBar);
+        lowerRailBar.position.set(sx * 0.31, -0.34, 2.38);
+        barrelSlide.add(lowerRailBar);
 
-        // Twin glowing Bio-Teal / Electric Cyan electromagnetic accelerator coil rails along the open channel!
-        const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.16, 3.18), cyanRailGlowMat);
-        railGlow.position.set(sx * 0.26, 1.01, 2.36);
-        headPivot.add(railGlow);
+        const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.16, 3.18), railGlowMat);
+        railGlow.position.set(sx * 0.26, -0.01, 2.46);
+        barrelSlide.add(railGlow);
 
-        // Precision machined muzzle fork tips
         const muzzleFork = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.88, 0.24, 0.03, 2), gunmetalMat);
-        muzzleFork.position.set(sx * 0.26, 1.01, 4.02);
-        headPivot.add(muzzleFork);
+        muzzleFork.position.set(sx * 0.26, -0.01, 4.12);
+        barrelSlide.add(muzzleFork);
       }
 
-      // Dark central electromagnetic accelerator bore core + glowing interior flux strip
       const railCoreSpine = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 3.1), darkCarbonMat);
-      railCoreSpine.position.set(0, 1.01, 2.22);
-      headPivot.add(railCoreSpine);
+      railCoreSpine.position.set(0, -0.01, 2.32);
+      barrelSlide.add(railCoreSpine);
 
-      // Machined steel electromagnetic coil ribs spaced down the barrel length
+      // 5 Sequential Electromagnetic Accelerator Coil Rings (light up breech -> muzzle during pre-fire charge!)
+      const coilMats: THREE.MeshStandardMaterial[] = [];
       for (let ci = 0; ci < 5; ci++) {
+        const czCoil = 1.22 + ci * 0.62;
         const coilRib = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, 0.12), gunmetalMat);
-        coilRib.position.set(0, 1.48, 1.12 + ci * 0.62);
-        headPivot.add(coilRib);
+        coilRib.position.set(0, 0.46, czCoil);
+        barrelSlide.add(coilRib);
+
+        const cm = new THREE.MeshStandardMaterial({
+          color: railHex,
+          emissive: glowHex,
+          emissiveIntensity: 0.9,
+          roughness: 0.16,
+        });
+        coilMats.push(cm);
+
+        const upperBand = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 0.06), cm);
+        upperBand.position.set(0, 0.46, czCoil);
+        barrelSlide.add(upperBand);
+
+        const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.045, 0.06), cm);
+        lowerBand.position.set(0, -0.49, czCoil);
+        barrelSlide.add(lowerBand);
       }
 
-      // Glowing Bio-Teal front railgun targeting optic / status LED
-      const railLed = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, 0.14, 0.14),
-        new THREE.MeshStandardMaterial({
-          color: '#22ebd0',
-          emissive: MARATHON_PALETTE.bioTeal,
-          emissiveIntensity: 2.0,
-          roughness: 0.18,
-        })
-      );
-      railLed.position.set(0, 1.01, 3.82);
-      headPivot.add(railLed);
+      // Front railgun targeting optic / status LED
+      const railLed = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.14), opticMat);
+      railLed.position.set(0, -0.01, 3.92);
+      barrelSlide.add(railLed);
       led = railLed;
 
-      // Insulated power terminal post mounted on stationary rear-left bunker plinth deck (matches getPowerPinPos ox=-1.48, oz=+1.48, y=2.48)
-      this.addMarathonPowerTerminal(group, cx - 1.48, 1.56, cz + 1.48, 2.48, MARATHON_PALETTE.bioTeal, 0.92);
+      // Exact 3D muzzle tip anchor & expanding 3D electromagnetic discharge shockwave blast group
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.position.set(0, -0.01, 4.22);
+      barrelSlide.add(muzzleAnchor);
+
+      const muzzleBlastGroup = new THREE.Group();
+      muzzleBlastGroup.position.set(0, -0.01, 4.26);
+      muzzleBlastGroup.visible = false;
+
+      const blastMat = new THREE.MeshBasicMaterial({
+        color: railHex,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const shockMat = new THREE.MeshBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const blastCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 10, 10),
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      muzzleBlastGroup.add(blastCore);
+
+      const blastConeGeo = new THREE.ConeGeometry(0.32, 1.9, 12, 1, true);
+      blastConeGeo.rotateX(Math.PI / 2);
+      blastConeGeo.translate(0, 0, 0.95);
+      const blastCone = new THREE.Mesh(blastConeGeo, blastMat);
+      muzzleBlastGroup.add(blastCone);
+
+      const shockRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 24), shockMat);
+      muzzleBlastGroup.add(shockRing);
+      barrelSlide.add(muzzleBlastGroup);
 
       group.add(headPivot);
       animPart = headPivot;
+      group.userData.railTurretRig = {
+        headPivot,
+        gunPivot,
+        barrelSlide,
+        muzzleAnchor,
+        muzzleBlastGroup,
+        blastCone,
+        shockRing,
+        blastMat,
+        shockMat,
+        railGlowMat,
+        capGlowMat,
+        ventGlowMat,
+        opticMat,
+        coilMats,
+        isUesc,
+      };
     } else if (type === 'radar_tower') {
       // =========================================================================
-      // WAR-EFFORT ASSET 03/15: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~12.5m tall
+      // WAR-EFFORT ASSET 03/15: TACTICAL RADAR TOWER (RD-01) — 3×3 footprint, ~13.0m tall
       // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 4)
       // Local X: [-1.0..+5.0] (cx = +2.0), Local Z: [-1.0..+5.0] (cz = +2.0)
       // =========================================================================
       const cx = 2.0;
       const cz = 2.0;
+      const isUesc = teamId === 'uesc';
+      const glowHex = isUesc ? '#ff2a55' : MARATHON_PALETTE.bioTeal;
+      const railHex = isUesc ? '#ff4b72' : '#22ebd0';
 
       const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1b222c', roughness: 0.48, metalness: 0.58 });
-      const slateMat = new THREE.MeshStandardMaterial({ color: '#303946', roughness: 0.44, metalness: 0.46 });
+      const slateMat = new THREE.MeshStandardMaterial({ color: isUesc ? '#222b3a' : '#303946', roughness: 0.44, metalness: 0.46 });
       const trussSteelMat = new THREE.MeshStandardMaterial({ color: '#262f3b', roughness: 0.38, metalness: 0.7 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.24, metalness: 0.12 });
-      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.3, metalness: 0.16 });
-      const tealGlowMat = new THREE.MeshStandardMaterial({
-        color: '#22ebd0',
-        emissive: MARATHON_PALETTE.bioTeal,
+      const brushedSteelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.28, metalness: 0.8 });
+      const chalkMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#183cd8' : MARATHON_PALETTE.chalkWhite,
+        roughness: 0.24,
+        metalness: isUesc ? 0.24 : 0.12,
+      });
+      const collarMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? MARATHON_PALETTE.crimson : MARATHON_PALETTE.acidLime,
+        roughness: 0.3,
+        metalness: 0.16,
+      });
+      const coreGlowMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
+        emissiveIntensity: 1.85,
+        roughness: 0.18,
+      });
+      const hornGlowMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
+        emissiveIntensity: 2.0,
+        roughness: 0.16,
+      });
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: railHex,
+        emissive: glowHex,
         emissiveIntensity: 1.9,
         roughness: 0.18,
       });
-      const bunkerFaceMat = new THREE.MeshStandardMaterial({
-        map: createRD01BunkerFaceTexture(),
-        roughness: 0.42,
-        metalness: 0.34,
-      });
+      const bunkerFaceMat = isUesc
+        ? new THREE.MeshStandardMaterial({ color: '#1e2736', roughness: 0.42, metalness: 0.4 })
+        : new THREE.MeshStandardMaterial({
+            map: createRD01BunkerFaceTexture(),
+            roughness: 0.42,
+            metalness: 0.34,
+          });
 
       // Helper to place a crisp 3D steel truss strut between any two exact points
       const addStrut = (
@@ -22933,9 +24121,9 @@ export class WorldRenderer {
         parent.add(cyl);
       };
 
-      // 1. Armored Telemetry Server Bunker Base (y = 0.00..2.74m)
+      // 1. Armored Telemetry Server Bunker Base (y = 0.00..2.76m)
       const baseFoot = new THREE.Mesh(
-        createChamferedFrustumGeometry(5.26, 5.26, 5.0, 5.0, 0.28, 0.46, 0.42),
+        createChamferedFrustumGeometry(5.36, 5.36, 5.1, 5.1, 0.28, 0.46, 0.42),
         darkCarbonMat
       );
       baseFoot.position.set(cx, 0, cz);
@@ -22959,48 +24147,98 @@ export class WorldRenderer {
       bunkerRoof.position.set(cx, 2.54, cz);
       group.add(bunkerRoof);
 
-      // Front (+Z) & Rear (-Z) crisp Swiss stencil bunker faceplates ("RD-01 + CYBERACME // RECON")
+      // Front (-Z) & Rear (+Z) sloped Swiss stencil bunker faceplates matching bunkerCore taper (zero Z-clipping!)
+      const wallSlope = Math.atan2((4.84 - 4.62) * 0.5, 2.26);
       for (const sz of [-1, 1]) {
-        const facePlate = new THREE.Mesh(new THREE.BoxGeometry(3.72, 2.02, 0.06), bunkerFaceMat);
-        facePlate.position.set(cx, 1.4, cz + sz * 2.38);
-        if (sz < 0) facePlate.rotation.y = Math.PI;
-        group.add(facePlate);
+        const faceGrp = new THREE.Group();
+        faceGrp.position.set(cx, 1.41, cz + sz * 2.372);
+        faceGrp.rotation.x = -sz * wallSlope;
 
-        // Upper recessed Bio-Teal telemetry indicator strip on bunker crown
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.1, 0.08), tealGlowMat);
-        bar.position.set(cx, 2.52, cz + sz * 2.32);
+        const faceBezel = new THREE.Mesh(new THREE.BoxGeometry(3.86, 2.12, 0.05), darkCarbonMat);
+        faceGrp.add(faceBezel);
+
+        const facePlate = new THREE.Mesh(new THREE.BoxGeometry(3.72, 1.98, 0.04), bunkerFaceMat);
+        facePlate.position.set(0, 0, sz * 0.022);
+        if (sz < 0) facePlate.rotation.y = Math.PI;
+        faceGrp.add(facePlate);
+        group.add(faceGrp);
+
+        // Upper recessed Bio-Teal telemetry indicator strip mounted flush into bunker roof rim bezel
+        const barBezel = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.16, 0.1), darkCarbonMat);
+        barBezel.position.set(cx, 2.62, cz + sz * 2.22);
+        group.add(barBezel);
+
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.06), coreGlowMat);
+        bar.position.set(cx, 2.62, cz + sz * 2.255);
         group.add(bar);
-        if (sz === 1) led = bar;
+        if (sz === -1) led = bar;
       }
 
-      // Left (-X) & Right (+X) flanks: 3 glossy Chalk-White vertical modular server blade pods!
+      // Left (-X) & Right (+X) flanks: Grounded Armored Server Rack Bays housing 3 Chalk-White server blades!
       for (const sx of [-1, 1]) {
-        // Recessed dark bay trim frame
-        const bayTrim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.08, 3.68), darkCarbonMat);
-        bayTrim.position.set(cx + sx * 2.36, 1.38, cz);
-        group.add(bayTrim);
+        // Recessed dark bay backing, solid bottom plinth shelf, overhanging top canopy hood & end-cheeks
+        const bayBack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.02, 3.68), darkCarbonMat);
+        bayBack.position.set(cx + sx * 2.32, 1.32, cz);
+        group.add(bayBack);
+
+        const bayShelf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.22, 3.84), darkCarbonMat);
+        bayShelf.position.set(cx + sx * 2.5, 0.34, cz);
+        bayShelf.castShadow = true;
+        bayShelf.receiveShadow = true;
+        group.add(bayShelf);
+
+        const bayHood = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 3.84), darkCarbonMat);
+        bayHood.position.set(cx + sx * 2.48, 2.24, cz);
+        bayHood.castShadow = true;
+        group.add(bayHood);
+
+        for (const ez of [-1.85, 1.85]) {
+          const endCheek = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.88, 0.14), darkCarbonMat);
+          endCheek.position.set(cx + sx * 2.47, 1.29, cz + ez);
+          group.add(endCheek);
+        }
 
         for (const bz of [-1.08, 0, 1.08]) {
-          // Sculpted chalk-white server cabinet blade module
-          const blade = new THREE.Mesh(createRoundedBoxGeometry(0.46, 1.72, 0.88, 0.08, 2), chalkMat);
-          blade.position.set(cx + sx * 2.46, 1.24, cz + bz);
+          // Sculpted Chalk-White (or UESC Cobalt) server cabinet blade module seated squarely on bayShelf
+          const blade = new THREE.Mesh(createRoundedBoxGeometry(0.44, 1.66, 0.88, 0.07, 2), chalkMat);
+          blade.position.set(cx + sx * 2.47, 1.28, cz + bz);
           blade.castShadow = true;
           blade.receiveShadow = true;
           group.add(blade);
 
-          // Fine dark vertical service seam + glowing Bio-Teal status pill on upper shoulder
-          const bladeSeam = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.18, 0.04), darkCarbonMat);
-          bladeSeam.position.set(cx + sx * 2.68, 1.18, cz + bz);
+          // Crisp vertical dark service seam & bottom pull-bar across all 3 blades
+          const bladeSeam = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.18, 0.065), darkCarbonMat);
+          bladeSeam.position.set(cx + sx * 2.685, 1.24, cz + bz);
           group.add(bladeSeam);
 
-          const bladeLed = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.42), tealGlowMat);
-          bladeLed.position.set(cx + sx * 2.42, 2.32, cz + bz);
+          const pullBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.44), trussSteelMat);
+          pullBar.position.set(cx + sx * 2.68, 0.56, cz + bz);
+          group.add(pullBar);
+
+          // Glowing status pill recessed cleanly on outer face of upper bay canopy hood (100% unobstructed)
+          const bladeLed = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.48), coreGlowMat);
+          bladeLed.position.set(cx + sx * 2.7, 2.24, cz + bz);
           group.add(bladeLed);
         }
       }
 
-      // 2. Three-Stage Tapered Matte-Carbon Steel Lattice Mast (y = 2.74..10.30m)
-      // Base mount pedestal collar on bunker roof
+      // Grounded power terminal junction plinth + armored conduit on rear-left bunker roof (exact getPowerPinPos: ox=-1.62, oz=+1.62, y=3.78)
+      const termPlinth = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.16, 0.54, 0.04, 2), darkCarbonMat);
+      termPlinth.position.set(cx - 1.62, 2.78, cz + 1.62);
+      termPlinth.castShadow = true;
+      group.add(termPlinth);
+      this.addMarathonPowerTerminal(group, cx - 1.62, 2.82, cz + 1.62, 3.78, glowHex, 0.96);
+
+      const powerConduitCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(cx - 1.62, 2.86, cz + 1.62),
+        new THREE.Vector3(cx - 1.3, 2.88, cz + 1.28),
+        new THREE.Vector3(cx - 0.95, 2.88, cz + 0.95),
+      ]);
+      const powerConduit = new THREE.Mesh(new THREE.TubeGeometry(powerConduitCurve, 10, 0.065, 8, false), darkCarbonMat);
+      powerConduit.castShadow = true;
+      group.add(powerConduit);
+
+      // 2. Three-Stage Tapered Matte-Carbon Steel Lattice Mast (y = 2.74..10.42m)
       const mastMount = new THREE.Mesh(
         createChamferedFrustumGeometry(2.42, 2.42, 2.08, 2.08, 0.3, 0.24, 0.2),
         darkCarbonMat
@@ -23017,7 +24255,14 @@ export class WorldRenderer {
         [-1, 1],
       ];
 
-      // 4 continuous tapered steel corner legs + 3 full bays of crisp X-bracing struts
+      // 4 bolted corner steel anchor shoes tying lattice legs into mastMount
+      for (const [sx, sz] of cornerSigns) {
+        const legShoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), darkCarbonMat);
+        legShoe.position.set(cx + sx * 0.92, 3.0, cz + sz * 0.92);
+        group.add(legShoe);
+      }
+
+      // 4 continuous tapered steel corner legs + 3 full bays of crisp double X-bracing struts
       for (let bi = 0; bi < 3; bi++) {
         const y0 = bayYs[bi];
         const y1 = bayYs[bi + 1];
@@ -23033,48 +24278,55 @@ export class WorldRenderer {
           const p10 = new THREE.Vector3(cx + sx1 * h0, y0, cz + sz1 * h0);
           const p11 = new THREE.Vector3(cx + sx1 * h1, y1, cz + sz1 * h1);
 
-          // Primary corner leg beam
           addStrut(group, p00, p01, 0.095, trussSteelMat, 8);
-          // Crisp double X-bracing (split each bay into 2 stacked X-frames for sleek aerospace density)
           const pm0 = new THREE.Vector3().lerpVectors(p00, p01, 0.5);
           const pm1 = new THREE.Vector3().lerpVectors(p10, p11, 0.5);
-          // Horizontal mid-bay crossbar
           addStrut(group, pm0, pm1, 0.042, trussSteelMat, 6);
-          // Lower half X
           addStrut(group, p00, pm1, 0.045, trussSteelMat, 6);
           addStrut(group, p10, pm0, 0.045, trussSteelMat, 6);
-          // Upper half X
           addStrut(group, pm0, p11, 0.045, trussSteelMat, 6);
           addStrut(group, pm1, p01, 0.045, trussSteelMat, 6);
         }
       }
 
-      // 3 Bold Acid-Lime (#b8e617) Horizontal Structural Collar Brace Rings (y = 5.42, 7.86, 10.22m)
+      // 3 Bold Acid-Lime (or UESC Crimson) Horizontal Structural Collar Brace Rings (y = 5.42, 7.86, 10.22m)
       const collarSpecs: Array<[number, number, number]> = [
         [5.42, 1.72, 0.24],
         [7.86, 1.44, 0.22],
         [10.22, 1.24, 0.26],
       ];
       for (const [ry, span, thick] of collarSpecs) {
-        // Hollow 4-bar Acid-Lime rectangular collar frame wrapping cleanly around the lattice
         const barW = 0.16;
         for (const sz of [-1, 1]) {
-          const barZ = new THREE.Mesh(new THREE.BoxGeometry(span, thick, barW), limeMat);
+          const barZ = new THREE.Mesh(new THREE.BoxGeometry(span, thick, barW), collarMat);
           barZ.position.set(cx, ry, cz + sz * (span * 0.5 - barW * 0.5));
           barZ.castShadow = true;
           group.add(barZ);
         }
         for (const sx of [-1, 1]) {
-          const barX = new THREE.Mesh(new THREE.BoxGeometry(barW, thick, span - barW * 2), limeMat);
+          const barX = new THREE.Mesh(new THREE.BoxGeometry(barW, thick, span - barW * 2), collarMat);
           barX.position.set(cx + sx * (span * 0.5 - barW * 0.5), ry, cz);
           barX.castShadow = true;
           group.add(barX);
         }
       }
 
-      // Central Glowing Bio-Teal Fiber-Optic Waveguide Conduit Core rising through the lattice!
-      const centralSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 7.42, 10), darkCarbonMat);
-      centralSpine.position.set(cx, 6.65, cz);
+      // Solid octagonal steel turret-crown deck plate & slew-bearing flange seating dishPivot cleanly atop the top collar
+      const crownDeck = new THREE.Mesh(
+        createChamferedFrustumGeometry(1.32, 1.32, 1.24, 1.24, 0.18, 0.22, 0.2),
+        darkCarbonMat
+      );
+      crownDeck.position.set(cx, 10.22, cz);
+      crownDeck.castShadow = true;
+      group.add(crownDeck);
+
+      const slewBaseFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.1, 20), trussSteelMat);
+      slewBaseFlange.position.set(cx, 10.43, cz);
+      group.add(slewBaseFlange);
+
+      // Central Glowing Fiber-Optic Waveguide Conduit Core anchored via cruciform steel spider-clamps
+      const centralSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 7.36, 10), darkCarbonMat);
+      centralSpine.position.set(cx, 6.64, cz);
       group.add(centralSpine);
       for (const [ox, oz] of [
         [-0.22, -0.22],
@@ -23082,35 +24334,84 @@ export class WorldRenderer {
         [0.22, 0.22],
         [-0.22, 0.22],
       ]) {
-        const fiber = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 7.36, 8), tealGlowMat);
+        const fiber = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 7.3, 8), coreGlowMat);
         fiber.position.set(cx + ox, 6.64, cz + oz);
         group.add(fiber);
       }
 
-      // 3. Rotating Faceted Chalk-White Parabolic Phased-Array Radar Dish (dynamic pivot at y = 10.36m!)
+      const spiderLevels: Array<[number, number]> = [
+        [3.06, 0],
+        [5.42, 1.66],
+        [7.86, 1.38],
+      ];
+      for (const [sy, crossSpan] of spiderLevels) {
+        const clampHub = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.14, 12), darkCarbonMat);
+        clampHub.position.set(cx, sy, cz);
+        group.add(clampHub);
+        if (crossSpan > 0) {
+          const barX = new THREE.Mesh(new THREE.BoxGeometry(crossSpan, 0.08, 0.08), trussSteelMat);
+          barX.position.set(cx, sy, cz);
+          group.add(barX);
+          const barZ = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, crossSpan), trussSteelMat);
+          barZ.position.set(cx, sy, cz);
+          group.add(barZ);
+        }
+      }
+
+      // 3 Animated upward-traveling waveguide telemetry pulse rings along the core
+      const waveRings: THREE.Mesh[] = [];
+      for (let wi = 0; wi < 3; wi++) {
+        const wr = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.036, 8, 16), coreGlowMat);
+        wr.rotation.x = Math.PI / 2;
+        wr.position.set(cx, 3.8 + wi * 2.4, cz);
+        wr.userData.dynamic = true;
+        group.add(wr);
+        waveRings.push(wr);
+      }
+
+      // 3. Rotating Faceted Chalk-White Parabolic Phased-Array Radar Dish (initialized facing -Z FRONT via rotation.y = Math.PI!)
       const dishPivot = new THREE.Group();
-      dishPivot.position.set(cx, 10.36, cz);
+      dishPivot.position.set(cx, 10.42, cz);
+      dishPivot.rotation.y = Math.PI;
       dishPivot.userData.dynamic = true;
 
-      // Azimuth motor turntable & elevation actuator pedestal
-      const slewNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.36, 16), darkCarbonMat);
-      slewNeck.position.set(0, 0.18, 0);
+      // Azimuth motor turntable, actuator housing & framed rear telemetry panel
+      const slewNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.4, 18), darkCarbonMat);
+      slewNeck.position.set(0, 0.22, 0);
       dishPivot.add(slewNeck);
 
-      const driveHousing = new THREE.Mesh(createRoundedBoxGeometry(0.86, 0.92, 0.92, 0.08, 2), slateMat);
-      driveHousing.position.set(0, 0.78, -0.14);
+      const driveHousing = new THREE.Mesh(createRoundedBoxGeometry(0.88, 0.88, 0.96, 0.08, 2), slateMat);
+      driveHousing.position.set(0, 0.82, -0.14);
       driveHousing.castShadow = true;
       dishPivot.add(driveHousing);
 
-      // Rear glowing Bio-Teal telemetry diagnostic bar on actuator housing (Page 4 Rear view)
-      const rearTelemetry = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.06), tealGlowMat);
-      rearTelemetry.position.set(0, 0.82, -0.6);
+      const rearTelBezel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.66, 0.05), darkCarbonMat);
+      rearTelBezel.position.set(0, 0.82, -0.62);
+      dishPivot.add(rearTelBezel);
+      const rearTelemetry = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.06), coreGlowMat);
+      rearTelemetry.position.set(0, 0.82, -0.64);
       dishPivot.add(rearTelemetry);
 
-      // Tilted Parabolic Dish Assembly (angled upward ~36° facing +Z!)
+      // Twin elevation trunnion yoke arms, steel elevation axle & telescoping hydraulic tilt ram connecting driveHousing to dish
+      for (const sx of [-1, 1]) {
+        const yokeArm = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.72, 0.36, 0.03, 2), darkCarbonMat);
+        yokeArm.position.set(sx * 0.48, 1.18, 0.08);
+        yokeArm.castShadow = true;
+        dishPivot.add(yokeArm);
+      }
+      const elevAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.08, 12), brushedSteelMat);
+      elevAxle.rotation.z = Math.PI / 2;
+      elevAxle.position.set(0, 1.42, 0.14);
+      dishPivot.add(elevAxle);
+
+      addStrut(dishPivot, new THREE.Vector3(0, 0.62, 0.24), new THREE.Vector3(0, 0.98, 0.32), 0.072, darkCarbonMat, 8);
+      addStrut(dishPivot, new THREE.Vector3(0, 0.96, 0.31), new THREE.Vector3(0, 1.24, 0.36), 0.044, brushedSteelMat, 8);
+
+      // Tilted Parabolic Dish Assembly (angled skyward ~38°!)
       const dishTilt = new THREE.Group();
-      dishTilt.position.set(0, 1.38, 0.24);
-      dishTilt.rotation.x = -0.66; // Tilts dish skyward ~38° toward orbit (matches Page 4 Side & Hero views!)
+      dishTilt.position.set(0, 1.42, 0.18);
+      dishTilt.rotation.x = -0.66;
+      dishTilt.userData.dynamic = true;
 
       // Build genuine 8-faceted elliptical concave parabolic dish geometry (wide 5.2m × 3.2m saucer!)
       const rxOuter = 2.62;
@@ -23144,47 +24445,50 @@ export class WorldRenderer {
         return g;
       };
 
-      // Concave glossy stark Chalk-White inner parabolic reflector facets
       const frontDish = new THREE.Mesh(buildDishSurface(0.02, false), chalkMat);
       frontDish.castShadow = true;
       frontDish.receiveShadow = true;
       dishTilt.add(frontDish);
 
-      // Matte light-ceramic armored rear parabolic backing shell framed by dark carbon radial ribs (Page 4 Rear view)
-      const backDishMat = new THREE.MeshStandardMaterial({ color: '#c4cdd6', roughness: 0.34, metalness: 0.22 });
+      const backDishMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#2c3a52' : '#c4cdd6',
+        roughness: 0.34,
+        metalness: 0.22,
+      });
       const backDish = new THREE.Mesh(buildDishSurface(-0.14, true), backDishMat);
       backDish.castShadow = true;
       dishTilt.add(backDish);
 
-      // Thick dark matte-carbon perimeter rim beams + 8 crisp front & rear radial seam ribs!
+      // Thick dark matte-carbon perimeter rim beams + 8 miter corner spheres + front & rear radial divider ribs
       for (let i = 0; i < segs; i++) {
         const a0 = (i / segs) * Math.PI * 2 + Math.PI / segs;
         const a1 = ((i + 1) / segs) * Math.PI * 2 + Math.PI / segs;
-        const o0 = new THREE.Vector3(Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, bowlDepth - 0.04);
-        const o1 = new THREE.Vector3(Math.cos(a1) * rxOuter, Math.sin(a1) * ryOuter, bowlDepth - 0.04);
+        const o0 = new THREE.Vector3(Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, bowlDepth - 0.06);
+        const o1 = new THREE.Vector3(Math.cos(a1) * rxOuter, Math.sin(a1) * ryOuter, bowlDepth - 0.06);
         const i0 = new THREE.Vector3(Math.cos(a0) * rxInner, Math.sin(a0) * ryInner, 0.08);
         const i0Back = new THREE.Vector3(Math.cos(a0) * rxInner, Math.sin(a0) * ryInner, -0.14);
         const o0Back = new THREE.Vector3(Math.cos(a0) * rxOuter, Math.sin(a0) * ryOuter, bowlDepth - 0.16);
-        // Perimeter outer rim frame
-        addStrut(dishTilt, o0, o1, 0.095, darkCarbonMat, 6);
-        // Dark radial facet divider seam rib (front + back)
+        addStrut(dishTilt, o0, o1, 0.105, darkCarbonMat, 6);
+        const cornerCap = new THREE.Mesh(new THREE.SphereGeometry(0.112, 8, 8), darkCarbonMat);
+        cornerCap.position.copy(o0);
+        dishTilt.add(cornerCap);
         addStrut(dishTilt, i0, o0, 0.032, darkCarbonMat, 6);
         addStrut(dishTilt, i0Back, o0Back, 0.038, darkCarbonMat, 6);
       }
 
-      // Rear dark backing structural crossbar frame
-      const backHub = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 0.24, 12), darkCarbonMat);
+      // Rear dark backing structural hub seating solidly onto elevAxle
+      const backHub = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 0.28, 12), darkCarbonMat);
       backHub.rotation.x = Math.PI / 2;
       backHub.position.set(0, 0, -0.22);
       dishTilt.add(backHub);
 
-      // Central Glowing Bio-Teal Flared Waveguide Feed Horn & Tripod Struts (Page 4 Hero/Front!)
+      // Central Glowing Flared Waveguide Feed Horn & Tripod Struts seated into bolted dish anchor pads
       const hornBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.34, 14), darkCarbonMat);
       hornBase.rotation.x = Math.PI / 2;
       hornBase.position.set(0, 0, 0.24);
       dishTilt.add(hornBase);
 
-      const hornGlowCore = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.26, 0.44, 16), tealGlowMat);
+      const hornGlowCore = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.26, 0.44, 16), hornGlowMat);
       hornGlowCore.rotation.x = Math.PI / 2;
       hornGlowCore.position.set(0, 0, 0.56);
       dishTilt.add(hornGlowCore);
@@ -23194,38 +24498,66 @@ export class WorldRenderer {
       hornCap.position.set(0, 0, 0.82);
       dishTilt.add(hornCap);
 
-      const hornEmitter = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), tealGlowMat);
+      const hornEmitter = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), hornGlowMat);
       hornEmitter.position.set(0, 0, 0.94);
       dishTilt.add(hornEmitter);
 
-      // 3 angled dark carbon tripod struts supporting the feed horn collar
       for (let ti = 0; ti < 3; ti++) {
         const ang = (ti / 3) * Math.PI * 2 + Math.PI / 6;
-        const anchor = new THREE.Vector3(Math.cos(ang) * 1.45, Math.sin(ang) * 0.95, 0.34);
+        const anchor = new THREE.Vector3(Math.cos(ang) * 1.45, Math.sin(ang) * 0.95, 0.28);
         const tip = new THREE.Vector3(Math.cos(ang) * 0.28, Math.sin(ang) * 0.28, 0.74);
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.08, 8), darkCarbonMat);
+        pad.rotation.x = Math.PI / 2;
+        pad.position.copy(anchor);
+        dishTilt.add(pad);
         addStrut(dishTilt, anchor, tip, 0.042, darkCarbonMat, 6);
       }
 
-      // 3 Glowing Bio-Teal Rim Calibration Beacon Pods (left wingtip, right wingtip, top crest)
-      for (const [bx, by] of [
-        [-rxOuter - 0.04, 0],
-        [rxOuter + 0.04, 0],
-        [0, ryOuter + 0.04],
-      ]) {
-        const pod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), darkCarbonMat);
-        pod.position.set(bx, by, bowlDepth - 0.04);
+      // 3 Rim Calibration Beacon Pods BOLTED DIRECTLY ONTO OCTAGON FLAT-EDGE MIDPOINTS (0.00m air gap!)
+      const edgeX = rxOuter * Math.cos(Math.PI / segs);
+      const edgeY = ryOuter * Math.cos(Math.PI / segs);
+      const beaconSpecs: Array<[number, number, number, number]> = [
+        [-edgeX - 0.04, 0, 0.24, 0.2],
+        [edgeX + 0.04, 0, 0.24, 0.2],
+        [0, edgeY + 0.04, 0.2, 0.24],
+      ];
+      for (const [bx, by, pw, ph] of beaconSpecs) {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.26), darkCarbonMat);
+        pod.position.set(bx, by, bowlDepth - 0.06);
         dishTilt.add(pod);
-        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), tealGlowMat);
-        beacon.position.set(bx, by, bowlDepth + 0.08);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 10), beaconMat);
+        beacon.position.set(bx, by, bowlDepth + 0.07);
         dishTilt.add(beacon);
       }
 
-      // Insulated power terminal mast mounted on rear-left armored server bunker roof (matches getPowerPinPos ox=-1.62, oz=+1.62, y=3.78)
-      this.addMarathonPowerTerminal(group, cx - 1.62, 2.74, cz + 1.62, 3.78, MARATHON_PALETTE.bioTeal, 0.96);
+      // Subtle translucent expanding holographic radar ping ring (hidden at rest/studio inspect)
+      const pingMat = new THREE.MeshBasicMaterial({
+        color: glowHex,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const pingRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.032, 8, 28), pingMat);
+      pingRing.position.set(0, 0, 1.0);
+      pingRing.visible = false;
+      pingRing.userData.dynamic = true;
+      dishTilt.add(pingRing);
 
       dishPivot.add(dishTilt);
       group.add(dishPivot);
       animPart = dishPivot;
+      group.userData.radarRig = {
+        dishPivot,
+        dishTilt,
+        waveRings,
+        pingRing,
+        pingMat,
+        coreGlowMat,
+        hornGlowMat,
+        beaconMat,
+        isUesc,
+      };
     } else if (type === 'unit_fabricator') {
       // =========================================================================
       // WAR-EFFORT ASSET 04/15: UNIT FABRICATOR BAY (UF-01) — 4×5 footprint (~6.2m tall)
@@ -29978,41 +31310,475 @@ export class WorldRenderer {
       qlLed.position.set(7.0, 14.96, 0.64);
       group.add(qlLed);
       led = qlLed;
-    } else if (type === 'splitter' || type === 'merger') {
+    } else if (type === 'splitter') {
       // =========================================================================
-      // MARATHON CONVEYOR SPLITTER (L-06) & CONVEYOR MERGER (L-07) — 2m x 2m x 2m (1x1 tile)
-      // Matches user-supplied Marathon (2025) graphic-realism concept renders:
-      //  - L-06 SPLIT: Matte-carbon core + recessed chalk-white Swiss-graphic plates,
-      //    4 chunky bubbly glossy Acid-Lime corner bumper columns w/ twin rubber cinch bands,
-      //    sculpted Acid-Lime top vent cowling w/ chalk-white shoulder cap & dual louvered grates,
-      //    1 Orange INPUT (+Z) + 3 Emerald-Green OUTPUTS (-Z, -X, +X) w/ internal steel rollers.
-      //  - L-07 MERGE: Matte-carbon core + recessed chalk-white Swiss-graphic plates,
-      //    4 chunky bubbly glossy Bio-Teal upper/lower corner bumper guards w/ mid-clamp collars,
-      //    sculpted two-tone Bio-Teal & Chalk-White top manifold w/ Hot-Magenta gasket collar & strap,
-      //    3 Orange INPUTS (+Z, -X, +X) + 1 Emerald-Green OUTPUT (-Z) w/ internal steel rollers.
+      // MARATHON CONVEYOR SPLITTER (L-06) — 2m x 2m x 2.54m (1x1 tile)
+      // Re-proportioned industrial graphic-realism router so the 4 conveyor ports
+      // occupy ~36% of each facade (cleanly wrapping real 1.20m belts at y=0.50..1.18m),
+      // leaving a generous unobstructed Chalk-White "L-06 // SPLIT" Swiss-brutalist
+      // header panel above each port, sleek chamfered Acid-Lime corner bumper rails
+      // clear of port frames, and a crisp beveled Acid-Lime mechanical top crown.
       // =========================================================================
       hasCustomBeltPorts = true;
-      const isSplitter = type === 'splitter';
 
-      const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.42, metalness: 0.32 });
-      const rubberBandMat = new THREE.MeshStandardMaterial({ color: '#12151b', roughness: 0.82, metalness: 0.12 });
-      const whitePlateMat = new THREE.MeshStandardMaterial({ color: '#eef2f5', roughness: 0.28, metalness: 0.06 });
-      const steelRollerMat = new THREE.MeshStandardMaterial({ color: '#b8c4d2', roughness: 0.24, metalness: 0.54 });
-      const grateDarkMat = new THREE.MeshStandardMaterial({ color: '#262e39', roughness: 0.48, metalness: 0.42 });
-      const grateSlatMat = new THREE.MeshStandardMaterial({ color: '#8f9cab', roughness: 0.3, metalness: 0.52 });
+      const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.42, metalness: 0.34 });
+      const darkTrimMat = new THREE.MeshStandardMaterial({ color: '#242c37', roughness: 0.36, metalness: 0.56 });
+      const rubberBandMat = new THREE.MeshStandardMaterial({ color: '#11141a', roughness: 0.84, metalness: 0.1 });
+      const whitePlateMat = new THREE.MeshStandardMaterial({ color: '#eef2f5', roughness: 0.24, metalness: 0.06 });
+      const steelRollerMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.56 });
+      const grateDarkMat = new THREE.MeshStandardMaterial({ color: '#1e252f', roughness: 0.48, metalness: 0.42 });
+      const grateSlatMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.28, metalness: 0.54 });
       const glossyLimeMat = new THREE.MeshStandardMaterial({
         color: MARATHON_PALETTE.acidLime,
-        roughness: 0.18,
+        roughness: 0.2,
         metalness: 0.08,
       });
+      const orangeRimMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.28, metalness: 0.12 });
+      const orangeSlitMat = new THREE.MeshStandardMaterial({
+        color: '#ffbe6b',
+        emissive: '#ff7a14',
+        emissiveIntensity: 1.75,
+        roughness: 0.16,
+      });
+      const greenRimMat = new THREE.MeshStandardMaterial({ color: '#1eb858', roughness: 0.28, metalness: 0.12 });
+      const greenSlitMat = new THREE.MeshStandardMaterial({
+        color: '#6eff9f',
+        emissive: '#10e05d',
+        emissiveIntensity: 1.75,
+        roughness: 0.16,
+      });
+
+      // Unobstructed upper Swiss-brutalist header graphic texture (512x256, sits strictly ABOVE the belt port!)
+      const makeSplitterHeaderTex = (): THREE.CanvasTexture => {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 256;
+        const ctx = c.getContext('2d')!;
+
+        ctx.fillStyle = '#eef2f5';
+        ctx.fillRect(0, 0, 512, 256);
+
+        // Clean architectural hairline border & subtle bottom divider
+        ctx.strokeStyle = 'rgba(20, 24, 31, 0.18)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(8, 8, 496, 240);
+
+        // Top-left bold "L-06" unit code
+        ctx.fillStyle = '#14181f';
+        ctx.font = '900 88px "Segoe UI", Arial, sans-serif';
+        ctx.textBaseline = 'top';
+        ctx.fillText('L-06', 24, 22);
+
+        // Bottom-left crisp corporate sub-label + divider rule
+        ctx.fillStyle = 'rgba(20, 24, 31, 0.22)';
+        ctx.fillRect(24, 152, 180, 4);
+        ctx.fillStyle = '#14181f';
+        ctx.font = '800 26px Consolas, monospace';
+        ctx.fillText('+ TRAXUS', 24, 170);
+        ctx.fillStyle = '#475569';
+        ctx.font = '700 22px Consolas, monospace';
+        ctx.fillText('// SPLIT', 24, 204);
+
+        // Center crisp 1-to-3 diverging SPLIT routing schematic vector icon
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'square';
+        ctx.lineJoin = 'miter';
+        ctx.beginPath();
+        ctx.moveTo(234, 134);
+        ctx.lineTo(286, 134);
+        ctx.moveTo(286, 134);
+        ctx.lineTo(342, 80);
+        ctx.moveTo(286, 134);
+        ctx.lineTo(352, 134);
+        ctx.moveTo(286, 134);
+        ctx.lineTo(342, 188);
+        ctx.stroke();
+        // Crisp node dot & terminal arrowheads
+        ctx.fillStyle = '#14181f';
+        ctx.fillRect(277, 125, 18, 18);
+        ctx.fillStyle = MARATHON_PALETTE.acidLime;
+        ctx.fillRect(281, 129, 10, 10);
+
+        // Right-edge bold black-on-Acid-Lime diagonal hazard chevron strip
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(390, 24, 98, 208);
+        ctx.clip();
+        ctx.fillStyle = MARATHON_PALETTE.acidLime;
+        ctx.fillRect(390, 24, 98, 208);
+        ctx.fillStyle = '#14181f';
+        for (let sy = -60; sy < 300; sy += 34) {
+          ctx.beginPath();
+          ctx.moveTo(380, sy);
+          ctx.lineTo(500, sy - 64);
+          ctx.lineTo(500, sy - 46);
+          ctx.lineTo(380, sy + 18);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(390, 24, 98, 208);
+
+        // Corner "+" registration marks
+        const drawPlus = (px: number, py: number) => {
+          ctx.fillStyle = '#14181f';
+          ctx.fillRect(px - 8, py - 2, 16, 4);
+          ctx.fillRect(px - 2, py - 8, 4, 16);
+        };
+        drawPlus(250, 42);
+        drawPlus(358, 42);
+        drawPlus(358, 220);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        return tex;
+      };
+
+      // Top overhead 1-to-3 directional flow plate (+Z bottom IN -> -Z top / -X left / +X right OUT)
+      const makeSplitterTopFlowTex = (): THREE.CanvasTexture => {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#181d25';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(8, 8, 240, 240);
+
+        // Input stem from bottom (+Z) in Safety Orange
+        ctx.strokeStyle = '#ff7a14';
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'square';
+        ctx.beginPath();
+        ctx.moveTo(128, 224);
+        ctx.lineTo(128, 138);
+        ctx.stroke();
+
+        // 3 output branches (top -Z, left -X, right +X) in Acid-Lime/Emerald
+        ctx.strokeStyle = '#22e568';
+        ctx.beginPath();
+        ctx.moveTo(128, 138);
+        ctx.lineTo(128, 44);
+        ctx.moveTo(128, 138);
+        ctx.lineTo(44, 138);
+        ctx.moveTo(128, 138);
+        ctx.lineTo(212, 138);
+        ctx.stroke();
+
+        // Arrowheads
+        const drawTri = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, col: string) => {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.closePath();
+          ctx.fill();
+        };
+        drawTri(128, 24, 108, 56, 148, 56, '#22e568');   // Front (-Z)
+        drawTri(24, 138, 56, 118, 56, 158, '#22e568');   // Left (-X)
+        drawTri(232, 138, 200, 118, 200, 158, '#22e568'); // Right (+X)
+
+        // Central junction hub
+        ctx.fillStyle = '#eef2f5';
+        ctx.fillRect(114, 124, 28, 28);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        return tex;
+      };
+
+      const headerDecalMat = new THREE.MeshStandardMaterial({
+        map: makeSplitterHeaderTex(),
+        roughness: 0.24,
+        metalness: 0.06,
+      });
+      const topFlowMat = new THREE.MeshStandardMaterial({
+        map: makeSplitterTopFlowTex(),
+        roughness: 0.34,
+        metalness: 0.16,
+      });
+
+      // 1. Grounded lower foundation plinth & corner shock pads (y = 0.00..0.44m, cleanly below port sill!)
+      const baseReveal = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.06, 1.82), rubberBandMat);
+      baseReveal.position.set(0, 0.03, 0);
+      group.add(baseReveal);
+
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.36), rubberBandMat);
+          pad.position.set(sx * 0.74, 0.04, sz * 0.74);
+          pad.castShadow = true;
+          pad.receiveShadow = true;
+          group.add(pad);
+        }
+      }
+
+      const lowerPlinth = new THREE.Mesh(createRoundedBoxGeometry(1.86, 0.38, 1.86, 0.05, 3), darkTrimMat);
+      lowerPlinth.position.set(0, 0.25, 0);
+      lowerPlinth.castShadow = true;
+      lowerPlinth.receiveShadow = true;
+      group.add(lowerPlinth);
+
+      // 2. Main matte-carbon structural chassis (y = 0.44..2.18m, crisp architectural bevels)
+      const chassis = new THREE.Mesh(createRoundedBoxGeometry(1.88, 1.74, 1.88, 0.06, 3), darkCoreMat);
+      chassis.position.set(0, 1.31, 0);
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      group.add(chassis);
+
+      // 3. Four sleek chamfered Acid-Lime corner bumper rails (x/z = ±0.89, inner edge ±0.80 -> 14cm clear of ports!)
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cxPos = sx * 0.89;
+          const czPos = sz * 0.89;
+
+          const rail = new THREE.Mesh(createRoundedBoxGeometry(0.18, 1.92, 0.18, 0.045, 3), glossyLimeMat);
+          rail.position.set(cxPos, 1.14, czPos);
+          rail.castShadow = true;
+          rail.receiveShadow = true;
+          group.add(rail);
+
+          // Bolted matte-carbon corner anchor sockets at bottom & top
+          for (const sy of [0.16, 2.12]) {
+            const sock = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.12, 0.22, 0.03, 2), darkCoreMat);
+            sock.position.set(cxPos, sy, czPos);
+            sock.castShadow = true;
+            group.add(sock);
+          }
+
+          // Twin crisp matte-black rubber cinch bands
+          for (const by of [0.42, 1.86]) {
+            const band = new THREE.Mesh(createRoundedBoxGeometry(0.21, 0.06, 0.21, 0.02, 2), rubberBandMat);
+            band.position.set(cxPos, by, czPos);
+            group.add(band);
+          }
+        }
+      }
+
+      // 4. Four Side Facades: unobstructed Chalk-White "L-06 // SPLIT" header + proportioned belt ports (~36% area)
+      const sideFaceDirs: Array<{ rotY: number; kind: BeltPortKind }> = [
+        { rotY: 0, kind: 'in' },             // +Z (back) = 1 Orange INPUT
+        { rotY: Math.PI, kind: 'out' },      // -Z (front) = Output 1
+        { rotY: -Math.PI / 2, kind: 'out' }, // -X (left) = Output 2
+        { rotY: Math.PI / 2, kind: 'out' },  // +X (right) = Output 3
+      ];
+
+      const inBadgeTex = createBeltPortBadgeTexture('in');
+      const outBadgeTex = createBeltPortBadgeTexture('out');
+      const inBadgeMat = new THREE.MeshStandardMaterial({
+        map: inBadgeTex,
+        emissive: BELT_PORT_COLORS.inEmissive,
+        emissiveMap: inBadgeTex,
+        emissiveIntensity: 0.55,
+        roughness: 0.34,
+      });
+      const outBadgeMat = new THREE.MeshStandardMaterial({
+        map: outBadgeTex,
+        emissive: BELT_PORT_COLORS.outEmissive,
+        emissiveMap: outBadgeTex,
+        emissiveIntensity: 0.55,
+        roughness: 0.34,
+      });
+
+      for (const face of sideFaceDirs) {
+        const fg = new THREE.Group();
+        fg.rotation.y = face.rotY;
+
+        // Chalk-White architectural faceplate spanning y = 0.46..2.12m (clean margin on top, left & right of port!)
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.66, 0.04), whitePlateMat);
+        plate.position.set(0, 1.29, 0.94);
+        plate.receiveShadow = true;
+        fg.add(plate);
+
+        // Unobstructed upper Swiss-brutalist "L-06 // SPLIT" header graphic (y = 1.35..2.09m, strictly above port!)
+        const headerDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.74), headerDecalMat);
+        headerDecal.position.set(0, 1.72, 0.964);
+        fg.add(headerDecal);
+
+        // Proportioned belt port mouthpiece (outer 1.32m W x 0.78m H, inner 1.22m W x 0.68m H at y = 0.50..1.18m)
+        const isOut = face.kind === 'out';
+        const rimMat = isOut ? greenRimMat : orangeRimMat;
+        const slitMat = isOut ? greenSlitMat : orangeSlitMat;
+
+        // Outer matte-carbon collar frame
+        const outerTop = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.14), darkCoreMat);
+        outerTop.position.set(0, 1.21, 0.99);
+        outerTop.castShadow = true;
+        outerTop.userData.portKind = face.kind;
+        fg.add(outerTop);
+
+        const outerBot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.16), darkCoreMat);
+        outerBot.position.set(0, 0.46, 1.0);
+        outerBot.castShadow = true;
+        outerBot.userData.portKind = face.kind;
+        fg.add(outerBot);
+
+        // Grounded sill support apron bridging port bottom cleanly onto lower plinth
+        const sillApron = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.12), darkTrimMat);
+        sillApron.position.set(0, 0.41, 0.98);
+        sillApron.castShadow = true;
+        fg.add(sillApron);
+
+        for (const sSign of [-1, 1] as const) {
+          const outerSide = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.8, 0.14), darkCoreMat);
+          outerSide.position.set(sSign * 0.63, 0.835, 0.99);
+          outerSide.castShadow = true;
+          outerSide.userData.portKind = face.kind;
+          fg.add(outerSide);
+
+          // Color-coded IN (Orange) / OUT (Emerald-Green) inner collar cheeks & glowing vertical wings
+          const sideRim = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.68, 0.1), rimMat);
+          sideRim.position.set(sSign * 0.59, 0.84, 1.015);
+          sideRim.userData.portKind = face.kind;
+          fg.add(sideRim);
+
+          const sideSlit = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.36, 0.036), slitMat);
+          sideSlit.position.set(sSign * 0.655, 0.84, 1.055);
+          sideSlit.userData.portKind = face.kind;
+          fg.add(sideSlit);
+        }
+
+        const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.045, 0.1), rimMat);
+        topRim.position.set(0, 1.175, 1.015);
+        topRim.userData.portKind = face.kind;
+        fg.add(topRim);
+
+        const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.045, 0.11), rimMat);
+        botRim.position.set(0, 0.505, 1.02);
+        botRim.userData.portKind = face.kind;
+        fg.add(botRim);
+
+        // Compact glowing top & bottom dock slits
+        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.026, 0.03), slitMat);
+        topSlit.position.set(0, 1.225, 1.055);
+        topSlit.userData.portKind = face.kind;
+        fg.add(topSlit);
+
+        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.026, 0.03), slitMat);
+        botSlit.position.set(0, 0.455, 1.065);
+        botSlit.userData.portKind = face.kind;
+        fg.add(botSlit);
+
+        // Compact angled directional badge hood (▼ IN ▼ Orange / ▲ OUT ▲ Green) cleanly tucked below L-06 header
+        const topCowl = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 0.14), darkCoreMat);
+        topCowl.position.set(0, 1.265, 0.985);
+        topCowl.rotation.x = 0.42;
+        topCowl.castShadow = true;
+        topCowl.userData.portKind = face.kind;
+        fg.add(topCowl);
+
+        const badgePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.15), isOut ? outBadgeMat : inBadgeMat);
+        badgePlate.rotation.x = -Math.PI / 2 + 0.42;
+        badgePlate.position.set(0, 1.303, 1.001);
+        badgePlate.userData.portKind = face.kind;
+        fg.add(badgePlate);
+
+        // Deep-void recessed tunnel interior (z = 0.972, strictly proud of Chalk-White plate z = 0.96)
+        const voidBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.66, 0.04), deepVoidMat);
+        voidBack.position.set(0, 0.84, 0.972);
+        fg.add(voidBack);
+
+        // 3 brushed-chrome steel conveyor transfer rollers on the tunnel floor (y = 0.515m)
+        for (let ri = 0; ri < 3; ri++) {
+          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1.12, 10), steelRollerMat);
+          roller.rotation.z = Math.PI / 2;
+          roller.position.set(0, 0.515, 0.995 + ri * 0.03);
+          fg.add(roller);
+        }
+
+        group.add(fg);
+      }
+
+      // 5. Crisp Architectural Acid-Lime Top Mechanical Crown (y = 2.18..2.54m — sharp chamfers, zero puffy pillow!)
+      const roofCollar = new THREE.Mesh(createRoundedBoxGeometry(1.74, 0.08, 1.74, 0.04, 2), darkCoreMat);
+      roofCollar.position.set(0, 2.22, 0);
+      roofCollar.castShadow = true;
+      group.add(roofCollar);
+
+      const crownBlock = new THREE.Mesh(
+        createChamferedFrustumGeometry(1.7, 1.7, 1.54, 1.54, 0.26, 0.14, 0.12),
+        glossyLimeMat
+      );
+      crownBlock.position.set(0, 2.24, 0);
+      crownBlock.castShadow = true;
+      crownBlock.receiveShadow = true;
+      group.add(crownBlock);
+
+      // Asymmetric glossy Chalk-White quadrant accent cap on front-right (+X, -Z) roof plateau
+      const whiteQuadrant = new THREE.Mesh(createRoundedBoxGeometry(0.64, 0.04, 0.62, 0.015, 2), whitePlateMat);
+      whiteQuadrant.position.set(0.36, 2.505, -0.36);
+      whiteQuadrant.castShadow = true;
+      whiteQuadrant.receiveShadow = true;
+      group.add(whiteQuadrant);
+
+      // Overhead 1-to-3 SPLIT directional flow plate on front-left (-X, -Z) roof plateau
+      const topFlowPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.58), topFlowMat);
+      topFlowPlate.rotation.x = -Math.PI / 2;
+      topFlowPlate.position.set(-0.36, 2.506, -0.36);
+      group.add(topFlowPlate);
+
+      // Single flush recessed brushed-steel louvered vent bay strictly inside the flat 1.54 x 1.54 roof deck
+      const ventWell = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.03, 0.46), grateDarkMat);
+      ventWell.position.set(0, 2.505, 0.4);
+      group.add(ventWell);
+      for (let i = 0; i < 6; i++) {
+        const sz = 0.4 - 0.19 + (i / 5) * 0.38;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.022, 0.024), grateSlatMat);
+        slat.position.set(0, 2.52, sz);
+        group.add(slat);
+      }
+
+      // Grounded recessed dark-steel status LED bezel on front edge of crown
+      const ledBezel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.12), darkCoreMat);
+      ledBezel.position.set(0.38, 2.525, -0.66);
+      group.add(ledBezel);
+      const routerLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.04, 0.06),
+        new THREE.MeshStandardMaterial({
+          color: MARATHON_PALETTE.acidLime,
+          emissive: MARATHON_PALETTE.acidLime,
+          emissiveIntensity: 1.3,
+        })
+      );
+      routerLed.position.set(0.38, 2.53, -0.69);
+      group.add(routerLed);
+      led = routerLed;
+    } else if (type === 'merger') {
+      // =========================================================================
+      // MARATHON CONVEYOR MERGER (L-07) — 2m x 2m x 2.54m (1x1 tile)
+      // Sibling to L-06 Splitter with matching balanced industrial proportions:
+      //  - 4 proportioned belt ports (~36% wall area): 3 Orange INPUTS (+Z, -X, +X)
+      //    + 1 Emerald-Green OUTPUT (-Z) w/ chrome rollers & angled ▼ IN ▼ / ▲ OUT ▲ badges.
+      //  - Unobstructed upper Chalk-White Swiss-brutalist "L-07 // MERGE" header graphic
+      //    (Bio-Teal hazard bar left, 3-to-1 converging schematic center, bold L-07 right).
+      //  - 4 sleek two-segment chamfered Bio-Teal corner guards w/ matte-black waist clamp.
+      //  - Crisp chamfered two-tone Bio-Teal & Chalk-White top crown w/ signature Hot-Magenta
+      //    gasket collar & seam strap, overhead 3-to-1 flow plate & flush louver vent bay.
+      // =========================================================================
+      hasCustomBeltPorts = true;
+
+      const darkCoreMat = new THREE.MeshStandardMaterial({ color: '#181d25', roughness: 0.42, metalness: 0.34 });
+      const darkTrimMat = new THREE.MeshStandardMaterial({ color: '#242c37', roughness: 0.36, metalness: 0.56 });
+      const rubberBandMat = new THREE.MeshStandardMaterial({ color: '#11141a', roughness: 0.84, metalness: 0.1 });
+      const whitePlateMat = new THREE.MeshStandardMaterial({ color: '#eef2f5', roughness: 0.24, metalness: 0.06 });
+      const steelRollerMat = new THREE.MeshStandardMaterial({ color: '#c4cfdc', roughness: 0.24, metalness: 0.56 });
+      const grateDarkMat = new THREE.MeshStandardMaterial({ color: '#1e252f', roughness: 0.48, metalness: 0.42 });
+      const grateSlatMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.28, metalness: 0.54 });
       const glossyTealMat = new THREE.MeshStandardMaterial({
         color: MARATHON_PALETTE.bioTeal,
-        roughness: 0.18,
+        roughness: 0.2,
         metalness: 0.08,
       });
       const glossyMagentaMat = new THREE.MeshStandardMaterial({
         color: '#e62e6b',
-        roughness: 0.2,
+        roughness: 0.22,
         metalness: 0.1,
       });
       const orangeRimMat = new THREE.MeshStandardMaterial({ color: '#ea6c12', roughness: 0.28, metalness: 0.12 });
@@ -30030,353 +31796,417 @@ export class WorldRenderer {
         roughness: 0.16,
       });
 
-      // Custom Swiss-International chalk-white side panel texture (L-06 // SPLIT or L-07 // MERGE)
-      const makeRouterSideTex = (isSplit: boolean): THREE.CanvasTexture => {
+      // Unobstructed upper Swiss-brutalist header graphic texture (512x256, strictly ABOVE the belt port!)
+      const makeMergerHeaderTex = (): THREE.CanvasTexture => {
         const c = document.createElement('canvas');
         c.width = 512;
-        c.height = 440;
+        c.height = 256;
         const ctx = c.getContext('2d')!;
+
         ctx.fillStyle = '#eef2f5';
-        ctx.fillRect(0, 0, 512, 440);
+        ctx.fillRect(0, 0, 512, 256);
 
-        // Subtle panel bevel border
-        ctx.strokeStyle = 'rgba(20, 24, 31, 0.14)';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(6, 6, 500, 428);
+        ctx.strokeStyle = 'rgba(20, 24, 31, 0.18)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(8, 8, 496, 240);
 
-        // Top Swiss band: bold code + diagonal black hazard stripes
-        ctx.fillStyle = '#14181f';
-        if (isSplit) {
-          ctx.font = '900 72px "Segoe UI", Arial, sans-serif';
-          ctx.fillText('L-06', 22, 82);
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(200, 24, 290, 58);
-          ctx.clip();
-          for (let sx = 170; sx < 520; sx += 32) {
-            ctx.beginPath();
-            ctx.moveTo(sx, 86);
-            ctx.lineTo(sx + 16, 86);
-            ctx.lineTo(sx + 44, 20);
-            ctx.lineTo(sx + 28, 20);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
-        } else {
-          // Merger concept: diagonal hazard stripes left, bold L-07 right
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(22, 24, 270, 56);
-          ctx.clip();
-          for (let sx = -10; sx < 320; sx += 32) {
-            ctx.beginPath();
-            ctx.moveTo(sx, 84);
-            ctx.lineTo(sx + 16, 84);
-            ctx.lineTo(sx + 44, 20);
-            ctx.lineTo(sx + 28, 20);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
-          ctx.font = '900 72px "Segoe UI", Arial, sans-serif';
-          ctx.fillText('L-07', 310, 82);
-        }
-
-        // Right flank graphic column (sits cleanly beside the recessed port tunnel on the left/center!)
-        // Dot-matrix micro-text block
-        ctx.fillStyle = '#64748b';
-        for (let row = 0; row < 4; row++) {
-          for (let col = 0; col < 10; col++) {
-            if ((row * 7 + col * 13) % 5 !== 0) {
-              ctx.fillRect(356 + col * 12, 118 + row * 10, 7, 4);
-            }
-          }
-        }
-
-        // Minimalist geometric 1-to-3 diverging (SPLIT) or 3-to-1 converging (MERGE) vector pictogram
-        ctx.strokeStyle = '#14181f';
-        ctx.lineWidth = 7;
-        ctx.lineCap = 'square';
-        ctx.beginPath();
-        if (isSplit) {
-          ctx.moveTo(352, 226);
-          ctx.lineTo(400, 226);
-          ctx.moveTo(400, 226);
-          ctx.lineTo(448, 192);
-          ctx.moveTo(400, 226);
-          ctx.lineTo(454, 226);
-          ctx.moveTo(400, 226);
-          ctx.lineTo(448, 260);
-        } else {
-          ctx.moveTo(356, 192);
-          ctx.lineTo(406, 226);
-          ctx.moveTo(352, 226);
-          ctx.lineTo(406, 226);
-          ctx.moveTo(356, 260);
-          ctx.lineTo(406, 226);
-          ctx.moveTo(406, 226);
-          ctx.lineTo(456, 226);
-        }
-        ctx.stroke();
-
-        // Sub-label + lower diagonal hazard strip
-        ctx.fillStyle = '#14181f';
-        ctx.font = '800 24px Consolas, monospace';
-        ctx.fillText('+ TRAXUS', 352, 318);
-        ctx.font = '800 22px Consolas, monospace';
-        ctx.fillText(isSplit ? '// SPLIT' : '// MERGE', 352, 348);
-
+        // Left-edge bold black-on-Bio-Teal diagonal hazard chevron strip (mirrors L-06!)
         ctx.save();
         ctx.beginPath();
-        ctx.rect(348, 370, 142, 42);
+        ctx.rect(24, 24, 98, 208);
         ctx.clip();
-        for (let sx = 320; sx < 520; sx += 28) {
+        ctx.fillStyle = MARATHON_PALETTE.bioTeal;
+        ctx.fillRect(24, 24, 98, 208);
+        ctx.fillStyle = '#14181f';
+        for (let sy = -60; sy < 300; sy += 34) {
           ctx.beginPath();
-          ctx.moveTo(sx, 416);
-          ctx.lineTo(sx + 13, 416);
-          ctx.lineTo(sx + 34, 366);
-          ctx.lineTo(sx + 21, 366);
+          ctx.moveTo(14, sy);
+          ctx.lineTo(134, sy - 64);
+          ctx.lineTo(134, sy - 46);
+          ctx.lineTo(14, sy + 18);
           ctx.closePath();
           ctx.fill();
         }
         ctx.restore();
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(24, 24, 98, 208);
+
+        // Center crisp 3-to-1 converging MERGE routing schematic vector icon
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'square';
+        ctx.lineJoin = 'miter';
+        ctx.beginPath();
+        ctx.moveTo(164, 80);
+        ctx.lineTo(220, 134);
+        ctx.moveTo(154, 134);
+        ctx.lineTo(220, 134);
+        ctx.moveTo(164, 188);
+        ctx.lineTo(220, 134);
+        ctx.moveTo(220, 134);
+        ctx.lineTo(274, 134);
+        ctx.stroke();
+        // Crisp node dot w/ Hot-Magenta signature accent
+        ctx.fillStyle = '#14181f';
+        ctx.fillRect(211, 125, 18, 18);
+        ctx.fillStyle = '#e62e6b';
+        ctx.fillRect(215, 129, 10, 10);
+
+        // Top-right bold "L-07" unit code
+        ctx.fillStyle = '#14181f';
+        ctx.font = '900 88px "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText('L-07', 488, 22);
+
+        // Bottom-right crisp corporate sub-label + divider rule
+        ctx.fillStyle = 'rgba(20, 24, 31, 0.22)';
+        ctx.fillRect(306, 152, 182, 4);
+        ctx.fillStyle = '#14181f';
+        ctx.font = '800 26px Consolas, monospace';
+        ctx.fillText('+ TRAXUS', 488, 170);
+        ctx.fillStyle = '#475569';
+        ctx.font = '700 22px Consolas, monospace';
+        ctx.fillText('// MERGE', 488, 204);
+        ctx.textAlign = 'left';
+
+        // Corner "+" registration marks
+        const drawPlus = (px: number, py: number) => {
+          ctx.fillStyle = '#14181f';
+          ctx.fillRect(px - 8, py - 2, 16, 4);
+          ctx.fillRect(px - 2, py - 8, 4, 16);
+        };
+        drawPlus(152, 42);
+        drawPlus(260, 42);
+        drawPlus(152, 220);
 
         const tex = new THREE.CanvasTexture(c);
         tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
         return tex;
       };
 
-      const sideTex = makeRouterSideTex(isSplitter);
-      const sideDecalMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.28, metalness: 0.06 });
+      // Top overhead 3-to-1 directional flow plate (3 Orange IN from +Z/-X/+X -> 1 Green OUT toward -Z front!)
+      const makeMergerTopFlowTex = (): THREE.CanvasTexture => {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#181d25';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(8, 8, 240, 240);
 
-      // 1. Matte-carbon structural main cube chassis (y = 0.04..1.62)
-      const chassis = new THREE.Mesh(createRoundedBoxGeometry(1.9, 1.54, 1.9, 0.1, 3), darkCoreMat);
-      chassis.position.set(0, 0.83, 0);
+        // 3 Orange input branches (+Z bottom, -X left, +X right) converging to center
+        ctx.strokeStyle = '#ff7a14';
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'square';
+        ctx.beginPath();
+        ctx.moveTo(128, 224);
+        ctx.lineTo(128, 128);
+        ctx.moveTo(32, 128);
+        ctx.lineTo(128, 128);
+        ctx.moveTo(224, 128);
+        ctx.lineTo(128, 128);
+        ctx.stroke();
+
+        // Single Emerald-Green output stem pointing forward (-Z top)
+        ctx.strokeStyle = '#22e568';
+        ctx.beginPath();
+        ctx.moveTo(128, 128);
+        ctx.lineTo(128, 44);
+        ctx.stroke();
+
+        // Output arrowhead pointing forward (-Z top)
+        ctx.fillStyle = '#22e568';
+        ctx.beginPath();
+        ctx.moveTo(128, 22);
+        ctx.lineTo(106, 56);
+        ctx.lineTo(150, 56);
+        ctx.closePath();
+        ctx.fill();
+
+        // Central junction hub w/ Hot-Magenta core
+        ctx.fillStyle = '#eef2f5';
+        ctx.fillRect(112, 112, 32, 32);
+        ctx.fillStyle = '#e62e6b';
+        ctx.fillRect(120, 120, 16, 16);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        return tex;
+      };
+
+      const headerDecalMat = new THREE.MeshStandardMaterial({
+        map: makeMergerHeaderTex(),
+        roughness: 0.24,
+        metalness: 0.06,
+      });
+      const topFlowMat = new THREE.MeshStandardMaterial({
+        map: makeMergerTopFlowTex(),
+        roughness: 0.34,
+        metalness: 0.16,
+      });
+
+      // 1. Grounded lower foundation plinth & corner shock pads (y = 0.00..0.44m, cleanly below port sill!)
+      const baseReveal = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.06, 1.82), rubberBandMat);
+      baseReveal.position.set(0, 0.03, 0);
+      group.add(baseReveal);
+
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.36), rubberBandMat);
+          pad.position.set(sx * 0.74, 0.04, sz * 0.74);
+          pad.castShadow = true;
+          pad.receiveShadow = true;
+          group.add(pad);
+        }
+      }
+
+      const lowerPlinth = new THREE.Mesh(createRoundedBoxGeometry(1.86, 0.38, 1.86, 0.05, 3), darkTrimMat);
+      lowerPlinth.position.set(0, 0.25, 0);
+      lowerPlinth.castShadow = true;
+      lowerPlinth.receiveShadow = true;
+      group.add(lowerPlinth);
+
+      // 2. Main matte-carbon structural chassis (y = 0.44..2.18m, crisp architectural bevels)
+      const chassis = new THREE.Mesh(createRoundedBoxGeometry(1.88, 1.74, 1.88, 0.06, 3), darkCoreMat);
+      chassis.position.set(0, 1.31, 0);
       chassis.castShadow = true;
       chassis.receiveShadow = true;
       group.add(chassis);
 
-      // Subtle base plinth pads
-      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.08, 1.76), rubberBandMat);
-      baseFoot.position.set(0, 0.04, 0);
-      group.add(baseFoot);
+      // 3. Four sleek two-segment chamfered Bio-Teal corner guards w/ matte-black waist clamp (clear of ports!)
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cxPos = sx * 0.89;
+          const czPos = sz * 0.89;
 
-      // 2. Four recessed chalk-white Swiss-graphic ceramic side plates (offset slightly proud on each face)
-      const sideFaceDirs: Array<{ rotY: number; kind: BeltPortKind }> = isSplitter
-        ? [
-            { rotY: 0, kind: 'in' },        // +Z (back) = 1 Orange INPUT
-            { rotY: Math.PI, kind: 'out' }, // -Z (front) = Output 1
-            { rotY: -Math.PI / 2, kind: 'out' }, // -X (left) = Output 2
-            { rotY: Math.PI / 2, kind: 'out' },  // +X (right) = Output 3
-          ]
-        : [
-            { rotY: 0, kind: 'in' },        // +Z (back) = Input 1
-            { rotY: -Math.PI / 2, kind: 'in' },  // -X (left) = Input 2
-            { rotY: Math.PI / 2, kind: 'in' },   // +X (right) = Input 3
-            { rotY: Math.PI, kind: 'out' }, // -Z (front) = 1 Emerald-Green OUTPUT
-          ];
+          // Lower Bio-Teal chamfered guard segment
+          const botGuard = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.88, 0.18, 0.045, 3), glossyTealMat);
+          botGuard.position.set(cxPos, 0.64, czPos);
+          botGuard.castShadow = true;
+          botGuard.receiveShadow = true;
+          group.add(botGuard);
+
+          // Upper Bio-Teal chamfered guard segment
+          const topGuard = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.88, 0.18, 0.045, 3), glossyTealMat);
+          topGuard.position.set(cxPos, 1.64, czPos);
+          topGuard.castShadow = true;
+          topGuard.receiveShadow = true;
+          group.add(topGuard);
+
+          // Signature matte-black horizontal mid-clamp collar gripping the waist seam
+          const midClamp = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.14, 0.22, 0.03, 2), rubberBandMat);
+          midClamp.position.set(cxPos, 1.14, czPos);
+          midClamp.castShadow = true;
+          group.add(midClamp);
+
+          // Bolted matte-carbon corner anchor sockets at bottom & top
+          for (const sy of [0.16, 2.12]) {
+            const sock = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.12, 0.22, 0.03, 2), darkCoreMat);
+            sock.position.set(cxPos, sy, czPos);
+            sock.castShadow = true;
+            group.add(sock);
+          }
+        }
+      }
+
+      // 4. Four Side Facades: unobstructed Chalk-White "L-07 // MERGE" header + proportioned belt ports (~36% area)
+      const sideFaceDirs: Array<{ rotY: number; kind: BeltPortKind }> = [
+        { rotY: 0, kind: 'in' },             // +Z (back) = Input 1
+        { rotY: -Math.PI / 2, kind: 'in' },  // -X (left) = Input 2
+        { rotY: Math.PI / 2, kind: 'in' },   // +X (right) = Input 3
+        { rotY: Math.PI, kind: 'out' },      // -Z (front) = 1 Emerald-Green OUTPUT
+      ];
+
+      const inBadgeTex = createBeltPortBadgeTexture('in');
+      const outBadgeTex = createBeltPortBadgeTexture('out');
+      const inBadgeMat = new THREE.MeshStandardMaterial({
+        map: inBadgeTex,
+        emissive: BELT_PORT_COLORS.inEmissive,
+        emissiveMap: inBadgeTex,
+        emissiveIntensity: 0.55,
+        roughness: 0.34,
+      });
+      const outBadgeMat = new THREE.MeshStandardMaterial({
+        map: outBadgeTex,
+        emissive: BELT_PORT_COLORS.outEmissive,
+        emissiveMap: outBadgeTex,
+        emissiveIntensity: 0.55,
+        roughness: 0.34,
+      });
 
       for (const face of sideFaceDirs) {
         const fg = new THREE.Group();
         fg.rotation.y = face.rotY;
 
-        // Chalk-white ceramic side faceplate with Swiss graphic decal
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.34, 0.05), whitePlateMat);
-        plate.position.set(0, 0.84, 0.94);
+        // Chalk-White architectural faceplate spanning y = 0.46..2.12m (clean margin on top, left & right of port!)
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.66, 0.04), whitePlateMat);
+        plate.position.set(0, 1.29, 0.94);
         plate.receiveShadow = true;
         fg.add(plate);
 
-        const decal = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 1.3), sideDecalMat);
-        decal.position.set(0, 0.84, 0.968);
-        fg.add(decal);
+        // Unobstructed upper Swiss-brutalist "L-07 // MERGE" header graphic (y = 1.35..2.09m, strictly above port!)
+        const headerDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.74), headerDecalMat);
+        headerDecal.position.set(0, 1.72, 0.964);
+        fg.add(headerDecal);
 
-        // Centered full-belt-width conveyor mouthpiece (inner clear span 1.30m W x 0.92m H, y = 0.50..1.42m)
-        // cleanly swallows the 1.26m conveyor belt & rails while fitting snugly between the corner bumper columns!
+        // Proportioned belt port mouthpiece (outer 1.32m W x 0.78m H, inner 1.22m W x 0.68m H at y = 0.50..1.18m)
         const isOut = face.kind === 'out';
         const rimMat = isOut ? greenRimMat : orangeRimMat;
         const slitMat = isOut ? greenSlitMat : orangeSlitMat;
 
-        // Outer matte-black & brushed-steel chamfered collar frame (1.50m outer W x 1.06m outer H, flush at z = +1.04)
-        const outerTop = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.1, 0.16), darkCoreMat);
-        outerTop.position.set(0, 1.44, 0.99);
+        const outerTop = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.14), darkCoreMat);
+        outerTop.position.set(0, 1.21, 0.99);
         outerTop.castShadow = true;
         outerTop.userData.portKind = face.kind;
         fg.add(outerTop);
 
-        const outerBot = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.1, 0.18), darkCoreMat);
-        outerBot.position.set(0, 0.45, 0.995);
+        const outerBot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.16), darkCoreMat);
+        outerBot.position.set(0, 0.46, 1.0);
         outerBot.castShadow = true;
         outerBot.userData.portKind = face.kind;
         fg.add(outerBot);
 
+        const sillApron = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.12), darkTrimMat);
+        sillApron.position.set(0, 0.41, 0.98);
+        sillApron.castShadow = true;
+        fg.add(sillApron);
+
         for (const sSign of [-1, 1] as const) {
-          const outerSide = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.04, 0.16), darkCoreMat);
-          outerSide.position.set(sSign * 0.725, 0.945, 0.99);
+          const outerSide = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.8, 0.14), darkCoreMat);
+          outerSide.position.set(sSign * 0.63, 0.835, 0.99);
           outerSide.castShadow = true;
           outerSide.userData.portKind = face.kind;
           fg.add(outerSide);
 
-          // Colored Orange (IN) / Emerald-Green (OUT) inner collar cheek & glowing vertical wing bar
-          const sideRim = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.12), rimMat);
-          sideRim.position.set(sSign * 0.695, 0.95, 1.02);
+          const sideRim = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.68, 0.1), rimMat);
+          sideRim.position.set(sSign * 0.59, 0.84, 1.015);
           sideRim.userData.portKind = face.kind;
           fg.add(sideRim);
 
-          const sideSlit = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), slitMat);
-          sideSlit.position.set(sSign * 0.74, 0.95, 1.065);
+          const sideSlit = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.36, 0.036), slitMat);
+          sideSlit.position.set(sSign * 0.655, 0.84, 1.055);
           sideSlit.userData.portKind = face.kind;
           fg.add(sideSlit);
         }
 
-        const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.065, 0.12), rimMat);
-        topRim.position.set(0, 1.41, 1.02);
+        const topRim = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.045, 0.1), rimMat);
+        topRim.position.set(0, 1.175, 1.015);
         topRim.userData.portKind = face.kind;
         fg.add(topRim);
 
-        const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.065, 0.14), rimMat);
-        botRim.position.set(0, 0.48, 1.025);
+        const botRim = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.045, 0.11), rimMat);
+        botRim.position.set(0, 0.505, 1.02);
         botRim.userData.portKind = face.kind;
         fg.add(botRim);
 
-        // Deep shadowed open tunnel interior sitting cleanly proud of the chalk-white decal (z = 0.968)
-        const voidBack = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.04), deepVoidMat);
-        voidBack.position.set(0, 0.95, 0.98);
-        fg.add(voidBack);
-
-        // Internal brushed-chrome steel conveyor transfer rollers visible on the tunnel floor (y = 0.50m)
-        for (let ri = 0; ri < 3; ri++) {
-          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.18, 10), steelRollerMat);
-          roller.rotation.z = Math.PI / 2;
-          roller.position.set(0, 0.5, 1.005 + ri * 0.036);
-          fg.add(roller);
-        }
-
-        // Crisp glowing status slit bars on top & bottom lip of the colored mouthpiece collar
-        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.032, 0.04), slitMat);
-        topSlit.position.set(0, 1.445, 1.07);
+        const topSlit = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.026, 0.03), slitMat);
+        topSlit.position.set(0, 1.225, 1.055);
         topSlit.userData.portKind = face.kind;
         fg.add(topSlit);
-        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.032, 0.04), slitMat);
-        botSlit.position.set(0, 0.45, 1.08);
+
+        const botSlit = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.026, 0.03), slitMat);
+        botSlit.position.set(0, 0.455, 1.065);
         botSlit.userData.portKind = face.kind;
         fg.add(botSlit);
+
+        // Compact angled directional badge hood (▼ IN ▼ Orange / ▲ OUT ▲ Green) cleanly tucked below L-07 header
+        const topCowl = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 0.14), darkCoreMat);
+        topCowl.position.set(0, 1.265, 0.985);
+        topCowl.rotation.x = 0.42;
+        topCowl.castShadow = true;
+        topCowl.userData.portKind = face.kind;
+        fg.add(topCowl);
+
+        const badgePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.15), isOut ? outBadgeMat : inBadgeMat);
+        badgePlate.rotation.x = -Math.PI / 2 + 0.42;
+        badgePlate.position.set(0, 1.303, 1.001);
+        badgePlate.userData.portKind = face.kind;
+        fg.add(badgePlate);
+
+        const voidBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.66, 0.04), deepVoidMat);
+        voidBack.position.set(0, 0.84, 0.972);
+        fg.add(voidBack);
+
+        for (let ri = 0; ri < 3; ri++) {
+          const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1.12, 10), steelRollerMat);
+          roller.rotation.z = Math.PI / 2;
+          roller.position.set(0, 0.515, 0.995 + ri * 0.03);
+          fg.add(roller);
+        }
 
         group.add(fg);
       }
 
-      // 3. Sculpted Marathon Corner Bumper Pods & Top Vent Manifold Cowling
-      const buildVentGrate = (w: number, d: number, x: number, y: number, z: number) => {
-        const well = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), grateDarkMat);
-        well.position.set(x, y, z);
-        group.add(well);
-        const slats = Math.max(4, Math.round(d / 0.075));
-        for (let i = 0; i < slats; i++) {
-          const sz = z - d * 0.44 + (i / Math.max(1, slats - 1)) * (d * 0.88);
-          const slat = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.024, 0.024), grateSlatMat);
-          slat.position.set(x, y + 0.018, sz);
-          group.add(slat);
-        }
-      };
+      // 5. Crisp Two-Tone Bio-Teal & Chalk-White Architectural Top Crown w/ Hot-Magenta Gasket & Seam Strap (y = 2.18..2.54m)
+      const magCollar = new THREE.Mesh(createRoundedBoxGeometry(1.74, 0.08, 1.74, 0.04, 2), glossyMagentaMat);
+      magCollar.position.set(0, 2.22, 0);
+      magCollar.castShadow = true;
+      group.add(magCollar);
 
-      if (isSplitter) {
-        // L-06 SPLIT: 4 full-height chunky bubbly Acid-Lime corner bumper columns w/ twin rubber cinch rings
-        for (const sx of [-1, 1]) {
-          for (const sz of [-1, 1]) {
-            const cxPos = sx * 0.89;
-            const czPos = sz * 0.89;
-            const col = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 1.32, 8, 14), glossyLimeMat);
-            col.position.set(cxPos, 0.86, czPos);
-            col.castShadow = true;
-            group.add(col);
+      // Rear (+Z input side) Bio-Teal chamfered half-crown & Front (-Z output side) Chalk-White chamfered half-crown
+      const tealHalf = new THREE.Mesh(
+        createChamferedFrustumGeometry(1.7, 0.84, 1.54, 0.76, 0.26, 0.12, 0.1),
+        glossyTealMat
+      );
+      tealHalf.position.set(0, 2.24, 0.43);
+      tealHalf.castShadow = true;
+      tealHalf.receiveShadow = true;
+      group.add(tealHalf);
 
-            // Twin stacked matte-black rubber cinch bands at top & bottom of each corner column
-            for (const by of [0.28, 0.36, 1.32, 1.4]) {
-              const band = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.026, 8, 16), rubberBandMat);
-              band.rotation.x = Math.PI / 2;
-              band.position.set(cxPos, by, czPos);
-              group.add(band);
-            }
-          }
-        }
+      const whiteHalf = new THREE.Mesh(
+        createChamferedFrustumGeometry(1.7, 0.84, 1.54, 0.76, 0.26, 0.12, 0.1),
+        whitePlateMat
+      );
+      whiteHalf.position.set(0, 2.24, -0.43);
+      whiteHalf.castShadow = true;
+      whiteHalf.receiveShadow = true;
+      group.add(whiteHalf);
 
-        // Sculpted bubbly Acid-Lime top cowling housing (y = 1.56..1.98)
-        const topHood = new THREE.Mesh(createRoundedBoxGeometry(1.66, 0.4, 1.66, 0.16, 4), glossyLimeMat);
-        topHood.position.set(0, 1.78, 0);
-        topHood.castShadow = true;
-        topHood.receiveShadow = true;
-        group.add(topHood);
+      // Signature Hot-Magenta architectural seam strap hugging the exact tapered bevel slope of the top crown join
+      const magStrap = new THREE.Mesh(
+        createChamferedFrustumGeometry(1.72, 0.1, 1.56, 0.08, 0.27, 0.04, 0.04),
+        glossyMagentaMat
+      );
+      magStrap.position.set(0, 2.24, 0);
+      magStrap.castShadow = true;
+      group.add(magStrap);
 
-        // Smooth chalk-white shoulder cap accent on one top quadrant (exact match to L-06 concept!)
-        const whiteShoulder = new THREE.Mesh(createRoundedBoxGeometry(0.68, 0.42, 0.64, 0.14, 4), whitePlateMat);
-        whiteShoulder.position.set(0.42, 1.79, -0.44);
-        whiteShoulder.castShadow = true;
-        group.add(whiteShoulder);
+      // Overhead 3-to-1 MERGE directional flow plate flush on the front-left Chalk-White roof plateau
+      const topFlowPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), topFlowMat);
+      topFlowPlate.rotation.x = -Math.PI / 2;
+      topFlowPlate.position.set(-0.36, 2.506, -0.42);
+      group.add(topFlowPlate);
 
-        // Two recessed brushed-steel louvered vent grates in the Acid-Lime top hood
-        buildVentGrate(1.22, 0.62, -0.04, 1.98, 0.36);
-        buildVentGrate(0.58, 0.56, -0.38, 1.98, -0.42);
-      } else {
-        // L-07 MERGE: 4 chunky bubbly Bio-Teal upper/lower corner bumper guards w/ dark mid-clamp seam
-        for (const sx of [-1, 1]) {
-          for (const sz of [-1, 1]) {
-            const cxPos = sx * 0.9;
-            const czPos = sz * 0.9;
-            // Lower Bio-Teal corner bumper block
-            const botPod = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.72, 0.32, 0.1, 4), glossyTealMat);
-            botPod.position.set(cxPos, 0.4, czPos);
-            botPod.castShadow = true;
-            group.add(botPod);
-            // Upper Bio-Teal corner knuckle wrapping over the upper lip
-            const topPod = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.78, 0.34, 0.11, 4), glossyTealMat);
-            topPod.position.set(cxPos, 1.28, czPos);
-            topPod.castShadow = true;
-            group.add(topPod);
-            // Matte-black horizontal clamp ring gripping the waist seam between upper & lower pods
-            const midClamp = new THREE.Mesh(createRoundedBoxGeometry(0.37, 0.12, 0.37, 0.04, 2), rubberBandMat);
-            midClamp.position.set(cxPos, 0.84, czPos);
-            group.add(midClamp);
-          }
-        }
-
-        // Sleek Hot-Magenta underside gasket collar + top cinch strap (exact signature pop from L-07 concept!)
-        const magCollar = new THREE.Mesh(createRoundedBoxGeometry(1.56, 0.12, 1.56, 0.05, 3), glossyMagentaMat);
-        magCollar.position.set(0, 1.62, 0);
-        group.add(magCollar);
-
-        // Sculpted two-tone Bio-Teal (front-left) + Chalk-White (back-right) top manifold cap
-        const tealTop = new THREE.Mesh(createRoundedBoxGeometry(1.58, 0.34, 0.92, 0.14, 4), glossyTealMat);
-        tealTop.position.set(0, 1.82, 0.33);
-        tealTop.castShadow = true;
-        tealTop.receiveShadow = true;
-        group.add(tealTop);
-
-        const whiteTop = new THREE.Mesh(createRoundedBoxGeometry(1.58, 0.34, 0.82, 0.14, 4), whitePlateMat);
-        whiteTop.position.set(0, 1.82, -0.38);
-        whiteTop.castShadow = true;
-        whiteTop.receiveShadow = true;
-        group.add(whiteTop);
-
-        // Hot-Magenta accent seam strap wrapping across the Bio-Teal / Chalk-White top manifold join
-        const magStrap = new THREE.Mesh(createRoundedBoxGeometry(1.62, 0.36, 0.08, 0.03, 2), glossyMagentaMat);
-        magStrap.position.set(0, 1.82, -0.02);
-        group.add(magStrap);
-
-        // Dual flush brushed-steel louvered vent grates on the top manifold
-        buildVentGrate(1.16, 0.56, -0.08, 1.99, 0.34);
-        buildVentGrate(1.16, 0.48, -0.08, 1.99, -0.36);
+      // Single flush recessed brushed-steel louvered vent bay strictly inside the rear Bio-Teal roof plateau
+      const ventWell = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.03, 0.44), grateDarkMat);
+      ventWell.position.set(0, 2.505, 0.43);
+      group.add(ventWell);
+      for (let i = 0; i < 6; i++) {
+        const sz = 0.43 - 0.18 + (i / 5) * 0.36;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.022, 0.024), grateSlatMat);
+        slat.position.set(0, 2.52, sz);
+        group.add(slat);
       }
 
-      // Crisp top corner status LED indicator
+      // Grounded recessed dark-steel status LED bezel on front edge of crown (glowing Bio-Teal)
+      const ledBezel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.12), darkCoreMat);
+      ledBezel.position.set(0.38, 2.525, -0.68);
+      group.add(ledBezel);
       const routerLed = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.06, 0.06),
+        new THREE.BoxGeometry(0.24, 0.04, 0.06),
         new THREE.MeshStandardMaterial({
-          color: isSplitter ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal,
-          emissive: isSplitter ? MARATHON_PALETTE.acidLime : MARATHON_PALETTE.bioTeal,
-          emissiveIntensity: 1.2,
+          color: MARATHON_PALETTE.bioTeal,
+          emissive: MARATHON_PALETTE.bioTeal,
+          emissiveIntensity: 1.3,
         })
       );
-      routerLed.position.set(0.52, 2.0, -0.58);
+      routerLed.position.set(0.38, 2.53, -0.71);
       group.add(routerLed);
       led = routerLed;
     }
@@ -30669,9 +32499,9 @@ export class WorldRenderer {
       belt_mk3: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
       belt_mk4: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
       belt_mk5: { azimuthDeg: 28, elev: 0.62, zoom: 1.42 },
-      splitter: { azimuthDeg: 45, elev: 0.54, zoom: 1.74 },
-      merger: { azimuthDeg: 135, elev: 0.54, zoom: 1.74 },
-      pipe: { azimuthDeg: 36, elev: 0.54, zoom: 1.48 },
+      splitter: { azimuthDeg: 45, elev: 0.44, zoom: 1.72 },
+      merger: { azimuthDeg: 135, elev: 0.44, zoom: 1.72 },
+      pipe: { azimuthDeg: 38, elev: 0.42, zoom: 1.46 },
       train_track: { azimuthDeg: 38, elev: 0.42, zoom: 1.42 },
       train_station: { azimuthDeg: 36, elev: 0.36, zoom: 1.44 },
       train_locomotive: { azimuthDeg: -38, elev: 0.36, zoom: 1.28 },
@@ -30705,9 +32535,9 @@ export class WorldRenderer {
       shell_armory: { azimuthDeg: 152, elev: 0.34, zoom: 1.5 },
       telemetry_lab: { azimuthDeg: 152, elev: 0.36, zoom: 1.5 },
       // Defense / War
-      turret_kinetic: { azimuthDeg: -42, elev: 0.38, zoom: 1.38 },
-      turret_rail: { azimuthDeg: -44, elev: 0.36, zoom: 1.45 },
-      radar_tower: { azimuthDeg: -38, elev: 0.22, zoom: 1.54, lookY: 0.98 },
+      turret_kinetic: { azimuthDeg: 144, elev: 0.36, zoom: 1.42 },
+      turret_rail: { azimuthDeg: 142, elev: 0.34, zoom: 1.46 },
+      radar_tower: { azimuthDeg: 142, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
       artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
       missile_silo: { azimuthDeg: 144, elev: 0.62, zoom: 1.44, maxBoxY: 2.2 },
@@ -30883,7 +32713,130 @@ export class WorldRenderer {
     });
     const studioScene = new THREE.Scene();
     studioScene.background = new THREE.Color('#131820');
-    const { group } = this.createBuildingMesh(type, 'straight', FLAT_BELT_PROFILE, teamId);
+    let group: THREE.Group;
+    if (type === 'pipe') {
+      // Full 13-tile (~16m × 10m) Multi-Segment Pipeline Audit Diorama showcasing every P-04 geometry type working together:
+      // straight plain spans, sight-glass gauge, P-04 armored junction, 90° elbow, C1 sloped climb/descent, elevated T-junction & capped ends!
+      group = new THREE.Group();
+      const fluidColor = teamId === 'uesc' ? '#ff2a55' : '#38bdf8';
+      const climbProfile: PipeElevationProfile = {
+        ry: [0, 0, 0.85, 0],
+        slopeOut: [0, 0, 0, 0],
+        supportGroundRelY: 0,
+        sig: 'climb',
+        isFlat: false,
+      };
+      const descendProfile: PipeElevationProfile = {
+        ry: [0.85, 0, 0, 0],
+        slopeOut: [0, 0, 0, 0],
+        supportGroundRelY: 0,
+        sig: 'descend',
+        isFlat: false,
+      };
+      const elevFlatProfile: PipeElevationProfile = {
+        ry: [0, 0, 0, 0],
+        slopeOut: [0, 0, 0, 0],
+        supportGroundRelY: -0.85,
+        sig: 'elev',
+        isFlat: false,
+      };
+      const dioramaTiles: Array<{
+        gx: number;
+        gz: number;
+        y: number;
+        mask: number;
+        style: PipeStraightStyle;
+        profile: PipeElevationProfile;
+      }> = [
+        { gx: -3, gz: 0, y: 0, mask: 2, style: 'gauge', profile: FLAT_PIPE_PROFILE },
+        { gx: -2, gz: 0, y: 0, mask: 10, style: 'plain', profile: FLAT_PIPE_PROFILE },
+        { gx: -1, gz: 0, y: 0, mask: 10, style: 'gauge', profile: FLAT_PIPE_PROFILE },
+        { gx: 0, gz: 0, y: 0, mask: 10, style: 'plain', profile: FLAT_PIPE_PROFILE },
+        { gx: 1, gz: 0, y: 0, mask: 10, style: 'junction', profile: FLAT_PIPE_PROFILE },
+        { gx: 2, gz: 0, y: 0, mask: 10, style: 'plain', profile: FLAT_PIPE_PROFILE },
+        { gx: 3, gz: 0, y: 0, mask: 12, style: 'plain', profile: FLAT_PIPE_PROFILE },
+        { gx: 3, gz: 1, y: 0, mask: 5, style: 'plain', profile: climbProfile },
+        { gx: 3, gz: 2, y: 0.85, mask: 13, style: 'gauge', profile: elevFlatProfile },
+        { gx: 2, gz: 2, y: 0.85, mask: 10, style: 'gauge', profile: elevFlatProfile },
+        { gx: 1, gz: 2, y: 0.85, mask: 2, style: 'gauge', profile: elevFlatProfile },
+        { gx: 3, gz: 3, y: 0, mask: 5, style: 'junction', profile: descendProfile },
+        { gx: 3, gz: 4, y: 0, mask: 1, style: 'gauge', profile: FLAT_PIPE_PROFILE },
+      ];
+      for (const dt of dioramaTiles) {
+        const seg = this.createConnectedPipeMesh(dt.mask, 0, dt.style, fluidColor, dt.profile);
+        if (teamId === 'uesc') {
+          const skip = new Set<THREE.Material>();
+          if (seg.led) skip.add(seg.led.material as THREE.Material);
+          for (const r of seg.flowRings) skip.add(r.material as THREE.Material);
+          applyUescBuildingTheme(seg.group, skip);
+        }
+        seg.group.position.set(dt.gx * TILE_SIZE, dt.y, dt.gz * TILE_SIZE);
+        group.add(seg.group);
+      }
+    } else if (isBeltType(type)) {
+      // Full 10-tile (~14m × 10m) Multi-Segment Conveyor Run Audit Diorama showcasing straight 4m support cadence,
+      // smooth 90° right & left curves, C1 sloped ramp climb, elevated tall pylons & 5 live riding factory items!
+      group = new THREE.Group();
+      const flatNoSup: BeltElevationProfile = { ry0: 0, ry1: 0, slope0: 0, slope1: 0, sig: 'flat|s0', isFlat: true, hasSupport: false };
+      const climbLower: BeltElevationProfile = { ry0: 0, ry1: 0.45, slope0: 0, slope1: 0.45, sig: 'cl0', isFlat: false, hasSupport: true, supportGroundRelY: 0 };
+      const climbUpper: BeltElevationProfile = { ry0: 0.45, ry1: 0.9, slope0: 0.45, slope1: 0, sig: 'cl1', isFlat: false, hasSupport: true, supportGroundRelY: 0 };
+      const elevCurveProf: BeltElevationProfile = { ry0: 0, ry1: 0, slope0: 0, slope1: 0, sig: 'elc', isFlat: false, hasSupport: true, supportGroundRelY: -0.9 };
+      const elevNoSup: BeltElevationProfile = { ry0: 0, ry1: 0, slope0: 0, slope1: 0, sig: 'el0', isFlat: true, hasSupport: false, supportGroundRelY: -0.9 };
+      const elevSup: BeltElevationProfile = { ry0: 0, ry1: 0, slope0: 0, slope1: 0, sig: 'el1', isFlat: true, hasSupport: true, supportGroundRelY: -0.9 };
+
+      const beltTiles: Array<{
+        gx: number;
+        gz: number;
+        y: number;
+        dir: Dir;
+        curve: BeltCurveKind;
+        profile: BeltElevationProfile;
+        item?: ItemId;
+        itemT?: number;
+      }> = [
+        { gx: -2, gz: 0, y: 0, dir: 1, curve: 'straight', profile: FLAT_BELT_PROFILE },
+        { gx: -1, gz: 0, y: 0, dir: 1, curve: 'straight', profile: flatNoSup, item: 'part_cuprite_foil', itemT: 0.5 },
+        { gx: 0, gz: 0, y: 0, dir: 1, curve: 'straight', profile: FLAT_BELT_PROFILE, item: 'part_kin_rotor', itemT: 0.55 },
+        { gx: 1, gz: 0, y: 0, dir: 1, curve: 'straight', profile: flatNoSup },
+        { gx: 2, gz: 0, y: 0, dir: 2, curve: 'right', profile: FLAT_BELT_PROFILE, item: 'part_struct_frame', itemT: 0.5 },
+        { gx: 2, gz: 1, y: 0, dir: 2, curve: 'straight', profile: climbLower, item: 'orb_hull_plate', itemT: 0.55 },
+        { gx: 2, gz: 2, y: 0, dir: 2, curve: 'straight', profile: climbUpper },
+        { gx: 2, gz: 3, y: 0.9, dir: 1, curve: 'left', profile: elevCurveProf },
+        { gx: 3, gz: 3, y: 0.9, dir: 1, curve: 'straight', profile: elevNoSup, item: 'ore_carbonite', itemT: 0.5 },
+        { gx: 4, gz: 3, y: 0.9, dir: 1, curve: 'straight', profile: elevSup },
+      ];
+
+      for (const bt of beltTiles) {
+        const built = this.createBuildingMesh(type, bt.curve, bt.profile, teamId).group;
+        const wx = bt.gx * TILE_SIZE;
+        const wz = bt.gz * TILE_SIZE;
+        const rotY = -bt.dir * (Math.PI / 2);
+        built.position.set(wx, bt.y, wz);
+        built.rotation.y = rotY;
+        group.add(built);
+
+        if (bt.item) {
+          const itemMesh = this.createItemMesh(bt.item);
+          const t = bt.itemT ?? 0.5;
+          const pt = this.evalBeltRibbonFrame(bt.curve, bt.profile, t);
+          const cosR = Math.cos(rotY);
+          const sinR = Math.sin(rotY);
+          const wxOff = pt.x * cosR + pt.z * sinR;
+          const wzOff = -pt.x * sinR + pt.z * cosR;
+          const isGrounded = Boolean(itemMesh.userData.grounded);
+          const deckOffset = isGrounded ? 0.71 : 0.85;
+          itemMesh.position.set(wx + wxOff, bt.y + pt.relY + deckOffset, wz + wzOff);
+
+          const upWorld = new THREE.Vector3(pt.ux * cosR + pt.uz * sinR, pt.uy, -pt.ux * sinR + pt.uz * cosR).normalize();
+          const tiltQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upWorld);
+          const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY + 0.35);
+          itemMesh.quaternion.copy(tiltQuat).multiply(yawQuat);
+          group.add(itemMesh);
+        }
+      }
+    } else {
+      group = this.createBuildingMesh(type, 'straight', FLAT_BELT_PROFILE, teamId).group;
+    }
     studioScene.add(group);
 
     const box = new THREE.Box3().setFromObject(group);
@@ -30991,10 +32944,10 @@ export class WorldRenderer {
     heroAzimuthDeg = 34
   ): Array<{ label: string; url: string }> {
     const views = [
-      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.16, zoom: 1.48 },
-      { label: 'FRONT', azDeg: 0, elev: 0.08, zoom: 1.52 },
-      { label: 'SIDE', azDeg: 90, elev: 0.08, zoom: 1.52 },
-      { label: 'REAR', azDeg: 180, elev: 0.1, zoom: 1.52 },
+      { label: 'HERO 3/4', azDeg: heroAzimuthDeg, elev: 0.22, zoom: 1.94 },
+      { label: 'FRONT', azDeg: 0, elev: 0.14, zoom: 2.02 },
+      { label: 'SIDE', azDeg: 90, elev: 0.14, zoom: 2.02 },
+      { label: 'REAR', azDeg: 180, elev: 0.16, zoom: 2.02 },
     ];
     const width = 640;
     const height = 420;
@@ -31009,12 +32962,16 @@ export class WorldRenderer {
       unitKind === 'spider_bot'
         ? this.createSpiderBotMesh('inspect_unit', teamId)
         : this.createTrooperMesh('inspect_unit', teamId, unitKind);
-    entry.hpBarGroup.visible = false;
-    entry.stunVfxGroup.visible = false;
-    if ('flareMesh' in entry && entry.flareMesh) entry.flareMesh.visible = false;
+    // Detach hidden HUD/VFX subtrees BEFORE Box3 calculation so elevated HP bars don't skew framing & crop feet!
+    entry.group.remove(entry.hpBarGroup);
+    entry.bodyPivot.remove(entry.stunVfxGroup);
+    if ('flareMesh' in entry && entry.flareMesh) {
+      entry.flareMesh.parent?.remove(entry.flareMesh);
+    }
     studioScene.add(entry.group);
 
     const box = new THREE.Box3().setFromObject(entry.group);
+    if (box.min.y < 0) box.min.y = 0;
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z, 1.0);
@@ -31059,7 +33016,7 @@ export class WorldRenderer {
       fillLight.position.set(center.x + Math.sin(azRad - 0.9) * lightDist, center.y + lightDist * 0.5, center.z + Math.cos(azRad - 0.9) * lightDist);
       rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.6, center.z + Math.cos(azRad - 2.6) * lightDist);
 
-      const fitDist = Math.max(maxDim * v.zoom, (size.y * 0.62) / Math.tan((17 * Math.PI) / 180));
+      const fitDist = Math.max(maxDim * v.zoom, (size.y * 0.68) / Math.tan((17 * Math.PI) / 180));
       cam.position.set(
         center.x + Math.sin(azRad) * fitDist * 1.08,
         center.y + fitDist * v.elev,
@@ -35293,10 +37250,11 @@ export class WorldRenderer {
       const targetBlend = Math.min(1, Math.max(0, (entry.smoothedSpeed - 0.16) / 1.05));
       entry.moveBlend += (targetBlend - entry.moveBlend) * blendFollow;
 
-      this.floraSphere.set(
-        new THREE.Vector3(entry.renderX, entry.renderY + 1.1, entry.renderZ),
-        e.kind === 'trooper' ? 2.2 : 1.5
-      );
+      const cullCenterY =
+        e.kind === 'apex_mech' ? 1.9 : e.kind === 'siege_walker' ? 1.4 : e.kind === 'trooper' ? 1.1 : 0.6;
+      const cullRadius =
+        e.kind === 'apex_mech' ? 3.6 : e.kind === 'siege_walker' ? 2.8 : e.kind === 'trooper' ? 2.2 : 1.5;
+      this.floraSphere.set(new THREE.Vector3(entry.renderX, entry.renderY + cullCenterY, entry.renderZ), cullRadius);
       entry.group.visible = frustum.intersectsSphere(this.floraSphere);
       if (!entry.group.visible) continue;
 
@@ -35304,13 +37262,23 @@ export class WorldRenderer {
       const shockStep = Math.floor(timeSec * 24);
       const shockFlicker = Math.sin(timeSec * 46 + entry.phaseSeed) * 0.5 + 0.5;
 
-      // 3-Stage Marathon Eye Sigil Color + Anamorphic Lens Flare (Player bots glow Bio-Teal/Acid-Lime!)
+      // 3-Stage Marathon Eye Sigil Color + Anamorphic Lens Flare (SB-05 Amber/Orange, AM-08 Electric Cyan, other allies Bio-Teal/Acid-Lime!)
       const isFriendly = teamId === 'player';
       if (isStunned) {
         entry.eyeMat.color.set(shockStep % 2 === 0 ? '#67e8f9' : '#f0abfc');
         if (entry.flareMesh) entry.flareMesh.visible = false;
       } else if (isFriendly) {
-        entry.eyeMat.color.set(e.alertState === 'combat' ? '#b8e617' : '#15d4b6');
+        if (e.kind === 'siege_walker') {
+          entry.eyeMat.color.set(
+            e.alertState === 'combat' ? '#ff9e2c' : e.alertState === 'suspicious' ? '#facc15' : '#f97316'
+          );
+        } else if (e.kind === 'apex_mech') {
+          entry.eyeMat.color.set(
+            e.alertState === 'combat' ? '#7df9ff' : e.alertState === 'suspicious' ? '#38bdf8' : '#34f5dc'
+          );
+        } else {
+          entry.eyeMat.color.set(e.alertState === 'combat' ? '#b8e617' : '#15d4b6');
+        }
         if (entry.flareMesh) {
           entry.flareMesh.visible = e.alertState === 'combat';
           if (entry.flareMesh.visible) {
@@ -35384,6 +37352,9 @@ export class WorldRenderer {
       entry.bodyPivot.position.z = 0;
 
       if (e.kind !== 'spider_bot') {
+        const fgRig = entry.forgeGuardRig;
+        const sgRig = entry.siegeWalkerRig;
+        const amRig = entry.apexMechRig;
         if (isStunned) {
           // Electrical stun convulsion: crouched rigid posture + rapid high-frequency electrocution twitch!
           const jx = Math.sin(timeSec * 62 + entry.phaseSeed) * 0.04;
@@ -35395,10 +37366,10 @@ export class WorldRenderer {
             entry.upperBody.rotation.y = Math.cos(timeSec * 31) * 0.14;
           }
           if (entry.leftArm) {
-            entry.leftArm.rotation.x = -0.68 + Math.sin(timeSec * 44) * 0.24;
+            entry.leftArm.rotation.set(-0.68 + Math.sin(timeSec * 44) * 0.24, 0, 0);
           }
           if (entry.weaponArm) {
-            entry.weaponArm.rotation.x = 0.32 + Math.cos(timeSec * 40) * 0.22;
+            entry.weaponArm.rotation.set(0.32 + Math.cos(timeSec * 40) * 0.22, 0, 0);
           }
           if (entry.leftLeg) {
             entry.leftLeg.hip.rotation.x = -0.18;
@@ -35408,57 +37379,372 @@ export class WorldRenderer {
             entry.rightLeg.hip.rotation.x = 0.14;
             entry.rightLeg.knee.rotation.x = 0.32;
           }
+          if (fgRig) {
+            fgRig.rElbow.rotation.x = 0.25 + Math.sin(timeSec * 46) * 0.18;
+            fgRig.lElbow.rotation.x = -0.65 + Math.cos(timeSec * 42) * 0.2;
+            fgRig.headPivot.rotation.set(Math.sin(timeSec * 38) * 0.14, Math.cos(timeSec * 44) * 0.22, 0);
+            fgRig.rifleGrp.position.z = fgRig.rifleBaseZ;
+            fgRig.muzzleFlashGroup.visible = false;
+            fgRig.flashTimer = 0;
+            fgRig.recoilTimer = 0;
+            fgRig.packGlowMat.emissiveIntensity = shockStep % 2 === 0 ? 1.4 : 0.15;
+          } else if (sgRig) {
+            entry.bodyPivot.position.set(jx * 0.75, -0.12 + Math.sin(timeSec * 40) * 0.018, jz * 0.75);
+            entry.bodyPivot.rotation.z = Math.sin(timeSec * 34) * 0.07;
+            if (entry.upperBody) {
+              entry.upperBody.rotation.x = 0.2 + Math.sin(timeSec * 30) * 0.05;
+              entry.upperBody.rotation.y = Math.cos(timeSec * 26) * 0.09;
+            }
+            if (entry.leftArm) {
+              entry.leftArm.rotation.set(-0.22 + Math.sin(timeSec * 36) * 0.12, -0.18, -0.08);
+            }
+            if (entry.weaponArm) {
+              entry.weaponArm.rotation.set(0.24 + Math.cos(timeSec * 34) * 0.14, 0, 0);
+            }
+            sgRig.headPivot.rotation.set(0.14 + Math.sin(timeSec * 34) * 0.06, Math.cos(timeSec * 38) * 0.14, 0);
+            sgRig.rElbow.rotation.x = 0.28 + Math.sin(timeSec * 38) * 0.12;
+            sgRig.lElbow.rotation.x = -0.24 + Math.cos(timeSec * 34) * 0.12;
+            sgRig.shieldPivot.rotation.set(-0.26, -0.18, 0.08);
+            sgRig.barrelSlideGrp.position.z = 0;
+            sgRig.muzzleFlashGroup.visible = false;
+            sgRig.flashTimer = 0;
+            sgRig.recoilTimer = 0;
+            sgRig.reactorGlowMat.emissiveIntensity = shockStep % 2 === 0 ? 1.8 : 0.12;
+            sgRig.chargePipMat.emissiveIntensity = shockStep % 2 === 0 ? 1.2 : 0.1;
+          } else if (amRig) {
+            entry.bodyPivot.position.set(jx * 0.8, -0.14 + Math.sin(timeSec * 38) * 0.02, jz * 0.8);
+            entry.bodyPivot.rotation.z = Math.sin(timeSec * 32) * 0.065;
+            if (entry.upperBody) {
+              entry.upperBody.rotation.x = 0.22 + Math.sin(timeSec * 28) * 0.05;
+              entry.upperBody.rotation.y = Math.cos(timeSec * 24) * 0.09;
+            }
+            if (entry.weaponArm) {
+              entry.weaponArm.rotation.set(0.22 + Math.cos(timeSec * 36) * 0.14, 0, -0.08);
+            }
+            if (entry.leftArm) {
+              entry.leftArm.rotation.set(0.2 + Math.sin(timeSec * 34) * 0.14, 0, 0.08);
+            }
+            amRig.headPivot.rotation.set(0.18 + Math.sin(timeSec * 34) * 0.08, Math.cos(timeSec * 36) * 0.16, 0);
+            amRig.rElbow.rotation.x = 0.34 + Math.sin(timeSec * 40) * 0.14;
+            amRig.lElbow.rotation.x = 0.32 + Math.cos(timeSec * 38) * 0.14;
+            amRig.rCannonSlide.position.z = 0;
+            amRig.lCannonSlide.position.z = 0;
+            amRig.rMuzzleFlash.visible = false;
+            amRig.lMuzzleFlash.visible = false;
+            amRig.rFlashTimer = 0;
+            amRig.lFlashTimer = 0;
+            amRig.rRecoilTimer = 0;
+            amRig.lRecoilTimer = 0;
+            amRig.thrusterGlowMat.emissiveIntensity = 0.15;
+            amRig.rCannonCoreMat.emissiveIntensity = shockStep % 2 === 0 ? 1.8 : 0.12;
+            amRig.lCannonCoreMat.emissiveIntensity = shockStep % 2 === 1 ? 1.8 : 0.12;
+            amRig.coreCellMats.forEach((cm, ci) => {
+              cm.emissiveIntensity = (shockStep + ci) % 2 === 0 ? 1.9 : 0.12;
+            });
+          }
         } else {
-          // Distance-locked bipedal stride: 2.35m per full 2-step gait cycle (~1.0 Hz patrol, ~1.7 Hz combat jog)
-          entry.stridePhase += ((frameDisp + turnTravel) / 2.35) * Math.PI * 2;
-          const speedNorm = Math.min(1, entry.smoothedSpeed / 4.2);
+          // Distance-locked bipedal stride: 3.8m Titan stride for AM-08, 3.2m stomp for SB-05, 2.35m athletic gait for others
+          const strideLen = amRig ? 3.8 : sgRig ? 3.2 : 2.35;
+          entry.stridePhase += ((frameDisp + turnTravel) / strideLen) * Math.PI * 2;
+          const speedNorm = Math.min(1, entry.smoothedSpeed / (amRig ? 3.1 : sgRig ? 3.4 : 4.2));
           const blend = entry.moveBlend;
-          const strideAmp = (0.36 + 0.14 * speedNorm) * blend;
+          const strideAmp = (amRig ? 0.34 + 0.1 * speedNorm : sgRig ? 0.3 + 0.1 * speedNorm : 0.36 + 0.14 * speedNorm) * blend;
           const combatStance = e.alertState === 'combat' ? 1 : 0;
 
-          const animateHumanLeg = (leg: { hip: THREE.Group; knee: THREE.Group } | undefined, phase: number) => {
-            if (!leg) return;
-            // Hip: negative X swings thigh forward (+Z), positive X pushes backward (-Z)
-            leg.hip.rotation.x = -Math.sin(phase) * strideAmp;
-            // Knee: positive X bends shin naturally backward (-Z); peaks mid-swing, extends clean for heel-strike
-            const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
-            const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
-            leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatStance * 0.07 * (1 - blend);
-          };
-          animateHumanLeg(entry.leftLeg, entry.stridePhase);
-          animateHumanLeg(entry.rightLeg, entry.stridePhase + Math.PI);
+          if (fgRig) {
+            const cbFollow = 1 - Math.exp(-8 * safeDt);
+            fgRig.combatBlend += (combatStance - fgRig.combatBlend) * cbFollow;
+            const cb = fgRig.combatBlend;
+            fgRig.flashTimer = Math.max(0, fgRig.flashTimer - safeDt);
+            fgRig.recoilTimer = Math.max(0, fgRig.recoilTimer - safeDt);
+            const recU = fgRig.recoilTimer > 0 ? Math.sin((fgRig.recoilTimer / 0.24) * Math.PI) : 0;
 
-          // Natural double-frequency vertical stride bob (highest at mid-stance, lowest at heel-strike) + gentle idle breath
-          const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
-          const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.012 * (1 - blend);
-          entry.bodyPivot.position.y = walkBob + idleBreath - combatStance * 0.03 * (1 - blend);
-          entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.028 * blend;
+            const animateStriderLeg = (
+              leg: { hip: THREE.Group; knee: THREE.Group } | undefined,
+              phase: number,
+              combatHipOff: number,
+              combatKneeOff: number
+            ) => {
+              if (!leg) return;
+              const idleFactor = 1 - blend;
+              leg.hip.rotation.x = -Math.sin(phase) * strideAmp + combatHipOff * cb * idleFactor;
+              const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
+              const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
+              leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatKneeOff * cb * idleFactor;
+            };
+            animateStriderLeg(entry.leftLeg, entry.stridePhase, -0.14, 0.26);
+            animateStriderLeg(entry.rightLeg, entry.stridePhase + Math.PI, 0.12, 0.22);
 
-          // Upper torso counter-twist & athletic forward lean
-          if (entry.upperBody) {
-            const twistScale = combatStance ? 0.35 : 1.0;
-            entry.upperBody.rotation.y = Math.sin(entry.stridePhase) * 0.085 * blend * twistScale;
-            entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + combatStance * 0.05;
-          }
+            const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
+            const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.01 * (1 - blend);
+            entry.bodyPivot.position.y = walkBob + idleBreath - 0.025 * cb * (1 - blend);
+            entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.026 * blend;
 
-          // Left support arm: swings opposite left leg on patrol, braces toward rifle in combat
-          if (entry.leftArm) {
-            const patrolSwing = Math.sin(entry.stridePhase) * 0.36 * blend;
-            const combatBrace = -0.34 + Math.sin(entry.stridePhase) * 0.07 * blend;
-            entry.leftArm.rotation.x = patrolSwing * (1 - combatStance) + combatBrace * combatStance;
-          }
+            // Athletic bladed combat torso + counter-rotated target-locked head recon/aim!
+            if (entry.upperBody) {
+              const patrolTwist = Math.sin(entry.stridePhase) * 0.085 * blend;
+              entry.upperBody.rotation.y = patrolTwist * (1 - cb) - 0.22 * cb;
+              entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + 0.05 * cb;
+            }
+            const scanSpeed = e.alertState === 'suspicious' ? 2.2 : 0.9;
+            const scanAmp = e.alertState === 'suspicious' ? 0.34 : 0.26;
+            const headPatrolYaw = Math.sin(timeSec * scanSpeed + entry.phaseSeed) * scanAmp;
+            fgRig.headPivot.rotation.y = headPatrolYaw * (1 - cb) + 0.21 * cb;
+            fgRig.headPivot.rotation.x = 0.04 * cb - recU * 0.025;
 
-          // Smoothly damped rifle aim + recoil
-          if (entry.weaponArm) {
-            const targetAim = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
-            entry.aimAngle += (targetAim - entry.aimAngle) * aimFollow;
-            const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
-            const walkSway = Math.cos(entry.stridePhase) * 0.04 * blend;
-            entry.weaponArm.rotation.x = entry.aimAngle + recoil + walkSway;
+            // Right weapon arm: relaxed low-ready in patrol, DEAD-LEVEL shouldered aim in combat (pitch-cancelled elbow!)
+            const walkSway = Math.cos(entry.stridePhase) * 0.035 * blend;
+            if (entry.weaponArm) {
+              entry.weaponArm.rotation.x = (-0.05 + walkSway) * (1 - cb) + (-0.32 + walkSway * 0.4) * cb;
+              entry.weaponArm.rotation.y = 0.24 * cb;
+              entry.weaponArm.rotation.z = 0;
+            }
+            fgRig.rElbow.rotation.x = 0.28 * (1 - cb) + 0.32 * cb - recU * 0.12;
+            fgRig.rifleGrp.position.z = fgRig.rifleBaseZ - recU * 0.075;
+
+            // Left support arm: opposite-leg patrol swing -> reaches cleanly across to brace Pulse Carbine foregrip!
+            if (entry.leftArm) {
+              const patrolX = Math.sin(entry.stridePhase) * 0.38 * blend;
+              entry.leftArm.rotation.x = patrolX * (1 - cb) + (-0.58 + walkSway * 0.4) * cb;
+              entry.leftArm.rotation.y = -0.5 * cb;
+              entry.leftArm.rotation.z = -0.22 * cb;
+            }
+            const patrolElbow = -0.28 - Math.max(0, -Math.sin(entry.stridePhase)) * 0.22 * blend;
+            fgRig.lElbow.rotation.x = patrolElbow * (1 - cb) + (-0.82 - recU * 0.08) * cb;
+
+            // Dynamic 3D starburst muzzle flash & pulsing dual backpack power cells
+            if (fgRig.flashTimer > 0) {
+              fgRig.muzzleFlashGroup.visible = true;
+              const fScale = 0.7 + (fgRig.flashTimer / 0.11) * 0.65;
+              fgRig.muzzleFlashGroup.scale.setScalar(fScale);
+              fgRig.muzzleFlashGroup.rotation.z = timeSec * 47 + entry.phaseSeed;
+            } else {
+              fgRig.muzzleFlashGroup.visible = false;
+            }
+            fgRig.packGlowMat.emissiveIntensity =
+              1.55 + Math.sin(timeSec * 3.0 + entry.phaseSeed) * 0.25 + cb * 0.45 + recU * 1.4;
+          } else if (sgRig) {
+            const cbFollow = 1 - Math.exp(-6.5 * safeDt);
+            sgRig.combatBlend += (combatStance - sgRig.combatBlend) * cbFollow;
+            const cb = sgRig.combatBlend;
+            sgRig.flashTimer = Math.max(0, sgRig.flashTimer - safeDt);
+            sgRig.recoilTimer = Math.max(0, sgRig.recoilTimer - safeDt);
+            // Sharp punch back + slower pneumatic return on heavy demolition autocannon
+            const recU = sgRig.recoilTimer > 0 ? Math.pow(sgRig.recoilTimer / 0.36, 0.7) : 0;
+
+            // Heavy hydraulic mech stomp gait + wide planted demolition firing stance
+            const animateSiegeLeg = (
+              leg: { hip: THREE.Group; knee: THREE.Group } | undefined,
+              phase: number,
+              combatHipOff: number,
+              combatKneeOff: number
+            ) => {
+              if (!leg) return;
+              const idleFactor = 1 - blend;
+              leg.hip.rotation.x = -Math.sin(phase) * strideAmp + combatHipOff * cb * idleFactor;
+              const swingLift = Math.pow(Math.max(0, Math.cos(phase + 0.1)), 1.35) * (0.64 + 0.14 * speedNorm);
+              const stompAbsorb = Math.pow(Math.max(0, Math.sin(phase - 0.5)), 2.2) * 0.2;
+              leg.knee.rotation.x = (0.05 + swingLift + stompAbsorb) * blend + combatKneeOff * cb * idleFactor;
+            };
+            animateSiegeLeg(entry.leftLeg, entry.stridePhase, -0.16, 0.28);
+            animateSiegeLeg(entry.rightLeg, entry.stridePhase + Math.PI, 0.14, 0.24);
+
+            // Heavy double-impact vertical suspension dip & lateral weight-shift roll on each mech footstep
+            const stompDip = Math.cos(entry.stridePhase * 2 - 0.35) * (0.048 + 0.022 * speedNorm) * blend;
+            const idleHydraulic = Math.sin(timeSec * 1.4 + entry.phaseSeed) * 0.012 * (1 - blend);
+            entry.bodyPivot.position.y = stompDip + idleHydraulic - 0.04 * cb * (1 - blend);
+            entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.052 * blend;
+
+            // Heavy bladed demolition torso + recoil kickback + counter-rotated target-locked tucked helmet
+            if (entry.upperBody) {
+              const patrolTwist = Math.sin(entry.stridePhase) * 0.075 * blend;
+              entry.upperBody.rotation.y = patrolTwist * (1 - cb) - 0.18 * cb + recU * 0.07;
+              entry.upperBody.rotation.x = (0.03 + 0.055 * speedNorm) * blend + 0.045 * cb - recU * 0.06;
+            }
+            const scanSpeed = e.alertState === 'suspicious' ? 1.55 : 0.68;
+            const scanAmp = e.alertState === 'suspicious' ? 0.24 : 0.18;
+            const headPatrolYaw = Math.sin(timeSec * scanSpeed + entry.phaseSeed) * scanAmp;
+            sgRig.headPivot.rotation.y = headPatrolYaw * (1 - cb) + 0.17 * cb;
+            sgRig.headPivot.rotation.x = 0.03 * cb - recU * 0.03;
+
+            // Right demolition autocannon: heavy low-ready on patrol -> DEAD-LEVEL locked aim in combat + hydraulic slide blowback!
+            const walkSway = Math.cos(entry.stridePhase) * 0.032 * blend;
+            const suspFactor = e.alertState === 'suspicious' ? 1 : 0;
+            const idleArmX = 0.06 * (1 - suspFactor) - 0.1 * suspFactor;
+            const idleElbowX = 0.12 * (1 - suspFactor) + 0.1 * suspFactor;
+            if (entry.weaponArm) {
+              entry.weaponArm.rotation.x =
+                (idleArmX + walkSway) * (1 - cb) + (-0.24 + walkSway * 0.35) * cb - recU * 0.06;
+              entry.weaponArm.rotation.y = 0.16 * cb;
+              entry.weaponArm.rotation.z = 0;
+            }
+            sgRig.rElbow.rotation.x = idleElbowX * (1 - cb) + 0.24 * cb - recU * 0.09;
+            sgRig.barrelSlideGrp.position.z = -recU * 0.18;
+
+            // Left ballistic Breacher Riot Shield: hangs clear at flank on patrol -> swings forward into angled siege guard wall in combat!
+            if (entry.leftArm) {
+              const patrolSwing = Math.sin(entry.stridePhase) * 0.22 * blend;
+              entry.leftArm.rotation.x = patrolSwing * (1 - cb) + (-0.5 + walkSway * 0.3) * cb;
+              entry.leftArm.rotation.y = -0.4 * cb;
+              entry.leftArm.rotation.z = -0.1 * cb;
+            }
+            sgRig.lElbow.rotation.x = -0.06 * (1 - cb) + (-0.36 + recU * 0.04) * cb;
+            sgRig.shieldPivot.rotation.set(-0.14 * (1 - cb) + 0.1 * cb, -0.44 * cb, 0);
+
+            // Dynamic 3D starburst demolition muzzle blast & surging rear Acid-Lime / Crimson reactor spine
+            if (sgRig.flashTimer > 0) {
+              sgRig.muzzleFlashGroup.visible = true;
+              const fScale = 0.75 + (sgRig.flashTimer / 0.14) * 0.8;
+              sgRig.muzzleFlashGroup.scale.setScalar(fScale);
+              sgRig.muzzleFlashGroup.rotation.z = timeSec * 53 + entry.phaseSeed;
+            } else {
+              sgRig.muzzleFlashGroup.visible = false;
+            }
+            sgRig.reactorGlowMat.emissiveIntensity =
+              1.8 + Math.sin(timeSec * 2.4 + entry.phaseSeed) * 0.25 + cb * 0.7 + recU * 2.2;
+            sgRig.chargePipMat.emissiveIntensity = 1.4 + cb * 0.6 + (1 - recU) * 0.4;
+          } else if (amRig) {
+            const cbFollow = 1 - Math.exp(-7 * safeDt);
+            amRig.combatBlend += (combatStance - amRig.combatBlend) * cbFollow;
+            const cb = amRig.combatBlend;
+            amRig.rFlashTimer = Math.max(0, amRig.rFlashTimer - safeDt);
+            amRig.lFlashTimer = Math.max(0, amRig.lFlashTimer - safeDt);
+            amRig.rRecoilTimer = Math.max(0, amRig.rRecoilTimer - safeDt);
+            amRig.lRecoilTimer = Math.max(0, amRig.lRecoilTimer - safeDt);
+            const rRec = amRig.rRecoilTimer > 0 ? Math.pow(amRig.rRecoilTimer / 0.32, 0.72) : 0;
+            const lRec = amRig.lRecoilTimer > 0 ? Math.pow(amRig.lRecoilTimer / 0.32, 0.72) : 0;
+
+            // Towering athletic Titan exo-mech stride + wide commanding firing stance
+            const animateApexLeg = (
+              leg: { hip: THREE.Group; knee: THREE.Group } | undefined,
+              phase: number,
+              combatHipOff: number,
+              combatKneeOff: number
+            ) => {
+              if (!leg) return;
+              const idleFactor = 1 - blend;
+              leg.hip.rotation.x = -Math.sin(phase) * strideAmp + combatHipOff * cb * idleFactor;
+              const swingLift = Math.pow(Math.max(0, Math.cos(phase + 0.14)), 1.4) * (0.68 + 0.16 * speedNorm);
+              const stanceAbsorb = Math.pow(Math.max(0, Math.sin(phase - 0.5)), 2) * 0.16;
+              leg.knee.rotation.x = (0.04 + swingLift + stanceAbsorb) * blend + combatKneeOff * cb * idleFactor;
+            };
+            animateApexLeg(entry.leftLeg, entry.stridePhase, -0.14, 0.22);
+            animateApexLeg(entry.rightLeg, entry.stridePhase + Math.PI, 0.12, 0.2);
+
+            const titanBob = Math.cos(entry.stridePhase * 2 - 0.28) * (0.044 + 0.02 * speedNorm) * blend;
+            const idlePoise = Math.sin(timeSec * 1.55 + entry.phaseSeed) * 0.014 * (1 - blend);
+            entry.bodyPivot.position.y = titanBob + idlePoise - 0.035 * cb * (1 - blend);
+            entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.038 * blend;
+
+            // Alternating recoil torso counter-twist + razor-locked twin-antlered Compiler helm!
+            const patrolTwist = Math.sin(entry.stridePhase) * 0.08 * blend;
+            const torsoYaw = patrolTwist * (1 - cb) + (rRec - lRec) * 0.09;
+            if (entry.upperBody) {
+              entry.upperBody.rotation.y = torsoYaw;
+              entry.upperBody.rotation.x = (0.03 + 0.06 * speedNorm) * blend + 0.04 * cb - (rRec + lRec) * 0.04;
+            }
+            const scanSpeed = e.alertState === 'suspicious' ? 1.8 : 0.78;
+            const scanAmp = e.alertState === 'suspicious' ? 0.3 : 0.24;
+            const headPatrolYaw = Math.sin(timeSec * scanSpeed + entry.phaseSeed) * scanAmp;
+            amRig.headPivot.rotation.y = headPatrolYaw * (1 - cb) - torsoYaw * 0.92 * cb;
+            amRig.headPivot.rotation.x = 0.035 * cb - (rRec + lRec) * 0.025;
+
+            // Dual dead-level Twin-Rail Plasma Cannons (Right = weaponArm, Left = leftArm) with alternating electromagnetic blowback!
+            const suspFactor = e.alertState === 'suspicious' ? 1 : 0;
+            const baseArmX = 0.04 * (1 - suspFactor) - 0.14 * suspFactor;
+            const baseElbowX = 0.16 * (1 - suspFactor) + 0.14 * suspFactor;
+            const rPatrolSwing = -Math.sin(entry.stridePhase) * 0.16 * blend;
+            const lPatrolSwing = Math.sin(entry.stridePhase) * 0.16 * blend;
+            const walkSway = Math.cos(entry.stridePhase) * 0.028 * blend;
+
+            if (entry.weaponArm) {
+              entry.weaponArm.rotation.x =
+                (baseArmX + rPatrolSwing) * (1 - cb) + (-0.28 + walkSway * 0.35) * cb - rRec * 0.05;
+              entry.weaponArm.rotation.y = 0.08 * cb;
+              entry.weaponArm.rotation.z = -0.05 * (1 - cb);
+            }
+            amRig.rElbow.rotation.x = baseElbowX * (1 - cb) + 0.28 * cb - rRec * 0.08;
+            amRig.rCannonSlide.position.z = -rRec * 0.16;
+
+            if (entry.leftArm) {
+              entry.leftArm.rotation.x =
+                (baseArmX + lPatrolSwing) * (1 - cb) + (-0.28 - walkSway * 0.35) * cb - lRec * 0.05;
+              entry.leftArm.rotation.y = -0.08 * cb;
+              entry.leftArm.rotation.z = 0.05 * (1 - cb);
+            }
+            amRig.lElbow.rotation.x = baseElbowX * (1 - cb) + 0.28 * cb - lRec * 0.08;
+            amRig.lCannonSlide.position.z = -lRec * 0.16;
+
+            // Dual 3D plasma starburst muzzle flashes
+            if (amRig.rFlashTimer > 0) {
+              amRig.rMuzzleFlash.visible = true;
+              amRig.rMuzzleFlash.scale.setScalar(0.8 + (amRig.rFlashTimer / 0.13) * 0.85);
+              amRig.rMuzzleFlash.rotation.z = timeSec * 58 + entry.phaseSeed;
+            } else {
+              amRig.rMuzzleFlash.visible = false;
+            }
+            if (amRig.lFlashTimer > 0) {
+              amRig.lMuzzleFlash.visible = true;
+              amRig.lMuzzleFlash.scale.setScalar(0.8 + (amRig.lFlashTimer / 0.13) * 0.85);
+              amRig.lMuzzleFlash.rotation.z = -timeSec * 58 - entry.phaseSeed;
+            } else {
+              amRig.lMuzzleFlash.visible = false;
+            }
+
+            // Per-cannon plasma rail surge, live ascending 5-cell dorsal quantum wave & dorsal thruster afterburner flare!
+            amRig.rCannonCoreMat.emissiveIntensity = 1.9 + cb * 0.7 + rRec * 2.6;
+            amRig.lCannonCoreMat.emissiveIntensity = 1.9 + cb * 0.7 + lRec * 2.6;
+            const waveFreq = 2.6 + cb * 3.8;
+            for (let ci = 0; ci < amRig.coreCellMats.length; ci++) {
+              const wave = 0.5 + 0.5 * Math.sin(timeSec * waveFreq - ci * 0.85 + entry.phaseSeed);
+              amRig.coreCellMats[ci].emissiveIntensity = 1.1 + wave * (1.2 + cb * 0.8) + (rRec + lRec) * 1.8;
+            }
+            amRig.thrusterGlowMat.emissiveIntensity = 0.9 + blend * 1.6 + cb * 0.5 + (rRec + lRec) * 1.4;
+          } else {
+            const animateHumanLeg = (leg: { hip: THREE.Group; knee: THREE.Group } | undefined, phase: number) => {
+              if (!leg) return;
+              // Hip: negative X swings thigh forward (+Z), positive X pushes backward (-Z)
+              leg.hip.rotation.x = -Math.sin(phase) * strideAmp;
+              // Knee: positive X bends shin naturally backward (-Z); peaks mid-swing, extends clean for heel-strike
+              const swingBend = Math.pow(Math.max(0, Math.cos(phase + 0.18)), 1.55) * (0.76 + 0.18 * speedNorm);
+              const stanceCushion = Math.pow(Math.max(0, Math.sin(phase - 0.55)), 2) * 0.14;
+              leg.knee.rotation.x = (0.04 + swingBend + stanceCushion) * blend + combatStance * 0.07 * (1 - blend);
+            };
+            animateHumanLeg(entry.leftLeg, entry.stridePhase);
+            animateHumanLeg(entry.rightLeg, entry.stridePhase + Math.PI);
+
+            // Natural double-frequency vertical stride bob (highest at mid-stance, lowest at heel-strike) + gentle idle breath
+            const walkBob = Math.cos(entry.stridePhase * 2 - 0.25) * (0.032 + 0.018 * speedNorm) * blend;
+            const idleBreath = Math.sin(timeSec * 1.9 + entry.phaseSeed) * 0.012 * (1 - blend);
+            entry.bodyPivot.position.y = walkBob + idleBreath - combatStance * 0.03 * (1 - blend);
+            entry.bodyPivot.rotation.z = Math.sin(entry.stridePhase) * 0.028 * blend;
+
+            // Upper torso counter-twist & athletic forward lean
+            if (entry.upperBody) {
+              const twistScale = combatStance ? 0.35 : 1.0;
+              entry.upperBody.rotation.y = Math.sin(entry.stridePhase) * 0.085 * blend * twistScale;
+              entry.upperBody.rotation.x = (0.035 + 0.075 * speedNorm) * blend + combatStance * 0.05;
+            }
+
+            // Left support arm: swings opposite left leg on patrol, braces toward rifle in combat
+            if (entry.leftArm) {
+              const patrolSwing = Math.sin(entry.stridePhase) * 0.36 * blend;
+              const combatBrace = -0.34 + Math.sin(entry.stridePhase) * 0.07 * blend;
+              entry.leftArm.rotation.x = patrolSwing * (1 - combatStance) + combatBrace * combatStance;
+            }
+
+            // Smoothly damped rifle aim + recoil
+            if (entry.weaponArm) {
+              const targetAim = e.alertState === 'combat' ? -0.35 : e.alertState === 'suspicious' ? -0.18 : 0.12;
+              entry.aimAngle += (targetAim - entry.aimAngle) * aimFollow;
+              const recoil = e.attackAnim > 0 ? -0.22 * (e.attackAnim / 0.28) : 0;
+              const walkSway = Math.cos(entry.stridePhase) * 0.04 * blend;
+              entry.weaponArm.rotation.x = entry.aimAngle + recoil + walkSway;
+            }
           }
         }
 
-        // Spawn streaking crimson plasma bolt whenever Trooper fires a shot!
+        // Spawn streaking plasma/demolition bolt (+ exact-tip muzzle flash, sparks & light for FG-02, SB-05 & alternating AM-08!)
         if (
           e.lastShotTick > entry.lastRenderedShotTick &&
           e.lastShotTargetX !== undefined &&
@@ -35466,9 +37752,31 @@ export class WorldRenderer {
           e.lastShotTargetZ !== undefined
         ) {
           entry.lastRenderedShotTick = e.lastShotTick;
+          let activeMuzzle: THREE.Object3D | undefined = entry.muzzleObj;
+          if (fgRig) {
+            fgRig.flashTimer = 0.11;
+            fgRig.recoilTimer = 0.24;
+            entry.group.updateMatrixWorld(true);
+          } else if (sgRig) {
+            sgRig.flashTimer = 0.14;
+            sgRig.recoilTimer = 0.36;
+            entry.group.updateMatrixWorld(true);
+          } else if (amRig) {
+            amRig.altSide = amRig.altSide === -1 ? 1 : -1;
+            if (amRig.altSide === -1) {
+              amRig.rFlashTimer = 0.13;
+              amRig.rRecoilTimer = 0.32;
+              activeMuzzle = amRig.rMuzzleObj;
+            } else {
+              amRig.lFlashTimer = 0.13;
+              amRig.lRecoilTimer = 0.32;
+              activeMuzzle = amRig.lMuzzleObj;
+            }
+            entry.group.updateMatrixWorld(true);
+          }
           const muzzlePos = new THREE.Vector3();
-          if (entry.muzzleObj) {
-            entry.muzzleObj.getWorldPosition(muzzlePos);
+          if (activeMuzzle) {
+            activeMuzzle.getWorldPosition(muzzlePos);
           } else {
             muzzlePos.set(entry.renderX, entry.renderY + 1.55, entry.renderZ);
           }
@@ -35478,7 +37786,9 @@ export class WorldRenderer {
                 ? '#38bdf8'
                 : '#ff1e4d'
               : e.kind === 'siege_walker'
-                ? '#f97316'
+                ? isFriendly
+                  ? '#f97316'
+                  : '#ff2244'
                 : isFriendly
                   ? '#15d4b6'
                   : '#ff2255';
@@ -35489,31 +37799,55 @@ export class WorldRenderer {
             shotColor,
             shotThick
           );
+          if (fgRig) {
+            this.spawnImpactSparks(muzzlePos, '#15d4b6', 5);
+            this.requestDynamicLight(muzzlePos.x, muzzlePos.y, muzzlePos.z, '#15d4b6', 8, 9, 1.4, 5);
+          } else if (sgRig) {
+            this.spawnImpactSparks(muzzlePos, shotColor, 9);
+            this.requestDynamicLight(muzzlePos.x, muzzlePos.y, muzzlePos.z, shotColor, 12, 11, 1.5, 6);
+          } else if (amRig) {
+            this.spawnImpactSparks(muzzlePos, shotColor, 10);
+            this.requestDynamicLight(muzzlePos.x, muzzlePos.y, muzzlePos.z, shotColor, 14, 13, 1.6, 7);
+          }
         }
       } else {
+        const baseY = entry.bodyBaseY ?? 0.42;
         if (isStunned) {
-          // Spider Bot short-circuit convulsion: chassis drops & shakes rapidly while mechanical legs spasm
+          // Spider Bot / SK-01 short-circuit convulsion: chassis drops cleanly (stays above ground!) & spasms
           const jx = Math.sin(timeSec * 66 + entry.phaseSeed) * 0.045;
           const jz = Math.cos(timeSec * 58 + entry.phaseSeed * 1.7) * 0.04;
-          entry.bodyPivot.position.set(jx, 0.32 + Math.sin(timeSec * 52) * 0.025, jz);
-          entry.bodyPivot.rotation.z = Math.sin(timeSec * 46) * 0.16;
-          entry.bodyPivot.rotation.x = 0.14 + Math.cos(timeSec * 42) * 0.12;
+          entry.bodyPivot.position.set(jx, baseY - 0.1 + Math.sin(timeSec * 52) * 0.022, jz);
+          entry.bodyPivot.rotation.z = Math.sin(timeSec * 46) * 0.14;
+          entry.bodyPivot.rotation.x = 0.12 + Math.cos(timeSec * 42) * 0.1;
           if (entry.spiderLegs) {
             entry.spiderLegs.forEach((leg, idx) => {
               const spasm = Math.sin(timeSec * 54 + idx * 1.9);
               leg.hip.rotation.y = leg.baseYaw + spasm * 0.16;
-              leg.hip.rotation.z = leg.side * (0.28 + spasm * 0.24);
-              leg.knee.rotation.z = leg.side * (-0.22 + Math.cos(timeSec * 48 + idx) * 0.18);
+              leg.hip.rotation.z = leg.side * (0.26 + spasm * 0.22);
+              leg.knee.rotation.z = leg.side * (-0.2 + Math.cos(timeSec * 48 + idx) * 0.18);
             });
           }
+          if (entry.skitterRig) {
+            const jMand = Math.sin(timeSec * 58 + entry.phaseSeed) * 0.22;
+            entry.skitterRig.leftMandible.rotation.set(0.14, 0.16 + jMand, 0);
+            entry.skitterRig.rightMandible.rotation.set(0.14, -0.16 - jMand, 0);
+            entry.skitterRig.antennaPivot.rotation.x = -0.48 + Math.sin(timeSec * 64) * 0.24;
+            entry.skitterRig.antennaPivot.rotation.z = Math.cos(timeSec * 52) * 0.18;
+            entry.skitterRig.wasAttacking = false;
+          }
         } else {
-          // 6-Legged Arachne Spider Bot: independent staggered metachronal wave gait (each leg lifts, reaches, plants, pushes)
-          entry.stridePhase += (frameDisp + turnTravel) / 1.95;
+          // Distance-locked quadruped diagonal trot (SK-01) or 6-leg metachronal wave gait (UESC spider)
+          const strideLen = entry.skitterRig ? 1.65 : 1.95;
+          entry.stridePhase += (frameDisp + turnTravel) / strideLen;
           const speedNorm = Math.min(1, entry.smoothedSpeed / 6.2);
           const blend = entry.moveBlend;
           const sweepAmp = (0.24 + 0.08 * speedNorm) * blend;
-          const liftAmp = (0.28 + 0.08 * speedNorm) * blend;
-          const SWING_FRAC = 0.36; // 36% lifted forward step, 64% grounded propulsion stance
+          const liftAmp = (0.28 + 0.09 * speedNorm) * blend;
+          const SWING_FRAC = entry.skitterRig ? 0.4 : 0.36;
+
+          const isAttacking = e.attackAnim > 0;
+          const atkU = isAttacking ? 1 - Math.min(1, e.attackAnim / 0.32) : 0;
+          const lungeEnv = isAttacking ? Math.sin(atkU * Math.PI) : 0;
 
           if (entry.spiderLegs) {
             for (const leg of entry.spiderLegs) {
@@ -35523,35 +37857,87 @@ export class WorldRenderer {
               let kneeExtend: number;
 
               if (u < SWING_FRAC) {
-                // Swing phase: pick foot cleanly off terrain, flex knee, reach forward, open knee for touchdown
                 const s = u / SWING_FRAC;
                 const eased = s * s * (3 - 2 * s);
                 forwardSweep = -1 + 2 * eased;
                 lift = Math.sin(s * Math.PI);
                 kneeExtend = -0.24 * Math.sin(s * Math.PI) + 0.16 * Math.sin(s * Math.PI * 0.9) * s;
               } else {
-                // Stance phase: foot stays planted low, sweeping steadily backward to drive chassis forward
                 const st = (u - SWING_FRAC) / (1 - SWING_FRAC);
                 forwardSweep = 1 - 2 * st;
-                lift = -0.04 * Math.sin(st * Math.PI);
-                kneeExtend = 0.06 - 0.14 * Math.sin(st * Math.PI);
+                lift = -0.03 * Math.sin(st * Math.PI);
+                kneeExtend = 0.05 - 0.12 * Math.sin(st * Math.PI);
               }
 
-              // Preserve each leg's splayed baseYaw while sweeping forward/back & lifting hip/articulating knee
-              leg.hip.rotation.y = leg.baseYaw - leg.side * forwardSweep * sweepAmp;
-              leg.hip.rotation.z = leg.side * lift * liftAmp;
-              leg.knee.rotation.z = leg.side * kneeExtend * blend;
+              let hipYaw = leg.baseYaw - leg.side * forwardSweep * sweepAmp;
+              let hipLift = leg.side * lift * liftAmp;
+              let kneeRot = leg.side * kneeExtend * blend;
+
+              // Predatory melee pounce: front legs slash forward & upward while rear legs brace!
+              if (lungeEnv > 0.01) {
+                if (leg.isFront) {
+                  hipYaw += -leg.side * lungeEnv * 0.42;
+                  hipLift += leg.side * lungeEnv * 0.48;
+                  kneeRot += leg.side * lungeEnv * 0.28;
+                } else {
+                  hipLift -= leg.side * lungeEnv * 0.12;
+                }
+              }
+
+              leg.hip.rotation.y = hipYaw;
+              leg.hip.rotation.z = hipLift;
+              leg.knee.rotation.z = kneeRot;
             }
           }
 
-          const lungeBoost = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.32) * Math.PI) * 0.24 : 0;
           const waveRad = entry.stridePhase * Math.PI * 2;
-          const idleHover = Math.sin(timeSec * 2.1 + entry.phaseSeed) * 0.01 * (1 - blend);
-          const walkSuspension = Math.sin(waveRad * 2) * 0.018 * blend;
-          entry.bodyPivot.position.y = 0.42 + walkSuspension + idleHover + lungeBoost;
-          entry.bodyPivot.rotation.z = Math.sin(waveRad) * 0.042 * blend;
+          const combatCrouch = e.alertState === 'combat' ? -0.045 * (1 - blend) : 0;
+          const idleHover = Math.sin(timeSec * 2.2 + entry.phaseSeed) * 0.014 * (1 - blend);
+          const walkSuspension = Math.sin(waveRad * 2) * 0.02 * blend;
+          const lungeBoost = lungeEnv * 0.16;
+
+          entry.bodyPivot.position.y = baseY + walkSuspension + idleHover + combatCrouch + lungeBoost;
+          entry.bodyPivot.position.z = lungeEnv * 0.34;
+
+          const idleScanRoll = e.alertState !== 'combat' ? Math.sin(timeSec * 1.15 + entry.phaseSeed) * 0.045 * (1 - blend) : 0;
+          const idleScanPitch = e.alertState !== 'combat' ? Math.cos(timeSec * 0.85 + entry.phaseSeed) * 0.035 * (1 - blend) : 0;
+          entry.bodyPivot.rotation.z = Math.sin(waveRad) * 0.042 * blend + idleScanRoll;
           entry.bodyPivot.rotation.x =
-            (e.attackAnim > 0 ? -0.28 : 0) + (0.04 * speedNorm + Math.cos(waveRad) * 0.025) * blend;
+            lungeEnv * 0.22 + (0.045 * speedNorm + Math.cos(waveRad) * 0.025) * blend + idleScanPitch;
+
+          // Articulated SK-01 twin mandible pincer snap & inertial whip antenna
+          if (entry.skitterRig) {
+            const rig = entry.skitterRig;
+            let mandSpread: number;
+            if (isAttacking) {
+              if (atkU < 0.28) {
+                mandSpread = 0.18 + (atkU / 0.28) * 0.24; // Flare wide open on wind-up
+              } else if (atkU < 0.6) {
+                const snapT = (atkU - 0.28) / 0.32;
+                mandSpread = 0.42 - snapT * 0.68; // Violently clamp shut inward at impact!
+              } else {
+                const recT = (atkU - 0.6) / 0.4;
+                mandSpread = -0.26 + recT * 0.44; // Smooth return to alert open stance
+              }
+              if (!rig.wasAttacking) {
+                const biteX = entry.renderX + Math.sin(entry.renderYaw) * 0.72;
+                const biteZ = entry.renderZ + Math.cos(entry.renderYaw) * 0.72;
+                this.spawnImpactSparks(new THREE.Vector3(biteX, entry.renderY + 0.55, biteZ), '#b8e617', 6);
+              }
+            } else {
+              mandSpread =
+                e.alertState === 'combat'
+                  ? 0.18 + Math.sin(timeSec * 8.5 + entry.phaseSeed) * 0.06
+                  : 0.16 + Math.sin(timeSec * 2.0 + entry.phaseSeed) * 0.025;
+            }
+            rig.wasAttacking = isAttacking;
+            rig.leftMandible.rotation.set(0.14 + lungeEnv * 0.12, mandSpread, 0);
+            rig.rightMandible.rotation.set(0.14 + lungeEnv * 0.12, -mandSpread, 0);
+
+            rig.antennaPivot.rotation.x =
+              -0.56 - speedNorm * 0.28 * blend + Math.sin(waveRad * 2) * 0.08 * blend - lungeEnv * 0.32;
+            rig.antennaPivot.rotation.z = Math.sin(waveRad) * 0.09 * blend;
+          }
         }
       }
 
@@ -36200,9 +38586,9 @@ export class WorldRenderer {
       thighShell.castShadow = true;
       hip.add(thighShell);
 
-      // Subtle glowing Bio-Teal inner-thigh conduit seam (Page 12 Front!)
-      const thighTeal = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.03), tealGlow);
-      thighTeal.position.set(-side * 0.08, -0.18, 0.05);
+      // Recessed glowing Bio-Teal inner-thigh conduit seam (tucked flush into dark-carbon thigh core!)
+      const thighTeal = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.18, 0.026), tealGlow);
+      thighTeal.position.set(-side * 0.068, -0.18, 0.035);
       hip.add(thighTeal);
 
       // Knee Hinge Pivot
@@ -36229,7 +38615,7 @@ export class WorldRenderer {
       shinPlate.castShadow = true;
       knee.add(shinPlate);
 
-      // Dual Acid-Lime + Bio-Teal IFF hash bands on outer/rear calf (Page 12 Side & Back!)
+      // Dual Acid-Lime + Bio-Teal IFF hash bands on rear calf
       const calfLime = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.045, 0.03), limeMat);
       calfLime.position.set(0, -0.22, -0.088);
       knee.add(calfLime);
@@ -36238,7 +38624,13 @@ export class WorldRenderer {
       calfTeal.position.set(0, -0.27, -0.088);
       knee.add(calfTeal);
 
-      // Sleek tactical white & matte-carbon combat boot (bottom at y = 0.0!)
+      // Machined gunmetal ankle hinge collar bridging shin cleanly into boot
+      const ankleCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.09, 10), gunmetal);
+      ankleCollar.rotation.z = Math.PI / 2;
+      ankleCollar.position.set(0, -0.405, 0.01);
+      knee.add(ankleCollar);
+
+      // Sleek tactical white & matte-carbon combat boot (bottom flush at y = 0.00m!)
       const bootSole = new THREE.Mesh(createRoundedBoxGeometry(0.15, 0.085, 0.29, 0.03, 2), darkCarbon);
       bootSole.position.set(0, -0.445, 0.05);
       bootSole.castShadow = true;
@@ -36254,14 +38646,23 @@ export class WorldRenderer {
     const rightLeg = makeStriderLeg(-1); // Unit's right leg (-X)
     bodyPivot.add(leftLeg.hip, rightLeg.hip);
 
-    // 2. Pelvis & Tactical Waist Harness (y = 0.94..1.10m)
+    // 2. Balanced Pelvis & Tactical Waist Harness w/ Side Pouches & Bio-Teal Buckle Pip (y = 0.94..1.10m)
     const pelvisCore = new THREE.Mesh(createChamferedFrustumGeometry(0.36, 0.26, 0.42, 0.28, 0.16, 0.06, 0.07), darkCarbon);
     pelvisCore.position.set(0, 0.94, 0);
     bodyPivot.add(pelvisCore);
 
-    const pelvisShell = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.15, 0.24, 0.04, 2), chalkArmor);
-    pelvisShell.position.set(0, 1.0, -0.03);
+    const pelvisShell = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.13, 0.25, 0.04, 2), chalkArmor);
+    pelvisShell.position.set(0, 1.0, 0.01);
     bodyPivot.add(pelvisShell);
+
+    for (const sx of [-1, 1]) {
+      const hipPouch = new THREE.Mesh(createRoundedBoxGeometry(0.08, 0.12, 0.14, 0.02, 2), darkCarbon);
+      hipPouch.position.set(sx * 0.2, 1.01, 0.02);
+      bodyPivot.add(hipPouch);
+    }
+    const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.04, 0.025), tealGlow);
+    beltBuckle.position.set(0, 1.01, 0.14);
+    bodyPivot.add(beltBuckle);
 
     // 3. Athletic Upper Torso Pivot (y = 1.08m -> helmet crown reaches ~1.96m!)
     const upperBody = new THREE.Group();
@@ -36280,7 +38681,7 @@ export class WorldRenderer {
       upperBody.add(abTeal);
     }
 
-    // Contoured Glossy Chalk-White Tactical Breastplate ("FG-02 + FORGEGUARD // STRIDER")
+    // Contoured Glossy Chalk-White Tactical Breastplate ("FG-02 + FORGEGUARD // STRIDER", 100% flush inset decal!)
     const chestCore = new THREE.Mesh(createRoundedBoxGeometry(0.48, 0.38, 0.28, 0.07, 2), darkCarbon);
     chestCore.position.set(0, 0.39, 0);
     chestCore.castShadow = true;
@@ -36291,11 +38692,12 @@ export class WorldRenderer {
     chestArmor.castShadow = true;
     upperBody.add(chestArmor);
 
-    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.28, 0.02), chestMat);
-    chestDecal.position.set(0, 0.4, 0.192);
+    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.014), chestMat);
+    chestDecal.position.set(0, 0.4, 0.186);
     upperBody.add(chestDecal);
 
-    // Compact Matte-Carbon Dual-Cell Tactical Power Backpack with Twin Vertical Acid-Lime Charge Bars (Page 12 Back & Side!)
+    // Compact Matte-Carbon Dual-Cell Tactical Power Backpack with Dynamic Pulsing Acid-Lime Charge Bars
+    const packGlowMat = limeGlow.clone();
     const packBody = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.4, 0.18, 0.05, 2), darkCarbon);
     packBody.position.set(0, 0.41, -0.2);
     packBody.castShadow = true;
@@ -36306,12 +38708,12 @@ export class WorldRenderer {
       cellHousing.position.set(px, 0.42, -0.29);
       upperBody.add(cellHousing);
 
-      const chargeBar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.22, 0.03), limeGlow);
+      const chargeBar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.22, 0.03), packGlowMat);
       chargeBar.position.set(px, 0.42, -0.315);
       upperBody.add(chargeBar);
     }
 
-    // Contoured Glossy Chalk-White Tactical Shoulder Pauldrons with Acid-Lime & Bio-Teal IFF Trim (Page 12!)
+    // Contoured Glossy Chalk-White Tactical Shoulder Pauldrons with Rounded Acid-Lime & Bio-Teal IFF Trim
     for (const sx of [-1, 1]) {
       const pGrp = new THREE.Group();
       pGrp.position.set(sx * 0.34, 0.5, 0);
@@ -36321,8 +38723,8 @@ export class WorldRenderer {
       pauldron.castShadow = true;
       pGrp.add(pauldron);
 
-      const limeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.22), limeMat);
-      limeStripe.position.set(0, 0.095, 0);
+      const limeStripe = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.036, 0.19, 0.012, 2), limeMat);
+      limeStripe.position.set(0, 0.092, 0);
       pGrp.add(limeStripe);
 
       const tealTick = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.14), tealGlow);
@@ -36332,7 +38734,7 @@ export class WorldRenderer {
       upperBody.add(pGrp);
     }
 
-    // 4. Rounded Glossy Chalk-White Tactical Android Helmet with Iconic Glowing Acid-Lime T-Visor (y = 0.60..0.90m local -> ~1.96m!)
+    // 4. Articulated Rounded Chalk-White Tactical Helmet with Glowing Acid-Lime T-Visor & Rear Occipital Vent
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.085, 0.14, 10), darkCarbon);
     neck.position.set(0, 0.62, 0);
     upperBody.add(neck);
@@ -36344,22 +38746,23 @@ export class WorldRenderer {
     cranium.castShadow = true;
     helmGrp.add(cranium);
 
-    // Recessed matte-carbon faceplate bezel housing the signature glowing Acid-Lime T-Visor (Page 12 Front & Hero!)
+    const rearOccipital = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.09, 0.05, 0.018, 2), darkCarbon);
+    rearOccipital.position.set(0, -0.02, -0.14);
+    helmGrp.add(rearOccipital);
+
     const visorBezel = new THREE.Mesh(createRoundedBoxGeometry(0.19, 0.17, 0.07, 0.03, 2), darkCarbon);
     visorBezel.position.set(0, -0.02, 0.125);
     helmGrp.add(visorBezel);
 
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#c4ff1a' });
-    // Horizontal top bar of the T-Visor
     const visorTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.042, 0.03), eyeMat);
     visorTop.position.set(0, 0.015, 0.158);
     helmGrp.add(visorTop);
-    // Vertical center stem of the T-Visor
     const visorStem = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.105, 0.03), eyeMat);
     visorStem.position.set(0, -0.032, 0.158);
     helmGrp.add(visorStem);
 
-    // Left-temple tactical optic rangefinder pod (Page 12 Front & Side!)
+    // Left-temple tactical optic rangefinder pod
     const templePod = new THREE.Mesh(createRoundedBoxGeometry(0.055, 0.06, 0.09, 0.015, 2), darkCarbon);
     templePod.position.set(0.13, 0.05, 0.03);
     helmGrp.add(templePod);
@@ -36383,83 +38786,155 @@ export class WorldRenderer {
 
     upperBody.add(helmGrp);
 
-    // 5. Right Weapon Arm (anatomically at x = -0.37) + Iconic White/Carbon/Bio-Teal ForgeGuard Pulse Carbine!
+    // 5. Articulated Right Weapon Arm (`weaponArm` -> `rElbow` -> `rGlove` + Detailed ForgeGuard Pulse Carbine!)
     const weaponArm = new THREE.Group();
-    weaponArm.position.set(-0.37, 0.42, 0);
+    weaponArm.position.set(-0.36, 0.44, 0);
 
-    const rBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.06, 0.28, 10), darkCarbon);
-    rBicep.position.set(-0.02, -0.14, 0.02);
+    const rShoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), darkCarbon);
+    weaponArm.add(rShoulderBall);
+
+    const rBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.058, 0.26, 10), darkCarbon);
+    rBicep.position.set(0, -0.13, 0.02);
+    rBicep.castShadow = true;
     weaponArm.add(rBicep);
 
-    const rForearm = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.28, 0.13, 0.04, 2), chalkArmor);
-    rForearm.position.set(-0.02, -0.34, 0.14);
-    rForearm.rotation.x = -0.78;
+    const rElbow = new THREE.Group();
+    rElbow.position.set(0, -0.26, 0.04);
+    weaponArm.add(rElbow);
+
+    const rElbowDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.12, 10), darkCarbon);
+    rElbowDrum.rotation.z = Math.PI / 2;
+    rElbow.add(rElbowDrum);
+
+    const rForearm = new THREE.Mesh(createRoundedBoxGeometry(0.115, 0.125, 0.26, 0.038, 2), chalkArmor);
+    rForearm.position.set(0, -0.04, 0.13);
     rForearm.castShadow = true;
-    weaponArm.add(rForearm);
+    rElbow.add(rForearm);
 
-    const rTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.035), tealGlow);
-    rTealStrip.position.set(-0.082, -0.34, 0.14);
-    rTealStrip.rotation.x = -0.78;
-    weaponArm.add(rTealStrip);
+    const rTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.032, 0.18), tealGlow);
+    rTealStrip.position.set(-0.062, -0.04, 0.13);
+    rElbow.add(rTealStrip);
 
-    // Two-Tone Glossy Chalk-White & Matte-Carbon ForgeGuard Pulse Carbine with Glowing Bio-Teal Barrel Rails (Page 12 Hero!)
+    // Right dark-carbon tactical trigger glove firmly gripping the Pulse Carbine's angled pistol grip!
+    const rGlove = new THREE.Mesh(createRoundedBoxGeometry(0.095, 0.1, 0.11, 0.028, 2), darkCarbon);
+    rGlove.position.set(0.01, -0.06, 0.27);
+    rGlove.castShadow = true;
+    rElbow.add(rGlove);
+
+    // Detailed Two-Tone Chalk-White & Matte-Carbon ForgeGuard Pulse Carbine (stock, grip, mag, optic & slotted brake!)
+    const rifleBaseZ = 0.36;
     const rifleGrp = new THREE.Group();
-    rifleGrp.position.set(0.05, -0.36, 0.44);
-    rifleGrp.rotation.y = 0.08;
+    rifleGrp.position.set(0.03, -0.01, rifleBaseZ);
+    rifleGrp.rotation.y = 0.05;
 
-    const rifleReceiver = new THREE.Mesh(createRoundedBoxGeometry(0.095, 0.16, 0.56, 0.02, 2), darkCarbon);
+    const rifleReceiver = new THREE.Mesh(createRoundedBoxGeometry(0.09, 0.14, 0.54, 0.02, 2), darkCarbon);
     rifleReceiver.castShadow = true;
     rifleGrp.add(rifleReceiver);
 
-    const rifleWhiteShroud = new THREE.Mesh(createRoundedBoxGeometry(0.11, 0.11, 0.52, 0.02, 2), chalkArmor);
-    rifleWhiteShroud.position.set(0, 0.03, 0.22);
+    const rifleStock = new THREE.Mesh(createRoundedBoxGeometry(0.07, 0.11, 0.2, 0.018, 2), gunmetal);
+    rifleStock.position.set(0, -0.01, -0.32);
+    rifleGrp.add(rifleStock);
+
+    const pistolGrip = new THREE.Mesh(createRoundedBoxGeometry(0.055, 0.13, 0.07, 0.014, 2), darkCarbon);
+    pistolGrip.position.set(0, -0.1, -0.09);
+    pistolGrip.rotation.x = 0.26;
+    rifleGrp.add(pistolGrip);
+
+    const energyMag = new THREE.Mesh(createRoundedBoxGeometry(0.055, 0.15, 0.08, 0.014, 2), gunmetal);
+    energyMag.position.set(0, -0.11, 0.08);
+    energyMag.rotation.x = -0.18;
+    rifleGrp.add(energyMag);
+
+    const rifleWhiteShroud = new THREE.Mesh(createRoundedBoxGeometry(0.105, 0.105, 0.48, 0.02, 2), chalkArmor);
+    rifleWhiteShroud.position.set(0, 0.03, 0.2);
     rifleWhiteShroud.castShadow = true;
     rifleGrp.add(rifleWhiteShroud);
 
-    // Glowing Bio-Teal accelerator rail stripes along both flanks of the Pulse Carbine!
-    for (const rx of [-0.058, 0.058]) {
-      const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.036, 0.44), tealGlow);
-      railGlow.position.set(rx, 0.03, 0.24);
+    // Glowing Bio-Teal accelerator rail stripes along both flanks of the Pulse Carbine
+    for (const rx of [-0.055, 0.055]) {
+      const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.034, 0.42), tealGlow);
+      railGlow.position.set(rx, 0.03, 0.22);
       rifleGrp.add(railGlow);
     }
 
-    const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.24, 10), gunmetal);
+    // Compact top reflex optic housing with Acid-Lime sight pip
+    const opticBody = new THREE.Mesh(createRoundedBoxGeometry(0.05, 0.055, 0.13, 0.012, 2), darkCarbon);
+    opticBody.position.set(0, 0.105, 0.02);
+    rifleGrp.add(opticBody);
+    const opticPip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.02, 0.02), limeGlow);
+    opticPip.position.set(0, 0.108, 0.08);
+    rifleGrp.add(opticPip);
+
+    const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.22, 10), gunmetal);
     rifleBarrel.rotation.x = Math.PI / 2;
-    rifleBarrel.position.set(0, 0.02, 0.54);
+    rifleBarrel.position.set(0, 0.02, 0.52);
     rifleGrp.add(rifleBarrel);
 
-    const muzzleObj = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 0.055, 0.08),
-      new THREE.MeshBasicMaterial({ color: '#15d4b6' })
-    );
-    muzzleObj.position.set(0, 0.02, 0.68);
+    // Slotted dark-steel muzzle brake (replaces the old permanent glowing cyan brick!)
+    const muzzleBrake = new THREE.Mesh(createRoundedBoxGeometry(0.054, 0.054, 0.085, 0.01, 2), darkCarbon);
+    muzzleBrake.position.set(0, 0.02, 0.64);
+    rifleGrp.add(muzzleBrake);
+
+    const muzzleObj = new THREE.Object3D();
+    muzzleObj.position.set(0, 0.02, 0.69);
     rifleGrp.add(muzzleObj);
 
-    weaponArm.add(rifleGrp);
+    // Hidden dynamic 3D starburst Bio-Teal muzzle flash (flashes briefly on shot firing!)
+    const muzzleFlashGroup = new THREE.Group();
+    muzzleFlashGroup.position.set(0, 0.02, 0.72);
+    muzzleFlashGroup.visible = false;
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#45fff0',
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let fi = 0; fi < 3; fi++) {
+      const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.1), flashMat);
+      fin.rotation.z = (fi * Math.PI) / 3;
+      muzzleFlashGroup.add(fin);
+    }
+    const flashCore = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), flashMat);
+    muzzleFlashGroup.add(flashCore);
+    rifleGrp.add(muzzleFlashGroup);
+
+    rElbow.add(rifleGrp);
     upperBody.add(weaponArm);
 
-    // 6. Left Support Arm (anatomically at x = +0.37) with Acid-Lime/Bio-Teal forearm IFF stripe & tactical glove
+    // 6. Articulated Left Support Arm (`leftArm` -> `lElbow` -> `lForearm` -> `lGlove`)
     const leftArm = new THREE.Group();
-    leftArm.position.set(0.37, 0.42, 0);
+    leftArm.position.set(0.36, 0.44, 0);
 
-    const lBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.06, 0.28, 10), darkCarbon);
-    lBicep.position.set(0.02, -0.14, 0.02);
+    const lShoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), darkCarbon);
+    leftArm.add(lShoulderBall);
+
+    const lBicep = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.058, 0.26, 10), darkCarbon);
+    lBicep.position.set(0, -0.13, 0.02);
+    lBicep.castShadow = true;
     leftArm.add(lBicep);
 
-    const lForearm = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.28, 0.13, 0.04, 2), chalkArmor);
-    lForearm.position.set(0.02, -0.35, 0.08);
-    lForearm.rotation.x = -0.32;
+    const lElbow = new THREE.Group();
+    lElbow.position.set(0, -0.26, 0.04);
+    lElbow.rotation.x = -0.32;
+    leftArm.add(lElbow);
+
+    const lElbowDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.12, 10), darkCarbon);
+    lElbowDrum.rotation.z = Math.PI / 2;
+    lElbow.add(lElbowDrum);
+
+    const lForearm = new THREE.Mesh(createRoundedBoxGeometry(0.115, 0.26, 0.125, 0.038, 2), chalkArmor);
+    lForearm.position.set(0, -0.13, 0);
     lForearm.castShadow = true;
-    leftArm.add(lForearm);
+    lElbow.add(lForearm);
 
-    const lTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.16, 0.035), tealGlow);
-    lTealStrip.position.set(0.082, -0.35, 0.08);
-    lTealStrip.rotation.x = -0.32;
-    leftArm.add(lTealStrip);
+    const lTealStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.16, 0.032), tealGlow);
+    lTealStrip.position.set(0.062, -0.13, 0);
+    lElbow.add(lTealStrip);
 
-    const lGlove = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.11, 0.11, 0.03, 2), darkCarbon);
-    lGlove.position.set(0.02, -0.5, 0.14);
-    leftArm.add(lGlove);
+    const lGlove = new THREE.Mesh(createRoundedBoxGeometry(0.095, 0.105, 0.105, 0.028, 2), darkCarbon);
+    lGlove.position.set(0, -0.27, 0.01);
+    lElbow.add(lGlove);
 
     upperBody.add(leftArm);
 
@@ -36483,6 +38958,18 @@ export class WorldRenderer {
       leftLeg,
       rightLeg,
       bodyPivot,
+      forgeGuardRig: {
+        headPivot: helmGrp,
+        rElbow,
+        lElbow,
+        rifleGrp,
+        rifleBaseZ,
+        muzzleFlashGroup,
+        packGlowMat,
+        flashTimer: 0,
+        recoilTimer: 0,
+        combatBlend: 0,
+      },
       hpBarGroup,
       hpFill,
       hpFillMat,
@@ -36522,46 +39009,60 @@ export class WorldRenderer {
       metalness: 0.14,
     });
     const darkCarbon = new THREE.MeshStandardMaterial({ color: '#181e27', roughness: 0.48, metalness: 0.58 });
+    const rubberSole = new THREE.MeshStandardMaterial({ color: '#11151b', roughness: 0.82, metalness: 0.12 });
     const gunmetal = new THREE.MeshStandardMaterial({ color: '#2b3441', roughness: 0.36, metalness: 0.72 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#8f9ba8', roughness: 0.26, metalness: 0.8 });
+    const boreMat = new THREE.MeshStandardMaterial({ color: '#06080c', roughness: 0.9, metalness: 0.2 });
     const orangeArmor = new THREE.MeshStandardMaterial({
       color: isFriendly ? '#f97316' : '#e62e4d',
       roughness: 0.28,
       metalness: 0.22,
     });
     const pauldronMat = new THREE.MeshStandardMaterial({
-      map: createSB05PauldronTexture(),
-      color: isFriendly ? '#ffffff' : '#ff99aa',
+      map: createSB05PauldronTexture(isFriendly),
+      color: '#ffffff',
       roughness: 0.28,
       metalness: 0.2,
     });
     const chestMat = new THREE.MeshStandardMaterial({
-      map: createSB05ChestTexture(),
+      map: createSB05ChestTexture(isFriendly),
       roughness: 0.24,
       metalness: 0.14,
     });
     const shieldFaceMat = new THREE.MeshStandardMaterial({
-      map: createSB05ShieldTexture(),
+      map: createSB05ShieldTexture(isFriendly),
       roughness: 0.32,
       metalness: 0.26,
     });
     const kneeHazardMat = new THREE.MeshStandardMaterial({
-      map: createSB05HazardKneeTexture(),
+      map: createSB05HazardKneeTexture(isFriendly),
       roughness: 0.38,
       metalness: 0.32,
     });
     const limeCoreGlow = new THREE.MeshStandardMaterial({
       color: isFriendly ? '#cbff1c' : '#ff3355',
       emissive: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
+      emissiveIntensity: 1.8,
+      roughness: 0.18,
+    });
+    const reactorGlowMat = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#cbff1c' : '#ff3355',
+      emissive: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
       emissiveIntensity: 2.0,
       roughness: 0.18,
     });
-    const armorMats = [chalkArmor, darkCarbon, gunmetal, orangeArmor, chestMat];
+    const chargePipMat = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#cbff1c' : '#ff3355',
+      emissive: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    });
+    const armorMats = [chalkArmor, darkCarbon, gunmetal, orangeArmor, chestMat, shieldFaceMat];
 
     const bodyPivot = new THREE.Group();
     group.add(bodyPivot);
 
-    // 1. Heavy Articulated Demolition Legs (hip at y = 1.18m, knee at y = -0.56m, stomper boots at y = 0.0!)
+    // 1. Heavy Articulated Demolition Legs (hip at y = 1.18m, knee at y = -0.56m, stomper boots flush at y = 0.00m!)
     const makeSiegeLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
       const hip = new THREE.Group();
       hip.position.set(side * 0.39, 1.18, 0);
@@ -36572,58 +39073,91 @@ export class WorldRenderer {
       hip.add(hipJoint);
 
       // Thick armored matte-carbon inner thigh + sculpted Chalk-White outer thigh carapace
-      const thighCore = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.58, 0.36, 0.05, 2), darkCarbon);
+      const thighCore = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.56, 0.36, 0.05, 2), darkCarbon);
       thighCore.position.set(0, -0.28, 0);
       thighCore.castShadow = true;
       hip.add(thighCore);
 
-      const thighPlate = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.52, 0.4, 0.07, 2), chalkArmor);
+      const thighPlate = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.5, 0.4, 0.07, 2), chalkArmor);
       thighPlate.position.set(side * 0.04, -0.26, 0.04);
       thighPlate.castShadow = true;
       hip.add(thighPlate);
 
-      // Subtle Acid-Lime upper thigh tactical trim dash (Page 9 Hero/Front!)
-      const thighLime = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.06), limeCoreGlow);
-      thighLime.position.set(side * 0.22, -0.14, 0.14);
+      // Flush recessed upper thigh tactical trim dash
+      const thighLime = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.16, 0.055), limeCoreGlow);
+      thighLime.position.set(side * 0.222, -0.14, 0.14);
       hip.add(thighLime);
 
-      // Knee Hinge Pivot
+      // Knee Hinge Pivot (world y = 0.62m)
       const knee = new THREE.Group();
       knee.position.set(0, -0.56, 0.02);
       hip.add(knee);
 
-      // Iconic Heavy Beveled Hazard-Striped Breacher Knee Shield (Page 9 Hero/Front!)
+      // Machined horizontal knee hinge axle + twin outer steel pivot bolt caps
+      const kneeAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.34, 12), gunmetal);
+      kneeAxle.rotation.z = Math.PI / 2;
+      kneeAxle.position.set(0, 0, -0.02);
+      knee.add(kneeAxle);
+
+      const kneeBolts = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.37, 10), steelMat);
+      kneeBolts.rotation.z = Math.PI / 2;
+      kneeBolts.position.set(0, 0, -0.02);
+      knee.add(kneeBolts);
+
+      // Iconic Heavy Beveled Hazard-Striped Breacher Knee Shield
       const kneeHousing = new THREE.Mesh(createRoundedBoxGeometry(0.3, 0.3, 0.22, 0.05, 2), darkCarbon);
       kneeHousing.position.set(0, 0.02, 0.16);
       knee.add(kneeHousing);
 
-      const kneeFace = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.04), kneeHazardMat);
+      const kneeFace = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.03), kneeHazardMat);
       kneeFace.position.set(0, 0.02, 0.265);
       knee.add(kneeFace);
 
-      // Massive lower shin greave (Chalk-White front armor + dark carbon hydraulic calf pistons)
-      const shinCore = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.54, 0.32, 0.04, 2), darkCarbon);
-      shinCore.position.set(0, -0.28, -0.02);
+      // Massive lower shin greave + two-stage rear hydraulic calf actuator
+      const shinCore = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.5, 0.32, 0.04, 2), darkCarbon);
+      shinCore.position.set(0, -0.26, -0.02);
       shinCore.castShadow = true;
       knee.add(shinCore);
 
-      const shinGreave = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.46, 0.26, 0.06, 2), chalkArmor);
-      shinGreave.position.set(side * 0.02, -0.32, 0.08);
+      const shinGreave = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.44, 0.26, 0.06, 2), chalkArmor);
+      shinGreave.position.set(side * 0.02, -0.28, 0.08);
       shinGreave.castShadow = true;
       knee.add(shinGreave);
 
-      const calfPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 8), steelMat);
-      calfPiston.position.set(0, -0.26, -0.18);
-      knee.add(calfPiston);
+      // Two-stage rear hydraulic calf actuator (upper knee clevis -> cylinder barrel -> chrome rod -> lower heel clevis)
+      const calfUpperClevis = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.12), gunmetal);
+      calfUpperClevis.position.set(0, -0.08, -0.16);
+      knee.add(calfUpperClevis);
 
-      // Wide Heavy Stomper Boot (y = -0.56 -> rests flat at y = 0.00!)
+      const calfBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.22, 10), gunmetal);
+      calfBarrel.position.set(0, -0.19, -0.2);
+      knee.add(calfBarrel);
+
+      const calfRod = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.24, 10), steelMat);
+      calfRod.position.set(0, -0.37, -0.2);
+      knee.add(calfRod);
+
+      const calfLowerClevis = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.16), darkCarbon);
+      calfLowerClevis.position.set(0, -0.47, -0.16);
+      knee.add(calfLowerClevis);
+
+      // Gunmetal ankle hinge collar bridging shinCore into bootMain
+      const ankleCollar = new THREE.Mesh(createRoundedBoxGeometry(0.26, 0.14, 0.28, 0.03, 2), gunmetal);
+      ankleCollar.position.set(0, -0.48, 0.02);
+      knee.add(ankleCollar);
+
+      // Wide Heavy Stomper Boot (bottom at knee-local y = -0.62 -> world y = 0.00m EXACTLY!)
       const bootMain = new THREE.Mesh(createChamferedFrustumGeometry(0.42, 0.58, 0.34, 0.46, 0.18, 0.08, 0.06), darkCarbon);
       bootMain.position.set(0, -0.62, 0.08);
       bootMain.castShadow = true;
       knee.add(bootMain);
 
-      const toeCap = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.12, 0.22, 0.04, 2), gunmetal);
-      toeCap.position.set(0, -0.54, 0.24);
+      const soleTread = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.56), rubberSole);
+      soleTread.position.set(0, -0.605, 0.08);
+      knee.add(soleTread);
+
+      const toeCap = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.11, 0.22, 0.04, 2), gunmetal);
+      toeCap.position.set(0, -0.555, 0.24);
       knee.add(toeCap);
 
       return { hip, knee };
@@ -36641,19 +39175,30 @@ export class WorldRenderer {
     codPlate.position.set(0, 1.08, 0.22);
     bodyPivot.add(codPlate);
 
-    // 3. Hunched Barrel-Chested Heavy Upper Torso Pivot (y = 1.38m -> total top height ~2.60m!)
+    // 3. Hunched Barrel-Chested Heavy Upper Torso Pivot (y = 1.38m -> total top height ~2.62m!)
     const upperBody = new THREE.Group();
     upperBody.position.set(0, 1.38, 0);
     bodyPivot.add(upperBody);
 
-    // Ribbed dark carbon abdominal waist actuator column with Signal-Orange trim bands
+    // Ribbed dark carbon abdominal waist actuator column with proud front plates & clean rear lumbar spine (ZERO Z-fighting!)
     const waistCol = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.32, 0.56, 0.06, 2), darkCarbon);
     waistCol.position.set(0, 0.16, 0);
     upperBody.add(waistCol);
     for (const wy of [0.08, 0.2]) {
-      const abBar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.055, 0.6), orangeArmor);
-      abBar.position.set(0, wy, 0.02);
-      upperBody.add(abBar);
+      const frontAbPlate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.055, 0.05), orangeArmor);
+      frontAbPlate.position.set(0, wy, 0.285);
+      upperBody.add(frontAbPlate);
+    }
+    const rearLumbarPlate = new THREE.Mesh(createRoundedBoxGeometry(0.5, 0.22, 0.06, 0.02, 2), gunmetal);
+    rearLumbarPlate.position.set(0, 0.14, -0.285);
+    upperBody.add(rearLumbarPlate);
+    const rearLumbarBar = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 0.03), orangeArmor);
+    rearLumbarBar.position.set(0, 0.14, -0.315);
+    upperBody.add(rearLumbarBar);
+    for (const sx of [-1, 1]) {
+      const waistPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.26, 8), steelMat);
+      waistPiston.position.set(sx * 0.39, 0.14, 0.02);
+      upperBody.add(waistPiston);
     }
 
     // Broad Muscular Matte-Carbon Upper Chassis Core
@@ -36662,24 +39207,23 @@ export class WorldRenderer {
     torsoCore.castShadow = true;
     upperBody.add(torsoCore);
 
-    // Iconic Sloped Glossy Chalk-White "SB-05" Armored Breastplate Cuirass (Page 9 Hero & Front!)
+    // Iconic Sloped Glossy Chalk-White "SB-05" Armored Breastplate Cuirass (chestGraphic parented flush!)
     const breastPlate = new THREE.Mesh(createRoundedBoxGeometry(0.96, 0.68, 0.34, 0.09, 2), chalkArmor);
     breastPlate.position.set(0, 0.64, 0.34);
     breastPlate.rotation.x = -0.18;
     breastPlate.castShadow = true;
     upperBody.add(breastPlate);
 
-    const chestGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.58, 0.04), chestMat);
-    chestGraphic.position.set(0, 0.65, 0.515);
-    chestGraphic.rotation.x = -0.18;
-    upperBody.add(chestGraphic);
+    const chestGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.58, 0.014), chestMat);
+    chestGraphic.position.set(0, 0, 0.168);
+    breastPlate.add(chestGraphic);
 
     // Heavy Raised Matte-Carbon Armored Collar Shroud protecting the low-profile dome helmet
     const collarShroud = new THREE.Mesh(createChamferedFrustumGeometry(0.82, 0.74, 0.68, 0.64, 0.28, 0.16, 0.14), darkCarbon);
     collarShroud.position.set(0, 0.94, -0.06);
     upperBody.add(collarShroud);
 
-    // Rear Heavy Reactor Backpack with Vertical Glowing Acid-Lime Power Spine & Radiator Louvers (Page 9 Back!)
+    // Rear Heavy Reactor Backpack with Vertical Glowing Power Spine, Containment Straps, Exhaust Vents & Louvers
     const backpack = new THREE.Mesh(createRoundedBoxGeometry(0.88, 0.76, 0.42, 0.09, 2), darkCarbon);
     backpack.position.set(0, 0.66, -0.48);
     backpack.castShadow = true;
@@ -36689,32 +39233,64 @@ export class WorldRenderer {
     backWhiteCap.position.set(0, 1.02, -0.46);
     upperBody.add(backWhiteCap);
 
-    const reactorGlowBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.08), limeCoreGlow);
-    reactorGlowBar.position.set(0, 0.68, -0.68);
+    for (const sx of [-1, 1]) {
+      const ventStack = new THREE.Group();
+      ventStack.position.set(sx * 0.28, 1.14, -0.5);
+      ventStack.rotation.x = -0.18;
+      const ventBody = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.16, 0.14, 0.025, 2), gunmetal);
+      ventStack.add(ventBody);
+      const ventBore = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.09), boreMat);
+      ventBore.position.set(0, 0.075, 0);
+      ventStack.add(ventBore);
+      upperBody.add(ventStack);
+    }
+
+    const reactorGlowBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.06), reactorGlowMat);
+    reactorGlowBar.position.set(0, 0.68, -0.685);
     upperBody.add(reactorGlowBar);
+
+    for (const gy of [0.54, 0.68, 0.82]) {
+      const guardStrap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.085), gunmetal);
+      guardStrap.position.set(0, gy, -0.685);
+      upperBody.add(guardStrap);
+    }
 
     for (const sx of [-0.26, 0.26]) {
       for (let li = -1; li <= 1; li++) {
         const louver = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.07, 0.06), gunmetal);
-        louver.position.set(sx, 0.68 + li * 0.14, -0.68);
+        louver.position.set(sx, 0.68 + li * 0.14, -0.685);
         upperBody.add(louver);
       }
     }
 
-    // 4. Tucked Low-Profile Glossy Chalk-White Juggernaut Helmet Dome & Amber/Orange Visor Slit (y = 1.0..1.24m local -> ~2.62m!)
+    // 4. Articulated Tucked Low-Profile Juggernaut Helmet Dome & Amber/Crimson Visor Slit (headPivot!)
+    const neckServoRing = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.14, 12), darkCarbon);
+    neckServoRing.position.set(0, 0.96, 0.06);
+    upperBody.add(neckServoRing);
+
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.06, 0.08);
+    upperBody.add(headPivot);
+
     const helmetDome = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.32, 0.5, 0.1, 2), chalkArmor);
-    helmetDome.position.set(0, 1.08, 0.08);
+    helmetDome.position.set(0, 0.02, 0);
     helmetDome.castShadow = true;
-    upperBody.add(helmetDome);
+    headPivot.add(helmetDome);
 
     const helmetMask = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.18, 0.16, 0.04, 2), darkCarbon);
-    helmetMask.position.set(0, 1.02, 0.29);
-    upperBody.add(helmetMask);
+    helmetMask.position.set(0, -0.04, 0.21);
+    headPivot.add(helmetMask);
 
-    const eyeMat = new THREE.MeshBasicMaterial({ color: isFriendly ? '#fb923c' : '#ff2244' });
-    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.05), eyeMat);
-    eyeVisor.position.set(0, 1.04, 0.36);
-    upperBody.add(eyeVisor);
+    for (const sx of [-1, 1]) {
+      const earPod = new THREE.Mesh(createRoundedBoxGeometry(0.06, 0.12, 0.14, 0.015, 2), gunmetal);
+      earPod.position.set(sx * 0.24, 0.01, 0.04);
+      headPivot.add(earPod);
+    }
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: isFriendly ? '#f97316' : '#ff2244' });
+    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.04), eyeMat);
+    eyeVisor.position.set(0, -0.02, 0.282);
+    headPivot.add(eyeVisor);
 
     const flareMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(2.4, 0.15),
@@ -36726,11 +39302,11 @@ export class WorldRenderer {
         depthWrite: false,
       })
     );
-    flareMesh.position.set(0, 1.04, 0.42);
+    flareMesh.position.set(0, -0.02, 0.34);
     flareMesh.visible = false;
-    upperBody.add(flareMesh);
+    headPivot.add(flareMesh);
 
-    // 5. Massive Curved Signal-Orange (#f97316) Demolition Shoulder Pauldrons ("SB-05", Page 9!)
+    // 5. Massive Curved Demolition Shoulder Pauldrons (Clean solid armor + crisp flat outer stencil plaques!)
     for (const sx of [-1, 1]) {
       const pGrp = new THREE.Group();
       pGrp.position.set(sx * 0.78, 0.82, 0.0);
@@ -36741,10 +39317,20 @@ export class WorldRenderer {
       shoulderDrum.position.set(-sx * 0.12, -0.06, 0);
       pGrp.add(shoulderDrum);
 
-      // Oversized sculpted curved Signal-Orange pauldron armor cap
-      const pauldronShell = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.38, 0.72, 0.09, 2), pauldronMat);
+      // Oversized sculpted curved pauldron armor cap (solid orange/crimson — zero UV stretching!)
+      const pauldronShell = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.38, 0.72, 0.09, 2), orangeArmor);
       pauldronShell.castShadow = true;
       pGrp.add(pauldronShell);
+
+      // Dedicated flat outer side stencil plaque showing crisp "SB-05" / "UESC"
+      const pauldronPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.24, 0.44), pauldronMat);
+      pauldronPlaque.position.set(sx * 0.228, 0.01, 0);
+      pGrp.add(pauldronPlaque);
+
+      // Top matte-carbon structural vent ridge
+      const topRidge = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.045, 0.42, 0.015, 2), darkCarbon);
+      topRidge.position.set(0, 0.195, 0);
+      pGrp.add(topRidge);
 
       // Lower matte-carbon armor under-lip
       const underLip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.64), darkCarbon);
@@ -36754,89 +39340,228 @@ export class WorldRenderer {
       upperBody.add(pGrp);
     }
 
-    // 6. Right Weapon Arm (anatomically at x = -0.80): Heavy Demolition Breacher Autocannon!
+    // 6. Right Weapon Arm (x = -0.82): Articulated rElbow + Heavy Demolition Breacher Autocannon!
     const weaponArm = new THREE.Group();
     weaponArm.position.set(-0.82, 0.66, 0.02);
 
-    const rBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.46, 0.3, 0.05, 2), darkCarbon);
-    rBicep.position.set(-0.02, -0.22, 0.04);
+    const rShoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), gunmetal);
+    weaponArm.add(rShoulderBall);
+
+    const rBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.42, 0.3, 0.05, 2), darkCarbon);
+    rBicep.position.set(-0.02, -0.21, 0.02);
     rBicep.castShadow = true;
     weaponArm.add(rBicep);
 
-    const rVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.42, 0.34, 0.06, 2), chalkArmor);
-    rVambrace.position.set(-0.04, -0.54, 0.14);
-    rVambrace.rotation.x = -0.48;
+    const rElbow = new THREE.Group();
+    rElbow.position.set(-0.02, -0.43, 0.02);
+    weaponArm.add(rElbow);
+
+    const rElbowDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.32, 12), gunmetal);
+    rElbowDrum.rotation.z = Math.PI / 2;
+    rElbow.add(rElbowDrum);
+
+    const rElbowBolts = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 10), steelMat);
+    rElbowBolts.rotation.z = Math.PI / 2;
+    rElbow.add(rElbowBolts);
+
+    const rVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.3, 0.42, 0.05, 2), chalkArmor);
+    rVambrace.position.set(-0.02, -0.14, 0.14);
     rVambrace.castShadow = true;
-    weaponArm.add(rVambrace);
+    rElbow.add(rVambrace);
 
-    // Massive underslung Heavy Breacher Siege Autocannon (pointing +Z!)
+    const weaponYoke = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.28), darkCarbon);
+    weaponYoke.position.set(-0.04, -0.24, 0.24);
+    rElbow.add(weaponYoke);
+
+    // Massive Heavy Breacher Siege Autocannon (level along +Z!)
     const cannonGrp = new THREE.Group();
-    cannonGrp.position.set(-0.08, -0.68, 0.38);
-    cannonGrp.rotation.x = 0.18;
+    cannonGrp.position.set(-0.04, -0.24, 0.56);
 
-    const cannonBody = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.38, 0.96, 0.05, 2), darkCarbon);
+    const cannonBody = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.36, 0.92, 0.05, 2), darkCarbon);
     cannonBody.castShadow = true;
     cannonGrp.add(cannonBody);
 
-    // Signal-Orange reinforced demolition rails & ribbed heat shroud (Page 9 Hero/Front!)
+    // Reinforced top & bottom demolition rails
     for (const ry of [-0.14, 0.14]) {
-      const orangeRail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.085, 0.72), orangeArmor);
-      orangeRail.position.set(0, ry, 0.18);
+      const orangeRail = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.075, 0.72), orangeArmor);
+      orangeRail.position.set(0, ry, 0.14);
       cannonGrp.add(orangeRail);
     }
-    const chargePip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.18), limeCoreGlow);
-    chargePip.position.set(-0.18, 0.04, -0.18);
+
+    // Side cylindrical heavy demolition ammo drum & matte-carbon feed chute
+    const ammoDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 12), gunmetal);
+    ammoDrum.rotation.z = Math.PI / 2;
+    ammoDrum.position.set(-0.22, -0.06, -0.08);
+    cannonGrp.add(ammoDrum);
+
+    const ammoBand = new THREE.Mesh(new THREE.CylinderGeometry(0.144, 0.144, 0.06, 12), orangeArmor);
+    ammoBand.rotation.z = Math.PI / 2;
+    ammoBand.position.set(-0.22, -0.06, -0.08);
+    cannonGrp.add(ammoBand);
+
+    const ammoFeed = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.16), darkCarbon);
+    ammoFeed.position.set(-0.14, -0.04, -0.08);
+    cannonGrp.add(ammoFeed);
+
+    const chargePip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.18), chargePipMat);
+    chargePip.position.set(-0.165, 0.07, -0.2);
     cannonGrp.add(chargePip);
 
-    const barrelMain = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.68, 12), gunmetal);
+    // Reciprocating hydraulic barrel & heavy slotted demolition muzzle brake
+    const barrelSlideGrp = new THREE.Group();
+    cannonGrp.add(barrelSlideGrp);
+
+    const barrelMain = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.125, 0.62, 12), gunmetal);
     barrelMain.rotation.x = Math.PI / 2;
-    barrelMain.position.set(0, 0, 0.72);
-    cannonGrp.add(barrelMain);
+    barrelMain.position.set(0, 0, 0.7);
+    barrelSlideGrp.add(barrelMain);
 
-    const muzzleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 12), orangeArmor);
-    muzzleRing.rotation.x = Math.PI / 2;
-    muzzleRing.position.set(0, 0, 1.04);
-    cannonGrp.add(muzzleRing);
+    const recoilCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.138, 0.14, 12), orangeArmor);
+    recoilCollar.rotation.x = Math.PI / 2;
+    recoilCollar.position.set(0, 0, 0.58);
+    barrelSlideGrp.add(recoilCollar);
 
-    const muzzleObj = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.12, 0.12),
-      new THREE.MeshBasicMaterial({ color: '#f97316' })
-    );
-    muzzleObj.position.set(0, 0, 1.14);
+    const brakeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.06, 12), orangeArmor);
+    brakeCollar.rotation.x = Math.PI / 2;
+    brakeCollar.position.set(0, 0, 1.0);
+    barrelSlideGrp.add(brakeCollar);
+
+    const muzzleBrake = new THREE.Mesh(createRoundedBoxGeometry(0.26, 0.24, 0.22, 0.04, 2), darkCarbon);
+    muzzleBrake.position.set(0, 0, 1.1);
+    barrelSlideGrp.add(muzzleBrake);
+
+    for (const bz of [1.07, 1.15]) {
+      const baffleSlot = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.1, 0.05), boreMat);
+      baffleSlot.position.set(0, 0, bz);
+      barrelSlideGrp.add(baffleSlot);
+    }
+
+    const muzzleBore = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 12), boreMat);
+    muzzleBore.rotation.x = Math.PI / 2;
+    muzzleBore.position.set(0, 0, 1.2);
+    barrelSlideGrp.add(muzzleBore);
+
+    // Exact hollow-tip muzzle anchor + hidden-at-rest 3D fiery starburst demolition muzzle blast!
+    const muzzleObj = new THREE.Object3D();
+    muzzleObj.position.set(0, 0, 1.23);
     cannonGrp.add(muzzleObj);
 
-    weaponArm.add(cannonGrp);
+    const muzzleFlashGroup = new THREE.Group();
+    muzzleFlashGroup.position.set(0, 0, 1.25);
+    muzzleFlashGroup.visible = false;
+    const flashCoreMat = new THREE.MeshBasicMaterial({
+      color: '#fff7d6',
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashFinMat = new THREE.MeshBasicMaterial({
+      color: isFriendly ? '#ff8c1a' : '#ff244e',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), flashCoreMat);
+    muzzleFlashGroup.add(flashCore);
+    for (let fi = 0; fi < 3; fi++) {
+      const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.22), flashFinMat);
+      fin.position.z = 0.16;
+      fin.rotation.y = Math.PI / 2;
+      fin.rotation.x = (fi * Math.PI) / 3;
+      muzzleFlashGroup.add(fin);
+    }
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.28, 16), flashFinMat);
+    shockRing.position.z = 0.04;
+    muzzleFlashGroup.add(shockRing);
+    cannonGrp.add(muzzleFlashGroup);
+
+    rElbow.add(cannonGrp);
     upperBody.add(weaponArm);
 
-    // 7. Left Shield Arm (anatomically at x = +0.80): Iconic Armored Ballistic Breacher Riot Shield! (Page 9!)
+    // 7. Left Shield Arm (x = +0.82): Articulated lElbow + Solidly Bolted Ballistic Breacher Riot Shield!
     const leftArm = new THREE.Group();
     leftArm.position.set(0.82, 0.66, 0.02);
 
-    const lBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.46, 0.3, 0.05, 2), darkCarbon);
-    lBicep.position.set(0.02, -0.22, 0.04);
+    const lShoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), gunmetal);
+    leftArm.add(lShoulderBall);
+
+    const lBicep = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.42, 0.3, 0.05, 2), darkCarbon);
+    lBicep.position.set(0.02, -0.21, 0.02);
     lBicep.castShadow = true;
     leftArm.add(lBicep);
 
-    const lVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.46, 0.34, 0.06, 2), chalkArmor);
-    lVambrace.position.set(0.04, -0.58, 0.12);
-    lVambrace.rotation.x = -0.3;
+    const lElbow = new THREE.Group();
+    lElbow.position.set(0.02, -0.43, 0.02);
+    leftArm.add(lElbow);
+
+    const lElbowDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.32, 12), gunmetal);
+    lElbowDrum.rotation.z = Math.PI / 2;
+    lElbow.add(lElbowDrum);
+
+    const lElbowBolts = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 10), steelMat);
+    lElbowBolts.rotation.z = Math.PI / 2;
+    lElbow.add(lElbowBolts);
+
+    const lVambrace = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.44, 0.34, 0.06, 2), chalkArmor);
+    lVambrace.position.set(0.02, -0.24, 0.08);
+    lVambrace.rotation.x = -0.22;
     lVambrace.castShadow = true;
-    leftArm.add(lVambrace);
+    lElbow.add(lVambrace);
 
-    // Massive chamfered armored ballistic Breacher Riot Shield mounted along outer left forearm!
-    const shieldGrp = new THREE.Group();
-    shieldGrp.position.set(0.24, -0.56, 0.18);
-    shieldGrp.rotation.x = -0.26;
+    // Armored manipulator gauntlet fist
+    const lGauntlet = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.18, 0.24, 0.04, 2), darkCarbon);
+    lGauntlet.position.set(0.02, -0.48, 0.16);
+    lElbow.add(lGauntlet);
 
-    const shieldBack = new THREE.Mesh(createRoundedBoxGeometry(0.12, 1.28, 0.64, 0.04, 2), darkCarbon);
+    const lKnuckleBar = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.06, 0.08), gunmetal);
+    lKnuckleBar.position.set(0.02, -0.48, 0.25);
+    lElbow.add(lKnuckleBar);
+
+    // Massive chamfered armored ballistic Breacher Riot Shield — bolted solidly via twin clamp struts & clear of pauldron!
+    const shieldPivot = new THREE.Group();
+    shieldPivot.position.set(0.28, -0.34, 0.12);
+    shieldPivot.rotation.set(-0.14, 0, 0);
+
+    for (const cy of [0.16, -0.14]) {
+      const clampStrut = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.22), gunmetal);
+      clampStrut.position.set(-0.1, cy, -0.02);
+      shieldPivot.add(clampStrut);
+
+      const clampBolt = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.24), steelMat);
+      clampBolt.position.set(-0.06, cy, -0.02);
+      shieldPivot.add(clampBolt);
+    }
+
+    const shieldHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 8), steelMat);
+    shieldHandle.position.set(-0.14, -0.16, 0.04);
+    shieldPivot.add(shieldHandle);
+
+    const shieldBack = new THREE.Mesh(createRoundedBoxGeometry(0.11, 1.16, 0.64, 0.04, 2), darkCarbon);
     shieldBack.castShadow = true;
-    shieldGrp.add(shieldBack);
+    shieldPivot.add(shieldBack);
 
-    const shieldFrontFace = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.22, 0.58), shieldFaceMat);
-    shieldFrontFace.position.set(0.065, 0, 0);
-    shieldGrp.add(shieldFrontFace);
+    const shieldFrontFace = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.1, 0.58), shieldFaceMat);
+    shieldFrontFace.position.set(0.056, 0, 0);
+    shieldPivot.add(shieldFrontFace);
 
-    leftArm.add(shieldGrp);
+    const shieldBrow = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.085, 0.6, 0.025, 2), gunmetal);
+    shieldBrow.position.set(0.01, 0.58, 0);
+    shieldPivot.add(shieldBrow);
+
+    const shieldRamShoe = new THREE.Mesh(createRoundedBoxGeometry(0.13, 0.08, 0.58, 0.02, 2), gunmetal);
+    shieldRamShoe.position.set(0.01, -0.58, 0);
+    shieldPivot.add(shieldRamShoe);
+
+    for (const sz of [-0.22, 0.22]) {
+      const ramBumper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.07, 0.1), orangeArmor);
+      ramBumper.position.set(0.06, -0.56, sz);
+      shieldPivot.add(ramBumper);
+    }
+
+    lElbow.add(shieldPivot);
     upperBody.add(leftArm);
 
     // Floating HP Bar & Electrical Stun VFX
@@ -36858,6 +39583,19 @@ export class WorldRenderer {
       muzzleObj,
       leftLeg,
       rightLeg,
+      siegeWalkerRig: {
+        headPivot,
+        rElbow,
+        lElbow,
+        shieldPivot,
+        barrelSlideGrp,
+        muzzleFlashGroup,
+        reactorGlowMat,
+        chargePipMat,
+        flashTimer: 0,
+        recoilTimer: 0,
+        combatBlend: 0,
+      },
       bodyPivot,
       hpBarGroup,
       hpFill,
@@ -36873,7 +39611,7 @@ export class WorldRenderer {
       renderYaw: 0,
       smoothedSpeed: 0,
       moveBlend: 0,
-      aimAngle: 0.12,
+      aimAngle: 0.06,
       stridePhase: phaseSeed,
       phaseSeed,
       lastRenderedShotTick: -100,
@@ -36899,7 +39637,10 @@ export class WorldRenderer {
       metalness: 0.14,
     });
     const darkCarbon = new THREE.MeshStandardMaterial({ color: '#141922', roughness: 0.44, metalness: 0.62 });
+    const rubberSole = new THREE.MeshStandardMaterial({ color: '#10141b', roughness: 0.82, metalness: 0.12 });
     const slateFrame = new THREE.MeshStandardMaterial({ color: '#242d3a', roughness: 0.36, metalness: 0.72 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#9aa6b5', roughness: 0.26, metalness: 0.82 });
+    const boreMat = new THREE.MeshStandardMaterial({ color: '#06080c', roughness: 0.9, metalness: 0.2 });
     const limeAccent = new THREE.MeshStandardMaterial({
       color: isFriendly ? MARATHON_PALETTE.acidLime : '#e62e4d',
       emissive: isFriendly ? '#5a7308' : '#7a0d22',
@@ -36910,11 +39651,17 @@ export class WorldRenderer {
     const cyanGlow = new THREE.MeshStandardMaterial({
       color: isFriendly ? '#48f7e0' : '#ff3366',
       emissive: isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d',
-      emissiveIntensity: 2.1,
+      emissiveIntensity: 2.0,
       roughness: 0.14,
     });
+    const thrusterGlowMat = new THREE.MeshStandardMaterial({
+      color: isFriendly ? '#48f7e0' : '#ff3366',
+      emissive: isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d',
+      emissiveIntensity: 1.4,
+      roughness: 0.16,
+    });
     const chestPlateMat = new THREE.MeshStandardMaterial({
-      map: createAM08ChestTexture(),
+      map: createAM08ChestTexture(isFriendly),
       roughness: 0.2,
       metalness: 0.14,
     });
@@ -36923,10 +39670,16 @@ export class WorldRenderer {
     const bodyPivot = new THREE.Group();
     group.add(bodyPivot);
 
-    // 1. Tall Athletic Articulated Exo-Mech Legs (hip at y = 1.66m, knee at y = -0.82m -> feet flush at y = 0.0!)
+    // 1. Tall Athletic Articulated Exo-Mech Legs (hip at y = 1.66m, knee at y = -0.82m -> boots flush at y = 0.00m EXACTLY!)
     const makeApexLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
       const hip = new THREE.Group();
       hip.position.set(side * 0.38, 1.66, 0);
+
+      // Horizontal machined hip servo axle bridging leg solidly into pelvisCore
+      const hipAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.28, 12), slateFrame);
+      hipAxle.rotation.z = Math.PI / 2;
+      hipAxle.position.set(-side * 0.1, 0, 0);
+      hip.add(hipAxle);
 
       // Matte-carbon synthetic thigh musculature core
       const thighCore = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.14, 0.8, 12), darkCarbon);
@@ -36941,26 +39694,30 @@ export class WorldRenderer {
       thighArmor.castShadow = true;
       hip.add(thighArmor);
 
-      // Crisp Acid-Lime vertical outer-thigh accent strip (Page 10 Front & Hero!)
+      // Crisp Acid-Lime / Crimson vertical outer-thigh accent strip
       const thighLime = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.44, 0.06), limeAccent);
       thighLime.position.set(side * 0.22, -0.32, 0.12);
       thighLime.rotation.z = -side * 0.08;
       hip.add(thighLime);
 
-      // Subtle glowing Bio-Teal inner-thigh conduit strip
-      const thighCyan = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.05), cyanGlow);
-      thighCyan.position.set(-side * 0.14, -0.36, 0.08);
+      // Recessed glowing inner-thigh conduit strip tucked flush into thighCore
+      const thighCyan = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34, 0.048), cyanGlow);
+      thighCyan.position.set(-side * 0.135, -0.36, 0.06);
       hip.add(thighCyan);
 
-      // Knee Hinge Pivot
+      // Knee Hinge Pivot (world y = 0.84m)
       const knee = new THREE.Group();
       knee.position.set(0, -0.82, 0.02);
       hip.add(knee);
 
-      // Sculpted angular Chalk-White knee crest + Acid-Lime knee cap accent (Page 10 Front/Side!)
-      const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 12), darkCarbon);
+      // Sculpted angular Chalk-White knee crest + machined steel knee axle bolt caps
+      const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.28, 12), darkCarbon);
       kneeJoint.rotation.z = Math.PI / 2;
       knee.add(kneeJoint);
+
+      const kneeBolts = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.31, 10), steelMat);
+      kneeBolts.rotation.z = Math.PI / 2;
+      knee.add(kneeBolts);
 
       const kneeCrest = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.32, 0.22, 0.06, 2), chalkArmor);
       kneeCrest.position.set(0, 0.02, 0.14);
@@ -36981,27 +39738,43 @@ export class WorldRenderer {
       shinGreave.castShadow = true;
       knee.add(shinGreave);
 
-      // Rear calf Acid-Lime vent cap + glowing Bio-Teal power cell strip (Page 10 Back View!)
+      // Rear calf vent cap + glowing power cell strip + Achilles hydraulic damper piston
       const calfLime = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.06), limeAccent);
       calfLime.position.set(0, -0.14, -0.16);
       knee.add(calfLime);
 
-      const calfCyan = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.06), cyanGlow);
-      calfCyan.position.set(0, -0.44, -0.15);
+      const calfCyan = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.06), cyanGlow);
+      calfCyan.position.set(0, -0.39, -0.15);
       knee.add(calfCyan);
 
-      // Sleek split-toe Chalk-White & matte-carbon combat boot (rests flush at y = 0.0!)
+      const achillesPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.3, 8), steelMat);
+      achillesPiston.position.set(0, -0.58, -0.11);
+      knee.add(achillesPiston);
+
+      const heelClevis = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.1), slateFrame);
+      heelClevis.position.set(0, -0.71, -0.09);
+      knee.add(heelClevis);
+
+      // Sleek split-toe Chalk-White & matte-carbon combat boot (rests flush at y = 0.00m EXACTLY!)
       const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.14, 10), darkCarbon);
-      ankle.position.set(0, -0.72, 0);
+      ankle.position.set(0, -0.69, 0);
       knee.add(ankle);
 
+      const ankleCollar = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.09, 0.24, 0.025, 2), slateFrame);
+      ankleCollar.position.set(0, -0.68, 0.02);
+      knee.add(ankleCollar);
+
       const footBase = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.14, 0.48, 0.04, 2), darkCarbon);
-      footBase.position.set(0, -0.79, 0.08);
+      footBase.position.set(0, -0.77, 0.08);
       footBase.castShadow = true;
       knee.add(footBase);
 
-      const footShell = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.12, 0.34, 0.05, 2), chalkArmor);
-      footShell.position.set(0, -0.73, 0.14);
+      const soleTread = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.024, 0.46), rubberSole);
+      soleTread.position.set(0, -0.828, 0.08);
+      knee.add(soleTread);
+
+      const footShell = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.11, 0.34, 0.05, 2), chalkArmor);
+      footShell.position.set(0, -0.71, 0.14);
       knee.add(footShell);
 
       return { hip, knee };
@@ -37019,12 +39792,12 @@ export class WorldRenderer {
     pelvisPlate.position.set(0, 1.56, 0.18);
     bodyPivot.add(pelvisPlate);
 
-    // 3. Sculpted Heroic Upper Torso Pivot (y = 1.88m -> crown reaches ~3.10m, antler tips ~3.55m!)
+    // 3. Sculpted Heroic Upper Torso Pivot (y = 1.88m -> crown reaches ~3.15m, antler tips ~3.55m!)
     const upperBody = new THREE.Group();
     upperBody.position.set(0, 1.88, 0);
     bodyPivot.add(upperBody);
 
-    // Narrow matte-carbon synthetic abdomen laced with glowing Bio-Teal rib conduits (Page 10 Front & Hero!)
+    // Narrow matte-carbon synthetic abdomen laced with glowing rib conduits
     const abdomen = new THREE.Mesh(createChamferedFrustumGeometry(0.54, 0.42, 0.76, 0.52, 0.42, 0.1, 0.14), darkCarbon);
     abdomen.position.set(0, 0.02, 0);
     upperBody.add(abdomen);
@@ -37038,7 +39811,7 @@ export class WorldRenderer {
       }
     }
 
-    // Broad V-Tapered Glossy Chalk-White Sculpted Chest Cuirass
+    // Broad V-Tapered Glossy Chalk-White Sculpted Chest Cuirass (chestDecal parented 100% flush!)
     const chestCore = new THREE.Mesh(createChamferedFrustumGeometry(0.76, 0.56, 1.12, 0.68, 0.62, 0.16, 0.2), darkCarbon);
     chestCore.position.set(0, 0.4, -0.02);
     chestCore.castShadow = true;
@@ -37050,24 +39823,37 @@ export class WorldRenderer {
     chestFront.castShadow = true;
     upperBody.add(chestFront);
 
-    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.44, 0.03), chestPlateMat);
-    chestDecal.position.set(0, 0.73, 0.425);
-    chestDecal.rotation.x = -0.14;
-    upperBody.add(chestDecal);
+    const chestDecal = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.44, 0.012), chestPlateMat);
+    chestDecal.position.set(0, 0, 0.158);
+    chestFront.add(chestDecal);
 
-    // Rear Matte-Carbon Spine with Segmented Glowing Bio-Teal Quantum Reactor Core & Twin Dorsal Acid-Lime Thruster Pods (Page 10 Back!)
+    // Rear Matte-Carbon Spine with Cascading 5-Cell Quantum Reactor Core, Retainer Rails & Twin Dorsal Thruster Pods
     const spineHousing = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.76, 0.3, 0.07, 2), darkCarbon);
     spineHousing.position.set(0, 0.62, -0.34);
     spineHousing.castShadow = true;
     upperBody.add(spineHousing);
 
+    for (const sx of [-1, 1]) {
+      const spineRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.62, 0.07), slateFrame);
+      spineRail.position.set(sx * 0.145, 0.61, -0.485);
+      upperBody.add(spineRail);
+    }
+
+    const coreCellMats: THREE.MeshStandardMaterial[] = [];
     for (let ci = 0; ci < 5; ci++) {
-      const coreCell = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.08), cyanGlow);
+      const cellMat = new THREE.MeshStandardMaterial({
+        color: isFriendly ? '#48f7e0' : '#ff3366',
+        emissive: isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d',
+        emissiveIntensity: 1.9,
+        roughness: 0.14,
+      });
+      coreCellMats.push(cellMat);
+      const coreCell = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.08), cellMat);
       coreCell.position.set(0, 0.38 + ci * 0.115, -0.49);
       upperBody.add(coreCell);
     }
 
-    // Twin elevated dorsal shoulder thruster stabilizer pods (Chalk-White shells + Acid-Lime intake louvers!)
+    // Twin elevated dorsal shoulder thruster stabilizer pods with recessed plasma afterburner nozzles!
     for (const sx of [-1, 1]) {
       const podGrp = new THREE.Group();
       podGrp.position.set(sx * 0.48, 1.04, -0.34);
@@ -37086,58 +39872,86 @@ export class WorldRenderer {
       podLimeBack.position.set(0, 0.02, -0.15);
       podGrp.add(podLimeBack);
 
+      const nozzleBell = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.12, 10), slateFrame);
+      nozzleBell.position.set(0, -0.26, -0.02);
+      podGrp.add(nozzleBell);
+
+      const nozzleGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.03, 10), thrusterGlowMat);
+      nozzleGlow.position.set(0, -0.31, -0.02);
+      podGrp.add(nozzleGlow);
+
       upperBody.add(podGrp);
     }
 
-    // Swept Flared Glossy Chalk-White Angular Shoulder Pauldrons (Page 10 Hero/Front/Back!)
+    // Swept Flared Glossy Chalk-White Angular Shoulder Pauldrons + Solid Shoulder Yoke Drums bridging torso to arms!
     for (const sx of [-1, 1]) {
       const pGrp = new THREE.Group();
       pGrp.position.set(sx * 0.74, 0.88, 0.02);
       pGrp.rotation.z = -sx * 0.24;
+
+      const yokeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.38, 12), darkCarbon);
+      yokeDrum.rotation.z = Math.PI / 2;
+      yokeDrum.position.set(-sx * 0.14, -0.14, 0);
+      pGrp.add(yokeDrum);
 
       const pauldronPlate = new THREE.Mesh(createChamferedFrustumGeometry(0.68, 0.62, 0.44, 0.48, 0.24, 0.12, 0.08), chalkArmor);
       pauldronPlate.position.set(sx * 0.08, -0.02, 0);
       pauldronPlate.castShadow = true;
       pGrp.add(pauldronPlate);
 
-      const pauldronTrim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.06, 0.48), limeAccent);
-      pauldronTrim.position.set(sx * 0.08, -0.04, 0);
+      const pauldronTrim = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.045, 0.46), limeAccent);
+      pauldronTrim.position.set(sx * 0.08, -0.025, 0);
       pGrp.add(pauldronTrim);
 
       upperBody.add(pGrp);
     }
 
-    // 4. Iconic Sleek Twin-Antlered Compiler Helmet & Glowing Cyan V-Visor (y = 1.06..1.66m local -> ~3.54m total!)
+    // 4. Iconic Articulated Twin-Antlered Compiler Helmet (headPivot) & Sculpted V-Chevron Visor
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.24, 10), darkCarbon);
     neck.position.set(0, 1.06, 0.02);
     upperBody.add(neck);
 
-    const helmGrp = new THREE.Group();
-    helmGrp.position.set(0, 1.28, 0.04);
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.28, 0.04);
 
-    // Sculpted aerodynamic Chalk-White helmet cranium & tapered chin
     const cranium = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.38, 0.48, 0.09, 2), chalkArmor);
     cranium.castShadow = true;
-    helmGrp.add(cranium);
+    headPivot.add(cranium);
 
     const chinMask = new THREE.Mesh(createChamferedFrustumGeometry(0.22, 0.24, 0.32, 0.34, 0.16, 0.05, 0.06), darkCarbon);
     chinMask.position.set(0, -0.18, 0.08);
-    helmGrp.add(chinMask);
+    headPivot.add(chinMask);
 
-    // Glowing Electric-Cyan / Bio-Teal Full-Face V-Visor (dynamic eyeMat!)
+    // Sculpted recessed dark cowl + razor-sharp angled glowing Compiler V-Visor!
+    const visorCowl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.08), darkCarbon);
+    visorCowl.position.set(0, -0.01, 0.215);
+    headPivot.add(visorCowl);
+
     const eyeMat = new THREE.MeshBasicMaterial({ color: isFriendly ? '#34f5dc' : '#ff2255' });
-    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.08), eyeMat);
-    eyeVisor.position.set(0, -0.02, 0.22);
-    helmGrp.add(eyeVisor);
-
-    // Signature Swept-Back Twin White Compiler Antler Sensor Blades (Page 10 Hero/Front/Side!)
     for (const sx of [-1, 1]) {
-      const horn = new THREE.Mesh(createChamferedFrustumGeometry(0.065, 0.12, 0.02, 0.04, 0.56, 0.01, 0.005), chalkArmor);
-      horn.position.set(sx * 0.22, 0.26, -0.14);
-      horn.rotation.z = -sx * 0.32;
-      horn.rotation.x = -0.52;
+      const visorWing = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.075, 0.04), eyeMat);
+      visorWing.position.set(sx * 0.072, -0.015, 0.248);
+      visorWing.rotation.z = sx * 0.22;
+      visorWing.rotation.y = -sx * 0.14;
+      headPivot.add(visorWing);
+    }
+
+    // Solidly Anchored Swept-Back Twin White Compiler Antler Sensor Blades (rooted inside temple sensor bosses — ZERO floating!)
+    for (const sx of [-1, 1]) {
+      const templeBoss = new THREE.Mesh(createRoundedBoxGeometry(0.09, 0.14, 0.16, 0.025, 2), slateFrame);
+      templeBoss.position.set(sx * 0.165, 0.12, -0.08);
+      headPivot.add(templeBoss);
+
+      const templePip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.06, 0.08), cyanGlow);
+      templePip.position.set(sx * 0.208, 0.12, -0.08);
+      headPivot.add(templePip);
+
+      const horn = new THREE.Mesh(createChamferedFrustumGeometry(0.068, 0.125, 0.02, 0.04, 0.58, 0.012, 0.006), chalkArmor);
+      horn.position.set(sx * 0.17, 0.13, -0.09);
+      horn.rotation.z = -sx * 0.28;
+      horn.rotation.x = -0.48;
       horn.castShadow = true;
-      helmGrp.add(horn);
+      headPivot.add(horn);
     }
 
     const flareMesh = new THREE.Mesh(
@@ -37150,69 +39964,163 @@ export class WorldRenderer {
         depthWrite: false,
       })
     );
-    flareMesh.position.set(0, -0.02, 0.3);
+    flareMesh.position.set(0, -0.015, 0.3);
     flareMesh.visible = false;
-    helmGrp.add(flareMesh);
+    headPivot.add(flareMesh);
 
-    upperBody.add(helmGrp);
+    upperBody.add(headPivot);
 
-    // 5. Dual Forearm-Mounted Elongated Twin-Rail Electromagnetic Plasma Cannons (Right = weaponArm at -X, Left = leftArm at +X!)
-    const buildApexCannonArm = (side: -1 | 1): { arm: THREE.Group; muzzle: THREE.Object3D } => {
+    // 5. Dual Articulated Forearm-Mounted Elongated Twin-Rail Electromagnetic Plasma Cannons!
+    const buildApexCannonArm = (
+      side: -1 | 1
+    ): {
+      arm: THREE.Group;
+      elbow: THREE.Group;
+      cannonSlide: THREE.Group;
+      muzzle: THREE.Object3D;
+      muzzleFlash: THREE.Group;
+      cannonCoreMat: THREE.MeshStandardMaterial;
+    } => {
       const arm = new THREE.Group();
-      arm.position.set(side * 0.82, 0.72, 0.02);
+      arm.position.set(side * 0.8, 0.74, 0.02);
 
-      // Matte-carbon articulated upper arm + white bicep armor cap
-      const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.52, 10), darkCarbon);
-      bicep.position.set(side * 0.04, -0.26, 0);
+      // Machined shoulder ball joint seating cleanly into shoulder yoke drum
+      const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), slateFrame);
+      arm.add(shoulderBall);
+
+      // Matte-carbon articulated upper arm + sculpted Chalk-White outer bicep fairing
+      const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.115, 0.48, 12), darkCarbon);
+      bicep.position.set(side * 0.03, -0.24, 0);
       bicep.castShadow = true;
       arm.add(bicep);
 
-      const elbowLime = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.18), limeAccent);
-      elbowLime.position.set(side * 0.06, -0.5, 0.04);
-      arm.add(elbowLime);
+      const bicepArmor = new THREE.Mesh(createRoundedBoxGeometry(0.14, 0.34, 0.22, 0.035, 2), chalkArmor);
+      bicepArmor.position.set(side * 0.12, -0.22, 0);
+      bicepArmor.castShadow = true;
+      arm.add(bicepArmor);
 
-      // Sleek Chalk-White armored forearm vambrace angled forward
-      const forearm = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.48, 0.28, 0.06, 2), chalkArmor);
-      forearm.position.set(side * 0.06, -0.68, 0.14);
-      forearm.rotation.x = -0.38;
+      // Articulated Elbow Pivot with horizontal servo drum & outer Acid-Lime/Crimson precision ring cap
+      const elbow = new THREE.Group();
+      elbow.position.set(side * 0.03, -0.49, 0.02);
+      arm.add(elbow);
+
+      const elbowDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.26, 12), slateFrame);
+      elbowDrum.rotation.z = Math.PI / 2;
+      elbow.add(elbowDrum);
+
+      const elbowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.285, 12), limeAccent);
+      elbowRing.rotation.z = Math.PI / 2;
+      elbow.add(elbowRing);
+
+      // Contoured Chalk-White armored forearm vambrace extending cleanly forward along +Z
+      const forearm = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.26, 0.44, 0.055, 2), chalkArmor);
+      forearm.position.set(side * 0.03, -0.14, 0.16);
       forearm.castShadow = true;
-      arm.add(forearm);
+      elbow.add(forearm);
 
-      // Elongated Twin-Rail Electromagnetic Plasma Accelerator Cannon mounted cleanly to outer forearm (Page 10!)
+      // Solid dark-carbon mounting bridge locking the twin-rail cannon solidly onto outer forearm (ZERO gap!)
+      const mountBridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.34), darkCarbon);
+      mountBridge.position.set(side * 0.1, -0.16, 0.22);
+      elbow.add(mountBridge);
+
+      // Elongated Twin-Rail Electromagnetic Plasma Accelerator Cannon (dead-level along +Z!)
       const railGun = new THREE.Group();
-      railGun.position.set(side * 0.14, -0.82, 0.46);
-      railGun.rotation.x = 0.24;
+      railGun.position.set(side * 0.15, -0.18, 0.48);
 
-      // Matte-carbon receiver spine
-      const receiver = new THREE.Mesh(createRoundedBoxGeometry(0.18, 0.24, 0.62, 0.04, 2), darkCarbon);
-      receiver.position.set(0, 0, -0.18);
+      // Fixed rear capacitor receiver spine & heat-sink fins
+      const receiver = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.26, 0.56, 0.04, 2), darkCarbon);
+      receiver.position.set(0, 0, -0.16);
+      receiver.castShadow = true;
       railGun.add(receiver);
 
-      // Upper & lower elongated Chalk-White twin accelerator rail shrouds
-      const topRail = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.12, 1.38, 0.03, 2), chalkArmor);
-      topRail.position.set(0, 0.12, 0.32);
+      for (const fy of [-0.13, 0.13]) {
+        const rearFin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.12), limeAccent);
+        rearFin.position.set(0, fy, -0.34);
+        railGun.add(rearFin);
+      }
+
+      // Linear electromagnetic recoil slide housing twin rails, induction collars, plasma core & tip emitter prongs!
+      const cannonSlide = new THREE.Group();
+      railGun.add(cannonSlide);
+
+      const topRail = new THREE.Mesh(createRoundedBoxGeometry(0.21, 0.105, 1.3, 0.03, 2), chalkArmor);
+      topRail.position.set(0, 0.11, 0.3);
       topRail.castShadow = true;
-      railGun.add(topRail);
+      cannonSlide.add(topRail);
 
-      const botRail = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.11, 1.32, 0.03, 2), chalkArmor);
-      botRail.position.set(0, -0.11, 0.29);
+      const botRail = new THREE.Mesh(createRoundedBoxGeometry(0.19, 0.1, 1.24, 0.03, 2), chalkArmor);
+      botRail.position.set(0, -0.105, 0.27);
       botRail.castShadow = true;
-      railGun.add(botRail);
+      cannonSlide.add(botRail);
 
-      // Brilliantly glowing Bio-Teal / Electric Cyan plasma accelerator core strip running between the rails!
-      const coreGlow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 1.24), cyanGlow);
-      coreGlow.position.set(0, 0.005, 0.32);
-      railGun.add(coreGlow);
+      for (const cz of [0.08, 0.42, 0.76]) {
+        const coilCollar = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.26, 0.075, 0.015, 2), slateFrame);
+        coilCollar.position.set(0, 0, cz);
+        cannonSlide.add(coilCollar);
+      }
 
-      const muzzle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 0.1, 0.1),
-        new THREE.MeshBasicMaterial({ color: isFriendly ? '#34f5dc' : '#ff2255' })
-      );
-      muzzle.position.set(0, 0.005, 1.04);
+      const cannonCoreMat = new THREE.MeshStandardMaterial({
+        color: isFriendly ? '#48f7e0' : '#ff3366',
+        emissive: isFriendly ? MARATHON_PALETTE.bioTeal : '#e62e4d',
+        emissiveIntensity: 1.9,
+        roughness: 0.14,
+      });
+      const coreGlow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 1.18), cannonCoreMat);
+      coreGlow.position.set(0, 0.002, 0.3);
+      cannonSlide.add(coreGlow);
+
+      for (const py of [-0.1, 0.1]) {
+        const railProng = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.055, 0.12), slateFrame);
+        railProng.position.set(0, py, 0.94);
+        cannonSlide.add(railProng);
+      }
+
+      const emitterMouth = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.04), boreMat);
+      emitterMouth.position.set(0, 0.002, 0.91);
+      cannonSlide.add(emitterMouth);
+
+      // Invisible exact-tip muzzle anchor + hidden-at-rest 3D electromagnetic plasma starburst muzzle flash!
+      const muzzle = new THREE.Object3D();
+      muzzle.position.set(0, 0.002, 0.99);
       railGun.add(muzzle);
 
-      arm.add(railGun);
-      return { arm, muzzle };
+      const muzzleFlash = new THREE.Group();
+      muzzleFlash.position.set(0, 0.002, 1.02);
+      muzzleFlash.visible = false;
+      const flashCoreMat = new THREE.MeshBasicMaterial({
+        color: isFriendly ? '#e0fbff' : '#ffe4eb',
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const flashFinMat = new THREE.MeshBasicMaterial({
+        color: isFriendly ? '#38bdf8' : '#ff1e4d',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const flashCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), flashCoreMat);
+      muzzleFlash.add(flashCore);
+      for (let fi = 0; fi < 3; fi++) {
+        const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.24), flashFinMat);
+        fin.position.z = 0.2;
+        fin.rotation.y = Math.PI / 2;
+        fin.rotation.x = (fi * Math.PI) / 3;
+        muzzleFlash.add(fin);
+      }
+      const ringA = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.3, 16), flashFinMat);
+      ringA.position.z = 0.04;
+      muzzleFlash.add(ringA);
+      const ringB = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.2, 16), flashCoreMat);
+      ringB.position.z = 0.14;
+      muzzleFlash.add(ringB);
+      railGun.add(muzzleFlash);
+
+      elbow.add(railGun);
+      return { arm, elbow, cannonSlide, muzzle, muzzleFlash, cannonCoreMat };
     };
 
     const rightBuilt = buildApexCannonArm(-1); // Unit's right arm (-X) = primary weaponArm
@@ -37241,6 +40149,27 @@ export class WorldRenderer {
       muzzleObj,
       leftLeg,
       rightLeg,
+      apexMechRig: {
+        headPivot,
+        rElbow: rightBuilt.elbow,
+        lElbow: leftBuilt.elbow,
+        rCannonSlide: rightBuilt.cannonSlide,
+        lCannonSlide: leftBuilt.cannonSlide,
+        rMuzzleObj: rightBuilt.muzzle,
+        lMuzzleObj: leftBuilt.muzzle,
+        rMuzzleFlash: rightBuilt.muzzleFlash,
+        lMuzzleFlash: leftBuilt.muzzleFlash,
+        rCannonCoreMat: rightBuilt.cannonCoreMat,
+        lCannonCoreMat: leftBuilt.cannonCoreMat,
+        coreCellMats,
+        thrusterGlowMat,
+        rFlashTimer: 0,
+        lFlashTimer: 0,
+        rRecoilTimer: 0,
+        lRecoilTimer: 0,
+        altSide: -1 as -1 | 1,
+        combatBlend: 0,
+      },
       bodyPivot,
       hpBarGroup,
       hpFill,
@@ -37256,7 +40185,7 @@ export class WorldRenderer {
       renderYaw: 0,
       smoothedSpeed: 0,
       moveBlend: 0,
-      aimAngle: 0.12,
+      aimAngle: 0.04,
       stridePhase: phaseSeed,
       phaseSeed,
       lastRenderedShotTick: -100,
@@ -37278,6 +40207,7 @@ export class WorldRenderer {
     const chalkArmor = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.14 });
     const darkCarbon = new THREE.MeshStandardMaterial({ color: '#171d26', roughness: 0.48, metalness: 0.62 });
     const gunmetal = new THREE.MeshStandardMaterial({ color: '#2b3441', roughness: 0.36, metalness: 0.74 });
+    const brushedSteel = new THREE.MeshStandardMaterial({ color: '#9aa6b5', roughness: 0.28, metalness: 0.82 });
     const limeRingMat = new THREE.MeshStandardMaterial({
       color: MARATHON_PALETTE.acidLime,
       emissive: '#627d08',
@@ -37293,159 +40223,202 @@ export class WorldRenderer {
     const armorMats = [chalkArmor, darkCarbon, gunmetal, carapaceMat];
 
     const bodyPivot = new THREE.Group();
-    bodyPivot.position.y = 0.54;
+    bodyPivot.position.y = 0.56;
     group.add(bodyPivot);
 
-    // 1. Compact Matte-Carbon Armored Under-Chassis & Forward Sensor Brow
+    // 1. Compact Matte-Carbon Armored Under-Chassis & Rear Micro-Reactor Grille
     const coreHull = new THREE.Mesh(createChamferedFrustumGeometry(0.54, 0.72, 0.62, 0.84, 0.22, 0.12, 0.14), darkCarbon);
     coreHull.position.set(0, -0.06, -0.02);
     coreHull.castShadow = true;
     bodyPivot.add(coreHull);
 
-    // Sculpted glossy Chalk-White aerodynamic dorsal carapace hood (Page 11 Hero/Top/Side!)
-    const shellBase = new THREE.Mesh(createChamferedFrustumGeometry(0.74, 0.96, 0.54, 0.72, 0.22, 0.16, 0.12), chalkArmor);
-    shellBase.position.set(0, 0.13, -0.02);
-    shellBase.rotation.x = 0.12;
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#c4ff1a' });
+
+    // Rear micro-reactor exhaust grille & glowing tail status bar (eliminates bare rear face!)
+    const rearGrille = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.04), darkCarbon);
+    rearGrille.position.set(0, 0.0, -0.42);
+    bodyPivot.add(rearGrille);
+    for (let li = -1; li <= 1; li++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.016, 0.045), gunmetal);
+      slat.position.set(0, li * 0.032, -0.43);
+      bodyPivot.add(slat);
+    }
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.026, 0.03), eyeMat);
+    tailBar.position.set(0, 0.085, -0.43);
+    bodyPivot.add(tailBar);
+
+    // 2. Unified Pitched Glossy Chalk-White Aerodynamic Dorsal Carapace (zero overhanging top lid or rear tubes!)
+    const carapaceGrp = new THREE.Group();
+    carapaceGrp.position.set(0, 0.13, -0.02);
+    carapaceGrp.rotation.x = 0.11;
+    bodyPivot.add(carapaceGrp);
+
+    const shellBase = new THREE.Mesh(createChamferedFrustumGeometry(0.72, 0.9, 0.54, 0.7, 0.21, 0.15, 0.12), chalkArmor);
     shellBase.castShadow = true;
     shellBase.receiveShadow = true;
-    bodyPivot.add(shellBase);
+    carapaceGrp.add(shellBase);
 
-    // Flush dorsal graphic plate ("SK-01 + TRAXUS // RECON" + Acid-Lime hazard stripes)
-    const carapaceTop = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.03, 0.7), carapaceMat);
-    carapaceTop.position.set(0, 0.355, -0.005);
-    carapaceTop.rotation.x = 0.12;
-    bodyPivot.add(carapaceTop);
+    // Flush inset dorsal graphic plate ("SK-01 + TRAXUS // RECON") strictly inside the chamfered top deck
+    const carapaceTop = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.012, 0.58), carapaceMat);
+    carapaceTop.position.set(0, 0.214, 0);
+    carapaceGrp.add(carapaceTop);
 
-    // Angled side carapace cheek plates carrying the side Acid-Lime stripes & white flank profile
+    // Sleek flush side shoulder trim blended smoothly into hull chamfer + forward Acid-Lime cheek accents
     for (const sx of [-1, 1]) {
-      const flank = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.18, 0.76, 0.03, 2), chalkArmor);
-      flank.position.set(sx * 0.34, 0.2, -0.02);
-      flank.rotation.z = -sx * 0.42;
-      flank.rotation.x = 0.12;
-      bodyPivot.add(flank);
+      const flankTrim = new THREE.Mesh(createRoundedBoxGeometry(0.06, 0.11, 0.52, 0.02, 2), chalkArmor);
+      flankTrim.position.set(sx * 0.285, 0.065, 0);
+      flankTrim.rotation.z = -sx * 0.42;
+      carapaceGrp.add(flankTrim);
 
-      const cheekLime = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.18), limeRingMat);
-      cheekLime.position.set(sx * 0.33, 0.14, 0.3);
-      cheekLime.rotation.y = sx * 0.26;
-      bodyPivot.add(cheekLime);
+      const cheekLime = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.055, 0.15), limeRingMat);
+      cheekLime.position.set(sx * 0.3, 0.05, 0.24);
+      cheekLime.rotation.y = sx * 0.22;
+      carapaceGrp.add(cheekLime);
     }
 
-    // Rear swept matte-carbon telemetry whip antenna (Page 11 Hero & Side!)
-    const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.08, 8), darkCarbon);
-    antBase.position.set(0.14, 0.36, -0.34);
-    bodyPivot.add(antBase);
-    const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.018, 0.42, 6), darkCarbon);
-    antWhip.position.set(0.14, 0.53, -0.46);
-    antWhip.rotation.x = -0.56;
-    bodyPivot.add(antWhip);
+    // Articulated brushed-steel swept telemetry whip antenna with glowing tip bead
+    const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.07, 8), darkCarbon);
+    antBase.position.set(0.15, 0.215, -0.26);
+    carapaceGrp.add(antBase);
 
-    // 2. Iconic Recessed Glowing Acid-Lime Optic Visor & Twin Front Mandible Blades (Page 11 Hero/Front!)
-    const visorRecess = new THREE.Mesh(createRoundedBoxGeometry(0.42, 0.14, 0.18, 0.03, 2), darkCarbon);
-    visorRecess.position.set(0, 0.05, 0.42);
+    const antennaPivot = new THREE.Group();
+    antennaPivot.position.set(0.15, 0.24, -0.26);
+    antennaPivot.rotation.x = -0.56;
+    const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.018, 0.44, 6), brushedSteel);
+    antWhip.position.set(0, 0.22, 0);
+    antennaPivot.add(antWhip);
+    const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), eyeMat);
+    antTip.position.set(0, 0.445, 0);
+    antennaPivot.add(antTip);
+    carapaceGrp.add(antennaPivot);
+
+    // 3. Recessed Glowing Acid-Lime Optic Visor & Articulated Twin Front Mandible Pincers!
+    const visorRecess = new THREE.Mesh(createRoundedBoxGeometry(0.38, 0.135, 0.16, 0.03, 2), darkCarbon);
+    visorRecess.position.set(0, 0.055, 0.4);
     bodyPivot.add(visorRecess);
 
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#c4ff1a' });
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.06), eyeMat);
-    eye.position.set(0, 0.06, 0.51);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.068, 0.045), eyeMat);
+    eye.position.set(0, 0.06, 0.475);
     bodyPivot.add(eye);
 
-    // Twin pointed dark gunmetal mandible recon pincers angling forward-down beneath the visor
-    for (const sx of [-0.14, 0.14]) {
-      const mandBase = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), limeRingMat);
-      mandBase.rotation.z = Math.PI / 2;
-      mandBase.position.set(sx, -0.05, 0.38);
-      bodyPivot.add(mandBase);
+    const buildMandible = (side: -1 | 1): THREE.Group => {
+      const mPivot = new THREE.Group();
+      mPivot.position.set(side * 0.13, -0.055, 0.37);
+      mPivot.rotation.set(0.14, -side * 0.18, 0);
 
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.26, 6), gunmetal);
-      blade.position.set(sx * 0.92, -0.1, 0.52);
-      blade.rotation.x = Math.PI * 0.62;
-      blade.rotation.z = sx * 0.18;
-      bodyPivot.add(blade);
-    }
+      const mJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.06, 10), limeRingMat);
+      mJoint.rotation.z = Math.PI / 2;
+      mPivot.add(mJoint);
 
-    // 3. Four Symmetrical X-Splayed Articulated Quadruped Legs with Acid-Lime Servo Rings & White Knee Shells!
+      const mArm = new THREE.Mesh(createRoundedBoxGeometry(0.048, 0.044, 0.22, 0.012, 2), gunmetal);
+      mArm.position.set(0, -0.02, 0.1);
+      mArm.castShadow = true;
+      mPivot.add(mArm);
+
+      const mTip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.12, 5), darkCarbon);
+      mTip.rotation.x = Math.PI * 0.52;
+      mTip.position.set(-side * 0.015, -0.035, 0.24);
+      mPivot.add(mTip);
+
+      const mEdge = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.17), limeRingMat);
+      mEdge.position.set(-side * 0.024, -0.02, 0.11);
+      mPivot.add(mEdge);
+
+      bodyPivot.add(mPivot);
+      return mPivot;
+    };
+    const leftMandible = buildMandible(-1);
+    const rightMandible = buildMandible(1);
+
+    // 4. Four Symmetrical Grounded X-Splayed Quadruped Legs (continuous straight lower-leg axis -> y = +0.007m!)
     const spiderLegs: Array<{
       hip: THREE.Group;
       knee: THREE.Group;
       side: -1 | 1;
       baseYaw: number;
       phaseOffset: number;
+      isFront?: boolean;
     }> = [];
-    // Crisp 4-leg X footprint (Front-Left, Rear-Left, Front-Right, Rear-Right) with staggered trot phases
-    const legSpecs: Array<[-1 | 1, number, number, number]> = [
-      [-1, 0.28, 0.72, 0.0],
-      [-1, -0.28, -0.72, 0.5],
-      [1, 0.28, -0.72, 0.5],
-      [1, -0.28, 0.72, 0.0],
+    const legSpecs: Array<[-1 | 1, number, number, number, boolean]> = [
+      [-1, 0.26, 0.62, 0.0, true],
+      [-1, -0.26, -0.68, 0.5, false],
+      [1, 0.26, -0.62, 0.5, true],
+      [1, -0.26, 0.68, 0.0, false],
     ];
-    for (const [side, zOff, yawSpread, phaseOffset] of legSpecs) {
+    for (const [side, zOff, yawSpread, phaseOffset, isFront] of legSpecs) {
+      // Bolted dark-carbon shoulder socket bridging hip drum cleanly into coreHull (clears visorRecess!)
+      const socket = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.11, 0.12), darkCarbon);
+      socket.position.set(side * 0.25, -0.02, zOff);
+      bodyPivot.add(socket);
+
       const hip = new THREE.Group();
-      hip.position.set(side * 0.28, -0.02, zOff);
+      hip.position.set(side * 0.3, -0.02, zOff);
       hip.rotation.y = yawSpread;
 
-      // Hip servo drum with glowing Acid-Lime ring collar
-      const hipDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12), darkCarbon);
+      const hipDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.13, 12), darkCarbon);
       hipDrum.rotation.x = Math.PI / 2;
       hip.add(hipDrum);
-      const hipLimeRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.018, 8, 14), limeRingMat);
-      hipLimeRing.position.z = 0.072;
+      const hipLimeRing = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.015, 8, 14), limeRingMat);
+      hipLimeRing.position.z = 0.068;
       hip.add(hipLimeRing);
       const hipLimeRingBack = hipLimeRing.clone();
-      hipLimeRingBack.position.z = -0.072;
+      hipLimeRingBack.position.z = -0.068;
       hip.add(hipLimeRingBack);
 
-      // Upper matte-carbon femur strut rising outward & upward
-      const femur = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.11, 0.12, 0.025, 2), darkCarbon);
-      femur.position.set(side * 0.22, 0.12, 0);
-      femur.rotation.z = side * 0.48;
+      // Upper matte-carbon femur strut rising outward & upward into knee servo
+      const femur = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.105, 0.115, 0.025, 2), darkCarbon);
+      femur.position.set(side * 0.21, 0.115, 0);
+      femur.rotation.z = side * 0.49;
       femur.castShadow = true;
       hip.add(femur);
 
-      // Articulated Knee Joint Pivot at outer femur apex
+      // Articulated Knee Joint Pivot at outer femur apex (world y = 0.76m)
       const knee = new THREE.Group();
-      knee.position.set(side * 0.44, 0.24, 0);
+      knee.position.set(side * 0.42, 0.22, 0);
       hip.add(knee);
 
-      // Knee servo drum + Acid-Lime joint ring + sculpted glossy Chalk-White outer knee armor fairing (Page 11!)
-      const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 12), darkCarbon);
+      const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.13, 12), darkCarbon);
       kneeDrum.rotation.x = Math.PI / 2;
       knee.add(kneeDrum);
 
-      const kneeLime = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.017, 8, 14), limeRingMat);
-      kneeLime.position.z = 0.072;
+      const kneeLime = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.015, 8, 14), limeRingMat);
+      kneeLime.position.z = 0.068;
       knee.add(kneeLime);
       const kneeLimeBack = kneeLime.clone();
-      kneeLimeBack.position.z = -0.072;
+      kneeLimeBack.position.z = -0.068;
       knee.add(kneeLimeBack);
 
-      const kneeCapWhite = new THREE.Mesh(createRoundedBoxGeometry(0.16, 0.26, 0.15, 0.04, 2), chalkArmor);
-      kneeCapWhite.position.set(side * 0.08, -0.06, 0);
-      kneeCapWhite.rotation.z = side * 0.22;
+      const kneeCapWhite = new THREE.Mesh(createRoundedBoxGeometry(0.145, 0.25, 0.145, 0.038, 2), chalkArmor);
+      kneeCapWhite.position.set(side * 0.07, -0.06, 0);
+      kneeCapWhite.rotation.z = side * 0.18;
       kneeCapWhite.castShadow = true;
       knee.add(kneeCapWhite);
 
-      // Tapered lower dark-carbon blade tibia plunging cleanly down to grounded spike foot (y = -0.76 -> ground 0.0!)
-      const upperTibia = new THREE.Mesh(createRoundedBoxGeometry(0.1, 0.42, 0.11, 0.02, 2), gunmetal);
-      upperTibia.position.set(side * 0.12, -0.28, 0);
-      upperTibia.rotation.z = side * 0.22;
+      // Continuous straight-axis lower leg (rotation.z = side * 0.18 across tibia, ankle cuff & carbide spike -> y = +0.007m!)
+      const upperTibia = new THREE.Mesh(createRoundedBoxGeometry(0.095, 0.44, 0.105, 0.02, 2), gunmetal);
+      upperTibia.position.set(side * 0.055, -0.22, 0);
+      upperTibia.rotation.z = side * 0.18;
       upperTibia.castShadow = true;
       knee.add(upperTibia);
 
-      // Ankle Acid-Lime micro-servo ring
-      const ankleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.1, 10), limeRingMat);
-      ankleRing.rotation.x = Math.PI / 2;
-      ankleRing.position.set(side * 0.17, -0.48, 0);
-      knee.add(ankleRing);
+      const ankleCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.046, 0.065, 10), darkCarbon);
+      ankleCuff.position.set(side * 0.096, -0.445, 0);
+      ankleCuff.rotation.z = side * 0.18;
+      knee.add(ankleCuff);
 
-      // Pointed lower tactical spike foot reaching ground y = 0.00
-      const footSpike = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.3, 6), darkCarbon);
-      footSpike.position.set(side * 0.18, -0.63, 0);
-      footSpike.rotation.x = Math.PI;
+      const ankleLime = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.052, 0.032, 10), limeRingMat);
+      ankleLime.position.set(side * 0.096, -0.445, 0);
+      ankleLime.rotation.z = side * 0.18;
+      knee.add(ankleLime);
+
+      const footSpike = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.01, 0.3, 6), darkCarbon);
+      footSpike.position.set(side * 0.123, -0.605, 0);
+      footSpike.rotation.z = side * 0.18;
       footSpike.castShadow = true;
       knee.add(footSpike);
 
       bodyPivot.add(hip);
-      spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset });
+      spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset, isFront });
     }
 
     // Floating HP Bar + Electrical Stun VFX
@@ -37461,7 +40434,14 @@ export class WorldRenderer {
       teamId,
       eyeMat,
       bodyPivot,
+      bodyBaseY: 0.56,
       spiderLegs,
+      skitterRig: {
+        leftMandible,
+        rightMandible,
+        antennaPivot,
+        wasAttacking: false,
+      },
       hpBarGroup,
       hpFill,
       hpFillMat,
@@ -37631,6 +40611,7 @@ export class WorldRenderer {
       teamId,
       eyeMat,
       bodyPivot,
+      bodyBaseY: 0.42,
       spiderLegs,
       hpBarGroup,
       hpFill,

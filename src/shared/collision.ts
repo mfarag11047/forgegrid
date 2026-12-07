@@ -853,9 +853,9 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
     case 'belt_mk4':
     case 'belt_mk5': {
       const northSouth = b.dir === 0 || b.dir === 2;
-      halfX = northSouth ? 0.6 : 1.0;
-      halfZ = northSouth ? 1.0 : 0.6;
-      height = 0.88;
+      halfX = northSouth ? 0.61 : 1.0;
+      halfZ = northSouth ? 1.0 : 0.61;
+      height = 0.9;
       break;
     }
     case 'power_pole':
@@ -916,15 +916,15 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 6.5;
       break;
     case 'pipe':
-      halfX = 0.48;
-      halfZ = 0.48;
-      height = 1.12;
+      halfX = 0.52;
+      halfZ = 0.52;
+      height = 1.32;
       break;
     case 'splitter':
     case 'merger':
-      halfX = 0.96;
-      halfZ = 0.96;
-      height = 2.02;
+      halfX = 0.98;
+      halfZ = 0.98;
+      height = 2.54;
       break;
     case 'coal_generator':
       halfX = 3.88;
@@ -1050,7 +1050,7 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       halfX = 1.48;
       halfZ = 1.48;
       useCustomHalfExtents = true;
-      height = 3.2;
+      height = 3.38;
       break;
     case 'turret_rail':
       halfX = 2.35;
@@ -1059,10 +1059,10 @@ function getBuildingCollider(b: BuildingEntity, state: WorldState): OBBCollider 
       height = 4.25;
       break;
     case 'radar_tower':
-      halfX = 2.25;
-      halfZ = 2.25;
+      halfX = 2.58;
+      halfZ = 2.58;
       useCustomHalfExtents = true;
-      height = 12.6;
+      height = 13.0;
       break;
     case 'unit_fabricator':
       halfX = 3.6;
