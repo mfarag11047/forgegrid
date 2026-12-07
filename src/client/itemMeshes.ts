@@ -12358,7 +12358,8 @@ export function mountItemShowcase(canvas: HTMLCanvasElement, filter: string): vo
     const el = document.createElement('div');
     el.style.cssText =
       'position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:6px;background:rgba(11,15,22,0.88);border:1px solid rgba(236,239,242,0.22);padding:3px 7px;border-radius:3px;font-size:11px;font-weight:700;white-space:nowrap;';
-    el.innerHTML = `<img src="/icons/${id}.png" style="width:22px;height:22px;object-fit:contain;" /><span>${id}</span>`;
+    const iconBase = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+    el.innerHTML = `<img src="${iconBase}icons/${id}.png" style="width:22px;height:22px;object-fit:contain;" /><span>${id}</span>`;
     labelOverlay.appendChild(el);
     entries.push({ id, worldPos: new THREE.Vector3(x, -0.04, z + 0.52), mesh, el });
   });
