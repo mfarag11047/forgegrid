@@ -2815,142 +2815,79 @@ export function createResourceSlabTexture(opts: ResourceSlabTextureOptions): THR
 }
 
 /**
- * Generates a crisp Swiss-brutalist Bungie Marathon (2025) aerospace fuselage livery texture
- * for the Orbital DCON Charter Rocket booster stage (ceramic chalk-white panels, matte-carbon
- * seams, bold UESC // DCON-01 vertical typography, acid-lime & crimson geometric accents).
+ * Generates the approved DCON-01 lower booster stage livery texture:
+ * smooth unbroken Matte Charcoal-Black (#1c212a) with crisp oversized vertical
+ * Chalk-White "DCON-01" Swiss-brutalist stencil lettering and minimalist "+" marks
+ * aligned cleanly to the 4 cardinal flat facets of the 8-sided heavy booster.
+ */
+/**
+ * Generates the refined Marathon (2025) DCON-01 lower booster hull texture:
+ * rich studio matte-charcoal finish with subtle vertical structural facet panel seams,
+ * clean horizontal top/bottom shadow collar lines, and ONE crisp vertical Chalk-White
+ * "DCON-01" stencil aligned dead-center on the front (-Z, u = 0.50) facet so sides &
+ * rear remain clean uninterrupted Marathon matte-charcoal.
  */
 export function createMarathonRocketHullTexture(): THREE.CanvasTexture {
-  const key = 'marathon_rocket_hull_v1';
+  const key = 'marathon_rocket_hull_v4';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const W = 1024;
+  const W = 2048;
   const H = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  // Glossy ceramic chalk-white thermal hull coat
-  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  // Rich studio matte-charcoal hull so angled light clearly models facets without crushing to pure black
+  ctx.fillStyle = '#242932';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle thermal tile micro-grid seams
-  ctx.strokeStyle = 'rgba(38, 46, 57, 0.14)';
-  ctx.lineWidth = 3;
-  for (let x = 0; x <= W; x += 128) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= H; y += 128) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
+  // Subtle horizontal upper & lower structural collar bevel seams
+  ctx.fillStyle = '#151920';
+  ctx.fillRect(0, 0, W, 26);
+  ctx.fillRect(0, H - 38, W, 38);
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.10)';
+  ctx.fillRect(0, 26, W, 4);
 
-  // Top matte-carbon interstage transition band + acid-lime telemetry bar
-  ctx.fillStyle = MARATHON_PALETTE.carbon;
-  ctx.fillRect(0, 0, W, 118);
-  ctx.fillStyle = MARATHON_PALETTE.acidLime;
-  ctx.fillRect(0, 118, W, 22);
-
-  // Crisp white telemetry ticks inside top carbon band
-  ctx.fillStyle = 'rgba(236,239,242,0.82)';
-  for (let x = 36; x < W - 36; x += 48) {
-    ctx.fillRect(x, 38, x % 96 === 36 ? 26 : 10, 40);
+  // Clean vertical structural panel seam hairlines spaced around the circumference (8 panels)
+  const panelCount = 8;
+  const panelW = W / panelCount;
+  for (let p = 0; p < panelCount; p++) {
+    const sx = p * panelW;
+    ctx.fillStyle = 'rgba(10, 13, 18, 0.52)';
+    ctx.fillRect(sx - 2, 32, 4, H - 72);
+    ctx.fillStyle = 'rgba(220, 228, 236, 0.08)';
+    ctx.fillRect(sx + 2, 32, 2, H - 72);
   }
 
-  // Lower matte-carbon aft thrust-zone transition skirt + bold diagonal hazard chevrons
-  ctx.fillStyle = MARATHON_PALETTE.carbon;
-  ctx.fillRect(0, H - 156, W, 156);
+  // Subtle horizontal mid-lower tank weld seam
+  ctx.fillStyle = 'rgba(10, 13, 18, 0.35)';
+  ctx.fillRect(0, Math.round(H * 0.72), W, 4);
+
+  // SINGLE crisp vertical white "DCON-01" stencil dead-centered on the front (-Z, u = 0.50) face!
+  const frontX = W * 0.5;
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, H - 156, W, 52);
-  ctx.clip();
-  ctx.fillStyle = '#f97316';
-  for (let x = -H; x < W + H; x += 64) {
-    ctx.beginPath();
-    ctx.moveTo(x, H - 156);
-    ctx.lineTo(x + 30, H - 156);
-    ctx.lineTo(x - 16, H - 104);
-    ctx.lineTo(x - 46, H - 104);
-    ctx.closePath();
-    ctx.fill();
-  }
+  ctx.translate(frontX, H * 0.43);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.font = '900 116px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('DCON-01', 0, 0);
   ctx.restore();
 
-  // Repeat 2 symmetrical high-contrast Marathon graphic bays across the wrap
-  for (let bay = 0; bay < 2; bay++) {
-    const bx = bay * (W / 2);
-
-    // Vertical matte-carbon technical spine column on left edge of bay
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.fillRect(bx + 18, 160, 74, H - 344);
-
-    // Bold Signal Crimson vertical aerodynamic racing stripe
-    ctx.fillStyle = MARATHON_PALETTE.crimson;
-    ctx.fillRect(bx + 104, 160, 28, H - 344);
-
-    // Bio-Teal telemetry accent dash
-    ctx.fillStyle = MARATHON_PALETTE.bioTeal;
-    ctx.fillRect(bx + 104, 240, 28, 92);
-
-    // Rotated oversized Swiss-brutalist "DCON-01" stencil lettering
-    ctx.save();
-    ctx.translate(bx + 266, H * 0.5);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.font = '900 118px "Segoe UI", "Arial Black", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('DCON-01', 0, 0);
-    ctx.restore();
-
-    // Monospace corporate sub-label running alongside
-    ctx.save();
-    ctx.translate(bx + 362, H * 0.5);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = '#475569';
-    ctx.font = '800 32px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('UESC // TRAXUS ORBITAL', 0, 0);
-    ctx.restore();
-
-    // Vertical white code inside dark carbon spine
-    ctx.save();
-    ctx.translate(bx + 55, H * 0.5);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
-    ctx.font = '800 30px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('TAU CETI IV • CHARTER', 0, 0);
-    ctx.restore();
-
-    // Registration "+" crosshairs & Marathon dot-matrix cluster
-    const drawPlus = (px: number, py: number) => {
-      ctx.fillStyle = MARATHON_PALETTE.carbon;
-      ctx.fillRect(px - 14, py - 3, 28, 6);
-      ctx.fillRect(px - 3, py - 14, 6, 28);
-    };
-    drawPlus(bx + 448, 210);
-    drawPlus(bx + 448, H - 220);
-
-    drawMicroDotCluster(ctx, bx + 412, 310, 4, 6, 18, MARATHON_PALETTE.carbon, 29 + bay * 7);
-
-    // Acid-Lime technical badge box
-    ctx.fillStyle = MARATHON_PALETTE.acidLime;
-    ctx.fillRect(bx + 404, 495, 78, 128);
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.font = '900 38px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('01', bx + 443, 562);
-    ctx.textAlign = 'left';
-  }
+  // Subtle registration "+" marks flanking the front stencil & rear service face
+  const drawPlus = (px: number, py: number, alpha = 0.52) => {
+    ctx.fillStyle = `rgba(236, 239, 242, ${alpha})`;
+    ctx.fillRect(px - 8, py - 2, 16, 4);
+    ctx.fillRect(px - 2, py - 8, 4, 16);
+  };
+  drawPlus(frontX + 86, 132, 0.55);
+  drawPlus(frontX - 86, 132, 0.55);
+  drawPlus(frontX + 86, H - 150, 0.45);
+  drawPlus(W * 0.25, 132, 0.28);
+  drawPlus(W * 0.75, 132, 0.28);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2962,82 +2899,63 @@ export function createMarathonRocketHullTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a high-contrast two-tone Marathon payload fairing livery texture
- * (chalk-white & matte-carbon diagonal blocks, crimson apex stripe, stencil numerals).
+ * Generates the approved DCON-01 monolithic launch tower Chalk-White flank armor graphic:
+ * huge pure glossy Ceramic Chalk-White negative space with subtle recessed architectural
+ * perimeter hairline, crisp dark "DCON-01" code, corner "+" marks, and minimalist lower ticks.
  */
 export function createMarathonRocketFairingTexture(): THREE.CanvasTexture {
-  const key = 'marathon_rocket_fairing_v1';
+  const key = 'marathon_dcon_tower_white_v4';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const W = 1024;
-  const H = 512;
+  const W = 512;
+  const H = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  // Chalk-white upper fairing shell
   ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
   ctx.fillRect(0, 0, W, H);
 
-  // Matte-carbon upper nose-shoulder collar
+  // Clean recessed dark perimeter panel hairline (matches concept sheet white armor framing)
+  ctx.strokeStyle = 'rgba(28, 34, 43, 0.28)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(26, 26, W - 52, H - 52);
+
+  // Subtle dark registration "+" marks near panel corners & midline
+  const drawPlus = (px: number, py: number) => {
+    ctx.fillStyle = 'rgba(22, 25, 30, 0.78)';
+    ctx.fillRect(px - 10, py - 2.5, 20, 5);
+    ctx.fillRect(px - 2.5, py - 10, 5, 20);
+  };
+  drawPlus(72, 195);
+  drawPlus(W - 72, 195);
+  drawPlus(72, 520);
+  drawPlus(W - 72, 520);
+  drawPlus(72, H - 115);
+  drawPlus(W - 72, H - 115);
+
+  // Crisp Swiss-brutalist "DCON-01" stencil across upper-mid white armor face
   ctx.fillStyle = MARATHON_PALETTE.carbon;
-  ctx.fillRect(0, 0, W, 112);
+  ctx.font = '900 76px "Segoe UI", "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('DCON-01', W * 0.5, 305);
 
-  // Crimson racing band directly beneath upper collar
-  ctx.fillStyle = MARATHON_PALETTE.crimson;
-  ctx.fillRect(0, 112, W, 28);
-
-  // Subtle vertical ceramic fairing seam lines
-  ctx.strokeStyle = 'rgba(38, 46, 57, 0.22)';
-  ctx.lineWidth = 4;
-  for (let x = 0; x <= W; x += 256) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-
-  // 2 Bold Marathon graphic payload markings
-  for (let bay = 0; bay < 2; bay++) {
-    const bx = bay * 512;
-
-    // Angled matte-carbon trapezoid accent
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.beginPath();
-    ctx.moveTo(bx + 28, 174);
-    ctx.lineTo(bx + 216, 174);
-    ctx.lineTo(bx + 178, 342);
-    ctx.lineTo(bx + 28, 342);
-    ctx.closePath();
-    ctx.fill();
-
-    // Acid-Lime registration number inside dark block
-    ctx.fillStyle = MARATHON_PALETTE.acidLime;
-    ctx.font = '900 96px "Segoe UI", "Arial Black", sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('01', bx + 48, 260);
-
-    // Bold black corporate code on chalk-white field
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.font = '900 56px "Segoe UI", "Arial Black", sans-serif';
-    ctx.fillText('CHARTER', bx + 228, 240);
-    ctx.fillStyle = '#475569';
-    ctx.font = '700 26px Consolas, "Courier New", monospace';
-    ctx.fillText('PAYLOAD // ORBITAL', bx + 230, 294);
-
-    // Bio-Teal telemetry stripe along bottom edge
-    ctx.fillStyle = MARATHON_PALETTE.bioTeal;
-    ctx.fillRect(bx + 28, 424, 210, 18);
-    ctx.fillStyle = MARATHON_PALETTE.carbon;
-    ctx.fillRect(bx + 252, 424, 224, 18);
-  }
+  // Minimalist micro-barcode / calibration ticks in lower-left negative space
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(88, 636, 92, 9);
+  ctx.fillRect(88, 656, 54, 7);
+  ctx.fillRect(88, 674, 124, 7);
+  ctx.fillRect(88, 692, 68, 6);
+  ctx.fillStyle = MARATHON_PALETTE.carbon;
+  ctx.fillRect(88, H - 154, 18, 18);
+  ctx.fillRect(106, H - 136, 18, 18);
+  ctx.fillRect(124, H - 154, 18, 18);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = 8;
   textureCache.set(key, tex);
   return tex;

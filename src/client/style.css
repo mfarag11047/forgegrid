@@ -1,3 +1,51 @@
+:root {
+  /* Authentic Bungie Marathon (2025) Obsidian & Flat-Block UI Tokens */
+  --fg-obsidian: #060709;
+  --fg-surface: #0b0d11;
+  --fg-surface-elev: #11141a;
+  --fg-cell: #171b22;
+  --fg-cell-hover: #212630;
+  --fg-hairline: #232832;
+  --fg-hairline-strong: #363e4d;
+
+  /* High-Contrast Marathon Accents */
+  --fg-lime: #c4f516;
+  --fg-lime-hover: #d7ff42;
+  --fg-emerald: #28dc6e;
+  --fg-emerald-hover: #42ef86;
+  --fg-teal: #28dc6e;
+  --fg-teal-hover: #42ef86;
+  --fg-sky: #3aa0ff;
+  --fg-violet: #b83dff;
+  --fg-orange: #ff6a13;
+  --fg-orange-hover: #ff853d;
+  --fg-crimson: #e6294b;
+  --fg-crimson-hover: #ff4264;
+
+  /* Ink & Neutral Typography */
+  --fg-ink: #07090c;
+  --fg-ink-soft: #171b22;
+  --fg-chalk: #eceff2;
+  --fg-silver: #c6cdd6;
+  --fg-muted: #8a94a4;
+  --fg-dim: #5c6573;
+
+  /* Subtle Marathon HUD Translucent Obsidian Backings */
+  --fg-hud-dark: rgba(8, 10, 14, 0.90);
+  --fg-hud-panel: rgba(11, 13, 17, 0.94);
+  --fg-hud-compass: rgba(10, 12, 16, 0.78);
+
+  /* Signature Marathon Razor-Sharp Edge Radii (Pill Reserved for Status Cluster) */
+  --fg-radius-xs: 2px;
+  --fg-radius-sm: 2px;
+  --fg-radius-md: 2px;
+  --fg-radius-lg: 3px;
+  --fg-radius-pill: 999px;
+
+  /* Marathon 2x2 Micro-Pip Pattern & Hairline Grid */
+  --fg-pip-matrix: radial-gradient(circle, currentColor 1.2px, transparent 1.3px);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -9,9 +57,9 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
-  background: #14181f;
-  color: #eceff2;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: #10151c;
+  color: var(--fg-chalk);
 }
 
 #game-canvas {
@@ -5883,4 +5931,2176 @@ button.inv-slot.filled:hover:not(:disabled) .inv-slot-img {
 
 .sat-missile-confirm.hidden {
   display: none;
+}
+
+
+/* =========================================================================
+   AUTHENTIC BUNGIE MARATHON (2025) OBSIDIAN UI SYSTEM
+   Deep Obsidian Canvas, Matte Graphite Cells, Tier-Colored Top Header Bars
+   with Subtle Vertical Tint Washes, Solid Acid-Lime Active Blocks & Chalk-White Controls
+   ========================================================================= */
+
+/* --- Reusable Reserved Icon Placeholder Slots (Minimal Marathon Geometric Frame) --- */
+.ui-icon-ph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  border-radius: 1px;
+  opacity: 0.62;
+  position: relative;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.ui-icon-ph::before,
+.ui-icon-ph::after {
+  content: '';
+  position: absolute;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.ui-icon-ph::before {
+  width: 44%;
+  height: 1px;
+}
+
+.ui-icon-ph::after {
+  width: 1px;
+  height: 44%;
+}
+
+.ui-icon-ph.sm {
+  width: 15px;
+  height: 15px;
+}
+
+.ui-icon-ph.md {
+  width: 20px;
+  height: 20px;
+}
+
+.ui-icon-ph.lg {
+  width: 26px;
+  height: 26px;
+}
+
+/* Solid Flat Left Icon Square for HUD Vitals */
+.vital-icon-block {
+  width: 28px;
+  height: 28px;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--fg-ink);
+}
+
+.vital-icon-block.lime {
+  background: var(--fg-lime);
+}
+
+.vital-icon-block.teal {
+  background: var(--fg-emerald);
+}
+
+.vital-icon-block.orange {
+  background: var(--fg-orange);
+  color: var(--fg-ink);
+}
+
+.vital-icon-block.crimson {
+  background: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.vital-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+/* --- Marathon Ultra-Minimal Scrollbars --- */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--fg-obsidian);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b313d;
+  border-radius: 1px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-lime);
+}
+
+/* --- Global Buttons, Inputs, Badges & Keycaps --- */
+.btn {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  border: 1px solid var(--fg-lime);
+  border-radius: var(--fg-radius-sm);
+  padding: 6px 13px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: none;
+  transition: border-color 0.1s ease, color 0.1s ease, transform 0.08s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--fg-lime-hover);
+  border-color: var(--fg-lime-hover);
+  transform: none;
+}
+
+.btn.secondary {
+  background: var(--fg-cell);
+  color: var(--fg-chalk);
+  border: 1px solid var(--fg-hairline-strong);
+  backdrop-filter: none;
+}
+
+.btn.secondary:hover:not(:disabled) {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+/* Marathon Flat Chalk-White Utility Action Button (SELECT SHELL / CUSTOMIZE style) */
+.btn.btn-sort,
+#btn-switch-directory {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+.btn.btn-sort:hover:not(:disabled),
+#btn-switch-directory:hover:not(:disabled) {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.icon-btn {
+  background: var(--fg-cell);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  color: var(--fg-silver);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--fg-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+.icon-btn:hover {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.badge {
+  border-radius: var(--fg-radius-xs);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+kbd {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  color: var(--fg-chalk);
+  padding: 1px 5px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.xb-btn {
+  border-radius: var(--fg-radius-pill);
+  box-shadow: none;
+}
+
+.xb-a { background: var(--fg-lime); color: var(--fg-ink); }
+.xb-b { background: var(--fg-crimson); color: #ffffff; }
+.xb-x { background: var(--fg-sky); color: var(--fg-ink); }
+.xb-y { background: #facc15; color: var(--fg-ink); }
+
+.xb-shoulder {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+  border-radius: 2px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+}
+
+/* =========================================================================
+   1. LIVE FPS HUD — OBSIDIAN MARATHON TELEMETRY + SIGNATURE STATUS PILL
+   ========================================================================= */
+
+#top-bar {
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  gap: 8px;
+}
+
+/* Signature Marathon Capsule-Ended Segmented Top Status Strip */
+.brand, #stats-bar {
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-pill);
+  box-shadow: none;
+  padding: 3px 10px;
+  gap: 6px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--fg-silver);
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+
+.brand {
+  padding-left: 3px;
+}
+
+.brand .dot {
+  display: none;
+}
+
+/* Solid Acid-Lime Left Cap Segment matching Marathon [O 03] / [O 12] Pill */
+.brand strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: var(--fg-radius-pill);
+  padding: 2px 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+.brand strong::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-ink);
+  flex-shrink: 0;
+}
+
+.brand .badge {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  color: var(--fg-silver);
+  border-radius: 2px;
+  padding: 2px 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 1460px) {
+  .brand, #stats-bar {
+    font-size: 9.5px;
+    gap: 5px;
+    padding: 3px 8px;
+  }
+
+  .brand {
+    padding-left: 3px;
+  }
+
+  .brand strong {
+    padding: 2px 7px;
+    letter-spacing: 0.06em;
+  }
+
+  .brand .badge {
+    padding: 1px 5px;
+    font-size: 8.5px;
+  }
+
+  #stats-bar #stat-orbital {
+    padding: 1px 6px;
+  }
+
+  #stat-tick {
+    display: none;
+  }
+}
+
+.brand .badge.channel-badge.dev {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+  font-weight: 900;
+}
+
+.brand .badge.channel-badge.stable {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+  font-weight: 900;
+}
+
+.brand .badge.dev-tools-btn,
+.brand .badge.audio-mixer-btn,
+.brand .badge.field-manual-btn {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+  border-radius: 2px;
+  transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+.brand .badge.dev-tools-btn:hover,
+.brand .badge.audio-mixer-btn:hover,
+.brand .badge.field-manual-btn:hover {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.brand .input-badge.gamepad {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+#stats-bar #stat-orbital {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+  font-weight: 900;
+  border-radius: var(--fg-radius-pill);
+  padding: 2px 8px;
+}
+
+#stats-bar .power-stat {
+  color: var(--fg-lime);
+  font-weight: 800;
+}
+
+.audio-popover {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-top: 2px solid var(--fg-lime);
+  border-radius: var(--fg-radius-sm);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+}
+
+/* Top-Center Minimal Obsidian Compass Strip */
+#compass-banner {
+  top: 52px;
+}
+
+.compass-shell {
+  background: var(--fg-hud-compass);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-top: 1px solid var(--fg-hairline-strong);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: none;
+}
+
+.compass-shell::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 6px solid var(--fg-lime);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.compass-needle {
+  border-top: 6px solid var(--fg-lime);
+  filter: none;
+}
+
+.compass-heading-pill {
+  background: var(--fg-lime);
+  border: none;
+  color: var(--fg-ink);
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 900;
+  box-shadow: none;
+}
+
+.compass-tick-bar {
+  background: rgba(198, 205, 214, 0.42);
+}
+
+.compass-tick.north .compass-tick-bar {
+  background: var(--fg-lime);
+}
+
+.compass-tick.north .compass-tick-label {
+  color: var(--fg-lime);
+  text-shadow: none;
+}
+
+.compass-ping-icon-wrap {
+  border-radius: 2px;
+  background: var(--fg-surface);
+  border: 1px solid var(--fg-hairline-strong);
+  backdrop-filter: none;
+}
+
+.compass-ping.aligned .compass-ping-dist {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: 1px;
+}
+
+.compass-lock-callout {
+  background: var(--fg-hud-panel);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-left: 2px solid var(--fg-emerald);
+  border-radius: var(--fg-radius-xs);
+}
+
+/* Top-Right Objective Tracker & Briefing Toast */
+.objective-tracker {
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-left: 3px solid var(--fg-lime);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.obj-head {
+  background: var(--fg-surface-elev);
+  border-bottom: 1px solid var(--fg-hairline);
+  padding: 6px 9px;
+}
+
+.obj-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.obj-head-icon-pill {
+  width: 20px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.obj-head-title {
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.obj-mini-btn {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  color: var(--fg-silver);
+}
+
+.obj-mini-btn:hover {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.obj-task-row {
+  background: var(--fg-cell);
+  border-left: 2px solid var(--fg-sky);
+  border-radius: 1px;
+}
+
+.obj-task-row.done {
+  border-left-color: var(--fg-emerald);
+}
+
+.obj-task-prog {
+  color: var(--fg-lime);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.briefing-toast {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+}
+
+.briefing-toast-stripe,
+.briefing-modal-stripe {
+  background: var(--fg-lime);
+  height: 3px;
+}
+
+.briefing-code-pill {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* Bottom-Left Vitals Cluster: Flat Obsidian Cards + Sleek Hairline Bars */
+#player-hp-hud,
+#jetpack-hud,
+#striders-hud {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 214px;
+  left: 12px;
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+  padding: 6px 8px 6px 6px;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+#mobility-hud-stack {
+  left: 12px;
+  width: 214px;
+  gap: 5px;
+}
+
+#mobility-hud-stack #jetpack-hud,
+#mobility-hud-stack #striders-hud {
+  left: auto;
+  width: 100%;
+}
+
+/* Clean solid top hairline instead of noisy diagonal stripes */
+#player-hp-hud::before,
+#jetpack-hud::before,
+#striders-hud::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--fg-lime);
+  pointer-events: none;
+}
+
+#jetpack-hud::before {
+  background: var(--fg-emerald);
+}
+
+#striders-hud::before {
+  background: var(--fg-orange);
+}
+
+#player-hp-hud.low {
+  border-color: var(--fg-crimson);
+}
+
+#player-hp-hud.low::before {
+  background: var(--fg-crimson);
+}
+
+#player-hp-hud.low .vital-icon-block {
+  background: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.hp-hud-top,
+.jp-hud-top {
+  margin-bottom: 1px;
+}
+
+.hp-hud-label,
+.jp-hud-label {
+  color: var(--fg-muted);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.hp-hud-val {
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-hud-track {
+  height: 6px;
+  background: #1f242d;
+  border-radius: 1px;
+}
+
+.hp-hud-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 12px,
+    rgba(6, 7, 9, 0.85) 12px 14px
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+.hp-hud-fill {
+  background: var(--fg-lime);
+}
+
+.hp-hud-fill.low {
+  background: var(--fg-crimson);
+}
+
+.jp-hud-track {
+  height: 4px;
+  background: #1f242d;
+  border-radius: 1px;
+}
+
+.jp-hud-fill {
+  background: var(--fg-emerald);
+}
+
+.jp-hud-status {
+  color: var(--fg-emerald);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+}
+
+#jetpack-hud.thrusting .jp-hud-status {
+  color: var(--fg-lime);
+}
+
+#jetpack-hud.empty .jp-hud-status {
+  color: var(--fg-crimson);
+}
+
+/* Bottom-Left Compact Handheld Loadout (Zero Hotbar Overlap at 1280x800) */
+#hand-equipment-hud {
+  left: 12px;
+  bottom: 12px;
+  width: 214px;
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+  padding: 5px;
+  gap: 2px;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+#hand-equipment-hud::after {
+  content: none;
+}
+
+.hand-hud-header {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--fg-hairline);
+  padding: 2px 4px 4px;
+  margin-bottom: 2px;
+  color: var(--fg-silver);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.hand-hud-header.locked-build {
+  color: var(--fg-emerald);
+}
+
+.hand-hud-header.locked-dismantle {
+  color: var(--fg-crimson);
+}
+
+.hand-slot {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  border-left: 2px solid var(--fg-hairline-strong);
+  border-radius: 1px;
+  padding: 2px 5px;
+  gap: 6px;
+}
+
+.hand-slot:hover {
+  background: var(--fg-cell-hover);
+  border-color: var(--fg-hairline-strong);
+  transform: none;
+}
+
+/* Marathon Active Weapon Vertical Highlight Rail + Subtle Gradient Wash */
+.hand-slot.active {
+  background: linear-gradient(90deg, rgba(196, 245, 22, 0.16) 0%, #171b22 70%);
+  border-color: rgba(196, 245, 22, 0.55);
+  border-left: 3px solid var(--fg-lime);
+  transform: none;
+  box-shadow: none;
+}
+
+.hand-slot-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 1px;
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline);
+}
+
+.hand-slot-badge {
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.hand-slot-badge.equipped {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.hand-slot-badge.standby {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+/* Clean vertical stacking for compact Bottom-Left Vitals */
+#player-hp-hud {
+  bottom: 342px;
+}
+
+#mobility-hud-stack {
+  bottom: 396px;
+}
+
+/* Bottom-Center Flat Obsidian Hotbar Tray */
+#hotbar {
+  bottom: 12px;
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+  padding: 5px;
+  gap: 4px;
+  box-shadow: none;
+}
+
+.hotbar-slot {
+  border-radius: 2px;
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  border-top: 2px solid var(--fg-hairline-strong);
+  border-bottom: 1px solid var(--fg-hairline);
+}
+
+.hotbar-slot:hover {
+  background: var(--fg-cell-hover);
+  border-color: var(--fg-chalk);
+  border-top-color: var(--fg-chalk);
+}
+
+.hotbar-slot.active {
+  background: linear-gradient(180deg, rgba(196, 245, 22, 0.28) 0%, #171d14 75%);
+  border-color: var(--fg-lime);
+  border-top: 3px solid var(--fg-lime);
+  border-bottom: 1px solid var(--fg-lime);
+  transform: translateY(-2px);
+  box-shadow: none;
+}
+
+.hotbar-slot-key {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 1px;
+  color: var(--fg-silver);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.hotbar-slot.active .hotbar-slot-key {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.hotbar-catalog-btn {
+  border-radius: 2px;
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  border-top: 3px solid var(--fg-chalk);
+  border-bottom: 1px solid var(--fg-hairline-strong);
+}
+
+.hotbar-catalog-btn .slot-key {
+  color: var(--fg-chalk);
+}
+
+.hotbar-catalog-btn:hover {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+}
+
+.hotbar-catalog-btn:hover .slot-key,
+.hotbar-catalog-btn:hover .slot-name,
+.hotbar-catalog-btn:hover .slot-cost {
+  color: var(--fg-ink);
+}
+
+.hotbar-dismantle-btn {
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(230, 41, 75, 0.2) 0%, #171216 70%);
+  border: 1px solid rgba(230, 41, 75, 0.45);
+  border-top: 3px solid var(--fg-crimson);
+  border-bottom: 1px solid rgba(230, 41, 75, 0.45);
+}
+
+.hotbar-dismantle-btn:hover,
+.hotbar-dismantle-btn.active {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.hotbar-dismantle-btn.active .slot-key,
+.hotbar-dismantle-btn:hover .slot-key,
+.hotbar-dismantle-btn.active .slot-cost,
+.hotbar-dismantle-btn:hover .slot-cost {
+  color: #ffffff;
+}
+
+.hotbar-bumper {
+  border-radius: 2px;
+  background: var(--fg-chalk);
+  border: 1px solid var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+/* Guarantee generous clearance between #hand-equipment-hud and #hotbar at 1280px–1440px */
+@media (max-width: 1460px) {
+  .hotbar-slot {
+    width: 68px;
+    height: 56px;
+  }
+
+  .hotbar-catalog-btn,
+  .hotbar-dismantle-btn {
+    width: 74px;
+    height: 56px;
+  }
+}
+
+#build-mode-banner {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-left: 3px solid var(--fg-lime);
+  border-radius: var(--fg-radius-xs);
+  bottom: 84px;
+}
+
+#build-mode-banner.dismantle {
+  background: #1a0d12;
+  border-color: var(--fg-crimson);
+  border-left-color: var(--fg-crimson);
+}
+
+.build-exit-btn {
+  border-radius: 2px;
+}
+
+.build-exit-btn:hover {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+#toast,
+#target-prompt,
+#controls-help {
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: none;
+}
+
+#toast {
+  border-left: 3px solid var(--fg-lime);
+}
+
+/* =========================================================================
+   2. MODALS & UNIFIED RUNNER TERMINAL SHELL (AUTHENTIC MARATHON OBSIDIAN)
+   ========================================================================= */
+
+.modal {
+  background: rgba(5, 6, 8, 0.90);
+  backdrop-filter: blur(4px);
+}
+
+.modal-card {
+  position: relative;
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-top: 1px solid var(--fg-hairline-strong);
+  border-radius: var(--fg-radius-sm);
+  box-shadow: none;
+}
+
+.modal-header {
+  border-bottom: 1px solid var(--fg-hairline);
+  padding-bottom: 9px;
+  position: relative;
+}
+
+.modal-header::after {
+  content: none;
+}
+
+.modal-header h2 {
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--fg-chalk);
+}
+
+/* Runner Hub Top Navigation Bar (Direct Match to Marathon Loadout/Vault Top Bar) */
+.runner-hub-shell {
+  width: min(1248px, 97.5vw);
+  gap: 8px;
+}
+
+.runner-hub-topbar {
+  position: relative;
+  background: var(--fg-obsidian);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-sm);
+  padding: 6px 8px;
+  box-shadow: none;
+}
+
+.runner-hub-topbar::after {
+  content: none;
+}
+
+.runner-hub-tabs {
+  gap: 5px;
+  min-width: 0;
+}
+
+.runner-hub-actions {
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.runner-hub-actions .btn {
+  white-space: nowrap;
+  padding: 5px 10px;
+  font-size: 10.5px;
+}
+
+.hub-tab {
+  background: var(--fg-cell);
+  background-color: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  color: var(--fg-muted);
+  padding: 6px 10px;
+  gap: 6px;
+  border-radius: 2px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  box-shadow: none;
+  transition: border-color 0.08s ease, color 0.08s ease;
+}
+
+button.hub-tab:hover,
+button.hub-tab.hub-tab-war:hover {
+  background: var(--fg-cell-hover);
+  background-color: var(--fg-cell-hover);
+  border-color: var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+  transform: none;
+}
+
+button.hub-tab.hub-tab-war:hover:not(.active) {
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+/* Active Tab: Solid Flat Acid-Lime Rectangle with Pitch-Black Bold Text */
+button.hub-tab.active,
+button.hub-tab.active:hover,
+button.hub-tab.hub-tab-war.active,
+button.hub-tab.hub-tab-war.active:hover {
+  background: var(--fg-lime);
+  background-color: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+  transform: none;
+  box-shadow: none;
+}
+
+.hub-tab-code,
+.hub-tab.hub-tab-war .hub-tab-code {
+  color: var(--fg-dim);
+  font-weight: 900;
+  font-size: 10.5px;
+  opacity: 1;
+}
+
+.hub-tab:hover .hub-tab-code {
+  color: var(--fg-silver);
+}
+
+.hub-tab.active .hub-tab-code,
+.hub-tab.hub-tab-war.active .hub-tab-code {
+  color: var(--fg-ink);
+}
+
+/* Signature Tiny Acid-Lime Square Notification Chip (like [7] / [5] in Marathon) */
+.hub-tab-badge {
+  background: var(--fg-lime);
+  border: 1px solid var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 0 4px;
+  min-width: 16px;
+  text-align: center;
+}
+
+.hub-tab-badge.war {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.hub-tab.active .hub-tab-badge {
+  background: var(--fg-ink);
+  border-color: var(--fg-ink);
+  color: var(--fg-lime);
+}
+
+.hub-tab.active .hub-tab-badge.war {
+  background: var(--fg-ink);
+  border-color: var(--fg-ink);
+  color: #ff5c77;
+}
+
+/* Pitch-Black Bottom Control Strip with Signature Acid-Lime Corner Badge */
+.runner-hub-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--fg-obsidian);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-sm);
+  color: var(--fg-muted);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.runner-hub-footer::after {
+  content: none;
+}
+
+.hub-foot-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.hub-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-muted);
+}
+
+.hub-foot-item strong {
+  color: var(--fg-chalk);
+}
+
+.hub-foot-corner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  background: var(--fg-lime);
+  border-radius: 1px;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.hub-foot-corner::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  background: var(--fg-ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+/* =========================================================================
+   3. 01 INVENTORY & CHARACTER LOADOUT (MARATHON VAULT + LOADOUT TILES)
+   ========================================================================= */
+
+.inv-section-label {
+  color: var(--fg-silver);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.inv-slot {
+  border-radius: 2px;
+}
+
+/* Marathon Empty Grid Slot: Pitch-Dark Cell with Subtle Centered '+' Crosshair */
+.inv-slot.empty {
+  background: #0a0c10;
+  border: 1px solid #181c24;
+  box-shadow: none;
+}
+
+.inv-slot.empty::before,
+.inv-slot.empty::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #2b323e;
+  pointer-events: none;
+}
+
+.inv-slot.empty::before {
+  width: 14px;
+  height: 1px;
+}
+
+.inv-slot.empty::after {
+  width: 1px;
+  height: 14px;
+}
+
+.inv-slot.empty.has-ghost::before,
+.inv-slot.empty.has-ghost::after,
+.equip-single-slot .inv-slot.empty::before,
+.equip-single-slot .inv-slot.empty::after {
+  display: none;
+}
+
+.inv-slot.empty .slot-idx {
+  color: #363e4c;
+  font-size: 8.5px;
+}
+
+/* Marathon Filled Tile: Dark Graphite + Solid Color-Coded Top Header Bar + Vertical Tint Wash */
+.inv-slot.filled {
+  background: linear-gradient(180deg, rgba(198, 205, 214, 0.14) 0%, #161a21 62%);
+  border: 1px solid #2b323e;
+  box-shadow: none;
+  padding: 0;
+  transition: border-color 0.08s ease;
+}
+
+.slot-tier-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 15px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--fg-silver);
+  color: var(--fg-ink);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.slot-tier-tag {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Signature Marathon 2x2 Micro-Pip Square Matrix in Top-Right of Tile Header */
+.slot-tier-pips {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  background-image: radial-gradient(circle, currentColor 1.25px, transparent 1.35px);
+  background-size: 4.5px 4.5px;
+  opacity: 0.72;
+}
+
+/* Tier Variants Matching Actual Marathon Screenshots */
+.inv-slot.filled.tier-common {
+  background: linear-gradient(180deg, rgba(198, 205, 214, 0.14) 0%, #161a21 64%);
+  border-color: #2d3440;
+}
+.inv-slot.filled.tier-common .slot-tier-bar {
+  background: #c6cdd6;
+  color: var(--fg-ink);
+}
+
+.inv-slot.filled.tier-uncommon {
+  background: linear-gradient(180deg, rgba(40, 220, 110, 0.28) 0%, #121b16 66%);
+  border-color: rgba(40, 220, 110, 0.36);
+}
+.inv-slot.filled.tier-uncommon .slot-tier-bar {
+  background: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+.inv-slot.filled.tier-rare {
+  background: linear-gradient(180deg, rgba(58, 160, 255, 0.28) 0%, #121923 66%);
+  border-color: rgba(58, 160, 255, 0.38);
+}
+.inv-slot.filled.tier-rare .slot-tier-bar {
+  background: var(--fg-sky);
+  color: var(--fg-ink);
+}
+
+.inv-slot.filled.tier-epic {
+  background: linear-gradient(180deg, rgba(184, 61, 255, 0.30) 0%, #1b1323 66%);
+  border-color: rgba(184, 61, 255, 0.42);
+}
+.inv-slot.filled.tier-epic .slot-tier-bar {
+  background: var(--fg-violet);
+  color: #ffffff;
+}
+
+.inv-slot.filled.tier-hazard {
+  background: linear-gradient(180deg, rgba(230, 41, 75, 0.30) 0%, #201217 66%);
+  border-color: rgba(230, 41, 75, 0.44);
+}
+.inv-slot.filled.tier-hazard .slot-tier-bar {
+  background: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.inv-slot.filled .inv-slot-img {
+  margin-top: 13px;
+  width: 66%;
+  height: 66%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.72));
+}
+
+button.inv-slot.filled:hover:not(:disabled) {
+  border-color: var(--fg-lime);
+  box-shadow: inset 0 0 0 1px var(--fg-lime);
+  transform: none;
+}
+
+button.inv-slot.filled:hover:not(:disabled) .slot-tier-bar {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.equip-shortcuts-row .inv-slot.filled {
+  border-color: rgba(40, 220, 110, 0.5);
+}
+
+.inv-slot-count {
+  bottom: 2px;
+  right: 2px;
+  padding: 0 4px;
+  background: rgba(6, 7, 9, 0.90);
+  border: 1px solid #262c36;
+  color: var(--fg-chalk);
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.inv-slot.equippable-item::after {
+  top: 17px;
+  right: 2px;
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-lime);
+  color: var(--fg-lime);
+  border-radius: 1px;
+  font-size: 7.5px;
+  padding: 0 3px;
+}
+
+.storage-stack-bar {
+  height: 2px;
+  background: rgba(6, 7, 9, 0.7);
+}
+
+.storage-stack-bar > span {
+  background: var(--fg-chalk);
+}
+
+/* Character Loadout Stage (Matching Marathon Loadout Silhouette Backdrop) */
+.character-stage {
+  background:
+    radial-gradient(circle at 50% 44%, rgba(36, 44, 58, 0.28), rgba(6, 7, 9, 0.95) 68%),
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+}
+
+.char-panel {
+  padding-bottom: 14px !important;
+}
+
+.char-panel::after {
+  content: none;
+}
+
+.equip-zone-label {
+  background: transparent;
+  color: var(--fg-silver);
+  border-left: 2px solid var(--fg-chalk);
+  padding: 1px 6px;
+  border-radius: 0;
+  text-shadow: none;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.equip-zone-head .equip-zone-label,
+.equip-zone-back .equip-zone-label {
+  background: transparent;
+  color: var(--fg-silver);
+  border-left-color: var(--fg-lime);
+}
+
+.equip-single-slot .inv-slot.empty,
+.equip-hands-grid .inv-slot.empty {
+  background: #12151b;
+  border: 1px solid #222731;
+  border-radius: 2px;
+}
+
+.equip-single-slot .inv-slot.filled,
+.equip-hands-grid .inv-slot.filled {
+  border-radius: 2px;
+}
+
+/* Active Hand Weapon: Marathon Vertical Lime/White Rail + Acid-Lime Header */
+.equip-hands-grid .inv-slot.hand-active {
+  border-color: var(--fg-lime);
+  box-shadow: -3px 0 0 var(--fg-lime);
+}
+
+.equip-hands-grid .inv-slot.hand-active .slot-tier-bar {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.char-stats-bar {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline);
+  border-left: 2px solid var(--fg-lime);
+  border-radius: 2px;
+}
+
+.char-stat-pill strong {
+  color: var(--fg-chalk);
+}
+
+/* =========================================================================
+   4. 02 TACTICAL WORLD MAP
+   ========================================================================= */
+
+.map-canvas-wrap {
+  border-radius: var(--fg-radius-xs);
+  border: 1px solid var(--fg-hairline);
+  background: var(--fg-obsidian);
+}
+
+.map-hud-strip {
+  top: auto;
+  bottom: 10px;
+  left: auto;
+  right: 10px;
+  justify-content: flex-end;
+}
+
+.map-controls-bar {
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.map-hud-pill {
+  background: var(--fg-hud-panel);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.map-hud-pill.accent {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  border-left: 1px solid var(--fg-lime);
+  color: var(--fg-ink);
+  font-weight: 900;
+}
+
+.map-hud-pill.teal {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+  font-weight: 900;
+}
+
+.map-ctrl-btn {
+  height: 26px;
+  padding: 0 7px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  color: var(--fg-chalk);
+}
+
+.map-ctrl-btn:hover {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.map-ctrl-btn.sat-launch-btn {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+  font-weight: 900;
+}
+
+.map-ctrl-btn.sat-launch-btn:hover {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.map-hover-tooltip,
+.map-waypoint-card {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+}
+
+/* =========================================================================
+   5. 03 WAR ROOM — OBSIDIAN COMMAND DECK + TIER HEADER STRIPS
+   ========================================================================= */
+
+.war-telemetry-strip {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-left: 3px solid var(--fg-crimson);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: none;
+}
+
+.war-tel-status {
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 900;
+}
+
+.war-tel-status.grace {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+.war-tel-status.raid {
+  background: var(--fg-orange);
+  border-color: var(--fg-orange);
+  color: var(--fg-ink);
+}
+
+.war-tel-status.starved,
+.war-tel-status.victory {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.war-subtab {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  border-radius: 2px;
+  color: var(--fg-muted);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  box-shadow: none;
+}
+
+.war-subtab:hover {
+  background: var(--fg-cell-hover);
+  border-color: var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+}
+
+.war-subtab.active {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+  box-shadow: none;
+}
+
+.war-subtab-count {
+  background: var(--fg-obsidian);
+  color: var(--fg-silver);
+  border: 1px solid var(--fg-hairline);
+  border-radius: 1px;
+}
+
+.war-subtab.active .war-subtab-count {
+  background: var(--fg-ink);
+  border-color: var(--fg-ink);
+  color: var(--fg-lime);
+}
+
+.war-stage-grid .modal-card.war-pane {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--fg-radius-xs);
+  box-shadow: none;
+}
+
+.war-pane-title {
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--fg-chalk);
+}
+
+.war-pane-sub,
+.war-section-label {
+  color: var(--fg-muted);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* Dark Obsidian Army Order Cards with Crisp Top Tier Rail */
+.war-order-card {
+  background: linear-gradient(180deg, rgba(198, 205, 214, 0.08) 0%, #151920 55%);
+  border: 1px solid var(--fg-hairline-strong);
+  border-top: 3px solid var(--fg-silver);
+  border-radius: 2px;
+  color: var(--fg-chalk);
+  box-shadow: none;
+}
+
+.war-order-card.order-accent-lime {
+  background: linear-gradient(180deg, rgba(196, 245, 22, 0.18) 0%, #141913 62%);
+  border-color: rgba(196, 245, 22, 0.45);
+  border-top: 3px solid var(--fg-lime);
+}
+
+.war-order-head-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.war-order-name {
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.war-order-card.order-accent-lime .war-order-name {
+  color: var(--fg-lime);
+}
+
+.war-order-desc {
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+
+.war-order-card .war-btn:not(.primary):not(.orange):not(.crimson):not(.teal) {
+  background: var(--fg-cell);
+  border-color: var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+}
+
+.war-order-card .war-btn:not(.primary):not(.orange):not(.crimson):not(.teal):hover:not(:disabled) {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+/* Obsidian Ordnance & Subsystem Rows with Marathon Top Accent Strip */
+.war-row-card {
+  background: linear-gradient(180deg, rgba(198, 205, 214, 0.07) 0%, #151920 58%);
+  border: 1px solid var(--fg-hairline);
+  border-top: 2px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  color: var(--fg-chalk);
+  position: relative;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.war-row-card.accent-lime {
+  border-top: 3px solid var(--fg-lime);
+  background: linear-gradient(180deg, rgba(196, 245, 22, 0.14) 0%, #141914 60%);
+}
+
+.war-row-card.accent-teal {
+  border-top: 3px solid var(--fg-emerald);
+  background: linear-gradient(180deg, rgba(40, 220, 110, 0.15) 0%, #121916 60%);
+}
+
+.war-row-card.accent-orange {
+  border-top: 3px solid var(--fg-orange);
+  background: linear-gradient(180deg, rgba(255, 106, 19, 0.15) 0%, #1b1614 60%);
+}
+
+.war-row-card.accent-crimson {
+  border-top: 3px solid var(--fg-crimson);
+  background: linear-gradient(180deg, rgba(230, 41, 75, 0.16) 0%, #1c1317 60%);
+}
+
+.war-row-top {
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.war-row-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Marathon 2x2 Micro-Pip Matrix Indicator */
+.war-ord-stripe {
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+  color: var(--fg-dim);
+  background: var(--fg-pip-matrix);
+  background-size: 6px 6px;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.war-row-meta {
+  color: var(--fg-muted);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 600;
+}
+
+/* Sleek 3px Marathon Hairline Telemetry Gauges */
+.war-row-card .war-bar {
+  background: #222731;
+  height: 3px;
+  border-radius: 1px;
+}
+
+.war-row-card .war-seg {
+  background: var(--fg-obsidian);
+  border-color: var(--fg-hairline);
+}
+
+.war-row-card .war-seg-btn {
+  color: var(--fg-muted);
+}
+
+.war-row-card .war-seg-btn.active {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.war-row-card .war-btn:not(.primary):not(.orange):not(.crimson):not(.teal) {
+  background: var(--fg-cell);
+  border-color: var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+}
+
+.war-row-card .war-btn:not(.primary):not(.orange):not(.crimson):not(.teal):hover:not(:disabled) {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+.war-target-row,
+.war-unit-row,
+.war-metric-box,
+.war-iads-banner {
+  background: var(--fg-cell);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-radius: 2px;
+}
+
+.war-unit-row:hover {
+  background: var(--fg-cell-hover);
+  border-color: var(--fg-hairline-strong);
+}
+
+.war-unit-row.selected {
+  background: linear-gradient(90deg, rgba(196, 245, 22, 0.16) 0%, #171b22 70%);
+  border-color: var(--fg-lime);
+  border-left: 3px solid var(--fg-lime);
+}
+
+.war-empty-card {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline);
+  border-radius: 2px;
+}
+
+/* Flat High-Contrast Marathon Action Buttons */
+.war-btn {
+  border-radius: 2px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.war-btn.primary {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.war-btn.primary:hover:not(:disabled) {
+  background: var(--fg-lime-hover);
+  color: var(--fg-ink);
+}
+
+.war-btn.orange {
+  background: var(--fg-orange);
+  border-color: var(--fg-orange);
+  color: var(--fg-ink);
+}
+
+.war-btn.orange:hover:not(:disabled) {
+  background: var(--fg-orange-hover);
+  color: var(--fg-ink);
+}
+
+.war-btn.teal {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+.war-btn.teal:hover:not(:disabled) {
+  background: var(--fg-emerald-hover);
+  color: var(--fg-ink);
+}
+
+.war-btn.crimson {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.war-btn.crimson:hover:not(:disabled),
+.war-btn.crimson.confirm-armed {
+  background: var(--fg-crimson-hover);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.war-seg {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline);
+  border-radius: 2px;
+  padding: 2px;
+}
+
+.war-seg-btn {
+  border-radius: 1px;
+}
+
+.war-seg-btn.active {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+/* =========================================================================
+   6. BUILD CATALOG, INSPECTOR, DIRECTORY, SAVES, MILESTONES & MANUAL
+   ========================================================================= */
+
+.build-drawer {
+  border-top: 2px solid var(--fg-lime);
+}
+
+#build-count-badge {
+  background: var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: 1px;
+  font-weight: 900;
+}
+
+#build-search,
+#directory-search,
+.saves-create-row input {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+#build-search:focus,
+#directory-search:focus,
+.saves-create-row input:focus {
+  border-color: var(--fg-lime);
+}
+
+.cat-tab {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+  color: var(--fg-muted);
+  border-radius: 2px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.cat-tab:hover {
+  background: var(--fg-cell-hover);
+  border-color: var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+}
+
+.cat-tab.active {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.build-grid {
+  align-content: start;
+}
+
+.build-card {
+  background: linear-gradient(180deg, rgba(198, 205, 214, 0.08) 0%, #14181f 48%);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-hairline);
+  border-radius: 2px;
+}
+
+.build-card-stripe {
+  border-radius: 1px 1px 0 0;
+  height: 4px;
+}
+
+.build-card:hover {
+  border-color: var(--fg-chalk);
+  background: linear-gradient(180deg, rgba(236, 239, 242, 0.14) 0%, #1a1f28 52%);
+}
+
+.build-card.equipped {
+  border-color: var(--fg-lime);
+  box-shadow: inset 0 0 0 1px var(--fg-lime);
+}
+
+.build-thumb-wrap,
+.cost-chip,
+.recipe-row,
+.item-pill,
+.machine-io-row,
+.save-slot-row {
+  border-radius: 2px;
+}
+
+.build-thumb-wrap {
+  background: var(--fg-obsidian);
+  border: 1px solid var(--fg-hairline);
+}
+
+.recipe-row,
+.item-pill,
+.machine-io-row,
+.save-slot-row {
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline);
+}
+
+.recipe-row.selected {
+  border-color: var(--fg-lime);
+  border-left: 3px solid var(--fg-lime);
+  background: linear-gradient(90deg, rgba(196, 245, 22, 0.14) 0%, #161b18 70%);
+}
+
+.save-slot-row.autosave {
+  border-left: 3px solid var(--fg-lime);
+}
+
+.save-slot-row.quicksave {
+  border-left: 3px solid var(--fg-orange);
+}
+
+.save-pill.survival {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+.save-pill.sandbox {
+  background: var(--fg-chalk);
+  border-color: var(--fg-chalk);
+  color: var(--fg-ink);
+}
+
+.save-pill.auto {
+  background: var(--fg-sky);
+  border-color: var(--fg-sky);
+  color: var(--fg-ink);
+}
+
+.milestone-card,
+.manual-list-item,
+.dev-director-card .dev-card,
+.briefing-step-card {
+  border-radius: 2px;
+  background: var(--fg-cell);
+  border-color: var(--fg-hairline);
+}
+
+.milestone-card.selected,
+.manual-list-item.active {
+  border-color: var(--fg-lime);
+  border-left: 3px solid var(--fg-lime);
+  background: linear-gradient(90deg, rgba(196, 245, 22, 0.14) 0%, #161b18 70%);
+}
+
+/* =========================================================================
+   7. SAT-07 LIVE ORBITAL RECON SATELLITE HUD
+   ========================================================================= */
+
+.sat-topbar,
+.sat-bottombar {
+  background: var(--fg-hud-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--fg-hairline-strong);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+.sat-topbar {
+  border-top: 2px solid var(--fg-emerald);
+}
+
+.sat-bottombar {
+  border-bottom: 2px solid var(--fg-lime);
+}
+
+.sat-live-pill {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.sat-live-dot {
+  background: var(--fg-ink);
+  box-shadow: none;
+}
+
+.sat-meta-pill {
+  border-radius: 1px;
+  background: var(--fg-cell);
+  border-color: var(--fg-hairline);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.sat-btn,
+.sat-mode-btn,
+.sat-chip-btn {
+  border-radius: 2px;
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+}
+
+.sat-btn:hover,
+.sat-mode-btn:hover,
+.sat-chip-btn:hover,
+.sat-btn.active,
+.sat-mode-btn.active,
+.sat-chip-btn.active {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+  box-shadow: none;
+}
+
+.sat-btn.teal.active,
+.sat-mode-btn.teal.active,
+.sat-btn.teal:hover,
+.sat-mode-btn.teal:hover {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+  box-shadow: none;
+}
+
+.sat-btn.orange.active,
+.sat-mode-btn.orange.active,
+.sat-btn.orange:hover,
+.sat-mode-btn.orange:hover {
+  background: var(--fg-orange);
+  border-color: var(--fg-orange);
+  color: var(--fg-ink);
+  box-shadow: none;
+}
+
+.sat-btn.crimson.active,
+.sat-mode-btn.crimson.active,
+.sat-btn.crimson:hover,
+.sat-mode-btn.crimson:hover,
+.sat-btn.crimson.confirm-armed {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.sat-missile-confirm {
+  background: var(--fg-surface);
+  backdrop-filter: none;
+  border: 1px solid var(--fg-crimson);
+  border-top: 3px solid var(--fg-crimson);
+  border-radius: 2px;
+}
+
+/* High-Contrast Marathon Status Chips */
+.war-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 1px;
+  font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  background: var(--fg-cell);
+  border: 1px solid var(--fg-hairline-strong);
+  color: var(--fg-chalk);
+}
+
+.war-status-chip.lime {
+  background: var(--fg-lime);
+  border-color: var(--fg-lime);
+  color: var(--fg-ink);
+}
+
+.war-status-chip.teal {
+  background: var(--fg-emerald);
+  border-color: var(--fg-emerald);
+  color: var(--fg-ink);
+}
+
+.war-status-chip.orange {
+  background: var(--fg-orange);
+  border-color: var(--fg-orange);
+  color: var(--fg-ink);
+}
+
+.war-status-chip.crimson {
+  background: var(--fg-crimson);
+  border-color: var(--fg-crimson);
+  color: #ffffff;
+}
+
+.war-status-chip.warn {
+  background: #facc15;
+  border-color: #facc15;
+  color: var(--fg-ink);
 }

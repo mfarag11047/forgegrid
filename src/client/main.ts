@@ -20,6 +20,7 @@ import {
   findPipeSnapFromAimedBuilding,
   getBeltItemsPerMin,
   getBuildingAtTile,
+  getBuildingCenterWorld,
   getBuildingOccupiedTiles,
   getPowerPoleRangeTiles,
   isBeltType,
@@ -3042,7 +3043,7 @@ function performPrimaryAction(): void {
   const key = tileKey(target.gx, target.gz);
 
   if (activeTool === 'wire') {
-    const b = state.buildings[key];
+    const b = getBuildingAtTile(state.buildings, target.gx, target.gz);
     if (!b || !isPowerCapable(b.type)) {
       if (wireStartTile) {
         wireStartTile = null;
@@ -3053,14 +3054,15 @@ function performPrimaryAction(): void {
       return;
     }
 
+    const bKey = tileKey(b.gx, b.gz);
     if (!wireStartTile) {
-      const used = state.powerLines.filter((l) => l.fromKey === key || l.toKey === key).length;
+      const used = state.powerLines.filter((l) => l.fromKey === bKey || l.toKey === bKey).length;
       const max = POWER_SPECS[b.type].maxConnections;
       if (used >= max) {
         ui.showToast(`${BUILDINGS[b.type].name} ports full (${used}/${max})`);
         return;
       }
-      wireStartTile = { gx: target.gx, gz: target.gz };
+      wireStartTile = { gx: b.gx, gz: b.gz };
       renderer.viewmodel.triggerAction('rotate');
       audioEngine.play('sfx_build_snap');
       ui.showToast(`Cable anchored on ${BUILDINGS[b.type].code} — select target unit`);
@@ -3070,8 +3072,8 @@ function performPrimaryAction(): void {
         playerId: transport.localPlayerId,
         fromGx: wireStartTile.gx,
         fromGz: wireStartTile.gz,
-        toGx: target.gx,
-        toGz: target.gz,
+        toGx: b.gx,
+        toGz: b.gz,
       });
       if (res.ok) {
         renderer.viewmodel.triggerAction('place');
@@ -4495,34 +4497,46 @@ function frame(now: number): void {
       }
     } else if (activeTool === 'wire') {
       const countPorts = (k: string) => state.powerLines.filter((l) => l.fromKey === k || l.toKey === k).length;
+      const aimedB = getBuildingAtTile(state.buildings, target.gx, target.gz);
+      const aimedKey = aimedB ? tileKey(aimedB.gx, aimedB.gz) : key;
       if (wireStartTile) {
         const startKey = tileKey(wireStartTile.gx, wireStartTile.gz);
         const startB = state.buildings[startKey];
         if (!startB) {
           wireStartTile = null;
         } else {
-          const dist = Math.hypot(target.gx - wireStartTile.gx, target.gz - wireStartTile.gz);
+          const originDist = aimedB
+            ? Math.hypot(aimedB.gx - startB.gx, aimedB.gz - startB.gz)
+            : Math.hypot(target.gx - startB.gx, target.gz - startB.gz);
+          const ca = getBuildingCenterWorld(startB.type, startB.gx, startB.gz, startB.dir);
+          const centerDist = aimedB
+            ? (() => {
+                const cb = getBuildingCenterWorld(aimedB.type, aimedB.gx, aimedB.gz, aimedB.dir);
+                return Math.hypot(ca.cx - cb.cx, ca.cz - cb.cz) / TILE_SIZE;
+              })()
+            : originDist;
+          const dist = Math.min(originDist, centerDist);
           const already = state.powerLines.some(
-            (l) => (l.fromKey === startKey && l.toKey === key) || (l.fromKey === key && l.toKey === startKey)
+            (l) => (l.fromKey === startKey && l.toKey === aimedKey) || (l.fromKey === aimedKey && l.toKey === startKey)
           );
-          const targetCapable = Boolean(existing && isPowerCapable(existing.type));
-          const targetOpen = targetCapable && existing ? countPorts(key) < POWER_SPECS[existing.type].maxConnections : false;
-          const maxSpan = existing
-            ? Math.max(getPowerPoleRangeTiles(startB.type), getPowerPoleRangeTiles(existing.type))
+          const targetCapable = Boolean(aimedB && isPowerCapable(aimedB.type));
+          const targetOpen = targetCapable && aimedB ? countPorts(aimedKey) < POWER_SPECS[aimedB.type].maxConnections : false;
+          const maxSpan = aimedB
+            ? Math.max(getPowerPoleRangeTiles(startB.type), getPowerPoleRangeTiles(aimedB.type))
             : getPowerPoleRangeTiles(startB.type);
           const validWire = Boolean(
-            existing && key !== startKey && targetCapable && targetOpen && !already && dist <= maxSpan
+            aimedB && aimedKey !== startKey && targetCapable && targetOpen && !already && dist <= maxSpan
           );
           wirePreview = {
-            fromGx: wireStartTile.gx,
-            fromGz: wireStartTile.gz,
-            toGx: target.gx,
-            toGz: target.gz,
+            fromGx: startB.gx,
+            fromGz: startB.gz,
+            toGx: aimedB && targetCapable ? aimedB.gx : target.gx,
+            toGz: aimedB && targetCapable ? aimedB.gz : target.gz,
             valid: validWire,
           };
-          if (validWire && existing) {
+          if (validWire && aimedB) {
             ui.setTargetPromptHtml(
-              `${primaryGlyph} Connect Cable ${BUILDINGS[startB.type].code} ↔ ${BUILDINGS[existing.type].code} (1 Altered Wire) &nbsp;•&nbsp; ${cancelGlyph} Cancel`
+              `${primaryGlyph} Connect Cable ${BUILDINGS[startB.type].code} ↔ ${BUILDINGS[aimedB.type].code} (1 Altered Wire) &nbsp;•&nbsp; ${cancelGlyph} Cancel`
             );
           } else {
             ui.setTargetPromptHtml(
@@ -4530,11 +4544,19 @@ function frame(now: number): void {
             );
           }
         }
-      } else if (existing && isPowerCapable(existing.type)) {
-        const used = countPorts(key);
-        const max = POWER_SPECS[existing.type].maxConnections;
+      } else if (aimedB && isPowerCapable(aimedB.type)) {
+        const used = countPorts(aimedKey);
+        const max = POWER_SPECS[aimedB.type].maxConnections;
+        wirePreview = {
+          fromGx: aimedB.gx,
+          fromGz: aimedB.gz,
+          toGx: aimedB.gx,
+          toGz: aimedB.gz,
+          valid: used < max,
+          hoverOnly: true,
+        };
         ui.setTargetPromptHtml(
-          `${primaryGlyph} Start Power Cable on ${BUILDINGS[existing.type].name} (${used}/${max} ports)`
+          `${primaryGlyph} Start Power Cable on ${BUILDINGS[aimedB.type].name} (${used}/${max} ports)`
         );
       } else {
         ui.setTargetPromptHtml('Power Cable — Aim at a Power Pole, Biomass Burner, or Machine');

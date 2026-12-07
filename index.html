@@ -80,7 +80,10 @@
       <!-- Top-Right Collapsible Mission / Milestone Objective Tracker -->
       <div id="objective-tracker" class="objective-tracker hidden" aria-label="Active Mission Objective">
         <div class="obj-head">
-          <span id="obj-head-title" class="obj-head-title">// OBJECTIVE</span>
+          <div class="obj-head-left">
+            <span class="obj-head-icon-pill" aria-hidden="true"><span class="ui-icon-ph sm"></span></span>
+            <span id="obj-head-title" class="obj-head-title">// OBJECTIVE</span>
+          </div>
           <div class="obj-head-actions">
             <button id="obj-btn-guide" class="obj-mini-btn" type="button" title="Open Explanation Card [H]">?</button>
             <button id="obj-btn-skip" class="obj-mini-btn obj-skip-btn hidden" type="button" title="Skip Tier 0 Onboarding">SKIP</button>
@@ -120,43 +123,52 @@
       <!-- Bottom-Left Mobility Equipment Gauges (Thruster Pack + Kinetic Striders stack cleanly with zero overlap) -->
       <div id="mobility-hud-stack">
         <div id="jetpack-hud" class="hidden" aria-label="Thruster Pack Fuel">
-          <div class="jp-hud-top">
-            <span class="jp-hud-label">THRUSTER PACK</span>
-            <span id="jp-hud-status" class="jp-hud-status">READY</span>
-          </div>
-          <div class="jp-hud-track">
-            <div id="jp-hud-fill" class="jp-hud-fill" style="width:0%"></div>
-          </div>
-          <div class="jp-hud-foot">
-            <span id="jp-hud-fuel" class="jp-hud-fuel">NO FUEL</span>
-            <span class="jp-hud-hint">AIR / 2×SPACE</span>
+          <div class="vital-icon-block teal" aria-hidden="true"><span class="ui-icon-ph md"></span></div>
+          <div class="vital-body">
+            <div class="jp-hud-top">
+              <span class="jp-hud-label">THRUSTER PACK</span>
+              <span id="jp-hud-status" class="jp-hud-status">READY</span>
+            </div>
+            <div class="jp-hud-track">
+              <div id="jp-hud-fill" class="jp-hud-fill" style="width:0%"></div>
+            </div>
+            <div class="jp-hud-foot">
+              <span id="jp-hud-fuel" class="jp-hud-fuel">NO FUEL</span>
+              <span class="jp-hud-hint">AIR / 2×SPACE</span>
+            </div>
           </div>
         </div>
 
         <div id="striders-hud" class="hidden" aria-label="Kinetic Striders Jump Charge">
-          <div class="jp-hud-top">
-            <span class="jp-hud-label">KINETIC STRIDERS</span>
-            <span id="striders-hud-status" class="jp-hud-status">READY 100%</span>
-          </div>
-          <div class="jp-hud-track">
-            <div id="striders-hud-fill" class="jp-hud-fill" style="width:100%"></div>
-          </div>
-          <div class="jp-hud-foot">
-            <span id="striders-hud-sub" class="jp-hud-fuel">POWER LEAP</span>
-            <span class="jp-hud-hint">GROUND JUMP</span>
+          <div class="vital-icon-block orange" aria-hidden="true"><span class="ui-icon-ph md"></span></div>
+          <div class="vital-body">
+            <div class="jp-hud-top">
+              <span class="jp-hud-label">KINETIC STRIDERS</span>
+              <span id="striders-hud-status" class="jp-hud-status">READY 100%</span>
+            </div>
+            <div class="jp-hud-track">
+              <div id="striders-hud-fill" class="jp-hud-fill" style="width:100%"></div>
+            </div>
+            <div class="jp-hud-foot">
+              <span id="striders-hud-sub" class="jp-hud-fuel">POWER LEAP</span>
+              <span class="jp-hud-hint">GROUND JUMP</span>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- Bottom-Left Runner Shell Integrity (HP) Bar -->
       <div id="player-hp-hud" aria-label="Runner Shell Integrity">
-        <div class="hp-hud-top">
-          <span class="hp-hud-label">SHELL INTEGRITY</span>
-          <span id="player-hp-text" class="hp-hud-val">100 / 100</span>
-        </div>
-        <div class="hp-hud-track">
-          <div id="player-hp-regen-cap" class="hp-hud-regen-cap" style="width:100%"></div>
-          <div id="player-hp-fill" class="hp-hud-fill" style="width:100%"></div>
+        <div class="vital-icon-block lime" aria-hidden="true"><span class="ui-icon-ph md"></span></div>
+        <div class="vital-body">
+          <div class="hp-hud-top">
+            <span class="hp-hud-label">SHELL INTEGRITY</span>
+            <span id="player-hp-text" class="hp-hud-val">100 / 100</span>
+          </div>
+          <div class="hp-hud-track">
+            <div id="player-hp-regen-cap" class="hp-hud-regen-cap" style="width:100%"></div>
+            <div id="player-hp-fill" class="hp-hud-fill" style="width:100%"></div>
+          </div>
         </div>
       </div>
 
@@ -206,30 +218,36 @@
         <div class="runner-hub-topbar">
           <div class="runner-hub-tabs" role="tablist" aria-label="Runner Terminal Views">
             <button id="btn-hub-tab-inventory" class="hub-tab active" role="tab" aria-selected="true">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">01</span>
               <span>INVENTORY &amp; GEAR</span>
             </button>
             <button id="btn-hub-tab-map" class="hub-tab" role="tab" aria-selected="false">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">02</span>
               <span>TACTICAL MAP</span>
               <span id="hub-map-explored-badge" class="hub-tab-badge">0%</span>
             </button>
             <button id="btn-hub-tab-war" class="hub-tab hub-tab-war" role="tab" aria-selected="false">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">03</span>
               <span>WAR ROOM</span>
               <span id="hub-war-badge" class="hub-tab-badge war">0</span>
             </button>
             <button id="btn-hub-tab-saves" class="hub-tab" role="tab" aria-selected="false">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">04</span>
               <span>SAVES</span>
               <span id="hub-saves-count-badge" class="hub-tab-badge">0</span>
             </button>
             <button id="btn-hub-tab-milestones" class="hub-tab" role="tab" aria-selected="false">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">05</span>
               <span>MILESTONES</span>
               <span id="hub-milestones-badge" class="hub-tab-badge">T0</span>
             </button>
             <button id="btn-hub-tab-manual" class="hub-tab" role="tab" aria-selected="false">
+              <span class="ui-icon-ph sm" aria-hidden="true"></span>
               <span class="hub-tab-code">06</span>
               <span>FIELD MANUAL</span>
               <span id="hub-manual-badge" class="hub-tab-badge">0</span>
@@ -539,6 +557,20 @@
               <span id="manual-preview-code" class="badge">CODEX</span>
             </div>
             <div id="manual-preview-body" class="manual-preview-body"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Dual-Input Control Legend Strip (MNK + Xbox Controller) -->
+        <div class="runner-hub-footer" aria-label="Terminal Controls">
+          <div class="hub-foot-group">
+            <span class="hub-foot-item"><span class="xb-shoulder">LB</span> <span class="xb-shoulder">RB</span> <strong>SWITCH TAB</strong></span>
+            <span class="hub-foot-item"><kbd>C</kbd> <strong>DIRECTORY</strong></span>
+            <span class="hub-foot-item"><kbd>O</kbd> <strong>SAT-07 FEED</strong></span>
+          </div>
+          <div class="hub-foot-group">
+            <span class="hub-foot-item"><span class="xb-btn xb-b">B</span> / <kbd>ESC</kbd> <strong>BACK</strong></span>
+            <span class="hub-foot-item"><span class="xb-btn xb-a">A</span> / <kbd>LMB</kbd> <strong>SELECT</strong></span>
+            <span class="hub-foot-corner" aria-hidden="true"></span>
           </div>
         </div>
       </div>

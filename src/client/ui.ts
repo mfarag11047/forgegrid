@@ -2823,19 +2823,23 @@ export class GameUI {
           const empSec = Math.ceil(b.empDisabledSec ?? 0);
           const statusStr =
             empSec > 0
-              ? `<span style="color:#38bdf8">EMP ${empSec}s</span>`
+              ? `<span class="war-status-chip teal">EMP ${empSec}s</span>`
               : b.powerStatus !== 'powered'
-                ? '<span style="color:#ff6b81">NO POWER</span>'
+                ? '<span class="war-status-chip crimson">NO POWER</span>'
                 : !prof
-                  ? '<span style="color:#fbbf24">NO SHELLS</span>'
+                  ? '<span class="war-status-chip warn">NO SHELLS</span>'
                   : salvoRem > 0
-                    ? `<span style="color:#f97316">FIRING ${salvoRem} RDS</span>`
-                    : '<span style="color:#b8e617">READY</span>';
+                    ? `<span class="war-status-chip orange">FIRING ${salvoRem} RDS</span>`
+                    : '<span class="war-status-chip lime">READY</span>';
           const card = document.createElement('div');
-          card.className = 'war-row-card';
+          card.className = 'war-row-card accent-orange';
           card.innerHTML = `
             <div class="war-row-top">
-              <span>HT-155 #${idx + 1}</span>
+              <div class="war-row-title-wrap">
+                <span class="ui-icon-ph md" aria-hidden="true"></span>
+                <span>HT-155 #${idx + 1}</span>
+                <span class="war-ord-stripe" aria-hidden="true"></span>
+              </div>
               <span>${statusStr}</span>
             </div>
             <div class="war-row-meta">${totalShells} shells (${prof ? prof.label : 'Empty'}) • Fired: ${b.artilleryShotsFired ?? 0}</div>
@@ -3014,19 +3018,28 @@ export class GameUI {
           const empSec = Math.ceil(b.empDisabledSec ?? 0);
           const statusHtml =
             empSec > 0
-              ? `<span style="color:#38bdf8">EMP ${empSec}s</span>`
+              ? `<span class="war-status-chip teal">EMP ${empSec}s</span>`
               : b.powerStatus !== 'powered'
-                ? '<span style="color:#ff6b81">NO POWER</span>'
+                ? '<span class="war-status-chip crimson">NO POWER</span>'
                 : silo.ready
-                  ? '<span style="color:#b8e617">🚀 ARMED</span>'
-                  : `<span style="color:#fbbf24">PREP ${prepPct}%</span>`;
+                  ? '<span class="war-status-chip lime">🚀 ARMED</span>'
+                  : `<span class="war-status-chip warn">PREP ${prepPct}%</span>`;
 
           const card = document.createElement('div');
-          card.className = 'war-row-card';
-          card.style.borderLeft = `3px solid ${spec.accentColor}`;
+          const siloAccentClass =
+            wh === 'fission'
+              ? 'accent-crimson'
+              : wh === 'emp'
+                ? 'accent-teal'
+                : 'accent-orange';
+          card.className = `war-row-card ${siloAccentClass}`;
           card.innerHTML = `
             <div class="war-row-top">
-              <span>MS-01 #${idx + 1} • ${spec.name}</span>
+              <div class="war-row-title-wrap">
+                <span class="ui-icon-ph md" aria-hidden="true"></span>
+                <span>MS-01 #${idx + 1} • ${spec.name}</span>
+                <span class="war-ord-stripe" aria-hidden="true"></span>
+              </div>
               <span>${statusHtml}</span>
             </div>
             <div class="war-bar"><div class="war-bar-fill" style="width:${prepPct}%;background:${spec.accentColor}"></div></div>
@@ -3126,10 +3139,13 @@ export class GameUI {
       } else {
         // 1. ATTACK ORDER CARD
         const atkCard = document.createElement('div');
-        atkCard.className = 'war-order-card';
+        atkCard.className = 'war-order-card order-accent-lime';
         atkCard.innerHTML = `
           <div class="war-order-top">
-            <span class="war-order-name">⚔ ATTACK / ASSAULT</span>
+            <div class="war-order-head-left">
+              <span class="ui-icon-ph lg" aria-hidden="true"></span>
+              <span class="war-order-name">⚔ ATTACK / ASSAULT</span>
+            </div>
             <span class="war-order-desc">Engage hostiles en route</span>
           </div>
         `;
@@ -3191,7 +3207,10 @@ export class GameUI {
         folCard.className = 'war-order-card';
         folCard.innerHTML = `
           <div class="war-order-top">
-            <span class="war-order-name">🏃 FOLLOW PLAYER</span>
+            <div class="war-order-head-left">
+              <span class="ui-icon-ph lg" aria-hidden="true"></span>
+              <span class="war-order-name">🏃 FOLLOW PLAYER</span>
+            </div>
             <span class="war-order-desc">Escort you in dynamic formation</span>
           </div>
         `;
@@ -3208,7 +3227,7 @@ export class GameUI {
         patCard.className = 'war-order-card';
         const patTop = document.createElement('div');
         patTop.className = 'war-order-top';
-        patTop.innerHTML = '<span class="war-order-name">🛡 PATROL AREA</span>';
+        patTop.innerHTML = '<div class="war-order-head-left"><span class="ui-icon-ph lg" aria-hidden="true"></span><span class="war-order-name">🛡 PATROL AREA</span></div>';
 
         const radSeg = document.createElement('div');
         radSeg.className = 'war-seg';
@@ -3260,7 +3279,10 @@ export class GameUI {
         holdCard.className = 'war-order-card';
         holdCard.innerHTML = `
           <div class="war-order-top">
-            <span class="war-order-name">⚓ HOLD POSITION</span>
+            <div class="war-order-head-left">
+              <span class="ui-icon-ph lg" aria-hidden="true"></span>
+              <span class="war-order-name">⚓ HOLD POSITION</span>
+            </div>
             <span class="war-order-desc">Guard spot without chasing</span>
           </div>
         `;
@@ -3666,12 +3688,11 @@ export class GameUI {
 
       // Concise Hostile UESC Status Card
       const intelCard = document.createElement('div');
-      intelCard.className = 'war-row-card';
-      intelCard.style.borderLeft = '3px solid #e62e4d';
+      intelCard.className = 'war-row-card accent-crimson';
       intelCard.innerHTML = `
         <div class="war-row-top">
           <span>HOSTILE UESC SECTOR 07 INTEL</span>
-          <span style="color:#ff8093">TIER T${war?.escalationTier ?? 0}</span>
+          <span class="war-status-chip crimson">TIER T${war?.escalationTier ?? 0}</span>
         </div>
         <div class="war-row-meta">
           Claimed Nodes: <strong>${assets.claimedNodes}</strong> (${assets.extractionPerMin}/min) • Active Relays: <strong>${relay.activeRelays}/${relay.maxRelays}</strong> • UESC Fabricators: <strong>${assets.fabricatorCount}</strong>
@@ -4485,16 +4506,35 @@ export class GameUI {
     if (opts.stack && opts.stack.count > 0) {
       const def = ITEMS[opts.stack.item];
       const pct = Math.min(100, (opts.stack.count / maxStack) * 100);
+      const isRad = Boolean(def.radiationLevel && def.radiationLevel !== 'NONE');
+      const isHazard = isRad || def.category === 'nuclear' || def.category === 'ammo';
+      const isEquip = isEquippableItem(def.id);
+      const tierClass = isHazard
+        ? 'tier-hazard'
+        : def.isOrbitalPhasePart || def.category === 'quantum' || def.category === 'orbital' || def.layer >= 6
+          ? 'tier-epic'
+          : def.form !== 'SOLID' || def.category === 'electronics' || def.category === 'fuel' || def.layer >= 4
+            ? 'tier-rare'
+            : isEquip || def.category === 'equipment' || def.category === 'bio' || def.layer >= 2
+              ? 'tier-uncommon'
+              : 'tier-common';
+      const headerTag = isRad
+        ? 'RAD'
+        : def.sinkPoints != null && def.sinkPoints > 0
+          ? `◈${def.sinkPoints >= 1000 ? `${(def.sinkPoints / 1000).toFixed(1)}K` : def.sinkPoints}`
+          : isEquip
+            ? 'GEAR'
+            : `T${def.layer}`;
       const el = document.createElement(opts.onClick ? 'button' : 'div');
-      el.className = `${opts.onClick ? 'btn ' : ''}inv-slot filled`;
+      el.className = `${opts.onClick ? 'btn ' : ''}inv-slot filled ${tierClass}`;
       if (opts.onClick && opts.disabled) {
         (el as HTMLButtonElement).disabled = true;
       }
       el.title = `${def.name} (${opts.stack.count}/${maxStack})${opts.hint ? ` — ${opts.hint}` : ''}`;
       el.innerHTML = `
-        <span class="slot-idx">${idxStr}</span>
+        <span class="slot-tier-bar"><span class="slot-tier-tag">${headerTag}</span><span class="slot-tier-pips" aria-hidden="true"></span></span>
         <img class="inv-slot-img" src="${getItemIcon(opts.stack.item)}" alt="${def.name}" />
-        <span class="inv-slot-count">${opts.stack.count}</span>
+        <span class="inv-slot-count">×${opts.stack.count}</span>
         <span class="storage-stack-bar"><span style="width:${pct}%"></span></span>
       `;
       if (opts.onClick) {

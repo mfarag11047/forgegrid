@@ -1889,18 +1889,21 @@ export class FactorySimulation {
       case 'CONNECT_POWER': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
-        const fromKey = tileKey(cmd.fromGx, cmd.fromGz);
-        const toKey = tileKey(cmd.toGx, cmd.toGz);
-        if (fromKey === toKey) return { ok: false, message: 'Select a different building to connect' };
-
-        const a = this.state.buildings[fromKey];
-        const b = this.state.buildings[toKey];
+        const a = getBuildingAtTile(this.state.buildings, cmd.fromGx, cmd.fromGz);
+        const b = getBuildingAtTile(this.state.buildings, cmd.toGx, cmd.toGz);
         if (!a || !b) return { ok: false, message: 'Both endpoints must be valid buildings' };
+        const fromKey = tileKey(a.gx, a.gz);
+        const toKey = tileKey(b.gx, b.gz);
+        if (fromKey === toKey) return { ok: false, message: 'Select a different building to connect' };
         if (!isPowerCapable(a.type) || !isPowerCapable(b.type)) {
           return { ok: false, message: 'This unit does not support power cables' };
         }
 
-        const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
+        const ca = getBuildingCenterWorld(a.type, a.gx, a.gz, a.dir);
+        const cb = getBuildingCenterWorld(b.type, b.gx, b.gz, b.dir);
+        const originDist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
+        const centerDist = Math.hypot(ca.cx - cb.cx, ca.cz - cb.cz) / TILE_SIZE;
+        const dist = Math.min(originDist, centerDist);
         const maxCableSpan = Math.max(getPowerPoleRangeTiles(a.type), getPowerPoleRangeTiles(b.type));
         if (dist > maxCableSpan) {
           return {
