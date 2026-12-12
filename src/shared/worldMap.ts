@@ -4,10 +4,6 @@ import {
   BLUE_CRATER_CENTER_Z,
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
-  DUNE_DESERT_CENTER_X,
-  DUNE_DESERT_CENTER_Z,
-  DUNE_FOREST_CENTER_X,
-  DUNE_FOREST_CENTER_Z,
   getBiomeAt,
   LAKE_FOREST_CENTER_X,
   LAKE_FOREST_CENTER_Z,
@@ -15,8 +11,6 @@ import {
   RED_FOREST_CENTER_Z,
   ROCKY_DESERT_CENTER_X,
   ROCKY_DESERT_CENTER_Z,
-  SPIRE_CLIFFS_CENTER_X,
-  SPIRE_CLIFFS_CENTER_Z,
   TITAN_FOREST_CENTER_X,
   TITAN_FOREST_CENTER_Z,
   TOXIC_MARSH_CENTER_X,
@@ -28,7 +22,7 @@ import {
 
 /**
  * Headless Tactical World Map state:
- * - Soft-edged Fog of War exploration grid across the 680m Tau Ceti IV basin
+ * - Soft-edged Fog of War exploration grid across the 3.0 km Tau Ceti IV basin
  * - Biome discovery tracking (unlocks biome names & regional detail as player explores)
  * - Pulse-scanned resource node markers (persist on map & animate during active scan pulses)
  * - Optional player navigation waypoint synced with the HUD directional compass
@@ -36,9 +30,9 @@ import {
  * Strictly zero Three.js or DOM dependencies so headless tests can verify all logic directly.
  */
 
-export const MAP_HALF_SPAN = 800; // covers [-800m, +800m] in X and Z (encloses 1.5 km playable basin + outer rim)
-export const MAP_WORLD_SPAN = MAP_HALF_SPAN * 2;
-export const FOG_GRID_SIZE = 200; // 8m per fog cell (200 x 200 = 40,000 bytes)
+export const MAP_HALF_SPAN = WORLD_PLAYABLE_RADIUS + 100; // covers [-1600m, +1600m] in X and Z (encloses 3.0 km playable basin + outer rim)
+export const MAP_WORLD_SPAN = MAP_HALF_SPAN * 2; // 3200m
+export const FOG_GRID_SIZE = 400; // 8m per fog cell (400 x 400 = 160,000 bytes; exact 8.0m resolution preserved)
 export const FOG_CELL_SIZE = MAP_WORLD_SPAN / FOG_GRID_SIZE; // 8.0m
 
 export const EXPLORE_CORE_RADIUS = 52; // Full 100% clarity radius around the Runner
@@ -75,16 +69,16 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     name: 'Obsidian Basalt Ridge',
     shortName: 'BASALT RIDGE',
     color: '#5f6b78',
-    anchorX: -320,
-    anchorZ: -300,
+    anchorX: -340,
+    anchorZ: -320,
   },
   marsh_lagoon: {
     id: 'marsh_lagoon',
     name: 'Spire Coast Lagoons',
     shortName: 'SPIRE LAGOONS',
     color: '#5ea89b',
-    anchorX: 320,
-    anchorZ: -290,
+    anchorX: 300,
+    anchorZ: -75,
   },
   amber_canyon: {
     id: 'amber_canyon',
@@ -99,8 +93,8 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     name: 'Red Bamboo Fields',
     shortName: 'BAMBOO FIELDS',
     color: '#c4767a',
-    anchorX: -206,
-    anchorZ: 188,
+    anchorX: -295,
+    anchorZ: 215,
   },
   red_forest: {
     id: 'red_forest',
@@ -139,8 +133,8 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     name: 'Cascade Maze Cliffs',
     shortName: 'MAZE CLIFFS',
     color: '#8f9c88',
-    anchorX: SPIRE_CLIFFS_CENTER_X,
-    anchorZ: SPIRE_CLIFFS_CENTER_Z,
+    anchorX: -725,
+    anchorZ: -30,
   },
   blue_crater: {
     id: 'blue_crater',
@@ -163,16 +157,16 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     name: 'Sunlit Dune Forest',
     shortName: 'DUNE FOREST',
     color: '#c7b87a',
-    anchorX: DUNE_FOREST_CENTER_X,
-    anchorZ: DUNE_FOREST_CENTER_Z,
+    anchorX: 75,
+    anchorZ: -660,
   },
   dune_desert: {
     id: 'dune_desert',
     name: 'Terracotta Dune Desert',
     shortName: 'DUNE DESERT',
     color: '#df7b47',
-    anchorX: DUNE_DESERT_CENTER_X,
-    anchorZ: DUNE_DESERT_CENTER_Z,
+    anchorX: -820,
+    anchorZ: -640,
   },
   rocky_desert: {
     id: 'rocky_desert',
@@ -254,7 +248,7 @@ export function formatCompassBearing(dx: number, dz: number): { deg: number; car
 }
 
 export class WorldMapTracker {
-  /** Soft-feathered 0..255 reveal mask for each 5m x 5m fog cell */
+  /** Soft-feathered 0..255 reveal mask for each 8m x 8m fog cell */
   public readonly fogGrid = new Uint8Array(FOG_GRID_SIZE * FOG_GRID_SIZE);
   public fogVersion = 0;
 
@@ -488,6 +482,7 @@ export class WorldMapTracker {
     }
     return {
       gridSize: FOG_GRID_SIZE,
+      mapHalfSpan: MAP_HALF_SPAN,
       fogRle,
       discoveredBiomes: this.getDiscoveredBiomes(),
       scannedNodes: this.getScannedNodes().map((n) => ({ ...n })),
@@ -502,7 +497,11 @@ export class WorldMapTracker {
 
     const grid = this.fogGrid;
     const maxLen = grid.length;
-    if (Array.isArray(snap.fogRle) && snap.gridSize === FOG_GRID_SIZE) {
+    if (
+      Array.isArray(snap.fogRle) &&
+      snap.gridSize === FOG_GRID_SIZE &&
+      (snap.mapHalfSpan === undefined || snap.mapHalfSpan === MAP_HALF_SPAN)
+    ) {
       let cursor = 0;
       for (let idx = 0; idx + 1 < snap.fogRle.length && cursor < maxLen; idx += 2) {
         const count = Math.max(0, Math.floor(Number(snap.fogRle[idx]) || 0));
@@ -510,6 +509,60 @@ export class WorldMapTracker {
         const end = Math.min(maxLen, cursor + count);
         grid.fill(val, cursor, end);
         cursor = end;
+      }
+    } else if (
+      Array.isArray(snap.fogRle) &&
+      typeof snap.gridSize === 'number' &&
+      Number.isInteger(snap.gridSize) &&
+      snap.gridSize > 0 &&
+      snap.gridSize <= 2048
+    ) {
+      // Lossless spatial remapping for legacy map grids (e.g. 200x200 [-800,+800] -> 400x400 [-1600,+1600])
+      const oldSize = snap.gridSize;
+      const oldLen = oldSize * oldSize;
+      const oldGrid = new Uint8Array(oldLen);
+      let cursor = 0;
+      for (let idx = 0; idx + 1 < snap.fogRle.length && cursor < oldLen; idx += 2) {
+        const count = Math.max(0, Math.floor(Number(snap.fogRle[idx]) || 0));
+        const val = Math.max(0, Math.min(255, Math.floor(Number(snap.fogRle[idx + 1]) || 0)));
+        const end = Math.min(oldLen, cursor + count);
+        oldGrid.fill(val, cursor, end);
+        cursor = end;
+      }
+      const oldHalfSpan =
+        typeof snap.mapHalfSpan === 'number' && snap.mapHalfSpan > 0
+          ? snap.mapHalfSpan
+          : oldSize === 200
+            ? 800
+            : MAP_HALF_SPAN;
+      const oldCellSize = (oldHalfSpan * 2) / oldSize;
+      const offsetCells = (MAP_HALF_SPAN - oldHalfSpan) / FOG_CELL_SIZE;
+      if (Math.abs(oldCellSize - FOG_CELL_SIZE) < 1e-6 && Number.isInteger(offsetCells)) {
+        for (let oz = 0; oz < oldSize; oz++) {
+          const nz = oz + offsetCells;
+          if (nz < 0 || nz >= FOG_GRID_SIZE) continue;
+          const oldRow = oz * oldSize;
+          const newRow = nz * FOG_GRID_SIZE;
+          for (let ox = 0; ox < oldSize; ox++) {
+            const nx = ox + offsetCells;
+            if (nx < 0 || nx >= FOG_GRID_SIZE) continue;
+            grid[newRow + nx] = oldGrid[oldRow + ox];
+          }
+        }
+      } else {
+        for (let cz = 0; cz < FOG_GRID_SIZE; cz++) {
+          const wz = -MAP_HALF_SPAN + (cz + 0.5) * FOG_CELL_SIZE;
+          const oz = Math.floor((wz + oldHalfSpan) / oldCellSize);
+          if (oz < 0 || oz >= oldSize) continue;
+          const oldRow = oz * oldSize;
+          const newRow = cz * FOG_GRID_SIZE;
+          for (let cx = 0; cx < FOG_GRID_SIZE; cx++) {
+            const wx = -MAP_HALF_SPAN + (cx + 0.5) * FOG_CELL_SIZE;
+            const ox = Math.floor((wx + oldHalfSpan) / oldCellSize);
+            if (ox < 0 || ox >= oldSize) continue;
+            grid[newRow + cx] = oldGrid[oldRow + ox];
+          }
+        }
       }
     }
 
@@ -548,7 +601,9 @@ export class WorldMapTracker {
 
 export interface WorldMapSnapshot {
   gridSize: number;
-  /** Flat alternating [runLength, byteValue, ...] RLE array for the 200x200 fog grid */
+  /** World half-span (m) covered by `fogRle` (defaults to 800 on legacy 200x200 saves) */
+  mapHalfSpan?: number;
+  /** Flat alternating [runLength, byteValue, ...] RLE array for the fog grid */
   fogRle: number[];
   discoveredBiomes: BiomeId[];
   scannedNodes: ScannedMapNode[];

@@ -9,6 +9,7 @@ import {
   getActiveArtilleryShellProfile,
   getActiveMissileSilos,
   getBuildingMaxHp,
+  getUnitDisplayCode,
   getUnitTeam,
   isTurretType,
   MISSILE_WARHEAD_SPECS,
@@ -1047,7 +1048,9 @@ export class SatelliteViewController {
       if (!proj.visible) continue;
       const isFriendly = getUnitTeam(u) === myTeam;
       const spec = COMBAT_UNIT_SPECS[u.kind] ?? COMBAT_UNIT_SPECS.trooper;
-      const boxR = u.kind === 'apex_mech' ? 15 : u.kind === 'siege_walker' ? 12 : 9;
+      const unitCode = getUnitDisplayCode(u.kind, getUnitTeam(u));
+      const boxR =
+        u.kind === 'apex_mech' ? 15 : u.kind === 'siege_walker' ? 12 : u.kind === 'heavy_trooper' ? 11 : 9;
 
       if (!isFriendly) {
         visibleHostiles++;
@@ -1062,11 +1065,11 @@ export class SatelliteViewController {
         if (this.showTags) {
           const hpPct = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
           ctx.fillStyle = 'rgba(13, 18, 26, 0.78)';
-          ctx.fillRect(proj.sx - 18, proj.sy - boxR - 14, 36, 11);
+          ctx.fillRect(proj.sx - 23, proj.sy - boxR - 14, 46, 11);
           ctx.fillStyle = '#ff6b81';
           ctx.font = 'bold 9px Consolas, monospace';
           ctx.textAlign = 'center';
-          ctx.fillText(spec.code, proj.sx, proj.sy - boxR - 6);
+          ctx.fillText(unitCode, proj.sx, proj.sy - boxR - 6);
           ctx.fillStyle = 'rgba(0,0,0,0.65)';
           ctx.fillRect(proj.sx - 12, proj.sy + boxR + 2, 24, 3);
           ctx.fillStyle = '#ff3355';

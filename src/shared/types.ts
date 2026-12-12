@@ -615,7 +615,7 @@ export interface BuildingEntity {
   stationDockedConsistId?: string;
 }
 
-export type EnemyKind = 'trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
+export type EnemyKind = 'trooper' | 'heavy_trooper' | 'spider_bot' | 'siege_walker' | 'apex_mech';
 export type EnemyAlertState = 'neutral' | 'suspicious' | 'combat';
 export type FriendlyUnitOrderMode = 'attack' | 'follow' | 'patrol' | 'hold';
 
@@ -634,6 +634,14 @@ export interface EnemyEntity {
   guardLabel: string;
   hp: number;
   maxHp: number;
+  /** Deployable frontal hard-light energy shield HP (UESC-HVY Heavy Shield Trooper) */
+  shieldHp?: number;
+  /** Maximum deployable frontal energy shield HP (0 / undefined for unshielded units) */
+  maxShieldHp?: number;
+  /** Transient ballistic shield-impact flash timer (seconds) */
+  shieldHitFlash?: number;
+  /** Delay before out-of-combat shield regeneration resumes (seconds) */
+  shieldRechargeDelay?: number;
   /** 0.0 (neutral white) -> 0.5..0.99 (suspicious yellow) -> 1.0 (full combat red + lens flare) */
   perception: number;
   alertState: EnemyAlertState;
@@ -678,6 +686,8 @@ export interface PlayerEquipment {
 }
 
 export const SPIKE_GUN_MAX_AMMO = 2;
+export const DUNE_WEAVER_WEB_SNARE_SEC = 2.4;
+export const DUNE_WEAVER_WEB_IMMUNITY_SEC = 6.5;
 
 export interface PlayerState {
   id: string;
@@ -698,6 +708,23 @@ export interface PlayerState {
   lastDamagedTick: number;
   inventory: Partial<Record<ItemId, number>>;
   equipment: PlayerEquipment;
+  /** Remaining seconds immobilized by sticky Dune-Weaver detection web silk (0 when free) */
+  webbedTimer?: number;
+  /** Remaining seconds of post-snare immunity preventing instant re-webbing */
+  webImmunityTimer?: number;
+  /** ID of the Dune-Weaver den currently snaring this player (auto-clears if neutralized) */
+  webbedByDenId?: string;
+  /** Continuous unprotected seconds spent inside dense Toxic Spire fog (drives ramping damage) */
+  toxicExposureSec?: number;
+  /** Live authoritative ramping toxic gas DPS currently afflicting this player (0 when safe or masked) */
+  toxicDamagePerSec?: number;
+}
+
+export interface ToxicSpireFogState {
+  /** 0..1 smooth crown opening & spore-sac inflation blend */
+  eruptAmount: number;
+  /** 0..1 slowly spreading ground-hugging fog blanket radius factor */
+  fogSpread01: number;
 }
 
 export type OrbitalRocketFlightPhase =
@@ -773,6 +800,138 @@ export interface ProgressionState {
   sandboxUnlockAll: boolean;
 }
 
+export type StalkStriderMode = 'dormant' | 'waking' | 'stalking' | 'frozen' | 'attacking' | 'retracting';
+
+/** Wild predatory xenobotanical ambush plant inhabiting the Red Bamboo Fields & Crimson Red Forest (`BIO-07`). */
+export interface StalkStriderEntity {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  mode: StalkStriderMode;
+  /** 0 = fully dormant vertical Red Bamboo camouflage, 1 = fully transformed M-legged movement posture */
+  transformProgress: number;
+  /** Continuous tripod gait cycle accumulated strictly from ground distance moved (zero foot skating) */
+  walkPhase: number;
+  /** 0..1 active close-range attack lunge animation progress */
+  attackAnimProgress: number;
+  /** True once strike damage has been applied during the current attack lunge */
+  attackDealtDamage: boolean;
+  /** Cooldown (seconds) between close-range lunge strikes */
+  attackCooldown: number;
+  /** Seconds elapsed with no player inside leash/detection before retracting back into bamboo */
+  calmTimer: number;
+  /** Brief hit flash timer (seconds) when damaged by Runner weapons */
+  hitFlash: number;
+  /** Electrical stun timer (seconds) from Arc Stun Baton */
+  stunTimer: number;
+  /** True on the current tick when a player within detection/leash range is looking directly at it */
+  observedByPlayer: boolean;
+}
+
+export type DuneWeaverBiomeVariant = 'terracotta' | 'pale_blush';
+
+export type DuneWeaverMode =
+  | 'hidden_peek'
+  | 'erupting'
+  | 'stalking'
+  | 'bite_lunge'
+  | 'scythe_swipe'
+  | 'returning'
+  | 'retreating';
+
+/** Wild desert trapdoor ambush arachnid predator (`DW-097-X` // `BIO-08`) with biome-matched camouflage. */
+export interface DuneWeaverEntity {
+  id: string;
+  biome: 'dune_desert' | 'rocky_desert';
+  variant: DuneWeaverBiomeVariant;
+  x: number;
+  y: number;
+  z: number;
+  homeX: number;
+  homeY: number;
+  homeZ: number;
+  /** Fixed world orientation of the camouflaged trapdoor den (spider erupts forward along +denYaw) */
+  denYaw: number;
+  /** Live facing yaw of the spider body */
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  mode: DuneWeaverMode;
+  /** 0..1 normalized progress for erupting, bite_lunge, scythe_swipe, and retreating */
+  animProgress: number;
+  /** Continuous alternating tetrapod walk cycle accumulated from ground distance moved */
+  walkPhase: number;
+  /** Active attack kind alternation ('bite_lunge' <-> 'scythe_swipe') */
+  nextAttackKind: 'bite_lunge' | 'scythe_swipe';
+  /** Bitmask of melee strike hits already applied in the current attack (bit 0 = first hit, bit 1 = second swipe) */
+  attackHitMask: number;
+  /** Cooldown (seconds) between melee attacks */
+  attackCooldown: number;
+  /** Seconds elapsed out of range / broken LOS before returning to burrow */
+  calmTimer: number;
+  /** Brief hit flash timer (seconds) on weapon impact */
+  hitFlash: number;
+  /** Electrical stun timer (seconds) from Arc Stun Baton */
+  stunTimer: number;
+  /** Specific detection tendril index (0..11) tripped by nearest Runner, or -1 if none */
+  triggeredTendrilIndex: number;
+  /** 0..1 ambient/alert glow intensity on the 12 radial detection tendrils */
+  tendrilAlert01: number;
+}
+
+export type TetherUrchinWaterKind =
+  | 'coral_coast'
+  | 'lake_forest'
+  | 'blue_crater'
+  | 'lagoon'
+  | 'toxic_marsh';
+
+export type TetherUrchinMode =
+  | 'dormant'
+  | 'retracting'
+  | 'armed'
+  | 'inflating'
+  | 'firing'
+  | 'recharging';
+
+/** Wild aquatic moored spine-mine organism (`BIO-11B` Tether-Urchin) living strictly in still water & ocean. */
+export interface TetherUrchinEntity {
+  id: string;
+  waterKind: TetherUrchinWaterKind;
+  x: number;
+  /** Seabed anchor elevation (`getTerrainHeight(x, z)`) */
+  bedY: number;
+  z: number;
+  /** Authoritative still-water or ocean surface elevation */
+  waterSurfaceY: number;
+  /** Water column depth (`waterSurfaceY - bedY >= 2.05m`) */
+  waterDepth: number;
+  /** Dynamic local orb center height above `bedY` (`waterDepth - 0.72m`) keeping the main body 100% submerged */
+  bodyCenterOffsetY: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  mode: TetherUrchinMode;
+  /** Normalized progress [0..1] inside the current animation phase */
+  phaseProgress: number;
+  /** Elapsed seconds inside the current phase */
+  phaseTimeSec: number;
+  /** True when returning to dormant from armed without firing (snorkel-only re-emergence) */
+  reemergeOnly: boolean;
+  /** Incremented on each 360° spike volley discharge so clients trigger burst SFX/VFX once */
+  volleyCount: number;
+  /** Brief hit flash timer (seconds) on weapon impact */
+  hitFlash: number;
+  /** Electrical stun timer (seconds) from Arc Stun Baton */
+  stunTimer: number;
+}
+
 export interface StructureEntity {
   id: string;
   type: StructureType;
@@ -846,6 +1005,14 @@ export interface WorldState {
   /** Sparse remaining HP map for destructible streamed chunk trees, vegetation & ground rocks (0 = destroyed) */
   chunkPropHp: Record<string, number>;
   enemies: Record<string, EnemyEntity>; // Autonomous combat units (UESC hostiles + Player friendly bots)
+  /** Wild Red Bamboo Forest / Red Forest ambush flora (`BIO-07` Stalk-Striders) */
+  stalkStriders?: Record<string, StalkStriderEntity>;
+  /** Wild desert trapdoor ambush predators (`DW-097-X` Dune-Weavers) with biome-matched camouflage */
+  duneWeavers?: Record<string, DuneWeaverEntity>;
+  /** Wild still-water & ocean ambush spine-mines (`BIO-11B` Tether-Urchins) with depth-adjusted seabed tethers */
+  tetherUrchins?: Record<string, TetherUrchinEntity>;
+  /** Sparse runtime state for active/dissipating Toxic Spore-Chimney (`BIO-09`) spreading ground fog */
+  toxicSpireFog?: Record<string, ToxicSpireFogState>;
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)
   structures: Record<string, StructureEntity>; // keyed by structureKey(gx, gz, level, slot)
   /** Physical 50%-refund salvage boxes dropped when buildings/structures are destroyed in combat */
@@ -870,7 +1037,7 @@ export interface WorldState {
   progression: ProgressionState;
   /** Live UESC Commander AI state (grace period, periodic raids, slow tiered expansion & victory) */
   warState?: WarEffortState;
-  /** Dev Sandbox Director: toggle enemy/AI aggression on or off (Sandbox mode only; defaults to true) */
+  /** Dev Sandbox Director: toggle enemy/AI aggression on or off (Sandbox mode only; defaults to false / passive) */
   devEnemyAggression?: boolean;
   /** Dev Sandbox Director: auto-power & arm UESC defenses placed by developer (Sandbox mode only; defaults to true) */
   devAutoSupplyUesc?: boolean;

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shared/poiLayout';
-import { ChunkPropKind, chunkPropKey, TILE_SIZE } from '../shared/types';
+import { ChunkPropKind, chunkPropKey, TILE_SIZE, ToxicSpireFogState } from '../shared/types';
+import { createToxicSpireMesh, type ToxicSpireRig } from './toxicSpireMesh';
+import { applyToxicSpireLiveState } from './toxicSpireAnim';
 import {
   DRN_BUILDINGS,
   DRN_CATWALK_DECKS,
@@ -23,14 +25,18 @@ import {
 import {
   BLUE_CRATER_CENTER_X,
   BLUE_CRATER_CENTER_Z,
+  BLUE_CRATER_SHOAL_OFFSET_X,
+  BLUE_CRATER_SHOAL_OFFSET_Z,
   BLUE_CRATER_WATER_Y,
   CHUNK_SIZE,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
   CLIFF_WATERFALLS,
   CliffMonolithDef,
+  getCliffBridgeEndSteps,
   COAST_SEA_STACKS,
   COAST_WATERFALL_ARCH,
+  computeToxicSpireFogRadius,
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
   CORAL_COAST_WATER_Y,
@@ -42,17 +48,17 @@ import {
   SPIRE_COAST_RIM_CENTER_Z,
   CRATER_CORAL_MONOLITHS,
   CRATER_SHALE_PLATFORMS,
+  createEmptyBiomeWeights,
   createSeededRandom,
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
   DUNE_DESERT_CENTER_X,
   DUNE_DESERT_CENTER_Z,
-  DUNE_FOREST_CENTER_X,
-  DUNE_FOREST_CENTER_Z,
   DUNE_FOREST_OUTCROPS,
   generateChunkContent,
   getBiomeAt,
   getBiomeWeights,
+  getBiomeWeightsInto,
   getBlueCraterLakeRadius,
   getChunkPropMaxHp,
   getDesertRockPlateMask,
@@ -60,16 +66,20 @@ import {
   getDuneSandWashMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
+  getRockyRiverHalfWidthAt,
   getRockyRiverInfo,
+  getRockyRiverWaterYAt,
   getTerrainHeight,
   getRedRiverInfo,
   isChunkBoulderMineable,
+  isDeepStillMarshPool,
   LAKE_ARCH_RIBS,
   LAKE_CLIFF_PILLARS,
-  LAKE_FOREST_CENTER_X,
   LAKE_FOREST_CENTER_Z,
+  LAKE_FOREST_LAKE_HALF_LEN,
   LAKE_FOREST_WATER_Y,
   LAKE_FOREST_WATERFALLS,
+  MARSH_POOLS,
   NaturalLandmarkDef,
   OutpostDef,
   RED_BIOME_OUTCROPS,
@@ -81,7 +91,6 @@ import {
   ROCKY_DESERT_CENTER_Z,
   ROCKY_DESERT_OUTCROPS,
   ROCKY_DESERT_RIVERS,
-  ROCKY_RIVER_WATER_Y,
   SPIRE_CLIFFS_CENTER_X,
   SPIRE_CLIFFS_CENTER_Z,
   TITAN_COLOSSUS_TREES,
@@ -101,6 +110,7 @@ import {
   UescPerimeterWallDef,
   UescSmokeFlareDef,
   UescStructureDef,
+  WORLD_PLAYABLE_RADIUS,
   WorldStructureDef,
 } from '../shared/worldGen';
 import {
@@ -205,22 +215,25 @@ export function optimizeStaticGroup(group: THREE.Group, freezeGroupTransform = t
   }
 
   const buckets = new Map<string, Bucket>();
-  const preserved: Array<{
-    obj: THREE.Object3D;
-    pos: THREE.Vector3;
-    quat: THREE.Quaternion;
-    scale: THREE.Vector3;
-  }> = [];
+  const preserved: Array<
+    | { obj: THREE.Object3D; direct: true }
+    | { obj: THREE.Object3D; direct: false; pos: THREE.Vector3; quat: THREE.Quaternion; scale: THREE.Vector3 }
+  > = [];
 
   const collect = (node: THREE.Object3D): void => {
     if (node !== group) {
       if (node.userData.dynamic) {
-        const pos = new THREE.Vector3();
-        const quat = new THREE.Quaternion();
-        const scale = new THREE.Vector3();
-        localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
-        localMat.decompose(pos, quat, scale);
-        preserved.push({ obj: node, pos, quat, scale });
+        if (node.parent === group) {
+          // Direct children of `group` already carry exact local position/Euler/scale; keep untouched so rotation.y = Math.PI never decomposes to Euler(π, 0, π)!
+          preserved.push({ obj: node, direct: true });
+        } else {
+          const pos = new THREE.Vector3();
+          const quat = new THREE.Quaternion();
+          const scale = new THREE.Vector3();
+          localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
+          localMat.decompose(pos, quat, scale);
+          preserved.push({ obj: node, direct: false, pos, quat, scale });
+        }
         return; // keep entire dynamic subtree (Group or Mesh) intact!
       }
       const asMesh = node as THREE.Mesh;
@@ -282,12 +295,16 @@ export function optimizeStaticGroup(group: THREE.Group, freezeGroupTransform = t
         isInst ||
         (asMesh.isMesh && (Array.isArray(asMesh.material) || Boolean(node.userData.dynamic)))
       ) {
-        const pos = new THREE.Vector3();
-        const quat = new THREE.Quaternion();
-        const scale = new THREE.Vector3();
-        localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
-        localMat.decompose(pos, quat, scale);
-        preserved.push({ obj: node, pos, quat, scale });
+        if (node.parent === group) {
+          preserved.push({ obj: node, direct: true });
+        } else {
+          const pos = new THREE.Vector3();
+          const quat = new THREE.Quaternion();
+          const scale = new THREE.Vector3();
+          localMat.multiplyMatrices(invGroupWorld, node.matrixWorld);
+          localMat.decompose(pos, quat, scale);
+          preserved.push({ obj: node, direct: false, pos, quat, scale });
+        }
         return; // keep preserved subtree intact
       }
     }
@@ -352,9 +369,11 @@ export function optimizeStaticGroup(group: THREE.Group, freezeGroupTransform = t
   }
 
   for (const p of preserved) {
-    p.obj.position.copy(p.pos);
-    p.obj.quaternion.copy(p.quat);
-    p.obj.scale.copy(p.scale);
+    if (!p.direct) {
+      p.obj.position.copy(p.pos);
+      p.obj.quaternion.copy(p.quat);
+      p.obj.scale.copy(p.scale);
+    }
     group.add(p.obj);
   }
 
@@ -457,24 +476,55 @@ interface CanopyPoint {
 }
 
 interface AnimatedToxicSpire {
+  id: string;
   worldX: number;
   worldY: number;
   worldZ: number;
+  rotY: number;
   scale: number;
   triggerRadius: number;
   gasRadius: number;
-  ventGlowMat: THREE.MeshStandardMaterial;
-  puffs: Array<{
+  phaseOffset: number;
+  rig: ToxicSpireRig;
+  /** 8 dense heavy-gas puffs pouring out of the top anemone mouth & cascading down under gravity */
+  mouthPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    angle: number;
+    phase: number;
+    speed: number;
+    baseScale: number;
+    spreadDist: number;
+  }>;
+  /** 8 dense fog streams anchored 1-to-1 onto each green spore sac, venting outward & sinking down */
+  sacPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    sacIndex: number;
+    originX: number;
+    originY: number;
+    originZ: number;
+    outX: number;
+    outZ: number;
+    phase: number;
+    speed: number;
+    baseScale: number;
+  }>;
+  /** 16 large terrain-hugging dense fog clouds slowly settling & creeping outward across the ground */
+  groundPuffs: Array<{
     sprite: THREE.Sprite;
     mat: THREE.SpriteMaterial;
     angle: number;
     radialFrac: number;
+    revealStart: number;
     phase: number;
-    speed: number;
+    swirlSpeed: number;
     baseScale: number;
-    riseH: number;
+    heightOffset: number;
+    baseOpacity: number;
   }>;
   eruptAmount: number;
+  fogSpread01: number;
   animTime: number;
 }
 
@@ -691,7 +741,9 @@ export class WorldChunkStreamer {
   private redRiverTex: THREE.CanvasTexture | null = null;
   private lakeForestGroup: THREE.Group | null = null;
   private lakeForestWaterTex: THREE.CanvasTexture | null = null;
+  private readonly terrainBwScratch = createEmptyBiomeWeights();
   private coralCoastGroup: THREE.Group | null = null;
+  private coralOceanGroup: THREE.Group | null = null;
   private spireCoastRimGroup: THREE.Group | null = null;
   private coralCoastWaterTex: THREE.CanvasTexture | null = null;
   private duneForestGroup: THREE.Group | null = null;
@@ -722,6 +774,7 @@ export class WorldChunkStreamer {
   private cairnStoneMat: THREE.MeshStandardMaterial;
   private vineMat: THREE.MeshStandardMaterial;
   private bankGeo: THREE.BufferGeometry;
+  private bankRingGeo: THREE.BufferGeometry;
   private bankMat: THREE.MeshStandardMaterial;
   private swampBankMat: THREE.MeshStandardMaterial;
   private waterGeo: THREE.BufferGeometry;
@@ -1073,6 +1126,8 @@ if (cliffBlend > 0.02) {
 
     this.bankGeo = new THREE.CircleGeometry(1, 18);
     this.bankGeo.rotateX(-Math.PI / 2);
+    this.bankRingGeo = new THREE.RingGeometry(0.86, 1.0, 24);
+    this.bankRingGeo.rotateX(-Math.PI / 2);
     this.bankMat = new THREE.MeshStandardMaterial({ color: '#313325', roughness: 0.96 });
     this.swampBankMat = new THREE.MeshStandardMaterial({ color: '#6b2c23', roughness: 0.94, metalness: 0.04 });
 
@@ -1090,7 +1145,7 @@ if (cliffBlend > 0.02) {
       roughness: 0.09,
       metalness: 0.56,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.72,
       side: THREE.DoubleSide,
     });
     this.swampWaterMat = new THREE.MeshStandardMaterial({
@@ -1100,7 +1155,7 @@ if (cliffBlend > 0.02) {
       roughness: 0.12,
       metalness: 0.42,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.76,
       side: THREE.DoubleSide,
     });
 
@@ -1768,6 +1823,7 @@ if (cliffBlend > 0.02) {
       this.redBiomesGroup,
       this.lakeForestGroup,
       this.coralCoastGroup,
+      this.coralOceanGroup,
       this.spireCoastRimGroup,
       this.duneForestGroup,
       this.duneDesertGroup,
@@ -1788,7 +1844,8 @@ if (cliffBlend > 0.02) {
     camera: THREE.PerspectiveCamera,
     oreNodes: Array<{ gx: number; gz: number }>,
     dt = 0.016,
-    chunkPropHp?: Record<string, number>
+    chunkPropHp?: Record<string, number>,
+    toxicSpireFog?: Record<string, ToxicSpireFogState>
   ): void {
     const frustum = this.getFrustum(camera);
     const px = camera.position.x;
@@ -1826,9 +1883,9 @@ if (cliffBlend > 0.02) {
     }
     if (this.titanColossiGroup) {
       const titanDist = Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z);
-      const vis = titanDist <= 340;
+      const vis = titanDist <= 640;
       this.titanColossiGroup.visible = vis;
-      if (vis) setStaticGroupShadows(this.titanColossiGroup, titanDist <= 220);
+      if (vis) setStaticGroupShadows(this.titanColossiGroup, titanDist <= 460);
     }
     // Animate global water ripple normal maps every frame so ALL lakes, oceans, rivers & pools shimmer dynamically
     this.waterNormalTex.offset.x = (this.waterNormalTex.offset.x + dt * 0.028) % 1;
@@ -1838,20 +1895,22 @@ if (cliffBlend > 0.02) {
 
     let anyWaterfallVisible = false;
     if (this.spireCliffsGroup) {
-      const cliffDist = Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z);
-      const visible = cliffDist <= 440;
+      const visible = px >= -1280 && px <= -140 && pz >= -520 && pz <= 620;
       this.spireCliffsGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.spireCliffsGroup, cliffDist <= 260);
+        setStaticGroupShadows(
+          this.spireCliffsGroup,
+          px >= -1160 && px <= -220 && pz >= -420 && pz <= 500
+        );
         anyWaterfallVisible = true;
       }
     }
     if (this.blueCraterGroup) {
       const craterDist = Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z);
-      const visible = craterDist <= 360;
+      const visible = craterDist <= 460;
       this.blueCraterGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.blueCraterGroup, craterDist <= 220);
+        setStaticGroupShadows(this.blueCraterGroup, craterDist <= 310);
         if (this.blueCraterWaterTex) {
           this.blueCraterWaterTex.offset.x = (this.blueCraterWaterTex.offset.x + dt * 0.012) % 1;
           this.blueCraterWaterTex.offset.y = (this.blueCraterWaterTex.offset.y + dt * 0.009) % 1;
@@ -1871,11 +1930,13 @@ if (cliffBlend > 0.02) {
       }
     }
     if (this.lakeForestGroup) {
-      const lfDist = Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z);
-      const visible = lfDist <= 360;
+      const visible = px >= -780 && px <= 80 && pz >= 220 && pz <= 1360;
       this.lakeForestGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.lakeForestGroup, lfDist <= 230);
+        setStaticGroupShadows(
+          this.lakeForestGroup,
+          px >= -650 && px <= -30 && pz >= 340 && pz <= 1220
+        );
         anyWaterfallVisible = true;
         if (this.lakeForestWaterTex) {
           this.lakeForestWaterTex.offset.x = (this.lakeForestWaterTex.offset.x + dt * 0.008) % 1;
@@ -1883,25 +1944,32 @@ if (cliffBlend > 0.02) {
         }
       }
     }
+    let coralCoastVisible = false;
     if (this.coralCoastGroup) {
       const ccDist = Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z);
-      const visible = ccDist <= 520;
+      const visible = px > 40 && pz < 180 && Math.hypot(px, pz) >= 180;
       this.coralCoastGroup.visible = visible;
+      coralCoastVisible = visible;
       if (visible) {
-        setStaticGroupShadows(this.coralCoastGroup, ccDist <= 300);
+        setStaticGroupShadows(this.coralCoastGroup, ccDist <= 780);
         anyWaterfallVisible = true;
-        if (this.coralCoastWaterTex) {
-          this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.011) % 1;
-          this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.011) % 1;
-        }
       }
+    }
+    let coralOceanVisible = false;
+    if (this.coralOceanGroup) {
+      coralOceanVisible = px > -40 && pz < 180 && Math.hypot(px, pz) >= 120;
+      this.coralOceanGroup.visible = coralOceanVisible;
+    }
+    if ((coralOceanVisible || coralCoastVisible) && this.coralCoastWaterTex) {
+      this.coralCoastWaterTex.offset.x = (this.coralCoastWaterTex.offset.x + dt * 0.011) % 1;
+      this.coralCoastWaterTex.offset.y = (this.coralCoastWaterTex.offset.y + dt * 0.011) % 1;
     }
     if (this.spireCoastRimGroup) {
       const scDist = Math.hypot(px - SPIRE_COAST_RIM_CENTER_X, pz - SPIRE_COAST_RIM_CENTER_Z);
-      const visible = scDist <= 560;
+      const visible = px > -40 && pz < 140 && Math.hypot(px, pz) >= 150;
       this.spireCoastRimGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.spireCoastRimGroup, scDist <= 380);
+        setStaticGroupShadows(this.spireCoastRimGroup, scDist <= 880);
         anyWaterfallVisible = true;
       }
     }
@@ -1929,24 +1997,34 @@ if (cliffBlend > 0.02) {
       }
     }
     if (this.duneForestGroup) {
-      const dfDist = Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z);
-      const vis = dfDist <= 320;
+      const vis = px >= -340 && px <= 540 && pz >= -1380 && pz <= -120;
       this.duneForestGroup.visible = vis;
-      if (vis) setStaticGroupShadows(this.duneForestGroup, dfDist <= 220);
+      if (vis) {
+        setStaticGroupShadows(
+          this.duneForestGroup,
+          px >= -220 && px <= 420 && pz >= -1260 && pz <= -200
+        );
+      }
     }
     if (this.duneDesertGroup) {
-      const ddDist = Math.hypot(px - DUNE_DESERT_CENTER_X, pz - DUNE_DESERT_CENTER_Z);
       // Keep colossal NW Dune Desert horizon Arch-Mesas visible across the sweeping dunes while turning off past fog!
-      const vis = ddDist <= 500;
+      const vis = px >= -1680 && px <= -80 && pz >= -1460 && pz <= 60;
       this.duneDesertGroup.visible = vis;
-      if (vis) setStaticGroupShadows(this.duneDesertGroup, ddDist <= 320);
+      if (vis) {
+        setStaticGroupShadows(
+          this.duneDesertGroup,
+          px >= -1520 && px <= -220 && pz >= -1300 && pz <= -80
+        );
+      }
     }
     if (this.rockyDesertGroup) {
-      const rdDist = Math.hypot(px - ROCKY_DESERT_CENTER_X, pz - ROCKY_DESERT_CENTER_Z);
-      const visible = rdDist <= 440;
+      const visible = px >= 120 && px <= 1650 && pz >= -680 && pz <= 1320;
       this.rockyDesertGroup.visible = visible;
       if (visible) {
-        setStaticGroupShadows(this.rockyDesertGroup, rdDist <= 320);
+        setStaticGroupShadows(
+          this.rockyDesertGroup,
+          px >= 190 && px <= 1560 && pz >= -580 && pz <= 1220
+        );
         if (this.rockyRiverTex) {
           this.rockyRiverTex.offset.y = (this.rockyRiverTex.offset.y - dt * 0.16 + 1) % 1;
         }
@@ -2053,43 +2131,155 @@ if (cliffBlend > 0.02) {
         }
       }
 
-      // Animate proximity-triggered Toxic Gas Spires (idle wisps -> thick billowing yellow-green corrosive gas clouds)
+      // Animate proximity-triggered BIO-09 Toxic Spore-Chimneys (opening head + swelling green sacs + dense cascading & ground-spreading fog!)
       for (const spire of chunk.toxicSpires) {
         const spDist = Math.hypot(spire.worldX - px, spire.worldZ - pz);
-        const targetErupt = spDist <= spire.triggerRadius ? 1 : 0;
-        const rate = targetErupt > spire.eruptAmount ? 2.4 : 1.05;
-        spire.eruptAmount += (targetErupt - spire.eruptAmount) * Math.min(1, dt * rate);
-        if (Math.abs(spire.eruptAmount - targetErupt) < 0.005) spire.eruptAmount = targetErupt;
-        spire.animTime += dt * (0.45 + spire.eruptAmount * 0.95);
-
-        spire.ventGlowMat.emissiveIntensity = 0.28 + spire.eruptAmount * 1.45;
-
-        if (!inView && spire.eruptAmount < 0.02) continue;
+        if (toxicSpireFog !== undefined) {
+          const auth = toxicSpireFog[spire.id];
+          const targetErupt = auth ? auth.eruptAmount : 0;
+          const targetSpread = auth ? auth.fogSpread01 : 0;
+          const syncRate = Math.min(1, dt * 8.0);
+          spire.eruptAmount += (targetErupt - spire.eruptAmount) * syncRate;
+          spire.fogSpread01 += (targetSpread - spire.fogSpread01) * syncRate;
+          if (Math.abs(spire.eruptAmount - targetErupt) < 0.002) spire.eruptAmount = targetErupt;
+          if (Math.abs(spire.fogSpread01 - targetSpread) < 0.002) spire.fogSpread01 = targetSpread;
+        } else {
+          const isTriggered = spDist <= spire.triggerRadius;
+          if (isTriggered) {
+            spire.eruptAmount = Math.min(1, spire.eruptAmount + dt * 0.68);
+            if (spire.eruptAmount > 0.22) {
+              const feed = Math.min(1, (spire.eruptAmount - 0.15) / 0.65);
+              spire.fogSpread01 = Math.min(1, spire.fogSpread01 + dt * 0.115 * feed);
+            }
+          } else {
+            spire.eruptAmount = Math.max(0, spire.eruptAmount - dt * 0.45);
+            spire.fogSpread01 = Math.max(0, spire.fogSpread01 - dt * 0.145);
+          }
+        }
 
         const e = spire.eruptAmount;
-        const spreadMax = spire.gasRadius * 0.72;
-        for (const puff of spire.puffs) {
-          const cycle = (spire.animTime * puff.speed + puff.phase) % 1;
-          const swirlAngle = puff.angle + cycle * (1.2 + e * 1.4) + Math.sin(spire.animTime + puff.phase * 6) * 0.28;
+        const spread = spire.fogSpread01;
+        const activeFog = e > 0.01 || spread > 0.01;
 
-          // Idle: narrow pale wisps hovering near vents; Erupting: thick billowing cloud blanketing the marsh!
-          const radius = (0.65 + cycle * 1.15) * (1 - e) + (1.2 + cycle * spreadMax * puff.radialFrac) * e;
-          const heightY =
-            (2.2 + cycle * 3.6) * spire.scale * (1 - e) +
-            (0.9 + cycle * puff.riseH + Math.sin(cycle * Math.PI) * 1.1) * e;
+        if (!inView && !activeFog) {
+          continue;
+        }
 
-          puff.sprite.position.set(
-            spire.worldX + Math.cos(swirlAngle) * radius,
-            spire.worldY + heightY,
-            spire.worldZ + Math.sin(swirlAngle) * radius
-          );
+        spire.animTime += dt * (0.75 + e * 0.65);
 
-          const scaleMul = (0.38 + cycle * 0.34) * (1 - e) + (0.72 + Math.sin(cycle * Math.PI) * 0.78) * e;
-          const s = puff.baseScale * scaleMul;
-          puff.sprite.scale.set(s, s * 0.78, 1);
+        // Animate segmented BIO-09 rig (idle respiration within 95m or whenever erupting)
+        if (spDist <= 95 || e > 0.01) {
+          applyToxicSpireLiveState(spire.rig, {
+            eruptAmount: e,
+            animTimeSec: spire.animTime,
+            phaseOffset: spire.phaseOffset,
+            showGasPlume: false,
+          });
+        }
 
-          const envelope = Math.sin(cycle * Math.PI);
-          puff.mat.opacity = envelope * (0.16 * (1 - e) + 0.56 * e);
+        // Layer 1: Dense heavy gas billowing from the top anemone mouth and cascading down toward the ground
+        const mouthBaseY = spire.worldY + 4.75 * spire.scale;
+        for (let i = 0; i < spire.mouthPuffs.length; i++) {
+          const mp = spire.mouthPuffs[i];
+          if (e < 0.04 && i >= 3) {
+            mp.sprite.visible = false;
+            continue;
+          }
+          mp.sprite.visible = true;
+          const rate = mp.speed * (0.45 + e * 0.85);
+          const c = (spire.animTime * rate + mp.phase) % 1;
+          const swirl = mp.angle + c * (0.9 + e * 0.7) + Math.sin(spire.animTime * 0.7 + i) * 0.22;
+
+          if (e < 0.04) {
+            // Subtle dormant wisp curling lazily right above closed bud
+            const wr = 0.25 + c * 0.75;
+            mp.sprite.position.set(
+              spire.worldX + Math.cos(swirl) * wr,
+              mouthBaseY + 0.5 + c * 1.45,
+              spire.worldZ + Math.sin(swirl) * wr
+            );
+            const ws = (1.1 + c * 0.9) * spire.scale;
+            mp.sprite.scale.set(ws, ws * 0.86, 1);
+            mp.mat.opacity = Math.sin(c * Math.PI) * 0.13;
+          } else {
+            // Heavy gas arches gently up from the open mouth (c: 0..0.32), then sinks heavily onto the ground (0.32..1.0)!
+            const outR = (0.28 + Math.pow(c, 0.82) * mp.spreadDist * (0.55 + spread * 0.65)) * spire.scale;
+            const wx = spire.worldX + Math.cos(swirl) * outR;
+            const wz = spire.worldZ + Math.sin(swirl) * outR;
+            const groundY = getTerrainHeight(wx, wz);
+            const riseArc = Math.sin(Math.min(1, c / 0.42) * Math.PI * 0.5) * 1.35 * spire.scale;
+            const fallT = Math.max(0, (c - 0.24) / 0.76);
+            const settleEase = fallT * fallT * (3 - 2 * fallT);
+            const wy = (mouthBaseY + riseArc) * (1 - settleEase) + (groundY + 1.15) * settleEase;
+
+            mp.sprite.position.set(wx, wy, wz);
+            const sc = mp.baseScale * (0.46 + c * 0.95) * (0.65 + e * 0.45);
+            mp.sprite.scale.set(sc * (1 + settleEase * 0.28), sc * (0.92 - settleEase * 0.2), 1);
+            mp.mat.opacity = Math.sin(c * Math.PI) * (0.14 + e * 0.48);
+          }
+        }
+
+        // Layer 2: Dense chartreuse gas venting directly from all 8 swollen green spore sacs & sinking onto the ground
+        const showSacs = e > 0.1;
+        for (let i = 0; i < spire.sacPuffs.length; i++) {
+          const spPuff = spire.sacPuffs[i];
+          if (!showSacs) {
+            spPuff.sprite.visible = false;
+            continue;
+          }
+          spPuff.sprite.visible = true;
+          const sacVis = Math.min(1, (e - 0.1) / 0.35);
+          const sacScaleZ = spire.rig.sporeSacs[spPuff.sacIndex]?.sacGroup.scale.z ?? 1.0;
+          const sacPulseBoost = 0.85 + Math.max(0, sacScaleZ - 0.86) * 0.95;
+          const c = (spire.animTime * spPuff.speed * (0.65 + e * 0.65) + spPuff.phase) % 1;
+
+          const outDist = (0.12 + Math.pow(c, 0.78) * 2.85 * (0.65 + spread * 0.55)) * spire.scale;
+          const lateralWobble = Math.sin(spire.animTime * 1.4 + spPuff.phase * 9) * 0.28 * c;
+          const wx = spPuff.originX + spPuff.outX * outDist - spPuff.outZ * lateralWobble;
+          const wz = spPuff.originZ + spPuff.outZ * outDist + spPuff.outX * lateralWobble;
+          const groundY = getTerrainHeight(wx, wz);
+
+          // Heavy gas pours out of the sac and sinks steadily downward into the ground fog carpet!
+          const sinkT = c * c * (3 - 2 * c);
+          const wy = spPuff.originY * (1 - sinkT) + (groundY + 0.88) * sinkT;
+
+          spPuff.sprite.position.set(wx, wy, wz);
+          const sc = spPuff.baseScale * (0.42 + c * 0.92) * sacPulseBoost;
+          spPuff.sprite.scale.set(sc * (1 + sinkT * 0.32), sc * (0.9 - sinkT * 0.2), 1);
+          spPuff.mat.opacity = Math.min(0.62, Math.sin(c * Math.PI) * 0.52 * sacVis * sacPulseBoost);
+        }
+
+        // Layer 3: Thick terrain-hugging ground fog blanket creeping slowly outward (2.4m -> full gasRadius)
+        const curRadius = computeToxicSpireFogRadius(spire.gasRadius, spread);
+        const showGround = curRadius > 0.1 && spread > 0.02;
+        for (let i = 0; i < spire.groundPuffs.length; i++) {
+          const gp = spire.groundPuffs[i];
+          if (!showGround) {
+            gp.sprite.visible = false;
+            continue;
+          }
+          const ringVis = Math.max(0, Math.min(1, (spread - gp.revealStart) / 0.28));
+          if (ringVis <= 0.01) {
+            gp.sprite.visible = false;
+            continue;
+          }
+          gp.sprite.visible = true;
+
+          const swirl = gp.angle + spire.animTime * gp.swirlSpeed;
+          const radialBreath = 1 + Math.sin(spire.animTime * 0.85 + gp.phase * 6.28) * 0.06;
+          const distR = curRadius * gp.radialFrac * radialBreath;
+          const wx = spire.worldX + Math.cos(swirl) * distR;
+          const wz = spire.worldZ + Math.sin(swirl) * distR;
+          const groundY = getTerrainHeight(wx, wz);
+          const bob = Math.sin(spire.animTime * 0.72 + gp.phase * 6.28) * 0.18;
+
+          gp.sprite.position.set(wx, groundY + gp.heightOffset * (0.65 + 0.35 * spread) + bob, wz);
+
+          // Flattened wide billowing banks so it reads unmistakably as heavy ground-settling fog!
+          const sc = gp.baseScale * (0.58 + 0.48 * ringVis) * (0.78 + 0.26 * spread);
+          gp.sprite.scale.set(sc * 1.36, sc * 0.72, 1);
+          const shimmer = 0.88 + 0.12 * Math.sin(spire.animTime * 1.1 + gp.phase * 12);
+          gp.mat.opacity = Math.min(0.72, gp.baseOpacity * ringVis * (0.52 + 0.48 * spread) * shimmer);
         }
       }
 
@@ -2200,21 +2390,24 @@ if (cliffBlend > 0.02) {
     if (
       this.titanColossiGroup &&
       this.titanColossiGroup.visible &&
-      Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z) <= maxRange + 175
+      Math.hypot(px - TITAN_FOREST_CENTER_X, pz - TITAN_FOREST_CENTER_Z) <= maxRange + 410
     ) {
       out.push(this.titanColossiGroup);
     }
     if (
       this.spireCliffsGroup &&
       this.spireCliffsGroup.visible &&
-      Math.hypot(px - SPIRE_CLIFFS_CENTER_X, pz - SPIRE_CLIFFS_CENTER_Z) <= maxRange + 195
+      px >= -1100 - maxRange &&
+      px <= -320 + maxRange &&
+      pz >= -340 - maxRange &&
+      pz <= 420 + maxRange
     ) {
       out.push(this.spireCliffsGroup);
     }
     if (
       this.blueCraterGroup &&
       this.blueCraterGroup.visible &&
-      Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z) <= maxRange + 195
+      Math.hypot(px - BLUE_CRATER_CENTER_X, pz - BLUE_CRATER_CENTER_Z) <= maxRange + 265
     ) {
       out.push(this.blueCraterGroup);
     }
@@ -2228,42 +2421,54 @@ if (cliffBlend > 0.02) {
     if (
       this.lakeForestGroup &&
       this.lakeForestGroup.visible &&
-      Math.hypot(px - LAKE_FOREST_CENTER_X, pz - LAKE_FOREST_CENTER_Z) <= maxRange + 210
+      px >= -520 - maxRange &&
+      px <= -140 + maxRange &&
+      pz >= 360 - maxRange &&
+      pz <= 1120 + maxRange
     ) {
       out.push(this.lakeForestGroup);
     }
     if (
       this.coralCoastGroup &&
       this.coralCoastGroup.visible &&
-      Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z) <= maxRange + 280
+      Math.hypot(px - CORAL_COAST_CENTER_X, pz - CORAL_COAST_CENTER_Z) <= maxRange + 920
     ) {
       out.push(this.coralCoastGroup);
     }
     if (
       this.spireCoastRimGroup &&
       this.spireCoastRimGroup.visible &&
-      Math.hypot(px - SPIRE_COAST_RIM_CENTER_X, pz - SPIRE_COAST_RIM_CENTER_Z) <= maxRange + 360
+      Math.hypot(px - SPIRE_COAST_RIM_CENTER_X, pz - SPIRE_COAST_RIM_CENTER_Z) <= maxRange + 1020
     ) {
       out.push(this.spireCoastRimGroup);
     }
     if (
       this.duneForestGroup &&
       this.duneForestGroup.visible &&
-      Math.hypot(px - DUNE_FOREST_CENTER_X, pz - DUNE_FOREST_CENTER_Z) <= maxRange + 240
+      px >= -60 - maxRange &&
+      px <= 280 + maxRange &&
+      pz >= -1140 - maxRange &&
+      pz <= -300 + maxRange
     ) {
       out.push(this.duneForestGroup);
     }
     if (
       this.duneDesertGroup &&
       this.duneDesertGroup.visible &&
-      Math.hypot(px - DUNE_DESERT_CENTER_X, pz - DUNE_DESERT_CENTER_Z) <= maxRange + 340
+      px >= -1360 - maxRange &&
+      px <= -360 + maxRange &&
+      pz >= -1120 - maxRange &&
+      pz <= -200 + maxRange
     ) {
       out.push(this.duneDesertGroup);
     }
     if (
       this.rockyDesertGroup &&
       this.rockyDesertGroup.visible &&
-      Math.hypot(px - ROCKY_DESERT_CENTER_X, pz - ROCKY_DESERT_CENTER_Z) <= maxRange + 340
+      px >= 180 - maxRange &&
+      px <= 1520 + maxRange &&
+      pz >= -520 - maxRange &&
+      pz <= 1180 + maxRange
     ) {
       out.push(this.rockyDesertGroup);
     }
@@ -2300,7 +2505,7 @@ if (cliffBlend > 0.02) {
         }
 
         this.scratchBox.set(
-          this.scratchMin.set(cx * CHUNK_SIZE - 2, -6, cz * CHUNK_SIZE - 2),
+          this.scratchMin.set(cx * CHUNK_SIZE - 2, -22, cz * CHUNK_SIZE - 2),
           this.scratchMax.set((cx + 1) * CHUNK_SIZE + 2, 118, (cz + 1) * CHUNK_SIZE + 2)
         );
         const inView = frustum.intersectsBox(this.scratchBox);
@@ -2412,8 +2617,8 @@ if (cliffBlend > 0.02) {
       normals[i * 3 + 1] = invLen;
       normals[i * 3 + 2] = -dhdz * invLen;
 
-      // Smooth biome-blended base turf color
-      const bw = getBiomeWeights(wx, wz);
+      // Smooth biome-blended base turf color (zero-allocation hot path)
+      const bw = getBiomeWeightsInto(wx, wz, this.terrainBwScratch);
       tmp.setRGB(
         colStarter.r * bw.starter_meadow +
           colBasalt.r * bw.basalt_ridge +
@@ -2479,18 +2684,22 @@ if (cliffBlend > 0.02) {
       if (bw.spire_cliffs > 0.08) {
         const slopeMag = Math.hypot(dhdx, dhdz);
         if (slopeMag > 0.38) {
-          // Sheer rock cliff walls: dramatic dark craggy charcoal on steep escarpment drops & western massif (Images 2 & 3!)
+          // Sheer rock cliff walls: dramatic dark craggy charcoal on steep escarpment drops & east face
           const cliffWallT = Math.min(0.98, (slopeMag - 0.38) * 1.15) * Math.min(1, bw.spire_cliffs * 1.6);
-          const isSheerEscarpment = slopeMag > 0.88 || wx < -410 || wx > -278;
+          const isSheerEscarpment = slopeMag > 0.88 || wx > SPIRE_CLIFFS_CENTER_X + 77;
           tmp.lerp(isSheerEscarpment ? this.colSpireCliffCharcoal : this.colSpireCliffOlive, cliffWallT);
         } else if (wy < 2.8 || (wy > 23.0 && wy < 26.8)) {
           // Warm sandy canyon floor & reflective waterfall pool shores (both lowland & elevated 24.5m canyon floor)
           const sandT = (wy < 2.8 ? 1 - wy / 2.8 : 1 - Math.abs(wy - 24.8) / 2.0) * bw.spire_cliffs * 0.68;
           tmp.lerp(this.colSpireSand, Math.max(0, sandT));
         } else if (wy > 38) {
-          // Patchy sunlit mossy grass clinging to flat elevated highland tabletops
+          // Patchy sunlit mossy grass clinging to flat elevated highland tabletops, transitioning to crimson Red Forest moss in SW lobe
           const mossPatch = 0.5 + 0.5 * Math.sin(wx * 0.08 + wz * 0.07) * Math.cos(wx * 0.05 - wz * 0.09);
           tmp.lerp(this.colSpireMoss, mossPatch * 0.62 * bw.spire_cliffs);
+          if (wz > 55) {
+            const redMossT = Math.max(0, Math.min(1, (wz - 55) / 170)) * 0.58 * bw.spire_cliffs;
+            tmp.lerp(this.colRedForestFloor, redMossT * (0.45 + 0.55 * mossPatch));
+          }
         }
       }
 
@@ -2610,8 +2819,9 @@ if (cliffBlend > 0.02) {
       // Southeast Pale-Sand Rocky Desert: cool slate-blue stream beds & weathered blue-grey rocky cliff ledges!
       if (bw.rocky_desert > 0.12) {
         const slopeMag = Math.hypot(dhdx, dhdz);
-        if (wy < ROCKY_RIVER_WATER_Y - 0.05) {
-          const bedT = Math.min(1, (ROCKY_RIVER_WATER_Y - wy) / 0.85) * bw.rocky_desert;
+        const rwY = getRockyRiverWaterYAt(wz);
+        if (wy < rwY - 0.05) {
+          const bedT = Math.min(1, (rwY - wy) / 0.85) * bw.rocky_desert;
           tmp.lerp(this.colRockyRiverbed, bedT);
         } else if (slopeMag > 0.34) {
           const stoneT = Math.min(0.92, (slopeMag - 0.34) * 1.3) * bw.rocky_desert;
@@ -2639,7 +2849,7 @@ if (cliffBlend > 0.02) {
         0,
         1 -
           bw.spire_cliffs * 0.96 -
-          bw.blue_crater * 0.78 -
+          bw.blue_crater * 0.88 -
           bw.red_forest * 0.96 -
           bw.lake_forest * 0.78 -
           bw.coral_coast * 0.82 -
@@ -3741,9 +3951,14 @@ if (cliffBlend > 0.02) {
       const lotusMatrices: THREE.Matrix4[] = [];
 
       for (const p of content.marshPools) {
-        const y = getTerrainHeight(p.x, p.z);
+        const poolIdx = MARSH_POOLS.indexOf(p);
+        const isDeep = poolIdx >= 0 && isDeepStillMarshPool(poolIdx);
+        const y = isDeep ? 0.0 : getTerrainHeight(p.x, p.z);
         const isToxicSwamp = p.variant === 'toxic_marsh';
-        const bank = new THREE.Mesh(this.bankGeo, isToxicSwamp ? this.swampBankMat : this.bankMat);
+        const bank = new THREE.Mesh(
+          isDeep ? this.bankRingGeo : this.bankGeo,
+          isToxicSwamp ? this.swampBankMat : this.bankMat
+        );
         bank.rotation.y = -p.rot;
         bank.scale.set(p.rx + (isToxicSwamp ? 2.1 : 0.9), 1, p.rz + (isToxicSwamp ? 2.1 : 0.9));
         bank.position.set(p.x, y + 0.012, p.z);
@@ -3850,14 +4065,14 @@ if (cliffBlend > 0.02) {
       });
     }
 
-    // --- Blighted Gas Marsh Toxic Gas Spires (pitted bulbous chimneys + proximity billowing toxic gas clouds) ---
+    // --- Blighted Gas Marsh Toxic Spore-Chimneys (`BIO-09` organic animated spires + dense spreading ground fog) ---
     const toxicSpires: AnimatedToxicSpire[] = [];
     for (const sp of content.toxicSpires) {
-      const { group, anim, mats } = this.buildToxicSpire(sp);
+      const { group, anim, disposables: spireDisp } = this.buildToxicSpire(sp);
       macroGroup.add(group);
       ziplineSurfaces.push(group);
       toxicSpires.push(anim);
-      for (const m of mats) disposables.push(m);
+      for (const d of spireDisp) disposables.push(d);
     }
 
     // --- Northern UESC Sector 07 Forward Base: Hero Structures, Colorful Shipping Containers, Blast Walls & Smoke Flares ---
@@ -5113,26 +5328,30 @@ if (cliffBlend > 0.02) {
     return { macro, detail };
   }
 
-  /** Creates a soft multi-lobe radial toxic chartreuse gas puff sprite texture (allocated once). */
+  /** Creates a lush, dense, multi-lobed volumetric toxic miasma fog cloud texture (allocated once). */
   private createToxicGasCloudTexture(): THREE.CanvasTexture {
-    const size = 128;
+    const size = 256;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, size, size);
 
-    const lobes: Array<[number, number, number, string]> = [
-      [64, 64, 56, 'rgba(182, 224, 46, 0.68)'],
-      [48, 54, 38, 'rgba(204, 236, 62, 0.52)'],
-      [80, 58, 36, 'rgba(154, 198, 34, 0.48)'],
-      [62, 78, 36, 'rgba(138, 184, 30, 0.42)'],
+    // Rich layered soft fog lobes (thick chartreuse-olive core feathering seamlessly to 0 at edges!)
+    const lobes: Array<[number, number, number, string, string]> = [
+      [128, 128, 114, 'rgba(196, 238, 62, 0.88)', 'rgba(140, 192, 32, 0.42)'],
+      [94, 112, 82, 'rgba(218, 250, 88, 0.74)', 'rgba(154, 206, 38, 0.34)'],
+      [162, 118, 80, 'rgba(168, 214, 42, 0.72)', 'rgba(124, 174, 28, 0.32)'],
+      [124, 156, 78, 'rgba(148, 198, 34, 0.68)', 'rgba(112, 160, 24, 0.28)'],
+      [104, 148, 64, 'rgba(182, 226, 48, 0.56)', 'rgba(128, 178, 30, 0.24)'],
+      [154, 150, 62, 'rgba(176, 222, 46, 0.54)', 'rgba(122, 172, 28, 0.22)'],
     ];
-    for (const [cx, cy, r, col] of lobes) {
-      const g = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
-      g.addColorStop(0, col);
-      g.addColorStop(0.55, 'rgba(156, 202, 36, 0.24)');
-      g.addColorStop(1, 'rgba(130, 174, 26, 0)');
+    for (const [cx, cy, r, coreCol, midCol] of lobes) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.06, cx, cy, r);
+      g.addColorStop(0.0, coreCol);
+      g.addColorStop(0.48, midCol);
+      g.addColorStop(0.82, 'rgba(116, 164, 26, 0.08)');
+      g.addColorStop(1.0, 'rgba(104, 150, 24, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -5140,126 +5359,189 @@ if (cliffBlend > 0.02) {
     }
 
     const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
   }
 
   /**
-   * Builds a pale pitted bulbous Toxic Gas Spire chimney with proximity-triggered billowing yellow-green gas clouds.
+   * Builds a segmented organic BIO-09 Toxic Spore-Chimney with 3-layer dense heavy miasma fog:
+   *  1. Top anemone crown mouth cascading plumes (8 sprites)
+   *  2. Green spore-sac vent streams anchored directly to all 8 trunk sacs (8 sprites)
+   *  3. Slowly settling & outward-spreading terrain-hugging dense ground fog blanket (16 sprites)
    */
   private buildToxicSpire(sp: ToxicSpireDef): {
     group: THREE.Group;
     anim: AnimatedToxicSpire;
-    mats: THREE.Material[];
+    disposables: Array<THREE.BufferGeometry | THREE.Material>;
   } {
     const group = new THREE.Group();
     const y = getTerrainHeight(sp.x, sp.z);
-    const spireBody = new THREE.Group();
-    spireBody.position.set(sp.x, y, sp.z);
-    spireBody.rotation.y = sp.rotY;
-    spireBody.scale.setScalar(sp.scale);
-    group.add(spireBody);
 
-    const ventGlowMat = new THREE.MeshStandardMaterial({
-      color: '#c8f038',
-      emissive: '#a8de22',
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
+    // Instantiate our segmented organic BIO-09 Toxic Spore-Chimney (marsh palette)
+    const rig = createToxicSpireMesh({
+      pose: 'dormant',
+      variant: 'marsh',
+      scale: sp.scale,
+      includeGroundPatch: false,
+      includeScaleRunner: false,
+      showGasPlume: false,
+      castShadows: true,
     });
-    const mats: THREE.Material[] = [ventGlowMat];
+    rig.root.position.set(sp.x, y - 0.04, sp.z);
+    rig.root.rotation.y = sp.rotY;
+    group.add(rig.root);
 
-    // 1. Broad perforated bulbous stone skirt at base
-    const baseLobe = new THREE.Mesh(new THREE.DodecahedronGeometry(1.92, 1), this.toxicSpireBaseMat);
-    baseLobe.scale.set(1.06, 0.86, 1.02);
-    baseLobe.position.y = 1.1;
-    baseLobe.castShadow = true;
-    baseLobe.receiveShadow = true;
-    spireBody.add(baseLobe);
+    // Collect per-instance geometries & materials for clean chunk disposal (cached CanvasTextures remain untouched!)
+    const dispSet = new Set<THREE.BufferGeometry | THREE.Material>();
+    rig.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        if (mesh.geometry) dispSet.add(mesh.geometry);
+        if (Array.isArray(mesh.material)) {
+          for (const m of mesh.material) dispSet.add(m);
+        } else if (mesh.material) {
+          dispSet.add(mesh.material);
+        }
+      }
+      const spr = obj as THREE.Sprite;
+      if (spr.isSprite && spr.material) {
+        dispSet.add(spr.material);
+      }
+    });
 
-    // 2. Stacked knobby pale-limestone chimney lobes tapering upward (matches photo silhouette!)
-    const lobes: Array<[number, number, number, number, number]> = [
-      [0.08, 2.45, -0.06, 1.38, 1.05],
-      [-0.08, 3.78, 0.06, 1.04, 1.08],
-      [0.05, 4.92, -0.04, 0.78, 1.06],
-      [0.0, 5.82, 0.0, 0.56, 1.18],
-    ];
-    for (const [lx, ly, lz, lr, sy] of lobes) {
-      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(lr, 1), this.toxicSpireRockMat);
-      m.position.set(lx, ly, lz);
-      m.scale.set(1, sy, 1);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      spireBody.add(m);
-    }
+    // Compute exact world-space positions & outward unit vectors for all 8 green spore sacs
+    rig.root.updateMatrixWorld(true);
+    const tmpSacWorld = new THREE.Vector3();
 
-    // 3. Dark recessed gas vent pores & inner acid-yellow glowing nozzles studded around base & neck
+    // Layer 1: 8 Top Crown Mouth Cascading Plume Sprites
+    const mouthPuffs: AnimatedToxicSpire['mouthPuffs'] = [];
     for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + (i % 2) * 0.25;
-      const tier = i < 5 ? 0 : 1;
-      const r = tier === 0 ? 1.72 : 1.02;
-      const py = tier === 0 ? 1.15 + (i % 2) * 0.45 : 3.35 + (i % 3) * 0.55;
-
-      const pore = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.35, 7), this.toxicSpirePoreMat);
-      pore.position.set(Math.cos(a) * r, py, Math.sin(a) * r);
-      pore.rotation.z = -Math.cos(a) * 1.15;
-      pore.rotation.x = Math.sin(a) * 1.15;
-      spireBody.add(pore);
-
-      const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 5), ventGlowMat);
-      core.position.set(Math.cos(a) * (r - 0.08), py, Math.sin(a) * (r - 0.08));
-      spireBody.add(core);
-    }
-
-    // Crown vent nozzle at spire peak
-    const topVent = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.28, 7), this.toxicSpirePoreMat);
-    topVent.position.y = 6.38;
-    spireBody.add(topVent);
-    const topGlow = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 5), ventGlowMat);
-    topGlow.position.y = 6.32;
-    spireBody.add(topGlow);
-
-    // 4. 12 Layered Billowing Toxic Yellow-Green Gas Cloud Sprites (world-positioned in macroGroup)
-    const puffs: AnimatedToxicSpire['puffs'] = [];
-    const puffCount = 12;
-    for (let i = 0; i < puffCount; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.toxicGasCloudTex,
-        color: i % 3 === 0 ? '#d8f54c' : '#a8d428',
+        color: i % 2 === 0 ? '#d8ff4c' : '#b2e428',
         transparent: true,
-        opacity: 0.12,
+        opacity: 0.0,
         depthWrite: false,
       });
-      mats.push(mat);
+      dispSet.add(mat);
       const sprite = new THREE.Sprite(mat);
-      sprite.position.set(sp.x, y + 2.5, sp.z);
-      sprite.scale.set(2.4, 2.0, 1);
+      sprite.position.set(sp.x, y + 4.8 * sp.scale, sp.z);
+      sprite.scale.set(2.0 * sp.scale, 1.8 * sp.scale, 1);
+      sprite.visible = i < 3;
       group.add(sprite);
-
-      puffs.push({
+      mouthPuffs.push({
         sprite,
         mat,
-        angle: (i / puffCount) * Math.PI * 2 + (i % 3) * 0.4,
-        radialFrac: 0.42 + ((i * 37) % 100) / 145,
-        phase: i / puffCount,
-        speed: 0.24 + (i % 4) * 0.055,
-        baseScale: (5.8 + (i % 4) * 1.45) * sp.scale,
-        riseH: 2.2 + (i % 4) * 1.35,
+        angle: (i / 8) * Math.PI * 2 + sp.rotY,
+        phase: i / 8,
+        speed: 0.25 + (i % 3) * 0.045,
+        baseScale: (3.2 + (i % 3) * 0.55) * sp.scale,
+        spreadDist: 3.1 + (i % 3) * 0.85,
       });
+    }
+
+    // Layer 2: 8 Spore-Sac Vent Stream Sprites (1 anchored directly on each glowing green spore sac!)
+    const sacPuffs: AnimatedToxicSpire['sacPuffs'] = [];
+    for (let i = 0; i < rig.sporeSacs.length; i++) {
+      const sac = rig.sporeSacs[i];
+      sac.pivot.getWorldPosition(tmpSacWorld);
+      const dx = tmpSacWorld.x - sp.x;
+      const dz = tmpSacWorld.z - sp.z;
+      const dLen = Math.hypot(dx, dz) || 1;
+      const outX = dx / dLen;
+      const outZ = dz / dLen;
+
+      const mat = new THREE.SpriteMaterial({
+        map: this.toxicGasCloudTex,
+        color: i % 2 === 0 ? '#c8f538' : '#a8dc24',
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+      });
+      dispSet.add(mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.copy(tmpSacWorld);
+      sprite.scale.set(1.6 * sp.scale, 1.4 * sp.scale, 1);
+      sprite.visible = false;
+      group.add(sprite);
+      sacPuffs.push({
+        sprite,
+        mat,
+        sacIndex: i,
+        originX: tmpSacWorld.x,
+        originY: tmpSacWorld.y,
+        originZ: tmpSacWorld.z,
+        outX,
+        outZ,
+        phase: ((i * 0.37) % 1 + 1) % 1,
+        speed: 0.32 + (i % 3) * 0.055,
+        baseScale: (2.8 + (i % 3) * 0.42) * sp.scale,
+      });
+    }
+
+    // Layer 3: 16 Large Overlapping Ground-Settling Dense Fog Bank Sprites (3 concentric creeping rings!)
+    const groundPuffs: AnimatedToxicSpire['groundPuffs'] = [];
+    const ringSpecs: Array<{ count: number; rMin: number; rMax: number; reveal: number; sc: number; op: number; h: number }> = [
+      // Inner pooling core around roots & dripping sacs (reveals immediately as gas settles!)
+      { count: 5, rMin: 0.16, rMax: 0.38, reveal: 0.02, sc: 5.8, op: 0.62, h: 1.25 },
+      // Mid dense fog carpet creeping outward across the marsh
+      { count: 5, rMin: 0.42, rMax: 0.7, reveal: 0.22, sc: 6.9, op: 0.56, h: 1.38 },
+      // Outer creeping heavy fog wall marking the expanding toxic hazard frontier
+      { count: 6, rMin: 0.72, rMax: 0.96, reveal: 0.48, sc: 7.8, op: 0.48, h: 1.42 },
+    ];
+    let gpIdx = 0;
+    for (const rs of ringSpecs) {
+      for (let j = 0; j < rs.count; j++) {
+        const frac = j / rs.count;
+        const mat = new THREE.SpriteMaterial({
+          map: this.toxicGasCloudTex,
+          color: gpIdx % 3 === 0 ? '#c4ee3a' : gpIdx % 3 === 1 ? '#9ed424' : '#7cb820',
+          transparent: true,
+          opacity: 0.0,
+          depthWrite: false,
+        });
+        dispSet.add(mat);
+        const sprite = new THREE.Sprite(mat);
+        sprite.position.set(sp.x, y + rs.h, sp.z);
+        sprite.scale.set(rs.sc * 1.35, rs.sc * 0.72, 1);
+        sprite.visible = false;
+        group.add(sprite);
+        groundPuffs.push({
+          sprite,
+          mat,
+          angle: frac * Math.PI * 2 + rs.reveal * 2.1 + sp.rotY,
+          radialFrac: rs.rMin + ((gpIdx * 37) % 100) / 100 * (rs.rMax - rs.rMin),
+          revealStart: rs.reveal + (j % 2) * 0.07,
+          phase: ((gpIdx * 0.29) % 1 + 1) % 1,
+          swirlSpeed: (gpIdx % 2 === 0 ? 1 : -1) * (0.065 + (gpIdx % 3) * 0.022),
+          baseScale: (rs.sc + (gpIdx % 3) * 0.65) * Math.min(1.22, 0.85 + sp.scale * 0.2),
+          heightOffset: rs.h + (gpIdx % 3) * 0.22,
+          baseOpacity: rs.op,
+        });
+        gpIdx++;
+      }
     }
 
     return {
       group,
-      mats,
+      disposables: Array.from(dispSet),
       anim: {
+        id: sp.id,
         worldX: sp.x,
         worldY: y,
         worldZ: sp.z,
+        rotY: sp.rotY,
         scale: sp.scale,
         triggerRadius: sp.triggerRadius,
         gasRadius: sp.gasRadius,
-        ventGlowMat,
-        puffs,
+        phaseOffset: ((sp.x * 0.13 + sp.z * 0.17) % 6.28 + 6.28) % 6.28,
+        rig,
+        mouthPuffs,
+        sacPuffs,
+        groundPuffs,
         eruptAmount: 0,
+        fogSpread01: 0,
         animTime: (sp.x * 0.13 + sp.z * 0.17) % 10,
       },
     };
@@ -9177,7 +9459,7 @@ if (cliffBlend > 0.02) {
       }
     }
 
-    // 2. 5 Walkable Natural Weathered-Limestone Canyon Skybridges (Image 1 center bridge!)
+    // 2. 10 Walkable Natural Weathered-Limestone Canyon Skybridges (Image 1 center bridge!)
     for (const cb of CLIFF_BRIDGES) {
       const bridge = new THREE.Group();
       bridge.position.set(cb.x, cb.deckY, cb.z);
@@ -9211,6 +9493,18 @@ if (cliffBlend > 0.02) {
         haunch.rotation.z = endSign * 0.24;
         haunch.castShadow = true;
         bridge.add(haunch);
+      }
+
+      // Stepped natural limestone threshold slabs when a headland rim sits slightly below the level deck
+      for (const st of getCliffBridgeEndSteps(cb)) {
+        const stepMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(st.length, st.height, st.width),
+          bridgeTopMat
+        );
+        stepMesh.position.set(st.localX, st.topY - cb.deckY - st.height * 0.5, 0);
+        stepMesh.castShadow = true;
+        stepMesh.receiveShadow = true;
+        bridge.add(stepMesh);
       }
 
       // Warm sandy dust clearing patch on top of the pale limestone bridge (Image 1 detail!)
@@ -9478,10 +9772,10 @@ if (cliffBlend > 0.02) {
     const group = new THREE.Group();
     const rand = createSeededRandom(9147);
 
-    // 1. Vast Organic Deep Sapphire-Cobalt Crater Lake Water Surface (y = BLUE_CRATER_WATER_Y = 2.4m!)
+    // 1. Vast Organic Deep Sapphire-Cobalt Crater Lake Water Surface (y = BLUE_CRATER_WATER_Y = -6.0m!)
     this.blueCraterWaterTex = this.createBlueCraterWaterTexture();
     const lakeShape = new THREE.Shape();
-    const lakeSegs = 64;
+    const lakeSegs = 80;
     for (let i = 0; i <= lakeSegs; i++) {
       const ang = (i / lakeSegs) * Math.PI * 2;
       const r = getBlueCraterLakeRadius(ang) + 9.5; // Tuck cleanly beneath gentle sandy beaches with zero edge seams!
@@ -9502,7 +9796,7 @@ if (cliffBlend > 0.02) {
       roughness: 0.11,
       metalness: 0.4,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.74,
       side: THREE.DoubleSide,
     });
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
@@ -9519,9 +9813,13 @@ if (cliffBlend > 0.02) {
       transparent: true,
       opacity: 0.55,
     });
-    const shoalFoam = new THREE.Mesh(new THREE.RingGeometry(10.5, 12.6, 24), shoalFoamMat);
+    const shoalFoam = new THREE.Mesh(new THREE.RingGeometry(13.5, 16.2, 28), shoalFoamMat);
     shoalFoam.rotation.x = -Math.PI * 0.5;
-    shoalFoam.position.set(BLUE_CRATER_CENTER_X + 16, BLUE_CRATER_WATER_Y + 0.06, BLUE_CRATER_CENTER_Z + 12);
+    shoalFoam.position.set(
+      BLUE_CRATER_CENTER_X + BLUE_CRATER_SHOAL_OFFSET_X,
+      BLUE_CRATER_WATER_Y + 0.06,
+      BLUE_CRATER_CENTER_Z + BLUE_CRATER_SHOAL_OFFSET_Z
+    );
     group.add(shoalFoam);
 
     // 2. 19 Raised Cantilevered Sedimentary Shale Platforms & Mushroom-Shale Skyline Towers (Images 1 & 2!)
@@ -9940,12 +10238,12 @@ if (cliffBlend > 0.02) {
     this.lakeForestWaterTex = this.createLakeForestWaterTexture();
     const leftPts: Array<[number, number]> = [];
     const rightPts: Array<[number, number]> = [];
-    const steps = 40;
+    const steps = 64;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const z = LAKE_FOREST_CENTER_Z - 94 + t * 188;
+      const z = LAKE_FOREST_CENTER_Z - LAKE_FOREST_LAKE_HALF_LEN + t * (LAKE_FOREST_LAKE_HALF_LEN * 2);
       const axisX = getLakeForestAxisX(z);
-      const w = getLakeForestHalfWidth(z) + 5.8; // Tuck seamlessly under sandy shorelines!
+      const w = getLakeForestHalfWidth(z) + 6.5; // Tuck seamlessly under sandy shorelines!
       leftPts.push([axisX - w, z]);
       rightPts.push([axisX + w, z]);
     }
@@ -9973,7 +10271,7 @@ if (cliffBlend > 0.02) {
       roughness: 0.09,
       metalness: 0.42,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.74,
       side: THREE.DoubleSide,
     });
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
@@ -10082,19 +10380,29 @@ if (cliffBlend > 0.02) {
       this.registerWaterfallMistPlume(group, impactX, lwf.bottomY + 1.0, impactZ, lwf.rotY, lwf.width, 4, wfMistTex, 680 + li * 19, 0.95);
     }
 
-    // 4. Iconic Pale-Grey Shoreline Boulder Clusters poking out of the shallow jade water (Reference Image center!)
+    // 4. Iconic Pale-Grey Shoreline Boulder Clusters poking out of the shallow jade water (parametrically tucked inside enlarged lake shores!)
     const paleRockMat = new THREE.MeshStandardMaterial({ color: '#b8beb6', roughness: 0.85, metalness: 0.04 });
-    const shoreBoulderClusters: Array<[number, number, number]> = [
-      [-164, 526, 2.2],
-      [-160, 522, 1.5],
-      [-168, 523, 1.8],
-      [-146, 474, 2.4],
-      [-142, 470, 1.6],
-      [-172, 460, 2.0],
-      [-136, 512, 1.9],
-      [-166, 434, 2.1],
+    const shoreBoulderSpecs: Array<[number, number, number, number]> = [
+      // [dz, side (-1 west, +1 east), insetFromShore, radius]
+      [-118, -1, 5.5, 2.2],
+      [-102, 1, 6.0, 2.0],
+      [-82, -1, 8.5, 2.4],
+      [-76, -1, 5.0, 1.6],
+      [-52, 1, 7.5, 2.3],
+      [-46, 1, 4.5, 1.5],
+      [-16, -1, 9.5, 2.5],
+      [14, 1, 8.0, 2.2],
+      [42, -1, 7.0, 2.1],
+      [48, -1, 10.5, 1.7],
+      [68, 1, 6.5, 2.0],
+      [92, -1, 8.0, 2.3],
+      [112, 1, 6.5, 2.1],
+      [124, -1, 5.5, 1.9],
     ];
-    for (const [bx, bz, bs] of shoreBoulderClusters) {
+    for (const [dz, side, inset, bs] of shoreBoulderSpecs) {
+      const bz = LAKE_FOREST_CENTER_Z + dz;
+      const hw = Math.max(8, getLakeForestHalfWidth(bz));
+      const bx = getLakeForestAxisX(bz) + side * Math.max(4, hw - inset);
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(bs, 1), paleRockMat);
       rock.scale.set(1.25, 0.72, 1.1);
       rock.position.set(bx, LAKE_FOREST_WATER_Y + bs * 0.25, bz);
@@ -10197,15 +10505,16 @@ if (cliffBlend > 0.02) {
    */
   private initCoralCoastFeatures(): void {
     const group = new THREE.Group();
+    const oceanGroup = new THREE.Group();
     const rand = createSeededRandom(8823);
 
-    // 1. Endless Sparkling Turquoise Tropical Ocean Plane extending far past the NE map edge (r = 255m -> 2,600m!)
+    // 1. Endless Sparkling Turquoise Tropical Ocean Plane extending far past the NE 3.0 km map edge (r = 290m -> 3,300m!)
     this.coralCoastWaterTex = this.createCoralCoastWaterTexture();
     const oceanShape = new THREE.Shape();
     const angMin = -1.33; // NNE headland (stays strictly east of UESC Sector 07 base apron!)
-    const angMax = -0.14; // ENE headland
+    const angMax = -0.24; // ENE headland (covers 100% of Coral Coast + estuary without sitting under inland desert canyon!)
     const innerR = 290;
-    const outerR = 2600; // Continues visually past the playable boundary all the way to the misty sea horizon!
+    const outerR = WORLD_PLAYABLE_RADIUS + 1800; // Continues visually past the playable boundary all the way to the misty sea horizon!
     const arcSegs = 28;
     for (let i = 0; i <= arcSegs; i++) {
       const a = angMin + (i / arcSegs) * (angMax - angMin);
@@ -10234,28 +10543,28 @@ if (cliffBlend > 0.02) {
       roughness: 0.11,
       metalness: 0.36,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.74,
       side: THREE.DoubleSide,
     });
     const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     oceanMesh.position.y = CORAL_COAST_WATER_Y;
     oceanMesh.receiveShadow = true;
-    group.add(oceanMesh);
+    oceanGroup.add(oceanMesh);
 
-    // 2. 7 Hazy Distant Volcanic Sea-Mountain Peaks rising out of the endless NE ocean beyond r = 920m!
+    // 2. 7 Hazy Distant Volcanic Sea-Mountain Peaks rising out of the endless NE ocean beyond the playable boundary!
     const horizonPeakMat = new THREE.MeshStandardMaterial({
       color: '#6e8c96',
       roughness: 0.92,
       metalness: 0.04,
     });
     const horizonPeaks: Array<{ ang: number; dist: number; r: number; h: number }> = [
-      { ang: -1.16, dist: 1020, r: 95, h: 165 },
-      { ang: -1.04, dist: 1120, r: 85, h: 140 },
-      { ang: -0.92, dist: 1180, r: 105, h: 180 },
-      { ang: -0.78, dist: 1260, r: 90, h: 135 },
-      { ang: -0.62, dist: 1140, r: 110, h: 170 },
-      { ang: -0.46, dist: 1060, r: 88, h: 145 },
-      { ang: -0.32, dist: 980, r: 96, h: 155 },
+      { ang: -1.16, dist: WORLD_PLAYABLE_RADIUS + 270, r: 95, h: 165 },
+      { ang: -1.04, dist: WORLD_PLAYABLE_RADIUS + 370, r: 85, h: 140 },
+      { ang: -0.92, dist: WORLD_PLAYABLE_RADIUS + 430, r: 105, h: 180 },
+      { ang: -0.78, dist: WORLD_PLAYABLE_RADIUS + 510, r: 90, h: 135 },
+      { ang: -0.62, dist: WORLD_PLAYABLE_RADIUS + 390, r: 110, h: 170 },
+      { ang: -0.46, dist: WORLD_PLAYABLE_RADIUS + 310, r: 88, h: 145 },
+      { ang: -0.32, dist: WORLD_PLAYABLE_RADIUS + 230, r: 96, h: 155 },
     ];
     for (const pk of horizonPeaks) {
       const px = Math.cos(pk.ang) * pk.dist;
@@ -10263,8 +10572,10 @@ if (cliffBlend > 0.02) {
       const peak = new THREE.Mesh(new THREE.ConeGeometry(pk.r, pk.h, 7), horizonPeakMat);
       peak.position.set(px, pk.h * 0.44 - 4, pz);
       peak.rotation.y = rand() * Math.PI;
-      group.add(peak);
+      oceanGroup.add(peak);
     }
+    this.scene.add(oceanGroup);
+    this.coralOceanGroup = oceanGroup;
 
     // 3. Colossal 50m Mossy Stone Waterfall Arch Cliff (Hero Landmark — Reference Images 2 & 3!)
     const cliffStoneMat = new THREE.MeshStandardMaterial({ color: '#5b675f', roughness: 0.9, metalness: 0.04 });
@@ -11021,12 +11332,12 @@ if (cliffBlend > 0.02) {
       }
     }
 
-    // 3. Guaranteed foreground hero clusters of Banded Violet-Gold Trumpet Palms & Perforated White Pods near the desert overlook!
+    // 3. Guaranteed foreground hero clusters of Banded Violet-Gold Trumpet Palms & Perforated White Pods (center-relative!)
     const heroTrumpets: Array<[number, number, number, number]> = [
-      [-301, -323, 3.8, 1.05],
-      [-297, -327, 4.6, 1.15],
-      [-311, -334, 3.4, 0.92],
-      [-316, -342, 4.1, 0.98],
+      [DUNE_DESERT_CENTER_X + 119, DUNE_DESERT_CENTER_Z + 102, 3.8, 1.05],
+      [DUNE_DESERT_CENTER_X + 123, DUNE_DESERT_CENTER_Z + 98, 4.6, 1.15],
+      [DUNE_DESERT_CENTER_X + 109, DUNE_DESERT_CENTER_Z + 91, 3.4, 0.92],
+      [DUNE_DESERT_CENTER_X + 104, DUNE_DESERT_CENTER_Z + 83, 4.1, 0.98],
     ];
     for (const [tx, tz, th, ts] of heroTrumpets) {
       const ty = getTerrainHeight(tx, tz);
@@ -11050,10 +11361,10 @@ if (cliffBlend > 0.02) {
     }
 
     const heroPods: Array<[number, number, number]> = [
-      [-304, -320, 0.92],
-      [-307, -324, 0.78],
-      [-301, -319, 0.65],
-      [-310, -327, 0.85],
+      [DUNE_DESERT_CENTER_X + 116, DUNE_DESERT_CENTER_Z + 105, 0.92],
+      [DUNE_DESERT_CENTER_X + 113, DUNE_DESERT_CENTER_Z + 101, 0.78],
+      [DUNE_DESERT_CENTER_X + 119, DUNE_DESERT_CENTER_Z + 106, 0.65],
+      [DUNE_DESERT_CENTER_X + 110, DUNE_DESERT_CENTER_Z + 98, 0.85],
     ];
     for (const [px, pz, ps] of heroPods) {
       const py = getTerrainHeight(px, pz);
@@ -11091,7 +11402,7 @@ if (cliffBlend > 0.02) {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2, 18);
+    tex.repeat.set(2, 1);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -11122,17 +11433,22 @@ if (cliffBlend > 0.02) {
       side: THREE.DoubleSide,
     });
 
-    for (const rev of ROCKY_DESERT_RIVERS) {
-      const pts3 = rev.points.map(([x, z]) => new THREE.Vector3(x, ROCKY_RIVER_WATER_Y, z));
+    for (let rIdx = 0; rIdx < ROCKY_DESERT_RIVERS.length; rIdx++) {
+      const rev = ROCKY_DESERT_RIVERS[rIdx];
+      const pts3 = rev.points.map(([x, z]) => new THREE.Vector3(x, getRockyRiverWaterYAt(z), z));
       const curve = new THREE.CatmullRomCurve3(pts3);
-      const segs = 64;
+      const segs = Math.max(64, Math.round(curve.getLength() / 6.5));
       const verts: number[] = [];
       const uvs: number[] = [];
       const indices: number[] = [];
       const sampled = curve.getPoints(segs);
+      let arcLen = 0;
 
       for (let i = 0; i <= segs; i++) {
         const p = sampled[i];
+        if (i > 0) {
+          arcLen += p.distanceTo(sampled[i - 1]);
+        }
         const prev = sampled[Math.max(0, i - 1)];
         const next = sampled[Math.min(segs, i + 1)];
         const tx = next.x - prev.x;
@@ -11140,11 +11456,16 @@ if (cliffBlend > 0.02) {
         const tLen = Math.hypot(tx, tz) || 1;
         const nx = -tz / tLen;
         const nz = tx / tLen;
-        const hw = rev.halfWidth + 1.4; // Extend slightly into sloped banks for zero gap
+        const hw = getRockyRiverHalfWidthAt(rev.halfWidth, p.x, p.z, rIdx) + 1.6;
+        let wy = getRockyRiverWaterYAt(p.z);
+        if (rIdx === 1 && p.z < -445) {
+          const tipT = Math.max(0, Math.min(1, (-p.z - 445) / 43));
+          wy -= tipT * tipT * (3 - 2 * tipT) * 0.035;
+        }
 
-        verts.push(p.x - nx * hw, ROCKY_RIVER_WATER_Y, p.z - nz * hw);
-        verts.push(p.x + nx * hw, ROCKY_RIVER_WATER_Y, p.z + nz * hw);
-        const vCoord = i / segs;
+        verts.push(p.x - nx * hw, wy, p.z - nz * hw);
+        verts.push(p.x + nx * hw, wy, p.z + nz * hw);
+        const vCoord = arcLen / 26.0;
         uvs.push(0, vCoord, 1, vCoord);
 
         if (i < segs) {
@@ -11232,13 +11553,13 @@ if (cliffBlend > 0.02) {
       }
     }
 
-    // 3. Hero foreground alien vegetation cluster framing the center stream overlook (Reference Image!)
+    // 3. Hero foreground alien vegetation cluster framing the center stream overlook (center-relative!)
     const heroPalms: Array<[number, number, number, number]> = [
-      [270, 389, 8.8, 1.38], // Towering right-foreground spiky cobalt palm
-      [266, 371, 6.8, 1.12], // Mid-left foreground cobalt palm
-      [284, 370, 7.6, 1.2],
-      [295, 366, 8.2, 1.25],
-      [272, 374, 2.3, 0.68], // Young low blue spiky rosette shoot on bank
+      [ROCKY_DESERT_CENTER_X - 95, ROCKY_DESERT_CENTER_Z - 21, 8.8, 1.38],
+      [ROCKY_DESERT_CENTER_X - 99, ROCKY_DESERT_CENTER_Z - 39, 6.8, 1.12],
+      [ROCKY_DESERT_CENTER_X - 81, ROCKY_DESERT_CENTER_Z - 40, 7.6, 1.2],
+      [ROCKY_DESERT_CENTER_X - 70, ROCKY_DESERT_CENTER_Z - 44, 8.2, 1.25],
+      [ROCKY_DESERT_CENTER_X - 93, ROCKY_DESERT_CENTER_Z - 36, 2.3, 0.68],
     ];
     for (const [px, pz, ph, ps] of heroPalms) {
       const py = getTerrainHeight(px, pz);
@@ -11256,9 +11577,9 @@ if (cliffBlend > 0.02) {
     }
 
     const heroTotems: Array<[number, number, number]> = [
-      [261, 371, 2.6],
-      [263, 374, 2.1],
-      [276, 391, 2.4],
+      [ROCKY_DESERT_CENTER_X - 104, ROCKY_DESERT_CENTER_Z - 39, 2.6],
+      [ROCKY_DESERT_CENTER_X - 102, ROCKY_DESERT_CENTER_Z - 36, 2.1],
+      [ROCKY_DESERT_CENTER_X - 89, ROCKY_DESERT_CENTER_Z - 19, 2.4],
     ];
     for (const [tx, tz, th] of heroTotems) {
       const ty = getTerrainHeight(tx, tz);
@@ -11271,11 +11592,11 @@ if (cliffBlend > 0.02) {
 
     const heroRosMat = new THREE.MeshStandardMaterial({ color: '#c42b56', emissive: '#38091b', emissiveIntensity: 0.22, roughness: 0.68 });
     const heroRosettes: Array<[number, number, number]> = [
-      [265, 373, 1.25],
-      [268, 375, 1.05],
-      [271, 388, 1.35],
-      [275, 386, 1.15],
-      [262, 372, 0.95],
+      [ROCKY_DESERT_CENTER_X - 100, ROCKY_DESERT_CENTER_Z - 37, 1.25],
+      [ROCKY_DESERT_CENTER_X - 97, ROCKY_DESERT_CENTER_Z - 35, 1.05],
+      [ROCKY_DESERT_CENTER_X - 94, ROCKY_DESERT_CENTER_Z - 22, 1.35],
+      [ROCKY_DESERT_CENTER_X - 90, ROCKY_DESERT_CENTER_Z - 24, 1.15],
+      [ROCKY_DESERT_CENTER_X - 103, ROCKY_DESERT_CENTER_Z - 38, 0.95],
     ];
     for (const [rx, rz, rs] of heroRosettes) {
       const ry = getTerrainHeight(rx, rz);

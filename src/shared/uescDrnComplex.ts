@@ -7,8 +7,10 @@
  * Tactical Map rendering, and 3D meshes stay 100% synchronized.
  */
 
-export const DRN_COMPLEX_X = 80;
-export const DRN_COMPLEX_Z = -637;
+import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
+
+export const DRN_COMPLEX_X = UESC_BASE_CENTER_X + 56;
+export const DRN_COMPLEX_Z = UESC_BASE_CENTER_Z + 18;
 
 export interface DrnLocalBox {
   lx: number;

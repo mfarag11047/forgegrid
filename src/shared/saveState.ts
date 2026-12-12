@@ -3,7 +3,7 @@ import { createDefaultPlayerEquipment } from './equipment';
 import { GameMode, SPIKE_GUN_MAX_AMMO, tileKey, WorldState } from './types';
 import { normalizeWarState } from './uescCommander';
 import { getWorldOreNodes } from './worldGen';
-import { WorldMapSnapshot, WorldMapTracker } from './worldMap';
+import { FOG_GRID_SIZE, MAP_HALF_SPAN, WorldMapSnapshot, WorldMapTracker } from './worldMap';
 
 /**
  * Headless Save-State Serialization, Validation & Forward-Migration Engine.
@@ -312,7 +312,8 @@ export function migrateAndValidateSaveEnvelope(
     obj.mapState && Array.isArray(obj.mapState.fogRle)
       ? deepCloneJson(obj.mapState)
       : {
-          gridSize: 200,
+          gridSize: FOG_GRID_SIZE,
+          mapHalfSpan: MAP_HALF_SPAN,
           fogRle: [],
           discoveredBiomes: [],
           scannedNodes: [],

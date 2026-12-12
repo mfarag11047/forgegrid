@@ -3822,10 +3822,11 @@ export function createMS01WallTexture(variant: 'side' | 'rear'): THREE.CanvasTex
 
 /**
  * CIWS-01 Point-Defense Interceptor matte-carbon pedestal base panel texture
- * ("+ CYBERACME // AIR-DEF", bold "CIWS-01", corner targeting brackets).
+ * ("+ CYBERACME // AIR-DEFENSE", bold "CIWS-01", corner targeting brackets)
+ * or native UESC-PD Cobalt-Slate / Signal-Crimson variant when isUesc === true.
  */
-export function createCIWS01BaseFaceTexture(): THREE.CanvasTexture {
-  const key = 'marathon_ciws01_base_face_v1';
+export function createCIWS01BaseFaceTexture(isUesc = false): THREE.CanvasTexture {
+  const key = isUesc ? 'marathon_ciws01_base_face_v2_uesc' : 'marathon_ciws01_base_face_v2_ally';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -3837,14 +3838,20 @@ export function createCIWS01BaseFaceTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#2a323e');
-  grad.addColorStop(0.55, '#1f2630');
-  grad.addColorStop(1, '#161b23');
+  if (isUesc) {
+    grad.addColorStop(0, '#1e2d4d');
+    grad.addColorStop(0.55, '#17233b');
+    grad.addColorStop(1, '#11192b');
+  } else {
+    grad.addColorStop(0, '#2a323e');
+    grad.addColorStop(0.55, '#1f2630');
+    grad.addColorStop(1, '#161b23');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle top bevel highlight & technical corner registration L-brackets (Page 8 Hero/Front/Side)
-  ctx.strokeStyle = 'rgba(236, 239, 242, 0.36)';
+  // Subtle top bevel highlight & technical corner registration L-brackets
+  ctx.strokeStyle = isUesc ? 'rgba(230, 46, 77, 0.72)' : 'rgba(236, 239, 242, 0.36)';
   ctx.lineWidth = 3;
   const bLen = 18;
   // Top-left
@@ -3857,24 +3864,24 @@ export function createCIWS01BaseFaceTexture(): THREE.CanvasTexture {
   ctx.beginPath(); ctx.moveTo(W - 22 - bLen, H - 22); ctx.lineTo(W - 22, H - 22); ctx.lineTo(W - 22, H - 22 - bLen); ctx.stroke();
 
   // Corporate monospace sub-label cleanly separated on left
-  ctx.fillStyle = 'rgba(236, 239, 242, 0.78)';
+  ctx.fillStyle = 'rgba(236, 239, 242, 0.82)';
   ctx.font = '700 16px Consolas, "Courier New", monospace';
-  ctx.fillText('+ CYBERACME', 38, 74);
-  ctx.fillStyle = 'rgba(236, 239, 242, 0.56)';
+  ctx.fillText(isUesc ? '+ UESC // IADS' : '+ CYBERACME', 38, 74);
+  ctx.fillStyle = isUesc ? 'rgba(255, 77, 121, 0.78)' : 'rgba(236, 239, 242, 0.56)';
   ctx.font = '700 14px Consolas, "Courier New", monospace';
   ctx.fillText('  AIR-DEFENSE', 38, 96);
 
   // Small "+" registration crosshair
-  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillStyle = isUesc ? '#e62e4d' : MARATHON_PALETTE.chalkWhite;
   ctx.fillRect(42, 122, 12, 2.5);
   ctx.fillRect(46.75, 117.25, 2.5, 12);
 
-  // Bold stark chalk-white "CIWS-01" stencil cleanly right-aligned with generous gap
+  // Bold stark chalk-white unit stencil cleanly right-aligned with generous gap
   ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
   ctx.font = '900 54px "Segoe UI", "Arial Black", sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CIWS-01', W - 36, 92);
+  ctx.fillText(isUesc ? 'UESC-PD' : 'CIWS-01', W - 36, 92);
   ctx.textAlign = 'left';
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -3885,10 +3892,10 @@ export function createCIWS01BaseFaceTexture(): THREE.CanvasTexture {
 }
 
 /**
- * CIWS-01 glossy chalk-white Phalanx radome ceramic wrap texture (subtle panel seam + micro stencil).
+ * CIWS-01 glossy chalk-white Phalanx radome ceramic wrap texture (or UESC Cobalt IADS variant when isUesc === true).
  */
-export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
-  const key = 'marathon_ciws01_radome_v1';
+export function createCIWS01RadomeTexture(isUesc = false): THREE.CanvasTexture {
+  const key = isUesc ? 'marathon_ciws01_radome_v2_uesc' : 'marathon_ciws01_radome_v2_ally';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -3899,11 +3906,11 @@ export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillStyle = isUesc ? '#1e3a7a' : MARATHON_PALETTE.chalkWhite;
   ctx.fillRect(0, 0, W, H);
 
   // Crisp subtle vertical ceramic fairing seams
-  ctx.strokeStyle = 'rgba(30, 38, 48, 0.16)';
+  ctx.strokeStyle = isUesc ? 'rgba(15, 23, 42, 0.35)' : 'rgba(30, 38, 48, 0.16)';
   ctx.lineWidth = 3;
   for (let x = 0; x <= W; x += 128) {
     ctx.beginPath();
@@ -3914,17 +3921,17 @@ export function createCIWS01RadomeTexture(): THREE.CanvasTexture {
 
   // Two symmetric subtle corporate radar telemetry badges around the radome cylinder
   for (const cx of [128, 384]) {
-    ctx.strokeStyle = 'rgba(30, 38, 48, 0.35)';
+    ctx.strokeStyle = isUesc ? 'rgba(236, 239, 242, 0.55)' : 'rgba(30, 38, 48, 0.35)';
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(cx - 48, 64); ctx.lineTo(cx - 48, 52); ctx.lineTo(cx - 36, 52); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx + 36, 52); ctx.lineTo(cx + 48, 52); ctx.lineTo(cx + 48, 64); ctx.stroke();
-    ctx.fillStyle = '#252e3a';
+    ctx.fillStyle = isUesc ? '#f1f5f9' : '#252e3a';
     ctx.font = '800 18px Consolas, "Courier New", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('CYBERACME', cx, 148);
-    ctx.fillStyle = '#475569';
+    ctx.fillText(isUesc ? 'UESC // IADS' : 'CYBERACME', cx, 148);
+    ctx.fillStyle = isUesc ? '#ff6b8a' : '#475569';
     ctx.font = '700 15px Consolas, "Courier New", monospace';
-    ctx.fillText('CIWS-01 // TRACK', cx, 172);
+    ctx.fillText(isUesc ? 'INTERCEPT-01' : 'CIWS-01 // TRACK', cx, 172);
     ctx.textAlign = 'left';
   }
 
@@ -5524,8 +5531,8 @@ export function createUescFinTexture(): THREE.CanvasTexture {
  * Bold vertical matte-black "SG-01" Swiss-brutalist supergraphic reading upward,
  * matching the approved SG-01 concept sheet (Panels 01–03).
  */
-export function createSG01PylonFaceTexture(): THREE.CanvasTexture {
-  const key = 'sg01_pylon_face_v1';
+export function createSG01PylonFaceTexture(isUesc = false): THREE.CanvasTexture {
+  const key = isUesc ? 'sg01_pylon_face_v2_uesc' : 'sg01_pylon_face_v2_ally';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -5536,32 +5543,39 @@ export function createSG01PylonFaceTexture(): THREE.CanvasTexture {
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = MARATHON_PALETTE.chalkWhite;
+  ctx.fillStyle = isUesc ? '#23489e' : MARATHON_PALETTE.chalkWhite;
   ctx.fillRect(0, 0, w, h);
 
-  // Crisp graphite panel border seam lines
-  ctx.fillStyle = 'rgba(20, 24, 31, 0.25)';
-  ctx.fillRect(10, 28, w - 20, 4);
-  ctx.fillRect(10, h - 32, w - 20, 4);
+  // Crisp panel border seam lines
+  ctx.fillStyle = isUesc ? '#121926' : 'rgba(20, 24, 31, 0.25)';
+  ctx.fillRect(10, 28, w - 20, isUesc ? 6 : 4);
+  ctx.fillRect(10, h - 32, w - 20, isUesc ? 6 : 4);
 
-  // Bold vertical "SG-01" stencil rotated 90 deg CCW (reads bottom-to-top)
+  if (isUesc) {
+    // Signal-Crimson UESC tactical accent bars at top & bottom borders
+    ctx.fillStyle = '#e62e4d';
+    ctx.fillRect(18, 38, w - 36, 8);
+    ctx.fillRect(18, h - 46, w - 36, 8);
+  }
+
+  // Bold vertical stencil rotated 90 deg CCW (reads bottom-to-top)
   ctx.save();
-  ctx.translate(w * 0.5, h * 0.54);
+  ctx.translate(w * 0.5, h * 0.52);
   ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = '#14181f';
-  ctx.font = '900 108px "Segoe UI", Arial, sans-serif';
+  ctx.fillStyle = isUesc ? '#f4f7fb' : '#14181f';
+  ctx.font = isUesc ? '900 84px "Segoe UI", Arial, sans-serif' : '900 108px "Segoe UI", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SG-01', 0, 4);
+  ctx.fillText(isUesc ? 'UESC-SG' : 'SG-01', 0, 4);
   ctx.restore();
 
   // Swiss "+" registration crosshairs near top & bottom
-  ctx.fillStyle = '#16191e';
+  ctx.fillStyle = isUesc ? '#e62e4d' : '#16191e';
   for (const [cx, cy] of [
-    [30, 56],
-    [w - 30, 56],
-    [30, h - 56],
-    [w - 30, h - 56],
+    [30, 64],
+    [w - 30, 64],
+    [30, h - 64],
+    [w - 30, h - 64],
   ]) {
     ctx.fillRect(cx - 7, cy - 1.5, 14, 3);
     ctx.fillRect(cx - 1.5, cy - 7, 3, 14);
@@ -5576,10 +5590,11 @@ export function createSG01PylonFaceTexture(): THREE.CanvasTexture {
 
 /**
  * SG-01 Shield Generator recessed matte-black diagonal flank texture:
- * Acid-Lime & Black diagonal zebra hazard band beside crisp vertical white "CYBERACME" branding.
+ * Acid-Lime & Black diagonal zebra hazard band beside crisp vertical white "CYBERACME" branding
+ * (or UESC Navy-Carbon + Signal-Crimson hazard stripes + "UESC // AEGIS").
  */
-export function createSG01FlankAccentTexture(): THREE.CanvasTexture {
-  const key = 'sg01_flank_accent_v1';
+export function createSG01FlankAccentTexture(isUesc = false): THREE.CanvasTexture {
+  const key = isUesc ? 'sg01_flank_accent_v2_uesc' : 'sg01_flank_accent_v2_ally';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -5590,17 +5605,17 @@ export function createSG01FlankAccentTexture(): THREE.CanvasTexture {
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#16191e';
+  ctx.fillStyle = isUesc ? '#141b28' : '#16191e';
   ctx.fillRect(0, 0, w, h);
 
-  // Acid-Lime + Black diagonal zebra hazard strip (lower-mid tower recess)
+  // Diagonal zebra hazard strip (Acid-Lime for Player, Signal-Crimson for UESC)
   ctx.save();
   ctx.beginPath();
   ctx.rect(18, 128, 92, 296);
   ctx.clip();
-  ctx.fillStyle = MARATHON_PALETTE.acidLime;
+  ctx.fillStyle = isUesc ? '#e62e4d' : MARATHON_PALETTE.acidLime;
   ctx.fillRect(18, 128, 92, 296);
-  ctx.fillStyle = '#14181f';
+  ctx.fillStyle = isUesc ? '#141b28' : '#14181f';
   for (let y = 80; y < 480; y += 44) {
     ctx.beginPath();
     ctx.moveTo(10, y + 22);
@@ -5612,15 +5627,15 @@ export function createSG01FlankAccentTexture(): THREE.CanvasTexture {
   }
   ctx.restore();
 
-  // Vertical stark-white "CYBERACME" label
+  // Vertical stark-white faction label
   ctx.save();
   ctx.translate(184, h * 0.56);
   ctx.rotate(-Math.PI / 2);
   ctx.fillStyle = '#eceff2';
-  ctx.font = '800 32px Consolas, "Courier New", monospace';
+  ctx.font = isUesc ? '800 28px Consolas, "Courier New", monospace' : '800 32px Consolas, "Courier New", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CYBERACME', 0, 0);
+  ctx.fillText(isUesc ? 'UESC // AEGIS' : 'CYBERACME', 0, 0);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);

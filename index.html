@@ -119,6 +119,33 @@
       <div id="rad-vignette" aria-hidden="true"></div>
       <div id="underwater-vignette" aria-hidden="true"></div>
       <div id="water-status-pill" class="hidden" aria-hidden="true"></div>
+      <div id="webbed-vignette" aria-hidden="true">
+        <svg class="webbed-svg" viewBox="0 0 1000 600" preserveAspectRatio="none">
+          <g class="web-corner tl" stroke-linecap="round" fill="none">
+            <path d="M0,0 L260,85 M0,0 L195,185 M0,0 L95,255 M0,0 L315,28 M0,0 L30,295" class="web-main"/>
+            <path d="M62,21 Q54,54 22,62 M125,42 Q104,104 44,122 M190,64 Q152,148 68,185 M245,82 Q192,188 92,245" class="web-arc"/>
+          </g>
+          <g class="web-corner tr" transform="translate(1000,0) scale(-1,1)" stroke-linecap="round" fill="none">
+            <path d="M0,0 L260,85 M0,0 L195,185 M0,0 L95,255 M0,0 L315,28 M0,0 L30,295" class="web-main"/>
+            <path d="M62,21 Q54,54 22,62 M125,42 Q104,104 44,122 M190,64 Q152,148 68,185 M245,82 Q192,188 92,245" class="web-arc"/>
+          </g>
+          <g class="web-corner bl" transform="translate(0,600) scale(1,-1)" stroke-linecap="round" fill="none">
+            <path d="M0,0 L280,95 M0,0 L215,195 M0,0 L105,270 M0,0 L340,34 M0,0 L34,310" class="web-main"/>
+            <path d="M68,24 Q58,58 24,66 M136,46 Q114,112 48,132 M205,70 Q166,162 74,198 M265,90 Q208,200 98,258" class="web-arc"/>
+          </g>
+          <g class="web-corner br" transform="translate(1000,600) scale(-1,-1)" stroke-linecap="round" fill="none">
+            <path d="M0,0 L280,95 M0,0 L215,195 M0,0 L105,270 M0,0 L340,34 M0,0 L34,310" class="web-main"/>
+            <path d="M68,24 Q58,58 24,66 M136,46 Q114,112 48,132 M205,70 Q166,162 74,198 M265,90 Q208,200 98,258" class="web-arc"/>
+          </g>
+        </svg>
+      </div>
+      <div id="webbed-status-pill" class="hidden" aria-hidden="true">
+        <div class="webbed-pill-row">
+          <span class="webbed-pill-dot"></span>
+          <span id="webbed-pill-text">WEBBED // IMMOBILIZED — 2.4S • AIM &amp; DEFEND</span>
+        </div>
+        <div class="webbed-pill-track"><div id="webbed-pill-fill"></div></div>
+      </div>
 
       <!-- Bottom-Left Mobility Equipment Gauges (Thruster Pack + Kinetic Striders stack cleanly with zero overlap) -->
       <div id="mobility-hud-stack">

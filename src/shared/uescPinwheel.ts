@@ -6,8 +6,10 @@
  * jetpack roof traversal, Tactical World Map rendering, and 3D meshes share identical geometry.
  */
 
-export const PINWHEEL_CENTER_X = 24;
-export const PINWHEEL_CENTER_Z = -655;
+import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
+
+export const PINWHEEL_CENTER_X = UESC_BASE_CENTER_X;
+export const PINWHEEL_CENTER_Z = UESC_BASE_CENTER_Z;
 
 /** Ground clearance beneath all 3 soaring cantilevered arms (walk-under height so full multi-story buildings & HQ-07 sit dwarfed underneath!). */
 export const PINWHEEL_ARM_BOTTOM_Y = 14.0;

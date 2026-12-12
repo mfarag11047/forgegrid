@@ -6,8 +6,10 @@
  * enemy navigation, and client 3D rendering all share identical geometry.
  */
 
-export const SPIRE_COMPLEX_X = 18;
-export const SPIRE_COMPLEX_Z = -681;
+import { UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
+
+export const SPIRE_COMPLEX_X = UESC_BASE_CENTER_X - 6;
+export const SPIRE_COMPLEX_Z = UESC_BASE_CENTER_Z - 26;
 
 export interface SpireLocalBox {
   lx: number;

@@ -312,6 +312,7 @@ export class ForgeGridAudioEngine {
       y: number;
       z: number;
       hp: number;
+      shieldHp: number;
       alertState: EnemyAlertState;
       lastShotTick: number;
       lastAttackAnim: number;
@@ -1009,6 +1010,7 @@ export class ForgeGridAudioEngine {
           y: e.y,
           z: e.z,
           hp: e.hp,
+          shieldHp: e.shieldHp ?? 0,
           alertState: e.alertState,
           lastShotTick: e.lastShotTick ?? -100,
           lastAttackAnim: e.attackAnim ?? 0,
@@ -1129,6 +1131,7 @@ export class ForgeGridAudioEngine {
             y: e.y,
             z: e.z,
             hp: e.hp,
+            shieldHp: e.shieldHp ?? 0,
             alertState: e.alertState,
             lastShotTick: e.lastShotTick ?? -100,
             lastAttackAnim: e.attackAnim ?? 0,
@@ -1156,6 +1159,8 @@ export class ForgeGridAudioEngine {
             this.play3D('sfx_siege_walker_shoot', e.x, e.y + 2.2, e.z, { rate });
           } else if (e.kind === 'spider_bot') {
             this.play3D('sfx_spider_lunge', e.x, e.y + 0.6, e.z, { rate });
+          } else if (e.kind === 'heavy_trooper') {
+            this.play3D('sfx_trooper_shoot', e.x, e.y + 1.65, e.z, { rate: 0.82, volume: 1.05 });
           } else {
             this.play3D('sfx_trooper_shoot', e.x, e.y + 1.5, e.z, { rate });
           }
@@ -1163,24 +1168,27 @@ export class ForgeGridAudioEngine {
           this.play3D('sfx_spider_lunge', e.x, e.y + 0.6, e.z);
         }
 
-        // Heavy mech hydraulic footsteps for SB-05 & AM-08
-        if (e.kind === 'siege_walker' || e.kind === 'apex_mech') {
+        // Heavy mech hydraulic footsteps for UESC-HVY, SB-05 & AM-08
+        if (e.kind === 'heavy_trooper' || e.kind === 'siege_walker' || e.kind === 'apex_mech') {
           const dMove = Math.hypot(e.x - prev.x, e.z - prev.z);
           if (dMove > 0.005 && dMove < 4) {
             prev.stepDist += dMove;
-            const stride = e.kind === 'apex_mech' ? 2.6 : 2.1;
+            const stride = e.kind === 'apex_mech' ? 2.6 : e.kind === 'siege_walker' ? 2.1 : 1.95;
             if (prev.stepDist >= stride) {
               prev.stepDist = 0;
               this.play3D('sfx_mech_footstep', e.x, e.y + 0.3, e.z, {
-                rate: e.kind === 'apex_mech' ? 0.84 : 1.0,
-                volume: e.kind === 'apex_mech' ? 1.15 : 0.9,
+                rate: e.kind === 'apex_mech' ? 0.84 : e.kind === 'heavy_trooper' ? 0.92 : 1.0,
+                volume: e.kind === 'apex_mech' ? 1.15 : e.kind === 'heavy_trooper' ? 0.82 : 0.9,
               });
             }
           }
         }
 
-        // Damage hit feedback
-        if (e.hp < prev.hp - 0.5 && e.hp > 0) {
+        // Shield impact & armor damage hit feedback
+        const curShieldHp = e.shieldHp ?? 0;
+        if (curShieldHp < prev.shieldHp - 0.5) {
+          this.play3D('sfx_enemy_hit', e.x, e.y + 1.4, e.z, { rate: curShieldHp <= 0 ? 0.72 : 1.32 });
+        } else if (e.hp < prev.hp - 0.5 && e.hp > 0) {
           this.play3D('sfx_enemy_hit', e.x, e.y + 1.2, e.z);
         }
 
@@ -1188,6 +1196,7 @@ export class ForgeGridAudioEngine {
         prev.y = e.y;
         prev.z = e.z;
         prev.hp = e.hp;
+        prev.shieldHp = curShieldHp;
         prev.alertState = e.alertState;
         prev.lastShotTick = shotTick;
         prev.lastAttackAnim = e.attackAnim ?? 0;

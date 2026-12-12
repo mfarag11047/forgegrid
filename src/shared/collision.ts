@@ -19,6 +19,7 @@ import {
   CHUNK_SIZE,
   CLIFF_BRIDGES,
   CLIFF_MONOLITHS,
+  getCliffBridgeEndSteps,
   COAST_SEA_STACKS,
   COAST_WATERFALL_ARCH,
   SPIRE_COAST_ARCHES,
@@ -389,11 +390,11 @@ function buildStaticOBBs(): OBBCollider[] {
     }
   }
 
-  // 7. Blighted Gas Marsh Toxic Gas Spires (solid bulbous porous stone chimneys)
+  // 7. Blighted Gas Marsh Toxic Spore-Chimneys (`BIO-09` — gnarled mangrove root skirt + fluted fungal trunk)
   for (const sp of TOXIC_SPIRES) {
     const baseY = getTerrainHeight(sp.x, sp.z);
-    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.85, 1.85, -1.0, 2.4);
-    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.15, 1.15, 2.2, 6.2);
+    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 1.55, 1.55, -1.0, 1.45);
+    pushLocalOBB(sp.x, sp.z, sp.rotY, sp.scale, baseY, 0, 0, 0.85, 0.85, 1.4, 5.7);
   }
 
   // 7b. Southern Ancient Titan Forest Colossal Mega-Tree Trunks & Flared Buttress Roots (40–54m giants!)
@@ -426,6 +427,18 @@ function buildStaticOBBs(): OBBCollider[] {
       minY: cb.deckY - cb.thickness,
       maxY: cb.deckY,
     });
+    for (const st of getCliffBridgeEndSteps(cb)) {
+      const wp = localToWorldXZ(cb.x, cb.z, cb.rotY, st.localX, 0);
+      list.push({
+        cx: wp.x,
+        cz: wp.z,
+        halfX: st.length * 0.5,
+        halfZ: st.width * 0.5,
+        rotY: cb.rotY,
+        minY: st.topY - st.height,
+        maxY: st.topY,
+      });
+    }
   }
 
   // 7d. Far-Southeast Blue Crater Lake Walkable Cantilevered Shale Platforms & Giant Dried Coral Monoliths!

@@ -606,6 +606,98 @@ html, body {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
+#webbed-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 216, 192, 0) 44%,
+    rgba(24, 216, 192, 0.22) 78%,
+    rgba(16, 184, 168, 0.56) 100%
+  );
+  transition: opacity 0.14s ease-out;
+}
+
+#webbed-vignette .webbed-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#webbed-vignette .web-main {
+  stroke: rgba(232, 255, 251, 0.78);
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 6px rgba(24, 216, 192, 0.92));
+}
+
+#webbed-vignette .web-arc {
+  stroke: rgba(164, 248, 238, 0.58);
+  stroke-width: 1.7;
+  filter: drop-shadow(0 0 4px rgba(24, 216, 192, 0.75));
+}
+
+#webbed-status-pill {
+  position: fixed;
+  bottom: 210px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 16;
+  min-width: 320px;
+  padding: 7px 14px 8px;
+  background: rgba(14, 20, 26, 0.9);
+  border: 1px solid rgba(24, 216, 192, 0.72);
+  border-top: 3px solid #18d8c0;
+  color: #e6fffb;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-radius: 2px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 18px rgba(24, 216, 192, 0.28);
+}
+
+#webbed-status-pill .webbed-pill-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+#webbed-status-pill .webbed-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #18d8c0;
+  box-shadow: 0 0 8px #18d8c0;
+  animation: webbedPulse 0.45s infinite alternate;
+}
+
+#webbed-status-pill .webbed-pill-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+#webbed-status-pill #webbed-pill-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #18d8c0 0%, #b8e617 100%);
+  transition: width 0.05s linear;
+}
+
+@keyframes webbedPulse {
+  from { opacity: 0.45; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1.2); }
+}
+
 /* Bottom-Left Mobility Equipment Gauges Stack (Thruster Pack + Kinetic Striders) */
 #mobility-hud-stack {
   position: absolute;
@@ -6683,11 +6775,20 @@ kbd {
 }
 
 .hand-slot-icon {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  padding: 1px;
   border-radius: 1px;
   background: var(--fg-obsidian);
   border: 1px solid var(--fg-hairline);
+}
+
+.hand-slot-icon svg,
+.hand-slot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
 }
 
 .hand-slot-badge {
@@ -6708,11 +6809,11 @@ kbd {
 
 /* Clean vertical stacking for compact Bottom-Left Vitals */
 #player-hp-hud {
-  bottom: 342px;
+  bottom: 352px;
 }
 
 #mobility-hud-stack {
-  bottom: 396px;
+  bottom: 404px;
 }
 
 /* Bottom-Center Flat Obsidian Hotbar Tray */
@@ -6729,25 +6830,39 @@ kbd {
 
 .hotbar-slot {
   border-radius: 2px;
-  background: var(--fg-cell);
+  background: #10151c;
   border: 1px solid var(--fg-hairline);
   border-top: 2px solid var(--fg-hairline-strong);
-  border-bottom: 1px solid var(--fg-hairline);
+  border-bottom: 2px solid var(--fg-hairline);
 }
 
 .hotbar-slot:hover {
-  background: var(--fg-cell-hover);
+  background: #141b24;
   border-color: var(--fg-chalk);
   border-top-color: var(--fg-chalk);
 }
 
 .hotbar-slot.active {
-  background: linear-gradient(180deg, rgba(196, 245, 22, 0.28) 0%, #171d14 75%);
+  background: linear-gradient(180deg, rgba(196, 245, 22, 0.24) 0%, #10151c 75%);
   border-color: var(--fg-lime);
-  border-top: 3px solid var(--fg-lime);
-  border-bottom: 1px solid var(--fg-lime);
+  border-top: 2px solid var(--fg-lime);
+  border-bottom: 2px solid var(--fg-lime);
+  box-shadow: inset 0 1px 0 var(--fg-lime);
   transform: translateY(-2px);
-  box-shadow: none;
+}
+
+.hotbar-slot-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+
+.hotbar-slot-thumb.is-item {
+  width: 76%;
+  height: 76%;
+  object-fit: contain;
+  object-position: center;
 }
 
 .hotbar-slot-key {
@@ -6819,7 +6934,7 @@ kbd {
 /* Guarantee generous clearance between #hand-equipment-hud and #hotbar at 1280px–1440px */
 @media (max-width: 1460px) {
   .hotbar-slot {
-    width: 68px;
+    width: 72px;
     height: 56px;
   }
 
@@ -7114,6 +7229,14 @@ button.hub-tab.hub-tab-war.active:hover {
   border-radius: 2px;
 }
 
+.equip-shortcuts-row {
+  grid-auto-rows: 76px;
+}
+
+.inv-main-grid {
+  grid-auto-rows: 80px;
+}
+
 /* Marathon Empty Grid Slot: Pitch-Dark Cell with Subtle Centered '+' Crosshair */
 .inv-slot.empty {
   background: #0a0c10;
@@ -7154,12 +7277,27 @@ button.hub-tab.hub-tab-war.active:hover {
   font-size: 8.5px;
 }
 
+.inv-slot.empty.has-ghost {
+  padding: 8px;
+}
+
+.inv-slot.empty.has-ghost .inv-slot-img.ghost {
+  position: static;
+  top: auto;
+  left: auto;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+
 /* Marathon Filled Tile: Dark Graphite + Solid Color-Coded Top Header Bar + Vertical Tint Wash */
 .inv-slot.filled {
   background: linear-gradient(180deg, rgba(198, 205, 214, 0.14) 0%, #161a21 62%);
   border: 1px solid #2b323e;
   box-shadow: none;
-  padding: 0;
+  padding: 17px 6px 4px;
   transition: border-color 0.08s ease;
 }
 
@@ -7247,10 +7385,16 @@ button.hub-tab.hub-tab-war.active:hover {
 }
 
 .inv-slot.filled .inv-slot-img {
-  margin-top: 13px;
-  width: 66%;
-  height: 66%;
+  position: static;
+  top: auto;
+  left: auto;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  object-position: center;
   filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.72));
 }
 
@@ -7351,7 +7495,42 @@ button.inv-slot.filled:hover:not(:disabled) .slot-tier-bar {
 
 .equip-single-slot .inv-slot.filled,
 .equip-hands-grid .inv-slot.filled {
+  border-width: 1px;
   border-radius: 2px;
+  box-shadow: none;
+}
+
+.equip-single-slot .inv-slot.filled {
+  padding: 17px 5px 4px;
+}
+
+.equip-hands-grid .inv-slot.filled {
+  padding: 14px 4px 3px;
+}
+
+.equip-hands-grid .slot-tier-bar {
+  height: 13px;
+  padding: 0 3px;
+  font-size: 8px;
+}
+
+.equip-hands-grid .slot-tier-pips {
+  width: 7px;
+  height: 7px;
+  background-size: 3.5px 3.5px;
+}
+
+.equip-hands-grid .inv-slot-count {
+  font-size: 8.5px;
+  padding: 0 3px;
+  line-height: 1.25;
+}
+
+.equip-single-slot button.inv-slot.filled:hover,
+.equip-hands-grid button.inv-slot.filled:hover {
+  background: linear-gradient(180deg, rgba(196, 245, 22, 0.22) 0%, #181f17 68%);
+  border-color: var(--fg-lime);
+  box-shadow: inset 0 0 0 1px var(--fg-lime);
 }
 
 /* Active Hand Weapon: Marathon Vertical Lime/White Rail + Acid-Lime Header */

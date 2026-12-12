@@ -49,19 +49,23 @@ import {
   SPIRE_COAST_ARCHES,
   SPIRE_COAST_PILLARS,
   CRATER_SHALE_PLATFORMS,
+  createEmptyBiomeWeights,
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
   getBiomeAt,
-  getBiomeWeights,
+  getBiomeWeightsInto,
   getBlueCraterLakeRadius,
   getDesertRockPlateMask,
   getDuneInlandFactor,
   getDuneSandWashMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
+  getRockyRiverHalfWidthAt,
+  getRockyRiverWaterYAt,
   getTerrainHeight,
   LAKE_FOREST_CENTER_Z,
+  LAKE_FOREST_LAKE_HALF_LEN,
   LAKE_FOREST_WATER_Y,
   MARATHON_OUTPOSTS,
   MARSH_POOLS,
@@ -70,7 +74,6 @@ import {
   RED_FOREST_RIVER_POINTS,
   ROCKY_DESERT_OUTCROPS,
   ROCKY_DESERT_RIVERS,
-  ROCKY_RIVER_WATER_Y,
   TITAN_COLOSSUS_TREES,
   TOXIC_SPIRES,
   UESC_BROKEN_RAMPS,
@@ -96,7 +99,7 @@ import {
 } from '../shared/worldMap';
 import { getItemIcon } from './itemIcons';
 
-const BAKE_SIZE = 512;
+const BAKE_SIZE = 640;
 
 export interface MapLayerVisibility {
   resources: boolean;
@@ -158,7 +161,7 @@ const ACCENT_HEX: Record<OutpostDef['accent'] | 'magenta', string> = {
 
 /**
  * Interactive 2D Marathon-styled Tactical World Map Canvas Renderer:
- * - Lazily bakes two 512x512 offscreen cartography maps:
+ * - Lazily bakes two 640x640 offscreen cartography maps:
  *   1) Unexplored Topographic Relief (general elevation contours & ridges visible everywhere)
  *   2) Explored Biome & Detail Cartography (biome colors, lagoons, cliffs, landmarks & derelict structures)
  * - Soft-feathered Fog-of-War compositing (re-composited only when fogVersion advances)
@@ -173,6 +176,8 @@ export class WorldMapRenderer {
   private unexploredNoContourCanvas!: HTMLCanvasElement;
   private fogMaskCanvas!: HTMLCanvasElement;
   private fogMaskCtx!: CanvasRenderingContext2D;
+  private fogMaskImgData!: ImageData;
+  private fogFrontierImgData!: ImageData;
   private scratchExploredCanvas!: HTMLCanvasElement;
   private scratchExploredCtx!: CanvasRenderingContext2D;
   private compositeCanvas!: HTMLCanvasElement;
@@ -181,12 +186,12 @@ export class WorldMapRenderer {
   private lastFogVersion = -1;
   private lastContoursLayer = true;
 
-  // Camera state in world coordinates (center of viewport) + zoom multiplier (1.0 = full 1.6 km map fits)
+  // Camera state in world coordinates (center of viewport) + zoom multiplier (1.0 = full 3.2 km map fits)
   public centerX = 0;
   public centerZ = 0;
-  public zoom = 1.8;
+  public zoom = 2.6;
   public readonly minZoom = 1.0;
-  public readonly maxZoom = 10.0;
+  public readonly maxZoom = 20.0;
 
   public layers: MapLayerVisibility = {
     resources: true,
@@ -773,7 +778,7 @@ export class WorldMapRenderer {
     };
   }
 
-  /** Lazily generates both 512x512 offscreen terrain base textures once (~25ms). */
+  /** Lazily generates both 640x640 offscreen terrain base textures once. */
   private ensureBaked(): void {
     if (this.baked) return;
     this.baked = true;
@@ -798,6 +803,8 @@ export class WorldMapRenderer {
     this.fogMaskCanvas.width = FOG_GRID_SIZE;
     this.fogMaskCanvas.height = FOG_GRID_SIZE;
     this.fogMaskCtx = this.fogMaskCanvas.getContext('2d')!;
+    this.fogMaskImgData = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
+    this.fogFrontierImgData = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
 
     this.scratchExploredCanvas = document.createElement('canvas');
     this.scratchExploredCanvas.width = BAKE_SIZE;
@@ -885,6 +892,7 @@ export class WorldMapRenderer {
     const uNoData = unexpNoImg.data;
     const eData = expImg.data;
     const eNoData = expNoImg.data;
+    const bw = createEmptyBiomeWeights();
 
     for (let py = 0; py < BAKE_SIZE; py++) {
       const wz = -MAP_HALF_SPAN + (py + 0.5) * step;
@@ -965,7 +973,7 @@ export class WorldMapRenderer {
         uData[off + 3] = 255;
 
         // --- 2. Explored Full-Detail Biome Layer ---
-        const bw = getBiomeWeights(wx, wz);
+        getBiomeWeightsInto(wx, wz, bw);
         let eCol: RGB = {
           r:
             colStarter.r * bw.starter_meadow +
@@ -1061,7 +1069,7 @@ export class WorldMapRenderer {
           }
         }
         if (bw.rocky_desert > 0.15) {
-          if (h < ROCKY_RIVER_WATER_Y) {
+          if (h < getRockyRiverWaterYAt(wz)) {
             eCol = lerpRgb(eCol, colRockyWater, bw.rocky_desert * 0.92);
           } else if (slope > 0.36) {
             eCol = lerpRgb(eCol, colRockyStone, Math.min(0.88, (slope - 0.36) * 1.25) * bw.rocky_desert);
@@ -1073,10 +1081,13 @@ export class WorldMapRenderer {
         }
         if (bw.spire_cliffs > 0.15) {
           if (slope > 0.45) {
-            const darkW = wx < -414;
+            const darkW = slope > 0.82;
             eCol = lerpRgb(eCol, darkW ? colSpireCharcoal : colSpireCliff, Math.min(0.92, (slope - 0.45) * 1.15) * bw.spire_cliffs);
           } else if (h < 2.8) {
             eCol = lerpRgb(eCol, colSpireSand, (1 - h / 2.8) * bw.spire_cliffs * 0.72);
+          } else if (wz > 75 && h > 36) {
+            const redT = Math.min(1, (wz - 75) / 160) * 0.42 * bw.spire_cliffs;
+            eCol = lerpRgb(eCol, colRedForest, redT);
           }
         }
         if (bw.blue_crater > 0.15) {
@@ -1102,12 +1113,14 @@ export class WorldMapRenderer {
           eCol = lerpRgb(eCol, colValleyLush, valleyGreenT);
         }
 
+        const mapMtnScale = Math.max(0, 1 - bw.blue_crater * 0.72);
         if (h >= 8 && h < 20) {
-          eCol = lerpRgb(eCol, colHill, ((h - 8) / 12) * 0.42);
+          eCol = lerpRgb(eCol, colHill, ((h - 8) / 12) * 0.42 * mapMtnScale);
         } else if (h >= 20 && h < 42) {
-          eCol = lerpRgb(eCol, colMountain, (h - 20) / 22);
+          eCol = lerpRgb(eCol, colMountain, ((h - 20) / 22) * mapMtnScale);
         } else if (h >= 42) {
-          eCol = lerpRgb(colMountain, colPeak, Math.min(1, (h - 42) / 26));
+          const mtnCol = lerpRgb(colMountain, colPeak, Math.min(1, (h - 42) / 26));
+          eCol = lerpRgb(eCol, mtnCol, mapMtnScale);
         }
 
         // Clean directional hillshaded biome cartography (zero periodic wave/moiré artifacts)
@@ -1444,8 +1457,8 @@ export class WorldMapRenderer {
     // 2f. Far-West Elevated Blue Crater Lake: Sapphire Lake Basin & Raised Cantilevered Shale Platforms
     ctx.save();
     ctx.beginPath();
-    for (let i = 0; i <= 48; i++) {
-      const ang = (i / 48) * Math.PI * 2;
+    for (let i = 0; i <= 64; i++) {
+      const ang = (i / 64) * Math.PI * 2;
       const r = getBlueCraterLakeRadius(ang);
       const lp = toPx(BLUE_CRATER_CENTER_X + Math.cos(ang) * r, BLUE_CRATER_CENTER_Z + Math.sin(ang) * r);
       if (i === 0) ctx.moveTo(lp.x, lp.y);
@@ -1511,15 +1524,16 @@ export class WorldMapRenderer {
     // 2h. Far-SSW Jade Lake Forest Elongated Valley Lake Outline
     ctx.save();
     ctx.beginPath();
-    const lfSteps = 32;
+    const lfSteps = 56;
+    const lfHalfSpan = LAKE_FOREST_LAKE_HALF_LEN - 2;
     for (let i = 0; i <= lfSteps; i++) {
-      const z = LAKE_FOREST_CENTER_Z - 92 + (i / lfSteps) * 184;
+      const z = LAKE_FOREST_CENTER_Z - lfHalfSpan + (i / lfSteps) * (lfHalfSpan * 2);
       const lp = toPx(getLakeForestAxisX(z) - getLakeForestHalfWidth(z), z);
       if (i === 0) ctx.moveTo(lp.x, lp.y);
       else ctx.lineTo(lp.x, lp.y);
     }
     for (let i = lfSteps; i >= 0; i--) {
-      const z = LAKE_FOREST_CENTER_Z - 92 + (i / lfSteps) * 184;
+      const z = LAKE_FOREST_CENTER_Z - lfHalfSpan + (i / lfSteps) * (lfHalfSpan * 2);
       const rp = toPx(getLakeForestAxisX(z) + getLakeForestHalfWidth(z), z);
       ctx.lineTo(rp.x, rp.y);
     }
@@ -1628,23 +1642,45 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
-    // 2l. Southeast Pale-Sand Rocky Desert 3 Winding Cerulean Streams & Blue-Grey Ledges/Buttes
-    for (const rev of ROCKY_DESERT_RIVERS) {
+    // 2l. Southeast Pale-Sand Rocky Desert Winding Cerulean Streams, Estuary Mouth & Blue-Grey Ledges/Buttes
+    for (let rIdx = 0; rIdx < ROCKY_DESERT_RIVERS.length; rIdx++) {
+      const rev = ROCKY_DESERT_RIVERS[rIdx];
       ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i < rev.points.length; i++) {
-        const rp = toPx(rev.points[i][0], rev.points[i][1]);
-        if (i === 0) ctx.moveTo(rp.x, rp.y);
-        else ctx.lineTo(rp.x, rp.y);
-      }
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(235, 212, 202, 0.58)';
-      ctx.lineWidth = Math.max(3.6, (rev.halfWidth * 2 + 4) * scale);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(72, 134, 186, 0.9)';
-      ctx.lineWidth = Math.max(2.0, rev.halfWidth * 2 * scale);
-      ctx.stroke();
+      // Pale-sand riverbank halo (kept inland of z > -415 so no sandy collar draws on open turquoise ocean!)
+      for (let i = 0; i < rev.points.length - 1; i++) {
+        const [ax, az] = rev.points[i];
+        const [bx, bz] = rev.points[i + 1];
+        const midX = (ax + bx) * 0.5;
+        const midZ = (az + bz) * 0.5;
+        if (midZ <= -415) continue;
+        const hw = getRockyRiverHalfWidthAt(rev.halfWidth, midX, midZ, rIdx);
+        const pa = toPx(ax, az);
+        const pb = toPx(bx, bz);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.strokeStyle = 'rgba(235, 212, 202, 0.58)';
+        ctx.lineWidth = Math.max(3.6, (hw * 2 + 4) * scale);
+        ctx.stroke();
+      }
+      // Cerulean river channel widening smoothly behind Blighted Marsh into the Coral Coast estuary
+      for (let i = 0; i < rev.points.length - 1; i++) {
+        const [ax, az] = rev.points[i];
+        const [bx, bz] = rev.points[i + 1];
+        const midX = (ax + bx) * 0.5;
+        const midZ = (az + bz) * 0.5;
+        const hw = getRockyRiverHalfWidthAt(rev.halfWidth, midX, midZ, rIdx);
+        const pa = toPx(ax, az);
+        const pb = toPx(bx, bz);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.strokeStyle = midZ < -390 ? 'rgba(54, 152, 186, 0.88)' : 'rgba(72, 134, 186, 0.9)';
+        ctx.lineWidth = Math.max(2.0, hw * 2 * scale);
+        ctx.stroke();
+      }
       ctx.restore();
     }
     for (const rdo of ROCKY_DESERT_OUTCROPS) {
@@ -1701,8 +1737,8 @@ export class WorldMapRenderer {
     this.lastFogVersion = this.tracker.fogVersion;
     this.lastContoursLayer = this.layers.contours;
 
-    // 1. Update 136x136 fog alpha mask
-    const maskImg = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
+    // 1. Update pre-allocated FOG_GRID_SIZE x FOG_GRID_SIZE fog alpha mask (zero per-update GC allocations)
+    const maskImg = this.fogMaskImgData;
     const md = maskImg.data;
     const fg = this.tracker.fogGrid;
     for (let i = 0; i < fg.length; i++) {
@@ -1738,18 +1774,20 @@ export class WorldMapRenderer {
     );
     cCtx.drawImage(this.scratchExploredCanvas, 0, 0);
 
-    // 4. Paint a subtle tactical recon frontier ring along the fog boundary
-    const frontierImg = this.fogMaskCtx.createImageData(FOG_GRID_SIZE, FOG_GRID_SIZE);
+    // 4. Paint a subtle tactical recon frontier ring along the fog boundary (reusing pre-allocated buffer)
+    const frontierImg = this.fogFrontierImgData;
     const fd = frontierImg.data;
     for (let i = 0; i < fg.length; i++) {
       const v = fg[i];
+      const o = i * 4;
       if (v > 32 && v < 195) {
         const edgeStrength = 1 - Math.abs(v - 114) / 82;
-        const o = i * 4;
         fd[o] = 21;   // Bio-Teal recon frontier tint
         fd[o + 1] = 212;
         fd[o + 2] = 182;
         fd[o + 3] = clampByte(edgeStrength * 72);
+      } else {
+        fd[o + 3] = 0;
       }
     }
     this.fogMaskCtx.putImageData(frontierImg, 0, 0);
@@ -1870,7 +1908,7 @@ export class WorldMapRenderer {
     viewH: number,
     ppm: number
   ): void {
-    const gridStepM = this.zoom >= 4.5 ? 25 : this.zoom >= 2.2 ? 50 : 100;
+    const gridStepM = ppm >= 2.2 ? 25 : ppm >= 1.1 ? 50 : ppm >= 0.45 ? 100 : 250;
     const minWorld = this.screenToWorld(0, 0, viewW, viewH);
     const maxWorld = this.screenToWorld(viewW, viewH, viewW, viewH);
     const startX = Math.max(-MAP_HALF_SPAN, Math.floor(minWorld.wx / gridStepM) * gridStepM);
@@ -2769,7 +2807,15 @@ export class WorldMapRenderer {
           ctx.fill();
         }
         const unitRad =
-          u.kind === 'apex_mech' ? 6.8 : u.kind === 'siege_walker' ? 5.8 : u.kind === 'trooper' ? 4.8 : 3.9;
+          u.kind === 'apex_mech'
+            ? 6.8
+            : u.kind === 'siege_walker'
+              ? 5.8
+              : u.kind === 'heavy_trooper'
+                ? 5.4
+                : u.kind === 'trooper'
+                  ? 4.8
+                  : 3.9;
         if (isSelected) {
           const pulse = 1 + 0.18 * Math.sin(nowSec * 8.0);
           ctx.strokeStyle = '#ffffff';
@@ -2806,13 +2852,29 @@ export class WorldMapRenderer {
           ctx.setLineDash([]);
         }
         const r =
-          u.kind === 'apex_mech' ? 7.0 : u.kind === 'siege_walker' ? 6.0 : u.kind === 'trooper' ? 5.2 : 4.1;
+          u.kind === 'apex_mech'
+            ? 7.0
+            : u.kind === 'siege_walker'
+              ? 6.2
+              : u.kind === 'heavy_trooper'
+                ? 5.7
+                : u.kind === 'trooper'
+                  ? 4.7
+                  : 4.1;
         if (isSelected) {
           const pulse = 1 + 0.18 * Math.sin(nowSec * 8.0);
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 2.0;
           ctx.beginPath();
           ctx.arc(p.sx, p.sy, (r + 4.2) * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (u.kind === 'heavy_trooper' && (u.shieldHp ?? 0) > 0) {
+          const sRatio = (u.shieldHp ?? 0) / Math.max(1, u.maxShieldHp ?? 180);
+          ctx.strokeStyle = sRatio > 0.68 ? '#3b82f6' : sRatio > 0.28 ? '#ec4899' : '#ff1744';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, r + 2.4, 0, Math.PI * 2);
           ctx.stroke();
         }
         if (u.alertState === 'combat') {
@@ -3171,8 +3233,8 @@ export class WorldMapRenderer {
     viewH: number,
     ppm: number
   ): void {
-    // Pick a clean round scale length (25m..500m) that spans ~52..130px
-    const candidates = [25, 50, 100, 200, 250, 500];
+    // Pick a clean round scale length (25m..1 km) that spans ~52..130px
+    const candidates = [25, 50, 100, 200, 250, 500, 1000];
     let meters = 250;
     for (const c of candidates) {
       if (c * ppm >= 52 && c * ppm <= 130) {
@@ -3200,7 +3262,8 @@ export class WorldMapRenderer {
     ctx.fillStyle = '#e2e8f0';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(`${meters}m`, x + 2, y - 4);
+    const label = meters >= 1000 ? `${meters / 1000} km` : `${meters}m`;
+    ctx.fillText(label, x + 2, y - 4);
     ctx.restore();
   }
 

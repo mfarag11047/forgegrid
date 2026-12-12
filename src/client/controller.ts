@@ -134,6 +134,7 @@ export class FirstPersonController {
     jumpVelocity: 0,
   };
   public lastMoveSpeed = 0;
+  private isWebbed = false;
   private keys = new Set<string>();
   private isPointerLocked = false;
   private isRightDragging = false;
@@ -234,6 +235,10 @@ export class FirstPersonController {
     return this.activeZiplineId ? this.ziplineSpeed : 0;
   }
 
+  public get webbed(): boolean {
+    return this.isWebbed;
+  }
+
   public attachZipline(ziplineId: string, startT: number, dir: 1 | -1): void {
     this.activeLadder = null;
     this.activeZiplineId = ziplineId;
@@ -309,6 +314,12 @@ export class FirstPersonController {
     const jetpackEquipped = player?.equipment?.back === JETPACK_ITEM_ID;
     const stridersEquipped = player?.equipment?.legs === STRIDERS_ITEM_ID;
     const playerInventory = player?.inventory ?? {};
+    const isWebbed = (player?.webbedTimer ?? 0) > 0;
+    this.isWebbed = isWebbed;
+    if (isWebbed) {
+      if (this.activeZiplineId) this.detachZipline(false);
+      this.activeLadder = null;
+    }
 
     if (this.striderBoostFovTimer > 0) {
       this.striderBoostFovTimer = Math.max(0, this.striderBoostFovTimer - dt);
@@ -356,6 +367,15 @@ export class FirstPersonController {
       moveDir.addScaledVector(right, strafeInput);
 
       jumpHeld = this.keys.has('Space') || Boolean(gp?.jumpHeld || gp?.jumpPressed);
+    }
+
+    // Sticky Dune-Weaver web snare: immobilizes feet, jumping, sprinting & jetpack while keeping aiming 100% free!
+    if (isWebbed) {
+      forwardInput = 0;
+      strafeInput = 0;
+      moveDir.set(0, 0, 0);
+      jumpHeld = false;
+      sprinting = false;
     }
 
     const jumpJustPressed = jumpHeld && !this.prevJumpHeld;
@@ -680,7 +700,7 @@ export class FirstPersonController {
     }
 
     // Auto-engage nearby building ladder when walking into its rungs (or stepping onto top rung to descend)
-    if (!modalOpen && this.ladderCooldown <= 0) {
+    if (!modalOpen && !isWebbed && this.ladderCooldown <= 0) {
       const hit = findNearbyLadder(worldState, nextX, prevFeetY, nextZ);
       if (hit) {
         const lad = hit.ladder;
@@ -819,7 +839,7 @@ export class FirstPersonController {
     this.prevInWater = nowInWater;
 
     const striderFovKick = this.striderBoostFovTimer > 0 ? (this.striderBoostFovTimer / 0.34) * 3.8 : 0;
-    updateFov(this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : striderFovKick);
+    updateFov(isWebbed ? -3.2 : this.waterState.isUnderwater ? -4.5 : jpResult.isThrusting ? 4.5 : striderFovKick);
     this.camera.position.copy(this.position);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;

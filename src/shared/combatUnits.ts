@@ -569,6 +569,7 @@ export interface CombatUnitSpec {
   kind: EnemyKind;
   tier: number;
   code: string;
+  uescCode?: string;
   playerName: string;
   uescName: string;
   roleSummary: string;
@@ -593,7 +594,7 @@ export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
     tier: 1,
     code: 'SK-01',
     playerName: 'RECON SKITTER DRONE',
-    uescName: 'ARACHNE SPIDER BOT',
+    uescName: 'RECON SKITTER DRONE',
     roleSummary: 'Fast melee swarmer — ideal for early skirmishes & flanking',
     playerHp: 65,
     uescHp: 55,
@@ -616,17 +617,18 @@ export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
     kind: 'trooper',
     tier: 2,
     code: 'FG-02',
+    uescCode: 'UESC-02',
     playerName: 'FORGEGUARD STRIDER',
     uescName: 'UESC SECURITY TROOPER',
-    roleSummary: 'Versatile ranged combat walker with plasma carbine',
+    roleSummary: 'Versatile ranged infantry walker with tactical pulse carbine',
     playerHp: 135,
-    uescHp: 110,
-    moveSpeed: 4.2,
-    attackRangeM: 24,
-    detectRangeM: 26,
-    attackCooldownSec: 1.25,
-    unitDamage: 16,
-    buildingDamage: 22,
+    uescHp: 90,
+    moveSpeed: 4.1,
+    attackRangeM: 22,
+    detectRangeM: 25,
+    attackCooldownSec: 1.3,
+    unitDamage: 14,
+    buildingDamage: 18,
     ranged: true,
     buildTimeSec: 18,
     ingredients: [
@@ -636,10 +638,36 @@ export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
     ],
     accentColor: '#15d4b6',
   },
+  heavy_trooper: {
+    kind: 'heavy_trooper',
+    tier: 3,
+    code: 'UESC-HVY',
+    uescCode: 'UESC-HVY',
+    playerName: 'HEAVY PHALANX GUARD',
+    uescName: 'UESC HEAVY SHIELD TROOPER',
+    roleSummary: 'Armored phalanx trooper with deployable hard-light ballistic shield (Blue -> Magenta -> Red)',
+    playerHp: 210,
+    uescHp: 175,
+    moveSpeed: 2.55,
+    attackRangeM: 25,
+    detectRangeM: 27,
+    attackCooldownSec: 1.45,
+    unitDamage: 22,
+    buildingDamage: 30,
+    ranged: true,
+    buildTimeSec: 22,
+    ingredients: [
+      { item: 'part_heavy_frame', amount: 2 },
+      { item: 'part_reinf_plate', amount: 6 },
+      { item: 'ammo_pulse', amount: 12 },
+    ],
+    accentColor: '#6366f1',
+  },
   siege_walker: {
     kind: 'siege_walker',
     tier: 5,
     code: 'SB-05',
+    uescCode: 'UESC-05',
     playerName: 'SIEGE BREACHER WALKER',
     uescName: 'UESC SIEGE ENFORCER',
     roleSummary: 'Heavy demolition walker — shreds UESC turrets, rigs & walls',
@@ -665,6 +693,7 @@ export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
     kind: 'apex_mech',
     tier: 7,
     code: 'AM-08',
+    uescCode: 'UESC-08',
     playerName: 'COMPILER APEX MECH',
     uescName: 'UESC COLOSSUS MECH',
     roleSummary: 'Towering endgame war-mech with twin heavy plasma cannons',
@@ -690,6 +719,14 @@ export const COMBAT_UNIT_SPECS: Record<EnemyKind, CombatUnitSpec> = {
 export const UNIT_BLUEPRINT_ORDER: readonly EnemyKind[] = [
   'spider_bot',
   'trooper',
+  'siege_walker',
+  'apex_mech',
+];
+
+/** Active hostile UESC combat unit roster (Arachne Spider Bot retired; Base Trooper -> Heavy Shield Trooper -> Enforcer -> Colossus). */
+export const UESC_UNIT_ORDER: readonly EnemyKind[] = [
+  'trooper',
+  'heavy_trooper',
   'siege_walker',
   'apex_mech',
 ];
@@ -806,9 +843,29 @@ export function getUnitDisplayName(unit: Pick<EnemyEntity, 'kind' | 'teamId'>): 
   return team === 'player' ? spec.playerName : spec.uescName;
 }
 
+/** Team-aware short unit code (`SK-01`/`FG-02`/`SB-05`/`AM-08` for Runner vs `UESC-02`/`UESC-HVY`/`UESC-05`/`UESC-08` for UESC). */
+export function getUnitDisplayCode(kind: EnemyKind, teamId: TeamId = 'uesc'): string {
+  const spec = COMBAT_UNIT_SPECS[kind] ?? COMBAT_UNIT_SPECS.trooper;
+  return teamId === 'player' ? spec.code : (spec.uescCode ?? spec.code);
+}
+
 export function getDefaultUnitMaxHp(kind: EnemyKind, teamId: TeamId = 'uesc'): number {
   const spec = COMBAT_UNIT_SPECS[kind] ?? COMBAT_UNIT_SPECS.trooper;
   return teamId === 'player' ? spec.playerHp : spec.uescHp;
+}
+
+/** Authoritative deployable hard-light energy shield capacity for phalanx shield units (`heavy_trooper`). */
+export function getDefaultUnitMaxShieldHp(kind: EnemyKind, _teamId: TeamId = 'uesc'): number {
+  return kind === 'heavy_trooper' ? 180 : 0;
+}
+
+/** Center-of-mass aim elevation (meters above ground) for ranged/melee targeting & LOS rays. */
+export function getUnitAimHeight(kind: EnemyKind): number {
+  if (kind === 'apex_mech') return 2.4;
+  if (kind === 'siege_walker') return 1.6;
+  if (kind === 'heavy_trooper') return 1.35;
+  if (kind === 'trooper') return 1.15;
+  return 0.45;
 }
 
 /**

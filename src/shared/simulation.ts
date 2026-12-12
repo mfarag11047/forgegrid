@@ -82,7 +82,9 @@ import {
   getActiveTurretAmmoProfile,
   getBuildingMaxHp,
   getDefaultUnitMaxHp,
+  getDefaultUnitMaxShieldHp,
   getMissileSiloFuelM3,
+  getUnitAimHeight,
   getUnitDisplayName,
   getUnitTeam,
   hasSalvageItems,
@@ -195,6 +197,11 @@ import {
   PlayerState,
   PowerStatus,
   SPIKE_GUN_MAX_AMMO,
+  DUNE_WEAVER_WEB_SNARE_SEC,
+  DUNE_WEAVER_WEB_IMMUNITY_SEC,
+  StalkStriderEntity,
+  DuneWeaverEntity,
+  TetherUrchinEntity,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   StrategicMissileEntity,
@@ -205,15 +212,23 @@ import {
 } from './types';
 import {
   CHUNK_SIZE,
+  computeRampingToxicGasDps,
   generateChunkContent,
   generateWorldEnemies,
   generateWorldFlora,
+  generateWorldStalkStriders,
+  generateWorldDuneWeavers,
+  generateWorldTetherUrchins,
   getTerrainHeight,
   getTerrainSlope,
   getToxicGasExposureAt,
   getWorldOreNodes,
   isChunkBoulderMineable,
+  isPointInCoralCoastWater,
   isPointInMarsh,
+  isPointInRedRiver,
+  isPointInRockyRiver,
+  TOXIC_SPIRES,
   WORLD_PLAYABLE_RADIUS,
 } from './worldGen';
 
@@ -280,6 +295,9 @@ export class FactorySimulation {
     if (!this.state.gameMode) {
       this.state.gameMode = this.state.progression?.sandboxUnlockAll ? 'sandbox' : 'survival';
     }
+    if (this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === undefined) {
+      this.state.devEnemyAggression = false;
+    }
     if (!Array.isArray(this.state.ziplines)) {
       this.state.ziplines = [];
     }
@@ -329,6 +347,9 @@ export class FactorySimulation {
     }
     for (const b of Object.values(this.state.buildings)) {
       if (!b.teamId) b.teamId = 'player';
+      if (b.teamId === 'uesc' && b.type === 'unit_fabricator' && b.unitBlueprintId === 'spider_bot') {
+        b.unitBlueprintId = 'trooper';
+      }
       const defMax = getBuildingMaxHp(b.type);
       if (typeof b.maxHp !== 'number' || !Number.isFinite(b.maxHp) || b.maxHp <= 0) b.maxHp = defMax;
       if (typeof b.hp !== 'number' || !Number.isFinite(b.hp)) b.hp = b.maxHp;
@@ -353,6 +374,40 @@ export class FactorySimulation {
     }
     for (const e of Object.values(this.state.enemies)) {
       if (!e.teamId) e.teamId = 'uesc';
+      // Retire legacy hostile Arachne Spider Bots -> Base UESC Security Troopers (preserve Player SK-01 Recon Skitter!)
+      if (e.teamId === 'uesc' && e.kind === 'spider_bot') {
+        const ratio = e.maxHp > 0 ? Math.max(0.1, Math.min(1, e.hp / e.maxHp)) : 1;
+        e.kind = 'trooper';
+        e.maxHp = getDefaultUnitMaxHp('trooper', 'uesc');
+        e.hp = Math.max(1, Math.round(e.maxHp * ratio));
+      }
+      const defShield = getDefaultUnitMaxShieldHp(e.kind, e.teamId);
+      if (defShield > 0) {
+        if (typeof e.maxShieldHp !== 'number' || !Number.isFinite(e.maxShieldHp) || e.maxShieldHp <= 0) {
+          e.maxShieldHp = defShield;
+        }
+        if (typeof e.shieldHp !== 'number' || !Number.isFinite(e.shieldHp)) {
+          e.shieldHp = e.maxShieldHp;
+        }
+      }
+    }
+    if (!this.state.stalkStriders) {
+      this.state.stalkStriders = generateWorldStalkStriders(
+        Object.values(this.state.nodes),
+        () => `stalker_${this.state.nextEntityId++}`
+      );
+    }
+    if (!this.state.duneWeavers) {
+      this.state.duneWeavers = generateWorldDuneWeavers(
+        Object.values(this.state.nodes),
+        () => `weaver_${this.state.nextEntityId++}`
+      );
+    }
+    if (!this.state.tetherUrchins) {
+      this.state.tetherUrchins = generateWorldTetherUrchins(
+        Object.values(this.state.nodes),
+        () => `urchin_${this.state.nextEntityId++}`
+      );
     }
     normalizeWarState(this.state, this.state.gameMode ?? 'survival');
     ensureUescBaseInfrastructure(this.state, this.getUescCallbacks());
@@ -428,12 +483,12 @@ export class FactorySimulation {
         ? {
             artilleryAutoFire: true,
             artilleryShotsFired: 0,
-            turretYaw: -dir * (Math.PI / 2),
+            turretYaw: Math.PI - dir * (Math.PI / 2),
             artilleryPitch: ARTILLERY_DEFAULT_PITCH_RAD,
           }
         : {}),
       ...(type === 'missile_silo' ? { missileWarheadType: 'he' as const, missileReady: false, missilesLaunched: 0 } : {}),
-      ...(type === 'point_defense' ? { ciwsIntercepts: 0 } : {}),
+      ...(type === 'point_defense' ? { ciwsIntercepts: 0, turretYaw: Math.PI - dir * (Math.PI / 2) } : {}),
       ...(type === 'shield_generator'
         ? {
             shieldRadiusM: SHIELD_DEFAULT_RADIUS_M,
@@ -457,6 +512,9 @@ export class FactorySimulation {
       flora: {},
       chunkPropHp: {},
       enemies: {},
+      stalkStriders: {},
+      duneWeavers: {},
+      tetherUrchins: {},
       buildings: {},
       structures: {},
       salvageCrates: [],
@@ -472,6 +530,7 @@ export class FactorySimulation {
       explosions: [],
       players: {},
       warState: createInitialWarState(mode),
+      devEnemyAggression: isSandbox ? false : true,
       progression: {
         orbitalPhase: 1,
         phaseSubmitted: {},
@@ -508,6 +567,15 @@ export class FactorySimulation {
 
     // Populate AI security squads (UESC Security Troopers + Arachne Spider Bots) outside the 76m spawn safe zone
     state.enemies = generateWorldEnemies(worldNodes, () => `enemy_${state.nextEntityId++}`);
+
+    // Populate wild Red Bamboo Forest & Crimson Red Forest ambush flora (BIO-07 Stalk-Striders)
+    state.stalkStriders = generateWorldStalkStriders(worldNodes, () => `stalker_${state.nextEntityId++}`);
+
+    // Populate wild Desert Trapdoor Predators (DW-097-X Dune-Weavers) across Dune Desert, Rocky Desert & Amber Canyon
+    state.duneWeavers = generateWorldDuneWeavers(worldNodes, () => `weaver_${state.nextEntityId++}`);
+
+    // Populate wild Still-Water & Ocean Spine-Mines (BIO-11B Tether-Urchins) with depth-adjusted seabed tethers
+    state.tetherUrchins = generateWorldTetherUrchins(worldNodes, () => `urchin_${state.nextEntityId++}`);
 
     const addInitial = (type: BuildingType, gx: number, gz: number, dir: Dir, recipeId: string | null = null) => {
       const ent = this.createBuildingEntity(state, type, gx, gz, dir, recipeId);
@@ -867,6 +935,10 @@ export class FactorySimulation {
             lastDamagedTick: -1000,
             inventory: startingInventory,
             equipment: createDefaultPlayerEquipment(),
+            webbedTimer: 0,
+            webImmunityTimer: 0,
+            toxicExposureSec: 0,
+            toxicDamagePerSec: 0,
           };
         }
         return { ok: true };
@@ -875,11 +947,18 @@ export class FactorySimulation {
       case 'PLAYER_MOVE': {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
-        p.x = cmd.x;
-        p.y = cmd.y;
-        p.z = cmd.z;
-        p.yaw = cmd.yaw;
-        p.pitch = cmd.pitch;
+        const isNormalStep = Math.hypot(cmd.x - p.x, cmd.z - p.z) < 10.0;
+        if ((p.webbedTimer ?? 0) > 0 && isNormalStep) {
+          p.y = cmd.y;
+          p.yaw = cmd.yaw;
+          p.pitch = cmd.pitch;
+        } else {
+          p.x = cmd.x;
+          p.y = cmd.y;
+          p.z = cmd.z;
+          p.yaw = cmd.yaw;
+          p.pitch = cmd.pitch;
+        }
         return { ok: true };
       }
 
@@ -1100,18 +1179,157 @@ export class FactorySimulation {
         const p = this.state.players[cmd.playerId];
         if (!p) return { ok: false, message: 'Unknown player' };
         const enemy = this.state.enemies[cmd.enemyId];
-        if (!enemy) return { ok: false, message: 'Target already neutralized' };
+        if (!enemy) {
+          const stalker = this.state.stalkStriders?.[cmd.enemyId];
+          if (stalker) {
+            const dmg = Math.max(1, Math.round(cmd.damage));
+            stalker.hp = Math.max(0, stalker.hp - dmg);
+            stalker.hitFlash = 0.2;
+            stalker.calmTimer = 0;
+            const distToAttacker = Math.hypot(p.x - stalker.x, p.z - stalker.z);
+            if (!stalker.observedByPlayer || distToAttacker <= 5.4) {
+              stalker.yaw = Math.atan2(p.x - stalker.x, p.z - stalker.z);
+              if (stalker.mode === 'dormant' || stalker.mode === 'retracting') {
+                stalker.mode = 'waking';
+              }
+            }
+            let appliedStunSec = 0;
+            if (cmd.weapon === 'arc_baton') {
+              appliedStunSec = 2.2;
+              stalker.stunTimer = Math.max(stalker.stunTimer, appliedStunSec);
+              if (stalker.mode === 'attacking') {
+                stalker.mode = 'frozen';
+                stalker.attackAnimProgress = 0;
+                stalker.attackDealtDamage = false;
+              }
+              stalker.attackCooldown = Math.max(stalker.attackCooldown, appliedStunSec + 0.4);
+            }
+            if (stalker.hp <= 0) {
+              delete this.state.stalkStriders![cmd.enemyId];
+              this.addItem(p.inventory, 'bio_raw', 6);
+              this.addItem(p.inventory, 'bio_sparkleaf', 4);
+              return {
+                ok: true,
+                message: 'Stalk-Strider neutralized! +6 Tau-Ceti Biomass, +4 Raw Sparkleaf',
+              };
+            }
+            if (appliedStunSec > 0) {
+              return {
+                ok: true,
+                message: `STUNNED Stalk-Strider (${appliedStunSec.toFixed(1)}s) -${dmg} HP (${stalker.hp}/${stalker.maxHp})`,
+              };
+            }
+            return {
+              ok: true,
+              message: `Hit Stalk-Strider -${dmg} HP (${stalker.hp}/${stalker.maxHp})`,
+            };
+          }
+
+          const weaver = this.state.duneWeavers?.[cmd.enemyId];
+          if (!weaver) {
+            const urchin = this.state.tetherUrchins?.[cmd.enemyId];
+            if (!urchin) return { ok: false, message: 'Target already neutralized' };
+            const aggressionOnU = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+            const dmgU = Math.max(1, Math.round(cmd.damage));
+            urchin.hp = Math.max(0, urchin.hp - dmgU);
+            urchin.hitFlash = 0.22;
+            if (urchin.mode === 'dormant') {
+              urchin.mode = 'retracting';
+              urchin.phaseTimeSec = 0;
+              urchin.phaseProgress = 0;
+              urchin.reemergeOnly = false;
+            } else if (aggressionOnU && urchin.mode === 'armed') {
+              urchin.mode = 'inflating';
+              urchin.phaseTimeSec = 0;
+              urchin.phaseProgress = 0;
+            }
+            let appliedStunU = 0;
+            if (cmd.weapon === 'arc_baton') {
+              appliedStunU = 2.2;
+              urchin.stunTimer = Math.max(urchin.stunTimer, appliedStunU);
+              if (urchin.mode === 'inflating') {
+                urchin.mode = 'recharging';
+                urchin.phaseTimeSec = 0;
+                urchin.phaseProgress = 0;
+                urchin.reemergeOnly = false;
+              }
+            }
+            if (urchin.hp <= 0) {
+              delete this.state.tetherUrchins![cmd.enemyId];
+              this.addItem(p.inventory, 'bio_raw', 5);
+              this.addItem(p.inventory, 'bio_unstable', 3);
+              return {
+                ok: true,
+                message: 'Tether-Urchin neutralized! +5 Tau-Ceti Biomass, +3 Unstable Biomass',
+              };
+            }
+            if (appliedStunU > 0) {
+              return {
+                ok: true,
+                message: `STUNNED Tether-Urchin (${appliedStunU.toFixed(1)}s) -${dmgU} HP (${urchin.hp}/${urchin.maxHp})`,
+              };
+            }
+            return {
+              ok: true,
+              message: `Hit Tether-Urchin -${dmgU} HP (${urchin.hp}/${urchin.maxHp})`,
+            };
+          }
+          const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+          const dmg = Math.max(1, Math.round(cmd.damage * (weaver.mode === 'hidden_peek' ? 0.75 : 1.0)));
+          weaver.hp = Math.max(0, weaver.hp - dmg);
+          weaver.hitFlash = 0.22;
+          weaver.calmTimer = 0;
+          if (aggressionOn && (weaver.mode === 'hidden_peek' || weaver.mode === 'retreating')) {
+            weaver.mode = 'erupting';
+            weaver.animProgress = 0.24;
+            weaver.triggeredTendrilIndex = 0;
+            weaver.yaw = weaver.denYaw;
+          }
+          let appliedStunSec = 0;
+          if (cmd.weapon === 'arc_baton' && weaver.mode !== 'hidden_peek') {
+            appliedStunSec = 2.2;
+            weaver.stunTimer = Math.max(weaver.stunTimer, appliedStunSec);
+            if (weaver.mode === 'bite_lunge' || weaver.mode === 'scythe_swipe') {
+              weaver.mode = 'stalking';
+              weaver.animProgress = 0;
+              weaver.attackHitMask = 0;
+            }
+            weaver.attackCooldown = Math.max(weaver.attackCooldown, 2.6);
+          }
+          if (weaver.hp <= 0) {
+            delete this.state.duneWeavers![cmd.enemyId];
+            this.addItem(p.inventory, 'bio_raw', 8);
+            this.addItem(p.inventory, 'bio_unstable', 3);
+            return {
+              ok: true,
+              message: 'Dune-Weaver neutralized! +8 Tau-Ceti Biomass, +3 Unstable Biomass',
+            };
+          }
+          if (appliedStunSec > 0) {
+            return {
+              ok: true,
+              message: `STUNNED Dune-Weaver (${appliedStunSec.toFixed(1)}s) -${dmg} HP (${weaver.hp}/${weaver.maxHp})`,
+            };
+          }
+          return {
+            ok: true,
+            message: `Hit Dune-Weaver -${dmg} HP (${weaver.hp}/${weaver.maxHp})`,
+          };
+        }
         const enemyTeam = getUnitTeam(enemy);
         if (!areTeamsHostile(p.teamId ?? 'player', enemyTeam)) {
           return { ok: false, message: 'Friendly combat unit — ceasefire' };
         }
 
         const dmg = Math.max(1, Math.round(cmd.damage));
-        enemy.hp = Math.max(0, enemy.hp - dmg);
-        enemy.hitFlash = 0.18;
-        const maxChase = enemy.patrolRadius + (enemy.kind === 'trooper' ? 12 : 10);
+        const dmgRes = this.applyDamageToUnit(enemy, dmg, {
+          sourceX: p.x,
+          sourceZ: p.z,
+          isEmpOrStun: cmd.weapon === 'arc_baton',
+        });
+        const maxChase = enemy.patrolRadius + (enemy.kind !== 'spider_bot' ? 12 : 10);
         const playerHomeDist = Math.hypot(p.x - enemy.homeX, p.z - enemy.homeZ);
-        if (enemy.isRaider || playerHomeDist <= maxChase + (enemy.kind === 'trooper' ? 8 : 5)) {
+        if (enemy.isRaider || playerHomeDist <= maxChase + (enemy.kind !== 'spider_bot' ? 8 : 5)) {
           enemy.returningHome = false;
           enemy.perception = 1.0;
           enemy.alertState = 'combat';
@@ -1119,7 +1337,16 @@ export class FactorySimulation {
 
         // Turn immediately toward attacker & apply knockback (extra stun punch on Arc Stun Baton!)
         enemy.yaw = Math.atan2(p.x - enemy.x, p.z - enemy.z);
-        const kbMult = enemy.kind === 'spider_bot' ? (cmd.weapon === 'arc_baton' ? 1.85 : 0.85) : 0.45;
+        const kbMult =
+          enemy.kind === 'spider_bot'
+            ? cmd.weapon === 'arc_baton'
+              ? 1.85
+              : 0.85
+            : enemy.kind === 'heavy_trooper'
+              ? cmd.weapon === 'arc_baton'
+                ? 0.42
+                : 0.22
+              : 0.45;
         if (cmd.knockbackX || cmd.knockbackZ) {
           const nx = enemy.x + (cmd.knockbackX ?? 0) * kbMult;
           const nz = enemy.z + (cmd.knockbackZ ?? 0) * kbMult;
@@ -1131,8 +1358,8 @@ export class FactorySimulation {
         }
         let appliedStunSec = 0;
         if (cmd.weapon === 'arc_baton') {
-          // Brief electrical stun paralysis: short-circuits Spider Bots longer than armored UESC Troopers
-          appliedStunSec = enemy.kind === 'spider_bot' ? 2.1 : 1.65;
+          // Electrical stun paralysis: knocks Heavy Trooper's energy shield offline while stunned!
+          appliedStunSec = enemy.kind === 'spider_bot' ? 2.1 : enemy.kind === 'heavy_trooper' ? 1.4 : 1.65;
           enemy.stunTimer = Math.max(enemy.stunTimer ?? 0, appliedStunSec);
           enemy.attackAnim = 0;
           enemy.attackCooldown = Math.max(enemy.attackCooldown, appliedStunSec + 0.35);
@@ -1150,7 +1377,15 @@ export class FactorySimulation {
         const unitName = getUnitDisplayName(enemy);
         if (enemy.hp <= 0) {
           delete this.state.enemies[cmd.enemyId];
-          if (enemy.kind === 'trooper') {
+          if (enemy.kind === 'heavy_trooper') {
+            this.addItem(p.inventory, 'part_reinf_plate', 3);
+            this.addItem(p.inventory, 'part_heavy_frame', 2);
+            this.addItem(p.inventory, 'elec_logic_lim', 2);
+            return {
+              ok: true,
+              message: `${unitName} neutralized! +3 Reinf. Plate, +2 Heavy Frame, +2 Logic Limiter`,
+            };
+          } else if (enemy.kind === 'trooper') {
             this.addItem(p.inventory, 'part_reinf_plate', 2);
             this.addItem(p.inventory, 'part_cond_cable', 3);
             this.addItem(p.inventory, 'elec_logic_lim', 1);
@@ -1171,7 +1406,13 @@ export class FactorySimulation {
         if (appliedStunSec > 0) {
           return {
             ok: true,
-            message: `STUNNED ${unitName} (${appliedStunSec.toFixed(1)}s) -${dmg} HP (${enemy.hp}/${enemy.maxHp})`,
+            message: `STUNNED ${unitName} (${appliedStunSec.toFixed(1)}s) -${dmg} (${enemy.hp}/${enemy.maxHp} HP${enemy.maxShieldHp ? `, ${Math.round(enemy.shieldHp ?? 0)}/${enemy.maxShieldHp} SHD` : ''})`,
+          };
+        }
+        if (dmgRes.shieldDmg > 0 && dmgRes.hpDmg <= 0) {
+          return {
+            ok: true,
+            message: `${dmgRes.shieldBroke ? 'SHIELD SHATTERED on ' : 'Shield hit on '}${unitName} -${dmgRes.shieldDmg} SHD (${Math.round(enemy.shieldHp ?? 0)}/${enemy.maxShieldHp ?? 0})`,
           };
         }
 
@@ -3037,7 +3278,7 @@ export class FactorySimulation {
             if (dist > CLUSTER_BLAST_RADIUS) continue;
             const falloff = 1 - (dist / CLUSTER_BLAST_RADIUS) * 0.6;
             const dmg = Math.max(45, Math.round(145 * falloff));
-            enemy.hp = Math.max(0, enemy.hp - dmg);
+            this.applyDamageToUnit(enemy, dmg, { sourceX: ex, sourceZ: ez });
             enemy.hitFlash = 0.25;
             enemy.perception = 1.0;
             enemy.alertState = 'combat';
@@ -3045,7 +3286,7 @@ export class FactorySimulation {
 
             // Radial shockwave knockback
             const hDist = Math.max(0.15, Math.hypot(dx, dz));
-            const kb = 2.4 * falloff;
+            const kb = (enemy.kind === 'heavy_trooper' ? 1.2 : 2.4) * falloff;
             const nx = enemy.x + (dx / hDist) * kb;
             const nz = enemy.z + (dz / hDist) * kb;
             if (Math.hypot(nx, nz) < WORLD_PLAYABLE_RADIUS - 12 && getTerrainSlope(nx, nz) < 1.15) {
@@ -3057,13 +3298,98 @@ export class FactorySimulation {
             if (enemy.hp <= 0) {
               enemiesKilled++;
               delete this.state.enemies[enemyId];
-              if (enemy.kind === 'trooper') {
+              if (enemy.kind === 'heavy_trooper') {
+                this.addItem(p.inventory, 'part_reinf_plate', 3);
+                this.addItem(p.inventory, 'part_heavy_frame', 2);
+                this.addItem(p.inventory, 'elec_logic_lim', 2);
+              } else if (enemy.kind === 'trooper') {
                 this.addItem(p.inventory, 'part_reinf_plate', 2);
                 this.addItem(p.inventory, 'part_cond_cable', 3);
                 this.addItem(p.inventory, 'elec_logic_lim', 1);
               } else {
                 this.addItem(p.inventory, 'part_alt_wire', 4);
                 this.addItem(p.inventory, 'part_deimos_plate', 2);
+              }
+            }
+          }
+
+          // 1a. Damage wild Red Bamboo Stalk-Striders caught in Cluster Charge blast radius
+          if (this.state.stalkStriders) {
+            for (const [sid, stalker] of Object.entries(this.state.stalkStriders)) {
+              const dx = stalker.x - ex;
+              const dy = stalker.y + 3.0 - ey;
+              const dz = stalker.z - ez;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist > CLUSTER_BLAST_RADIUS + 2.2) continue;
+              const falloff = 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.2)) * 0.55;
+              const dmg = Math.max(55, Math.round(160 * falloff));
+              stalker.hp = Math.max(0, stalker.hp - dmg);
+              stalker.hitFlash = 0.28;
+              stalker.calmTimer = 0;
+              if (
+                (stalker.mode === 'dormant' || stalker.mode === 'retracting') &&
+                (!stalker.observedByPlayer || Math.hypot(p.x - stalker.x, p.z - stalker.z) <= 5.4)
+              ) {
+                stalker.mode = 'waking';
+              }
+              enemiesHit++;
+              if (stalker.hp <= 0) {
+                enemiesKilled++;
+                delete this.state.stalkStriders[sid];
+                this.addItem(p.inventory, 'bio_raw', 6);
+                this.addItem(p.inventory, 'bio_sparkleaf', 4);
+              }
+            }
+          }
+
+          // 1a2. Damage wild desert Dune-Weavers caught in Cluster Charge blast radius
+          if (this.state.duneWeavers) {
+            const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+            for (const [wid, weaver] of Object.entries(this.state.duneWeavers)) {
+              const dx = weaver.x - ex;
+              const dy = weaver.y + 0.8 - ey;
+              const dz = weaver.z - ez;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist > CLUSTER_BLAST_RADIUS + 2.4) continue;
+              const falloff = 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.4)) * 0.55;
+              const dmg = Math.max(55, Math.round(170 * falloff));
+              weaver.hp = Math.max(0, weaver.hp - dmg);
+              weaver.hitFlash = 0.28;
+              weaver.calmTimer = 0;
+              if (aggressionOn && (weaver.mode === 'hidden_peek' || weaver.mode === 'retreating')) {
+                weaver.mode = 'erupting';
+                weaver.animProgress = 0.24;
+                weaver.triggeredTendrilIndex = 0;
+                weaver.yaw = weaver.denYaw;
+              }
+              enemiesHit++;
+              if (weaver.hp <= 0) {
+                enemiesKilled++;
+                delete this.state.duneWeavers[wid];
+                this.addItem(p.inventory, 'bio_raw', 8);
+                this.addItem(p.inventory, 'bio_unstable', 3);
+              }
+            }
+          }
+
+          // 1a3. Damage wild aquatic Tether-Urchins caught in Cluster Charge blast radius
+          if (this.state.tetherUrchins) {
+            for (const [uid, urchin] of Object.entries(this.state.tetherUrchins)) {
+              const dx = urchin.x - ex;
+              const dy = urchin.bedY + urchin.bodyCenterOffsetY - ey;
+              const dz = urchin.z - ez;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist > CLUSTER_BLAST_RADIUS + 2.2) continue;
+              const falloff = 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.2)) * 0.55;
+              const dmg = Math.max(55, Math.round(165 * falloff));
+              urchin.hp = Math.max(0, urchin.hp - dmg);
+              urchin.hitFlash = 0.28;
+              enemiesHit++;
+              if (urchin.hp <= 0) {
+                enemiesKilled++;
+                delete this.state.tetherUrchins[uid];
+                this.addItem(p.inventory, 'bio_raw', 5);
+                this.addItem(p.inventory, 'bio_unstable', 3);
               }
             }
           }
@@ -3905,6 +4231,9 @@ export class FactorySimulation {
 
     // 5. Update Frontier AI Enemies (UESC Troopers + Spider Bots) & Player Health Regen
     this.tickEnemies(dt);
+    this.tickStalkStriders(dt);
+    this.tickDuneWeavers(dt);
+    this.tickTetherUrchins(dt);
 
     // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
     this.tickTurrets(dt);
@@ -3941,7 +4270,7 @@ export class FactorySimulation {
             const cb = this.getUescCallbacks();
             for (const ox of [-4.5, 4.5]) {
               const probe = cb.spawnUnit({
-                kind: 'spider_bot',
+                kind: 'trooper',
                 teamId: 'uesc',
                 x: targetX + ox,
                 z: targetZ - 42,
@@ -3950,12 +4279,12 @@ export class FactorySimulation {
                 isRaider: true,
                 guardLabel: 'UESC Recon Probe',
               });
-              probe.hp = 45;
-              probe.maxHp = 45;
+              probe.hp = 55;
+              probe.maxHp = 55;
             }
             if (this.state.warState) {
               this.state.warState.lastAlertMessage =
-                '⚠ UESC RECON PROBE (2× SKITTER DRONES) APPROACHING FROM NORTH — TEST YOUR DT-01 TURRET!';
+                '⚠ UESC RECON PROBE (2× BASE TROOPERS) APPROACHING FROM NORTH — TEST YOUR DT-01 TURRET!';
               this.state.warState.lastAlertTick = this.state.tick;
             }
           },
@@ -4334,7 +4663,7 @@ export class FactorySimulation {
           const e = this.state.enemies[chg.stuckEnemyId];
           if (e) {
             chg.x = e.x;
-            chg.y = e.y + (e.kind === 'trooper' ? 1.15 : 0.48);
+            chg.y = e.y + getUnitAimHeight(e.kind);
             chg.z = e.z;
           } else {
             chg.stuckEnemyId = undefined;
@@ -4373,7 +4702,7 @@ export class FactorySimulation {
 
       let stuck = false;
       for (const e of Object.values(this.state.enemies)) {
-        const ey = e.y + (e.kind === 'trooper' ? 1.05 : 0.45);
+        const ey = e.y + getUnitAimHeight(e.kind);
         const tProj =
           segLenSq > 1e-6
             ? Math.max(0, Math.min(1, ((e.x - prevX) * segDx + (ey - prevY) * segDy + (e.z - prevZ) * segDz) / segLenSq))
@@ -4435,6 +4764,72 @@ export class FactorySimulation {
     }
   }
 
+  /**
+   * Authoritative damage router for combat units — intercepts frontal fire with the
+   * UESC Heavy Shield Trooper's deployable hard-light shield (Blue -> Magenta -> Red -> Shatter),
+   * while flanking attacks from directly behind bypass the front shield and hit armor HP directly!
+   */
+  private applyDamageToUnit(
+    enemy: EnemyEntity,
+    rawDmg: number,
+    opts?: { sourceX?: number; sourceZ?: number; bypassShield?: boolean; isEmpOrStun?: boolean }
+  ): { hpDmg: number; shieldDmg: number; shieldBroke: boolean } {
+    const dmg = Math.max(0, Math.round(rawDmg));
+    if (dmg <= 0) return { hpDmg: 0, shieldDmg: 0, shieldBroke: false };
+
+    let remaining = dmg;
+    let shieldDmg = 0;
+    let shieldBroke = false;
+
+    const shieldActive =
+      !opts?.bypassShield &&
+      enemy.kind === 'heavy_trooper' &&
+      enemy.alertState === 'combat' &&
+      (enemy.stunTimer ?? 0) <= 0 &&
+      (enemy.shieldHp ?? 0) > 0;
+
+    if (shieldActive) {
+      // Check directional frontal hemisphere (~185°) when attacker coordinates are known
+      let hitsFrontShield = true;
+      if (opts?.sourceX !== undefined && opts?.sourceZ !== undefined) {
+        const dx = opts.sourceX - enemy.x;
+        const dz = opts.sourceZ - enemy.z;
+        const len = Math.hypot(dx, dz);
+        if (len > 0.25) {
+          const fwdX = Math.sin(enemy.yaw);
+          const fwdZ = Math.cos(enemy.yaw);
+          const dot = (dx * fwdX + dz * fwdZ) / len;
+          hitsFrontShield = dot >= -0.05;
+        }
+      }
+
+      if (hitsFrontShield) {
+        const curShield = enemy.shieldHp ?? 0;
+        const effectiveShieldAttack = opts?.isEmpOrStun ? Math.round(remaining * 1.5) : remaining;
+        if (curShield >= effectiveShieldAttack) {
+          shieldDmg = effectiveShieldAttack;
+          enemy.shieldHp = Math.max(0, curShield - effectiveShieldAttack);
+          remaining = 0;
+        } else {
+          shieldDmg = curShield;
+          const usedRaw = opts?.isEmpOrStun ? Math.ceil(curShield / 1.5) : curShield;
+          remaining = Math.max(0, remaining - usedRaw);
+          enemy.shieldHp = 0;
+        }
+        shieldBroke = curShield > 0 && (enemy.shieldHp ?? 0) <= 0;
+        enemy.shieldHitFlash = 0.26;
+        enemy.shieldRechargeDelay = shieldBroke ? 11.0 : 5.5;
+      }
+    }
+
+    if (remaining > 0) {
+      enemy.hp = Math.max(0, enemy.hp - remaining);
+      enemy.hitFlash = Math.max(enemy.hitFlash, 0.18);
+    }
+
+    return { hpDmg: remaining, shieldDmg, shieldBroke };
+  }
+
   public spawnCombatUnit(opts: {
     kind: EnemyEntity['kind'];
     teamId: TeamId;
@@ -4447,10 +4842,13 @@ export class FactorySimulation {
     isRaider?: boolean;
   }): EnemyEntity {
     const id = `unit_${this.state.nextEntityId++}`;
-    const maxHp = getDefaultUnitMaxHp(opts.kind, opts.teamId);
+    // Hostile UESC no longer fields Arachne Spider Bots — coerce any legacy UESC spider_bot spawn to Base Trooper!
+    const kind: EnemyEntity['kind'] = opts.teamId === 'uesc' && opts.kind === 'spider_bot' ? 'trooper' : opts.kind;
+    const maxHp = getDefaultUnitMaxHp(kind, opts.teamId);
+    const maxShieldHp = getDefaultUnitMaxShieldHp(kind, opts.teamId);
     const unit: EnemyEntity = {
       id,
-      kind: opts.kind,
+      kind,
       teamId: opts.teamId,
       x: opts.x,
       y: getTerrainHeight(opts.x, opts.z),
@@ -4464,6 +4862,9 @@ export class FactorySimulation {
         (opts.teamId === 'player' ? 'ForgeGrid Defense Squad' : opts.isRaider ? 'UESC Raid Squad' : 'UESC Patrol'),
       hp: maxHp,
       maxHp,
+      ...(maxShieldHp > 0
+        ? { shieldHp: maxShieldHp, maxShieldHp, shieldHitFlash: 0, shieldRechargeDelay: 0 }
+        : {}),
       perception: opts.isRaider ? 1.0 : 0,
       alertState: opts.isRaider ? 'combat' : 'neutral',
       attackCooldown: 0.4,
@@ -4691,17 +5092,72 @@ export class FactorySimulation {
     return true;
   }
 
+  /**
+   * Advances server-authoritative spreading ground fog state for proximity-triggered Toxic Spore-Chimneys (`BIO-09`).
+   * Sparse map stays empty when no spire is active or dissipating.
+   */
+  private tickToxicSpireFog(dt: number, players: PlayerState[]): void {
+    if (!this.state.toxicSpireFog) this.state.toxicSpireFog = {};
+    const fogMap = this.state.toxicSpireFog;
+    const hasActiveEntries = Object.keys(fogMap).length > 0;
+    const anyNearMarsh = players.some(
+      (p) => p.hp > 0 && Math.abs(p.x - 690) < 460 && Math.abs(p.z - 180) < 290
+    );
+    if (!anyNearMarsh && !hasActiveEntries) return;
+
+    for (const sp of TOXIC_SPIRES) {
+      const isTriggered = players.some(
+        (p) => p.hp > 0 && Math.hypot(p.x - sp.x, p.z - sp.z) <= sp.triggerRadius
+      );
+      const cur = fogMap[sp.id];
+      if (!isTriggered && !cur) continue;
+
+      let eruptAmount = cur ? cur.eruptAmount : 0;
+      let fogSpread01 = cur ? cur.fogSpread01 : 0;
+
+      if (isTriggered) {
+        // Crown head opens & green spore sacs expand over ~1.47s
+        eruptAmount = Math.min(1, eruptAmount + dt * 0.68);
+        // Dense heavy gas settles onto the marsh floor and spreads slowly outward (~9s to full radius)
+        if (eruptAmount > 0.22) {
+          const feed = Math.min(1, (eruptAmount - 0.15) / 0.65);
+          fogSpread01 = Math.min(1, fogSpread01 + dt * 0.115 * feed);
+        }
+      } else {
+        // Threat cleared: crown reseals smoothly (~2.2s) and lingering ground fog slowly dissipates (~6.9s)
+        eruptAmount = Math.max(0, eruptAmount - dt * 0.45);
+        fogSpread01 = Math.max(0, fogSpread01 - dt * 0.145);
+      }
+
+      if (eruptAmount <= 0.002 && fogSpread01 <= 0.002) {
+        delete fogMap[sp.id];
+      } else {
+        fogMap[sp.id] = { eruptAmount, fogSpread01 };
+      }
+    }
+  }
+
   private tickEnemies(dt: number): void {
     const players = Object.values(this.state.players);
 
-    // Environmental toxic gas & ionizing radiation hazards (isotope ore nodes, carried cargo, machines & reactors)
+    // Advance spreading Toxic Spire ground fog before evaluating player exposure
+    this.tickToxicSpireFog(dt, players);
+
+    // Environmental toxic gas (slowly spreading ground fog + ramping damage) & ionizing radiation hazards
     for (const p of players) {
-      const gas = getToxicGasExposureAt(p.x, p.z);
-      if (gas.inGas) {
-        const gasProtected = p.equipment?.head === 'eq_gasmask' || p.equipment?.body === 'eq_hazmat';
-        if (!gasProtected) {
-          this.damagePlayer(p, gas.damagePerSec * dt);
-        }
+      const gas = getToxicGasExposureAt(p.x, p.z, this.state.toxicSpireFog, p.y);
+      const gasProtected = p.equipment?.head === 'eq_gasmask' || p.equipment?.body === 'eq_hazmat';
+      if (gas.inGas && !gasProtected) {
+        const prevExp = p.toxicExposureSec ?? 0;
+        const midExp = prevExp + dt * 0.5;
+        const dps = computeRampingToxicGasDps(midExp, gas.damagePerSec, gas.intensity);
+        p.toxicExposureSec = Math.min(12, prevExp + dt);
+        p.toxicDamagePerSec = dps;
+        this.damagePlayer(p, dps * dt);
+      } else {
+        const prevExp = p.toxicExposureSec ?? 0;
+        p.toxicExposureSec = prevExp > 0 ? Math.max(0, prevExp - dt * 1.8) : 0;
+        p.toxicDamagePerSec = 0;
       }
 
       const rad = computePlayerRadiationExposure(this.state, p);
@@ -4730,12 +5186,21 @@ export class FactorySimulation {
       if (!this.state.enemies[e.id]) continue;
 
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+      if ((e.shieldHitFlash ?? 0) > 0) e.shieldHitFlash = Math.max(0, (e.shieldHitFlash ?? 0) - dt);
+      if ((e.shieldRechargeDelay ?? 0) > 0) e.shieldRechargeDelay = Math.max(0, (e.shieldRechargeDelay ?? 0) - dt);
       if (e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       if ((e.stunTimer ?? 0) > 0) {
         e.stunTimer = Math.max(0, (e.stunTimer ?? 0) - dt);
         // Electrically stunned units are briefly paralyzed: cannot move, turn, chase, or attack
         continue;
+      }
+      if (
+        (e.maxShieldHp ?? 0) > 0 &&
+        (e.shieldHp ?? 0) < (e.maxShieldHp ?? 0) &&
+        (e.shieldRechargeDelay ?? 0) <= 0
+      ) {
+        e.shieldHp = Math.min(e.maxShieldHp!, (e.shieldHp ?? 0) + 22 * dt);
       }
 
       const myTeam = getUnitTeam(e);
@@ -4785,7 +5250,7 @@ export class FactorySimulation {
       }
 
       const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
-      const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
+      const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
 
       const moveStep = (mx: number, mz: number, maxSpeed: number) => {
         const len = Math.hypot(mx, mz);
@@ -4793,8 +5258,8 @@ export class FactorySimulation {
         const step = Math.min(len, maxSpeed * dt);
         const dirX = mx / len;
         const dirZ = mz / len;
-        const rad = isTrooper ? 0.46 : 0.42;
-        const ht = isTrooper ? 1.85 : 0.95;
+        const rad = e.kind === 'heavy_trooper' ? 0.56 : isTrooper ? 0.46 : 0.42;
+        const ht = e.kind === 'heavy_trooper' ? 2.25 : isTrooper ? 1.85 : 0.95;
 
         const tryDir = (
           dx: number,
@@ -5000,7 +5465,7 @@ export class FactorySimulation {
         }
       }
 
-      const enemyEyeY = e.y + (isTrooper ? 1.55 : 0.62);
+      const enemyEyeY = e.y + (e.kind === 'heavy_trooper' ? 1.88 : isTrooper ? 1.55 : 0.62);
 
       // Select primary mobile hostile target (hostile combat unit vs hostile player)
       // Raiders prioritize buildings first, engaging players only if attacked or blocking closely, while always fighting hostile combat bots!
@@ -5014,7 +5479,7 @@ export class FactorySimulation {
       if (targetUnit && bestUnitDist <= detectRange) {
         mobileTargetKind = 'unit';
         mobileTargetX = targetUnit.x;
-        mobileTargetY = targetUnit.y + (targetUnit.kind === 'trooper' ? 1.15 : 0.45);
+        mobileTargetY = targetUnit.y + getUnitAimHeight(targetUnit.kind);
         mobileTargetZ = targetUnit.z;
         mobileDist = bestUnitDist;
       }
@@ -5054,7 +5519,7 @@ export class FactorySimulation {
             e.perception = 0;
             e.alertState = 'neutral';
             e.yaw = Math.atan2(hdx, hdz);
-            moveStep(hdx, hdz, isTrooper ? 3.8 : 5.4);
+            moveStep(hdx, hdz, Math.max(2.2, spec.moveSpeed * 0.92));
             continue;
           }
         }
@@ -5231,8 +5696,7 @@ export class FactorySimulation {
                     }
                   } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
                     if (mobileDist <= spec.attackRangeM || frac > 0.18) {
-                      targetUnit.hp = Math.max(0, targetUnit.hp - spec.unitDamage);
-                      targetUnit.hitFlash = 0.18;
+                      this.applyDamageToUnit(targetUnit, spec.unitDamage, { sourceX: e.x, sourceZ: e.z });
                       targetUnit.perception = 1.0;
                       targetUnit.alertState = 'combat';
                       if (targetUnit.hp <= 0) {
@@ -5275,8 +5739,7 @@ export class FactorySimulation {
             if (mobileTargetKind === 'player' && targetPlayer) {
               this.damagePlayer(targetPlayer, 8);
             } else if (mobileTargetKind === 'unit' && targetUnit && this.state.enemies[targetUnit.id]) {
-              targetUnit.hp = Math.max(0, targetUnit.hp - 12);
-              targetUnit.hitFlash = 0.18;
+              this.applyDamageToUnit(targetUnit, 12, { sourceX: e.x, sourceZ: e.z });
               targetUnit.perception = 1.0;
               targetUnit.alertState = 'combat';
               if (targetUnit.hp <= 0) {
@@ -5419,8 +5882,769 @@ export class FactorySimulation {
     }
   }
 
+  /**
+   * Advances wild Red Bamboo Forest / Crimson Red Forest Stalk-Striders ("BIO-07"):
+   *  - Dormant vertical Red Bamboo camouflage until a Runner enters detection range (30m).
+   *  - Wakes via staggered 2-tripod transformation + flower opening (2.45s).
+   *  - "Don't Look Away" stalking behavior: freezes tense in M-stance while observed by the Runner,
+   *    and creeps slowly forward (`2.65 m/s`) only when the Runner turns away!
+   *  - Close-range predatory lunge attack (`5.4m` trigger, `20 HP` strike at lunge impact frame `0.44`)
+   *    fires regardless of gaze if the Runner gets too close.
+   */
+  private tickStalkStriders(dt: number): void {
+    const striders = this.state.stalkStriders;
+    if (!striders) return;
+
+    const DETECT_RADIUS = 30.0;
+    const CLOSE_STRIKE_RADIUS = 5.4;
+    const STRIKE_HIT_RADIUS = 6.8;
+    const LEASH_RADIUS = 52.0;
+    const STALK_MOVE_SPEED = 2.65;
+    const STRIKE_DAMAGE = 20;
+    const ATTACK_COOLDOWN_SEC = 2.1;
+    const TRANSFORM_DURATION_SEC = 2.45;
+    const RETRACT_DURATION_SEC = 2.25;
+    const ATTACK_DURATION_SEC = 1.15;
+    const STRIDE_METERS_PER_CYCLE = 2.6;
+
+    const players = Object.values(this.state.players);
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+
+    const turnToward = (curYaw: number, targetYaw: number, maxDelta: number): number => {
+      let diff = targetYaw - curYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) <= maxDelta) return targetYaw;
+      return curYaw + Math.sign(diff) * maxDelta;
+    };
+
+    // Accurate widescreen camera-FOV frustum check (matches controller.ts YXZ 75° vertical / ~106° horizontal FOV)
+    const isPlayerLookingAt = (p: PlayerState, s: StalkStriderEntity): boolean => {
+      const sinY = Math.sin(p.yaw);
+      const cosY = Math.cos(p.yaw);
+      const sinP = Math.sin(p.pitch);
+      const cosP = Math.cos(p.pitch);
+
+      const fwdX = -sinY * cosP;
+      const fwdY = sinP;
+      const fwdZ = -cosY * cosP;
+
+      const rightX = cosY;
+      const rightZ = -sinY;
+
+      const upX = sinY * sinP;
+      const upY = cosP;
+      const upZ = cosY * sinP;
+
+      const sampleYs = [s.y + 1.8, s.y + 4.4, s.y + (s.mode === 'dormant' ? 8.8 : 6.4)];
+      for (const sampleY of sampleYs) {
+        const vx = s.x - p.x;
+        const vy = sampleY - p.y;
+        const vz = s.z - p.z;
+        const depth = vx * fwdX + vy * fwdY + vz * fwdZ;
+        if (depth <= 0.25) continue;
+
+        const lateral = Math.max(0, Math.abs(vx * rightX + vz * rightZ) - 0.8);
+        const vertical = Math.abs(vx * upX + vy * upY + vz * upZ);
+        if (lateral / depth > 1.25 || vertical / depth > 0.82) continue;
+
+        // Glass walls let you keep watching it; solid terrain/opaque walls break observation
+        const losHit = raycastCombatObstacles(this.state, p.x, p.y, p.z, s.x, sampleY, s.z, {
+          ignoreGlass: true,
+        });
+        if (losHit === null) return true;
+      }
+      return false;
+    };
+
+    for (const s of Object.values(striders)) {
+      if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - dt);
+      if (s.attackCooldown > 0) s.attackCooldown = Math.max(0, s.attackCooldown - dt);
+      if (s.stunTimer > 0) {
+        s.stunTimer = Math.max(0, s.stunTimer - dt);
+        continue;
+      }
+
+      // Find nearest player within extended awareness range
+      let nearestPlayer: PlayerState | null = null;
+      let nearestDist = Infinity;
+      let anyObserving = false;
+      for (const p of players) {
+        if (p.hp <= 0) continue;
+        const d = Math.hypot(p.x - s.x, p.z - s.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestPlayer = p;
+        }
+        if (d <= LEASH_RADIUS + 8 && isPlayerLookingAt(p, s)) {
+          anyObserving = true;
+        }
+      }
+      s.observedByPlayer = anyObserving;
+
+      if (!aggressionOn || !nearestPlayer) {
+        if (s.mode !== 'dormant') {
+          s.mode = 'retracting';
+          s.attackAnimProgress = 0;
+          s.attackDealtDamage = false;
+          s.transformProgress = Math.max(0, s.transformProgress - dt / RETRACT_DURATION_SEC);
+          if (s.transformProgress <= 0.001) {
+            s.transformProgress = 0;
+            s.mode = 'dormant';
+          }
+        }
+        continue;
+      }
+
+      const homeDist = Math.hypot(s.x - s.homeX, s.z - s.homeZ);
+      const playerHomeDist = Math.hypot(nearestPlayer.x - s.homeX, nearestPlayer.z - s.homeZ);
+      const targetYaw = Math.atan2(nearestPlayer.x - s.x, nearestPlayer.z - s.z);
+
+      if (s.mode === 'dormant') {
+        s.transformProgress = 0;
+        s.attackAnimProgress = 0;
+        // Stay 100% motionless in Red Bamboo camouflage while in the Runner's active FOV!
+        // Only begin waking behind their back (or if they walk right into melee strike range <= 5.4m).
+        if (nearestDist <= DETECT_RADIUS && (!anyObserving || nearestDist <= CLOSE_STRIKE_RADIUS)) {
+          const blocked = raycastCombatObstacles(
+            this.state,
+            s.x,
+            s.y + 4.5,
+            s.z,
+            nearestPlayer.x,
+            nearestPlayer.y,
+            nearestPlayer.z,
+            { ignoreGlass: false }
+          );
+          if (!blocked || nearestDist <= CLOSE_STRIKE_RADIUS + 2.0) {
+            s.mode = 'waking';
+            s.calmTimer = 0;
+          }
+        }
+        continue;
+      }
+
+      if (s.mode === 'waking') {
+        // Caught mid-transformation inside the player's FOV -> freeze dead-still like a weeping angel!
+        if (anyObserving && nearestDist > CLOSE_STRIKE_RADIUS) {
+          continue;
+        }
+        const wakeRate = nearestDist <= CLOSE_STRIKE_RADIUS + 1.2 ? 1.55 : 1.0;
+        s.yaw = turnToward(s.yaw, targetYaw, 2.4 * dt);
+        s.transformProgress = Math.min(1, s.transformProgress + (dt * wakeRate) / TRANSFORM_DURATION_SEC);
+        if (s.transformProgress >= 1) {
+          s.transformProgress = 1;
+          if (nearestDist <= CLOSE_STRIKE_RADIUS && s.attackCooldown <= 0) {
+            s.mode = 'attacking';
+            s.attackAnimProgress = 0;
+            s.attackDealtDamage = false;
+          } else {
+            s.mode = anyObserving ? 'frozen' : 'stalking';
+          }
+        }
+        continue;
+      }
+
+      if (s.mode === 'retracting') {
+        if (nearestDist <= DETECT_RADIUS && (!anyObserving || nearestDist <= CLOSE_STRIKE_RADIUS)) {
+          s.mode = 'waking';
+          s.calmTimer = 0;
+          continue;
+        }
+        // Only fold back into bamboo when nobody is looking at it
+        if (anyObserving) {
+          continue;
+        }
+        s.transformProgress = Math.max(0, s.transformProgress - dt / RETRACT_DURATION_SEC);
+        if (s.transformProgress <= 0.001) {
+          s.transformProgress = 0;
+          s.mode = 'dormant';
+        }
+        continue;
+      }
+
+      if (s.mode === 'attacking') {
+        s.yaw = turnToward(s.yaw, targetYaw, 3.8 * dt);
+        s.attackAnimProgress = Math.min(1, s.attackAnimProgress + dt / ATTACK_DURATION_SEC);
+        if (!s.attackDealtDamage && s.attackAnimProgress >= 0.44) {
+          s.attackDealtDamage = true;
+          if (nearestDist <= STRIKE_HIT_RADIUS && Math.abs(nearestPlayer.y - (s.y + 3.2)) <= 5.2) {
+            const blocked = raycastCombatObstacles(
+              this.state,
+              s.x,
+              s.y + 3.8,
+              s.z,
+              nearestPlayer.x,
+              nearestPlayer.y,
+              nearestPlayer.z,
+              { ignoreGlass: false }
+            );
+            if (!blocked) {
+              this.damagePlayer(nearestPlayer, STRIKE_DAMAGE);
+            }
+          }
+        }
+        if (s.attackAnimProgress >= 1) {
+          s.attackAnimProgress = 0;
+          s.attackDealtDamage = false;
+          s.attackCooldown = ATTACK_COOLDOWN_SEC;
+          s.mode = anyObserving ? 'frozen' : 'stalking';
+        }
+        continue;
+      }
+
+      // Active alerted modes (`frozen` or `stalking`)
+      s.transformProgress = 1;
+
+      // Close-range strike fires regardless of whether the Runner is staring at it!
+      if (nearestDist <= CLOSE_STRIKE_RADIUS && s.attackCooldown <= 0) {
+        s.mode = 'attacking';
+        s.attackAnimProgress = 0;
+        s.attackDealtDamage = false;
+        s.calmTimer = 0;
+        continue;
+      }
+
+      // If player escaped outside leash/detection, wait briefly then retract back into bamboo camouflage
+      if (nearestDist > DETECT_RADIUS + 14 || playerHomeDist > LEASH_RADIUS + 10) {
+        s.calmTimer += dt;
+        s.mode = 'frozen';
+        if (s.calmTimer >= 4.5) {
+          s.mode = 'retracting';
+          s.calmTimer = 0;
+        }
+        continue;
+      }
+      s.calmTimer = 0;
+
+      if (anyObserving) {
+        // Runner is looking right at it -> statue-still freeze (zero movement, zero turning)!
+        s.mode = 'frozen';
+      } else {
+        // Runner looked away -> slowly creep closer to strike range!
+        s.mode = 'stalking';
+        s.yaw = turnToward(s.yaw, targetYaw, 2.8 * dt);
+        if (nearestDist > CLOSE_STRIKE_RADIUS - 0.6 && homeDist < LEASH_RADIUS) {
+          const dirX = (nearestPlayer.x - s.x) / Math.max(0.01, nearestDist);
+          const dirZ = (nearestPlayer.z - s.z) / Math.max(0.01, nearestDist);
+          const stepDist = Math.min(STALK_MOVE_SPEED * dt, Math.max(0, nearestDist - (CLOSE_STRIKE_RADIUS - 0.8)));
+          const candX = s.x + dirX * stepDist;
+          const candZ = s.z + dirZ * stepDist;
+          const nextHomeDist = Math.hypot(candX - s.homeX, candZ - s.homeZ);
+          if (
+            nextHomeDist <= LEASH_RADIUS &&
+            Math.hypot(candX, candZ) < WORLD_PLAYABLE_RADIUS - 20 &&
+            !isPointInRedRiver(candX, candZ, 0.8) &&
+            getTerrainSlope(candX, candZ) <= 0.65
+          ) {
+            const resolved = resolveEnemyMovement(this.state, s.x, s.z, candX, candZ, s.y, 0.85, 5.5);
+            const moved = Math.hypot(resolved.x - s.x, resolved.z - s.z);
+            s.x = resolved.x;
+            s.y = resolved.y;
+            s.z = resolved.z;
+            s.walkPhase = (s.walkPhase + moved / STRIDE_METERS_PER_CYCLE) % 1000;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Wild Desert Dune-Weaver (`DW-097-X` // `BIO-08`) Trapdoor Ambush Predator AI:
+   *  - Waits camouflaged inside its biome-colored burrow den (`hidden_peek`) with 12 radiating Bio-Teal detection tendrils.
+   *  - Stepping onto the 6.2m detection web lights up the exact tripped tendril (`0..11`) and triggers an explosive ambush eruption (`1.65s`).
+   *  - Pursues Runners across open desert dunes (`5.4 m/s`, leash `32 m`), alternating `bite_lunge` (24 HP) and `scythe_swipe` (14 HP x 2).
+   *  - Retreats smoothly back into its burrow (`returning` -> `retreating` -> `hidden_peek`) when prey escapes or Sandbox hostility is toggled OFF.
+   */
+  private tickDuneWeavers(dt: number): void {
+    const weavers = this.state.duneWeavers;
+    if (!weavers) return;
+
+    const WEB_TRIPWIRE_RADIUS = 6.2;
+    const WEB_SENSE_RADIUS = 13.0;
+    const MELEE_TRIGGER_RADIUS = 4.4;
+    const BITE_HIT_RADIUS = 5.4;
+    const BITE_DAMAGE = 24;
+    const BITE_DURATION_SEC = 1.05;
+    const SWIPE_HIT_RADIUS = 4.8;
+    const SWIPE_DAMAGE = 14;
+    const SWIPE_DURATION_SEC = 0.95;
+    const ERUPT_DURATION_SEC = 1.65;
+    const RETREAT_DURATION_SEC = 1.75;
+    const CHASE_SPEED = 5.4;
+    const RETURN_SPEED = 4.6;
+    const LEASH_RADIUS = 32.0;
+    const STRIDE_METERS_PER_CYCLE = 1.65;
+    const ATTACK_COOLDOWN_SEC = 1.35;
+
+    const players = Object.values(this.state.players);
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+
+    // Tick down Runner webbed immobilization & post-snare immunity timers
+    for (const p of players) {
+      if (p.hp <= 0) {
+        p.webbedTimer = 0;
+        p.webbedByDenId = undefined;
+        continue;
+      }
+      if ((p.webbedTimer ?? 0) > 0) {
+        if (p.webbedByDenId && !weavers[p.webbedByDenId]) {
+          // Neutralizing the snaring Dune-Weaver immediately frees the Runner
+          p.webbedTimer = 0;
+          p.webbedByDenId = undefined;
+          p.webImmunityTimer = Math.max(p.webImmunityTimer ?? 0, DUNE_WEAVER_WEB_IMMUNITY_SEC);
+        } else {
+          p.webbedTimer = Math.max(0, (p.webbedTimer ?? 0) - dt);
+          if (p.webbedTimer <= 0) {
+            p.webbedTimer = 0;
+            p.webbedByDenId = undefined;
+            p.webImmunityTimer = Math.max(p.webImmunityTimer ?? 0, DUNE_WEAVER_WEB_IMMUNITY_SEC);
+          }
+        }
+      } else if ((p.webImmunityTimer ?? 0) > 0) {
+        p.webImmunityTimer = Math.max(0, (p.webImmunityTimer ?? 0) - dt);
+      }
+    }
+
+    const turnToward = (curYaw: number, targetYaw: number, maxDelta: number): number => {
+      let diff = targetYaw - curYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) <= maxDelta) return targetYaw;
+      return curYaw + Math.sign(diff) * maxDelta;
+    };
+
+    const computeNearestTendrilIndex = (w: DuneWeaverEntity, px: number, pz: number): number => {
+      // Local angle around den matching tendril azimuth az_i = (i / 12) * 2pi + 0.14
+      const worldAng = Math.atan2(px - w.homeX, pz - w.homeZ);
+      let localAng = worldAng - w.denYaw - 0.14;
+      while (localAng < 0) localAng += Math.PI * 2;
+      while (localAng >= Math.PI * 2) localAng -= Math.PI * 2;
+      return Math.round((localAng / (Math.PI * 2)) * 12) % 12;
+    };
+
+    for (const w of Object.values(weavers)) {
+      if (w.hitFlash > 0) w.hitFlash = Math.max(0, w.hitFlash - dt);
+      if (w.attackCooldown > 0) w.attackCooldown = Math.max(0, w.attackCooldown - dt);
+      if (w.stunTimer > 0) {
+        w.stunTimer = Math.max(0, w.stunTimer - dt);
+        continue;
+      }
+
+      // Find nearest living player to spider and to den
+      let nearestPlayer: PlayerState | null = null;
+      let nearestDist = Infinity;
+      let nearestDenPlayer: PlayerState | null = null;
+      let nearestDenDist = Infinity;
+      for (const p of players) {
+        if (p.hp <= 0) continue;
+        const dSpider = Math.hypot(p.x - w.x, p.z - w.z);
+        if (dSpider < nearestDist) {
+          nearestDist = dSpider;
+          nearestPlayer = p;
+        }
+        const dDen = Math.hypot(p.x - w.homeX, p.z - w.homeZ);
+        if (dDen < nearestDenDist) {
+          nearestDenDist = dDen;
+          nearestDenPlayer = p;
+        }
+      }
+
+      if (w.mode === 'hidden_peek') {
+        w.x = w.homeX;
+        w.y = w.homeY;
+        w.z = w.homeZ;
+        w.yaw = w.denYaw;
+        w.animProgress = 0;
+
+        if (
+          nearestDenPlayer &&
+          nearestDenDist <= WEB_TRIPWIRE_RADIUS &&
+          Math.abs(nearestDenPlayer.y - (w.homeY + 1.2)) <= 4.5
+        ) {
+          // Snare any un-immune living Runner stepping onto an armed camouflaged Dune-Weaver web!
+          for (const p of players) {
+            if (p.hp <= 0) continue;
+            if ((p.webbedTimer ?? 0) > 0 || (p.webImmunityTimer ?? 0) > 0) continue;
+            const dWeb = Math.hypot(p.x - w.homeX, p.z - w.homeZ);
+            if (dWeb <= WEB_TRIPWIRE_RADIUS && Math.abs(p.y - (w.homeY + 1.2)) <= 4.5) {
+              p.webbedTimer = DUNE_WEAVER_WEB_SNARE_SEC;
+              p.webbedByDenId = w.id;
+            }
+          }
+          w.triggeredTendrilIndex = computeNearestTendrilIndex(w, nearestDenPlayer.x, nearestDenPlayer.z);
+          w.tendrilAlert01 = 0.95;
+          if (aggressionOn) {
+            w.mode = 'erupting';
+            w.animProgress = 0;
+            w.yaw = w.denYaw;
+            w.calmTimer = 0;
+          }
+        } else if (nearestDenPlayer && nearestDenDist <= WEB_SENSE_RADIUS) {
+          w.triggeredTendrilIndex = -1;
+          const t = 1 - (nearestDenDist - WEB_TRIPWIRE_RADIUS) / (WEB_SENSE_RADIUS - WEB_TRIPWIRE_RADIUS);
+          w.tendrilAlert01 = 0.34 + 0.36 * Math.max(0, Math.min(1, t));
+        } else {
+          w.triggeredTendrilIndex = -1;
+          w.tendrilAlert01 = 0.34;
+        }
+        continue;
+      }
+
+      // If AI hostility is turned OFF while emerged, smoothly return underground
+      if (!aggressionOn && w.mode !== 'returning' && w.mode !== 'retreating') {
+        const homeDistNow = Math.hypot(w.x - w.homeX, w.z - w.homeZ);
+        w.attackHitMask = 0;
+        if (homeDistNow <= 0.85) {
+          w.x = w.homeX;
+          w.y = w.homeY;
+          w.z = w.homeZ;
+          w.mode = 'retreating';
+          w.animProgress = 0;
+        } else {
+          w.mode = 'returning';
+        }
+        continue;
+      }
+
+      const homeDist = Math.hypot(w.x - w.homeX, w.z - w.homeZ);
+      const playerHomeDist = nearestPlayer ? Math.hypot(nearestPlayer.x - w.homeX, nearestPlayer.z - w.homeZ) : Infinity;
+
+      if (w.mode === 'erupting') {
+        w.x = w.homeX;
+        w.y = w.homeY;
+        w.z = w.homeZ;
+        w.animProgress = Math.min(1, w.animProgress + dt / ERUPT_DURATION_SEC);
+        if (w.animProgress < 0.72) {
+          w.yaw = w.denYaw;
+        } else if (nearestPlayer) {
+          const targetYaw = Math.atan2(nearestPlayer.x - w.x, nearestPlayer.z - w.z);
+          w.yaw = turnToward(w.yaw, targetYaw, 5.5 * dt);
+        }
+        if (w.animProgress >= 1) {
+          w.animProgress = 0;
+          if (nearestPlayer && nearestDist <= MELEE_TRIGGER_RADIUS && w.attackCooldown <= 0) {
+            w.mode = 'bite_lunge';
+            w.nextAttackKind = 'scythe_swipe';
+            w.attackHitMask = 0;
+          } else {
+            w.mode = 'stalking';
+          }
+        }
+        continue;
+      }
+
+      if (w.mode === 'bite_lunge' || w.mode === 'scythe_swipe') {
+        const isBite = w.mode === 'bite_lunge';
+        const dur = isBite ? BITE_DURATION_SEC : SWIPE_DURATION_SEC;
+        if (nearestPlayer && (!isBite || w.animProgress < 0.35)) {
+          const targetYaw = Math.atan2(nearestPlayer.x - w.x, nearestPlayer.z - w.z);
+          w.yaw = turnToward(w.yaw, targetYaw, 5.2 * dt);
+        }
+        w.animProgress = Math.min(1, w.animProgress + dt / dur);
+
+        const tryApplyStrike = (bit: number, hitRadius: number, dmg: number) => {
+          if ((w.attackHitMask & bit) !== 0) return;
+          w.attackHitMask |= bit;
+          if (!nearestPlayer) return;
+          if (nearestDist <= hitRadius && Math.abs(nearestPlayer.y - (w.y + 1.1)) <= 3.6) {
+            const blocked = raycastCombatObstacles(
+              this.state,
+              w.x,
+              w.y + 0.9,
+              w.z,
+              nearestPlayer.x,
+              nearestPlayer.y,
+              nearestPlayer.z,
+              { ignoreGlass: false }
+            );
+            if (!blocked) {
+              this.damagePlayer(nearestPlayer, dmg);
+            }
+          }
+        };
+
+        if (isBite) {
+          if (w.animProgress >= 0.44) tryApplyStrike(1, BITE_HIT_RADIUS, BITE_DAMAGE);
+        } else {
+          if (w.animProgress >= 0.28) tryApplyStrike(1, SWIPE_HIT_RADIUS, SWIPE_DAMAGE);
+          if (w.animProgress >= 0.68) tryApplyStrike(2, SWIPE_HIT_RADIUS, SWIPE_DAMAGE);
+        }
+
+        if (w.animProgress >= 1) {
+          w.animProgress = 0;
+          w.attackHitMask = 0;
+          w.attackCooldown = ATTACK_COOLDOWN_SEC;
+          w.mode = 'stalking';
+        }
+        continue;
+      }
+
+      if (w.mode === 'stalking') {
+        if (!nearestPlayer || playerHomeDist > LEASH_RADIUS + 4 || nearestDist > LEASH_RADIUS) {
+          w.calmTimer += dt;
+          if (w.calmTimer >= 3.2) {
+            w.calmTimer = 0;
+            w.mode = homeDist <= 0.85 ? 'retreating' : 'returning';
+            w.animProgress = 0;
+          }
+          continue;
+        }
+        w.calmTimer = 0;
+
+        const targetYaw = Math.atan2(nearestPlayer.x - w.x, nearestPlayer.z - w.z);
+        w.yaw = turnToward(w.yaw, targetYaw, 4.8 * dt);
+
+        if (nearestDist <= MELEE_TRIGGER_RADIUS && w.attackCooldown <= 0) {
+          w.mode = w.nextAttackKind;
+          w.nextAttackKind = w.nextAttackKind === 'bite_lunge' ? 'scythe_swipe' : 'bite_lunge';
+          w.animProgress = 0;
+          w.attackHitMask = 0;
+          continue;
+        }
+
+        if (nearestDist > 2.4 && homeDist < LEASH_RADIUS) {
+          const dirX = (nearestPlayer.x - w.x) / Math.max(0.01, nearestDist);
+          const dirZ = (nearestPlayer.z - w.z) / Math.max(0.01, nearestDist);
+          const stepDist = Math.min(CHASE_SPEED * dt, Math.max(0, nearestDist - 2.2));
+          const candX = w.x + dirX * stepDist;
+          const candZ = w.z + dirZ * stepDist;
+          const nextHomeDist = Math.hypot(candX - w.homeX, candZ - w.homeZ);
+          if (
+            nextHomeDist <= LEASH_RADIUS &&
+            Math.hypot(candX, candZ) < WORLD_PLAYABLE_RADIUS - 20 &&
+            !isPointInRockyRiver(candX, candZ, 0.8) &&
+            !isPointInCoralCoastWater(candX, candZ, 0.8) &&
+            getTerrainSlope(candX, candZ) <= 0.72
+          ) {
+            const resolved = resolveEnemyMovement(this.state, w.x, w.z, candX, candZ, w.y, 1.15, 2.2);
+            const moved = Math.hypot(resolved.x - w.x, resolved.z - w.z);
+            w.x = resolved.x;
+            w.y = resolved.y;
+            w.z = resolved.z;
+            w.walkPhase = (w.walkPhase + moved / STRIDE_METERS_PER_CYCLE) % 1000;
+          }
+        }
+        continue;
+      }
+
+      if (w.mode === 'returning') {
+        if (aggressionOn && nearestPlayer && nearestDist <= 10.5 && playerHomeDist <= LEASH_RADIUS - 4) {
+          w.mode = 'stalking';
+          w.calmTimer = 0;
+          continue;
+        }
+        if (homeDist <= 0.85) {
+          w.x = w.homeX;
+          w.y = w.homeY;
+          w.z = w.homeZ;
+          w.mode = 'retreating';
+          w.animProgress = 0;
+          continue;
+        }
+        const dirX = (w.homeX - w.x) / Math.max(0.01, homeDist);
+        const dirZ = (w.homeZ - w.z) / Math.max(0.01, homeDist);
+        const homeYaw = Math.atan2(dirX, dirZ);
+        w.yaw = turnToward(w.yaw, homeYaw, 5.0 * dt);
+        const stepDist = Math.min(RETURN_SPEED * dt, homeDist);
+        const candX = w.x + dirX * stepDist;
+        const candZ = w.z + dirZ * stepDist;
+        const resolved = resolveEnemyMovement(this.state, w.x, w.z, candX, candZ, w.y, 1.15, 2.2);
+        const moved = Math.hypot(resolved.x - w.x, resolved.z - w.z);
+        if (moved < 0.005 * dt) {
+          // If blocked by newly placed player wall while trying to return, fold in cleanly
+          w.x = w.homeX;
+          w.y = w.homeY;
+          w.z = w.homeZ;
+          w.mode = 'retreating';
+          w.animProgress = 0;
+        } else {
+          w.x = resolved.x;
+          w.y = resolved.y;
+          w.z = resolved.z;
+          w.walkPhase = (w.walkPhase + moved / STRIDE_METERS_PER_CYCLE) % 1000;
+        }
+        continue;
+      }
+
+      if (w.mode === 'retreating') {
+        w.x = w.homeX;
+        w.y = w.homeY;
+        w.z = w.homeZ;
+        if (w.animProgress < 0.25) {
+          w.yaw = turnToward(w.yaw, w.denYaw, 6.0 * dt);
+        }
+        w.animProgress = Math.min(1, w.animProgress + dt / RETREAT_DURATION_SEC);
+        if (w.animProgress >= 1) {
+          w.mode = 'hidden_peek';
+          w.animProgress = 0;
+          w.yaw = w.denYaw;
+          w.triggeredTendrilIndex = -1;
+          w.tendrilAlert01 = 0.34;
+        }
+      }
+    }
+  }
+
+  /**
+   * Simulates wild still-water & ocean Tether-Urchins (`BIO-11B`):
+   *  - Outer proximity (`<= 9.0m`): rapidly retracts snorkel underwater (`retracting` -> `armed`)
+   *  - Inner attack proximity (`<= 4.8m`, when hostility is enabled): inflates (`inflating` 1.456s)
+   *    and discharges a 360° barbed venom spike volley (`firing`, 26 HP damage within 5.8m with LOS),
+   *    then deflates back to its compact dormant base state to recharge (`recharging` 3.4s) before
+   *    re-arming or cautiously re-extending its snorkel above the waterline!
+   */
+  private tickTetherUrchins(dt: number): void {
+    const urchins = this.state.tetherUrchins;
+    if (!urchins) return;
+
+    const DETECT_RANGE_M = 9.0;
+    const DISENGAGE_RANGE_M = 11.0;
+    const ATTACK_RANGE_M = 4.8;
+    const VOLLEY_HIT_RADIUS_M = 5.8;
+    const VOLLEY_DAMAGE = 26;
+    const RETRACT_DUR = 1.35;
+    const INFLATE_FULL_DUR = 2.8;
+    const INFLATE_WINDUP_DUR = INFLATE_FULL_DUR * 0.52;
+    const FIRE_TAIL_DUR = INFLATE_FULL_DUR * 0.48;
+    const RECHARGE_DUR = 3.4;
+    const DORMANT_CYCLE_DUR = 4.2;
+    const ARMED_CYCLE_DUR = 2.6;
+
+    const players = Object.values(this.state.players);
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+
+    for (const u of Object.values(urchins)) {
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
+      if (u.stunTimer > 0) {
+        u.stunTimer = Math.max(0, u.stunTimer - dt);
+        continue;
+      }
+
+      const orbY = u.bedY + u.bodyCenterOffsetY;
+      let nearestDist = Infinity;
+      for (const p of players) {
+        if (p.hp <= 0) continue;
+        // Ignore players flying high overhead on jetpack well above the water surface
+        if (Math.abs(p.y - u.waterSurfaceY) > 6.2) continue;
+        const d = Math.hypot(p.x - u.x, p.z - u.z);
+        if (d < nearestDist) nearestDist = d;
+      }
+
+      u.phaseTimeSec += dt;
+
+      switch (u.mode) {
+        case 'dormant': {
+          u.phaseProgress = (u.phaseTimeSec / DORMANT_CYCLE_DUR) % 1;
+          if (nearestDist <= DETECT_RANGE_M) {
+            u.mode = 'retracting';
+            u.phaseTimeSec = 0;
+            u.phaseProgress = 0;
+            u.reemergeOnly = false;
+          }
+          break;
+        }
+        case 'retracting': {
+          u.phaseProgress = Math.min(1, u.phaseTimeSec / RETRACT_DUR);
+          if (u.phaseTimeSec >= RETRACT_DUR) {
+            if (aggressionOn && nearestDist <= ATTACK_RANGE_M) {
+              u.mode = 'inflating';
+              u.phaseTimeSec = 0;
+              u.phaseProgress = 0;
+            } else {
+              u.mode = 'armed';
+              u.phaseTimeSec = 0;
+              u.phaseProgress = 0;
+            }
+          }
+          break;
+        }
+        case 'armed': {
+          u.phaseProgress = (u.phaseTimeSec / ARMED_CYCLE_DUR) % 1;
+          if (aggressionOn && nearestDist <= ATTACK_RANGE_M) {
+            u.mode = 'inflating';
+            u.phaseTimeSec = 0;
+            u.phaseProgress = 0;
+          } else if (nearestDist >= DISENGAGE_RANGE_M) {
+            u.mode = 'recharging';
+            u.reemergeOnly = true;
+            u.phaseTimeSec = RECHARGE_DUR * 0.7;
+            u.phaseProgress = 0.7;
+          }
+          break;
+        }
+        case 'inflating': {
+          if (!aggressionOn) {
+            u.mode = 'recharging';
+            u.reemergeOnly = false;
+            u.phaseTimeSec = 0;
+            u.phaseProgress = 0;
+            break;
+          }
+          const localU = Math.min(1, u.phaseTimeSec / INFLATE_WINDUP_DUR);
+          u.phaseProgress = localU * 0.52;
+          if (u.phaseTimeSec >= INFLATE_WINDUP_DUR) {
+            u.mode = 'firing';
+            u.phaseTimeSec = 0;
+            u.phaseProgress = 0.52;
+            u.volleyCount += 1;
+
+            // Discharge 360° barbed venom spike volley against every living player within 5.8m with LOS!
+            for (const p of players) {
+              if (p.hp <= 0) continue;
+              const targetY = p.y - 0.55;
+              const dist3D = Math.hypot(p.x - u.x, targetY - orbY, p.z - u.z);
+              if (dist3D > VOLLEY_HIT_RADIUS_M) continue;
+              const blocked = raycastCombatObstacles(
+                this.state,
+                u.x,
+                orbY,
+                u.z,
+                p.x,
+                targetY,
+                p.z,
+                { ignoreGlass: false }
+              );
+              if (!blocked) {
+                this.damagePlayer(p, VOLLEY_DAMAGE);
+              }
+            }
+          }
+          break;
+        }
+        case 'firing': {
+          const localU = Math.min(1, u.phaseTimeSec / FIRE_TAIL_DUR);
+          u.phaseProgress = 0.52 + localU * 0.48;
+          if (u.phaseTimeSec >= FIRE_TAIL_DUR) {
+            u.mode = 'recharging';
+            u.reemergeOnly = false;
+            u.phaseTimeSec = 0;
+            u.phaseProgress = 0;
+          }
+          break;
+        }
+        case 'recharging': {
+          u.phaseProgress = Math.min(1, u.phaseTimeSec / RECHARGE_DUR);
+          if (u.phaseTimeSec >= RECHARGE_DUR) {
+            u.reemergeOnly = false;
+            if (nearestDist <= DETECT_RANGE_M) {
+              u.mode = 'armed';
+              u.phaseTimeSec = 0;
+              u.phaseProgress = 0;
+            } else {
+              u.mode = 'dormant';
+              u.phaseTimeSec = 0;
+              u.phaseProgress = 0;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
   private tickTurrets(dt: number): void {
-    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
     const units = Object.values(this.state.enemies);
     const players = Object.values(this.state.players);
     for (const b of Object.values(this.state.buildings)) {
@@ -5460,7 +6684,7 @@ export class FactorySimulation {
         const dz = u.z - center.cz;
         const dist = Math.hypot(dx, dz);
         if (dist > spec.rangeM || dist >= bestDist) continue;
-        const aimY = u.y + (u.kind === 'trooper' ? 1.15 : 0.45);
+        const aimY = u.y + getUnitAimHeight(u.kind);
         const startRatio = dist > selfClearDist + 0.25 ? selfClearDist / dist : 0;
         const sx = center.cx + dx * startRatio;
         const sy = muzzleY + (aimY - muzzleY) * startRatio;
@@ -5533,8 +6757,11 @@ export class FactorySimulation {
           b.turretShotTargetY = shieldHit.hitY;
           b.turretShotTargetZ = shieldHit.hitZ;
         } else if (bestUnit) {
-          bestUnit.hp = Math.max(0, bestUnit.hp - ammo.damage);
-          bestUnit.hitFlash = 0.2;
+          this.applyDamageToUnit(bestUnit, ammo.damage, {
+            sourceX: center.cx,
+            sourceZ: center.cz,
+            isEmpOrStun: Boolean(ammo.stunSec && ammo.stunSec > 0),
+          });
           bestUnit.perception = 1.0;
           bestUnit.alertState = 'combat';
           if (ammo.stunSec && ammo.stunSec > 0) {
@@ -5558,6 +6785,7 @@ export class FactorySimulation {
 
     for (const b of allBuildings) {
       if (b.type !== 'artillery_battery') continue;
+      b.turretHasTarget = false;
       if ((b.turretCooldown ?? 0) > 0) {
         b.turretCooldown = Math.max(0, (b.turretCooldown ?? 0) - dt);
       }
@@ -5593,7 +6821,7 @@ export class FactorySimulation {
       }
 
       // 2. Fallback: Auto-Fire against spotted hostile UESC infrastructure or enemy squads in range
-      const artilleryAggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression === false);
+      const artilleryAggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
       if (targetX === null && b.artilleryAutoFire !== false && artilleryAggressionOn) {
         let bestScore = Infinity;
         for (const hb of allBuildings) {
@@ -5637,13 +6865,14 @@ export class FactorySimulation {
       }
 
       if (targetX === null || targetZ === null) continue;
+      b.turretHasTarget = true;
 
       // Smoothly slew rotating 155mm howitzer cupola & elevate barrel toward directed target before releasing shell!
       const desiredYaw = Math.atan2(targetX - center.cx, targetZ - center.cz);
       const targetDist = Math.hypot(targetX - center.cx, targetZ - center.cz);
       const desiredPitch = computeArtilleryBallisticPitch(targetDist);
 
-      const curYaw = b.turretYaw ?? -b.dir * (Math.PI / 2);
+      const curYaw = b.turretYaw ?? (Math.PI - b.dir * (Math.PI / 2));
       let yawErr = desiredYaw - curYaw;
       while (yawErr > Math.PI) yawErr -= Math.PI * 2;
       while (yawErr < -Math.PI) yawErr += Math.PI * 2;
@@ -5797,7 +7026,11 @@ export class FactorySimulation {
       if (d > rad) continue;
       const falloff = Math.max(0.4, 1 - (d / rad) * 0.6);
       const dmg = Math.round(s.unitDamage * falloff);
-      e.hp = Math.max(0, e.hp - dmg);
+      this.applyDamageToUnit(e, dmg, {
+        sourceX: s.targetX,
+        sourceZ: s.targetZ,
+        isEmpOrStun: Boolean(s.empDurationSec && s.empDurationSec > 0),
+      });
       e.hitFlash = 0.28;
       e.perception = 1.0;
       e.alertState = 'combat';
@@ -6512,7 +7745,11 @@ export class FactorySimulation {
       const d = Math.hypot(e.x - m.targetX, e.z - m.targetZ);
       if (d > rad) continue;
       const falloff = Math.max(0.4, 1 - (d / rad) * 0.6);
-      e.hp = Math.max(0, e.hp - Math.round(m.unitDamage * falloff));
+      this.applyDamageToUnit(e, Math.round(m.unitDamage * falloff), {
+        sourceX: m.targetX,
+        sourceZ: m.targetZ,
+        isEmpOrStun: Boolean(m.empDurationSec && m.empDurationSec > 0),
+      });
       e.hitFlash = 0.35;
       e.perception = 1.0;
       e.alertState = 'combat';
@@ -6631,6 +7868,11 @@ export class FactorySimulation {
       p.x = 0;
       p.y = 1.7;
       p.z = 6;
+      p.webbedTimer = 0;
+      p.webImmunityTimer = 0;
+      p.webbedByDenId = undefined;
+      p.toxicExposureSec = 0;
+      p.toxicDamagePerSec = 0;
       for (const e of Object.values(this.state.enemies)) {
         e.perception = 0;
         e.alertState = 'neutral';

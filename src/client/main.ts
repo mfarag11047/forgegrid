@@ -42,7 +42,7 @@ import {
 } from '../shared/structures';
 import { ResolvedStructureSnap, resolveStructureSnap } from '../shared/structureSnap';
 import { PLAYER_EYE_HEIGHT, raycastCombatObstacles } from '../shared/collision';
-import { getBuildingMaxHp, getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
+import { getBuildingMaxHp, getUnitAimHeight, getUnitDisplayName, getUnitTeam } from '../shared/combatUnits';
 import { computePlayerRadiationExposure } from '../shared/radiation';
 import { LocalTransport } from '../shared/transport';
 import { AppChannel, createSaveEnvelope, formatPlaytime, SaveStateEnvelope } from '../shared/saveState';
@@ -50,6 +50,7 @@ import {
   BuildingType,
   Dir,
   dirDelta,
+  DUNE_WEAVER_WEB_SNARE_SEC,
   GameMode,
   SalvageCrateEntity,
   SPIKE_GUN_MAX_AMMO,
@@ -58,7 +59,17 @@ import {
   tileKey,
   WorldState,
 } from '../shared/types';
-import { getTerrainHeight, getTerrainSlope, isPointInMarsh } from '../shared/worldGen';
+import {
+  BLUE_CRATER_CENTER_X,
+  BLUE_CRATER_CENTER_Z,
+  getTerrainHeight,
+  getTerrainSlope,
+  isPointInMarsh,
+  LAKE_FOREST_CENTER_X,
+  LAKE_FOREST_CENTER_Z,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
+} from '../shared/worldGen';
 import { WorldMapTracker } from '../shared/worldMap';
 import {
   findNearestZipline,
@@ -110,6 +121,12 @@ import {
   SPIKE_RELOAD_TWO_SEAT_T2,
 } from './viewmodel';
 import { VirtualGamepadCursor } from './virtualCursor';
+import { mountStalkStriderAnimStudio } from './stalkStriderStudio';
+import { mountDuneWeaverAnimStudio } from './duneWeaverStudio';
+import { mountToxicSpireAnimStudio } from './toxicSpireStudio';
+import { mountTetherUrchinAnimStudio } from './tetherUrchinStudio';
+import { mountUescTrooperAnimStudio } from './uescTrooperStudio';
+import { mountUescHeavyTrooperAnimStudio } from './uescHeavyTrooperStudio';
 import {
   APP_CHANNEL,
   AUTOSAVE_SLOT_ID,
@@ -127,8 +144,21 @@ const galleryParam = searchParams.get('itemGallery');
 const buildingGalleryParam = searchParams.get('buildingGallery');
 const nodeGalleryParam = searchParams.get('nodeGallery');
 const modelInspectParam = searchParams.get('modelInspect');
+const animInspectParam = searchParams.get('animInspect');
 if (galleryParam !== null) {
   mountItemShowcase(canvas, galleryParam || 'all');
+} else if (animInspectParam === 'stalk_strider') {
+  mountStalkStriderAnimStudio(canvas);
+} else if (animInspectParam === 'dune_weaver') {
+  mountDuneWeaverAnimStudio(canvas);
+} else if (animInspectParam === 'toxic_spire') {
+  mountToxicSpireAnimStudio(canvas);
+} else if (animInspectParam === 'tether_urchin') {
+  mountTetherUrchinAnimStudio(canvas);
+} else if (animInspectParam === 'uesc_trooper') {
+  mountUescTrooperAnimStudio(canvas);
+} else if (animInspectParam === 'uesc_heavy_trooper') {
+  mountUescHeavyTrooperAnimStudio(canvas);
 } else if (modelInspectParam !== null) {
   mountModelInspectSheet(canvas, modelInspectParam);
 } else if (buildingGalleryParam !== null) {
@@ -148,20 +178,34 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
 
   let codeBadge = targetSpec;
   let titleText = targetSpec;
+  let badgeBg = '#b8e617';
+  let badgeFg = '#111';
   let views: Array<{ label: string; url: string }>;
 
   if (targetSpec.startsWith('unit:')) {
-    const unitKind = targetSpec.slice(5) as 'spider_bot' | 'trooper' | 'siege_walker' | 'apex_mech';
-    const unitMeta: Record<string, { code: string; name: string }> = {
+    const unitKind = targetSpec.slice(5) as 'spider_bot' | 'trooper' | 'heavy_trooper' | 'siege_walker' | 'apex_mech';
+    const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
+    const playerUnitMeta: Record<string, { code: string; name: string }> = {
       siege_walker: { code: 'SB-05', name: 'Siege Breacher Walker' },
       apex_mech: { code: 'AM-08', name: 'Compiler Apex Mech' },
       spider_bot: { code: 'SK-01', name: 'Recon Skitter Drone' },
       trooper: { code: 'FG-02', name: 'ForgeGuard Strider' },
+      heavy_trooper: { code: 'UESC-HVY', name: 'Heavy Phalanx Guard' },
     };
-    codeBadge = unitMeta[unitKind]?.code ?? unitKind;
-    titleText = unitMeta[unitKind]?.name ?? unitKind;
+    const uescUnitMeta: Record<string, { code: string; name: string }> = {
+      siege_walker: { code: 'UESC-05', name: 'UESC Siege Enforcer' },
+      apex_mech: { code: 'UESC-08', name: 'UESC Colossus Mech' },
+      trooper: { code: 'UESC-02', name: 'UESC Security Trooper' },
+      heavy_trooper: { code: 'UESC-HVY', name: 'UESC Heavy Shield Trooper' },
+    };
+    const meta = team === 'uesc' ? uescUnitMeta : playerUnitMeta;
+    codeBadge = meta[unitKind]?.code ?? unitKind;
+    titleText = meta[unitKind]?.name ?? unitKind;
+    if (team === 'uesc') {
+      badgeBg = '#e62e4d';
+      badgeFg = '#f4f7fb';
+    }
     const heroAz = Number(searchParams.get('az') ?? '-34');
-    const team = (searchParams.get('team') === 'uesc' ? 'uesc' : 'player') as 'player' | 'uesc';
     views = renderer.renderUnitTurnaround(unitKind, team, Number.isFinite(heroAz) ? heroAz : -34);
   } else if (
     targetSpec.startsWith('prop:') ||
@@ -179,7 +223,13 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       | 'train_solid_car'
       | 'train_liquid_car'
       | 'train_station'
-      | 'train_track';
+      | 'train_track'
+      | 'stalk_strider'
+      | 'dune_weaver'
+      | 'toxic_spire'
+      | 'tether_urchin'
+      | 'uesc_trooper'
+      | 'uesc_heavy_trooper';
     const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
     const propMeta: Record<string, { code: string; name: string }> = {
       salvage_crate: { code: 'SLV-50', name: '50% Salvage Recovery Crate' },
@@ -190,9 +240,19 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       train_liquid_car: { code: 'TR-03', name: 'NUCALORIC Maglev Liquid Tanker Car' },
       train_station: { code: 'TS-01', name: 'TRAXUS Maglev Freight Station' },
       train_track: { code: 'TR-00', name: 'TRAXUS Maglev Unirail Guideway & Viaduct' },
+      stalk_strider: { code: 'BIO-07', name: 'Stalk-Strider — Red Bamboo Ambush Flora' },
+      dune_weaver: { code: 'DW-097-X', name: 'Dune-Weaver — Desert Trapdoor Ambush Predator' },
+      toxic_spire: { code: 'BIO-09', name: 'Toxic Spore-Chimney — Miasma Fungal Spire' },
+      tether_urchin: { code: 'BIO-11B', name: 'Tether-Urchin — Aquatic Spine-Mine Organism' },
+      uesc_trooper: { code: 'UESC-02', name: 'UESC Security Trooper — Marathon Tactical Mech' },
+      uesc_heavy_trooper: { code: 'UESC-HVY', name: 'UESC Heavy Shield Trooper — Hard-Light Phalanx Mech' },
     };
     codeBadge = propMeta[propKind]?.code ?? 'PROP';
     titleText = propMeta[propKind]?.name ?? propKind;
+    if (propKind === 'uesc_trooper' || propKind === 'uesc_heavy_trooper' || propKind === 'missile_uesc') {
+      badgeBg = '#e62e4d';
+      badgeFg = '#f4f7fb';
+    }
     const heroAz = Number(searchParams.get('az') ?? '-36');
     views = renderer.renderPropTurnaround(propKind, Number.isFinite(heroAz) ? heroAz : -36, warheadParam);
   } else {
@@ -210,8 +270,23 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
     'position:fixed;inset:0;background:#0d1117;padding:16px;overflow:auto;display:flex;flex-direction:column;gap:12px;font-family:Consolas,monospace;color:#eceff2;z-index:999;';
   const hdr = document.createElement('div');
   hdr.style.cssText =
-    'display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #b8e617;padding-bottom:8px;';
-  hdr.innerHTML = `<div><span style="background:#b8e617;color:#111;font-weight:900;padding:2px 8px;margin-right:10px;">${codeBadge}</span><strong style="font-size:18px;">${titleText}</strong></div><div style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</div>`;
+    `display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid ${badgeBg};padding-bottom:8px;`;
+  const animLinkHtml =
+    targetSpec === 'prop:stalk_strider'
+      ? `<a href="/?animInspect=stalk_strider" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+      : targetSpec === 'prop:dune_weaver'
+        ? `<a href="/?animInspect=dune_weaver" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+        : targetSpec === 'prop:toxic_spire'
+          ? `<a href="/?animInspect=toxic_spire" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+          : targetSpec === 'prop:tether_urchin'
+            ? `<a href="/?animInspect=tether_urchin" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+            : targetSpec === 'prop:uesc_trooper' ||
+              (targetSpec === 'unit:trooper' && searchParams.get('team') === 'uesc')
+            ? `<a href="/?animInspect=uesc_trooper" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+            : targetSpec === 'prop:uesc_heavy_trooper' || targetSpec === 'unit:heavy_trooper'
+              ? `<a href="/?animInspect=uesc_heavy_trooper" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
+              : '';
+  hdr.innerHTML = `<div><span style="background:${badgeBg};color:${badgeFg};font-weight:900;padding:2px 8px;margin-right:10px;">${codeBadge}</span><strong style="font-size:18px;">${titleText}</strong></div><div style="display:flex;align-items:center;">${animLinkHtml}<span style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</span></div>`;
   wrap.appendChild(hdr);
 
   const grid = document.createElement('div');
@@ -297,22 +372,84 @@ document.title =
 // Boot decoupled local simulation through the network-ready transport interface
 const transport = new LocalTransport('player_local', 'Pioneer', { mode: defaultGameMode });
 const worldMap = new WorldMapTracker();
+if (searchParams.get('revealMap') === '1') {
+  worldMap.revealAround(0, 0, 2400, 2400, 0);
+}
 const renderer = new WorldRenderer(canvas);
 const controller = new FirstPersonController(canvas, renderer.camera);
 const inputManager = new InputDeviceManager();
 const virtualCursor = new VirtualGamepadCursor();
 if (searchParams.get('spawn') === 'toxic_marsh') {
-  const sx = 308;
-  const sz = 62;
+  const sx = 695;
+  const sz = 175;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -Math.PI * 0.46;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0 });
+} else if (searchParams.get('spawn') === 'toxic_spire') {
+  // 15m South of spire_marsh_07 (569, 157, triggerRadius: 18m, gasRadius: 14m) facing North directly at the BIO-09 spire!
+  const sx = 569;
+  const sz = 172;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0;
+  controller.pitch = -0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (
+  searchParams.get('spawn') === 'tether_urchin' ||
+  searchParams.get('spawn') === 'tether_ocean' ||
+  searchParams.get('spawn') === 'tether_crater'
+) {
+  const spMode = searchParams.get('spawn');
+  const urchinsList = Object.values(transport.getWorldState().tetherUrchins ?? {});
+  const targetKind =
+    spMode === 'tether_ocean'
+      ? 'coral_coast'
+      : spMode === 'tether_crater'
+        ? 'blue_crater'
+        : 'lake_forest';
+  const targetU = urchinsList.find((u) => u.waterKind === targetKind) ?? urchinsList[0];
+  let sx = LAKE_FOREST_CENTER_X - 42;
+  let sz = LAKE_FOREST_CENTER_Z - 42;
+  let lookX = LAKE_FOREST_CENTER_X - 16;
+  let lookZ = LAKE_FOREST_CENTER_Z - 42;
+  let lookY = 2.1;
+  if (targetU) {
+    lookX = targetU.x;
+    lookZ = targetU.z;
+    lookY = targetU.waterSurfaceY + 0.1;
+    // Place camera cleanly ~11.5m away looking straight down toward the peeking Bio-Teal snorkel & submerged orb!
+    const anchorAngle =
+      spMode === 'tether_ocean'
+        ? Math.PI * 0.78
+        : spMode === 'tether_crater'
+          ? Math.atan2(targetU.z - BLUE_CRATER_CENTER_Z, targetU.x - BLUE_CRATER_CENTER_X)
+          : Math.PI;
+    sx = targetU.x + Math.cos(anchorAngle) * 11.5;
+    sz = targetU.z + Math.sin(anchorAngle) * 11.5;
+  }
+  const groundAtS = getTerrainHeight(sx, sz);
+  const surfY = targetU ? Math.max(groundAtS, targetU.waterSurfaceY + 0.35) : groundAtS;
+  const sy = surfY + PLAYER_EYE_HEIGHT + 1.4;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = Math.atan2(-(lookX - sx), -(lookZ - sz));
+  controller.pitch = -0.24;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: sx,
+    y: sy,
+    z: sz,
+    yaw: controller.yaw,
+    pitch: controller.pitch,
+  });
 } else if (searchParams.get('spawn') === 'uesc_base' || searchParams.get('spawn') === 'uesc_pinwheel') {
   // Dramatic SW hero ground-level view inside the SW perimeter apron looking NE up at the colossal 3-pronged Pinwheel!
-  const sx = -40;
-  const sz = -584;
+  const sx = UESC_BASE_CENTER_X - 64;
+  const sz = UESC_BASE_CENTER_Z + 71;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -0.82;
@@ -325,8 +462,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   }
 } else if (searchParams.get('spawn') === 'uesc_fence') {
   // Approach right outside the continuous South UESC armored perimeter fence looking through the slight-gray glass at the Pinwheel!
-  const sx = -10;
-  const sz = -552;
+  const sx = UESC_BASE_CENTER_X - 34;
+  const sz = UESC_BASE_CENTER_Z + 103;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -0.34;
@@ -335,9 +472,9 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
   transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
 } else if (searchParams.get('spawn') === 'uesc_gate') {
-  // Approach directly outside the centered South UESC Armored Blast Door (25, -567) flanked by continuous armored glass walls!
-  const sx = 25;
-  const sz = -553;
+  // Approach directly outside the centered South UESC Armored Blast Door flanked by continuous armored glass walls!
+  const sx = UESC_BASE_CENTER_X + 1;
+  const sz = UESC_BASE_CENTER_Z + 102;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0;
@@ -347,8 +484,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'SET_DEV_SANDBOX_CONFIG', playerId: transport.localPlayerId, enemyAggression: false });
 } else if (searchParams.get('spawn') === 'uesc_cranes') {
   // Looking ENE from beneath the paired matte-grey Cargo-Lift Column Poles up toward the Central Spire & blue/lime cables
-  const sx = -33.5;
-  const sz = -657.5;
+  const sx = UESC_BASE_CENTER_X - 57.5;
+  const sz = UESC_BASE_CENTER_Z - 2.5;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -1.25;
@@ -356,8 +493,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.28 });
 } else if (searchParams.get('spawn') === 'uesc_spire') {
   // Close-up inside the South Cable-Trench Canyon looking north straight into the S-03 clamp & Central Spire Complex!
-  const sx = 22.2;
-  const sz = -649;
+  const sx = UESC_BASE_CENTER_X - 1.8;
+  const sz = UESC_BASE_CENTER_Z + 6;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.12;
@@ -365,8 +502,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.08 });
 } else if (searchParams.get('spawn') === 'uesc_corridor') {
   // Close-up inside the West Overgrown Gantry Corridor looking at the yellow 'A' door, RDR boom & hanging cables!
-  const sx = 5.2;
-  const sz = -665;
+  const sx = UESC_BASE_CENTER_X - 18.8;
+  const sz = UESC_BASE_CENTER_Z - 10;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.28;
@@ -374,35 +511,34 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.12 });
 } else if (searchParams.get('spawn') === 'uesc_drn') {
   // Elevated view right on the Main Signal-Orange Catwalk Spine looking NE at the '2 // DRN STN' building, upper stairs, catwalks & lower buildings!
-  const sx = 72.0;
-  const sz = -618.0;
+  const sx = UESC_BASE_CENTER_X + 48;
+  const sz = UESC_BASE_CENTER_Z + 37;
   const sy = 3.6 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -0.34;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.04 });
 } else if (searchParams.get('spawn') === 'titan_forest') {
-  // Open sunlit mossy glade inside the Ancient Titan Forest looking SE/S at colossal Titan Trees, glowing blue mushrooms, giant arching Titan ferns, pink blossoms & outer cliffs!
-  const sx = -14.5;
-  const sz = 191.5;
+  // Open sunlit mossy glade inside the expanded 550m x 730m Ancient Titan Forest cathedral canopy!
+  const sx = 50;
+  const sz = 510;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = Math.PI + 0.25;
+  controller.yaw = Math.PI + 0.15;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: 0.14 });
 } else if (searchParams.get('spawn') === 'titan_cliff') {
-  // Perched right on the ~26m high grassy outer cliff edge overlooking the sheer drop & colossal spreading Titan Tree canopies (Image 4!)
-  const sx = 16;
-  const sz = 302;
+  // Perched right on the elevated southern cliff rim overlooking the 32-tree Titan Forest canopy!
+  const sx = 75;
+  const sz = 920;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 0.28;
+  controller.yaw = 0.12;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
-  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: -0.08 });
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: -0.1 });
 } else if (searchParams.get('spawn') === 'cliff_escarpment') {
-  // Unobstructed lowland clearing facing straight West at the monumental ~60m sheer Western Highland Escarpment wall,
-  // roaring 54m front-facing waterfall (wf_escarpment_north), misty base plunge pool & standalone cliff-front monolith crag (Reference Images 2 & 3!)
-  const sx = -168;
+  // Unobstructed lowland clearing facing straight West at the monumental ~60m sheer Western Highland Escarpment wall (-170, 0)
+  const sx = -338;
   const sz = -60;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
@@ -411,9 +547,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'spire_cliffs') {
-  // Standing directly atop the elevated walkable natural limestone canyon skybridge (cb_central_1, y=63.85m)
-  // overlooking the high-altitude Maze Canyon, aligned stone skybridges, monolithic pillars & waterfalls!
-  const sx = -352;
+  // Standing directly atop the elevated walkable natural limestone canyon skybridge (cb_central_1, y=63.85m, -170, 0)
+  const sx = -522;
   const sz = -27;
   const sy = 63.85 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
@@ -422,9 +557,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'cliff_waterfall') {
-  // Elevated highland canyon shore (~25m) among electric-blue starburst palms gazing across the turquoise pool
-  // at the 60m Grand West 2-tier roaring waterfall & towering dark charcoal massif!
-  const sx = -384;
+  // Elevated highland canyon shore (~25m) among electric-blue starburst palms (-170, 0)
+  const sx = -554;
   const sz = -21;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
@@ -432,29 +566,49 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.22;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
-} else if (searchParams.get('spawn') === 'blue_crater') {
-  // Standing right on the front lip of the elevated Eastern Cantilevered Shale Overhang (y=31m) looking 17m DOWN across the deep sunken Blue Crater Lake, wide pearl-pink sandy crescent beaches, emergent shoal & far shale bluffs (Image 2!)
-  const sx = -531;
-  const sz = -56;
-  const sy = 31.0 + PLAYER_EYE_HEIGHT;
+} else if (searchParams.get('spawn') === 'maze_west') {
+  // Elevated SW Crimson-Overgrown Maze Cliffs highland overlook gazing across the new SW canyon, skybridge, monolith spires & Red Forest trees!
+  const sx = -828;
+  const sz = 165;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 2.08;
-  controller.pitch = -0.26;
+  controller.yaw = 0.35;
+  controller.pitch = -0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'maze_bridges') {
+  // Elevated western Maze Cliffs canyon rim gazing across anchored skybridge cb_west_1 spanning the 38m deep gorge
+  const sx = -826;
+  const sz = 14;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.88;
+  controller.pitch = -0.10;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'blue_crater') {
+  // Standing right on the front lip of the cantilevered Eastern Shale Overhang (y=37.5m) overlooking the deeply sunken -6.0m Blue Crater Lake & 60m walls
+  const sx = -1049;
+  const sz = -82;
+  const sy = 37.5 + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 2.04;
+  controller.pitch = -0.34;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'blue_crater_coral') {
-  // Standing on the upper Eastern Dried-Coral Highland Shale Terrace (y=37.2m) bridging seamlessly from Cascade Maze Cliffs past colossal dried branching coral monoliths & bleached coral beds out toward Blue Crater Lake (Image 1!)
-  const sx = -492;
-  const sz = -48;
-  const sy = 37.2 + PLAYER_EYE_HEIGHT;
+  // Standing on the upper Eastern Dried-Coral Highland Shale Terrace (y=67.3m)
+  const sx = -990;
+  const sz = -66;
+  const sy = 67.3 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 1.72;
-  controller.pitch = -0.08;
+  controller.pitch = -0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'red_bamboo') {
-  // Open lowland Crimson River bank in flat Red Bamboo Fields looking SW at the roaring 52m Red Forest escarpment waterfall, sheer dark cliff wall & pink canopy skyline!
-  const sx = -170;
+  // Open lowland Crimson River bank in flat Red Bamboo Fields (-170, 0)
+  const sx = -340;
   const sz = 180;
   const sy = Math.max(getTerrainHeight(sx, sz), 2.2) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
@@ -462,9 +616,63 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'stalk_strider') {
+  // Direct Red Bamboo Forest ambush showcase: places Runner ~25m facing a camouflaged Stalk-Strider among real Red Bamboo!
+  const worldStalkers = Object.values(transport.getWorldState().stalkStriders ?? {});
+  let focus = worldStalkers[0];
+  let bestD = Infinity;
+  for (const st of worldStalkers) {
+    const d = Math.hypot(st.x - -365, st.z - 200);
+    if (d < bestD) {
+      bestD = d;
+      focus = st;
+    }
+  }
+  const tx = focus?.x ?? -365;
+  const tz = focus?.z ?? 200;
+  const sx = tx + 21;
+  const sz = tz - 15;
+  const sy = Math.max(getTerrainHeight(sx, sz), 2.2) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = Math.atan2(-(tx - sx), -(tz - sz));
+  controller.pitch = 0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (
+  searchParams.get('spawn') === 'dune_weaver' ||
+  searchParams.get('spawn') === 'dune_weaver_dune' ||
+  searchParams.get('spawn') === 'dune_weaver_rocky'
+) {
+  // Desert Dune-Weaver ambush preview: places Runner ~13.5m away facing a biome-matched camouflaged trapdoor den!
+  const spawnKey = searchParams.get('spawn');
+  const targetBiome = spawnKey === 'dune_weaver_rocky' ? 'rocky_desert' : 'dune_desert';
+  const anchorX = targetBiome === 'rocky_desert' ? 498 : -518;
+  const anchorZ = targetBiome === 'rocky_desert' ? 578 : -445;
+  const worldWeavers = Object.values(transport.getWorldState().duneWeavers ?? {}).filter((w) => w.biome === targetBiome);
+  let focus = worldWeavers[0];
+  let bestD = Infinity;
+  for (const w of worldWeavers) {
+    const d = Math.hypot(w.homeX - anchorX, w.homeZ - anchorZ);
+    if (d < bestD) {
+      bestD = d;
+      focus = w;
+    }
+  }
+  const tx = focus?.homeX ?? anchorX;
+  const tz = focus?.homeZ ?? anchorZ;
+  // Stand ~13.5m in front of the hinged trapdoor mouth (+denYaw) so peeking Bio-Teal eyes & webs face the camera cleanly!
+  const frontYaw = focus?.denYaw ?? 0;
+  const sx = tx + Math.sin(frontYaw) * 13.5;
+  const sz = tz + Math.cos(frontYaw) * 13.5;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = Math.atan2(-(tx - sx), -(tz - sz));
+  controller.pitch = -0.14;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'red_forest') {
-  // Elevated Crimson Red Forest highland plateau overlook (~57m!) gazing across towering scarlet/pink trees and down into a winding elevated highland valley (~32m — never dropping to ground level!)
-  const sx = -356;
+  // Elevated Crimson Red Forest highland plateau overlook (-170, 0)
+  const sx = -526;
   const sz = 510;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
@@ -473,14 +681,13 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'lake_forest') {
-  // Elevated southern rocky promontory overlooking the full elongated Jade Lake Forest facing North:
-  // West (left) pastel pink blossom beach + sweeping stone arch ribs + twin cliff waterfalls, center jade lake + pale boulders + red-white pinwheels, East (right) mossy cliffs & sunlit pines!
-  const sx = -153;
-  const sz = 562;
+  // Elevated southern rocky promontory overlooking the expanded Jade Lake Forest & enlarged 330m Jade Lake!
+  const sx = -336;
+  const sz = 886;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = 0.04;
-  controller.pitch = -0.16;
+  controller.yaw = 0.08;
+  controller.pitch = -0.14;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'coral_coast') {
@@ -569,9 +776,9 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'rocky_oil') {
-  // Sunlit pale-sand bank in Southeast Rocky Desert framing the secondary Pure Crude Oil seepage fissure beside the cobalt palms & stream!
-  const sx = 286;
-  const sz = 406;
+  // Sunlit pale-sand bank in shifted Southeast Rocky Desert (+195, +240)
+  const sx = 481;
+  const sz = 646;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -1.24;
@@ -579,9 +786,9 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dune_forest') {
-  // Unobstructed elevated rocky terrace overlook (h≈15.5m) looking ESE down into the luminous pale-cream braided sandy wash, fractured grey limestone crag (dfo_1), stepped sage cliff ledges & glowing apricot-orange + emerald trees!
-  const sx = 152;
-  const sz = -302;
+  // Unobstructed elevated rocky terrace overlook in shifted Dune Forest (-155, -170)
+  const sx = -3;
+  const sz = -472;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -2.18;
@@ -589,29 +796,49 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dune_coast') {
-  // Open sunlit wind-swept coastal sand dunes bordering Coral Coast looking inland WNW across pale cream dunes & dune rocks straight into the rising stepped grey rocky hills & apricot/emerald forest toward UESC Base!
-  const sx = 284;
-  const sz = -238;
+  // Open sunlit wind-swept coastal sand dunes bordering Coral Coast (-155, -170)
+  const sx = 129;
+  const sz = -408;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 1.24;
   controller.pitch = -0.02;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_north') {
+  // Elevated rocky terrace in the newly expanded northern Dune Forest corridor gazing ENE over dry washes, apricot/emerald canopy & Spire Coast NW!
+  const sx = 68;
+  const sz = -785;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.15;
+  controller.pitch = -0.1;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dune_desert') {
-  // Elevated foreground terracotta sandstone ledge overlooking chunky sandstone boulder crags, banded violet-gold trumpet palms, perforated white pods, sweeping barchan orange sand dunes & the colossal soaring horizon Arch-Mesas (Reference Image!)
-  const sx = -302;
-  const sz = -312;
+  // Elevated foreground terracotta sandstone ledge in shifted Dune Desert (-170, -140)
+  const sx = -472;
+  const sz = -452;
   const sy = getTerrainHeight(sx, sz) + 1.6 + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.72;
   controller.pitch = -0.05;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'dune_nw') {
+  // Expanded NW Terracotta Dune Desert frontier vista looking across arch-mesas, sandstone outcrops & NW outer rim!
+  const sx = -910;
+  const sz = -720;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.85;
+  controller.pitch = -0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'dune_arches') {
-  // Deep outer-NW open terracotta sand dune crest looking cleanly NW up at all colossal tiered mesas & soaring curved stone arch-ribs!
-  const sx = -418;
-  const sz = -462;
+  // Deep outer-NW open terracotta sand dune crest (-170, -140)
+  const sx = -588;
+  const sz = -602;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.78;
@@ -619,9 +846,9 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'rocky_desert') {
-  // Dry sunlit pale cream-blush sandy riverbank beside the center Rocky Desert stream looking ESE diagonally across the foreground pale sand bank, striped totems, crimson rosettes, angular blue-grey granite river boulders, shimmering cerulean stream & towering cobalt-blue spiky palms (Reference Image!)
-  const sx = 258;
-  const sz = 368;
+  // Dry sunlit pale cream-blush sandy riverbank in shifted Southeast Rocky Desert (+195, +240)
+  const sx = 453;
+  const sz = 608;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = -1.86;
@@ -629,13 +856,23 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'rocky_confluence') {
-  // Elevated dry rocky sandy terrace between the converging North & Center Rocky Desert streams looking SE over both winding cerulean channels, dense cobalt-blue alien palms & outer desert buttes!
-  const sx = 336;
-  const sz = 342;
+  // Elevated dry rocky sandy terrace overlooking the 3-stream Rocky Desert confluence sweeping east behind Blighted Marsh!
+  const sx = 745;
+  const sz = 765;
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
-  controller.yaw = -2.18;
-  controller.pitch = -0.12;
+  controller.yaw = -1.45;
+  controller.pitch = -0.1;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'rocky_estuary') {
+  // Pale-sand riverbank overlook framing the widening Rocky Desert river estuary emptying past Spire Coast SE Wing into the turquoise Coral Coast ocean!
+  const sx = 1255;
+  const sz = -330;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -0.06;
+  controller.pitch = -0.08;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
 } else if (searchParams.get('spawn') === 'skirmish' && defaultGameMode === 'sandbox') {
@@ -662,8 +899,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'biomass_burner', gx: 6, gz: 6, dir: 0 });
   transport.sendCommand({ type: 'DAMAGE_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 6, damage: 999 });
   transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'player', x: 5.0, z: 7.0, guardLabel: 'ForgeGuard Squad Alpha' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 4.5, z: -8.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 8.5, z: -7.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'heavy_trooper', teamId: 'uesc', x: 4.5, z: -8.0, isRaider: true, guardLabel: 'UESC Phalanx Vanguard' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 8.5, z: -7.0, isRaider: true, guardLabel: 'UESC Raid Squad' });
 } else if (searchParams.get('spawn') === 'uesc_war' && defaultGameMode === 'sandbox') {
   // Phase 3 UESC Sector 07 War Preview: stands on the southern approach just outside turret range looking straight at HQ-07 Command Core,
   // flanking PR-07 Power Relays, perimeter turrets, and triggers 1 slow northern UESC node expansion!
@@ -738,8 +975,8 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'INSERT_INTO_BUILDING', playerId: transport.localPlayerId, gx: 6, gz: 0, item: 'ord_emp_chg', amount: 8 });
   // Trigger a UESC Forward Outpost & fire a live opening barrage 135m north so shells visibly arc across the sky!
   transport.sendCommand({ type: 'TRIGGER_UESC_STEP', playerId: transport.localPlayerId, action: 'expand' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 8, z: -125, guardLabel: 'Artillery Range Target' });
-  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'spider_bot', teamId: 'uesc', x: 12, z: -128, guardLabel: 'Artillery Range Target' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'heavy_trooper', teamId: 'uesc', x: 8, z: -125, guardLabel: 'Artillery Range Target' });
+  transport.sendCommand({ type: 'SPAWN_COMBAT_UNIT', playerId: transport.localPlayerId, kind: 'trooper', teamId: 'uesc', x: 12, z: -128, guardLabel: 'Artillery Range Target' });
   transport.sendCommand({ type: 'ORDER_ARTILLERY_STRIKE', playerId: transport.localPlayerId, targetX: 10, targetZ: -126, salvoCount: 4 });
 } else if (searchParams.get('spawn') === 'missile_silo' && defaultGameMode === 'sandbox') {
   // Phase 6 Strategic Missile Silo & CIWS-01 Dev Preview: powered, fueled, armed MS-01 Silo + CIWS-01 + RD-01 Radar!
@@ -900,9 +1137,13 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
   controller.position.set(sx, sy, sz);
   controller.yaw = 0.25;
-  controller.pitch = -0.06;
+  controller.pitch = 0.04;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+  const st = transport.getWorldState();
+  for (const [fid, fl] of Object.entries(st.flora)) {
+    if (Math.hypot(fl.x - (sgGx * 2 + 3), fl.z - (sgGz * 2 + 3)) < 26) delete st.flora[fid];
+  }
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'shield_generator', gx: sgGx, gz: sgGz, dir: 0 });
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'smelter', gx: sgGx + 5, gz: sgGz + 1, dir: 0 });
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'constructor', gx: sgGx - 4, gz: sgGz + 1, dir: 0 });
@@ -910,7 +1151,6 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   transport.sendCommand({ type: 'PLACE_BUILDING', playerId: transport.localPlayerId, buildingType: 'fuel_generator', gx: sgGx + 6, gz: sgGz + 6, dir: 0 });
   transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: sgGx + 6, fromGz: sgGz + 6, toGx: sgGx + 2, toGz: sgGz + 6 });
   transport.sendCommand({ type: 'CONNECT_POWER', playerId: transport.localPlayerId, fromGx: sgGx + 2, fromGz: sgGz + 6, toGx: sgGx, toGz: sgGz });
-  const st = transport.getWorldState();
   const fg = st.buildings[tileKey(sgGx + 6, sgGz + 6)];
   if (fg) fg.fluidBuffers.fld_hyperfuel = 50;
   // Tune to 26m dome and step simulation so dome is fully deployed on frame 1!
@@ -1265,6 +1505,7 @@ let dropDrillDeployCooldown = 0;
 let clusterThrowCooldown = 0;
 let clusterDetonateCooldown = 0;
 let jetpackExhaustTimer = 0;
+let wasWebbedHud = false;
 let spikeReloadState: {
   elapsed: number;
   duration: number;
@@ -2856,7 +3097,7 @@ function performPrimaryAction(): void {
             if (dot > 0.45) {
               bestConeDist = d;
               hitEnemyId = e.id;
-              hitPoint.set(e.x, e.y + (e.kind === 'trooper' ? 1.3 : 0.45), e.z);
+              hitPoint.set(e.x, e.y + getUnitAimHeight(e.kind), e.z);
             }
           }
         }
@@ -5143,6 +5384,36 @@ function frame(now: number): void {
     } else {
       waterPillEl.classList.add('hidden');
     }
+  }
+
+  // 5a2. Dune-Weaver Webbed Immobilization HUD vignette, countdown pill & snare toast
+  const webVignetteEl = document.getElementById('webbed-vignette');
+  const webPillEl = document.getElementById('webbed-status-pill');
+  const webPillTextEl = document.getElementById('webbed-pill-text');
+  const webPillFillEl = document.getElementById('webbed-pill-fill');
+  const webbedSec = localSimPlayer?.webbedTimer ?? 0;
+  if (webbedSec > 0) {
+    const fadeTail = Math.min(1, webbedSec / 0.5);
+    const pulse = 0.9 + 0.1 * Math.sin(now * 0.018);
+    if (webVignetteEl) {
+      webVignetteEl.style.opacity = String(Math.min(1, (0.45 + 0.5 * fadeTail) * pulse).toFixed(2));
+    }
+    if (webPillEl) webPillEl.classList.remove('hidden');
+    if (webPillTextEl) {
+      webPillTextEl.textContent = `WEBBED // IMMOBILIZED — ${webbedSec.toFixed(1)}S • AIM & DEFEND`;
+    }
+    if (webPillFillEl) {
+      const pct = Math.max(0, Math.min(100, (webbedSec / DUNE_WEAVER_WEB_SNARE_SEC) * 100));
+      webPillFillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (!wasWebbedHud) {
+      ui.showToast(`🕸 SNARED IN DUNE-WEAVER WEB — IMMOBILIZED (${DUNE_WEAVER_WEB_SNARE_SEC.toFixed(1)}s)!`);
+    }
+    wasWebbedHud = true;
+  } else {
+    if (webVignetteEl) webVignetteEl.style.opacity = '0';
+    if (webPillEl) webPillEl.classList.add('hidden');
+    wasWebbedHud = false;
   }
 
   // 5b. Sync 3D Spatial Audio listener, player movement foley, factory loops & War Effort combat audio

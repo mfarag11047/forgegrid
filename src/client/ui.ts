@@ -142,10 +142,12 @@ import {
   SHIELD_RADIUS_STEP_M,
   SHIELD_SIZE_PRESETS,
   TURRET_SPECS,
+  UESC_UNIT_ORDER,
   UNIT_BLUEPRINT_ORDER,
   clampShieldRadiusM,
   computeShieldMaxHp,
   computeShieldPowerMW,
+  getUnitDisplayCode,
 } from '../shared/combatUnits';
 import { getBuildingCenterWorld } from '../shared/recipes';
 import { countUescAssets, getUescRelayEfficiency } from '../shared/uescCommander';
@@ -986,7 +988,7 @@ export class GameUI {
       this.mapRenderer.zoomBy(1 / 1.3);
     });
     document.getElementById('map-btn-center')!.addEventListener('click', () => {
-      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 2.6));
+      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 4.0));
     });
     document.getElementById('map-btn-reset')!.addEventListener('click', () => {
       this.mapRenderer.resetView();
@@ -1332,7 +1334,7 @@ export class GameUI {
 
     // 4. Y button = Recenter map on Runner
     if (gp.inspectPressed) {
-      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 2.0));
+      this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, Math.max(this.mapRenderer.zoom, 3.6));
       pulseCursor();
     }
 
@@ -1833,7 +1835,7 @@ export class GameUI {
     if (isMap) {
       if (!this.mapCenteredOnce) {
         this.mapCenteredOnce = true;
-        this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, 2.2);
+        this.mapRenderer.centerOn(this.lastPlayerX, this.lastPlayerZ, 3.4);
       }
       this.renderMapSidebar();
       this.updateMapLive(state, this.lastPlayerX, this.lastPlayerZ, this.lastPlayerYaw, performance.now() / 1000);
@@ -2299,7 +2301,7 @@ export class GameUI {
             purity: node.purity,
           };
           this.worldMap.setWaypoint(nextWp);
-          this.mapRenderer.centerOn(node.wx, node.wz, Math.max(this.mapRenderer.zoom, 1.85));
+          this.mapRenderer.centerOn(node.wx, node.wz, Math.max(this.mapRenderer.zoom, 3.2));
           this.onMapWaypointChanged(nextWp);
         });
         this.mapScannedListEl.appendChild(row);
@@ -3347,6 +3349,7 @@ export class GameUI {
         all: friendlyUnits.length,
         spider_bot: 0,
         trooper: 0,
+        heavy_trooper: 0,
         siege_walker: 0,
         apex_mech: 0,
       };
@@ -4115,27 +4118,42 @@ export class GameUI {
       this.wasInRadiation = false;
     }
 
-    // Live Blighted Gas Marsh Toxic Spire exposure detector & corrosive screen vignette
+    // Live Blighted Gas Marsh Toxic Spire spreading ground-fog detector & ramping corrosive screen vignette
     if (localPlayer) {
-      const gas = getToxicGasExposureAt(localPlayer.x, localPlayer.z);
+      const gas = getToxicGasExposureAt(localPlayer.x, localPlayer.z, state.toxicSpireFog, localPlayer.y);
       const masked =
         localPlayer.equipment?.head === 'eq_gasmask' || localPlayer.equipment?.body === 'eq_hazmat';
       if (gas.inGas) {
         this.statGasEl.classList.remove('hidden');
         if (masked) {
-          this.statGasEl.textContent = '☣ TOXIC GAS (FILTERED)';
+          this.statGasEl.textContent = '☣ TOXIC FOG (FILTERED — SAFE)';
           this.statGasEl.style.background = '#173026';
           this.statGasEl.style.color = '#15d4b6';
           this.statGasEl.style.borderColor = '#15d4b6';
           this.gasVignetteEl.style.opacity = String((gas.intensity * 0.16).toFixed(2));
         } else {
-          this.statGasEl.textContent = '☣ TOXIC GAS — EQUIP GAS MASK [TAB]';
-          this.statGasEl.style.background = '#3b2414';
-          this.statGasEl.style.color = '#d9f99d';
-          this.statGasEl.style.borderColor = '#a3e635';
-          this.gasVignetteEl.style.opacity = String((0.35 + gas.intensity * 0.55).toFixed(2));
+          const dps = localPlayer.toxicDamagePerSec ?? 0;
+          const expSec = localPlayer.toxicExposureSec ?? 0;
+          if (dps >= 18) {
+            this.statGasEl.textContent = `☣ LETHAL MIASMA (${dps.toFixed(1)} HP/s) — GET OUT!`;
+            this.statGasEl.style.background = '#5c121e';
+            this.statGasEl.style.color = '#fecdd3';
+            this.statGasEl.style.borderColor = '#e02446';
+          } else if (dps >= 7) {
+            this.statGasEl.textContent = `☣ CORROSIVE BUILDUP (${dps.toFixed(1)} HP/s) — RETREAT OR MASK [TAB]`;
+            this.statGasEl.style.background = '#4d2210';
+            this.statGasEl.style.color = '#fde047';
+            this.statGasEl.style.borderColor = '#f97316';
+          } else {
+            this.statGasEl.textContent = `☣ TOXIC FOG (${dps.toFixed(1)} HP/s) — EQUIP GAS MASK [TAB]`;
+            this.statGasEl.style.background = '#3b2d14';
+            this.statGasEl.style.color = '#d9f99d';
+            this.statGasEl.style.borderColor = '#a3e635';
+          }
+          const vig = Math.min(0.92, 0.28 + gas.intensity * 0.35 + Math.min(1, expSec / 4.0) * 0.32);
+          this.gasVignetteEl.style.opacity = String(vig.toFixed(2));
           if (!this.wasInToxicGas) {
-            this.showToast('☣ TOXIC SPIRE GAS! Retreat or equip Gas Mask [Tab]');
+            this.showToast('☣ TOXIC SPIRE FOG! Damage ramps quickly — retreat or equip Gas Mask [Tab]');
             this.transport.sendCommand({
               type: 'MARK_TUTORIAL_FLAG',
               playerId: this.transport.localPlayerId,
@@ -4251,7 +4269,7 @@ export class GameUI {
     this.mapRenderer.setActiveTeamId(playerTeam);
     this.devToolsBtnEl.classList.toggle('hidden', !isSandbox);
     this.devToolsBtnEl.classList.toggle('uesc-mode', isSandbox && playerTeam === 'uesc');
-    this.devPassivePillEl.classList.toggle('hidden', !(isSandbox && state.devEnemyAggression === false));
+    this.devPassivePillEl.classList.toggle('hidden', !(isSandbox && state.devEnemyAggression !== true));
     this.devFactionPillEl.classList.toggle('hidden', !(isSandbox && playerTeam === 'uesc'));
 
     // Update top-right Objective Tracker, Slide-In Briefing Pop-Up & Guide Unread Badge
@@ -8728,7 +8746,7 @@ export class GameUI {
   private renderDevDirectorModal(state: WorldState): void {
     const player = state.players[this.transport.localPlayerId];
     const playerTeam: TeamId = player?.teamId ?? 'player';
-    const aggressionOn = state.devEnemyAggression !== false;
+    const aggressionOn = state.devEnemyAggression === true;
     const autoSupplyOn = state.devAutoSupplyUesc !== false;
 
     const uescCount = Object.values(state.enemies).filter((u) => getUnitTeam(u) === 'uesc').length;
@@ -8876,16 +8894,22 @@ export class GameUI {
       </div>
     `;
 
+    const summonOrder = this.devSummonTeam === 'uesc' ? UESC_UNIT_ORDER : UNIT_BLUEPRINT_ORDER;
+    if (!summonOrder.includes(this.devSummonKind)) {
+      this.devSummonKind = summonOrder[0];
+    }
+
     const unitRow = document.createElement('div');
     unitRow.className = 'dev-row';
     unitRow.style.marginBottom = '8px';
-    for (const kind of UNIT_BLUEPRINT_ORDER) {
+    for (const kind of summonOrder) {
       const spec = COMBAT_UNIT_SPECS[kind];
       const btn = document.createElement('button');
       const selected = this.devSummonKind === kind;
       btn.className = `dev-chip ${selected ? (this.devSummonTeam === 'uesc' ? 'active-uesc' : 'active-lime') : ''}`;
       const displayName = this.devSummonTeam === 'uesc' ? spec.uescName : spec.playerName;
-      btn.textContent = `${spec.code} ${displayName}`;
+      const badgeCode = getUnitDisplayCode(kind, this.devSummonTeam);
+      btn.textContent = `${badgeCode} ${displayName}`;
       btn.addEventListener('click', () => {
         this.devSummonKind = kind;
         this.renderDevDirectorModal(this.transport.getWorldState());
@@ -8914,6 +8938,7 @@ export class GameUI {
     teamUescChip.textContent = 'TEAM: UESC';
     teamUescChip.addEventListener('click', () => {
       this.devSummonTeam = 'uesc';
+      if (!UESC_UNIT_ORDER.includes(this.devSummonKind)) this.devSummonKind = 'trooper';
       this.renderDevDirectorModal(this.transport.getWorldState());
     });
 
@@ -8922,6 +8947,7 @@ export class GameUI {
     teamPlayerChip.textContent = 'TEAM: RUNNER';
     teamPlayerChip.addEventListener('click', () => {
       this.devSummonTeam = 'player';
+      if (!UNIT_BLUEPRINT_ORDER.includes(this.devSummonKind)) this.devSummonKind = 'trooper';
       this.renderDevDirectorModal(this.transport.getWorldState());
     });
 
@@ -8944,7 +8970,7 @@ export class GameUI {
 
     const crosshairBtn = document.createElement('button');
     crosshairBtn.className = 'btn primary';
-    crosshairBtn.textContent = `🎯 Summon ${this.devSummonCount}× ${specSel.code} at Crosshair`;
+    crosshairBtn.textContent = `🎯 Summon ${this.devSummonCount}× ${getUnitDisplayCode(this.devSummonKind, this.devSummonTeam)} at Crosshair`;
     crosshairBtn.addEventListener('click', () => {
       const pos = this.devCrosshairPosProvider
         ? this.devCrosshairPosProvider()

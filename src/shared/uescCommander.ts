@@ -21,7 +21,15 @@ import {
   WorldState,
 } from './types';
 import { PINWHEEL_ARM_TOP_Y } from './uescPinwheel';
-import { isPointInUescConcrete, UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from './worldGen';
+import {
+  isPointInUescConcrete,
+  UESC_BASE_CENTER_X,
+  UESC_BASE_CENTER_Z,
+  UESC_BASE_TILE_SHIFT_Z,
+} from './worldGen';
+
+/** Shifts Sector 07 tile Z coordinates cleanly from the legacy (-655) baseline to the current UESC_BASE_CENTER_Z. */
+const zTile = (baseGz: number): number => baseGz + UESC_BASE_TILE_SHIFT_Z;
 
 /**
  * Headless UESC Strategic Commander AI (Phase 3 War Effort).
@@ -37,10 +45,10 @@ import { isPointInUescConcrete, UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z } from '.
  *    outward toward distant / high-value nodes only later as escalation advances.
  */
 
-export const UESC_COMMAND_CORE_TILE = { gx: 11, gz: -304 } as const; // World ~(22, -608) on open south plaza of Pinwheel Base
+export const UESC_COMMAND_CORE_TILE = { gx: 11, gz: zTile(-304) } as const; // Open south plaza of Pinwheel Base
 export const UESC_RELAY_TILES = [
-  { gx: -5, gz: -308 },  // Open SW plaza (-10, -616)
-  { gx: 34, gz: -328 },  // Open East plaza (68, -656)
+  { gx: -5, gz: zTile(-308) },  // Open SW plaza
+  { gx: 34, gz: zTile(-328) },  // Open East plaza
 ] as const;
 /** Legacy ground-level plaza turret tiles removed in favor of dedicated perimeter watchtowers & Pinwheel-wing CIWS mounts. */
 export const UESC_BASE_TURRET_TILES: ReadonlyArray<{ gx: number; gz: number }> = [];
@@ -63,9 +71,9 @@ export const UESC_PINWHEEL_ROOF_CIWS_TILES: ReadonlyArray<{
   dir: Dir;
   wingLabel: string;
 }> = [
-  { gx: -27, gz: -324, dir: 3, wingLabel: 'DRONE WING' },       // World (-53, 30.5, -649) — West wingtip deck
-  { gx: 31, gz: -362, dir: 0, wingLabel: 'ORIENTATION WING' },  // World (63, 30.5, -723)  — NE wingtip deck
-  { gx: 32, gz: -293, dir: 2, wingLabel: 'COMMAND WING' },      // World (63, 30.5, -587)  — SE wingtip deck
+  { gx: -27, gz: zTile(-324), dir: 3, wingLabel: 'DRONE WING' },       // West wingtip deck (y = 30.5)
+  { gx: 31, gz: zTile(-362), dir: 0, wingLabel: 'ORIENTATION WING' },  // NE wingtip deck (y = 30.5)
+  { gx: 32, gz: zTile(-293), dir: 2, wingLabel: 'COMMAND WING' },      // SE wingtip deck (y = 30.5)
 ];
 
 export const UESC_GRACE_PERIOD_SURVIVAL_SEC = 900; // 15 minutes completely safe opening in Survival
@@ -121,10 +129,10 @@ export interface UescCommanderCallbacks {
 
 /** Centered AR-07 Armored Blast Door gate slots on each of the 4 cardinal sides of the UESC Sector 07 compound wall. */
 export const UESC_PERIMETER_GATE_SLOTS: ReadonlyArray<{ gx: number; gz: number; dir: Dir; label: string }> = [
-  { gx: 12, gz: -366, dir: 0, label: 'North Gate' }, // World ~(25, -731)
-  { gx: 60, gz: -326, dir: 1, label: 'East Gate' },  // World ~(121, -651)
-  { gx: 12, gz: -284, dir: 2, label: 'South Gate' }, // World ~(25, -567)
-  { gx: -36, gz: -326, dir: 3, label: 'West Gate' }, // World ~(-71, -651)
+  { gx: 12, gz: zTile(-366), dir: 0, label: 'North Gate' },
+  { gx: 60, gz: zTile(-326), dir: 1, label: 'East Gate' },
+  { gx: 12, gz: zTile(-284), dir: 2, label: 'South Gate' },
+  { gx: -36, gz: zTile(-326), dir: 3, label: 'West Gate' },
 ];
 
 const UESC_GATE_KEY_SET = new Set(
@@ -185,8 +193,8 @@ export function tickUescBlastDoors(state: WorldState): void {
 export function computeUescPerimeterFenceSlots(): Array<{ gx: number; gz: number; dir: Dir }> {
   const minGx = -42;
   const maxGx = 66;
-  const minGz = -372;
-  const maxGz = -278;
+  const minGz = zTile(-372);
+  const maxGz = zTile(-278);
 
   const isInside = (gx: number, gz: number): boolean => {
     const { cx, cz } = getStructureWorldCenter(gx, gz);
@@ -215,13 +223,13 @@ const UESC_REQUIRED_STARTER_NODES: ReadonlyArray<{
   resource: ResourceNode['resource'];
   purity: ResourceNode['purity'];
 }> = [
-  { gx: -18, gz: -344, resource: 'ore_ferrite', purity: 'normal' },
-  { gx: -18, gz: -352, resource: 'ore_cuprite', purity: 'normal' },
-  { gx: 42, gz: -346, resource: 'ore_carbonite', purity: 'normal' },
-  { gx: 36, gz: -346, resource: 'fld_coolant', purity: 'normal' },
-  { gx: -22, gz: -302, resource: 'ore_regolith', purity: 'normal' },
-  { gx: -46, gz: -252, resource: 'ore_quartz', purity: 'normal' },
-  { gx: 86, gz: -264, resource: 'fld_coolant', purity: 'normal' },
+  { gx: -18, gz: zTile(-344), resource: 'ore_ferrite', purity: 'normal' },
+  { gx: -18, gz: zTile(-352), resource: 'ore_cuprite', purity: 'normal' },
+  { gx: 42, gz: zTile(-346), resource: 'ore_carbonite', purity: 'normal' },
+  { gx: 36, gz: zTile(-346), resource: 'fld_coolant', purity: 'normal' },
+  { gx: -22, gz: zTile(-302), resource: 'ore_regolith', purity: 'normal' },
+  { gx: -46, gz: zTile(-252), resource: 'ore_quartz', purity: 'normal' },
+  { gx: 86, gz: zTile(-264), resource: 'fld_coolant', purity: 'normal' },
 ];
 
 /**
@@ -285,98 +293,98 @@ function seedUescBaseProductionLayout(state: WorldState, cb: UescCommanderCallba
     }
   };
 
-  // --- SECTOR A: NW Metals Foundry (Ferrite Line @ gz=-344, Cuprite Line @ gz=-352) ---
-  placeUesc('miner', -18, -344, 1);
-  placeBeltLine([[-16, -344], [-15, -344]], 1);
-  placeUesc('smelter', -12, -344, 1, 'rec_ingot_ferrite');
-  placeBeltLine([[-11, -344], [-10, -344]], 1);
-  placeUesc('constructor', -7, -344, 1, 'rec_part_deimos_plate');
-  placeBeltLine([[-6, -344], [-5, -344]], 1);
-  placeUesc('storage', -2, -344, 1);
+  // --- SECTOR A: NW Metals Foundry (Ferrite Line @ zTile(-344), Cuprite Line @ zTile(-352)) ---
+  placeUesc('miner', -18, zTile(-344), 1);
+  placeBeltLine([[-16, zTile(-344)], [-15, zTile(-344)]], 1);
+  placeUesc('smelter', -12, zTile(-344), 1, 'rec_ingot_ferrite');
+  placeBeltLine([[-11, zTile(-344)], [-10, zTile(-344)]], 1);
+  placeUesc('constructor', -7, zTile(-344), 1, 'rec_part_deimos_plate');
+  placeBeltLine([[-6, zTile(-344)], [-5, zTile(-344)]], 1);
+  placeUesc('storage', -2, zTile(-344), 1);
 
-  placeUesc('miner', -18, -352, 1);
-  placeBeltLine([[-16, -352], [-15, -352]], 1);
-  placeUesc('smelter', -12, -352, 1, 'rec_ingot_cuprite');
-  placeBeltLine([[-11, -352], [-10, -352]], 1);
-  placeUesc('constructor', -7, -352, 1, 'rec_part_alt_wire');
-  placeBeltLine([[-6, -352], [-5, -352]], 1);
-  placeUesc('storage', -2, -352, 1);
+  placeUesc('miner', -18, zTile(-352), 1);
+  placeBeltLine([[-16, zTile(-352)], [-15, zTile(-352)]], 1);
+  placeUesc('smelter', -12, zTile(-352), 1, 'rec_ingot_cuprite');
+  placeBeltLine([[-11, zTile(-352)], [-10, zTile(-352)]], 1);
+  placeUesc('constructor', -7, zTile(-352), 1, 'rec_part_alt_wire');
+  placeBeltLine([[-6, zTile(-352)], [-5, zTile(-352)]], 1);
+  placeUesc('storage', -2, zTile(-352), 1);
 
   // --- SECTOR B: NE Power & Coolant Complex (Carbonite + Coolant -> Coal Generator) ---
-  placeUesc('miner', 42, -346, 2);
-  placeBeltLine([[42, -344], [42, -343], [42, -342]], 2);
-  placeUesc('fluid_extractor', 36, -346, 2);
+  placeUesc('miner', 42, zTile(-346), 2);
+  placeBeltLine([[42, zTile(-344)], [42, zTile(-343)], [42, zTile(-342)]], 2);
+  placeUesc('fluid_extractor', 36, zTile(-346), 2);
   placePipeLine([
-    [36, -344, 2],
-    [36, -343, 1],
-    [37, -343, 1],
-    [38, -343, 1],
-    [39, -343, 1],
-    [40, -343, 1],
-    [41, -343, 2],
-    [41, -342, 2],
+    [36, zTile(-344), 2],
+    [36, zTile(-343), 1],
+    [37, zTile(-343), 1],
+    [38, zTile(-343), 1],
+    [39, zTile(-343), 1],
+    [40, zTile(-343), 1],
+    [41, zTile(-343), 2],
+    [41, zTile(-342), 2],
   ]);
-  const coalGen = placeUesc('coal_generator', 43, -336, 2);
+  const coalGen = placeUesc('coal_generator', 43, zTile(-336), 2);
   if (coalGen) {
     coalGen.inputs.ore_carbonite = 40;
     coalGen.fluidBuffers = { ...(coalGen.fluidBuffers ?? {}), fld_coolant: 400 };
   }
 
   // --- SECTOR C: SW Ordnance & Concrete Yard (Regolith -> Poly-Concrete Depot) ---
-  placeUesc('miner', -22, -302, 1);
-  placeBeltLine([[-20, -302], [-19, -302]], 1);
-  placeUesc('constructor', -16, -302, 1, 'rec_part_poly_conc');
-  placeBeltLine([[-15, -302], [-14, -302]], 1);
-  placeUesc('storage', -11, -302, 1);
+  placeUesc('miner', -22, zTile(-302), 1);
+  placeBeltLine([[-20, zTile(-302)], [-19, zTile(-302)]], 1);
+  placeUesc('constructor', -16, zTile(-302), 1, 'rec_part_poly_conc');
+  placeBeltLine([[-15, zTile(-302)], [-14, zTile(-302)]], 1);
+  placeUesc('storage', -11, zTile(-302), 1);
 
   // --- SECTOR D: SE War-Factory & Unit Fabrication Plaza (2x UF-01 Unit Fabricator Bays) ---
-  const uf1 = placeUesc('unit_fabricator', 28, -306, 2);
+  const uf1 = placeUesc('unit_fabricator', 28, zTile(-306), 2);
   if (uf1) {
-    uf1.unitBlueprintId = 'spider_bot';
+    uf1.unitBlueprintId = 'trooper';
     uf1.craftProgress = 2.0;
   }
-  const uf2 = placeUesc('unit_fabricator', 36, -306, 2);
+  const uf2 = placeUesc('unit_fabricator', 36, zTile(-306), 2);
   if (uf2) {
-    uf2.unitBlueprintId = 'trooper';
+    uf2.unitBlueprintId = 'heavy_trooper';
     uf2.craftProgress = 5.0;
   }
 
   // --- Clean UESC Power Distribution Grid (HQ-07 + PR-07 Relays + 5x Power Pole Mk.2) ---
-  placeUesc('power_pole_mk2', -12, -348, 0); // NW Metals Yard Hub
-  placeUesc('power_pole_mk2', -6, -328, 0);  // West Trunk Bridge (PR-07 #1 <-> NW Yard)
-  placeUesc('power_pole_mk2', 39, -341, 0);  // NE Power Yard Hub
-  placeUesc('power_pole_mk2', -18, -305, 0); // SW Regolith Yard Hub
-  placeUesc('power_pole_mk2', 31, -314, 0);  // SE War-Factory Hub
+  placeUesc('power_pole_mk2', -12, zTile(-348), 0); // NW Metals Yard Hub
+  placeUesc('power_pole_mk2', -6, zTile(-328), 0);  // West Trunk Bridge (PR-07 #1 <-> NW Yard)
+  placeUesc('power_pole_mk2', 39, zTile(-341), 0);  // NE Power Yard Hub
+  placeUesc('power_pole_mk2', -18, zTile(-305), 0); // SW Regolith Yard Hub
+  placeUesc('power_pole_mk2', 31, zTile(-314), 0);  // SE War-Factory Hub
 
-  // Backbone: HQ-07 <-> PR-07 #1 & SE War-Factory Hub
-  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, -5, -308);
-  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 31, -314);
+  // Backbone: HQ-07 <-> PR-07 #1 & SE War-Factory Hub (UESC_COMMAND_CORE_TILE.gz is already shifted!)
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, -5, zTile(-308));
+  connectWire(UESC_COMMAND_CORE_TILE.gx, UESC_COMMAND_CORE_TILE.gz, 31, zTile(-314));
 
   // NW Metals Yard Grid
-  connectWire(-5, -308, -6, -328);
-  connectWire(-6, -328, -12, -348);
-  connectWire(-12, -348, -18, -344);
-  connectWire(-12, -348, -18, -352);
-  connectWire(-12, -348, -12, -344);
-  connectWire(-12, -348, -12, -352);
-  connectWire(-12, -348, -7, -344);
-  connectWire(-12, -348, -7, -352);
+  connectWire(-5, zTile(-308), -6, zTile(-328));
+  connectWire(-6, zTile(-328), -12, zTile(-348));
+  connectWire(-12, zTile(-348), -18, zTile(-344));
+  connectWire(-12, zTile(-348), -18, zTile(-352));
+  connectWire(-12, zTile(-348), -12, zTile(-344));
+  connectWire(-12, zTile(-348), -12, zTile(-352));
+  connectWire(-12, zTile(-348), -7, zTile(-344));
+  connectWire(-12, zTile(-348), -7, zTile(-352));
 
   // SW Ordnance Yard Grid
-  connectWire(-5, -308, -18, -305);
-  connectWire(-18, -305, -22, -302);
-  connectWire(-18, -305, -16, -302);
+  connectWire(-5, zTile(-308), -18, zTile(-305));
+  connectWire(-18, zTile(-305), -22, zTile(-302));
+  connectWire(-18, zTile(-305), -16, zTile(-302));
 
   // NE Power & Coolant Yard Grid
-  connectWire(34, -328, 39, -341);
-  connectWire(39, -341, 42, -346);
-  connectWire(39, -341, 36, -346);
-  connectWire(39, -341, 43, -336);
+  connectWire(34, zTile(-328), 39, zTile(-341));
+  connectWire(39, zTile(-341), 42, zTile(-346));
+  connectWire(39, zTile(-341), 36, zTile(-346));
+  connectWire(39, zTile(-341), 43, zTile(-336));
 
   // SE War-Factory Grid
-  connectWire(34, -328, 31, -314);
-  connectWire(31, -314, 28, -306);
-  connectWire(31, -314, 36, -306);
+  connectWire(34, zTile(-328), 31, zTile(-314));
+  connectWire(31, zTile(-314), 28, zTile(-306));
+  connectWire(31, zTile(-314), 36, zTile(-306));
 }
 
 export interface UescWatchtowerSpec {
@@ -399,19 +407,19 @@ export interface UescWatchtowerSpec {
  */
 export const UESC_WATCHTOWER_SPECS: readonly UescWatchtowerSpec[] = [
   // 4 Corner Heavy Bastions (DT-02 Heavy Rail Turret on 8m × 8m elevated bunker deck)
-  { id: 'wt_corner_sw', fgx: -24, fgz: -290, spanCells: 2, dir: 2, turretType: 'turret_rail' },
-  { id: 'wt_corner_se', fgx: 44, fgz: -290, spanCells: 2, dir: 2, turretType: 'turret_rail' },
-  { id: 'wt_corner_nw', fgx: -18, fgz: -364, spanCells: 2, dir: 0, turretType: 'turret_rail' },
-  { id: 'wt_corner_ne', fgx: 40, fgz: -364, spanCells: 2, dir: 0, turretType: 'turret_rail' },
+  { id: 'wt_corner_sw', fgx: -24, fgz: zTile(-290), spanCells: 2, dir: 2, turretType: 'turret_rail' },
+  { id: 'wt_corner_se', fgx: 44, fgz: zTile(-290), spanCells: 2, dir: 2, turretType: 'turret_rail' },
+  { id: 'wt_corner_nw', fgx: -18, fgz: zTile(-364), spanCells: 2, dir: 0, turretType: 'turret_rail' },
+  { id: 'wt_corner_ne', fgx: 40, fgz: zTile(-364), spanCells: 2, dir: 0, turretType: 'turret_rail' },
   // 8 Mid-Wall Watchtowers (DT-01 Kinetic Auto-Turret on 4m × 4m elevated watchtower flanking each side's center gate)
-  { id: 'wt_south_w', fgx: 0, fgz: -286, spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
-  { id: 'wt_south_e', fgx: 24, fgz: -286, spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
-  { id: 'wt_north_w', fgx: 0, fgz: -364, spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
-  { id: 'wt_north_e', fgx: 24, fgz: -364, spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
-  { id: 'wt_east_n', fgx: 58, fgz: -338, spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
-  { id: 'wt_east_s', fgx: 58, fgz: -314, spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
-  { id: 'wt_west_n', fgx: -34, fgz: -338, spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
-  { id: 'wt_west_s', fgx: -34, fgz: -314, spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
+  { id: 'wt_south_w', fgx: 0, fgz: zTile(-286), spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
+  { id: 'wt_south_e', fgx: 24, fgz: zTile(-286), spanCells: 1, dir: 2, turretType: 'turret_kinetic' },
+  { id: 'wt_north_w', fgx: 0, fgz: zTile(-364), spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
+  { id: 'wt_north_e', fgx: 24, fgz: zTile(-364), spanCells: 1, dir: 0, turretType: 'turret_kinetic' },
+  { id: 'wt_east_n', fgx: 58, fgz: zTile(-338), spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
+  { id: 'wt_east_s', fgx: 58, fgz: zTile(-314), spanCells: 1, dir: 1, turretType: 'turret_kinetic' },
+  { id: 'wt_west_n', fgx: -34, fgz: zTile(-338), spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
+  { id: 'wt_west_s', fgx: -34, fgz: zTile(-314), spanCells: 1, dir: 3, turretType: 'turret_kinetic' },
 ];
 
 /**
@@ -937,11 +945,11 @@ export function executeUescNodeExpansion(
     state.buildings[tileKey(turGx, turGz)] = tur;
   }
 
-  // 3. Deploy small defensive garrison (1 Trooper + 1 Spider Bot patrolling the claimed node)
+  // 3. Deploy small defensive garrison (1 Heavy Shield Trooper + 1 Base Trooper patrolling the claimed node)
   const wx = targetNode.gx * TILE_SIZE;
   const wz = targetNode.gz * TILE_SIZE;
   cb.spawnUnit({
-    kind: 'trooper',
+    kind: 'heavy_trooper',
     teamId: 'uesc',
     x: wx - 4.5,
     z: wz + 5.0,
@@ -950,7 +958,7 @@ export function executeUescNodeExpansion(
     isRaider: false,
   });
   cb.spawnUnit({
-    kind: 'spider_bot',
+    kind: 'trooper',
     teamId: 'uesc',
     x: wx + 4.5,
     z: wz + 5.0,
@@ -1021,18 +1029,18 @@ export function executeUescPeriodicRaid(
   const hasStrongSupply = metrics.extractionPerMin >= 420 && metrics.fabricatorCount >= 1;
   const hasExoticSupply = metrics.byResource.exotic > 0 && metrics.extractionPerMin >= 540;
 
-  const spiderCount = isCrippled ? 1 : 2;
-  const trooperCount = isCrippled
+  const baseTrooperCount = isCrippled ? 1 : 2;
+  const heavyTrooperCount = isCrippled
     ? metrics.extractionPerMin >= 90 ? 1 : 0
     : Math.min(3, (tier >= 1 ? 1 : 0) + (tier >= 2 && hasStrongSupply ? 1 : 0) + (tier >= 3 && hasStrongSupply ? 1 : 0));
   const walkerCount = !isCrippled && tier >= 2 && hasStrongSupply ? 1 : 0;
   const apexCount = !isCrippled && tier >= 4 && hasExoticSupply && metrics.fabricatorCount >= 2 ? 1 : 0;
-  const total = spiderCount + trooperCount + walkerCount + apexCount;
+  const total = baseTrooperCount + heavyTrooperCount + walkerCount + apexCount;
 
-  for (let i = 0; i < trooperCount; i++) {
-    const ox = (i - (trooperCount - 1) * 0.5) * 4.2;
+  for (let i = 0; i < heavyTrooperCount; i++) {
+    const ox = (i - (heavyTrooperCount - 1) * 0.5) * 4.4;
     cb.spawnUnit({
-      kind: 'trooper',
+      kind: 'heavy_trooper',
       teamId: 'uesc',
       x: spawnBaseX + ox,
       z: spawnBaseZ,
@@ -1042,10 +1050,10 @@ export function executeUescPeriodicRaid(
       guardLabel: `UESC Raid Wave #${war.raidsLaunched + 1}`,
     });
   }
-  for (let i = 0; i < spiderCount; i++) {
-    const ox = (i - (spiderCount - 1) * 0.5) * 4.8;
+  for (let i = 0; i < baseTrooperCount; i++) {
+    const ox = (i - (baseTrooperCount - 1) * 0.5) * 4.8;
     cb.spawnUnit({
-      kind: 'spider_bot',
+      kind: 'trooper',
       teamId: 'uesc',
       x: spawnBaseX + ox,
       z: spawnBaseZ + 4.0,
@@ -1129,7 +1137,7 @@ export function tickUescCommander(
   for (const b of Object.values(state.buildings)) {
     if ((b.teamId ?? 'player') !== 'uesc') continue;
     if (b.type === 'unit_fabricator' && b.powerStatus === 'powered' && fabAnimRate > 0) {
-      const cycle = b.unitBlueprintId === 'trooper' ? 22 : 14;
+      const cycle = b.unitBlueprintId === 'heavy_trooper' ? 26 : 16;
       b.craftProgress = (b.craftProgress + dt * fabAnimRate) % cycle;
     }
   }
@@ -1158,8 +1166,8 @@ export function tickUescCommander(
     }
   }
 
-  // Dev Sandbox Director: pause periodic UESC raids & expansion while enemy aggression is toggled OFF
-  if (state.gameMode === 'sandbox' && state.devEnemyAggression === false) {
+  // Dev Sandbox Director: pause periodic UESC raids & expansion while enemy aggression is toggled OFF (default in Sandbox)
+  if (state.gameMode === 'sandbox' && state.devEnemyAggression !== true) {
     return;
   }
 

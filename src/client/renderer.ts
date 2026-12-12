@@ -1,5 +1,41 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createStalkStriderMesh, createStalkStriderStudioComparisonGroup, type StalkStriderRig } from './stalkStriderMesh';
+import {
+  applyDuneWeaverDenPose,
+  createDuneWeaverDenMesh,
+  createDuneWeaverMesh,
+  createDuneWeaverStudioScenes,
+  type DuneWeaverDenRig,
+  type DuneWeaverRig,
+} from './duneWeaverMesh';
+import { createToxicSpireStudioScenes } from './toxicSpireMesh';
+import {
+  createTetherUrchinMesh,
+  createTetherUrchinStudioScenes,
+  TETHER_URCHIN_CONSTANTS,
+  type TetherUrchinRig,
+} from './tetherUrchinMesh';
+import { applyTetherUrchinLiveState, type TetherUrchinLiveState } from './tetherUrchinAnim';
+import { createUescTrooperMesh, createUescTrooperStudioScenes, type UescTrooperRig } from './uescTrooperMesh';
+import {
+  createUescHeavyTrooperMesh,
+  createUescHeavyTrooperStudioScenes,
+  type UescHeavyTrooperRig,
+} from './uescHeavyTrooperMesh';
+import {
+  applyUescTrooperLiveState,
+  createUescTrooperLiveState,
+  type UescTrooperLiveState,
+} from './uescTrooperAnim';
+import {
+  applyUescHeavyTrooperLiveState,
+  createUescHeavyTrooperLiveState,
+  type UescHeavyTrooperLiveState,
+} from './uescHeavyTrooperAnim';
+import { applyStalkStriderLiveState } from './stalkStriderAnim';
+import { applyDuneWeaverLiveState, updateDuneWeaverAnimation } from './duneWeaverAnim';
+import { audioEngine } from './audio';
 import { BUILDING_TRAVERSAL } from '../shared/buildingTraversal';
 import {
   BELT_TIERS,
@@ -98,7 +134,16 @@ import {
   WorldState,
   ZiplineEntity,
 } from '../shared/types';
-import { getBiomeAt, getBiomeWeights, getTerrainHeight, getWaterSurfaceAt, WaterBodyKind } from '../shared/worldGen';
+import {
+  getBiomeAt,
+  getBiomeWeights,
+  getTerrainHeight,
+  getToxicGasExposureAt,
+  getWaterSurfaceAt,
+  WaterBodyKind,
+  WORLD_BASIN_INTERIOR_RADIUS,
+  WORLD_PLAYABLE_RADIUS,
+} from '../shared/worldGen';
 import { sampleZiplineCablePoint, ZIPLINE_MAX_LENGTH, ZIPLINE_POST_HEIGHT } from '../shared/zipline';
 import { ChunkPropHitMeta, optimizeStaticGroup, WorldChunkStreamer } from './chunkStreamer';
 import type { PlayerWaterState, StructureHitInfo } from './controller';
@@ -586,6 +631,7 @@ export class WorldRenderer {
       radarSpinSpeed?: number;
       radarPingPhase?: number;
       artilleryRecoilTimer?: number;
+      artilleryHoldTimer?: number;
       artilleryBlastColor?: string;
       siloLaunchTimer?: number;
       siloLaunchColor?: string;
@@ -596,6 +642,11 @@ export class WorldRenderer {
       ciwsBurstShotIdx?: number;
       ciwsTargetPos?: THREE.Vector3;
       ciwsTracerColor?: string;
+      ciwsHoldTimer?: number;
+      ciwsBarrelHeat?: number;
+      shieldHitFlashTimer?: number;
+      shieldLastHitTick?: number;
+      shieldDeployBlend?: number;
       fabBlueprintId?: EnemyKind;
       fabSolidPreview?: THREE.Group;
       fabHoloPreview?: THREE.Group;
@@ -630,6 +681,60 @@ export class WorldRenderer {
   private pipeRunPreviewGroup: THREE.Group | null = null;
   private lastPipeRunPreviewSig = '';
   private remotePlayerMeshes = new Map<string, THREE.Group>();
+  private stalkerCullSphere = new THREE.Sphere();
+  private duneWeaverCullSphere = new THREE.Sphere();
+  private tetherUrchinCullSphere = new THREE.Sphere();
+  private playerWebSnareGroup: THREE.Group | null = null;
+  private playerWebSnareMat: THREE.MeshStandardMaterial | null = null;
+  private prevLocalPlayerWebbed = false;
+  private stalkStriderMeshes = new Map<
+    string,
+    {
+      rig: StalkStriderRig;
+      hpGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpMat: THREE.MeshBasicMaterial;
+      smoothX: number;
+      smoothY: number;
+      smoothZ: number;
+      smoothYaw: number;
+      smoothWalkBlend: number;
+      lastMode: string;
+      lastStepHalf: number;
+      attackVfxFired: boolean;
+    }
+  >();
+  private duneWeaverMeshes = new Map<
+    string,
+    {
+      rig: DuneWeaverRig;
+      denRig: DuneWeaverDenRig;
+      hpGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpMat: THREE.MeshBasicMaterial;
+      smoothX: number;
+      smoothY: number;
+      smoothZ: number;
+      smoothYaw: number;
+      lastMode: string;
+      lastStepHalf: number;
+      attackVfxMask: number;
+    }
+  >();
+  private tetherUrchinMeshes = new Map<
+    string,
+    {
+      rig: TetherUrchinRig;
+      hpGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpMat: THREE.MeshBasicMaterial;
+      liveBridge: TetherUrchinLiveState;
+      lastMode: string;
+      lastVolleyCount: number;
+      waterSurfaceY: number;
+      bodyCenterOffsetY: number;
+    }
+  >();
   private enemyMeshes = new Map<
     string,
     {
@@ -705,6 +810,14 @@ export class WorldRenderer {
         altSide: -1 | 1;
         combatBlend: number;
       };
+      uescTrooperRig?: UescTrooperRig;
+      uescAnimState?: UescTrooperLiveState;
+      uescHeavyRig?: UescHeavyTrooperRig;
+      uescHeavyAnimState?: UescHeavyTrooperLiveState;
+      shieldBg?: THREE.Mesh;
+      shieldFill?: THREE.Mesh;
+      shieldFillMat?: THREE.MeshBasicMaterial;
+      prevShieldHp?: number;
       bodyPivot: THREE.Object3D;
       hpBarGroup: THREE.Group;
       hpFill: THREE.Mesh;
@@ -1535,11 +1648,20 @@ export class WorldRenderer {
       this.scene.add(cap);
     }
 
-    // Distant corporate colony megastructures perched along the outer 1.5 km mountain rim (~710m radius)
-    this.addColonyMonolith(-520, -490, 26, 42, 22, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
-    this.addColonyComplex(525, -470);
-    this.addColonyMonolith(510, 485, 24, 38, 20, MARATHON_PALETTE.acidLime, MARATHON_PALETTE.carbon, 'M40', 'AMBER // SE');
-    this.addColonyMonolith(-505, 490, 24, 40, 20, MARATHON_PALETTE.bioTeal, MARATHON_PALETTE.carbon, 'K12', 'CRYO // SW');
+    // Distant corporate colony megastructures perched along the outer 3.0 km mountain rim
+    const rimR = WORLD_BASIN_INTERIOR_RADIUS + 55;
+    const rimPos = (ox: number, oz: number): readonly [number, number] => {
+      const d = Math.hypot(ox, oz);
+      return [Math.round((ox / d) * rimR), Math.round((oz / d) * rimR)] as const;
+    };
+    const [nwX, nwZ] = rimPos(-520, -490);
+    const [neX, neZ] = rimPos(525, -470);
+    const [seX, seZ] = rimPos(510, 485);
+    const [swX, swZ] = rimPos(-505, 490);
+    this.addColonyMonolith(nwX, nwZ, 26, 42, 22, MARATHON_PALETTE.crimson, '#eceff2', 'S09', 'SED-09 // NW');
+    this.addColonyComplex(neX, neZ);
+    this.addColonyMonolith(seX, seZ, 24, 38, 20, MARATHON_PALETTE.acidLime, MARATHON_PALETTE.carbon, 'M40', 'AMBER // SE');
+    this.addColonyMonolith(swX, swZ, 24, 40, 20, MARATHON_PALETTE.bioTeal, MARATHON_PALETTE.carbon, 'K12', 'CRYO // SW');
   }
 
   private addColonyMonolith(
@@ -1656,6 +1778,7 @@ export class WorldRenderer {
   private static readonly ATMO_FOG_BASALT = new THREE.Color('#505f6c');
   private static readonly ATMO_FOG_AMBER = new THREE.Color('#6b584b');
   private static readonly ATMO_FOG_TOXIC_MARSH = new THREE.Color('#5a674d');
+  private static readonly ATMO_FOG_TOXIC_CLOUD = new THREE.Color('#7aa828');
   private static readonly ATMO_FOG_UESC_BASE = new THREE.Color('#6a818f');
   private static readonly ATMO_FOG_TITAN_FOREST = new THREE.Color('#73947d');
   private static readonly ATMO_FOG_SPIRE_CLIFFS = new THREE.Color('#8cb4cf');
@@ -1783,7 +1906,16 @@ export class WorldRenderer {
         w.rocky_desert * 0.85
     );
     this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62 * canopyShadeMul);
-    const targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;
+    let targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;
+
+    // Dense local chartreuse miasma immersion when standing inside a Toxic Spore-Chimney's spreading ground fog!
+    if (!this.satelliteMode && state.toxicSpireFog) {
+      const gas = getToxicGasExposureAt(px, pz, state.toxicSpireFog, this.camera.position.y);
+      if (gas.inGas && gas.intensity > 0) {
+        this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_TOXIC_CLOUD, Math.min(0.85, gas.intensity * 0.78));
+        targetFogDensity += 0.048 * gas.intensity;
+      }
+    }
 
     this.sceneFog.color.lerp(this.atmoColorScratch, blendRate);
     this.sceneBgColor.copy(this.sceneFog.color);
@@ -2334,9 +2466,9 @@ export class WorldRenderer {
       this.skyGroup.position.set(this.camera.position.x, 0, this.camera.position.z);
     }
 
-    // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors + hide destroyed trees/rocks
+    // 0. Stream & frustum-cull world chunks + animate proximity POI sliding doors + BIO-09 Toxic Spires + hide destroyed props
     const oreList = Object.values(state.nodes);
-    this.chunkStreamer.update(this.camera, oreList, syncDt, state.chunkPropHp);
+    this.chunkStreamer.update(this.camera, oreList, syncDt, state.chunkPropHp, state.toxicSpireFog);
     const viewFrustum = this.chunkStreamer.getFrustum(this.camera);
 
     // 0b. Dynamic Forest Canopy & Biome Atmospheric Lighting / Fog
@@ -3561,47 +3693,198 @@ export class WorldRenderer {
         } else if (b.type === 'shield_generator') {
           const rig = entry.animPart.userData.shieldRig as
             | {
-                ringLower: THREE.Mesh;
-                ringUpper: THREE.Mesh;
+                ringLowerGrp: THREE.Group;
+                ringUpperGrp: THREE.Group;
+                spireCap: THREE.Mesh;
                 dishAura: THREE.Mesh;
-                dishAuraMat: THREE.MeshBasicMaterial;
-                emitterGlowMat: THREE.MeshStandardMaterial;
+                dishAuraMat: THREE.ShaderMaterial;
+                energyPlumes: THREE.Group;
+                plumeMat: THREE.ShaderMaterial;
+                spireGlowMat: THREE.MeshStandardMaterial;
                 capGlowMat: THREE.MeshStandardMaterial;
+                innerRingMats: THREE.MeshStandardMaterial[];
+                terminalLedMat: THREE.MeshStandardMaterial;
+                focusRingMat: THREE.MeshBasicMaterial;
+                focusArcMat: THREE.MeshBasicMaterial;
+                isUesc: boolean;
               }
             | undefined;
-          const isOnline =
-            b.powerStatus === 'powered' &&
-            (b.empDisabledSec ?? 0) <= 0 &&
-            (b.shieldRebootSec ?? 0) <= 0 &&
-            (b.shieldHp ?? 0) > 0;
-          const isRebooting = b.powerStatus === 'powered' && (b.empDisabledSec ?? 0) <= 0 && (b.shieldRebootSec ?? 0) > 0;
-          const radiusScale = Math.max(0.5, ((b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M) - 12) / 52);
+
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isPowered = b.powerStatus === 'powered' && !isEmp;
+          const isRebooting = isPowered && (b.shieldRebootSec ?? 0) > 0;
+          const isOnline = isPowered && !isRebooting && (b.shieldHp ?? 0) > 0;
+          const maxHp = Math.max(1, b.shieldMaxHp ?? 1);
+          const hpRatio = Math.max(0, Math.min(1, (b.shieldHp ?? 0) / maxHp));
+          const isLowHp = isOnline && hpRatio < 0.35;
+          const radiusScale = Math.max(0.15, ((b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M) - 12) / 52);
+
+          // Detect live shield dome interception impacts and trigger tower capacitor/spire overload surge
+          if (b.shieldLastHitTick !== undefined && b.shieldLastHitTick > (entry.shieldLastHitTick ?? -9999)) {
+            entry.shieldLastHitTick = b.shieldLastHitTick;
+            entry.shieldHitFlashTimer = 0.45;
+          }
+          if ((entry.shieldHitFlashTimer ?? 0) > 0) {
+            entry.shieldHitFlashTimer = Math.max(0, (entry.shieldHitFlashTimer ?? 0) - syncDt);
+          }
+          const hitFlash = Math.min(1, (entry.shieldHitFlashTimer ?? 0) / 0.45);
+
+          // Smooth deploy/retract ramp tied to live dome radius expansion
+          const targetDeploy = isOnline
+            ? Math.max(0.25, Math.min(1, (b.shieldCurrentRadiusM ?? 0) / Math.max(12, b.shieldRadiusM ?? SHIELD_DEFAULT_RADIUS_M)))
+            : 0;
+          const prevDeploy = entry.shieldDeployBlend ?? (isOnline ? 1 : 0);
+          const deployBlend = prevDeploy + (targetDeploy - prevDeploy) * Math.min(1, syncDt * 4.5);
+          entry.shieldDeployBlend = deployBlend;
+
           if (rig) {
-            if (isOnline) {
-              const pulse = 0.5 + 0.5 * Math.sin(timeSec * (2.6 + radiusScale * 2.0) + b.gx * 0.5);
-              rig.ringLower.rotation.y = timeSec * (1.2 + radiusScale * 1.4);
-              rig.ringLower.position.y = 10.68 + Math.sin(timeSec * 2.4) * 0.12;
-              rig.ringUpper.rotation.y = -timeSec * (1.8 + radiusScale * 1.6);
-              rig.ringUpper.position.y = 11.34 + Math.cos(timeSec * 2.8) * 0.1;
-              rig.ringLower.visible = true;
-              rig.ringUpper.visible = true;
-              rig.dishAura.visible = true;
-              rig.dishAuraMat.opacity = 0.065 + pulse * 0.055;
-              rig.emitterGlowMat.emissiveIntensity = 1.65 + pulse * 0.85 + radiusScale * 0.55;
-              rig.capGlowMat.emissiveIntensity = 0.95 + pulse * 0.5 + radiusScale * 0.35;
+            const isUesc = rig.isUesc;
+            const nominalGlowHex = isUesc ? '#ff2255' : MARATHON_PALETTE.bioTeal;
+            const nominalBrightHex = isUesc ? '#ff5580' : '#42fff0';
+            const warnHex = '#f59e0b';
+            const warnBrightHex = '#fcd34d';
+
+            if (isEmp) {
+              // State 1: EMP Disabled — erratic violet/cyan arc-fault flicker; projector rings & aura collapsed
+              const empFlicker = Math.sin(timeSec * 29 + b.gx) > 0.15;
+              const empHex = empFlicker ? '#a855f7' : '#38bdf8';
+              rig.ringLowerGrp.visible = false;
+              rig.ringUpperGrp.visible = false;
+              rig.dishAura.visible = false;
+              rig.energyPlumes.visible = false;
+              rig.spireGlowMat.emissive.set(empHex);
+              rig.spireGlowMat.emissiveIntensity = empFlicker ? 1.45 : 0.18;
+              rig.capGlowMat.emissive.set(empHex);
+              rig.capGlowMat.emissiveIntensity = empFlicker ? 1.15 : 0.14;
+              rig.terminalLedMat.emissive.set(empHex);
+              rig.terminalLedMat.emissiveIntensity = empFlicker ? 1.8 : 0.2;
+              for (let ri = 0; ri < rig.innerRingMats.length; ri++) {
+                const m = rig.innerRingMats[ri];
+                const arcOn = Math.sin(timeSec * 33 + ri * 2.1) > 0.25;
+                m.emissive.set(arcOn ? '#a855f7' : '#1e293b');
+                m.emissiveIntensity = arcOn ? 1.4 : 0.08;
+              }
+            } else if (!isPowered) {
+              // State 2: Unpowered / Grid Overload — cleanly powered down
+              rig.ringLowerGrp.visible = false;
+              rig.ringUpperGrp.visible = false;
+              rig.dishAura.visible = false;
+              rig.energyPlumes.visible = false;
+              rig.spireGlowMat.emissive.set('#0f172a');
+              rig.spireGlowMat.emissiveIntensity = 0.08;
+              rig.capGlowMat.emissive.set('#0f172a');
+              rig.capGlowMat.emissiveIntensity = 0.06;
+              rig.terminalLedMat.emissive.set('#0f172a');
+              rig.terminalLedMat.emissiveIntensity = 0.05;
+              for (const m of rig.innerRingMats) {
+                m.emissive.set('#0f172a');
+                m.emissiveIntensity = 0.06;
+              }
             } else if (isRebooting) {
-              const blink = 0.5 + 0.5 * Math.sin(timeSec * 9.0);
-              rig.ringLower.visible = false;
-              rig.ringUpper.visible = false;
+              // State 3: Shield Collapse Reboot — sequential amber inner-ring charge wave + low spinning rings
+              const rebootProg = Math.max(0, Math.min(1, 1 - (b.shieldRebootSec ?? 0) / 14));
+              const blink = 0.5 + 0.5 * Math.sin(timeSec * 7.5);
               rig.dishAura.visible = false;
-              rig.emitterGlowMat.emissiveIntensity = 0.35 + blink * 0.7;
-              rig.capGlowMat.emissiveIntensity = 0.25 + blink * 0.55;
-            } else {
-              rig.ringLower.visible = false;
-              rig.ringUpper.visible = false;
-              rig.dishAura.visible = false;
-              rig.emitterGlowMat.emissiveIntensity = 0.12;
-              rig.capGlowMat.emissiveIntensity = 0.08;
+              rig.energyPlumes.visible = false;
+              rig.ringLowerGrp.visible = true;
+              rig.ringUpperGrp.visible = true;
+              rig.ringLowerGrp.rotation.y += (0.55 + rebootProg * 1.1) * syncDt;
+              rig.ringUpperGrp.rotation.y -= (0.85 + rebootProg * 1.4) * syncDt;
+              rig.ringLowerGrp.rotation.x = 0;
+              rig.ringLowerGrp.rotation.z = 0;
+              rig.ringUpperGrp.rotation.x = 0;
+              rig.ringUpperGrp.rotation.z = 0;
+              rig.ringLowerGrp.position.y = 10.18 + rebootProg * 0.44;
+              rig.ringUpperGrp.position.y = 10.68 + rebootProg * 0.6;
+              rig.ringLowerGrp.scale.setScalar(0.75 + rebootProg * 0.25);
+              rig.ringUpperGrp.scale.setScalar(0.75 + rebootProg * 0.25);
+              rig.focusRingMat.color.set(warnHex);
+              rig.focusRingMat.opacity = 0.28 + blink * 0.35;
+              rig.focusArcMat.color.set(warnBrightHex);
+              rig.focusArcMat.opacity = 0.4 + blink * 0.4;
+              rig.spireGlowMat.emissive.set(warnHex);
+              rig.spireGlowMat.emissiveIntensity = 0.45 + blink * 0.85;
+              rig.capGlowMat.emissive.set(warnHex);
+              rig.capGlowMat.emissiveIntensity = 0.35 + blink * 0.65;
+              rig.terminalLedMat.emissive.set(warnHex);
+              rig.terminalLedMat.emissiveIntensity = 0.7 + blink * 1.1;
+              for (let ri = 0; ri < rig.innerRingMats.length; ri++) {
+                const wave = 0.5 + 0.5 * Math.sin(timeSec * 6.5 - ri * 1.25);
+                rig.innerRingMats[ri].emissive.set(warnHex);
+                rig.innerRingMats[ri].emissiveIntensity = 0.25 + wave * 1.25;
+              }
+            } else if (isOnline) {
+              // States 4–6: Online Nominal, Low-HP Warning, and Live Impact Surge
+              const pulse = 0.5 + 0.5 * Math.sin(timeSec * (2.6 + radiusScale * 2.0) + b.gx * 0.5);
+              const lowPulse = isLowHp ? 0.5 + 0.5 * Math.sin(timeSec * 10.0) : 0;
+              const useWarn = !isUesc && isLowHp && lowPulse > 0.45;
+              const activeHex = useWarn ? warnHex : nominalGlowHex;
+              const brightHex = useWarn ? warnBrightHex : nominalBrightHex;
+              const surgeHex = hitFlash > 0.2 ? (isUesc ? '#ff9db5' : '#d8fffe') : brightHex;
+
+              // True horizontal counter-rotation around vertical Y + subtle opposing gyroscopic precession tilt
+              rig.ringLowerGrp.visible = deployBlend > 0.04;
+              rig.ringUpperGrp.visible = deployBlend > 0.04;
+              rig.ringLowerGrp.rotation.y += (1.15 + radiusScale * 1.45 + hitFlash * 3.0) * syncDt;
+              rig.ringLowerGrp.rotation.x = Math.sin(timeSec * 1.5 + b.gx) * 0.055;
+              rig.ringLowerGrp.rotation.z = Math.cos(timeSec * 1.3 + b.gz) * 0.055;
+              rig.ringLowerGrp.position.y = 10.62 + Math.sin(timeSec * 2.4) * 0.1;
+
+              rig.ringUpperGrp.rotation.y -= (1.75 + radiusScale * 1.85 + hitFlash * 4.0) * syncDt;
+              rig.ringUpperGrp.rotation.x = -Math.sin(timeSec * 1.9 + b.gz) * 0.065;
+              rig.ringUpperGrp.rotation.z = Math.cos(timeSec * 1.6 + b.gx) * 0.065;
+              rig.ringUpperGrp.position.y = 11.28 + Math.cos(timeSec * 2.8) * 0.085;
+
+              const ringScale = (0.55 + 0.45 * deployBlend) * (1 + hitFlash * 0.14);
+              rig.ringLowerGrp.scale.setScalar(ringScale);
+              rig.ringUpperGrp.scale.setScalar(ringScale);
+
+              rig.focusRingMat.color.set(activeHex);
+              rig.focusRingMat.opacity = (0.62 + pulse * 0.22 + hitFlash * 0.16) * deployBlend;
+              rig.focusArcMat.color.set(surgeHex);
+              rig.focusArcMat.opacity = (0.86 + hitFlash * 0.14) * deployBlend;
+
+              // Smooth Fresnel rim meniscus + vertical energy plumes
+              rig.dishAura.visible = deployBlend > 0.05;
+              rig.dishAuraMat.uniforms.uTime.value = timeSec;
+              (rig.dishAuraMat.uniforms.uColor.value as THREE.Color).set(hitFlash > 0.25 ? surgeHex : activeHex);
+              rig.dishAuraMat.uniforms.uOpacity.value = (0.72 + pulse * 0.2 + hitFlash * 0.35) * deployBlend;
+
+              rig.energyPlumes.visible = deployBlend > 0.08;
+              rig.plumeMat.uniforms.uTime.value = timeSec;
+              (rig.plumeMat.uniforms.uColor.value as THREE.Color).set(hitFlash > 0.25 ? surgeHex : brightHex);
+              rig.plumeMat.uniforms.uOpacity.value = (0.28 + pulse * 0.14 + radiusScale * 0.16 + hitFlash * 0.35) * deployBlend;
+
+              // Outward-traveling radial energy wave across the 4 inner dish emitter rings
+              for (let ri = 0; ri < rig.innerRingMats.length; ri++) {
+                const wave = 0.5 + 0.5 * Math.sin(timeSec * (4.2 + radiusScale * 2.5) - ri * 1.05);
+                rig.innerRingMats[ri].emissive.set(hitFlash > 0.2 ? surgeHex : activeHex);
+                rig.innerRingMats[ri].emissiveIntensity =
+                  1.25 + wave * 1.15 + radiusScale * 0.55 + hitFlash * 2.1;
+              }
+
+              // Spire, capacitors & front terminal diagnostic LED
+              rig.spireGlowMat.emissive.set(hitFlash > 0.2 ? surgeHex : activeHex);
+              rig.spireGlowMat.emissiveIntensity = 1.75 + pulse * 0.75 + radiusScale * 0.55 + hitFlash * 2.4;
+
+              rig.capGlowMat.emissive.set(hitFlash > 0.2 ? surgeHex : activeHex);
+              rig.capGlowMat.emissiveIntensity = 1.0 + pulse * 0.45 + radiusScale * 0.35 + hitFlash * 1.65;
+
+              rig.terminalLedMat.emissive.set(activeHex);
+              rig.terminalLedMat.emissiveIntensity = 1.6 + pulse * 0.6 + hitFlash * 1.2;
+
+              // Soft dynamic spire-tip illumination scaled by dome radius + impact surges
+              rig.spireCap.getWorldPosition(this.tmpLightWorldPos);
+              this.requestDynamicLight(
+                this.tmpLightWorldPos.x,
+                this.tmpLightWorldPos.y,
+                this.tmpLightWorldPos.z,
+                hitFlash > 0.2 ? surgeHex : activeHex,
+                4.5 + radiusScale * 5.0 + hitFlash * 16.0,
+                16 + radiusScale * 10 + hitFlash * 10,
+                1.6,
+                hitFlash > 0.2 ? 6 : 2
+              );
             }
           }
         } else if (b.type === 'train_station') {
@@ -3700,8 +3983,19 @@ export class WorldRenderer {
 
               const buildHeroModel = (): THREE.Group => {
                 if (bpKind === 'spider_bot') return this.createReconSkitterMesh('fab_preview', 'player').group;
-                if (bpKind === 'siege_walker') return this.createSiegeWalkerMesh('fab_preview', 'player').group;
-                if (bpKind === 'apex_mech') return this.createApexMechMesh('fab_preview', 'player').group;
+                if (bpKind === 'heavy_trooper') {
+                  return createUescHeavyTrooperMesh({
+                    eyeState: 'neutral',
+                    pose: 'stowed',
+                    shieldDeployed: false,
+                    castShadows: false,
+                  }).root;
+                }
+                if (bpKind === 'siege_walker') return this.createSiegeWalkerMesh('fab_preview', b.teamId ?? 'player').group;
+                if (bpKind === 'apex_mech') return this.createApexMechMesh('fab_preview', b.teamId ?? 'player').group;
+                if ((b.teamId ?? 'player') === 'uesc') {
+                  return createUescTrooperMesh({ eyeState: 'neutral', castShadows: false }).root;
+                }
                 return this.createForgeGuardStriderMesh('fab_preview', 'player').group;
               };
 
@@ -3942,9 +4236,9 @@ export class WorldRenderer {
           const bRotY = -b.dir * (Math.PI / 2);
           const rig = entry.animPart.userData.artilleryRig as
             | {
+                cupolaRockGrp: THREE.Group;
                 barrelMount: THREE.Group;
                 barrelSlide: THREE.Group;
-                recoilRods: THREE.Mesh[];
                 muzzleAnchor: THREE.Object3D;
                 boreGlow: THREE.Mesh;
                 boreGlowMat: THREE.MeshBasicMaterial;
@@ -3957,22 +4251,33 @@ export class WorldRenderer {
                 baffleJetMat: THREE.MeshBasicMaterial;
                 shockRing: THREE.Mesh;
                 shockRingMat: THREE.MeshBasicMaterial;
-                smokePuffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; dir: THREE.Vector3; speed: number; baseScale: number }>;
+                smokePuffs: Array<{
+                  mesh: THREE.Mesh;
+                  mat: THREE.MeshBasicMaterial;
+                  dir: THREE.Vector3;
+                  speed: number;
+                  baseScale: number;
+                }>;
+                sensorSpinner: THREE.Group;
+                statusLedMat: THREE.MeshStandardMaterial;
+                autoloaderBar: THREE.Mesh;
+                autoloaderBarMat: THREE.MeshStandardMaterial;
               }
             | undefined;
 
-          // 1. Rotate cupola smoothly on its orange slewing ring toward directed target bearing
-          if (b.turretYaw !== undefined) {
-            const targetLocal = b.turretYaw - bRotY;
-            let diff = targetLocal - entry.animPart.rotation.y;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 12);
-          } else if (b.powerStatus === 'powered' && getArtilleryTotalShells(b) > 0 && (b.empDisabledSec ?? 0) <= 0) {
-            entry.animPart.rotation.y = Math.sin(timeSec * 0.35 + b.gx * 0.5) * 0.45;
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isPowered = b.powerStatus === 'powered';
+          const hasAmmo = getArtilleryTotalShells(b) > 0;
+          const isOnline = isPowered && hasAmmo && !isEmp;
+          const isEngaging = isOnline && Boolean(b.turretHasTarget) && b.turretYaw !== undefined;
+
+          if (isEngaging) {
+            entry.artilleryHoldTimer = 2.5;
+          } else if ((entry.artilleryHoldTimer ?? 0) > 0) {
+            entry.artilleryHoldTimer = Math.max(0, (entry.artilleryHoldTimer ?? 0) - syncDt);
           }
 
-          // 2. Detect newly released 155mm shell -> trigger recoil, baffle blast & smoke VFX!
+          // 1. Detect newly released 155mm shell -> trigger recoil, baffle blast, dust & smoke VFX!
           const RECOIL_DURATION_SEC = 1.65;
           if (
             b.turretLastShotTick !== undefined &&
@@ -3980,6 +4285,7 @@ export class WorldRenderer {
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
             entry.artilleryRecoilTimer = RECOIL_DURATION_SEC;
+            entry.artilleryHoldTimer = 2.5;
             entry.artilleryBlastColor = b.turretLastAmmo === 'ord_emp_chg' ? '#38bdf8' : '#f97316';
 
             // Snap to exact firing azimuth & compute true 3D muzzle bore world transform
@@ -3987,6 +4293,8 @@ export class WorldRenderer {
               entry.animPart.rotation.y = b.turretYaw - bRotY;
             }
             if (rig) {
+              rig.cupolaRockGrp.position.y = 0;
+              rig.cupolaRockGrp.rotation.x = 0;
               rig.barrelMount.rotation.x = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
               rig.barrelSlide.position.z = 0;
               entry.group.updateMatrixWorld(true);
@@ -3999,12 +4307,52 @@ export class WorldRenderer {
               this.spawnWeaponTracer(muzzlePos, skyBurst, flashCol, 0.24);
               this.spawnImpactSparks(muzzlePos, flashCol, 22);
               this.spawnImpactSparks(muzzlePos, '#fef08a', 14);
+              // Subtle ground shock dust kick beneath the forward outrigger legs on heavy 155mm discharge
+              const baseDustPos = new THREE.Vector3(3.0, 0.28, 3.0);
+              entry.group.localToWorld(baseDustPos);
+              this.spawnImpactSparks(
+                baseDustPos.addScaledVector(new THREE.Vector3(boreDir.x, 0, boreDir.z).normalize(), 3.4),
+                '#d6d3d1',
+                10
+              );
             }
           }
 
-          // 3. Animate hydraulic barrel recoil, elevation pitch, cupola rock & slotted-brake muzzle blast!
+          // 2. 5-State Azimuth & Ballistic Elevation Controller (Engaging / Hold / Standby / Out-of-Ammo / Unpowered-EMP)
+          let desiredYawLocal = entry.animPart.rotation.y;
+          let yawSlewRate = 2.4;
+          let targetPitch = ARTILLERY_DEFAULT_PITCH_RAD;
+          let pitchSlewRate = 6.0;
+
+          if ((isEngaging || (entry.artilleryHoldTimer ?? 0) > 0) && b.turretYaw !== undefined) {
+            desiredYawLocal = b.turretYaw - bRotY;
+            yawSlewRate = isEngaging ? 12 : 4.5;
+            targetPitch = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
+            pitchSlewRate = isEngaging ? 9.5 : 4.0;
+          } else if (isOnline) {
+            // Poised heavy forward overwatch scan centered around forward -Z (Math.PI)
+            desiredYawLocal = Math.PI + Math.sin(timeSec * 0.22 + b.gx * 0.5 + b.gz * 0.37) * 0.24;
+            yawSlewRate = 1.8;
+            targetPitch = ARTILLERY_DEFAULT_PITCH_RAD;
+            pitchSlewRate = 3.2;
+          } else if (isPowered && !hasAmmo && !isEmp) {
+            targetPitch = -0.46; // Standby reload elevation while waiting for shells
+            pitchSlewRate = 2.6;
+          } else {
+            targetPitch = -0.24; // Powered-down / EMP-disabled stowed maintenance depression
+            pitchSlewRate = 2.2;
+          }
+
+          let yawDiff = desiredYawLocal - entry.animPart.rotation.y;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          entry.animPart.rotation.y += yawDiff * Math.min(1, syncDt * yawSlewRate);
+          entry.animPart.position.y = 2.34;
+          entry.animPart.rotation.x = 0;
+          entry.animPart.rotation.z = 0;
+
+          // 3. Animate hydraulic barrel recoil (1:1 bolted yoke & chrome rods), pure firing-axis cupola rock, blast VFX & autoloader!
           if (rig) {
-            const targetPitch = b.artilleryPitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
             let recoilKickZ = 0;
             let pitchKick = 0;
             let cupolaDipY = 0;
@@ -4022,13 +4370,12 @@ export class WorldRenderer {
                 recoilKickZ = -1.28 * easeOut;
               } else if (elapsed < 1.2) {
                 const u = (elapsed - 0.09) / 1.11;
-                // Heavy damped hydraulic slide returning smoothly forward to battery
                 const recover = 1 - Math.pow(1 - u, 2.4);
                 const settle = Math.sin(u * Math.PI) * -0.045;
                 recoilKickZ = -1.28 * (1 - recover) + settle;
               }
 
-              // B. Barrel muzzle-whip pitch buck & armored cupola suspension rock
+              // B. Barrel muzzle-whip pitch buck & pure firing-axis armored cupola suspension rock
               if (elapsed < 0.65) {
                 const decay = Math.exp(-elapsed * 6.5);
                 pitchKick = -0.068 * Math.sin(Math.min(1, elapsed / 0.08) * Math.PI * 0.5) * decay;
@@ -4036,7 +4383,7 @@ export class WorldRenderer {
                 cupolaRockX = -0.042 * Math.sin(elapsed * 16) * decay;
               }
 
-              // C. Blazing muzzle flash cone, twin side baffle exhaust jets & concussive shockwave ring (0..0.30s)
+              // C. Blazing muzzle flash cone, twin side baffle exhaust jets & concussive shockwave ring (0..0.28s)
               const blastT = elapsed / 0.28;
               const showBlast = blastT < 1.0;
               rig.blastGroup.visible = elapsed < 1.5;
@@ -4118,20 +4465,68 @@ export class WorldRenderer {
               rig.boreGlow.visible = false;
             }
 
-            // Apply smooth barrel elevation pitch + recoil whip, barrel slide kick, hydraulic pistons & cupola rock
+            // Apply smooth barrel elevation pitch + recoil whip, 1:1 barrel slide kick & pure line-of-fire cupola rock!
             const curBasePitch = rig.barrelMount.userData.basePitch ?? ARTILLERY_DEFAULT_PITCH_RAD;
-            const nextBasePitch = curBasePitch + (targetPitch - curBasePitch) * Math.min(1, syncDt * 8);
+            const nextBasePitch = curBasePitch + (targetPitch - curBasePitch) * Math.min(1, syncDt * pitchSlewRate);
             rig.barrelMount.userData.basePitch = nextBasePitch;
             rig.barrelMount.rotation.x = nextBasePitch + pitchKick;
             rig.barrelSlide.position.z = recoilKickZ;
+            rig.cupolaRockGrp.position.y = cupolaDipY;
+            rig.cupolaRockGrp.rotation.x = cupolaRockX;
 
-            // Compress/extend chrome recoil damper rods inside twin Signal-Orange cylinders
-            for (const rod of rig.recoilRods) {
-              rod.position.z = 2.48 + recoilKickZ * 0.62;
+            // Rooftop ballistic met-sensor / rangefinder spinner
+            if (isEngaging) {
+              let sDiff = 0 - rig.sensorSpinner.rotation.y;
+              while (sDiff > Math.PI) sDiff -= Math.PI * 2;
+              while (sDiff < -Math.PI) sDiff += Math.PI * 2;
+              rig.sensorSpinner.rotation.y += sDiff * Math.min(1, syncDt * 8);
+            } else if (isOnline) {
+              rig.sensorSpinner.rotation.y = (rig.sensorSpinner.rotation.y + syncDt * 1.15) % (Math.PI * 2);
             }
 
-            entry.animPart.position.y = 2.34 + cupolaDipY;
-            entry.animPart.rotation.x = cupolaRockX;
+            // Status LEDs (both cheek indicators) & rear autoloader chambering/reload bar
+            if (isEmp) {
+              const strobe = Math.floor(timeSec * 16) % 2 === 0;
+              rig.statusLedMat.color.set(strobe ? '#a855f7' : '#38bdf8');
+              rig.statusLedMat.emissive.set(strobe ? '#a855f7' : '#38bdf8');
+              rig.statusLedMat.emissiveIntensity = strobe ? 2.2 : 0.35;
+              rig.autoloaderBar.scale.x = 0.25;
+              rig.autoloaderBarMat.color.set('#a855f7');
+              rig.autoloaderBarMat.emissive.set('#a855f7');
+              rig.autoloaderBarMat.emissiveIntensity = strobe ? 1.6 : 0.2;
+            } else if (!isPowered) {
+              rig.statusLedMat.color.set('#334155');
+              rig.statusLedMat.emissive.set('#000000');
+              rig.statusLedMat.emissiveIntensity = 0;
+              rig.autoloaderBar.scale.x = 0.08;
+              rig.autoloaderBarMat.color.set('#334155');
+              rig.autoloaderBarMat.emissive.set('#000000');
+              rig.autoloaderBarMat.emissiveIntensity = 0;
+            } else if (!hasAmmo) {
+              const warnPulse = 0.75 + Math.sin(timeSec * 4.5) * 0.55;
+              rig.statusLedMat.color.set('#f97316');
+              rig.statusLedMat.emissive.set('#f97316');
+              rig.statusLedMat.emissiveIntensity = warnPulse;
+              rig.autoloaderBar.scale.x = 0.14;
+              rig.autoloaderBarMat.color.set('#e62e4d');
+              rig.autoloaderBarMat.emissive.set('#e62e4d');
+              rig.autoloaderBarMat.emissiveIntensity = warnPulse;
+            } else {
+              const cd = Math.max(0, b.turretCooldown ?? 0);
+              const reloadFrac = cd > 0 ? Math.max(0.08, Math.min(1, 1 - cd / 4.8)) : 1;
+              rig.autoloaderBar.scale.x = reloadFrac;
+              const barColor = cd > 0 ? '#f97316' : MARATHON_PALETTE.acidLime;
+              rig.autoloaderBarMat.color.set(cd > 0 ? '#fb923c' : '#cbff1c');
+              rig.autoloaderBarMat.emissive.set(barColor);
+              rig.autoloaderBarMat.emissiveIntensity = cd > 0 ? 1.55 : 2.1;
+
+              const ledCol = isEngaging ? (entry.artilleryBlastColor ?? '#f97316') : MARATHON_PALETTE.acidLime;
+              rig.statusLedMat.color.set(isEngaging ? ledCol : '#cbff1c');
+              rig.statusLedMat.emissive.set(ledCol);
+              rig.statusLedMat.emissiveIntensity = isEngaging
+                ? 2.4 + Math.sin(timeSec * 12) * 0.4
+                : 1.55 + Math.sin(timeSec * 2.6 + b.gx) * 0.25;
+            }
           }
         } else if (b.type === 'missile_silo') {
           const rig = entry.animPart.userData.siloRig as
@@ -4341,13 +4736,25 @@ export class WorldRenderer {
                 flashConeMat: THREE.MeshBasicMaterial;
                 flashBladesMat: THREE.MeshBasicMaterial;
                 localCyanGlowMat: THREE.MeshStandardMaterial;
+                baseStripMat: THREE.MeshStandardMaterial;
+                opticLensMat: THREE.MeshStandardMaterial;
+                barrelHeatMat: THREE.MeshStandardMaterial;
+                isUesc: boolean;
               }
             | undefined;
 
-          const ciwsActive = b.powerStatus === 'powered' && getCiwsTotalAmmo(b) > 0 && (b.empDisabledSec ?? 0) <= 0;
-          const isTracking = ciwsActive && b.ciwsActiveTargetX !== undefined && b.ciwsActiveTargetY !== undefined && b.ciwsActiveTargetZ !== undefined;
+          const isEmp = (b.empDisabledSec ?? 0) > 0;
+          const isPowered = b.powerStatus === 'powered' && !isEmp;
+          const hasAmmo = getCiwsTotalAmmo(b) > 0;
+          const ciwsActive = isPowered && hasAmmo;
+          const isTracking =
+            ciwsActive &&
+            b.ciwsActiveTargetX !== undefined &&
+            b.ciwsActiveTargetY !== undefined &&
+            b.ciwsActiveTargetZ !== undefined;
           const isEngaging = ciwsActive && Boolean(b.ciwsEngaging);
           const isSwitchingTarget = ciwsActive && (b.ciwsTargetSwitchDelaySec ?? 0) > 0.001;
+          const isUesc = (b.teamId ?? 'player') === 'uesc';
 
           // 1. Trigger/extend dense rotary tracer burst whenever a shot is logged OR while actively engaging!
           if (
@@ -4359,15 +4766,17 @@ export class WorldRenderer {
           ) {
             entry.lastTurretShotTick = b.turretLastShotTick;
             entry.ciwsFireTimer = isSwitchingTarget ? 0 : Math.max(entry.ciwsFireTimer ?? 0, 0.34);
+            entry.ciwsHoldTimer = 1.4;
             if (!entry.ciwsTargetPos) entry.ciwsTargetPos = new THREE.Vector3();
             entry.ciwsTargetPos.set(b.turretShotTargetX, b.turretShotTargetY, b.turretShotTargetZ);
-            entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            entry.ciwsTracerColor = isUesc ? '#ff2255' : '#38bdf8';
           }
 
           if (isTracking) {
+            entry.ciwsHoldTimer = 1.4;
             if (!entry.ciwsTargetPos) entry.ciwsTargetPos = new THREE.Vector3();
             entry.ciwsTargetPos.set(b.ciwsActiveTargetX!, b.ciwsActiveTargetY!, b.ciwsActiveTargetZ!);
-            entry.ciwsTracerColor = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            entry.ciwsTracerColor = isUesc ? '#ff2255' : '#38bdf8';
           }
           if (isEngaging) {
             entry.ciwsFireTimer = Math.max(entry.ciwsFireTimer ?? 0, 0.28);
@@ -4380,48 +4789,154 @@ export class WorldRenderer {
           if (isFiring) {
             entry.ciwsFireTimer = Math.max(0, (entry.ciwsFireTimer ?? 0) - syncDt);
           }
+          if (!isTracking && !isFiring && (entry.ciwsHoldTimer ?? 0) > 0) {
+            entry.ciwsHoldTimer = Math.max(0, (entry.ciwsHoldTimer ?? 0) - syncDt);
+          }
 
-          // 2. Rapid Phalanx azimuth slewing & skyward elevation tracking
-          if (isTracking || isFiring) {
-            const desiredYaw = b.turretYaw ?? bRotY;
+          // 2. Keep headPivot strictly upright (YXZ yaw-only) + Rapid Phalanx slew, post-intercept hold, or 3-sector sky search
+          entry.animPart.rotation.x = 0;
+          entry.animPart.rotation.z = 0;
+
+          if (isTracking || isFiring || isSwitchingTarget) {
+            const desiredYaw = b.turretYaw ?? (Math.PI + bRotY);
             const targetLocal = desiredYaw - bRotY;
             let diff = targetLocal - entry.animPart.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
-            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 22);
+            const slewRate = isSwitchingTarget ? 26 : 22;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * slewRate);
+          } else if ((entry.ciwsHoldTimer ?? 0) > 0) {
+            // Hold last intercept bearing briefly while barrels coast down & cool
           } else if (ciwsActive) {
-            // Calm autonomous air-defense sentry sweep when no threats are inbound
-            entry.animPart.rotation.y += syncDt * 0.95;
+            // Smooth 3-sector forward-hemisphere sky-search sweep with radar dwell pauses
+            const idHash = ((b.gx * 73 + b.gz * 137) & 0xff) * 0.08;
+            const cycleSec = 13.5;
+            const u = ((timeSec + idHash) % cycleSec) / cycleSec;
+            const seg = Math.floor(u * 3);
+            const segT = u * 3 - seg;
+            const dwell = 0.56;
+            const moveFrac = segT <= dwell ? 0 : (segT - dwell) / (1 - dwell);
+            const smooth = moveFrac * moveFrac * (3 - 2 * moveFrac);
+            const stops = [-1.05, 0.0, 1.05];
+            const fromA = stops[seg];
+            const toA = stops[(seg + 1) % 3];
+            const targetLocal = Math.PI + fromA + (toA - fromA) * smooth;
+            let diff = targetLocal - entry.animPart.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            entry.animPart.rotation.y += diff * Math.min(1, syncDt * 5.2);
           }
 
           if (rig) {
-            const targetPitch = (isTracking || isFiring) && b.turretPitch !== undefined ? b.turretPitch : -0.44;
-            rig.barrelGrp.rotation.x += (targetPitch - rig.barrelGrp.rotation.x) * Math.min(1, syncDt * 18);
-
-            // 3. Spin 6-barrel rotary Gatling up rapidly on radar lock/fire and coast down cleanly
-            const targetSpin = isFiring ? 44 : isTracking ? 22 : 0;
-            const spinRate = targetSpin > (entry.ciwsSpinSpeed ?? 0) ? 14 : 3.2;
-            entry.ciwsSpinSpeed = (entry.ciwsSpinSpeed ?? 0) + (targetSpin - (entry.ciwsSpinSpeed ?? 0)) * Math.min(1, syncDt * spinRate);
-            rig.rotaryCluster.rotation.z += (entry.ciwsSpinSpeed ?? 0) * syncDt;
-
-            // Pulse glowing radome sensor ring & electromagnetic muzzle accelerator collar
-            const glowCol = (b.teamId ?? 'player') === 'uesc' ? '#ff2255' : '#38bdf8';
+            let targetPitch = -0.44;
+            if ((isTracking || isFiring || isSwitchingTarget) && b.turretPitch !== undefined) {
+              targetPitch = b.turretPitch;
+            } else if (!isPowered) {
+              // Unpowered / EMP: stow barrels near level
+              targetPitch = 0.06;
+            } else if (!hasAmmo) {
+              // Powered but dry: relaxed standby elevation
+              targetPitch = -0.22;
+            } else if ((entry.ciwsHoldTimer ?? 0) <= 0) {
+              // Active sky-search: gentle skyward elevation nod across search sectors
+              const idHash = ((b.gx * 73 + b.gz * 137) & 0xff) * 0.08;
+              targetPitch = -0.49 + Math.sin((timeSec + idHash) * 0.92) * 0.09;
+            }
+            const pitchRate = isTracking || isFiring || isSwitchingTarget ? 20 : 5.5;
+            rig.barrelGrp.rotation.x += (targetPitch - rig.barrelGrp.rotation.x) * Math.min(1, syncDt * pitchRate);
             if (isFiring) {
-              rig.localCyanGlowMat.emissive.set(glowCol);
-              rig.localCyanGlowMat.emissiveIntensity = 3.8 + Math.sin(timeSec * 52) * 1.1;
-            } else if (isTracking) {
-              rig.localCyanGlowMat.emissive.set(glowCol);
-              rig.localCyanGlowMat.emissiveIntensity = 2.9 + Math.sin(timeSec * 16) * 0.65;
-            } else {
-              rig.localCyanGlowMat.emissive.set(MARATHON_PALETTE.bioTeal);
-              rig.localCyanGlowMat.emissiveIntensity = ciwsActive ? 2.0 : 0.4;
+              rig.barrelGrp.rotation.x += Math.sin(timeSec * 132) * 0.006;
             }
 
-            // 4. High-frequency rotary muzzle flash strobe, barrel chatter & dense flying tracer stream!
+            // 3. Spin 6-barrel rotary Gatling up rapidly on radar lock/fire and coast down cleanly
+            const targetSpin = isFiring ? 46 : isTracking || isSwitchingTarget ? 22 : 0;
+            const spinRate = targetSpin > (entry.ciwsSpinSpeed ?? 0) ? 14 : 3.2;
+            entry.ciwsSpinSpeed =
+              (entry.ciwsSpinSpeed ?? 0) + (targetSpin - (entry.ciwsSpinSpeed ?? 0)) * Math.min(1, syncDt * spinRate);
+            rig.rotaryCluster.rotation.z += (entry.ciwsSpinSpeed ?? 0) * syncDt;
+
+            // Thermal barrel heat accumulation & smooth radiative cooldown
+            const prevHeat = entry.ciwsBarrelHeat ?? 0;
+            const nextHeat = isFiring
+              ? Math.min(1, prevHeat + syncDt * 0.95)
+              : Math.max(0, prevHeat - syncDt * 0.28);
+            entry.ciwsBarrelHeat = nextHeat;
+            if (nextHeat > 0.01) {
+              rig.barrelHeatMat.emissive.setRGB(
+                nextHeat * 1.0,
+                Math.pow(nextHeat, 1.8) * 0.34,
+                Math.pow(nextHeat, 3.0) * 0.06
+              );
+              rig.barrelHeatMat.emissiveIntensity = nextHeat * 2.1;
+            } else {
+              rig.barrelHeatMat.emissive.setRGB(0, 0, 0);
+              rig.barrelHeatMat.emissiveIntensity = 0;
+            }
+
+            // 4. Cohesive 6-state lighting (preserving faction-native UESC Crimson vs Player Bio-Teal)
+            const idleCol = isUesc ? '#e62e4d' : MARATHON_PALETTE.bioTeal;
+            const lockCol = isUesc ? '#ff2255' : '#38bdf8';
+            if (isEmp) {
+              const empPulse = Math.sin(timeSec * 24) > 0;
+              rig.localCyanGlowMat.emissive.set(empPulse ? '#a855f7' : '#38bdf8');
+              rig.localCyanGlowMat.emissiveIntensity = empPulse ? 2.4 : 0.35;
+              rig.baseStripMat.emissive.set(empPulse ? '#a855f7' : '#1e293b');
+              rig.baseStripMat.emissiveIntensity = empPulse ? 1.8 : 0.15;
+              rig.opticLensMat.emissive.set('#a855f7');
+              rig.opticLensMat.emissiveIntensity = empPulse ? 1.6 : 0.2;
+            } else if (!isPowered) {
+              rig.localCyanGlowMat.emissive.set('#1e293b');
+              rig.localCyanGlowMat.emissiveIntensity = 0.08;
+              rig.baseStripMat.emissive.set('#1e293b');
+              rig.baseStripMat.emissiveIntensity = 0.06;
+              rig.opticLensMat.emissive.set('#0f172a');
+              rig.opticLensMat.emissiveIntensity = 0.05;
+            } else if (!hasAmmo) {
+              const dryPulse = 0.75 + Math.sin(timeSec * 4.5) * 0.45;
+              rig.localCyanGlowMat.emissive.set('#f59e0b');
+              rig.localCyanGlowMat.emissiveIntensity = dryPulse * 1.4;
+              rig.baseStripMat.emissive.set('#f97316');
+              rig.baseStripMat.emissiveIntensity = dryPulse * 1.25;
+              rig.opticLensMat.emissive.set('#f59e0b');
+              rig.opticLensMat.emissiveIntensity = dryPulse * 1.1;
+            } else if (isFiring) {
+              rig.localCyanGlowMat.emissive.set(lockCol);
+              rig.localCyanGlowMat.emissiveIntensity = 3.8 + Math.sin(timeSec * 52) * 1.1;
+              rig.baseStripMat.emissive.set(lockCol);
+              rig.baseStripMat.emissiveIntensity = 2.6 + Math.sin(timeSec * 36) * 0.7;
+              rig.opticLensMat.emissive.set(lockCol);
+              rig.opticLensMat.emissiveIntensity = 3.2;
+            } else if (isSwitchingTarget) {
+              const switchStrobe = Math.sin(timeSec * 44) > 0;
+              rig.localCyanGlowMat.emissive.set(switchStrobe ? '#fbbf24' : lockCol);
+              rig.localCyanGlowMat.emissiveIntensity = 3.2;
+              rig.baseStripMat.emissive.set('#fbbf24');
+              rig.baseStripMat.emissiveIntensity = 2.2;
+              rig.opticLensMat.emissive.set('#fbbf24');
+              rig.opticLensMat.emissiveIntensity = 2.8;
+            } else if (isTracking) {
+              rig.localCyanGlowMat.emissive.set(lockCol);
+              rig.localCyanGlowMat.emissiveIntensity = 2.9 + Math.sin(timeSec * 16) * 0.65;
+              rig.baseStripMat.emissive.set(lockCol);
+              rig.baseStripMat.emissiveIntensity = 2.2 + Math.sin(timeSec * 14) * 0.45;
+              rig.opticLensMat.emissive.set(lockCol);
+              rig.opticLensMat.emissiveIntensity = 2.6;
+            } else {
+              const breath = 1.85 + Math.sin(timeSec * 2.2) * 0.25;
+              rig.localCyanGlowMat.emissive.set(idleCol);
+              rig.localCyanGlowMat.emissiveIntensity = breath;
+              rig.baseStripMat.emissive.set(idleCol);
+              rig.baseStripMat.emissiveIntensity = breath * 0.85;
+              rig.opticLensMat.emissive.set(idleCol);
+              rig.opticLensMat.emissiveIntensity = 1.6;
+            }
+
+            // 5. High-frequency rotary muzzle flash strobe, TRUE bore-axis chatter & dense flying tracer stream!
+            rig.barrelGrp.position.set(0, 0.96, 0.46);
             if (isFiring && entry.ciwsTargetPos) {
               const col = entry.ciwsTracerColor ?? '#38bdf8';
-              // Subtle high-frequency 4,500 RPM barrel vibration along local Z
-              rig.barrelGrp.position.z = 0.24 - (Math.sin(timeSec * 145) * 0.5 + 0.5) * 0.052;
+              // High-frequency 4,500 RPM chatter strictly along the rotary barrel's local bore Z axis (trunnion stays locked!)
+              rig.rotaryCluster.position.z = -(Math.sin(timeSec * 145) * 0.5 + 0.5) * 0.055;
 
               // Strobe star-burst muzzle flash & dynamic light
               rig.muzzleFlashGroup.visible = true;
@@ -4490,7 +5005,7 @@ export class WorldRenderer {
                 }
               }
             } else {
-              rig.barrelGrp.position.z = 0.24;
+              rig.rotaryCluster.position.z = 0;
               rig.muzzleFlashGroup.visible = false;
               entry.ciwsTracerAcc = 0;
             }
@@ -5379,8 +5894,11 @@ export class WorldRenderer {
       }
     }
 
-    // 3b. Sync Autonomous Combat Units (UESC Hostiles + Player Friendly Bots) + Combat VFX
+    // 3b. Sync Autonomous Combat Units (UESC Hostiles + Player Friendly Bots), Wild Stalk-Striders, Desert Dune-Weavers & Combat VFX
     this.syncEnemies(state, timeSec, syncDt, viewFrustum);
+    this.syncStalkStriders(state, timeSec, syncDt, viewFrustum);
+    this.syncDuneWeavers(state, localPlayerId, timeSec, syncDt, viewFrustum);
+    this.syncTetherUrchins(state, timeSec, viewFrustum);
     this.syncSalvageCrates(state, timeSec);
     this.syncDamagedBuildingHpBars(state, timeSec);
     this.updateCombatVfx(syncDt);
@@ -5533,10 +6051,10 @@ export class WorldRenderer {
       turret_rail: 2.48,
       radar_tower: 3.78,
       unit_fabricator: 6.42,
-      artillery_battery: 2.92,
+      artillery_battery: 2.68,
       missile_silo: 2.32,
-      point_defense: 1.84,
-      shield_generator: 2.3,
+      point_defense: 1.86,
+      shield_generator: 2.34,
       uesc_command_core: 9.2,
       uesc_power_relay: 5.58,
       uesc_node_extractor: 6.1,
@@ -5635,17 +6153,17 @@ export class WorldRenderer {
       ox = -2.35;
       oz = 3.95;
     } else if (b.type === 'artillery_battery') {
-      ox = -1.72;
-      oz = 1.72;
+      ox = -2.02;
+      oz = 2.02;
     } else if (b.type === 'missile_silo') {
       ox = -2.78;
       oz = 3.72;
     } else if (b.type === 'point_defense') {
-      ox = 1.02;
-      oz = 1.02;
+      ox = 1.08;
+      oz = 1.08;
     } else if (b.type === 'shield_generator') {
       ox = 0.0;
-      oz = 2.68;
+      oz = 2.84;
     }
     if (ox !== 0 || oz !== 0) {
       const rotY = -b.dir * (Math.PI / 2);
@@ -6451,8 +6969,9 @@ export class WorldRenderer {
       t += -err / dir.y;
     }
     this.satGroundPtScratch.copy(origin).addScaledVector(dir, Math.max(1, t));
-    const wx = Math.max(-742, Math.min(742, this.satGroundPtScratch.x));
-    const wz = Math.max(-742, Math.min(742, this.satGroundPtScratch.z));
+    const satBound = WORLD_PLAYABLE_RADIUS - 8;
+    const wx = Math.max(-satBound, Math.min(satBound, this.satGroundPtScratch.x));
+    const wz = Math.max(-satBound, Math.min(satBound, this.satGroundPtScratch.z));
     return { wx, wy: getTerrainHeight(wx, wz), wz };
   }
 
@@ -8399,7 +8918,10 @@ export class WorldRenderer {
    * - Sparse drifting organic liquid-glass shimmer ribbons
    * - Up to 6 simultaneous geodesic traveling impact ripples expanding from exact hit coordinates
    */
-  private createLiquidGlassShieldMaterial(baseHex: string): {
+  private createLiquidGlassShieldMaterial(
+    baseHex: string,
+    specHex = '#e6fffe'
+  ): {
     material: THREE.ShaderMaterial;
     impactDirs: THREE.Vector3[];
     impactAges: number[];
@@ -8417,7 +8939,7 @@ export class WorldRenderer {
         uTime: { value: 0 },
         uRadius: { value: 20 },
         uBaseColor: { value: new THREE.Color(baseHex) },
-        uSpecColor: { value: new THREE.Color('#e6fffe') },
+        uSpecColor: { value: new THREE.Color(specHex) },
         uLowHealthPulse: { value: 0 },
         uImpactDirs: { value: impactDirs },
         uImpactAges: { value: impactAges },
@@ -8578,8 +9100,9 @@ export class WorldRenderer {
         const g = new THREE.Group();
         const isHostile = (b.teamId ?? 'player') === 'uesc';
         const baseCol = isHostile ? '#e02446' : MARATHON_PALETTE.bioTeal;
+        const specCol = isHostile ? '#ffd6df' : '#e6fffe';
 
-        const { material: shaderMat, impactDirs, impactAges } = this.createLiquidGlassShieldMaterial(baseCol);
+        const { material: shaderMat, impactDirs, impactAges } = this.createLiquidGlassShieldMaterial(baseCol, specCol);
         // Almost-complete sphere (~165 deg polar sweep) so uneven hills/slopes never reveal a floating bottom edge!
         const domeShell = new THREE.Mesh(
           new THREE.SphereGeometry(1, 64, 44, 0, Math.PI * 2, 0, Math.PI * 0.92),
@@ -8632,10 +9155,12 @@ export class WorldRenderer {
       const lowWarn = hpRatio < 0.35 ? 0.5 + 0.5 * Math.sin(timeSec * 10.0) : 0;
       const isHostile = (b.teamId ?? 'player') === 'uesc';
       const baseHex = isHostile ? '#e02446' : lowWarn > 0.5 ? '#f59e0b' : MARATHON_PALETTE.bioTeal;
+      const specHex = isHostile ? '#ffd6df' : lowWarn > 0.5 ? '#fef3c7' : '#e6fffe';
 
       entry.shaderMat.uniforms.uTime.value = timeSec;
       entry.shaderMat.uniforms.uRadius.value = curR;
       (entry.shaderMat.uniforms.uBaseColor.value as THREE.Color).set(baseHex);
+      (entry.shaderMat.uniforms.uSpecColor.value as THREE.Color).set(specHex);
       entry.shaderMat.uniforms.uLowHealthPulse.value = lowWarn;
     }
 
@@ -23334,6 +23859,7 @@ export class WorldRenderer {
       // 7. Articulated Twin-Barrel Kinetic Turret Head (`headPivot` at y = 2.12m, initialized facing -Z FRONT via rotation.y = Math.PI!)
       const headPivot = new THREE.Group();
       headPivot.position.set(cx, 2.12, cz);
+      headPivot.rotation.order = 'YXZ';
       headPivot.rotation.y = Math.PI; // Barrels point FORWARD (-Z) away from rear belt port at rest/placement/preview!
       headPivot.userData.dynamic = true;
 
@@ -23794,6 +24320,7 @@ export class WorldRenderer {
       // 8. Articulated Heavy Electromagnetic Railgun Head (`headPivot` at y = 2.34m, initialized facing -Z FRONT via rotation.y = Math.PI!)
       const headPivot = new THREE.Group();
       headPivot.position.set(cx, 2.34, cz);
+      headPivot.rotation.order = 'YXZ';
       headPivot.rotation.y = Math.PI; // Railgun points FORWARD (-Z) away from rear belt port at rest/placement/preview!
       headPivot.userData.dynamic = true;
 
@@ -24372,6 +24899,7 @@ export class WorldRenderer {
       // 3. Rotating Faceted Chalk-White Parabolic Phased-Array Radar Dish (initialized facing -Z FRONT via rotation.y = Math.PI!)
       const dishPivot = new THREE.Group();
       dishPivot.position.set(cx, 10.42, cz);
+      dishPivot.rotation.order = 'YXZ';
       dishPivot.rotation.y = Math.PI;
       dishPivot.userData.dynamic = true;
 
@@ -25033,24 +25561,35 @@ export class WorldRenderer {
     } else if (type === 'artillery_battery') {
       // =========================================================================
       // WAR-EFFORT ASSET 05/15: HEAVY ARTILLERY BATTERY (HT-155) — 4×4 footprint (~6.8m tall)
-      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 6)
-      // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
-      // 1 rear belt input on back (z=+7.0) at lx=2 (x=4.0) for Breach/Cluster/EMP shells
+      // Audited Marathon Graphic Realism hero model:
+      //  - Forward-facing default orientation (turretPivot.rotation.y = Math.PI -> barrel points -Z away from rear belt!),
+      //  - Uniform standardized rear Belt IN port (`createStandardPortSlotMesh` at lx=2 -> x=4.0, z=+7.0) backed by an
+      //    armored matte-carbon rear ordnance-feed riser bay with zero rear-wall overlap,
+      //  - Grounded corner power terminal plinth atop the rear-left outrigger shoulder (ox=-2.02, oz=+2.02, y=2.68 -> >45cm clear of 360° cupola slew!),
+      //  - Inner `cupolaRockGrp` inside `turretPivot` for pure firing-axis recoil rock at any azimuth,
+      //  - Machined steel elevation trunnions, under-breech lift actuators, bolted recoil yoke crosshead collar with 1:1
+      //    telescoping chrome recuperator rods, 155mm bore evacuator, rooftop rotating ballistic met-sensor & rear autoloader bar!
       // =========================================================================
-      hasCustomBeltPorts = true;
       const cx = 3.0;
       const cz = 3.0;
 
       const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#1a2029', roughness: 0.48, metalness: 0.62 });
+      const rubberTreadMat = new THREE.MeshStandardMaterial({ color: '#11151b', roughness: 0.84, metalness: 0.12 });
       const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#2f3845', roughness: 0.44, metalness: 0.46 });
       const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#232b36', roughness: 0.36, metalness: 0.74 });
       const steelMat = new THREE.MeshStandardMaterial({ color: '#9aa6b4', roughness: 0.24, metalness: 0.82 });
       const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.12 });
       const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.3, metalness: 0.24 });
-      const limeGlowMat = new THREE.MeshStandardMaterial({
+      const statusLedMat = new THREE.MeshStandardMaterial({
         color: '#cbff1c',
         emissive: MARATHON_PALETTE.acidLime,
         emissiveIntensity: 1.9,
+        roughness: 0.18,
+      });
+      const autoloaderBarMat = new THREE.MeshStandardMaterial({
+        color: '#cbff1c',
+        emissive: MARATHON_PALETTE.acidLime,
+        emissiveIntensity: 2.0,
         roughness: 0.18,
       });
       const turretPlateMat = new THREE.MeshStandardMaterial({
@@ -25059,7 +25598,7 @@ export class WorldRenderer {
         metalness: 0.4,
       });
 
-      // 1. Heavy Octagonal Armored Gun-Pit Emplacement Bunker (y = 0.00..1.90m)
+      // 1. Heavy Octagonal Armored Gun-Pit Emplacement Bunker (y = 0.00..1.92m)
       const lowerSkirt = new THREE.Mesh(
         createChamferedFrustumGeometry(5.96, 5.96, 5.72, 5.72, 0.3, 1.24, 1.18),
         darkCarbonMat
@@ -25085,34 +25624,57 @@ export class WorldRenderer {
       pitDeck.position.set(cx, 1.76, cz);
       group.add(pitDeck);
 
-      // Recessed dark armored wall ribs & chalk-white lower ballast bumper pads on all 4 flat bunker sides (Page 6)
-      const pitWallSides: Array<[number, number, number]> = [
-        [0, -2.62, Math.PI],
-        [0, 2.62, 0],
-        [-2.62, 0, -Math.PI / 2],
-        [2.62, 0, Math.PI / 2],
+      // Recessed dark armored wall ribs & chalk-white lower ballast bumper pads (rear +Z side cleared for ordnance riser bay!)
+      const pitWallSides: Array<[number, number, number, boolean]> = [
+        [0, -2.62, Math.PI, false],
+        [0, 2.62, 0, true],
+        [-2.62, 0, -Math.PI / 2, false],
+        [2.62, 0, Math.PI / 2, false],
       ];
-      for (const [ox, oz, ry] of pitWallSides) {
+      for (const [ox, oz, ry, isRear] of pitWallSides) {
         const wallGrp = new THREE.Group();
         wallGrp.position.set(cx + ox, 0, cz + oz);
         wallGrp.rotation.y = ry;
 
-        for (const px of [-1.25, 0, 1.25]) {
-          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.38, 0.24), darkCarbonMat);
-          rib.position.set(px, 1.02, 0.04);
-          rib.rotation.x = -0.24;
-          wallGrp.add(rib);
-        }
-        for (const bx of [-0.72, 0.72]) {
-          const ballast = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.42, 0.34, 0.05, 2), chalkMat);
-          ballast.position.set(bx, 0.22, 0.16);
-          ballast.castShadow = true;
-          wallGrp.add(ballast);
+        if (isRear) {
+          // Left rib + left ballast pad + armored maintenance access hatch (right side x=4.0 belongs to ordnance riser bay!)
+          const leftRib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.38, 0.24), darkCarbonMat);
+          leftRib.position.set(-1.25, 1.02, 0.04);
+          leftRib.rotation.x = -0.24;
+          wallGrp.add(leftRib);
+
+          const leftBallast = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.42, 0.34, 0.05, 2), chalkMat);
+          leftBallast.position.set(-0.92, 0.22, 0.16);
+          leftBallast.castShadow = true;
+          wallGrp.add(leftBallast);
+
+          const maintPanel = new THREE.Mesh(createRoundedBoxGeometry(0.74, 0.72, 0.14, 0.03, 2), gunmetalMat);
+          maintPanel.position.set(-0.48, 1.02, 0.04);
+          maintPanel.rotation.x = -0.24;
+          wallGrp.add(maintPanel);
+
+          const maintStripe = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.07, 0.04), orangeMat);
+          maintStripe.position.set(-0.48, 1.24, 0.06);
+          maintStripe.rotation.x = -0.24;
+          wallGrp.add(maintStripe);
+        } else {
+          for (const px of [-1.25, 0, 1.25]) {
+            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.38, 0.24), darkCarbonMat);
+            rib.position.set(px, 1.02, 0.04);
+            rib.rotation.x = -0.24;
+            wallGrp.add(rib);
+          }
+          for (const bx of [-0.72, 0.72]) {
+            const ballast = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.42, 0.34, 0.05, 2), chalkMat);
+            ballast.position.set(bx, 0.22, 0.16);
+            ballast.castShadow = true;
+            wallGrp.add(ballast);
+          }
         }
         group.add(wallGrp);
       }
 
-      // 2. Four Splayed Diagonal Hydraulic Recoil Outrigger Legs with Chalk-White Footpads & Orange Pistons (Page 6!)
+      // 2. Four Splayed Diagonal Hydraulic Recoil Outrigger Legs with Pivot Pins, Ground Treads & Orange Pistons
       const outriggerDirs: Array<[number, number, number]> = [
         [-1, -1, Math.PI * 0.25],
         [1, -1, -Math.PI * 0.25],
@@ -25128,6 +25690,11 @@ export class WorldRenderer {
         shoulder.position.set(0, 1.28, 0.14);
         shoulder.castShadow = true;
         legGrp.add(shoulder);
+
+        const shoulderPin = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 12), steelMat);
+        shoulderPin.rotation.z = Math.PI / 2;
+        shoulderPin.position.set(0, 1.28, -0.02);
+        legGrp.add(shoulderPin);
 
         for (const lx of [-0.22, 0.22]) {
           const arm = new THREE.Mesh(createRoundedBoxGeometry(0.18, 1.62, 0.24, 0.03, 2), gunmetalMat);
@@ -25146,8 +25713,12 @@ export class WorldRenderer {
         pistonRod.rotation.x = 0.68;
         legGrp.add(pistonRod);
 
+        const footTread = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.04, 1.08), rubberTreadMat);
+        footTread.position.set(0, 0.02, -1.04);
+        legGrp.add(footTread);
+
         const footPad = new THREE.Mesh(createChamferedFrustumGeometry(1.18, 1.04, 0.86, 0.74, 0.24, 0.18, 0.12), chalkMat);
-        footPad.position.set(0, 0, -1.04);
+        footPad.position.set(0, 0.02, -1.04);
         footPad.castShadow = true;
         footPad.receiveShadow = true;
         legGrp.add(footPad);
@@ -25156,37 +25727,43 @@ export class WorldRenderer {
         footClevis.position.set(0, 0.26, -0.96);
         legGrp.add(footClevis);
 
+        const footPin = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.66, 10), steelMat);
+        footPin.rotation.z = Math.PI / 2;
+        footPin.position.set(0, 0.28, -0.96);
+        legGrp.add(footPin);
+
         group.add(legGrp);
       }
 
-      // 3. Rear (+Z) Signal Orange Conveyor Ammunition Intake Chute aligned cleanly to lx=2 (x = 4.0, z = 6.38..6.88)
-      const ammoChuteGrp = new THREE.Group();
-      ammoChuteGrp.position.set(4.0, 0, 6.46);
-      const chuteHousing = new THREE.Mesh(createRoundedBoxGeometry(1.48, 1.24, 0.78, 0.06, 2), darkCarbonMat);
-      chuteHousing.position.set(0, 0.82, -0.14);
-      chuteHousing.castShadow = true;
-      ammoChuteGrp.add(chuteHousing);
-      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.88, 0.64), deepVoidMat);
-      chuteVoid.position.set(0, 0.82, 0.02);
-      ammoChuteGrp.add(chuteVoid);
-      const cTop = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.14, 0.22, 0.04, 2), orangeMat);
-      cTop.position.set(0, 1.32, 0.26);
-      ammoChuteGrp.add(cTop);
-      const cBot = new THREE.Mesh(createRoundedBoxGeometry(1.38, 0.12, 0.22, 0.04, 2), orangeMat);
-      cBot.position.set(0, 0.34, 0.26);
-      ammoChuteGrp.add(cBot);
-      for (const sx of [-0.62, 0.62]) {
-        const cSide = new THREE.Mesh(createRoundedBoxGeometry(0.14, 1.08, 0.22, 0.04, 2), orangeMat);
-        cSide.position.set(sx, 0.83, 0.26);
-        ammoChuteGrp.add(cSide);
-      }
-      const cRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10), steelMat);
-      cRoller.rotation.z = Math.PI / 2;
-      cRoller.position.set(0, 0.52, 0.18);
-      ammoChuteGrp.add(cRoller);
-      group.add(ammoChuteGrp);
+      // 3. Armored Rear Ordnance-Feed Riser Bay seamlessly anchoring the uniform standardized game Belt IN port (lx=2 -> x=4.0, z=+7.0)
+      const riserFoot = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.12, 1.32), darkCarbonMat);
+      riserFoot.position.set(4.0, 0.06, 6.26);
+      group.add(riserFoot);
 
-      // 4. Signature Wide Beveled Signal-Orange (#f97316) Slewing Turntable Ring (y = 1.92..2.36m, Page 6!)
+      const riserBay = new THREE.Mesh(createRoundedBoxGeometry(1.66, 1.5, 1.24, 0.06, 2), darkCarbonMat);
+      riserBay.position.set(4.0, 0.78, 6.26);
+      riserBay.castShadow = true;
+      riserBay.receiveShadow = true;
+      group.add(riserBay);
+
+      const riserHood = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.72), slateArmorMat);
+      riserHood.position.set(4.0, 1.52, 5.92);
+      riserHood.rotation.x = 0.34;
+      riserHood.castShadow = true;
+      group.add(riserHood);
+
+      const riserCollar = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.09, 0.14), orangeMat);
+      riserCollar.position.set(4.0, 1.44, 6.72);
+      group.add(riserCollar);
+
+      // Grounded matte-carbon power terminal plinth bolted atop the rear-left outrigger shoulder (ox=-2.02, oz=+2.02, y=2.68 -> >45cm clear of cupola slew!)
+      const termPlinth = new THREE.Mesh(createRoundedBoxGeometry(0.54, 0.24, 0.54, 0.05, 2), darkCarbonMat);
+      termPlinth.position.set(cx - 2.02, 1.66, cz + 2.02);
+      termPlinth.castShadow = true;
+      group.add(termPlinth);
+      this.addMarathonPowerTerminal(group, cx - 2.02, 1.76, cz + 2.02, 2.68, '#ff6a13', 0.98);
+
+      // 4. Signature Wide Beveled Signal-Orange (#f97316) Slewing Turntable Ring (y = 1.92..2.36m)
       const slewDarkLip = new THREE.Mesh(new THREE.CylinderGeometry(2.14, 2.26, 0.12, 28), darkCarbonMat);
       slewDarkLip.position.set(cx, 1.98, cz);
       group.add(slewDarkLip);
@@ -25196,17 +25773,23 @@ export class WorldRenderer {
       orangeTurntable.castShadow = true;
       group.add(orangeTurntable);
 
-      // 5. Rotating Low-Profile Glossy Chalk-White & Matte-Carbon 155mm Howitzer Cupola (animPart; 0 = +Z!)
+      // 5. Rotating Low-Profile Glossy Chalk-White & Matte-Carbon 155mm Howitzer Cupola (default Math.PI -> faces forward -Z!)
       const turretPivot = new THREE.Group();
       turretPivot.position.set(cx, 2.34, cz);
+      turretPivot.rotation.order = 'YXZ';
+      turretPivot.rotation.y = Math.PI;
       turretPivot.userData.dynamic = true;
+
+      // Inner recoil-rock group ensures cupola pitch rock always aligns with the exact firing axis at all 360° bearings!
+      const cupolaRockGrp = new THREE.Group();
+      turretPivot.add(cupolaRockGrp);
 
       const turretBase = new THREE.Mesh(createChamferedFrustumGeometry(3.26, 3.85, 3.1, 3.55, 0.38, 0.42, 0.36), darkCarbonMat);
       turretBase.position.set(0, 0, -0.25);
       turretBase.castShadow = true;
-      turretPivot.add(turretBase);
+      cupolaRockGrp.add(turretBase);
 
-      // Twin sculpted glossy Chalk-White cheek armor fairings wrapping the howitzer trunnion (Page 6 Hero/Side!)
+      // Twin sculpted glossy Chalk-White cheek armor fairings wrapping the howitzer trunnion
       for (const sx of [-1, 1]) {
         const cheekGrp = new THREE.Group();
         cheekGrp.position.set(sx * 1.12, 0.94, -0.35);
@@ -25222,69 +25805,125 @@ export class WorldRenderer {
         prow.castShadow = true;
         cheekGrp.add(prow);
 
-        const graphicPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.86, 1.92), turretPlateMat);
-        graphicPlaque.position.set(sx * 0.445, -0.02, -0.15);
+        // Flush inset HT-155 side graphic plaque
+        const graphicPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.86, 1.92), turretPlateMat);
+        graphicPlaque.position.set(sx * 0.436, -0.02, -0.15);
         cheekGrp.add(graphicPlaque);
 
-        const cheekLed = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), limeGlowMat);
+        const cheekLed = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), statusLedMat);
         cheekLed.position.set(sx * 0.08, -0.44, 1.88);
         cheekGrp.add(cheekLed);
         if (sx === 1) led = cheekLed;
 
-        turretPivot.add(cheekGrp);
+        cupolaRockGrp.add(cheekGrp);
       }
 
-      // Central matte-carbon rear autoloader hull & glossy white upper cap roof
+      // Twin under-breech hydraulic elevation lift actuators bridging cupola deck into the gun cradle
+      for (const ex of [-0.42, 0.42]) {
+        const elevCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.72, 10), gunmetalMat);
+        elevCyl.position.set(ex, 0.56, 0.68);
+        elevCyl.rotation.x = -0.36;
+        cupolaRockGrp.add(elevCyl);
+
+        const elevRod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.48, 8), steelMat);
+        elevRod.position.set(ex, 0.88, 0.54);
+        elevRod.rotation.x = -0.36;
+        cupolaRockGrp.add(elevRod);
+      }
+
+      // Central matte-carbon rear autoloader hull, roof cap, autoloader chambering bar & ballistic met-sensor pod
       const rearHull = new THREE.Mesh(createRoundedBoxGeometry(1.62, 1.16, 1.72, 0.08, 2), darkCarbonMat);
       rearHull.position.set(0, 0.92, -1.02);
       rearHull.castShadow = true;
-      turretPivot.add(rearHull);
+      cupolaRockGrp.add(rearHull);
 
       const rearWhiteCap = new THREE.Mesh(createRoundedBoxGeometry(2.76, 0.28, 1.56, 0.06, 2), chalkMat);
       rearWhiteCap.position.set(0, 1.62, -0.96);
       rearWhiteCap.castShadow = true;
-      turretPivot.add(rearWhiteCap);
+      cupolaRockGrp.add(rearWhiteCap);
 
       const rearHatch = new THREE.Mesh(createRoundedBoxGeometry(1.24, 0.78, 0.16, 0.04, 2), slateArmorMat);
       rearHatch.position.set(0, 0.88, -1.9);
-      turretPivot.add(rearHatch);
+      cupolaRockGrp.add(rearHatch);
       const rearOrangeTrim = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.06), orangeMat);
       rearOrangeTrim.position.set(0, 1.32, -1.94);
-      turretPivot.add(rearOrangeTrim);
+      cupolaRockGrp.add(rearOrangeTrim);
 
-      // 6. Colossal Elevated 155mm Howitzer Cannon Assembly (pitched ~39° skyward toward +Z, articulated recoil slide!)
+      // Rear autoloader chambering/reload progress status bar
+      const autoloaderFrame = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.14, 0.05), darkCarbonMat);
+      autoloaderFrame.position.set(0, 0.64, -1.98);
+      cupolaRockGrp.add(autoloaderFrame);
+      const autoloaderBar = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.08, 0.04), autoloaderBarMat);
+      autoloaderBar.position.set(0, 0.64, -2.0);
+      cupolaRockGrp.add(autoloaderBar);
+
+      // Rear-right rooftop ballistic met-sensor / rangefinder spinner pod
+      const sensorBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.24, 12), darkCarbonMat);
+      sensorBase.position.set(0.92, 1.86, -1.24);
+      cupolaRockGrp.add(sensorBase);
+
+      const sensorSpinner = new THREE.Group();
+      sensorSpinner.position.set(0.92, 2.04, -1.24);
+      const sensorHead = new THREE.Mesh(createRoundedBoxGeometry(0.28, 0.18, 0.34, 0.03, 2), gunmetalMat);
+      sensorSpinner.add(sensorHead);
+      const sensorCross = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 0.08), steelMat);
+      sensorCross.position.set(0, 0.06, -0.02);
+      sensorSpinner.add(sensorCross);
+      const sensorOptic = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.04), statusLedMat);
+      sensorOptic.position.set(0, 0, 0.17);
+      sensorSpinner.add(sensorOptic);
+      cupolaRockGrp.add(sensorSpinner);
+
+      // Rear-left brushed-steel telemetry whip antenna mast
+      const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.16, 10), darkCarbonMat);
+      antBase.position.set(-1.02, 1.82, -1.36);
+      cupolaRockGrp.add(antBase);
+      const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.026, 1.48, 8), steelMat);
+      antWhip.position.set(-1.02, 2.6, -1.36);
+      cupolaRockGrp.add(antWhip);
+      const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), orangeMat);
+      antTip.position.set(-1.02, 3.35, -1.36);
+      cupolaRockGrp.add(antTip);
+
+      // 6. Colossal Elevated 155mm Howitzer Cannon Assembly (exact pivot (0, 1.12, 0.35), muzzle (0, 0.16, 6.76) matching computeArtilleryMuzzleWorldPos!)
       const barrelMount = new THREE.Group();
       barrelMount.position.set(0, 1.12, 0.35);
       barrelMount.rotation.x = ARTILLERY_DEFAULT_PITCH_RAD;
       barrelMount.userData.basePitch = ARTILLERY_DEFAULT_PITCH_RAD;
+
+      // Machined horizontal steel trunnion axle drums bridging breechBlock solidly into both white cheek fairings
+      const trunnionAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.62, 16), gunmetalMat);
+      trunnionAxle.rotation.z = Math.PI / 2;
+      barrelMount.add(trunnionAxle);
+
+      const trunnionFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.72, 12), steelMat);
+      trunnionFlange.rotation.z = Math.PI / 2;
+      barrelMount.add(trunnionFlange);
 
       const breechBlock = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.96, 1.65, 0.07, 2), gunmetalMat);
       breechBlock.position.set(0, 0.08, 0.42);
       breechBlock.castShadow = true;
       barrelMount.add(breechBlock);
 
-      const recoilRods: THREE.Mesh[] = [];
-      for (const rx of [-0.46, 0.46]) {
+      // Armored under-barrel stationary recoil cradle trough + twin Signal-Orange recuperator cylinders
+      const cradleTrough = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.24, 1.85), gunmetalMat);
+      cradleTrough.position.set(0, -0.18, 1.48);
+      barrelMount.add(cradleTrough);
+
+      for (const rx of [-0.42, 0.42]) {
         const recCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 1.75, 12), orangeMat);
         recCyl.rotation.x = Math.PI / 2;
-        recCyl.position.set(rx, -0.24, 1.38);
+        recCyl.position.set(rx, -0.22, 1.38);
         recCyl.castShadow = true;
         barrelMount.add(recCyl);
 
         const recCap = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.14, 12), darkCarbonMat);
         recCap.rotation.x = Math.PI / 2;
-        recCap.position.set(rx, -0.24, 2.24);
+        recCap.position.set(rx, -0.22, 2.24);
         barrelMount.add(recCap);
-
-        // Telescoping chrome hydraulic damper rod compressing inside orange cylinder on recoil
-        const recRod = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.12, 10), steelMat);
-        recRod.rotation.x = Math.PI / 2;
-        recRod.position.set(rx, -0.24, 2.48);
-        barrelMount.add(recRod);
-        recoilRods.push(recRod);
       }
 
-      // Recoiling barrel slide group (slams -1.28m backward into breech on firing, then hydraulically recuperates!)
+      // Recoiling barrel slide group (slams -1.28m backward into breech; chrome recuperator rods bolted 1:1 into recoil yoke collar!)
       const barrelSlide = new THREE.Group();
 
       const rearJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 1.25, 16), chalkMat);
@@ -25304,6 +25943,24 @@ export class WorldRenderer {
       midCollar.position.set(0, 0.16, 2.28);
       barrelSlide.add(midCollar);
 
+      // Heavy machined recoil yoke crosshead collar clamping the barrel to BOTH telescoping chrome recuperator rods (ZERO floating ends!)
+      const recoilYoke = new THREE.Mesh(createRoundedBoxGeometry(1.06, 0.58, 0.22, 0.04, 2), gunmetalMat);
+      recoilYoke.position.set(0, -0.02, 2.98);
+      recoilYoke.castShadow = true;
+      barrelSlide.add(recoilYoke);
+
+      const yokeRing = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 16), steelMat);
+      yokeRing.rotation.x = Math.PI / 2;
+      yokeRing.position.set(0, 0.16, 2.98);
+      barrelSlide.add(yokeRing);
+
+      for (const rx of [-0.42, 0.42]) {
+        const recRod = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 1.32, 10), steelMat);
+        recRod.rotation.x = Math.PI / 2;
+        recRod.position.set(rx, -0.22, 2.32);
+        barrelSlide.add(recRod);
+      }
+
       const frontCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.18, 16), steelMat);
       frontCollar.rotation.x = Math.PI / 2;
       frontCollar.position.set(0, 0.16, 3.56);
@@ -25315,7 +25972,22 @@ export class WorldRenderer {
       mainTube.castShadow = true;
       barrelSlide.add(mainTube);
 
-      // Heavy Multi-Baffle Slotted Signal-Orange (#f97316) 155mm Muzzle Brake (Page 6!)
+      // 155mm Bore Evacuator (fume extractor drum with tapered steel transition collars)
+      const boreEvac = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.72, 16), darkCarbonMat);
+      boreEvac.rotation.x = Math.PI / 2;
+      boreEvac.position.set(0, 0.16, 4.65);
+      boreEvac.castShadow = true;
+      barrelSlide.add(boreEvac);
+      const evacFront = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.32, 0.18, 16), steelMat);
+      evacFront.rotation.x = Math.PI / 2;
+      evacFront.position.set(0, 0.16, 5.1);
+      barrelSlide.add(evacFront);
+      const evacRear = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.18, 16), steelMat);
+      evacRear.rotation.x = Math.PI / 2;
+      evacRear.position.set(0, 0.16, 4.2);
+      barrelSlide.add(evacRear);
+
+      // Heavy Multi-Baffle Slotted Signal-Orange (#f97316) 155mm Muzzle Brake
       const brakeGrp = new THREE.Group();
       brakeGrp.position.set(0, 0.16, 6.26);
 
@@ -25345,7 +26017,7 @@ export class WorldRenderer {
       muzzleAnchor.position.set(0, 0, 0.5);
       brakeGrp.add(muzzleAnchor);
 
-      // Incandescent hot bore disc (hidden at rest, glows & cools smoothly after firing)
+      // Incandescent hot bore disc (hidden at rest, excluded from studio bounds!)
       const boreGlowMat = new THREE.MeshBasicMaterial({
         color: '#fef08a',
         transparent: true,
@@ -25356,11 +26028,13 @@ export class WorldRenderer {
       const boreGlow = new THREE.Mesh(new THREE.CircleGeometry(0.19, 14), boreGlowMat);
       boreGlow.position.set(0, 0, 0.505);
       boreGlow.visible = false;
+      boreGlow.userData.excludeFromBounds = true;
       brakeGrp.add(boreGlow);
 
-      // Dynamic 155mm Muzzle Blast, Slotted Side-Baffle Exhaust Jets, Concussive Ring & Smoke Plume (hidden at rest!)
+      // Dynamic 155mm Muzzle Blast, Slotted Side-Baffle Exhaust Jets, Concussive Ring & Smoke Plume (hidden at rest, excluded from bounds!)
       const blastGroup = new THREE.Group();
       blastGroup.visible = false;
+      blastGroup.userData.excludeFromBounds = true;
 
       const blastCore = new THREE.Mesh(
         new THREE.SphereGeometry(0.62, 10, 8),
@@ -25449,11 +26123,11 @@ export class WorldRenderer {
 
       barrelSlide.add(brakeGrp);
       barrelMount.add(barrelSlide);
-      turretPivot.add(barrelMount);
+      cupolaRockGrp.add(barrelMount);
       turretPivot.userData.artilleryRig = {
+        cupolaRockGrp,
         barrelMount,
         barrelSlide,
-        recoilRods,
         muzzleAnchor,
         boreGlow,
         boreGlowMat,
@@ -25467,9 +26141,11 @@ export class WorldRenderer {
         shockRing,
         shockRingMat,
         smokePuffs,
+        sensorSpinner,
+        statusLedMat,
+        autoloaderBar,
+        autoloaderBarMat,
       };
-      // Insulated power terminal mast on stationary rear-left gun-pit deck corner (matches getPowerPinPos ox=-1.72, oz=+1.72, y=2.92)
-      this.addMarathonPowerTerminal(group, cx - 1.72, 1.9, cz + 1.72, 2.92, '#ff6a13', 1.02);
 
       group.add(turretPivot);
       animPart = turretPivot;
@@ -26113,39 +26789,79 @@ export class WorldRenderer {
       animPart = missileRig;
     } else if (type === 'point_defense') {
       // =========================================================================
-      // WAR-EFFORT ASSET 07/15: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint (~3.9m tall)
-      // Faithful Marathon Graphic Realism hero model (Concept Sheet Page 8)
+      // WAR-EFFORT ASSET 07/15: POINT-DEFENSE INTERCEPTOR (CIWS-01) — 2×2 footprint (~4.05m tall)
+      // Faithful Marathon Graphic Realism hero model — Audited Mechanical Clearance & Native UESC Support
       // Local X: [-1.0..+3.0] (cx = +1.0), Local Z: [-1.0..+3.0] (cz = +1.0)
-      // 1 rear belt input at lx=0 (x=0.0, z=+3.0)
+      // Standard rear belt input at lx=0 (x=0.0, z=+3.0); default head faces hero front (-Z)
       // =========================================================================
-      hasCustomBeltPorts = true;
       const cx = 1.0;
       const cz = 1.0;
+      const isUesc = teamId === 'uesc';
 
-      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#171d25', roughness: 0.44, metalness: 0.62 });
-      const slateArmorMat = new THREE.MeshStandardMaterial({ color: '#27303c', roughness: 0.42, metalness: 0.52 });
-      const gunmetalMat = new THREE.MeshStandardMaterial({ color: '#202833', roughness: 0.34, metalness: 0.78 });
+      const accentGlowHex = isUesc ? '#e62e4d' : MARATHON_PALETTE.bioTeal;
+      const accentColorHex = isUesc ? '#ff4d79' : '#34f5dc';
+      const latchHex = isUesc ? '#e62e4d' : '#f97316';
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#151c29' : '#171d25',
+        roughness: 0.44,
+        metalness: 0.62,
+      });
+      const slateArmorMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#2b3d5c' : '#27303c',
+        roughness: 0.42,
+        metalness: 0.52,
+      });
+      const gunmetalMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#1e283a' : '#202833',
+        roughness: 0.34,
+        metalness: 0.78,
+      });
+      const barrelHeatMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#1e283a' : '#202833',
+        emissive: '#000000',
+        emissiveIntensity: 0,
+        roughness: 0.32,
+        metalness: 0.82,
+      });
       const steelMat = new THREE.MeshStandardMaterial({ color: '#94a2b0', roughness: 0.24, metalness: 0.84 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.2, metalness: 0.1 });
-      const radomeWrapMat = new THREE.MeshStandardMaterial({
-        map: createCIWS01RadomeTexture(),
+      const radomeCapMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#203f82' : MARATHON_PALETTE.chalkWhite,
         roughness: 0.2,
-        metalness: 0.1,
+        metalness: isUesc ? 0.24 : 0.1,
+      });
+      const radomeWrapMat = new THREE.MeshStandardMaterial({
+        map: createCIWS01RadomeTexture(isUesc),
+        roughness: 0.2,
+        metalness: isUesc ? 0.22 : 0.1,
       });
       const baseFaceMat = new THREE.MeshStandardMaterial({
-        map: createCIWS01BaseFaceTexture(),
+        map: createCIWS01BaseFaceTexture(isUesc),
         roughness: 0.42,
         metalness: 0.44,
       });
-      const cyanGlowMat = new THREE.MeshStandardMaterial({
-        color: '#34f5dc',
-        emissive: MARATHON_PALETTE.bioTeal,
+      const localGlowMat = new THREE.MeshStandardMaterial({
+        color: accentColorHex,
+        emissive: accentGlowHex,
         emissiveIntensity: 2.0,
         roughness: 0.16,
       });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.3, metalness: 0.24 });
+      const baseStripMat = new THREE.MeshStandardMaterial({
+        color: accentColorHex,
+        emissive: accentGlowHex,
+        emissiveIntensity: 1.75,
+        roughness: 0.18,
+      });
+      const opticLensMat = new THREE.MeshStandardMaterial({
+        color: accentColorHex,
+        emissive: accentGlowHex,
+        emissiveIntensity: 1.6,
+        roughness: 0.12,
+        metalness: 0.2,
+      });
+      const latchMat = new THREE.MeshStandardMaterial({ color: latchHex, roughness: 0.3, metalness: 0.24 });
 
-      // 1. Low-Profile Sloped Matte-Carbon Octagonal Pedestal Base (y = 0.00..0.98m, Page 8!)
+      // 1. Low-Profile Sloped Matte-Carbon Octagonal Pedestal Base (y = 0.00..0.98m)
       const skirt = new THREE.Mesh(
         createChamferedFrustumGeometry(3.66, 3.66, 3.54, 3.54, 0.2, 0.5, 0.46),
         darkCarbonMat
@@ -26165,16 +26881,16 @@ export class WorldRenderer {
       plinth.receiveShadow = true;
       group.add(plinth);
 
-      // Sloped matte-carbon graphic faceplates ("+ CYBERACME // AIR-DEF  CIWS-01") + glowing Bio-Teal underglow bars
+      // Sloped graphic faceplates ("+ CYBERACME // AIR-DEF  CIWS-01" or UESC "UESC-PD") + synchronized status strips
       const wallSlope = Math.atan2(0.28, plinthH); // ~0.362 rad
       const wallMidDist = (3.5 + 2.94) * 0.25 + 0.018;
       const wallMidY = 0.2 + plinthH * 0.5;
       const wallSlantH = Math.hypot(0.28, plinthH) - 0.06;
 
       const faceSides: Array<[number, number, number]> = [
-        [-wallMidDist, 0, -Math.PI / 2], // -X face (Hero 3/4 left face)
+        [-wallMidDist, 0, -Math.PI / 2], // -X face
         [wallMidDist, 0, Math.PI / 2],   // +X face
-        [0, -wallMidDist, Math.PI],      // -Z face
+        [0, -wallMidDist, Math.PI],      // -Z front face
       ];
       for (const [ox, oz, ry] of faceSides) {
         const fGrp = new THREE.Group();
@@ -26185,8 +26901,7 @@ export class WorldRenderer {
         plate.rotation.x = -wallSlope;
         fGrp.add(plate);
 
-        // Glowing Bio-Teal / Electric Cyan horizontal status light strip recessed near lower wall bevel (Page 8!)
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.075, 0.05), cyanGlowMat);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.075, 0.05), baseStripMat);
         strip.position.set(0, -0.22, 0.1);
         strip.rotation.x = -wallSlope;
         fGrp.add(strip);
@@ -26195,34 +26910,46 @@ export class WorldRenderer {
         group.add(fGrp);
       }
 
-      // 2. Sculpted Signal-Orange (#f97316) Rear Conveyor Belt Ammo Intake Chute aligned to lx=0 (x = 0.0, z = 2.66..2.94)
-      const chuteGrp = new THREE.Group();
-      chuteGrp.position.set(0.0, 0, 2.64);
-      const chuteHousing = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.9, 0.52, 0.06, 2), darkCarbonMat);
-      chuteHousing.position.set(0, 0.66, -0.04);
-      chuteHousing.castShadow = true;
-      chuteGrp.add(chuteHousing);
-      const chuteVoid = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.68, 0.44), deepVoidMat);
-      chuteVoid.position.set(0, 0.66, 0.04);
-      chuteGrp.add(chuteVoid);
-      const oTop = new THREE.Mesh(createRoundedBoxGeometry(1.28, 0.12, 0.2, 0.04, 2), orangeMat);
-      oTop.position.set(0, 1.04, 0.16);
-      chuteGrp.add(oTop);
-      const oBot = new THREE.Mesh(createRoundedBoxGeometry(1.28, 0.12, 0.2, 0.04, 2), orangeMat);
-      oBot.position.set(0, 0.28, 0.16);
-      chuteGrp.add(oBot);
-      for (const sx of [-0.57, 0.57]) {
-        const oSide = new THREE.Mesh(createRoundedBoxGeometry(0.13, 0.86, 0.2, 0.04, 2), orangeMat);
-        oSide.position.set(sx, 0.66, 0.16);
-        chuteGrp.add(oSide);
-      }
-      const cRoller = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.02, 10), steelMat);
-      cRoller.rotation.z = Math.PI / 2;
-      cRoller.position.set(0, 0.46, 0.12);
-      chuteGrp.add(cRoller);
-      group.add(chuteGrp);
+      // 2. Grounded Rear Ordnance-Feed Riser Bay (backs the uniform standard Belt IN slot at x=0.0, z=+3.0)
+      const riserFoot = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 0.88), darkCarbonMat);
+      riserFoot.position.set(0.0, 0.05, 2.44);
+      riserFoot.castShadow = true;
+      riserFoot.receiveShadow = true;
+      group.add(riserFoot);
 
-      // 3. Concentric Stepped Slewing Turntable Ring (y = 0.94..1.24m)
+      const riserBay = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.94, 0.84, 0.05, 2), darkCarbonMat);
+      riserBay.position.set(0.0, 0.55, 2.44);
+      riserBay.castShadow = true;
+      riserBay.receiveShadow = true;
+      group.add(riserBay);
+
+      const riserDeflector = new THREE.Mesh(createRoundedBoxGeometry(1.24, 0.14, 0.56, 0.04, 2), slateArmorMat);
+      riserDeflector.position.set(0.0, 1.03, 2.26);
+      riserDeflector.rotation.x = 0.24;
+      riserDeflector.castShadow = true;
+      group.add(riserDeflector);
+
+      const riserCollar = new THREE.Mesh(createRoundedBoxGeometry(1.28, 0.09, 0.16, 0.03, 2), latchMat);
+      riserCollar.position.set(0.0, 0.99, 2.74);
+      group.add(riserCollar);
+
+      // Right-side rear servicing hatch + synchronized rear status LED bar on the +Z plinth slope (x = +1.44)
+      const rearHatchGrp = new THREE.Group();
+      rearHatchGrp.position.set(1.44, wallMidY, cz + wallMidDist);
+      const rearHatchPlate = new THREE.Mesh(new THREE.BoxGeometry(1.02, wallSlantH * 0.86, 0.04), darkCarbonMat);
+      rearHatchPlate.rotation.x = -wallSlope;
+      rearHatchGrp.add(rearHatchPlate);
+      const rearHatchInset = new THREE.Mesh(new THREE.BoxGeometry(0.84, wallSlantH * 0.46, 0.045), slateArmorMat);
+      rearHatchInset.position.set(0, 0.08, 0.02);
+      rearHatchInset.rotation.x = -wallSlope;
+      rearHatchGrp.add(rearHatchInset);
+      const rearStrip = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.07, 0.05), baseStripMat);
+      rearStrip.position.set(0, -0.22, 0.1);
+      rearStrip.rotation.x = -wallSlope;
+      rearHatchGrp.add(rearStrip);
+      group.add(rearHatchGrp);
+
+      // 3. Concentric Stepped Slewing Turntable Ring (y = 0.94..1.26m)
       const deckPad = new THREE.Mesh(
         createChamferedFrustumGeometry(2.86, 2.86, 2.7, 2.7, 0.08, 0.34, 0.32),
         darkCarbonMat
@@ -26242,155 +26969,216 @@ export class WorldRenderer {
       slewTop.position.set(cx, 1.24, cz);
       group.add(slewTop);
 
-      // 4. Rotating Phalanx Gimbal Yoke + Tall White Radome + 6-Barrel Rotary Gatling (dynamic animPart; 0 = +Z!)
+      // 4. Rotating Phalanx Gimbal Yoke + Rear Tracking Radome + Forward 6-Barrel Rotary Gatling
+      // Local +Z = bore fire direction; default rotation.y = Math.PI faces hero front (-Z), order = 'YXZ'
       const headPivot = new THREE.Group();
       headPivot.position.set(cx, 1.26, cz);
+      headPivot.rotation.order = 'YXZ';
+      headPivot.rotation.y = Math.PI;
       headPivot.userData.dynamic = true;
 
-      // Sculpted Y-forked matte-carbon armored gimbal pedestal arms (Page 8 Hero/Front/Side/Rear!)
-      const yokePlinth = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.24, 1.38, 0.05, 2), darkCarbonMat);
-      yokePlinth.position.set(0, 0.12, -0.04);
+      // Armored turntable yoke deck
+      const yokePlinth = new THREE.Mesh(createRoundedBoxGeometry(1.36, 0.24, 1.44, 0.05, 2), darkCarbonMat);
+      yokePlinth.position.set(0, 0.12, -0.02);
       yokePlinth.castShadow = true;
       headPivot.add(yokePlinth);
 
-      for (const sx of [-0.56, 0.56]) {
-        const yokeArm = new THREE.Mesh(createRoundedBoxGeometry(0.26, 1.06, 0.72, 0.05, 2), slateArmorMat);
-        yokeArm.position.set(sx, 0.68, -0.14);
-        yokeArm.rotation.x = -0.22;
+      // Rear radome support pedestal & avionics bay (directly under offset radome at z = -0.34)
+      const avionicsBay = new THREE.Mesh(createRoundedBoxGeometry(1.04, 0.94, 0.66, 0.05, 2), slateArmorMat);
+      avionicsBay.position.set(0, 0.71, -0.34);
+      avionicsBay.castShadow = true;
+      headPivot.add(avionicsBay);
+
+      // Rear avionics cooling louvers & orange/crimson ordnance service latch
+      for (let li = 0; li < 3; li++) {
+        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.045, 0.06), darkCarbonMat);
+        louver.position.set(0, 0.92 - li * 0.12, -0.68);
+        headPivot.add(louver);
+      }
+      const rearLatch = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.32, 0.16, 0.04, 2), latchMat);
+      rearLatch.position.set(0, 0.44, -0.68);
+      headPivot.add(rearLatch);
+
+      // Forward-swept Y-fork armored gimbal arms carrying the forward-offset trunnion at (0, 0.96, +0.46)
+      for (const sx of [-0.52, 0.52]) {
+        const yokeArm = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.96, 0.52, 0.05, 2), slateArmorMat);
+        yokeArm.position.set(sx, 0.62, 0.26);
+        yokeArm.rotation.x = 0.28;
         yokeArm.castShadow = true;
         headPivot.add(yokeArm);
 
-        // Recessed dark servo cheek boss
-        const servoBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.3, 14), darkCarbonMat);
-        servoBoss.rotation.z = Math.PI / 2;
-        servoBoss.position.set(sx * 1.06, 0.86, -0.08);
-        headPivot.add(servoBoss);
+        // Diagonal rear brace tying forward gimbal arm solidly into the rear avionics bay
+        const yokeBrace = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.26, 0.56, 0.04, 2), darkCarbonMat);
+        yokeBrace.position.set(sx, 0.78, -0.02);
+        headPivot.add(yokeBrace);
+
+        // Machined outer elevation trunnion servo housing centered exactly on the barrelGrp pivot (0, 0.96, 0.46)
+        const servoHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.26, 16), darkCarbonMat);
+        servoHousing.rotation.z = Math.PI / 2;
+        servoHousing.position.set(sx * 1.08, 0.96, 0.46);
+        servoHousing.castShadow = true;
+        headPivot.add(servoHousing);
+
+        const servoCap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.3, 12), steelMat);
+        servoCap.rotation.z = Math.PI / 2;
+        servoCap.position.set(sx * 1.08, 0.96, 0.46);
+        headPivot.add(servoCap);
       }
 
-      // Underslung cylindrical gunmetal rotary ammo drum magazine + Signal Orange rear feed latch (Page 8 Side/Rear!)
-      const ammoDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.92, 16), gunmetalMat);
-      ammoDrum.rotation.x = Math.PI / 2 - 0.34;
-      ammoDrum.position.set(0, 0.56, 0.18);
+      // Side-mounted EO/FLIR optical target tracker pod on right gimbal cheek (-X in headPivot local)
+      const flirMount = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.22), darkCarbonMat);
+      flirMount.position.set(-0.62, 1.04, 0.24);
+      headPivot.add(flirMount);
+      const flirPod = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.32, 0.38, 0.04, 2), slateArmorMat);
+      flirPod.position.set(-0.75, 1.06, 0.26);
+      flirPod.castShadow = true;
+      headPivot.add(flirPod);
+      const flirLensRing = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.06, 14), darkCarbonMat);
+      flirLensRing.rotation.x = Math.PI / 2;
+      flirLensRing.position.set(-0.75, 1.06, 0.46);
+      headPivot.add(flirLensRing);
+      const flirLens = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.04, 14), opticLensMat);
+      flirLens.rotation.x = Math.PI / 2;
+      flirLens.position.set(-0.75, 1.06, 0.48);
+      headPivot.add(flirLens);
+
+      // Underslung cylindrical gunmetal rotary ammo drum magazine + linkless feed chute
+      const ammoDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.72, 16), gunmetalMat);
+      ammoDrum.rotation.x = Math.PI / 2;
+      ammoDrum.position.set(0, 0.42, 0.08);
       ammoDrum.castShadow = true;
       headPivot.add(ammoDrum);
 
-      const drumEndCap = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.12, 16), steelMat);
-      drumEndCap.rotation.x = Math.PI / 2 - 0.34;
-      drumEndCap.position.set(0, 0.72, 0.64);
+      const drumEndCap = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.24, 0.09, 16), steelMat);
+      drumEndCap.rotation.x = Math.PI / 2;
+      drumEndCap.position.set(0, 0.42, 0.46);
       headPivot.add(drumEndCap);
 
-      const rearLatch = new THREE.Mesh(createRoundedBoxGeometry(0.34, 0.38, 0.24, 0.04, 2), orangeMat);
-      rearLatch.position.set(0, 0.52, -0.58);
-      rearLatch.rotation.x = 0.24;
-      headPivot.add(rearLatch);
+      const feedChute = new THREE.Mesh(createRoundedBoxGeometry(0.22, 0.36, 0.24, 0.03, 2), darkCarbonMat);
+      feedChute.position.set(0, 0.66, 0.3);
+      feedChute.rotation.x = 0.36;
+      headPivot.add(feedChute);
 
-      // 5. Iconic Tall Glossy Chalk-White Phalanx Tracking Radome Capsule (y = 1.05..2.64m local -> ~3.90m total!)
+      // 5. Iconic Tall Tracking Radome Capsule offset cleanly aft at (0, 1.18, -0.34) — 100% clear of 79° barrel pitch!
       const radomeGrp = new THREE.Group();
-      radomeGrp.position.set(0, 1.12, -0.24);
-      radomeGrp.rotation.x = -0.18; // Subtle dynamic aerodynamic cant matching Page 8 Hero 3/4!
+      radomeGrp.position.set(0, 1.18, -0.34);
+      radomeGrp.rotation.x = -0.1;
 
-      const radomeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.6, 0.2, 24), darkCarbonMat);
-      radomeCollar.position.y = 0.1;
+      const radomeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.49, 0.52, 0.18, 24), darkCarbonMat);
+      radomeCollar.position.y = 0.09;
       radomeGrp.add(radomeCollar);
 
-      // Bright Glowing Bio-Teal / Electric Cyan tracking sensor ring band wrapping base of white radome!
-      const localCyanGlowMat = cyanGlowMat.clone();
-      const radomeGlowBand = new THREE.Mesh(new THREE.CylinderGeometry(0.555, 0.565, 0.13, 24), localCyanGlowMat);
-      radomeGlowBand.position.y = 0.26;
+      const radomeGlowBand = new THREE.Mesh(new THREE.CylinderGeometry(0.485, 0.495, 0.12, 24), localGlowMat);
+      radomeGlowBand.position.y = 0.24;
       radomeGrp.add(radomeGlowBand);
 
-      const radomeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.55, 0.88, 24), radomeWrapMat);
-      radomeBody.position.y = 0.76;
+      const radomeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.88, 24), radomeWrapMat);
+      radomeBody.position.y = 0.74;
       radomeBody.castShadow = true;
       radomeGrp.add(radomeBody);
 
       const radomeDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.54, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        chalkMat
+        new THREE.SphereGeometry(0.46, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        radomeCapMat
       );
-      radomeDome.position.y = 1.2;
+      radomeDome.position.y = 1.18;
       radomeDome.castShadow = true;
       radomeGrp.add(radomeDome);
 
+      // Crown IFF transponder nub & glowing active beacon dot
+      const iffBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 0.09, 12), darkCarbonMat);
+      iffBase.position.y = 1.66;
+      radomeGrp.add(iffBase);
+      const iffBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), localGlowMat);
+      iffBeacon.position.y = 1.72;
+      radomeGrp.add(iffBeacon);
+
       headPivot.add(radomeGrp);
 
-      // 6. High-Elevation 6-Barrel Rotary Gatling Autocannon Assembly (pitched ~26° skyward toward +Z, Page 8!)
+      // 6. High-Elevation 6-Barrel Rotary Gatling Autocannon Assembly pivoted cleanly forward at (0, 0.96, 0.46)
       const barrelGrp = new THREE.Group();
-      barrelGrp.position.set(0, 1.02, 0.24);
-      barrelGrp.rotation.x = -0.44; // ~25° skyward elevation
+      barrelGrp.position.set(0, 0.96, 0.46);
+      barrelGrp.rotation.x = -0.44; // ~25° skyward standby elevation
 
-      // Open-frame armored gun breech & diagonal side truss shroud
-      const gunBreech = new THREE.Mesh(createRoundedBoxGeometry(0.52, 0.44, 0.88, 0.05, 2), darkCarbonMat);
-      gunBreech.position.set(0, 0.04, 0.28);
+      // Horizontal steel trunnion axle joining both gimbal arms through the gun breech
+      const trunnionAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.12, 12), steelMat);
+      trunnionAxle.rotation.z = Math.PI / 2;
+      trunnionAxle.position.set(0, 0, 0);
+      barrelGrp.add(trunnionAxle);
+
+      // Compact armored gun breech spanning z = [-0.22..+0.52] (25cm+ clear of radome even at -79° vertical pitch!)
+      const gunBreech = new THREE.Mesh(createRoundedBoxGeometry(0.48, 0.42, 0.74, 0.05, 2), darkCarbonMat);
+      gunBreech.position.set(0, 0.02, 0.15);
       gunBreech.castShadow = true;
       barrelGrp.add(gunBreech);
 
-      // Side structural truss frame plates along the upper receiver
-      for (const sx of [-0.26, 0.26]) {
-        const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.92), slateArmorMat);
-        railBar.position.set(sx, 0.22, 0.55);
+      // Side structural truss rails along upper receiver
+      for (const sx of [-0.24, 0.24]) {
+        const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.075, 0.84), slateArmorMat);
+        railBar.position.set(sx, 0.2, 0.42);
         barrelGrp.add(railBar);
       }
 
-      // True Spinning 6-Barrel Clustered Rotary Gatling Assembly!
+      // True Spinning 6-Barrel Clustered Rotary Gatling Assembly (chatters strictly along local bore Z!)
       const rotaryCluster = new THREE.Group();
-      rotaryCluster.position.set(0, 0.04, 0);
-      const gatlingRingR = 0.135;
+      rotaryCluster.position.set(0, 0.02, 0);
+      const gatlingRingR = 0.132;
       for (let bi = 0; bi < 6; bi++) {
         const ang = (bi / 6) * Math.PI * 2;
         const bx = Math.cos(ang) * gatlingRingR;
         const by = Math.sin(ang) * gatlingRingR;
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.62, 8), gunmetalMat);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.039, 1.6, 8), barrelHeatMat);
         barrel.rotation.x = Math.PI / 2;
-        barrel.position.set(bx, by, 1.48);
+        barrel.position.set(bx, by, 1.32);
         barrel.castShadow = true;
         rotaryCluster.add(barrel);
 
-        const muzzleHole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 8), deepVoidMat);
+        const muzzleHole = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.04, 8), deepVoidMat);
         muzzleHole.rotation.x = Math.PI / 2;
-        muzzleHole.position.set(bx, by, 2.3);
+        muzzleHole.position.set(bx, by, 2.13);
         rotaryCluster.add(muzzleHole);
       }
 
       // Central rotary drive spindle + 2 machined circular barrel clamping discs
-      const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.5, 10), steelMat);
+      const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 1.48, 10), steelMat);
       spindle.rotation.x = Math.PI / 2;
-      spindle.position.set(0, 0, 1.42);
+      spindle.position.set(0, 0, 1.26);
       rotaryCluster.add(spindle);
 
-      for (const dz of [1.18, 1.72]) {
-        const clampDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 16), darkCarbonMat);
+      for (const dz of [1.02, 1.56]) {
+        const clampDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.195, 0.1, 16), darkCarbonMat);
         clampDisc.rotation.x = Math.PI / 2;
         clampDisc.position.set(0, 0, dz);
         rotaryCluster.add(clampDisc);
       }
       barrelGrp.add(rotaryCluster);
 
-      // Iconic Glowing Bio-Teal / Electric Cyan Electromagnetic Muzzle Accelerator Ring (Page 8 Hero 3/4!)
-      const muzzleClampBack = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.08, 16), darkCarbonMat);
+      // Stationary Glowing Electromagnetic Muzzle Accelerator Ring (bio-teal for Player, crimson for UESC)
+      const muzzleClampBack = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.08, 16), darkCarbonMat);
       muzzleClampBack.rotation.x = Math.PI / 2;
-      muzzleClampBack.position.set(0, 0.04, 2.04);
+      muzzleClampBack.position.set(0, 0.02, 1.86);
       barrelGrp.add(muzzleClampBack);
 
-      const muzzleGlowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.12, 16), localCyanGlowMat);
+      const muzzleGlowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.12, 16), localGlowMat);
       muzzleGlowRing.rotation.x = Math.PI / 2;
-      muzzleGlowRing.position.set(0, 0.04, 2.14);
+      muzzleGlowRing.position.set(0, 0.02, 1.96);
       barrelGrp.add(muzzleGlowRing);
 
-      const muzzleClampTip = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), darkCarbonMat);
+      const muzzleClampTip = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.08, 16), darkCarbonMat);
       muzzleClampTip.rotation.x = Math.PI / 2;
-      muzzleClampTip.position.set(0, 0.04, 2.24);
+      muzzleClampTip.position.set(0, 0.02, 2.06);
       barrelGrp.add(muzzleClampTip);
 
       // Exact rotary muzzle tip anchor (+Z points straight along bore aim vector!)
       const muzzleAnchor = new THREE.Object3D();
-      muzzleAnchor.position.set(0, 0.04, 2.34);
+      muzzleAnchor.position.set(0, 0.02, 2.16);
       barrelGrp.add(muzzleAnchor);
 
-      // High-Frequency Rotary Star-Burst Muzzle Flash & Dynamic Strobe Light (hidden at rest!)
+      // High-Frequency Rotary Star-Burst Muzzle Flash & Dynamic Strobe Light (hidden at rest, excluded from bounds!)
       const muzzleFlashGroup = new THREE.Group();
-      muzzleFlashGroup.position.set(0, 0.04, 2.36);
+      muzzleFlashGroup.position.set(0, 0.02, 2.18);
       muzzleFlashGroup.visible = false;
+      muzzleFlashGroup.userData.excludeFromBounds = true;
 
       const flashCore = new THREE.Mesh(
         new THREE.SphereGeometry(0.26, 8, 6),
@@ -26406,7 +27194,7 @@ export class WorldRenderer {
       muzzleFlashGroup.add(flashCore);
 
       const flashConeMat = new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
+        color: isUesc ? '#ff2255' : '#38bdf8',
         transparent: true,
         opacity: 0.72,
         blending: THREE.AdditiveBlending,
@@ -26420,7 +27208,7 @@ export class WorldRenderer {
       muzzleFlashGroup.add(flashCone);
 
       const flashBladesMat = new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
+        color: isUesc ? '#fb7185' : '#38bdf8',
         transparent: true,
         opacity: 0.72,
         blending: THREE.AdditiveBlending,
@@ -26446,54 +27234,111 @@ export class WorldRenderer {
         flashCone,
         flashConeMat,
         flashBladesMat,
-        localCyanGlowMat,
+        localCyanGlowMat: localGlowMat,
+        baseStripMat,
+        opticLensMat,
+        barrelHeatMat,
+        isUesc,
       };
-      // Insulated power terminal post on stationary rear-right octagonal plinth deck (matches getPowerPinPos ox=+1.02, oz=+1.02, y=1.84)
-      this.addMarathonPowerTerminal(group, cx + 1.02, 1.0, cz + 1.02, 1.84, MARATHON_PALETTE.bioTeal, 0.84);
+
+      // Grounded circular plinth boss + insulated power terminal post on stationary rear-right octagonal deck
+      // Matches getPowerPinPos(ox=+1.08, oz=+1.08, y=1.86) — 50cm+ clear of 360° headPivot slew!
+      const pwrBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.14, 10), darkCarbonMat);
+      pwrBoss.position.set(cx + 1.08, 1.04, cz + 1.08);
+      pwrBoss.castShadow = true;
+      group.add(pwrBoss);
+      this.addMarathonPowerTerminal(group, cx + 1.08, 1.1, cz + 1.08, 1.86, accentGlowHex, 0.82);
 
       group.add(headPivot);
       animPart = headPivot;
     } else if (type === 'shield_generator') {
       // =========================================================================
       // WAR-EFFORT ASSET 16: DOME SHIELD GENERATOR (SG-01) — 4×4 footprint (~12.0m tall)
-      // Faithful Marathon Graphic Realism fortress landmark (Concept Sheet SG-01)
+      // Faithful Marathon Graphic Realism fortress landmark — Audited Geometry, Native UESC & 6-State Rig
       // Local X: [-1.0..+7.0] (cx = +3.0), Local Z: [-1.0..+7.0] (cz = +3.0)
       // =========================================================================
       const cx = 3.0;
       const cz = 3.0;
+      const isUesc = teamId === 'uesc';
 
-      const darkCarbonMat = new THREE.MeshStandardMaterial({ color: '#161b22', roughness: 0.48, metalness: 0.56 });
-      const slateMat = new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.44, metalness: 0.44 });
-      const lightTrimMat = new THREE.MeshStandardMaterial({ color: '#b8c2cc', roughness: 0.34, metalness: 0.24 });
-      const chalkMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.chalkWhite, roughness: 0.22, metalness: 0.1 });
-      const limeMat = new THREE.MeshStandardMaterial({ color: MARATHON_PALETTE.acidLime, roughness: 0.28, metalness: 0.15 });
-      const orangeMat = new THREE.MeshStandardMaterial({ color: '#ff6a13', roughness: 0.34, metalness: 0.22 });
+      const baseGlowHex = isUesc ? '#ff2255' : MARATHON_PALETTE.bioTeal;
+      const baseColorHex = isUesc ? '#ff4d79' : '#24f0d8';
+      const brightColorHex = isUesc ? '#ff7096' : '#60fff0';
+
+      const darkCarbonMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#141b28' : '#161b22',
+        roughness: 0.48,
+        metalness: 0.56,
+      });
+      const slateMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#243452' : '#2b3440',
+        roughness: 0.44,
+        metalness: 0.44,
+      });
+      const lightTrimMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#5d7294' : '#b8c2cc',
+        roughness: 0.34,
+        metalness: 0.24,
+      });
+      const chalkMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#23489e' : MARATHON_PALETTE.chalkWhite,
+        roughness: isUesc ? 0.26 : 0.22,
+        metalness: isUesc ? 0.22 : 0.1,
+      });
+      const accentBandMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#e62e4d' : MARATHON_PALETTE.acidLime,
+        roughness: 0.28,
+        metalness: 0.15,
+      });
+      const pwrBoxMat = new THREE.MeshStandardMaterial({
+        color: isUesc ? '#e62e4d' : '#ff6a13',
+        roughness: 0.34,
+        metalness: 0.22,
+      });
       const capGlowMat = new THREE.MeshStandardMaterial({
-        color: '#20ebd2',
-        emissive: MARATHON_PALETTE.bioTeal,
+        color: baseColorHex,
+        emissive: baseGlowHex,
         emissiveIntensity: 1.25,
         roughness: 0.14,
         metalness: 0.08,
       });
-      const emitterGlowMat = new THREE.MeshStandardMaterial({
-        color: '#28f4dc',
-        emissive: MARATHON_PALETTE.bioTeal,
+      const spireGlowMat = new THREE.MeshStandardMaterial({
+        color: baseColorHex,
+        emissive: baseGlowHex,
         emissiveIntensity: 2.1,
         roughness: 0.12,
         metalness: 0.06,
       });
+      const innerRingMats: THREE.MeshStandardMaterial[] = [];
+      for (let ri = 0; ri < 4; ri++) {
+        innerRingMats.push(
+          new THREE.MeshStandardMaterial({
+            color: baseColorHex,
+            emissive: baseGlowHex,
+            emissiveIntensity: 1.9,
+            roughness: 0.14,
+            metalness: 0.06,
+          })
+        );
+      }
+      const terminalLedMat = new THREE.MeshStandardMaterial({
+        color: baseColorHex,
+        emissive: baseGlowHex,
+        emissiveIntensity: 1.85,
+        roughness: 0.18,
+      });
       const pylonFaceMat = new THREE.MeshStandardMaterial({
-        map: createSG01PylonFaceTexture(),
-        roughness: 0.24,
-        metalness: 0.1,
+        map: createSG01PylonFaceTexture(isUesc),
+        roughness: isUesc ? 0.28 : 0.24,
+        metalness: isUesc ? 0.2 : 0.1,
       });
       const flankAccentMat = new THREE.MeshStandardMaterial({
-        map: createSG01FlankAccentTexture(),
+        map: createSG01FlankAccentTexture(isUesc),
         roughness: 0.44,
         metalness: 0.34,
       });
 
-      const addSgStrut = (a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material) => {
+      const addDishStrut = (target: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material) => {
         const dir = new THREE.Vector3().subVectors(b, a);
         const len = dir.length();
         if (len < 1e-4) return;
@@ -26501,10 +27346,10 @@ export class WorldRenderer {
         cyl.position.copy(a).addScaledVector(dir, 0.5);
         cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         cyl.castShadow = true;
-        group.add(cyl);
+        target.add(cyl);
       };
 
-      // 1. Heavy Chamfered Square Plinth Base (y = 0.00..1.10m, 7.4m x 7.4m)
+      // 1. Heavy Chamfered Square Plinth Base (y = 0.00..1.08m, 7.4m x 7.4m)
       const lowerTrimFoot = new THREE.Mesh(
         createChamferedFrustumGeometry(7.36, 7.36, 7.18, 7.18, 0.22, 0.96, 0.92),
         lightTrimMat
@@ -26523,77 +27368,100 @@ export class WorldRenderer {
       mainPlinth.receiveShadow = true;
       group.add(mainPlinth);
 
-      // 4 Bold Beveled Acid-Lime Corner Bumper Blocks (matching Hero 3/4 & Top-Down View!)
+      // 4 Bold Beveled Corner Bumper Blocks + Grounded Capacitor Capsules & Armored Busbar Conduits
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
+          const diagAng = Math.atan2(sx, sz);
           const bumper = new THREE.Mesh(
             createChamferedFrustumGeometry(1.48, 0.96, 1.32, 0.82, 0.52, 0.16, 0.14),
-            limeMat
+            accentBandMat
           );
           bumper.position.set(cx + sx * 3.06, 0.02, cz + sz * 3.06);
-          bumper.rotation.y = Math.atan2(sx, sz);
+          bumper.rotation.y = diagAng;
           bumper.castShadow = true;
           bumper.receiveShadow = true;
           group.add(bumper);
 
-          // Diagonal Matte-Black capacitor socket housing + rounded glossy Bio-Teal capacitor capsule!
+          // Grounded capacitor base flange, slate socket, busbar conduit & clamped capsule
           const capX = cx + sx * 2.18;
           const capZ = cz + sz * 2.18;
-          const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 0.58, 16), slateMat);
-          socket.position.set(capX, 0.95, capZ);
+          const capFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.88, 0.16, 16), darkCarbonMat);
+          capFlange.position.set(capX, 0.72, capZ);
+          capFlange.castShadow = true;
+          group.add(capFlange);
+
+          const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 0.56, 16), slateMat);
+          socket.position.set(capX, 0.96, capZ);
           socket.castShadow = true;
           group.add(socket);
 
-          const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 8, 20), emitterGlowMat);
+          // Horizontal armored power-bus conduit plumbing each capacitor straight into the central tower core
+          const busbar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 1.15), darkCarbonMat);
+          busbar.position.set(cx + sx * 1.66, 1.08, cz + sz * 1.66);
+          busbar.rotation.y = diagAng;
+          busbar.castShadow = true;
+          group.add(busbar);
+
+          const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 8, 20), capGlowMat);
           socketRing.rotation.x = Math.PI / 2;
           socketRing.position.set(capX, 1.24, capZ);
           group.add(socketRing);
 
-          const capCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 1.06, 20), capGlowMat);
+          const capCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 1.04, 20), capGlowMat);
           capCyl.position.set(capX, 1.74, capZ);
           capCyl.castShadow = true;
           group.add(capCyl);
+
+          // Matte-carbon retaining clamp sleeve hugging the lower capacitor barrel
+          const capClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.11, 20), darkCarbonMat);
+          capClamp.position.set(capX, 1.48, capZ);
+          group.add(capClamp);
 
           const capDome = new THREE.Mesh(
             new THREE.SphereGeometry(0.54, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
             capGlowMat
           );
-          capDome.position.set(capX, 2.27, capZ);
+          capDome.position.set(capX, 2.26, capZ);
           capDome.castShadow = true;
           group.add(capDome);
         }
       }
 
-      // 2. Safety-Orange High-Voltage Power Intake Terminal on +Z Face (matching Panels 01, 02 & 04!)
-      const pwrBox = new THREE.Mesh(createRoundedBoxGeometry(1.56, 1.74, 1.08, 0.08, 2), orangeMat);
-      pwrBox.position.set(cx, 0.92, cz + 2.68);
+      // 2. High-Voltage Power Intake Terminal on +Z Face (cleanly clear below +Z pylon lettering)
+      const pwrShroud = new THREE.Mesh(createRoundedBoxGeometry(1.72, 1.52, 0.72, 0.06, 2), darkCarbonMat);
+      pwrShroud.position.set(cx, 0.76, cz + 2.66);
+      pwrShroud.castShadow = true;
+      pwrShroud.receiveShadow = true;
+      group.add(pwrShroud);
+
+      const pwrBox = new THREE.Mesh(createRoundedBoxGeometry(1.52, 1.42, 0.82, 0.08, 2), pwrBoxMat);
+      pwrBox.position.set(cx, 0.75, cz + 2.84);
       pwrBox.castShadow = true;
       pwrBox.receiveShadow = true;
       group.add(pwrBox);
 
-      const pwrRecess = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.28, 0.24), darkCarbonMat);
-      pwrRecess.position.set(cx, 0.86, cz + 3.16);
+      const pwrRecess = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.94, 0.2), darkCarbonMat);
+      pwrRecess.position.set(cx, 0.7, cz + 3.22);
       group.add(pwrRecess);
 
-      for (let li = 0; li < 6; li++) {
-        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.08), slateMat);
-        louver.position.set(cx, 0.38 + li * 0.19, cz + 3.26);
+      for (let li = 0; li < 5; li++) {
+        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.075, 0.08), slateMat);
+        louver.position.set(cx, 0.36 + li * 0.17, cz + 3.28);
         group.add(louver);
       }
 
-      // Insulated High-Voltage Power Pin Mast seated atop the Safety-Orange terminal (matches getPowerPinPos!)
-      const pinBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.18, 12), darkCarbonMat);
-      pinBase.position.set(cx, 1.88, cz + 2.68);
-      group.add(pinBase);
-      const pinRod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.38, 10), lightTrimMat);
-      pinRod.position.set(cx, 2.12, cz + 2.68);
-      group.add(pinRod);
-      const pinTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), limeMat);
-      pinTip.position.set(cx, 2.3, cz + 2.68);
-      group.add(pinTip);
+      const terminalLed = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.06), terminalLedMat);
+      terminalLed.position.set(cx, 1.28, cz + 3.27);
+      group.add(terminalLed);
+      led = terminalLed;
 
-      // 3. Tapered Cruciform Monolithic Tower Column (y = 1.05..7.45m)
-      // Central Matte-Black tapered structural core
+      // Stepped terminal deck pad + standardized Marathon High-Voltage Power Terminal (matches getPowerPinPos oz=+2.84, y=2.34)
+      const pwrDeckPad = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.54), darkCarbonMat);
+      pwrDeckPad.position.set(cx, 1.48, cz + 2.84);
+      group.add(pwrDeckPad);
+      this.addMarathonPowerTerminal(group, cx, 1.5, cz + 2.84, 2.34, baseGlowHex, 0.94);
+
+      // 3. Tapered Cruciform Monolithic Tower Column (y = 1.04..7.46m)
       const towerCore = new THREE.Mesh(
         createChamferedFrustumGeometry(4.15, 4.15, 2.86, 2.86, 6.42, 0.72, 0.52),
         darkCarbonMat
@@ -26603,54 +27471,54 @@ export class WorldRenderer {
       towerCore.receiveShadow = true;
       group.add(towerCore);
 
-      // Acid-Lime structural accent bands at tower base & crown
+      // Structural accent band at tower base
       const baseLimeBand = new THREE.Mesh(
         createChamferedFrustumGeometry(4.32, 4.32, 4.18, 4.18, 0.18, 0.76, 0.72),
-        limeMat
+        accentBandMat
       );
       baseLimeBand.position.set(cx, 1.05, cz);
       group.add(baseLimeBand);
 
-      // 4 Bold Tapered Chalk-White Cardinal Armor Pylons with Vertical "SG-01" Supergraphics!
+      // 4 Bold Tapered Cardinal Armor Pylons with Mathematically Flush Vertical "SG-01" / "UESC-SG" Supergraphics!
       const cardinalAngles = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
       for (const ang of cardinalAngles) {
         const pylonGrp = new THREE.Group();
         pylonGrp.position.set(cx, 1.06, cz);
         pylonGrp.rotation.y = ang;
 
-        // Tapered white armor fin projecting along +Z (tilted slightly inward matching tower taper)
         const finBody = new THREE.Mesh(
           createChamferedFrustumGeometry(1.66, 1.24, 1.18, 0.96, 6.38, 0.14, 0.12),
           chalkMat
         );
         finBody.position.set(0, 0, 1.62);
-        finBody.rotation.x = -0.105; // Sleek upward inward taper
+        finBody.rotation.x = -0.105;
         finBody.castShadow = true;
         finBody.receiveShadow = true;
+
+        // Mounted as a direct child of finBody at exact tapered outer-face slope (-atan2(0.14, 6.38) = -0.02194 rad)
+        // Width 0.90m fits strictly inside the 0.94m top chamfer flat face — zero floating gap, zero corner overhang!
+        const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 5.26), pylonFaceMat);
+        facePlate.position.set(0, 3.24, 0.562);
+        facePlate.rotation.x = -0.02194;
+        finBody.add(facePlate);
+
         pylonGrp.add(finBody);
-
-        // Crisp vertical "SG-01" stencil faceplate flush on outer white pylon face
-        const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 5.55), pylonFaceMat);
-        facePlate.position.set(0, 3.16, 2.26 - 3.16 * Math.sin(0.105));
-        facePlate.rotation.x = -0.105;
-        pylonGrp.add(facePlate);
-
         group.add(pylonGrp);
       }
 
-      // 4 Diagonal Recessed Matte-Black Flank Panels with Acid-Lime Hazard Stripes + "CYBERACME" Branding!
+      // 4 Diagonal Recessed Flank Panels flush along towerCore's exact 45° chamfer face (midR=2.055, slope=-0.1195 rad)
       for (let di = 0; di < 4; di++) {
         const ang = Math.PI / 4 + di * (Math.PI / 2);
-        const flankPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 5.55), flankAccentMat);
-        const midR = 2.12;
-        flankPlate.position.set(cx + Math.sin(ang) * midR, 4.18, cz + Math.cos(ang) * midR);
+        const flankPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 5.38), flankAccentMat);
+        const midR = 2.055;
+        flankPlate.position.set(cx + Math.sin(ang) * midR, 4.25, cz + Math.cos(ang) * midR);
         flankPlate.rotation.order = 'YXZ';
         flankPlate.rotation.y = ang;
-        flankPlate.rotation.x = -0.105;
+        flankPlate.rotation.x = -0.1195;
         group.add(flankPlate);
       }
 
-      // 4. Upper Gimbal Neck Collar (y = 7.42..8.28m)
+      // 4. Upper Gimbal Neck Collar (y = 7.42..8.32m) with Cardinal Vertical Accent Ribs
       const neckBase = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.72, 0.42, 16), slateMat);
       neckBase.position.set(cx, 7.64, cz);
       neckBase.castShadow = true;
@@ -26661,16 +27529,24 @@ export class WorldRenderer {
       neckCore.castShadow = true;
       group.add(neckCore);
 
-      const neckAccentRing = new THREE.Mesh(new THREE.TorusGeometry(1.44, 0.06, 8, 24), limeMat);
+      const neckAccentRing = new THREE.Mesh(new THREE.TorusGeometry(1.44, 0.06, 8, 24), accentBandMat);
       neckAccentRing.rotation.x = Math.PI / 2;
       neckAccentRing.position.set(cx, 7.86, cz);
       group.add(neckAccentRing);
 
-      // 5. Massive Upward-Facing Segmented Parabolic Shield Dish (y = 8.15..10.12m, diameter ~7.7m!)
+      for (const ang of cardinalAngles) {
+        const neckRib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.54, 0.16), accentBandMat);
+        neckRib.position.set(cx + Math.sin(ang) * 1.46, 7.86, cz + Math.cos(ang) * 1.46);
+        neckRib.rotation.y = ang;
+        group.add(neckRib);
+      }
+
+      // 5. Massive Upward-Facing Segmented Parabolic Shield Dish (dynamic subtree anchored at cx, 0, cz)
       const dishPivot = new THREE.Group();
       dishPivot.position.set(cx, 0, cz);
+      dishPivot.userData.dynamic = true;
 
-      // Outer Matte-Black structural dish under-bowl (parabolic LatheGeometry, sleekly tucked inside Chalk-White petals!)
+      // Outer Matte-Black structural dish under-bowl
       const outerHullPts = [
         new THREE.Vector2(0.01, 8.18),
         new THREE.Vector2(1.28, 8.22),
@@ -26688,7 +27564,7 @@ export class WorldRenderer {
       dishUnderHull.receiveShadow = true;
       dishPivot.add(dishUnderHull);
 
-      // 8 Bold Segmented Chalk-White Parabolic Dish Petals wrapping BOTH outer rim & inner dish collar + 8 Acid-Lime Rim Tabs!
+      // 8 Bold Segmented Parabolic Dish Petals + Lip-Aligned Accent Rim Clamps + Underside Ribs
       const chalkDishMat = chalkMat.clone();
       chalkDishMat.side = THREE.DoubleSide;
       const petalPts = [
@@ -26712,14 +27588,16 @@ export class WorldRenderer {
         petal.receiveShadow = true;
         dishPivot.add(petal);
 
-        // Acid-Lime outer rim tip tab centered on each Chalk-White petal lip!
-        const tab = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.16, 0.28, 0.03, 2), limeMat);
-        const tabR = 3.88;
-        tab.position.set(Math.sin(ang) * tabR, 10.08, Math.cos(ang) * tabR);
+        // Sloped accent rim clamp seated flush along the curved outer petal lip
+        const tab = new THREE.Mesh(createRoundedBoxGeometry(0.76, 0.14, 0.26, 0.03, 2), accentBandMat);
+        const tabR = 3.82;
+        tab.position.set(Math.sin(ang) * tabR, 10.06, Math.cos(ang) * tabR);
+        tab.rotation.order = 'YXZ';
         tab.rotation.y = ang;
+        tab.rotation.x = -0.22;
         dishPivot.add(tab);
 
-        // Dark charcoal radial structural rib separating petals on the underside
+        // Dark structural radial rib separating petals on the underside
         const ribAng = ang + segArc * 0.5;
         const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 2.38), slateMat);
         rib.position.set(Math.sin(ribAng) * 2.58, 9.04, Math.cos(ribAng) * 2.58);
@@ -26729,98 +27607,212 @@ export class WorldRenderer {
         dishPivot.add(rib);
       }
 
-      // 4 Concentric Glowing Bio-Teal Emitter Rings lining the Recessed Inner Dish Bowl (Panels 01 & 04!)
+      // 4 Concentric Glowing Inner Dish Emitter Rings (independent materials for outward radial energy waves!)
       const ringSpecs: Array<{ r: number; y: number; tube: number }> = [
         { r: 0.82, y: 8.64, tube: 0.075 },
         { r: 1.32, y: 8.78, tube: 0.08 },
         { r: 1.82, y: 8.96, tube: 0.085 },
         { r: 2.28, y: 9.16, tube: 0.09 },
       ];
-      for (const rs of ringSpecs) {
-        const eRing = new THREE.Mesh(new THREE.TorusGeometry(rs.r, rs.tube, 10, 36), emitterGlowMat);
+      for (let ri = 0; ri < ringSpecs.length; ri++) {
+        const rs = ringSpecs[ri];
+        const eRing = new THREE.Mesh(new THREE.TorusGeometry(rs.r, rs.tube, 10, 36), innerRingMats[ri]);
         eRing.rotation.x = Math.PI / 2;
         eRing.position.y = rs.y;
         dishPivot.add(eRing);
       }
 
-      // 6. Central Bio-Teal Feed-Horn Emitter Spire (y = 8.50..11.98m) + 4 Angled Support Struts
+      // 6. Central Feed-Horn Emitter Spire (y = 8.50..11.96m) + 4 Grounded Dish-Local Support Struts
       const spireSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.68, 0.42, 16), slateMat);
       spireSocket.position.y = 8.66;
       dishPivot.add(spireSocket);
 
-      const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 2.9, 16), emitterGlowMat);
+      const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 2.9, 16), spireGlowMat);
       spireShaft.position.y = 10.28;
       spireShaft.castShadow = true;
       dishPivot.add(spireShaft);
 
-      const spireCap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), emitterGlowMat);
+      const spireCap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), spireGlowMat);
       spireCap.position.y = 11.74;
       dishPivot.add(spireCap);
 
-      // Dark metallic locking collar midway up the Bio-Teal spire where the 4 struts converge
       const spireCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.34, 14), darkCarbonMat);
       spireCollar.position.y = 10.95;
       dishPivot.add(spireCollar);
 
+      const spireCollarBand = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.032, 8, 20), accentBandMat);
+      spireCollarBand.rotation.x = Math.PI / 2;
+      spireCollarBand.position.y = 10.95;
+      dishPivot.add(spireCollarBand);
+
       for (let si = 0; si < 4; si++) {
         const ang = si * (Math.PI / 2) + Math.PI / 4;
-        const basePt = new THREE.Vector3(cx + Math.sin(ang) * 1.92, 9.04, cz + Math.cos(ang) * 1.92);
-        const topPt = new THREE.Vector3(cx + Math.sin(ang) * 0.28, 10.95, cz + Math.cos(ang) * 0.28);
-        addSgStrut(basePt, topPt, 0.075, darkCarbonMat);
+        const padX = Math.sin(ang) * 2.02;
+        const padZ = Math.cos(ang) * 2.02;
+        // Grounded dark-carbon dish anchor pad seated flush into the inner bowl hull
+        const strutPad = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.14, 10), darkCarbonMat);
+        strutPad.position.set(padX, 8.88, padZ);
+        dishPivot.add(strutPad);
+        const basePt = new THREE.Vector3(padX, 8.84, padZ);
+        const topPt = new THREE.Vector3(Math.sin(ang) * 0.26, 10.95, Math.cos(ang) * 0.26);
+        addDishStrut(dishPivot, basePt, topPt, 0.075, darkCarbonMat);
       }
 
-      // 2 Hovering Concentric Bio-Teal Holographic Focusing Rings orbiting the upper emitter spire (Panels 01–03!)
-      const ringLower = new THREE.Mesh(
-        new THREE.TorusGeometry(1.38, 0.055, 8, 36),
-        new THREE.MeshBasicMaterial({
-          color: '#34f8e0',
-          transparent: true,
-          opacity: 0.88,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      ringLower.rotation.x = Math.PI / 2;
-      ringLower.position.y = 10.68;
-      dishPivot.add(ringLower);
-
-      const ringUpper = new THREE.Mesh(
-        new THREE.TorusGeometry(0.84, 0.05, 8, 32),
-        new THREE.MeshBasicMaterial({
-          color: '#60fff0',
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      ringUpper.rotation.x = Math.PI / 2;
-      ringUpper.position.y = 11.34;
-      dishPivot.add(ringUpper);
-
-      // Compact Wispy Bio-Teal Dish Projection Aura Hemisphere above the dish (subtle so emitter rings & spire shine clearly!)
-      const dishAuraMat = new THREE.MeshBasicMaterial({
-        color: MARATHON_PALETTE.bioTeal,
+      // 7. True Horizontal Counter-Rotating Segmented Holographic Focusing Rings (baked XZ plane so rotation.y spins horizontally!)
+      const focusRingMat = new THREE.MeshBasicMaterial({
+        color: baseColorHex,
         transparent: true,
-        opacity: 0.075,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const focusArcMat = new THREE.MeshBasicMaterial({
+        color: brightColorHex,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const buildFocusingRingGroup = (r: number, tube: number, yPos: number): THREE.Group => {
+        const rg = new THREE.Group();
+        rg.position.y = yPos;
+        const baseGeo = new THREE.TorusGeometry(r, tube, 8, 40);
+        baseGeo.rotateX(Math.PI / 2);
+        rg.add(new THREE.Mesh(baseGeo, focusRingMat));
+
+        const arcGeo = new THREE.TorusGeometry(r, tube * 1.48, 8, 16, Math.PI * 0.34);
+        arcGeo.rotateX(Math.PI / 2);
+        for (let ai = 0; ai < 3; ai++) {
+          const arcMesh = new THREE.Mesh(arcGeo, focusArcMat);
+          arcMesh.rotation.y = ai * ((Math.PI * 2) / 3);
+          rg.add(arcMesh);
+        }
+        return rg;
+      };
+
+      const ringLowerGrp = buildFocusingRingGroup(1.36, 0.042, 10.62);
+      dishPivot.add(ringLowerGrp);
+
+      const ringUpperGrp = buildFocusingRingGroup(0.84, 0.038, 11.28);
+      dishPivot.add(ringUpperGrp);
+
+      // 8. Sleek Fresnel Rim-Lit Dish Energy Meniscus + Subtle Upward Energy Projection Plumes (excluded from studio bounds!)
+      const dishAuraMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(baseGlowHex) },
+          uOpacity: { value: 0.8 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vLocalNormal;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNormal;
+          void main() {
+            vLocalNormal = normalize(position);
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec3 vLocalNormal;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNormal;
+          void main() {
+            vec3 N = normalize(vWorldNormal);
+            vec3 V = normalize(cameraPosition - vWorldPos);
+            float ndotv = abs(dot(N, V));
+            float fresnel = pow(1.0 - ndotv, 2.5);
+            float lipFade = smoothstep(0.24, 0.56, vLocalNormal.y);
+            float scan = 0.84 + 0.16 * sin(vLocalNormal.y * 28.0 - uTime * 3.8);
+            float alpha = (0.035 + fresnel * 0.66) * lipFade * scan * uOpacity;
+            if (alpha < 0.005) discard;
+            vec3 col = mix(uColor, vec3(1.0), fresnel * 0.42);
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+          }
+        `,
+        transparent: true,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const dishAura = new THREE.Mesh(
-        new THREE.SphereGeometry(3.66, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
+        new THREE.SphereGeometry(3.62, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.42),
         dishAuraMat
       );
-      dishAura.position.y = 9.82;
+      dishAura.position.y = 9.86;
+      dishAura.scale.set(1, 0.64, 1);
+      dishAura.userData.excludeFromBounds = true;
       dishPivot.add(dishAura);
 
+      const plumeMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(brightColorHex) },
+          uOpacity: { value: 0.36 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            float xDist = abs(vUv.x - 0.5) * 2.0;
+            float edgeFade = pow(max(0.0, 1.0 - xDist), 2.2);
+            float botFade = smoothstep(0.0, 0.24, vUv.y);
+            float topFade = smoothstep(1.0, 0.16, vUv.y);
+            float streakA = 0.5 + 0.5 * sin(vUv.x * 22.0 + sin(vUv.y * 5.0 - uTime * 2.8));
+            float streakB = 0.5 + 0.5 * cos(vUv.x * 36.0 - vUv.y * 8.0 + uTime * 4.2);
+            float bands = pow(streakA * 0.65 + streakB * 0.35, 1.6);
+            float alpha = edgeFade * botFade * topFade * (0.28 + 0.72 * bands) * uOpacity;
+            if (alpha < 0.005) discard;
+            vec3 col = mix(uColor, vec3(1.0), bands * 0.38);
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.72));
+          }
+        `,
+        transparent: true,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const energyPlumes = new THREE.Group();
+      energyPlumes.position.y = 11.45;
+      energyPlumes.userData.excludeFromBounds = true;
+      const plumeGeo = new THREE.PlaneGeometry(1.75, 2.35);
+      for (let pi = 0; pi < 3; pi++) {
+        const pMesh = new THREE.Mesh(plumeGeo, plumeMat);
+        pMesh.rotation.y = (pi / 3) * Math.PI;
+        energyPlumes.add(pMesh);
+      }
+      dishPivot.add(energyPlumes);
+
       dishPivot.userData.shieldRig = {
-        ringLower,
-        ringUpper,
+        ringLowerGrp,
+        ringUpperGrp,
+        spireCap,
         dishAura,
         dishAuraMat,
-        emitterGlowMat,
+        energyPlumes,
+        plumeMat,
+        spireGlowMat,
         capGlowMat,
+        innerRingMats,
+        terminalLedMat,
+        focusRingMat,
+        focusArcMat,
+        isUesc,
       };
       group.add(dishPivot);
       animPart = dishPivot;
@@ -32307,7 +33299,9 @@ export class WorldRenderer {
       teamId === 'uesc' &&
       type !== 'uesc_command_core' &&
       type !== 'uesc_power_relay' &&
-      type !== 'uesc_node_extractor'
+      type !== 'uesc_node_extractor' &&
+      type !== 'point_defense' &&
+      type !== 'shield_generator'
     ) {
       const skip = new Set<THREE.Material>();
       if (led) skip.add(led.material as THREE.Material);
@@ -32539,9 +33533,9 @@ export class WorldRenderer {
       turret_rail: { azimuthDeg: 142, elev: 0.34, zoom: 1.46 },
       radar_tower: { azimuthDeg: 142, elev: 0.22, zoom: 1.54, lookY: 0.98 },
       unit_fabricator: { azimuthDeg: 146, elev: 0.36, zoom: 1.56 },
-      artillery_battery: { azimuthDeg: -42, elev: 0.32, zoom: 1.44 },
+      artillery_battery: { azimuthDeg: 138, elev: 0.32, zoom: 1.48 },
       missile_silo: { azimuthDeg: 144, elev: 0.62, zoom: 1.44, maxBoxY: 2.2 },
-      point_defense: { azimuthDeg: -42, elev: 0.34, zoom: 1.44 },
+      point_defense: { azimuthDeg: 138, elev: 0.34, zoom: 1.48 },
       shield_generator: { azimuthDeg: -42, elev: 0.26, zoom: 1.48, lookY: 0.98 },
       uesc_command_core: { azimuthDeg: -38, elev: 0.28, zoom: 1.48 },
       uesc_power_relay: { azimuthDeg: -38, elev: 0.24, zoom: 1.52 },
@@ -32571,6 +33565,11 @@ export class WorldRenderer {
     thumbScene.background = new THREE.Color('#10151c');
 
     const { group } = this.createBuildingMesh(type);
+    const excludedThumbObjs: THREE.Object3D[] = [];
+    group.traverse((obj) => {
+      if (obj.userData?.excludeFromBounds) excludedThumbObjs.push(obj);
+    });
+    for (const obj of excludedThumbObjs) obj.parent?.remove(obj);
     thumbScene.add(group);
 
     // Auto-frame the bounding box (with optional ceiling clamp so sky-beams don't blow out framing)
@@ -32837,6 +33836,11 @@ export class WorldRenderer {
     } else {
       group = this.createBuildingMesh(type, 'straight', FLAT_BELT_PROFILE, teamId).group;
     }
+    const excludedBoundsObjs: THREE.Object3D[] = [];
+    group.traverse((obj) => {
+      if (obj.userData?.excludeFromBounds) excludedBoundsObjs.push(obj);
+    });
+    for (const obj of excludedBoundsObjs) obj.parent?.remove(obj);
     studioScene.add(group);
 
     const box = new THREE.Box3().setFromObject(group);
@@ -32891,7 +33895,7 @@ export class WorldRenderer {
       rimLight.position.set(center.x + Math.sin(azRad - 2.6) * lightDist, center.y + lightDist * 0.65, center.z + Math.cos(azRad - 2.6) * lightDist);
 
       const baseDist = maxDim * v.zoom;
-      const tallFitDist = (size.y * 0.62) / Math.tan((17 * Math.PI) / 180);
+      const tallFitDist = (size.y * 0.68) / Math.tan((17 * Math.PI) / 180) + Math.max(size.x, size.z) * 0.42;
       const dist = Math.max(baseDist, tallFitDist);
       const isTall = size.y > Math.max(size.x, size.z) * 1.15;
       const elevScale = isTall ? v.elev * 0.52 : v.elev;
@@ -32939,7 +33943,7 @@ export class WorldRenderer {
    * for any autonomous combat robot unit (`?modelInspect=unit:siege_walker`, etc.).
    */
   public renderUnitTurnaround(
-    unitKind: 'spider_bot' | 'trooper' | 'siege_walker' | 'apex_mech',
+    unitKind: 'spider_bot' | 'trooper' | 'heavy_trooper' | 'siege_walker' | 'apex_mech',
     teamId: TeamId = 'player',
     heroAzimuthDeg = 34
   ): Array<{ label: string; url: string }> {
@@ -32967,6 +33971,14 @@ export class WorldRenderer {
     entry.bodyPivot.remove(entry.stunVfxGroup);
     if ('flareMesh' in entry && entry.flareMesh) {
       entry.flareMesh.parent?.remove(entry.flareMesh);
+    }
+    if ('uescTrooperRig' in entry && entry.uescTrooperRig) {
+      entry.uescTrooperRig.setEyeState('neutral');
+    }
+    if ('uescHeavyRig' in entry && entry.uescHeavyRig) {
+      entry.uescHeavyRig.setEyeState('combat');
+      entry.uescHeavyRig.applyPosePreset('deployed');
+      entry.uescHeavyRig.setShieldHealth(1.0);
     }
     studioScene.add(entry.group);
 
@@ -36128,19 +37140,359 @@ export class WorldRenderer {
       | 'train_solid_car'
       | 'train_liquid_car'
       | 'train_station'
-      | 'train_track',
+      | 'train_track'
+      | 'stalk_strider'
+      | 'dune_weaver'
+      | 'toxic_spire'
+      | 'tether_urchin'
+      | 'uesc_trooper'
+      | 'uesc_heavy_trooper',
     heroAzimuthDeg = -36,
     warheadType: MissileWarheadType = 'he'
   ): Array<{ label: string; url: string }> {
     const isTallMissile = propKind === 'missile_friendly' || propKind === 'missile_uesc';
+    const isStalkStrider = propKind === 'stalk_strider';
+    const isDuneWeaver = propKind === 'dune_weaver';
+    const isToxicSpire = propKind === 'toxic_spire';
+    const isTetherUrchin = propKind === 'tether_urchin';
+    const isUescTrooper = propKind === 'uesc_trooper';
+    const isUescHeavyTrooper = propKind === 'uesc_heavy_trooper';
     const isTrain =
       propKind === 'train_locomotive' ||
       propKind === 'train_solid_car' ||
       propKind === 'train_liquid_car' ||
       propKind === 'train_station' ||
       propKind === 'train_track';
-    const views =
-      propKind === 'train_track'
+    interface PropViewSpec {
+      label: string;
+      azDeg: number;
+      elev: number;
+      zoom: number;
+      openHatch: boolean;
+      sceneSlot: number;
+      camPosOverride?: [number, number, number];
+      lookAtOverride?: [number, number, number];
+    }
+    const views: PropViewSpec[] =
+      isUescHeavyTrooper
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — DEPLOYED FLAT THICK SHIELD (1.8M RUNNER SCALE)',
+              azDeg: -22,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [-1.72, 1.56, 5.35],
+              lookAtOverride: [0.46, 1.18, 0.12],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — SHIELD STOWED COMBAT READY',
+              azDeg: 24,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [1.55, 1.48, 4.35],
+              lookAtOverride: [0.0, 1.18, 0.0],
+            },
+            {
+              label: '03 // FRONT ELEVATION — ASYMMETRIC ARMOR & STENCILS',
+              azDeg: 0,
+              elev: 0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 1.24, 4.55],
+              lookAtOverride: [0.0, 1.2, 0.0],
+            },
+            {
+              label: '04 // LEFT SIDE PROFILE — HEAD CASSETTE, EMITTER & CHEVRON FINS',
+              azDeg: 90,
+              elev: 0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [4.55, 1.24, 0.0],
+              lookAtOverride: [0.0, 1.2, 0.0],
+            },
+            {
+              label: '05 // REAR ELEVATION — BACKPACK BATTERY & 4 CHEVRON FINS',
+              azDeg: 180,
+              elev: 0.08,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 1.28, -4.55],
+              lookAtOverride: [0.0, 1.2, 0.0],
+            },
+            {
+              label: '06 // MACRO — VISOR, FOREARM EMITTER & FLAT THICK SHIELD EDGE',
+              azDeg: 34,
+              elev: 0.12,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 3,
+              camPosOverride: [1.72, 1.88, 2.48],
+              lookAtOverride: [0.02, 1.58, 0.28],
+            },
+          ]
+        : isUescTrooper
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — NEUTRAL STATE (1.8M RUNNER SCALE)',
+              azDeg: 22,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [1.55, 1.44, 4.05],
+              lookAtOverride: [0.36, 1.0, 0.0],
+            },
+            {
+              label: '02 // FRONT ELEVATION — ARMOR & MARATHON STENCILS',
+              azDeg: 0,
+              elev: 0.08,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.0, 1.12, 3.85],
+              lookAtOverride: [0.0, 1.02, 0.0],
+            },
+            {
+              label: '03 // LEFT SIDE PROFILE — CANTILEVERED HEAD & BACKPACK',
+              azDeg: 90,
+              elev: 0.08,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [3.85, 1.12, 0.0],
+              lookAtOverride: [0.0, 1.02, 0.0],
+            },
+            {
+              label: '04 // REAR ELEVATION — SLOPED PACK & LEG HYDRAULICS',
+              azDeg: 180,
+              elev: 0.1,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.0, 1.16, -3.85],
+              lookAtOverride: [0.0, 1.02, 0.0],
+            },
+            {
+              label: '05 // HEAD & CHEST MACRO — COMBAT RED SIGIL + ANAMORPHIC FLARE',
+              azDeg: 22,
+              elev: 0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.68, 1.72, 1.82],
+              lookAtOverride: [0.02, 1.62, 0.06],
+            },
+            {
+              label: '06 // 3-STATE EYE SIGIL COMPARISON — NEUTRAL / SUSPICIOUS / COMBAT',
+              azDeg: 0,
+              elev: 0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 3,
+              camPosOverride: [0.0, 0.84, 4.15],
+              lookAtOverride: [0.0, 0.56, 0.0],
+            },
+          ]
+        : isTetherUrchin
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — DORMANT BUOYANT STATE & WATERLINE (1.8M SCALE)',
+              azDeg: 24,
+              elev: 0.24,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [2.65, 2.55, 5.45],
+              lookAtOverride: [0.52, 1.18, 0.0],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — INFLATED PUFFER-MINE ATTACK (360° SPIKE BURST)',
+              azDeg: 26,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [2.15, 2.05, 4.15],
+              lookAtOverride: [0.0, 1.44, 0.0],
+            },
+            {
+              label: '03 // SIDE ELEVATION — 1.05M ORB, KELP-VINE TETHER & SNORKEL',
+              azDeg: 90,
+              elev: 0.04,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [4.85, 1.38, 0.0],
+              lookAtOverride: [0.0, 1.32, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — 8-FOLD RADIAL PLATES & TOP APERTURE',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 3,
+              camPosOverride: [0.02, 3.65, 0.08],
+              lookAtOverride: [0.0, 1.44, 0.0],
+            },
+            {
+              label: '05 // SURFACE SNORKEL TIP & BIO-TEAL EYESPOTS — MACRO DETAIL',
+              azDeg: 28,
+              elev: 0.08,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+            },
+            {
+              label: '06 // INFLATED BLADDER, BARBED SPINES & VINE TETHER — MACRO DETAIL',
+              azDeg: 34,
+              elev: 0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [1.55, 1.18, 2.05],
+              lookAtOverride: [0.06, 1.18, 0.12],
+            },
+          ]
+        : isToxicSpire
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — DORMANT STATE (1.8M RUNNER SCALE)',
+              azDeg: 18,
+              elev: 0.2,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [3.2, 3.25, 11.4],
+              lookAtOverride: [0.45, 2.75, 0.0],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — ACTIVE SPORE ERUPTION',
+              azDeg: 20,
+              elev: 0.22,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [3.4, 3.65, 11.8],
+              lookAtOverride: [0.22, 3.15, 0.0],
+            },
+            {
+              label: '03 // SIDE ELEVATION (5.6M HEIGHT, 3.2M ROOT SPAN)',
+              azDeg: 90,
+              elev: 0.05,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [11.6, 2.85, 0.0],
+              lookAtOverride: [0.0, 2.75, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — 5-LOBED ANEMONE CROWN',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.04, 11.4, 0.24],
+              lookAtOverride: [0.04, 2.4, 0.02],
+            },
+            {
+              label: '05 // OPEN ANEMONE CROWN & GILL THROAT — MACRO DETAIL',
+              azDeg: 24,
+              elev: 0.52,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+            },
+            {
+              label: '06 // TRANSLUCENT SPORE-SAC & BARK VEINS — MACRO DETAIL',
+              azDeg: 32,
+              elev: 0.1,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+            },
+          ]
+        : isDuneWeaver
+        ? [
+            {
+              label: '01 // CAMOUFLAGED DEN & DETECTION WEB (1.8M RUNNER SCALE)',
+              azDeg: 20,
+              elev: 0.46,
+              zoom: 1.05,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [2.2, 4.9, 8.4],
+              lookAtOverride: [0.3, 0.3, 0.0],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — AMBUSH ERUPTION',
+              azDeg: 32,
+              elev: 0.24,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [3.45, 2.25, 5.45],
+              lookAtOverride: [0.0, 0.92, 0.22],
+            },
+            {
+              label: '03 // DORSAL VIEW (TOP-DOWN ORTHOGRAPHIC, 3.4M LEG SPAN)',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 7.8, -0.28],
+              lookAtOverride: [0.0, 0.45, -0.16],
+            },
+            {
+              label: '04 // LATERAL ELEVATION (SIDE PROFILE)',
+              azDeg: 90,
+              elev: 0.05,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [5.55, 1.06, -0.16],
+              lookAtOverride: [0.0, 0.7, -0.16],
+            },
+            {
+              label: '05 // HEAD, 8-OCELLI BIO-TEAL EYES & MANDIBLES — MACRO DETAIL',
+              azDeg: 0,
+              elev: 0.04,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 0.84, 2.28],
+              lookAtOverride: [0.0, 0.68, 0.54],
+            },
+            {
+              label: '06 // DETECTION WEB-TENDRIL & TRAPDOOR RIM — MACRO DETAIL',
+              azDeg: 36,
+              elev: 0.28,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [2.55, 0.92, 3.65],
+              lookAtOverride: [1.35, 0.12, 1.85],
+            },
+          ]
+        : isStalkStrider
+        ? [
+            { label: '01 // HERO 3/4 VIEW — DORMANT CAMOUFLAGE (1.8M RUNNER SCALE)', azDeg: 24, elev: 0.05, zoom: 1.66, openHatch: false, sceneSlot: 0 },
+            { label: '02 // HERO 3/4 VIEW — ALERTED / STALKING POSE', azDeg: 34, elev: 0.12, zoom: 1.42, openHatch: false, sceneSlot: 1 },
+            { label: '03 // SCALE CHECK — REAL RED BAMBOO VS DORMANT VS ALERTED', azDeg: 0, elev: 0.04, zoom: 1.44, openHatch: false, sceneSlot: 2 },
+            { label: '04 // OPEN BLOSSOM HEAD — MACRO FRONT CLOSE-UP', azDeg: 0, elev: 0.05, zoom: 1.0, openHatch: false, sceneSlot: 1 },
+            { label: '05 // ORGANIC BAMBOO KNEE JOINT & LEAF SPRIG — MACRO DETAIL', azDeg: 35, elev: 0.08, zoom: 1.0, openHatch: false, sceneSlot: 1 },
+            { label: '06 // REAR 3/4 VIEW — CALYX, PELVIS & ROOT CLAWS', azDeg: 148, elev: 0.14, zoom: 1.42, openHatch: false, sceneSlot: 1 },
+          ]
+        : propKind === 'train_track'
         ? [
             { label: '01 // HERO 3/4 VIEW (GROUND GUIDEWAY)', azDeg: 38, elev: 0.34, zoom: 1.15, openHatch: false, sceneSlot: 0 },
             { label: '02 // HERO 3/4 (CURVED ELEVATED VIADUCT)', azDeg: 52, elev: 0.28, zoom: 1.18, openHatch: false, sceneSlot: 1 },
@@ -36205,10 +37557,85 @@ export class WorldRenderer {
       magFilter: THREE.LinearFilter,
     });
     const studioScene = new THREE.Scene();
-    studioScene.background = new THREE.Color(isTrain ? '#26303b' : '#131820');
+    studioScene.background = new THREE.Color(
+      isUescTrooper || isUescHeavyTrooper
+        ? '#202a38'
+        : isStalkStrider || isDuneWeaver || isToxicSpire || isTetherUrchin
+          ? '#2c3540'
+          : isTrain
+            ? '#26303b'
+            : '#131820'
+    );
 
     const slotObjects: THREE.Object3D[] = [];
-    if (propKind === 'train_track') {
+    if (isUescHeavyTrooper) {
+      const hvyScenes = createUescHeavyTrooperStudioScenes();
+      slotObjects.push(
+        hvyScenes.deployedScaleSlot,
+        hvyScenes.stowedHeroSlot,
+        hvyScenes.orthoSlot,
+        hvyScenes.macroDeployedSlot
+      );
+    } else if (isUescTrooper) {
+      const utScenes = createUescTrooperStudioScenes();
+      slotObjects.push(
+        utScenes.heroScaleSlot,
+        utScenes.cleanTrooperSlot,
+        utScenes.combatMacroSlot,
+        utScenes.eyeStatesSlot
+      );
+    } else if (isTetherUrchin) {
+      const tuScenes = createTetherUrchinStudioScenes();
+      slotObjects.push(
+        tuScenes.dormantDioramaSlot,
+        tuScenes.inflatedSlot,
+        tuScenes.cleanDormantSlot,
+        tuScenes.cleanTopDownSlot
+      );
+
+      // Compute exact dynamic macro framing for Panel 05 (Surface Snorkel Tip & Bio-Teal Eyespots above Waterline)
+      tuScenes.dormantDioramaRig.root.updateMatrixWorld(true);
+      const tipPos = tuScenes.dormantDioramaRig.snorkelTipHead.getWorldPosition(new THREE.Vector3());
+      const focusY = (tipPos.y + TETHER_URCHIN_CONSTANTS.WATERLINE_Y) * 0.5 + 0.03;
+      views[4].lookAtOverride = [tipPos.x, focusY, tipPos.z];
+      views[4].camPosOverride = [tipPos.x + 0.68, focusY + 0.12, tipPos.z + 0.96];
+    } else if (isToxicSpire) {
+      const tsScenes = createToxicSpireStudioScenes();
+      slotObjects.push(tsScenes.dormantSlot, tsScenes.activeSlot, tsScenes.cleanActiveSlot);
+
+      // Compute exact dynamic macro framing for Panel 05 (Open Anemone Crown) & Panel 06 (Hero Translucent Spore-Sac)
+      tsScenes.cleanActiveRig.root.updateMatrixWorld(true);
+      const headPos = tsScenes.cleanActiveRig.headPivot.getWorldPosition(new THREE.Vector3());
+      views[4].lookAtOverride = [headPos.x, headPos.y + 0.18, headPos.z];
+      views[4].camPosOverride = [headPos.x + 1.25, headPos.y + 2.15, headPos.z + 2.75];
+
+      const heroSac = tsScenes.cleanActiveRig.sporeSacs[0];
+      const sacPos = heroSac.pivot.getWorldPosition(new THREE.Vector3());
+      const sacOut = new THREE.Vector3(0, 0, 1).applyQuaternion(heroSac.pivot.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      views[5].lookAtOverride = [sacPos.x + sacOut.x * 0.06, sacPos.y + 0.04, sacPos.z + sacOut.z * 0.06];
+      views[5].camPosOverride = [
+        sacPos.x + sacOut.x * 2.35 + sacOut.z * 0.48,
+        sacPos.y + 0.18,
+        sacPos.z + sacOut.z * 2.35 - sacOut.x * 0.48,
+      ];
+    } else if (isDuneWeaver) {
+      const dwScenes = createDuneWeaverStudioScenes();
+      slotObjects.push(dwScenes.camoDenSlot, dwScenes.ambushSlot, dwScenes.orthoSpiderSlot);
+    } else if (isStalkStrider) {
+      const dormantRig = createStalkStriderMesh({ pose: 'dormant', includeScaleRunner: true, castShadows: true });
+      const alertedRig = createStalkStriderMesh({ pose: 'alerted', castShadows: true });
+      const compGroup = createStalkStriderStudioComparisonGroup();
+      slotObjects.push(dormantRig.root, alertedRig.root, compGroup);
+
+      // Compute exact world-space macro camera framing for Panel 04 (Open Blossom Head) & Panel 05 (Unobstructed Flexed Bamboo Knee Joint)
+      alertedRig.root.updateMatrixWorld(true);
+      const corePos = alertedRig.coreGroup.getWorldPosition(new THREE.Vector3());
+      const kneePos = alertedRig.legs[1].kneePivot.getWorldPosition(new THREE.Vector3());
+      views[3].lookAtOverride = [corePos.x, corePos.y + 0.06, corePos.z + 0.3];
+      views[3].camPosOverride = [corePos.x + 0.22, corePos.y + 0.7, corePos.z + 8.3];
+      views[4].lookAtOverride = [kneePos.x - 0.12, kneePos.y - 0.14, kneePos.z];
+      views[4].camPosOverride = [kneePos.x + 0.18, kneePos.y + 0.04, kneePos.z + 2.25];
+    } else if (propKind === 'train_track') {
       const groundObj = this.createMaglevTrackMesh({ variant: 'ground', length: 8.0, castShadows: true });
       const viaductObj = this.createMaglevTrackMesh({ variant: 'viaduct', castShadows: true });
       const fitObj = this.createMaglevTrackMesh({ variant: 'fit_check', length: 14.0, castShadows: true });
@@ -36290,29 +37717,38 @@ export class WorldRenderer {
       grid.position.set(viewCenter.x, 0.0, viewCenter.z);
 
       const azRad = (v.azDeg * Math.PI) / 180;
+      const lightCenterX = v.lookAtOverride ? v.lookAtOverride[0] : viewCenter.x;
+      const lightCenterY = v.lookAtOverride ? v.lookAtOverride[1] : viewCenter.y;
+      const lightCenterZ = v.lookAtOverride ? v.lookAtOverride[2] : viewCenter.z;
       const lightDist = Math.max(6, viewMaxDim * 1.4);
-      keyLight.position.set(viewCenter.x + Math.sin(azRad + 0.6) * lightDist, viewCenter.y + lightDist * 1.15, viewCenter.z + Math.cos(azRad + 0.6) * lightDist);
-      fillLight.position.set(viewCenter.x + Math.sin(azRad - 0.9) * lightDist, viewCenter.y + lightDist * 0.55, viewCenter.z + Math.cos(azRad - 0.9) * lightDist);
-      rimLight.position.set(viewCenter.x + Math.sin(azRad - 2.6) * lightDist, viewCenter.y + lightDist * 0.65, viewCenter.z + Math.cos(azRad - 2.6) * lightDist);
+      keyLight.position.set(lightCenterX + Math.sin(azRad + 0.6) * lightDist, lightCenterY + lightDist * 1.15, lightCenterZ + Math.cos(azRad + 0.6) * lightDist);
+      fillLight.position.set(lightCenterX + Math.sin(azRad - 0.9) * lightDist, lightCenterY + lightDist * 0.55, lightCenterZ + Math.cos(azRad - 0.9) * lightDist);
+      rimLight.position.set(lightCenterX + Math.sin(azRad - 2.6) * lightDist, lightCenterY + lightDist * 0.65, lightCenterZ + Math.cos(azRad - 2.6) * lightDist);
 
       const dist = viewMaxDim * v.zoom;
-      if (v.label === 'TOP' || v.label.includes('TOP-DOWN')) {
-        if (isTrain) {
-          cam.up.set(1, 0, 0);
-          cam.position.set(viewCenter.x, viewCenter.y + dist * 1.42, viewCenter.z + 0.02);
+      if (v.camPosOverride && v.lookAtOverride) {
+        cam.up.set(0, 1, 0);
+        cam.position.set(v.camPosOverride[0], v.camPosOverride[1], v.camPosOverride[2]);
+        cam.lookAt(v.lookAtOverride[0], v.lookAtOverride[1], v.lookAtOverride[2]);
+      } else {
+        if (v.label === 'TOP' || v.label.includes('TOP-DOWN')) {
+          if (isTrain) {
+            cam.up.set(1, 0, 0);
+            cam.position.set(viewCenter.x, viewCenter.y + dist * 1.42, viewCenter.z + 0.02);
+          } else {
+            cam.up.set(0, 1, 0);
+            cam.position.set(viewCenter.x, viewCenter.y + dist * 1.48, viewCenter.z + 0.34);
+          }
         } else {
           cam.up.set(0, 1, 0);
-          cam.position.set(viewCenter.x, viewCenter.y + dist * 1.48, viewCenter.z + 0.34);
+          cam.position.set(
+            viewCenter.x + Math.sin(azRad) * dist * 1.15,
+            viewCenter.y + dist * v.elev,
+            viewCenter.z + Math.cos(azRad) * dist * 1.15
+          );
         }
-      } else {
-        cam.up.set(0, 1, 0);
-        cam.position.set(
-          viewCenter.x + Math.sin(azRad) * dist * 1.15,
-          viewCenter.y + dist * v.elev,
-          viewCenter.z + Math.cos(azRad) * dist * 1.15
-        );
+        cam.lookAt(viewCenter.x, viewCenter.y * 0.96, viewCenter.z);
       }
-      cam.lookAt(viewCenter.x, viewCenter.y * 0.96, viewCenter.z);
 
       this.renderer.setRenderTarget(rt);
       this.renderer.clear();
@@ -36356,6 +37792,18 @@ export class WorldRenderer {
     const targets: THREE.Object3D[] = [];
     for (const entry of this.enemyMeshes.values()) {
       if (entry.group.visible) targets.push(entry.group);
+    }
+    for (const entry of this.stalkStriderMeshes.values()) {
+      if (entry.rig.root.visible) targets.push(entry.rig.root);
+    }
+    for (const entry of this.duneWeaverMeshes.values()) {
+      if (entry.rig.root.visible) targets.push(entry.rig.root);
+      if (entry.denRig.root.visible && entry.lastMode === 'hidden_peek') {
+        targets.push(entry.denRig.doorLidGroup);
+      }
+    }
+    for (const entry of this.tetherUrchinMeshes.values()) {
+      if (entry.rig.root.visible) targets.push(entry.rig.root);
     }
     const hits = raycaster.intersectObjects(targets, true);
     raycaster.far = prevFar;
@@ -36711,8 +38159,18 @@ export class WorldRenderer {
     let enemyLocalHitOffset: THREE.Vector3 | undefined;
     if (opts.stickEnemyId) {
       const entry = this.enemyMeshes.get(opts.stickEnemyId);
+      const stalkerEntry = !entry ? this.stalkStriderMeshes.get(opts.stickEnemyId) : undefined;
+      const weaverEntry = !entry && !stalkerEntry ? this.duneWeaverMeshes.get(opts.stickEnemyId) : undefined;
+      const urchinEntry =
+        !entry && !stalkerEntry && !weaverEntry ? this.tetherUrchinMeshes.get(opts.stickEnemyId) : undefined;
       if (entry) {
         enemyLocalHitOffset = end.clone().sub(entry.group.position);
+      } else if (stalkerEntry) {
+        enemyLocalHitOffset = end.clone().sub(stalkerEntry.rig.root.position);
+      } else if (weaverEntry) {
+        enemyLocalHitOffset = end.clone().sub(weaverEntry.rig.root.position);
+      } else if (urchinEntry) {
+        enemyLocalHitOffset = end.clone().sub(urchinEntry.rig.root.position);
       }
     }
 
@@ -36758,10 +38216,23 @@ export class WorldRenderer {
         s.flightAge += dt;
         const u = Math.min(1, s.flightAge / s.flightDuration);
 
-        // Track live enemy movement during flight so the spike impales right into the moving body
+        // Track live enemy, Stalk-Strider, or Dune-Weaver movement during flight so the spike impales right into the moving body
         const enemyEntry = s.stickEnemyId ? this.enemyMeshes.get(s.stickEnemyId) : undefined;
+        const stalkerEntry = !enemyEntry && s.stickEnemyId ? this.stalkStriderMeshes.get(s.stickEnemyId) : undefined;
+        const weaverEntry =
+          !enemyEntry && !stalkerEntry && s.stickEnemyId ? this.duneWeaverMeshes.get(s.stickEnemyId) : undefined;
+        const urchinEntry =
+          !enemyEntry && !stalkerEntry && !weaverEntry && s.stickEnemyId
+            ? this.tetherUrchinMeshes.get(s.stickEnemyId)
+            : undefined;
         if (enemyEntry && s.enemyLocalHitOffset) {
           tmpTarget.copy(enemyEntry.group.position).add(s.enemyLocalHitOffset);
+        } else if (stalkerEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(stalkerEntry.rig.root.position).add(s.enemyLocalHitOffset);
+        } else if (weaverEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(weaverEntry.rig.root.position).add(s.enemyLocalHitOffset);
+        } else if (urchinEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(urchinEntry.rig.root.position).add(s.enemyLocalHitOffset);
         } else {
           tmpTarget.copy(s.end);
         }
@@ -36790,10 +38261,19 @@ export class WorldRenderer {
           // Metallic impact spark burst right on impalement
           this.spawnImpactSparks(tmpTarget, s.stickEnemyId ? '#facc15' : '#fb923c', s.stickEnemyId ? 8 : 5);
 
-          // If it hit a living enemy, reparent into their animated bodyPivot so the spike sticks & moves with them!
+          // If it hit a living enemy, Stalk-Strider, or Dune-Weaver, reparent into their animated body so the spike sticks & moves with them!
           if (enemyEntry) {
             enemyEntry.group.updateMatrixWorld(true);
             enemyEntry.bodyPivot.attach(s.mesh);
+          } else if (stalkerEntry) {
+            stalkerEntry.rig.root.updateMatrixWorld(true);
+            stalkerEntry.rig.bodyRoot.attach(s.mesh);
+          } else if (weaverEntry && weaverEntry.rig.root.visible) {
+            weaverEntry.rig.root.updateMatrixWorld(true);
+            weaverEntry.rig.bodyRoot.attach(s.mesh);
+          } else if (urchinEntry && urchinEntry.rig.root.visible) {
+            urchinEntry.rig.root.updateMatrixWorld(true);
+            urchinEntry.rig.bodyPivot.attach(s.mesh);
           }
 
           s.baseQuat = s.mesh.quaternion.clone();
@@ -36804,8 +38284,14 @@ export class WorldRenderer {
         // Stuck in terrain, building, structure, tree, or enemy torso
         s.stuckAge += dt;
 
-        // If impaled in an enemy that has since been destroyed/despawned, clean up record
-        if (s.stickEnemyId && !this.enemyMeshes.has(s.stickEnemyId)) {
+        // If impaled in an enemy, Stalk-Strider, or Dune-Weaver that has since been destroyed/despawned, clean up record
+        if (
+          s.stickEnemyId &&
+          !this.enemyMeshes.has(s.stickEnemyId) &&
+          !this.stalkStriderMeshes.has(s.stickEnemyId) &&
+          !this.duneWeaverMeshes.has(s.stickEnemyId) &&
+          !this.tetherUrchinMeshes.has(s.stickEnemyId)
+        ) {
           if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
           this.activeSpikes.splice(i, 1);
           continue;
@@ -37211,6 +38697,15 @@ export class WorldRenderer {
         entry.renderY = e.y;
         entry.renderZ = e.z;
         entry.renderYaw = e.yaw;
+        if (entry.uescAnimState) {
+          entry.uescAnimState.lowerYaw = e.yaw;
+          entry.uescAnimState.initializedYaw = true;
+        }
+        if (entry.uescHeavyAnimState) {
+          entry.uescHeavyAnimState.lowerYaw = e.yaw;
+          entry.uescHeavyAnimState.initializedYaw = true;
+        }
+        entry.prevShieldHp = e.shieldHp ?? e.maxShieldHp ?? 0;
         entry.lastRenderedShotTick = e.lastShotTick;
         this.scene.add(entry.group);
         this.enemyMeshes.set(id, entry);
@@ -37226,6 +38721,14 @@ export class WorldRenderer {
         entry.renderY = e.y;
         entry.renderZ = e.z;
         entry.renderYaw = e.yaw;
+        if (entry.uescAnimState) {
+          entry.uescAnimState.lowerYaw = e.yaw;
+          entry.uescAnimState.initializedYaw = true;
+        }
+        if (entry.uescHeavyAnimState) {
+          entry.uescHeavyAnimState.lowerYaw = e.yaw;
+          entry.uescHeavyAnimState.initializedYaw = true;
+        }
       } else {
         entry.renderX += (e.x - entry.renderX) * posFollow;
         entry.renderY += (e.y - entry.renderY) * posFollow;
@@ -37251,9 +38754,25 @@ export class WorldRenderer {
       entry.moveBlend += (targetBlend - entry.moveBlend) * blendFollow;
 
       const cullCenterY =
-        e.kind === 'apex_mech' ? 1.9 : e.kind === 'siege_walker' ? 1.4 : e.kind === 'trooper' ? 1.1 : 0.6;
+        e.kind === 'apex_mech'
+          ? 1.9
+          : e.kind === 'siege_walker'
+            ? 1.4
+            : e.kind === 'heavy_trooper'
+              ? 1.35
+              : e.kind === 'trooper'
+                ? 1.1
+                : 0.6;
       const cullRadius =
-        e.kind === 'apex_mech' ? 3.6 : e.kind === 'siege_walker' ? 2.8 : e.kind === 'trooper' ? 2.2 : 1.5;
+        e.kind === 'apex_mech'
+          ? 3.6
+          : e.kind === 'siege_walker'
+            ? 2.8
+            : e.kind === 'heavy_trooper'
+              ? 2.65
+              : e.kind === 'trooper'
+                ? 2.2
+                : 1.5;
       this.floraSphere.set(new THREE.Vector3(entry.renderX, entry.renderY + cullCenterY, entry.renderZ), cullRadius);
       entry.group.visible = frustum.intersectsSphere(this.floraSphere);
       if (!entry.group.visible) continue;
@@ -37264,7 +38783,9 @@ export class WorldRenderer {
 
       // 3-Stage Marathon Eye Sigil Color + Anamorphic Lens Flare (SB-05 Amber/Orange, AM-08 Electric Cyan, other allies Bio-Teal/Acid-Lime!)
       const isFriendly = teamId === 'player';
-      if (isStunned) {
+      if ((entry.uescTrooperRig && entry.uescAnimState) || (entry.uescHeavyRig && entry.uescHeavyAnimState)) {
+        // Driven directly inside `applyUescTrooperLiveState` / `applyUescHeavyTrooperLiveState` below!
+      } else if (isStunned) {
         entry.eyeMat.color.set(shockStep % 2 === 0 ? '#67e8f9' : '#f0abfc');
         if (entry.flareMesh) entry.flareMesh.visible = false;
       } else if (isFriendly) {
@@ -37355,7 +38876,128 @@ export class WorldRenderer {
         const fgRig = entry.forgeGuardRig;
         const sgRig = entry.siegeWalkerRig;
         const amRig = entry.apexMechRig;
-        if (isStunned) {
+        const utRig = entry.uescTrooperRig;
+        const utAnim = entry.uescAnimState;
+        const hvyRig = entry.uescHeavyRig;
+        const hvyAnim = entry.uescHeavyAnimState;
+        const justFiredShot =
+          e.lastShotTick > entry.lastRenderedShotTick &&
+          e.lastShotTargetX !== undefined &&
+          e.lastShotTargetY !== undefined &&
+          e.lastShotTargetZ !== undefined;
+
+        if ((utRig && utAnim) || (hvyRig && hvyAnim)) {
+          // Resolve active combat/suspicious target coordinates so the UESC torso (+ shield!) rotates directly to face the player!
+          let targetX = entry.renderX + Math.sin(e.yaw) * 12;
+          let targetY = entry.renderY + (hvyRig ? 1.55 : 1.48);
+          let targetZ = entry.renderZ + Math.cos(e.yaw) * 12;
+          let hasTarget = false;
+
+          if (
+            e.lastShotTargetX !== undefined &&
+            e.lastShotTargetZ !== undefined &&
+            state.tick - e.lastShotTick <= 50
+          ) {
+            targetX = e.lastShotTargetX;
+            targetY = e.lastShotTargetY ?? entry.renderY + (hvyRig ? 1.55 : 1.48);
+            targetZ = e.lastShotTargetZ;
+            hasTarget = true;
+          } else if (e.alertState !== 'neutral') {
+            let bestDist = 38;
+            for (const p of Object.values(state.players)) {
+              if (p.hp <= 0 || (p.teamId ?? 'player') === teamId) continue;
+              const d = Math.hypot(p.x - entry.renderX, p.z - entry.renderZ);
+              if (d < bestDist) {
+                bestDist = d;
+                targetX = p.x;
+                targetY = p.y + 1.42;
+                targetZ = p.z;
+                hasTarget = true;
+              }
+            }
+            if (!hasTarget) {
+              let bestUnitDist = 34;
+              for (const other of Object.values(state.enemies)) {
+                if (other.hp <= 0 || getUnitTeam(other) === teamId) continue;
+                const d = Math.hypot(other.x - entry.renderX, other.z - entry.renderZ);
+                if (d < bestUnitDist) {
+                  bestUnitDist = d;
+                  targetX = other.x;
+                  targetY = other.y + 1.25;
+                  targetZ = other.z;
+                  hasTarget = true;
+                }
+              }
+            }
+          }
+
+          const vx = snapDist > 6 ? 0 : (entry.renderX - prevRenderX) / safeDt;
+          const vz = snapDist > 6 ? 0 : (entry.renderZ - prevRenderZ) / safeDt;
+
+          if (hvyRig && hvyAnim) {
+            const maxShd = Math.max(1, e.maxShieldHp ?? 180);
+            const curShd = Math.max(0, e.shieldHp ?? maxShd);
+            const shieldHealth01 = curShd / maxShd;
+            const prevShd = entry.prevShieldHp ?? curShd;
+            const shieldJustHit = (e.shieldHitFlash ?? 0) > 0.14 || curShd < prevShd - 0.5;
+            if (curShd < prevShd - 0.5) {
+              const sparkCol = shieldHealth01 > 0.68 ? '#67d8ff' : shieldHealth01 > 0.28 ? '#f472b6' : '#ff2a4d';
+              const sPos = hvyRig.energyShieldGroup.getWorldPosition(new THREE.Vector3());
+              this.spawnImpactSparks(sPos, sparkCol, curShd <= 0 ? 18 : 8);
+            }
+            entry.prevShieldHp = curShd;
+
+            applyUescHeavyTrooperLiveState(hvyRig, hvyAnim, {
+              dt: safeDt,
+              timeSec,
+              vx,
+              vz,
+              simYaw: e.yaw,
+              renderX: entry.renderX,
+              renderY: entry.renderY,
+              renderZ: entry.renderZ,
+              targetX,
+              targetY,
+              targetZ,
+              hasTarget,
+              alertState: e.alertState,
+              perception: e.perception,
+              shieldHealth01,
+              shieldJustHit,
+              isStunned,
+              hitFlash: e.hitFlash,
+              justFired: justFiredShot,
+              phaseSeed: entry.phaseSeed,
+            });
+            entry.group.rotation.y = hvyAnim.lowerYaw;
+          } else if (utRig && utAnim) {
+            applyUescTrooperLiveState(utRig, utAnim, {
+              dt: safeDt,
+              timeSec,
+              vx,
+              vz,
+              simYaw: e.yaw,
+              renderX: entry.renderX,
+              renderY: entry.renderY,
+              renderZ: entry.renderZ,
+              targetX,
+              targetY,
+              targetZ,
+              hasTarget,
+              alertState: e.alertState,
+              perception: e.perception,
+              isStunned,
+              hitFlash: e.hitFlash,
+              justFired: justFiredShot,
+              phaseSeed: entry.phaseSeed,
+            });
+            // Decouple lower-body march/planted footing from upper-torso target tracking!
+            entry.group.rotation.y = utAnim.lowerYaw;
+          }
+          if (justFiredShot) {
+            entry.group.updateMatrixWorld(true);
+          }
+        } else if (isStunned) {
           // Electrical stun convulsion: crouched rigid posture + rapid high-frequency electrocution twitch!
           const jx = Math.sin(timeSec * 62 + entry.phaseSeed) * 0.04;
           const jz = Math.cos(timeSec * 54 + entry.phaseSeed * 2) * 0.035;
@@ -37789,10 +39431,15 @@ export class WorldRenderer {
                 ? isFriendly
                   ? '#f97316'
                   : '#ff2244'
-                : isFriendly
-                  ? '#15d4b6'
-                  : '#ff2255';
-          const shotThick = e.kind === 'apex_mech' ? 0.11 : e.kind === 'siege_walker' ? 0.085 : 0.055;
+                : e.kind === 'heavy_trooper'
+                  ? isFriendly
+                    ? '#38bdf8'
+                    : '#ff2a6d'
+                  : isFriendly
+                    ? '#15d4b6'
+                    : '#ff2255';
+          const shotThick =
+            e.kind === 'apex_mech' ? 0.11 : e.kind === 'siege_walker' ? 0.085 : e.kind === 'heavy_trooper' ? 0.072 : 0.055;
           this.spawnWeaponTracer(
             muzzlePos,
             new THREE.Vector3(e.lastShotTargetX, e.lastShotTargetY, e.lastShotTargetZ),
@@ -37941,8 +39588,10 @@ export class WorldRenderer {
         }
       }
 
-      // Floating compact HP bar (+ ⚡ STUNNED indicator) above damaged, stunned, alerted, or friendly units
-      const showBar = isStunned || isFriendly || e.hp < e.maxHp || e.alertState !== 'neutral';
+      // Floating compact HP bar (+ Shield Integrity bar for UESC-HVY + ⚡ STUNNED indicator)
+      const hasShieldPool = (e.maxShieldHp ?? 0) > 0;
+      const shdDamaged = hasShieldPool && (e.shieldHp ?? 0) < (e.maxShieldHp ?? 0);
+      const showBar = isStunned || isFriendly || e.hp < e.maxHp || shdDamaged || e.alertState !== 'neutral';
       entry.hpBarGroup.visible = showBar && dist < 52;
       if (entry.hpBarGroup.visible) {
         entry.hpBarGroup.lookAt(this.camera.position);
@@ -37962,6 +39611,16 @@ export class WorldRenderer {
                   ? '#facc15'
                   : '#b8e617'
         );
+        if (entry.shieldBg && entry.shieldFill && entry.shieldFillMat) {
+          entry.shieldBg.visible = hasShieldPool;
+          entry.shieldFill.visible = hasShieldPool && (e.shieldHp ?? 0) > 0.5;
+          if (hasShieldPool) {
+            const sPct = Math.max(0.001, Math.min(1, (e.shieldHp ?? 0) / Math.max(1, e.maxShieldHp ?? 180)));
+            entry.shieldFill.scale.x = sPct;
+            entry.shieldFill.position.x = -(1 - sPct) * 0.52;
+            entry.shieldFillMat.color.set(sPct > 0.68 ? '#3b82f6' : sPct > 0.28 ? '#ec4899' : '#ff1744');
+          }
+        }
         entry.stunBadge.visible = isStunned;
       }
     }
@@ -37971,13 +39630,646 @@ export class WorldRenderer {
       if (!activeIds.has(id)) {
         if (!state.enemies[id]) {
           this.spawnImpactSparks(
-            entry.group.position.clone().add(new THREE.Vector3(0, entry.kind === 'trooper' ? 1.2 : 0.45, 0)),
-            entry.kind === 'trooper' ? '#ff3366' : '#38bdf8',
-            14
+            entry.group.position.clone().add(
+              new THREE.Vector3(0, entry.kind === 'heavy_trooper' ? 1.45 : entry.kind === 'trooper' ? 1.2 : 0.45, 0)
+            ),
+            entry.kind === 'heavy_trooper' || entry.kind === 'trooper' ? '#ff3366' : '#38bdf8',
+            entry.kind === 'heavy_trooper' ? 20 : 14
           );
         }
         this.scene.remove(entry.group);
         this.enemyMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Streams, animates, and plays spatial SFX/VFX for wild Red Bamboo Forest Stalk-Striders ("BIO-07").
+   * Dormant specimens stay 100% stealthy (no HP bar until damaged) and blend directly into Red Bamboo clumps.
+   */
+  private syncStalkStriders(state: WorldState, timeSec: number, dt: number, frustum: THREE.Frustum): void {
+    const striders = state.stalkStriders;
+    const activeIds = new Set<string>();
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const posFollow = 1 - Math.exp(-12 * safeDt);
+    const yawFollow = 1 - Math.exp(-10 * safeDt);
+    const walkFollow = 1 - Math.exp(-12 * safeDt);
+    const camPos = this.camera.position;
+
+    if (striders) {
+      for (const [id, s] of Object.entries(striders)) {
+        const distToCam = Math.hypot(s.x - camPos.x, s.z - camPos.z);
+        if (distToCam > 185) continue;
+        activeIds.add(id);
+
+        let entry = this.stalkStriderMeshes.get(id);
+        if (!entry) {
+          const rig = createStalkStriderMesh({ pose: 'dormant', castShadows: true });
+          rig.root.userData.enemyId = id;
+          rig.root.userData.isStalkStrider = true;
+          rig.root.position.set(s.x, s.y, s.z);
+          rig.root.rotation.y = s.yaw;
+
+          // Stealth Marathon HP bar — hidden until the Runner damages the Stalk-Strider!
+          const hpGroup = new THREE.Group();
+          hpGroup.position.set(0, 1.85, 0);
+          hpGroup.visible = false;
+          const hpBg = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.5, 0.14),
+            new THREE.MeshBasicMaterial({ color: '#10151c', side: THREE.DoubleSide })
+          );
+          hpGroup.add(hpBg);
+          const hpMat = new THREE.MeshBasicMaterial({ color: '#b8e617', side: THREE.DoubleSide });
+          const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.09), hpMat);
+          hpFill.position.z = 0.006;
+          hpGroup.add(hpFill);
+          rig.bodyRoot.add(hpGroup);
+
+          this.scene.add(rig.root);
+          entry = {
+            rig,
+            hpGroup,
+            hpFill,
+            hpMat,
+            smoothX: s.x,
+            smoothY: s.y,
+            smoothZ: s.z,
+            smoothYaw: s.yaw,
+            smoothWalkBlend: 0,
+            lastMode: s.mode,
+            lastStepHalf: Math.floor(s.walkPhase * 2),
+            attackVfxFired: false,
+          };
+          this.stalkStriderMeshes.set(id, entry);
+        }
+
+        // Smooth world position & facing yaw
+        entry.smoothX += (s.x - entry.smoothX) * posFollow;
+        entry.smoothY += (s.y - entry.smoothY) * posFollow;
+        entry.smoothZ += (s.z - entry.smoothZ) * posFollow;
+        let yawDiff = s.yaw - entry.smoothYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        entry.smoothYaw += yawDiff * yawFollow;
+
+        entry.rig.root.position.set(entry.smoothX, entry.smoothY, entry.smoothZ);
+        entry.rig.root.rotation.y = entry.smoothYaw;
+
+        // Frustum cull with generous bounding sphere covering tall 10.7m dormant bamboo + splayed alerted legs
+        this.stalkerCullSphere.center.set(entry.smoothX, entry.smoothY + 5.0, entry.smoothZ);
+        this.stalkerCullSphere.radius = 8.5;
+        const visible = frustum.intersectsSphere(this.stalkerCullSphere);
+        entry.rig.root.visible = visible;
+
+        // Spatial audio & organic VFX on state transitions
+        if (entry.lastMode !== s.mode) {
+          if (s.mode === 'waking' && (entry.lastMode === 'dormant' || entry.lastMode === 'retracting')) {
+            audioEngine.play3D('sfx_enemy_suspicious', s.x, s.y + 5.0, s.z, { rate: 0.6, volume: 0.3 });
+          }
+          if (s.mode === 'attacking') {
+            entry.attackVfxFired = false;
+            audioEngine.play3D('sfx_spider_lunge', s.x, s.y + 4.2, s.z, { rate: 0.78, volume: 0.9 });
+          }
+          entry.lastMode = s.mode;
+        }
+
+        // Subtle creeping bamboo step audio while stalking unseen
+        const curStepHalf = Math.floor(s.walkPhase * 2);
+        if (s.mode === 'stalking' && curStepHalf !== entry.lastStepHalf) {
+          entry.lastStepHalf = curStepHalf;
+          audioEngine.play3D('sfx_mech_footstep', s.x, s.y + 0.5, s.z, { rate: 0.86, volume: 0.36 });
+        }
+
+        // Acid-Lime & Crimson spore strike burst on lunge impact peak
+        if (s.mode === 'attacking' && s.attackAnimProgress >= 0.42 && !entry.attackVfxFired) {
+          entry.attackVfxFired = true;
+          const lungePos = new THREE.Vector3(
+            entry.smoothX + Math.sin(entry.smoothYaw) * 2.1,
+            entry.smoothY + 3.6,
+            entry.smoothZ + Math.cos(entry.smoothYaw) * 2.1
+          );
+          this.spawnImpactSparks(lungePos, '#b8e617', 10);
+          this.spawnImpactSparks(lungePos, '#e62442', 8);
+        }
+
+        if (!visible) continue;
+
+        const targetWalkBlend = s.mode === 'stalking' ? 1.0 : 0.0;
+        entry.smoothWalkBlend += (targetWalkBlend - entry.smoothWalkBlend) * walkFollow;
+
+        applyStalkStriderLiveState(entry.rig, {
+          mode: s.mode,
+          transformProgress: s.transformProgress,
+          walkPhase: s.walkPhase,
+          walkBlend: entry.smoothWalkBlend,
+          attackAnimProgress: s.attackAnimProgress,
+          timeSec: timeSec + (id.charCodeAt(id.length - 1) || 0) * 0.37,
+          stunTimer: s.stunTimer,
+          observedByPlayer: s.observedByPlayer,
+        });
+
+        // Hit flash pulse on core & inner petals
+        if (s.hitFlash > 0) {
+          entry.rig.coreGlowMat.emissiveIntensity = Math.max(entry.rig.coreGlowMat.emissiveIntensity, 2.2);
+          entry.rig.petalInnerMat.emissiveIntensity = Math.max(entry.rig.petalInnerMat.emissiveIntensity, 1.5);
+        }
+
+        // Floating damaged-only HP bar facing camera
+        if (s.hp < s.maxHp && distToCam < 65) {
+          entry.hpGroup.visible = true;
+          entry.hpGroup.lookAt(camPos);
+          const frac = Math.max(0.02, s.hp / Math.max(1, s.maxHp));
+          entry.hpFill.scale.x = frac;
+          entry.hpFill.position.x = -0.71 * (1 - frac);
+          entry.hpMat.color.set(frac > 0.5 ? '#b8e617' : frac > 0.25 ? '#ff6a13' : '#e02446');
+        } else {
+          entry.hpGroup.visible = false;
+        }
+      }
+    }
+
+    // Cleanup neutralized or far-away Stalk-Striders (with Acid-Lime + Crimson spore burst on kill!)
+    for (const [id, entry] of this.stalkStriderMeshes) {
+      if (!activeIds.has(id)) {
+        if (!striders || !striders[id]) {
+          const burstPos = entry.rig.root.position.clone().add(new THREE.Vector3(0, 4.2, 0));
+          this.spawnImpactSparks(burstPos, '#b8e617', 16);
+          this.spawnImpactSparks(burstPos, '#e62442', 14);
+        }
+        this.scene.remove(entry.rig.root);
+        this.stalkStriderMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Streams, frustum-culls, and animates wild Desert Dune-Weavers (`DW-097-X` // `BIO-08`) and their
+   * biome-adapted camouflaged trapdoor dens + terrain-conforming Bio-Teal detection web-tendrils.
+   */
+  private syncDuneWeavers(
+    state: WorldState,
+    localPlayerId: string,
+    timeSec: number,
+    dt: number,
+    frustum: THREE.Frustum
+  ): void {
+    // 0. Sync 3D sticky Bio-Teal silk snare anchored around local Runner's boots while webbed
+    const localPlayer = state.players[localPlayerId];
+    const nowWebbed = Boolean(localPlayer && (localPlayer.webbedTimer ?? 0) > 0);
+    if (nowWebbed && localPlayer) {
+      if (!this.playerWebSnareGroup) {
+        const g = new THREE.Group();
+        const silkMat = new THREE.MeshStandardMaterial({
+          color: '#d8fff9',
+          emissive: new THREE.Color('#18d8c0'),
+          emissiveIntensity: 1.5,
+          transparent: true,
+          opacity: 0.84,
+          roughness: 0.2,
+        });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.024, 6, 20), silkMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.28;
+        g.add(ring);
+        const upperRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.016, 6, 18), silkMat);
+        upperRing.rotation.x = Math.PI / 2;
+        upperRing.position.y = 0.62;
+        g.add(upperRing);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + 0.25;
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(Math.cos(a) * 0.44, 0.56, Math.sin(a) * 0.44),
+            new THREE.Vector3(Math.cos(a) * 0.92, 0.22, Math.sin(a) * 0.92),
+            new THREE.Vector3(Math.cos(a) * 1.65, 0.02, Math.sin(a) * 1.65),
+          ]);
+          g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 6, 0.014, 5, false), silkMat));
+        }
+        this.scene.add(g);
+        this.playerWebSnareGroup = g;
+        this.playerWebSnareMat = silkMat;
+      }
+      this.playerWebSnareGroup.visible = true;
+      this.playerWebSnareGroup.position.set(localPlayer.x, localPlayer.y - 1.7 + 0.04, localPlayer.z);
+      if (this.playerWebSnareMat) {
+        this.playerWebSnareMat.emissiveIntensity = 1.25 + 0.55 * Math.sin(timeSec * 14);
+      }
+      if (!this.prevLocalPlayerWebbed) {
+        const feetPos = new THREE.Vector3(localPlayer.x, localPlayer.y - 1.35, localPlayer.z);
+        this.spawnImpactSparks(feetPos, '#18d8c0', 14);
+        this.spawnImpactSparks(feetPos, '#e8fffb', 10);
+        audioEngine.play3D('sfx_spider_lunge', localPlayer.x, localPlayer.y - 1.0, localPlayer.z, {
+          rate: 1.55,
+          volume: 0.72,
+        });
+        audioEngine.play3D('sfx_enemy_suspicious', localPlayer.x, localPlayer.y - 0.8, localPlayer.z, {
+          rate: 1.35,
+          volume: 0.45,
+        });
+      }
+    } else {
+      if (this.playerWebSnareGroup) {
+        this.playerWebSnareGroup.visible = false;
+      }
+      if (this.prevLocalPlayerWebbed && localPlayer) {
+        const feetPos = new THREE.Vector3(localPlayer.x, localPlayer.y - 1.35, localPlayer.z);
+        this.spawnImpactSparks(feetPos, '#e8fffb', 10);
+        this.spawnImpactSparks(feetPos, '#18d8c0', 8);
+      }
+    }
+    this.prevLocalPlayerWebbed = nowWebbed;
+
+    const weavers = state.duneWeavers;
+    const activeIds = new Set<string>();
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const posFollow = 1 - Math.exp(-14 * safeDt);
+    const yawFollow = 1 - Math.exp(-12 * safeDt);
+    const camPos = this.camera.position;
+
+    if (weavers) {
+      for (const [id, w] of Object.entries(weavers)) {
+        const distSpider = Math.hypot(w.x - camPos.x, w.z - camPos.z);
+        const distDen = Math.hypot(w.homeX - camPos.x, w.homeZ - camPos.z);
+        const minDist = Math.min(distSpider, distDen);
+        if (minDist > 175) continue;
+        activeIds.add(id);
+
+        let entry = this.duneWeaverMeshes.get(id);
+        if (!entry) {
+          const cosY = Math.cos(w.denYaw);
+          const sinY = Math.sin(w.denYaw);
+          const sampleLocalHeight = (lx: number, lz: number): number => {
+            const wx = w.homeX + lx * cosY + lz * sinY;
+            const wz = w.homeZ - lx * sinY + lz * cosY;
+            return getTerrainHeight(wx, wz) - w.homeY;
+          };
+
+          const denRig = createDuneWeaverDenMesh({
+            studioCutout: false,
+            variant: w.variant,
+            doorOpen01: 0.14,
+            showPeekingEyes: true,
+            castShadows: true,
+            sampleLocalHeight,
+          });
+          denRig.root.position.set(w.homeX, w.homeY, w.homeZ);
+          denRig.root.rotation.y = w.denYaw;
+          denRig.doorLidGroup.userData.enemyId = id;
+          denRig.doorLidGroup.userData.isDuneWeaverDen = true;
+          this.scene.add(denRig.root);
+
+          const rig = createDuneWeaverMesh({ pose: 'standing', variant: w.variant, castShadows: true });
+          rig.root.userData.enemyId = id;
+          rig.root.userData.isDuneWeaver = true;
+          rig.root.position.set(w.x, w.y, w.z);
+          rig.root.rotation.y = w.yaw;
+
+          // Stealth damaged-only Marathon HP bar
+          const hpGroup = new THREE.Group();
+          hpGroup.position.set(0, 1.45, 0);
+          hpGroup.visible = false;
+          const hpBg = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.5, 0.14),
+            new THREE.MeshBasicMaterial({ color: '#10151c', side: THREE.DoubleSide })
+          );
+          hpGroup.add(hpBg);
+          const hpMat = new THREE.MeshBasicMaterial({ color: '#b8e617', side: THREE.DoubleSide });
+          const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.09), hpMat);
+          hpFill.position.z = 0.006;
+          hpGroup.add(hpFill);
+          rig.bodyRoot.add(hpGroup);
+
+          this.scene.add(rig.root);
+
+          entry = {
+            rig,
+            denRig,
+            hpGroup,
+            hpFill,
+            hpMat,
+            smoothX: w.x,
+            smoothY: w.y,
+            smoothZ: w.z,
+            smoothYaw: w.yaw,
+            lastMode: w.mode,
+            lastStepHalf: Math.floor(w.walkPhase * 2),
+            attackVfxMask: 0,
+          };
+          this.duneWeaverMeshes.set(id, entry);
+        }
+
+        // Smooth spider world position & yaw
+        entry.smoothX += (w.x - entry.smoothX) * posFollow;
+        entry.smoothY += (w.y - entry.smoothY) * posFollow;
+        entry.smoothZ += (w.z - entry.smoothZ) * posFollow;
+        let yawDiff = w.yaw - entry.smoothYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        entry.smoothYaw += yawDiff * yawFollow;
+
+        // Frustum cull den (radius 7.5m covering 12 radial tendrils) and spider body (radius 3.5m)
+        this.duneWeaverCullSphere.center.set(w.homeX, w.homeY + 0.6, w.homeZ);
+        this.duneWeaverCullSphere.radius = 7.5;
+        const denVisible = frustum.intersectsSphere(this.duneWeaverCullSphere);
+        entry.denRig.root.visible = denVisible;
+
+        this.duneWeaverCullSphere.center.set(entry.smoothX, entry.smoothY + 1.0, entry.smoothZ);
+        this.duneWeaverCullSphere.radius = 3.5;
+        const spiderFrustumVisible = frustum.intersectsSphere(this.duneWeaverCullSphere);
+
+        // Spatial 3D audio & desert VFX on state transitions
+        if (entry.lastMode !== w.mode) {
+          if (w.mode === 'erupting') {
+            audioEngine.play3D('sfx_enemy_suspicious', w.homeX, w.homeY + 0.6, w.homeZ, { rate: 1.25, volume: 0.6 });
+            audioEngine.play3D('sfx_spider_lunge', w.homeX, w.homeY + 0.8, w.homeZ, { rate: 0.92, volume: 0.95 });
+            const burstPos = new THREE.Vector3(w.homeX, w.homeY + 0.55, w.homeZ);
+            this.spawnImpactSparks(burstPos, '#18d8c0', 10);
+            this.spawnImpactSparks(burstPos, '#d8a068', 10);
+          } else if (w.mode === 'bite_lunge' || w.mode === 'scythe_swipe') {
+            entry.attackVfxMask = 0;
+            audioEngine.play3D('sfx_spider_lunge', w.x, w.y + 0.8, w.z, { rate: 1.08, volume: 0.85 });
+          }
+          entry.lastMode = w.mode;
+        }
+
+        // Rapid skitter footstep ticks during stalking / returning
+        const curStepHalf = Math.floor(w.walkPhase * 2);
+        if ((w.mode === 'stalking' || w.mode === 'returning') && curStepHalf !== entry.lastStepHalf) {
+          entry.lastStepHalf = curStepHalf;
+          audioEngine.play3D('sfx_mech_footstep', w.x, w.y + 0.25, w.z, { rate: 1.55, volume: 0.26 });
+        }
+
+        // Melee strike spark burst on hit frames
+        if (w.mode === 'bite_lunge' && w.animProgress >= 0.42 && (entry.attackVfxMask & 1) === 0) {
+          entry.attackVfxMask |= 1;
+          const strikePos = new THREE.Vector3(
+            entry.smoothX + Math.sin(entry.smoothYaw) * 1.6,
+            entry.smoothY + 0.85,
+            entry.smoothZ + Math.cos(entry.smoothYaw) * 1.6
+          );
+          this.spawnImpactSparks(strikePos, '#18d8c0', 10);
+          this.spawnImpactSparks(strikePos, '#ff6a13', 8);
+        } else if (w.mode === 'scythe_swipe') {
+          if (w.animProgress >= 0.26 && (entry.attackVfxMask & 1) === 0) {
+            entry.attackVfxMask |= 1;
+            const strikePos = new THREE.Vector3(
+              entry.smoothX + Math.sin(entry.smoothYaw) * 1.5,
+              entry.smoothY + 0.75,
+              entry.smoothZ + Math.cos(entry.smoothYaw) * 1.5
+            );
+            this.spawnImpactSparks(strikePos, '#ff6a13', 8);
+          }
+          if (w.animProgress >= 0.66 && (entry.attackVfxMask & 2) === 0) {
+            entry.attackVfxMask |= 2;
+            const strikePos = new THREE.Vector3(
+              entry.smoothX + Math.sin(entry.smoothYaw) * 1.5,
+              entry.smoothY + 0.75,
+              entry.smoothZ + Math.cos(entry.smoothYaw) * 1.5
+            );
+            this.spawnImpactSparks(strikePos, '#ff6a13', 8);
+          }
+        }
+
+        if (!denVisible && !spiderFrustumVisible) {
+          entry.rig.root.visible = false;
+          continue;
+        }
+
+        const phaseSeed = (id.charCodeAt(id.length - 1) || 0) * 0.41;
+
+        if (w.mode === 'hidden_peek') {
+          entry.rig.root.visible = false;
+          const tripped = w.triggeredTendrilIndex >= 0;
+          applyDuneWeaverDenPose(entry.denRig, {
+            doorOpen01: 0.14 + Math.sin(timeSec * 2.1 + phaseSeed) * 0.012,
+            tendrilAlert01: w.tendrilAlert01,
+            triggeredTendrilIndex: tripped ? w.triggeredTendrilIndex : undefined,
+            pulseWave01: tripped ? (timeSec * 2.6) % 1 : (timeSec * 0.32 + phaseSeed) % 1,
+            lidVibration: tripped ? Math.sin(timeSec * 42) * 0.016 : 0,
+            showPeekingEyes: true,
+          });
+        } else if (w.mode === 'erupting') {
+          entry.rig.root.position.set(w.homeX, w.homeY, w.homeZ);
+          entry.rig.root.rotation.y = w.animProgress < 0.72 ? w.denYaw : entry.smoothYaw;
+          const snap = updateDuneWeaverAnimation(
+            entry.rig,
+            entry.denRig,
+            'den_eruption',
+            w.animProgress,
+            timeSec + phaseSeed,
+            w.triggeredTendrilIndex >= 0 ? w.triggeredTendrilIndex : 0
+          );
+          entry.rig.root.visible = spiderFrustumVisible && snap.spiderVisible;
+        } else if (w.mode === 'retreating') {
+          entry.rig.root.position.set(w.homeX, w.homeY, w.homeZ);
+          entry.rig.root.rotation.y = entry.smoothYaw;
+          const snap = updateDuneWeaverAnimation(
+            entry.rig,
+            entry.denRig,
+            'den_retreat',
+            w.animProgress,
+            timeSec + phaseSeed
+          );
+          entry.rig.root.visible = spiderFrustumVisible && snap.spiderVisible;
+        } else {
+          // Emerged on desert sand: stalking, returning, bite_lunge, or scythe_swipe
+          entry.rig.root.position.set(entry.smoothX, entry.smoothY, entry.smoothZ);
+          entry.rig.root.rotation.y = entry.smoothYaw;
+          if (denVisible) {
+            applyDuneWeaverDenPose(entry.denRig, {
+              doorOpen01: 1.22,
+              tendrilAlert01: 0.45,
+              showPeekingEyes: false,
+            });
+          }
+          if (spiderFrustumVisible) {
+            applyDuneWeaverLiveState(entry.rig, null, {
+              mode: w.mode === 'returning' ? 'stalking' : w.mode,
+              phase01: w.animProgress,
+              movePhase: w.walkPhase,
+              idleTimeSec: timeSec + phaseSeed,
+              stunTimer: w.stunTimer,
+            });
+          }
+          entry.rig.root.visible = spiderFrustumVisible;
+        }
+
+        // Hit flash pulse on eyes & orange chitin accents
+        if (w.hitFlash > 0) {
+          entry.rig.eyeGlowMat.emissiveIntensity = 3.2;
+          entry.rig.orangeAccentMat.emissiveIntensity = 1.45;
+        } else {
+          entry.rig.orangeAccentMat.emissiveIntensity = 0.22;
+        }
+
+        // Floating damaged-only HP bar facing camera
+        if (entry.rig.root.visible && w.hp < w.maxHp && distSpider < 65) {
+          entry.hpGroup.visible = true;
+          entry.hpGroup.lookAt(camPos);
+          const frac = Math.max(0.02, w.hp / Math.max(1, w.maxHp));
+          entry.hpFill.scale.x = frac;
+          entry.hpFill.position.x = -0.71 * (1 - frac);
+          entry.hpMat.color.set(frac > 0.5 ? '#b8e617' : frac > 0.25 ? '#ff6a13' : '#e02446');
+        } else {
+          entry.hpGroup.visible = false;
+        }
+      }
+    }
+
+    // Cleanup neutralized or far-away Dune-Weavers (with Bio-Teal & Safety-Orange burst on kill!)
+    for (const [id, entry] of this.duneWeaverMeshes) {
+      if (!activeIds.has(id)) {
+        if (!weavers || !weavers[id]) {
+          const pos = entry.rig.root.visible ? entry.rig.root.position : entry.denRig.root.position;
+          const burstPos = pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+          this.spawnImpactSparks(burstPos, '#18d8c0', 16);
+          this.spawnImpactSparks(burstPos, '#ff6a13', 14);
+          audioEngine.play3D('sfx_enemy_death', burstPos.x, burstPos.y, burstPos.z, { rate: 1.05, volume: 0.85 });
+        }
+        this.scene.remove(entry.rig.root);
+        this.scene.remove(entry.denRig.root);
+        this.duneWeaverMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Streams, frustum-culls, and animates wild still-water & ocean Tether-Urchins (`BIO-11B`),
+   * each built with a seabed kelp-vine tether dynamically matched to local water depth so the
+   * main urchin orb sits 100% submerged while its Bio-Teal snorkel peeks above the waterline.
+   */
+  private syncTetherUrchins(state: WorldState, timeSec: number, frustum: THREE.Frustum): void {
+    const urchins = state.tetherUrchins;
+    const camPos = this.camera.position;
+    const activeIds = new Set<string>();
+    const MAX_STREAM_DIST_SQ = 165 * 165;
+
+    if (urchins) {
+      for (const [id, u] of Object.entries(urchins)) {
+        const dx = u.x - camPos.x;
+        const dz = u.z - camPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > MAX_STREAM_DIST_SQ) continue;
+        activeIds.add(id);
+
+        let entry = this.tetherUrchinMeshes.get(id);
+        if (!entry) {
+          const rig = createTetherUrchinMesh({
+            pose: 'dormant',
+            castShadows: true,
+            includeBurstVfx: true,
+            bodyCenterY: u.bodyCenterOffsetY,
+          });
+          rig.root.position.set(u.x, u.bedY, u.z);
+          rig.root.rotation.y = u.yaw;
+          rig.root.userData.enemyId = id;
+          rig.root.userData.isTetherUrchin = true;
+
+          // Floating damaged-only HP bar cleanly above the water surface
+          const hpGroup = new THREE.Group();
+          hpGroup.position.set(0, u.waterDepth + 0.92, 0);
+          const hpBg = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.36, 0.14),
+            new THREE.MeshBasicMaterial({ color: '#0d1117', transparent: true, opacity: 0.84, side: THREE.DoubleSide })
+          );
+          hpGroup.add(hpBg);
+          const hpMat = new THREE.MeshBasicMaterial({ color: '#18d8c0', side: THREE.DoubleSide });
+          const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.08), hpMat);
+          hpFill.position.z = 0.01;
+          hpGroup.add(hpFill);
+          hpGroup.visible = false;
+          rig.root.add(hpGroup);
+
+          this.scene.add(rig.root);
+          const phaseOffset = ((id.charCodeAt(id.length - 1) || 0) * 0.73) % 4.2;
+          entry = {
+            rig,
+            hpGroup,
+            hpFill,
+            hpMat,
+            liveBridge: {
+              phase: u.mode,
+              phaseTimeSec: u.phaseTimeSec,
+              phaseOffset,
+              phaseProgress01: u.phaseProgress,
+              justFiredThisStep: false,
+              volleyCount: u.volleyCount,
+              reemergeOnly: u.reemergeOnly,
+            },
+            lastMode: u.mode,
+            lastVolleyCount: u.volleyCount,
+            waterSurfaceY: u.waterSurfaceY,
+            bodyCenterOffsetY: u.bodyCenterOffsetY,
+          };
+          this.tetherUrchinMeshes.set(id, entry);
+        }
+
+        const orbWorldY = u.bedY + u.bodyCenterOffsetY;
+        this.tetherUrchinCullSphere.center.set(u.x, orbWorldY, u.z);
+        this.tetherUrchinCullSphere.radius = Math.max(4.4, u.waterDepth + 1.5);
+        const visible = frustum.intersectsSphere(this.tetherUrchinCullSphere);
+        entry.rig.root.visible = visible;
+
+        // Spatial 3D audio & aquatic splash / spike burst VFX on state transitions
+        if (entry.lastMode !== u.mode) {
+          if (u.mode === 'retracting') {
+            audioEngine.play3D('sfx_enemy_suspicious', u.x, u.waterSurfaceY, u.z, { rate: 0.72, volume: 0.42 });
+            this.spawnImpactSparks(new THREE.Vector3(u.x, u.waterSurfaceY + 0.08, u.z), '#8ae8ee', 9);
+          } else if (u.mode === 'inflating') {
+            audioEngine.play3D('sfx_enemy_alert_combat', u.x, orbWorldY, u.z, { rate: 0.66, volume: 0.68 });
+          }
+          entry.lastMode = u.mode;
+        }
+        if (u.volleyCount !== entry.lastVolleyCount) {
+          entry.lastVolleyCount = u.volleyCount;
+          audioEngine.play3D('sfx_spike_fire', u.x, orbWorldY, u.z, { rate: 0.82, volume: 0.85 });
+          audioEngine.play3D('sfx_spider_lunge', u.x, orbWorldY, u.z, { rate: 0.88, volume: 0.72 });
+          const burstOrigin = new THREE.Vector3(u.x, orbWorldY, u.z);
+          this.spawnImpactSparks(burstOrigin, '#ff3052', 16);
+          this.spawnImpactSparks(new THREE.Vector3(u.x, u.waterSurfaceY + 0.1, u.z), '#9ff6f8', 14);
+        }
+
+        if (!visible) continue;
+
+        entry.liveBridge.phase = u.mode;
+        entry.liveBridge.phaseTimeSec = u.phaseTimeSec;
+        entry.liveBridge.phaseProgress01 = u.phaseProgress;
+        entry.liveBridge.reemergeOnly = u.reemergeOnly;
+        entry.liveBridge.volleyCount = u.volleyCount;
+
+        applyTetherUrchinLiveState(entry.rig, entry.liveBridge, timeSec);
+
+        // Hit flash pulse on marine chitin bladders & Bio-Teal eyespots
+        if (u.hitFlash > 0) {
+          entry.rig.bladderOuterMat.emissiveIntensity = Math.max(entry.rig.bladderOuterMat.emissiveIntensity, 1.9);
+          entry.rig.snorkelEyeMat.color.set('#ffffff');
+        }
+
+        // Floating damaged-only HP bar facing camera
+        if (u.hp < u.maxHp && distSq < 68 * 68) {
+          entry.hpGroup.visible = true;
+          entry.hpGroup.lookAt(camPos);
+          const frac = Math.max(0.02, u.hp / Math.max(1, u.maxHp));
+          entry.hpFill.scale.x = frac;
+          entry.hpFill.position.x = -0.64 * (1 - frac);
+          entry.hpMat.color.set(frac > 0.5 ? '#18d8c0' : frac > 0.25 ? '#ff6a13' : '#e02446');
+        } else {
+          entry.hpGroup.visible = false;
+        }
+      }
+    }
+
+    // Cleanup neutralized or out-of-range Tether-Urchins (Bio-Teal + Crimson marine burst on kill!)
+    for (const [id, entry] of this.tetherUrchinMeshes) {
+      if (!activeIds.has(id)) {
+        if (!urchins || !urchins[id]) {
+          const burstPos = entry.rig.root.position.clone();
+          burstPos.y += entry.bodyCenterOffsetY;
+          this.spawnImpactSparks(burstPos, '#18d8c0', 16);
+          this.spawnImpactSparks(burstPos, '#ff3052', 14);
+          audioEngine.play3D('sfx_enemy_death', burstPos.x, burstPos.y, burstPos.z, { rate: 0.92, volume: 0.85 });
+        }
+        this.scene.remove(entry.rig.root);
+        this.tetherUrchinMeshes.delete(id);
       }
     }
   }
@@ -38278,7 +40570,7 @@ export class WorldRenderer {
   private createTrooperMesh(
     enemyId: string,
     teamId: TeamId = 'uesc',
-    variant: 'trooper' | 'siege_walker' | 'apex_mech' = 'trooper'
+    variant: 'trooper' | 'heavy_trooper' | 'siege_walker' | 'apex_mech' = 'trooper'
   ) {
     if (variant === 'siege_walker') {
       return this.createSiegeWalkerMesh(enemyId, teamId);
@@ -38286,225 +40578,90 @@ export class WorldRenderer {
     if (variant === 'apex_mech') {
       return this.createApexMechMesh(enemyId, teamId);
     }
+    if (variant === 'heavy_trooper') {
+      // High-Detail Marathon 2025 UESC Heavy Shield Trooper (`UESC-HVY`) — Hard-Light Phalanx Mech
+      const rig = createUescHeavyTrooperMesh({
+        eyeState: 'neutral',
+        pose: 'stowed',
+        shieldDeployed: false,
+        castShadows: true,
+      });
+      rig.root.userData.enemyId = enemyId;
+
+      const { hpBarGroup, hpFill, hpFillMat, stunBadge, shieldBg, shieldFill, shieldFillMat } =
+        this.createEnemyHpBar(2.86, true);
+      rig.root.add(hpBarGroup);
+      const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.76, 1.48);
+      rig.bodyPivot.add(stunVfxGroup);
+
+      const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.51;
+      return {
+        group: rig.root,
+        kind: variant,
+        teamId,
+        eyeMat: rig.eyeMat,
+        weaponArm: rig.weaponArm,
+        leftArm: rig.leftArm,
+        upperBody: rig.upperBody,
+        muzzleObj: rig.muzzleObj,
+        leftLeg: rig.leftLeg,
+        rightLeg: rig.rightLeg,
+        bodyPivot: rig.bodyPivot,
+        uescHeavyRig: rig,
+        uescHeavyAnimState: createUescHeavyTrooperLiveState(0),
+        hpBarGroup,
+        hpFill,
+        hpFillMat,
+        shieldBg,
+        shieldFill,
+        shieldFillMat,
+        prevShieldHp: 180,
+        stunBadge,
+        stunVfxGroup,
+        stunArcs,
+        stunRing,
+        armorMats: rig.armorMats,
+        renderX: 0,
+        renderY: 0,
+        renderZ: 0,
+        renderYaw: 0,
+        smoothedSpeed: 0,
+        moveBlend: 0,
+        aimAngle: -0.14,
+        stridePhase: phaseSeed,
+        phaseSeed,
+        lastRenderedShotTick: -100,
+      };
+    }
     if (teamId === 'player') {
       return this.createForgeGuardStriderMesh(enemyId, teamId);
     }
-    const isFriendly = false;
-    const isSiege = false;
-    const isApex = false;
-    const group = new THREE.Group();
-    group.userData.enemyId = enemyId;
 
-    const chestTex = createMarathonPanelTexture({
-      bg: isApex ? '#141a24' : isSiege ? '#232830' : isFriendly ? '#eceff2' : '#1c2c54',
-      fg: isFriendly && !isApex && !isSiege ? '#14181f' : '#eceff2',
-      accent: isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#b8e617' : '#3b5ba5',
-      code: isApex ? 'AM' : isSiege ? 'SB' : isFriendly ? 'FG' : 'R',
-      subcode: isApex ? 'APEX // MECH' : isSiege ? 'SIEGE // WALKER' : isFriendly ? 'FORGE // ALLY' : 'UESC // SEC',
-      dotGrid: true,
-    });
-    const headTex = createMarathonPanelTexture({
-      bg: isFriendly ? '#1d2430' : '#161b24',
-      fg: '#eceff2',
-      accent: isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#15d4b6' : '#1c2c54',
-      code: isApex ? 'APEX' : isSiege ? 'SIEGE' : isFriendly ? 'ALLY' : 'UESC',
-      subcode: isApex ? 'UNIT-08' : isSiege ? 'UNIT-05' : isFriendly ? 'STRIDER-01' : 'UNIT-06',
-    });
+    // High-Detail Marathon 2025 UESC Security Trooper (`UESC-02`) — Segmented 3D Model Rig
+    const rig = createUescTrooperMesh({ eyeState: 'neutral', castShadows: true });
+    rig.root.userData.enemyId = enemyId;
 
-    const navyArmor = new THREE.MeshStandardMaterial({ map: chestTex, roughness: 0.36, metalness: isApex ? 0.45 : isFriendly ? 0.22 : 0.38 });
-    const navySolid = new THREE.MeshStandardMaterial({
-      color: isApex ? '#e2e8f0' : isSiege ? '#2e3642' : isFriendly ? '#dce2e8' : '#1b2c52',
-      roughness: 0.42,
-      metalness: isApex ? 0.38 : isFriendly ? 0.2 : 0.35,
-    });
-    const darkCarbon = new THREE.MeshStandardMaterial({ color: '#12161e', roughness: 0.55, metalness: 0.45 });
-    const slateJoint = new THREE.MeshStandardMaterial({ color: '#2b3340', roughness: 0.65, metalness: 0.35 });
-    const trimHex = isApex ? '#38bdf8' : isSiege ? '#f97316' : isFriendly ? '#b8e617' : '#dce4ef';
-    const whiteTrim = new THREE.MeshStandardMaterial({
-      color: trimHex,
-      emissive: isFriendly || isApex || isSiege ? trimHex : '#000000',
-      emissiveIntensity: isApex ? 0.55 : isSiege ? 0.35 : isFriendly ? 0.22 : 0,
-      roughness: 0.36,
-      metalness: 0.18,
-    });
-    const headMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.42, metalness: 0.35 });
-    const armorMats = [navyArmor, navySolid, darkCarbon, headMat];
-
-    const bodyPivot = new THREE.Group();
-    if (isSiege) {
-      bodyPivot.scale.set(1.38, 1.32, 1.38);
-    } else if (isApex) {
-      bodyPivot.scale.set(1.86, 1.82, 1.86);
-    }
-    group.add(bodyPivot);
-
-    // Articulated Armored Legs (Separate Hip + Knee Hinges for Natural Bipedal Gait)
-    const makeLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.24, 0.98, 0);
-
-      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.3), navySolid);
-      thigh.position.y = -0.24;
-      thigh.castShadow = true;
-      hip.add(thigh);
-
-      const knee = new THREE.Group();
-      knee.position.set(0, -0.5, 0);
-      hip.add(knee);
-
-      const kneeCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), darkCarbon);
-      kneeCap.position.set(0, 0, 0.04);
-      knee.add(kneeCap);
-
-      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.28), navySolid);
-      shin.position.y = -0.24;
-      shin.castShadow = true;
-      knee.add(shin);
-
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.38), darkCarbon);
-      boot.position.set(0, -0.44, 0.06);
-      knee.add(boot);
-
-      return { hip, knee };
-    };
-    const leftLeg = makeLeg(-1);
-    const rightLeg = makeLeg(1);
-    bodyPivot.add(leftLeg.hip, rightLeg.hip);
-
-    // Pelvis + Waist Armored Pouches
-    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.22, 0.38), darkCarbon);
-    pelvis.position.y = 1.04;
-    bodyPivot.add(pelvis);
-
-    for (const px of [-0.3, 0, 0.3]) {
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.14), navySolid);
-      pouch.position.set(px, 1.15, 0.24);
-      bodyPivot.add(pouch);
-    }
-
-    // Upper Torso Pivot (enables natural counter-twist & forward lean while marching/engaging)
-    const upperBody = new THREE.Group();
-    upperBody.position.y = 1.12;
-    bodyPivot.add(upperBody);
-
-    // Broad Angular Heavy Chestplate + Rear Power Pack
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.44), navyArmor);
-    torso.position.y = 0.38;
-    torso.castShadow = true;
-    upperBody.add(torso);
-
-    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.14), navySolid);
-    chestPlate.position.set(0, 0.44, 0.24);
-    chestPlate.rotation.x = -0.14;
-    chestPlate.castShadow = true;
-    upperBody.add(chestPlate);
-
-    const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.28), darkCarbon);
-    backpack.position.set(0, 0.42, -0.32);
-    backpack.castShadow = true;
-    upperBody.add(backpack);
-
-    // Broad Tactical Shoulder Pauldrons (Black/Navy with White Insignia Band)
-    for (const sx of [-0.52, 0.52]) {
-      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.42), darkCarbon);
-      pauldron.position.set(sx, 0.6, 0);
-      pauldron.castShadow = true;
-      upperBody.add(pauldron);
-
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.26), whiteTrim);
-      stripe.position.set(sx, 0.64, 0);
-      upperBody.add(stripe);
-    }
-
-    // Left Support Arm
-    const leftArm = new THREE.Group();
-    leftArm.position.set(-0.54, 0.5, 0);
-    const lUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.58, 0.22), navySolid);
-    lUpper.position.set(0, -0.26, 0.08);
-    lUpper.rotation.x = -0.35;
-    leftArm.add(lUpper);
-    const lGlove = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.2), whiteTrim);
-    lGlove.position.set(0.06, -0.5, 0.24);
-    leftArm.add(lGlove);
-    upperBody.add(leftArm);
-
-    // Right Weapon Arm + UESC Pulse Carbine
-    const weaponArm = new THREE.Group();
-    weaponArm.position.set(0.54, 0.5, 0);
-    const rUpper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.54, 0.22), navySolid);
-    rUpper.position.set(0, -0.22, 0.14);
-    rUpper.rotation.x = -0.65;
-    weaponArm.add(rUpper);
-
-    const rifleBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.92), darkCarbon);
-    rifleBody.position.set(-0.08, -0.3, 0.58);
-    rifleBody.castShadow = true;
-    weaponArm.add(rifleBody);
-
-    const rifleAccent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.42), navySolid);
-    rifleAccent.position.set(-0.08, -0.22, 0.52);
-    weaponArm.add(rifleAccent);
-
-    const muzzleObj = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.08, 0.14),
-      new THREE.MeshBasicMaterial({ color: isFriendly ? '#15d4b6' : '#ff3366' })
-    );
-    muzzleObj.position.set(-0.08, -0.28, 1.06);
-    weaponArm.add(muzzleObj);
-    upperBody.add(weaponArm);
-
-    // Signature Cantilevered Boxy `UESC` Head Unit
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.2, 8), slateJoint);
-    neck.position.y = 0.78;
-    upperBody.add(neck);
-
-    const headBlock = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.64), headMat);
-    headBlock.position.set(0, 1.0, -0.04);
-    headBlock.castShadow = true;
-    upperBody.add(headBlock);
-
-    // Front Pixel Eye Sigil Visor (White -> Flickering Yellow -> Blazing Red!)
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
-    const eyeVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.05), eyeMat);
-    eyeVisor.position.set(0, 0.98, 0.28);
-    upperBody.add(eyeVisor);
-
-    // Horizontal Crimson Anamorphic Lens Flare Bar (pops dramatically in Combat state!)
-    const flareMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.15, 0.13),
-      new THREE.MeshBasicMaterial({
-        color: '#ff1a55',
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    flareMesh.position.set(0, 0.98, 0.34);
-    flareMesh.visible = false;
-    upperBody.add(flareMesh);
-
-    // Floating HP Bar + Electrical Stun Badge & Crackling Stun Cage VFX
-    const hpBarHeight = isApex ? 4.45 : isSiege ? 3.35 : 2.62;
-    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(hpBarHeight);
-    group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.68, 1.38);
-    bodyPivot.add(stunVfxGroup);
+    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(2.58);
+    rig.root.add(hpBarGroup);
+    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.64, 1.32);
+    rig.bodyPivot.add(stunVfxGroup);
 
     const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 1.37;
     return {
-      group,
+      group: rig.root,
       kind: variant,
       teamId,
-      eyeMat,
-      flareMesh,
-      weaponArm,
-      leftArm,
-      upperBody,
-      muzzleObj,
-      leftLeg,
-      rightLeg,
-      bodyPivot,
+      eyeMat: rig.eyeMat,
+      flareMesh: rig.flareCoreMesh,
+      weaponArm: rig.weaponArm,
+      leftArm: rig.leftArm,
+      upperBody: rig.upperBody,
+      muzzleObj: rig.muzzleObj,
+      leftLeg: rig.leftLeg,
+      rightLeg: rig.rightLeg,
+      bodyPivot: rig.bodyPivot,
+      uescTrooperRig: rig,
+      uescAnimState: createUescTrooperLiveState(0),
       hpBarGroup,
       hpFill,
       hpFillMat,
@@ -38512,14 +40669,14 @@ export class WorldRenderer {
       stunVfxGroup,
       stunArcs,
       stunRing,
-      armorMats,
+      armorMats: rig.armorMats,
       renderX: 0,
       renderY: 0,
       renderZ: 0,
       renderYaw: 0,
       smoothedSpeed: 0,
       moveBlend: 0,
-      aimAngle: 0.12,
+      aimAngle: -0.14,
       stridePhase: phaseSeed,
       phaseSeed,
       lastRenderedShotTick: -100,
@@ -40464,174 +42621,14 @@ export class WorldRenderer {
   }
 
   /**
-   * Builds the Arachne Spider Bot (weaker, agile 6-legged security drone):
-   * sleek weathered chalk-white armored carapace & twin front sensor/mandible pods,
-   * carbon-black inner core, glowing status eye, and 6 independently articulated
-   * 2-joint (hip + knee) mechanical spider legs driven by a staggered wave gait!
+   * Builds the Player Recon Skitter Drone (`SK-01`).
+   * Hostile Arachne Spider Bots have been retired — any legacy UESC call falls back cleanly to Base UESC Trooper (`UESC-02`).
    */
-  private createSpiderBotMesh(enemyId: string, teamId: TeamId = 'uesc') {
-    const isFriendly = teamId === 'player';
-    if (isFriendly) {
-      return this.createReconSkitterMesh(enemyId, teamId);
+  private createSpiderBotMesh(enemyId: string, teamId: TeamId = 'player') {
+    if (teamId === 'uesc') {
+      return this.createTrooperMesh(enemyId, 'uesc', 'trooper');
     }
-    const group = new THREE.Group();
-    group.userData.enemyId = enemyId;
-
-    const whiteArmor = new THREE.MeshStandardMaterial({
-      color: isFriendly ? '#eceff2' : '#e6eaef',
-      roughness: 0.4,
-      metalness: 0.22,
-    });
-    const carbonCore = new THREE.MeshStandardMaterial({
-      color: isFriendly ? '#1b2620' : '#181d25',
-      roughness: 0.55,
-      metalness: 0.48,
-    });
-    const steelJoint = new THREE.MeshStandardMaterial({
-      color: isFriendly ? '#b8e617' : '#475569',
-      emissive: isFriendly ? '#b8e617' : '#000000',
-      emissiveIntensity: isFriendly ? 0.25 : 0,
-      roughness: 0.45,
-      metalness: 0.6,
-    });
-    const armorMats = [whiteArmor, carbonCore];
-
-    const bodyPivot = new THREE.Group();
-    bodyPivot.position.y = 0.42;
-    group.add(bodyPivot);
-
-    // Central compact angular white & carbon carapace
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.72), carbonCore);
-    core.castShadow = true;
-    bodyPivot.add(core);
-
-    const upperShell = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.66), whiteArmor);
-    upperShell.position.set(0, 0.15, -0.02);
-    upperShell.rotation.x = 0.1;
-    upperShell.castShadow = true;
-    bodyPivot.add(upperShell);
-
-    const rearPod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.34), whiteArmor);
-    rearPod.position.set(0, 0.08, -0.44);
-    bodyPivot.add(rearPod);
-
-    // Iconic Twin Angled Front Intake / Mandible Pods (matching Image 2!)
-    for (const sx of [-0.18, 0.18]) {
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.38), whiteArmor);
-      pod.position.set(sx, -0.02, 0.44);
-      pod.rotation.x = 0.22;
-      pod.castShadow = true;
-      bodyPivot.add(pod);
-
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.13, 0.06), carbonCore);
-      vent.position.set(sx, -0.05, 0.62);
-      bodyPivot.add(vent);
-    }
-
-    // Recessed Optical Sensor Eye (White -> Flickering Yellow -> Red)
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.06), eyeMat);
-    eye.position.set(0, 0.12, 0.36);
-    bodyPivot.add(eye);
-
-    // 6 Independently Articulated 2-Joint Mechanical Spider Legs (Hip + Knee Pivots + Staggered Wave Phases!)
-    const spiderLegs: Array<{
-      hip: THREE.Group;
-      knee: THREE.Group;
-      side: -1 | 1;
-      baseYaw: number;
-      phaseOffset: number;
-    }> = [];
-    const legSpecs: Array<[-1 | 1, number, number, number]> = [
-      // Left 3 legs (rear -> mid -> front wave: 0.00 -> 0.33 -> 0.66)
-      [-1, 0.26, 0.52, 0.66],
-      [-1, 0.0, 0.05, 0.33],
-      [-1, -0.28, -0.48, 0.0],
-      // Right 3 legs (opposite half-cycle wave: 0.50 -> 0.83 -> 0.16)
-      [1, 0.26, -0.52, 0.16],
-      [1, 0.0, -0.05, 0.83],
-      [1, -0.28, 0.48, 0.5],
-    ];
-    for (const [side, zOff, yawSpread, phaseOffset] of legSpecs) {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.28, 0.06, zOff);
-      hip.rotation.y = yawSpread;
-
-      // Upper femur rising outward and upward
-      const femur = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.14), whiteArmor);
-      femur.position.set(side * 0.26, 0.16, 0);
-      femur.rotation.z = side * 0.55;
-      femur.castShadow = true;
-      hip.add(femur);
-
-      const femurStripe = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.15), carbonCore);
-      femurStripe.position.set(side * 0.26, 0.16, 0);
-      femurStripe.rotation.z = side * 0.55;
-      hip.add(femurStripe);
-
-      // Independent Knee Joint Pivot at the outer femur elbow
-      const knee = new THREE.Group();
-      knee.position.set(side * 0.52, 0.3, 0);
-      hip.add(knee);
-
-      const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), steelJoint);
-      kneeDrum.rotation.x = Math.PI / 2;
-      knee.add(kneeDrum);
-
-      // Lower tibia plunging steeply down to grounded mechanical foot tip
-      const tibia = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.13), whiteArmor);
-      tibia.position.set(side * 0.12, -0.34, 0);
-      tibia.rotation.z = side * 0.26;
-      tibia.castShadow = true;
-      knee.add(tibia);
-
-      const tibiaStripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.06), carbonCore);
-      tibiaStripe.position.set(side * 0.12, -0.32, 0.04);
-      tibiaStripe.rotation.z = side * 0.26;
-      knee.add(tibiaStripe);
-
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 5), steelJoint);
-      tip.rotation.x = Math.PI;
-      tip.position.set(side * 0.2, -0.7, 0);
-      knee.add(tip);
-
-      bodyPivot.add(hip);
-      spiderLegs.push({ hip, knee, side, baseYaw: yawSpread, phaseOffset });
-    }
-
-    const { hpBarGroup, hpFill, hpFillMat, stunBadge } = this.createEnemyHpBar(1.22);
-    group.add(hpBarGroup);
-    const { stunVfxGroup, stunArcs, stunRing } = this.createEnemyStunVfx(0.62, 0.12);
-    bodyPivot.add(stunVfxGroup);
-
-    const phaseSeed = (enemyId.charCodeAt(enemyId.length - 1) || 1) * 0.29;
-    return {
-      group,
-      kind: 'spider_bot' as const,
-      teamId,
-      eyeMat,
-      bodyPivot,
-      bodyBaseY: 0.42,
-      spiderLegs,
-      hpBarGroup,
-      hpFill,
-      hpFillMat,
-      stunBadge,
-      stunVfxGroup,
-      stunArcs,
-      stunRing,
-      armorMats,
-      renderX: 0,
-      renderY: 0,
-      renderZ: 0,
-      renderYaw: 0,
-      smoothedSpeed: 0,
-      moveBlend: 0,
-      aimAngle: 0,
-      stridePhase: phaseSeed,
-      phaseSeed,
-      lastRenderedShotTick: -100,
-    };
+    return this.createReconSkitterMesh(enemyId, teamId);
   }
 
   /**
@@ -40708,11 +42705,17 @@ export class WorldRenderer {
     return { stunVfxGroup, stunArcs, stunRing };
   }
 
-  private createEnemyHpBar(heightY: number): {
+  private createEnemyHpBar(
+    heightY: number,
+    includeShieldBar = false
+  ): {
     hpBarGroup: THREE.Group;
     hpFill: THREE.Mesh;
     hpFillMat: THREE.MeshBasicMaterial;
     stunBadge: THREE.Mesh;
+    shieldBg?: THREE.Mesh;
+    shieldFill?: THREE.Mesh;
+    shieldFillMat?: THREE.MeshBasicMaterial;
   } {
     const hpBarGroup = new THREE.Group();
     hpBarGroup.position.y = heightY;
@@ -40730,6 +42733,25 @@ export class WorldRenderer {
     hpFill.position.z = 0.005;
     hpFill.renderOrder = 21;
     hpBarGroup.add(hpFill);
+
+    let shieldBg: THREE.Mesh | undefined;
+    let shieldFill: THREE.Mesh | undefined;
+    let shieldFillMat: THREE.MeshBasicMaterial | undefined;
+    if (includeShieldBar) {
+      shieldBg = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.08, 0.09),
+        new THREE.MeshBasicMaterial({ color: '#0b1220', transparent: true, opacity: 0.85, depthTest: false })
+      );
+      shieldBg.position.set(0, 0.125, 0);
+      shieldBg.renderOrder = 20;
+      hpBarGroup.add(shieldBg);
+
+      shieldFillMat = new THREE.MeshBasicMaterial({ color: '#3b82f6', depthTest: false });
+      shieldFill = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 0.056), shieldFillMat);
+      shieldFill.position.set(0, 0.125, 0.005);
+      shieldFill.renderOrder = 21;
+      hpBarGroup.add(shieldFill);
+    }
 
     // Compact glowing "⚡ STUNNED" overhead status tag shown while stunned by Arc Stun Baton
     const badgeCanvas = document.createElement('canvas');
@@ -40753,11 +42775,11 @@ export class WorldRenderer {
       new THREE.PlaneGeometry(0.92, 0.2),
       new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, depthTest: false })
     );
-    stunBadge.position.set(0, 0.2, 0.006);
+    stunBadge.position.set(0, includeShieldBar ? 0.31 : 0.2, 0.006);
     stunBadge.renderOrder = 22;
     stunBadge.visible = false;
     hpBarGroup.add(stunBadge);
 
-    return { hpBarGroup, hpFill, hpFillMat, stunBadge };
+    return { hpBarGroup, hpFill, hpFillMat, stunBadge, shieldBg, shieldFill, shieldFillMat };
   }
 }
