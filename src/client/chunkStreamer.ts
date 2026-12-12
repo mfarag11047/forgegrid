@@ -3,6 +3,15 @@ import { getPoiDoorWorldPos, POI_DOOR_TRIGGER_RADIUS, POI_ROOF_Y } from '../shar
 import { ChunkPropKind, chunkPropKey, TILE_SIZE, ToxicSpireFogState } from '../shared/types';
 import { createToxicSpireMesh, type ToxicSpireRig } from './toxicSpireMesh';
 import { applyToxicSpireLiveState } from './toxicSpireAnim';
+import { createFungalFanFernMesh } from './fungalFanFernMesh';
+import { createScarletShelfCanopyMesh } from './scarletShelfCanopyMesh';
+import { createVeiledBellCapMesh } from './veiledBellCapMesh';
+import {
+  createBleedingChaliceCupsMesh,
+  createCrimsonToadstoolColonyMesh,
+  createScarletCoralAntlerMesh,
+  createStarVentPuffballsMesh,
+} from './fungalMicroFloraMesh';
 import {
   DRN_BUILDINGS,
   DRN_CATWALK_DECKS,
@@ -55,6 +64,8 @@ import {
   DUNE_DESERT_CENTER_X,
   DUNE_DESERT_CENTER_Z,
   DUNE_FOREST_OUTCROPS,
+  FUNGAL_BASALT_OUTCROPS,
+  FUNGAL_HERO_GROVES,
   generateChunkContent,
   getBiomeAt,
   getBiomeWeights,
@@ -64,6 +75,9 @@ import {
   getDesertRockPlateMask,
   getDuneInlandFactor,
   getDuneSandWashMask,
+  getFungalCanyonFloorMask,
+  getFungalCanyonRockMask,
+  getFungalWetTrailMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
   getRockyRiverHalfWidthAt,
@@ -190,6 +204,446 @@ function mergeStaticGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.computeBoundingSphere();
   return merged;
+}
+
+/** Merges BufferGeometries while preserving position, normal, and UV attributes (for textured instanced flora). */
+function mergeStaticGeosWithUv(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const parts = geos.map((src) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    return g;
+  });
+  let totalVerts = 0;
+  for (const p of parts) totalVerts += p.attributes.position.count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  let vOff = 0;
+  for (const p of parts) {
+    const pos = p.attributes.position as THREE.BufferAttribute;
+    const norm = p.attributes.normal as THREE.BufferAttribute;
+    const uv = p.attributes.uv as THREE.BufferAttribute | undefined;
+    positions.set(pos.array as Float32Array, vOff * 3);
+    normals.set(norm.array as Float32Array, vOff * 3);
+    if (uv) {
+      uvs.set(uv.array as Float32Array, vOff * 2);
+    }
+    vOff += pos.count;
+    p.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+interface BakedInstancedTemplatePart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+}
+
+interface BakedInstancedTemplate {
+  parts: BakedInstancedTemplatePart[];
+}
+
+/**
+ * Bakes any static hierarchical `THREE.Group` (including multi-material BufferGeometries, UVs, and
+ * vertex colors) into a minimal set of material-bucketed static `BufferGeometry` parts ready for
+ * blazing-fast per-chunk GPU `InstancedMesh` rendering!
+ *
+ * Automatically merges untextured opaque `MeshStandardMaterial`s into shared vertex-colored
+ * materials (preserving exact linear RGB colors) to cut per-chunk draw calls by ~50–60%.
+ */
+function bakeGroupToInstancedTemplate(
+  root: THREE.Object3D,
+  sharedOpaqueMats?: Map<string, THREE.MeshStandardMaterial>
+): BakedInstancedTemplate {
+  root.updateMatrixWorld(true);
+  const opaqueCache = sharedOpaqueMats ?? new Map<string, THREE.MeshStandardMaterial>();
+
+  const extractGroupNonIndexed = (
+    src: THREE.BufferGeometry,
+    start: number,
+    count: number
+  ): THREE.BufferGeometry => {
+    const idxAttr = src.index;
+    const posAttr = src.attributes.position as THREE.BufferAttribute;
+    const normAttr = src.attributes.normal as THREE.BufferAttribute | undefined;
+    const uvAttr = src.attributes.uv as THREE.BufferAttribute | undefined;
+    const colAttr = src.attributes.color as THREE.BufferAttribute | undefined;
+    const pos = new Float32Array(count * 3);
+    const norm = normAttr ? new Float32Array(count * 3) : null;
+    const uv = uvAttr ? new Float32Array(count * 2) : null;
+    const col = colAttr ? new Float32Array(count * 3) : null;
+    for (let k = 0; k < count; k++) {
+      const vi = idxAttr ? idxAttr.getX(start + k) : start + k;
+      pos[k * 3] = posAttr.getX(vi);
+      pos[k * 3 + 1] = posAttr.getY(vi);
+      pos[k * 3 + 2] = posAttr.getZ(vi);
+      if (norm && normAttr) {
+        norm[k * 3] = normAttr.getX(vi);
+        norm[k * 3 + 1] = normAttr.getY(vi);
+        norm[k * 3 + 2] = normAttr.getZ(vi);
+      }
+      if (uv && uvAttr) {
+        uv[k * 2] = uvAttr.getX(vi);
+        uv[k * 2 + 1] = uvAttr.getY(vi);
+      }
+      if (col && colAttr) {
+        col[k * 3] = colAttr.getX(vi);
+        col[k * 3 + 1] = colAttr.getY(vi);
+        col[k * 3 + 2] = colAttr.getZ(vi);
+      }
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    if (norm) out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    if (uv) out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (col) out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    if (!norm) out.computeVertexNormals();
+    return out;
+  };
+
+  const bakeColorIntoGeometry = (
+    g: THREE.BufferGeometry,
+    color: THREE.Color,
+    useExistingVertexColors: boolean
+  ): void => {
+    const cnt = g.attributes.position.count;
+    const existing = useExistingVertexColors
+      ? (g.attributes.color as THREE.BufferAttribute | undefined)
+      : undefined;
+    const arr = new Float32Array(cnt * 3);
+    const cr = color.r;
+    const cg = color.g;
+    const cb = color.b;
+    if (existing) {
+      for (let i = 0; i < cnt; i++) {
+        arr[i * 3] = existing.getX(i) * cr;
+        arr[i * 3 + 1] = existing.getY(i) * cg;
+        arr[i * 3 + 2] = existing.getZ(i) * cb;
+      }
+    } else {
+      for (let i = 0; i < cnt; i++) {
+        arr[i * 3] = cr;
+        arr[i * 3 + 1] = cg;
+        arr[i * 3 + 2] = cb;
+      }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  };
+
+  const resolveBucketMaterial = (mat: THREE.Material, g: THREE.BufferGeometry): THREE.Material => {
+    const std = mat as THREE.MeshStandardMaterial;
+    const isUntexturedOpaque =
+      std.isMeshStandardMaterial &&
+      !std.map &&
+      !std.alphaMap &&
+      !std.emissiveMap &&
+      !std.normalMap &&
+      !std.roughnessMap &&
+      !std.bumpMap &&
+      !std.transparent &&
+      (!std.alphaTest || std.alphaTest <= 0);
+    if (!isUntexturedOpaque) return mat;
+
+    const emSum = (std.emissive.r + std.emissive.g + std.emissive.b) * std.emissiveIntensity;
+    if (emSum <= 0.04) {
+      const key = `opaque_flat_${std.side}`;
+      let shared = opaqueCache.get(key);
+      if (!shared) {
+        shared = new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          vertexColors: true,
+          roughness: 0.72,
+          metalness: 0.04,
+          side: std.side,
+        });
+        opaqueCache.set(key, shared);
+      }
+      bakeColorIntoGeometry(g, std.color, Boolean(std.vertexColors));
+      return shared;
+    }
+    if (emSum <= 0.35 && std.emissive.r >= std.emissive.g && std.emissive.r >= std.emissive.b) {
+      const key = `opaque_em_crimson_${std.side}`;
+      let shared = opaqueCache.get(key);
+      if (!shared) {
+        shared = new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          vertexColors: true,
+          emissive: new THREE.Color('#5a0c1c'),
+          emissiveIntensity: 0.22,
+          roughness: 0.32,
+          metalness: 0.05,
+          side: std.side,
+        });
+        opaqueCache.set(key, shared);
+      }
+      bakeColorIntoGeometry(g, std.color, Boolean(std.vertexColors));
+      return shared;
+    }
+    return mat;
+  };
+
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const sourceGeos = new Set<THREE.BufferGeometry>();
+
+  const pushToBucket = (mat: THREE.Material, g: THREE.BufferGeometry) => {
+    const bucketMat = resolveBucketMaterial(mat, g);
+    let list = buckets.get(bucketMat);
+    if (!list) {
+      list = [];
+      buckets.set(bucketMat, list);
+    }
+    list.push(g);
+  };
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry || !mesh.material) return;
+    const srcGeo = mesh.geometry;
+    sourceGeos.add(srcGeo);
+
+    if (Array.isArray(mesh.material) && srcGeo.groups.length > 0) {
+      for (const grp of srcGeo.groups) {
+        const mat = mesh.material[grp.materialIndex ?? 0];
+        if (!mat || grp.count <= 0) continue;
+        const sub = extractGroupNonIndexed(srcGeo, grp.start, grp.count);
+        sub.applyMatrix4(mesh.matrixWorld);
+        pushToBucket(mat, sub);
+      }
+    } else {
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat) return;
+      const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+      if (!g.attributes.normal) g.computeVertexNormals();
+      g.applyMatrix4(mesh.matrixWorld);
+      pushToBucket(mat, g);
+    }
+  });
+
+  const parts: BakedInstancedTemplatePart[] = [];
+  for (const [material, geos] of buckets) {
+    let totalVerts = 0;
+    let hasUv = false;
+    let hasColor = Boolean((material as THREE.MeshStandardMaterial).vertexColors);
+    for (const g of geos) {
+      totalVerts += g.attributes.position.count;
+      if (g.attributes.uv) hasUv = true;
+      if (g.attributes.color) hasColor = true;
+    }
+    if (totalVerts === 0) continue;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = hasUv ? new Float32Array(totalVerts * 2) : null;
+    const colors = hasColor ? new Float32Array(totalVerts * 3) : null;
+    let vOff = 0;
+    for (const g of geos) {
+      const posAttr = g.attributes.position as THREE.BufferAttribute;
+      const normAttr = g.attributes.normal as THREE.BufferAttribute;
+      const uvAttr = g.attributes.uv as THREE.BufferAttribute | undefined;
+      const colAttr = g.attributes.color as THREE.BufferAttribute | undefined;
+      const cnt = posAttr.count;
+      positions.set(posAttr.array as Float32Array, vOff * 3);
+      normals.set(normAttr.array as Float32Array, vOff * 3);
+      if (uvs && uvAttr) {
+        uvs.set(uvAttr.array as Float32Array, vOff * 2);
+      }
+      if (colors) {
+        if (colAttr) {
+          colors.set(colAttr.array as Float32Array, vOff * 3);
+        } else {
+          colors.fill(1, vOff * 3, (vOff + cnt) * 3);
+        }
+      }
+      vOff += cnt;
+      g.dispose();
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    merged.computeBoundingSphere();
+
+    const stdMat = material as THREE.MeshStandardMaterial;
+    parts.push({
+      geometry: merged,
+      material,
+      castShadow: !stdMat.transparent && (!stdMat.alphaTest || stdMat.alphaTest <= 0),
+    });
+  }
+
+  for (const g of sourceGeos) g.dispose();
+  return { parts };
+}
+
+/** Builds a curved, fluted tubular fungal stalk with jagged flared tulip-crown prongs & glowing spore tips. */
+function appendCurvedFungalStalk(
+  stalkOut: THREE.BufferGeometry[],
+  tipOut: THREE.BufferGeometry[],
+  opts: {
+    baseX: number;
+    baseZ: number;
+    height: number;
+    baseR: number;
+    midR: number;
+    neckR: number;
+    leanX: number;
+    leanZ: number;
+    bendX: number;
+    bendZ: number;
+    prongCount: number;
+    prongScaleH: number;
+    prongScaleR: number;
+    seed: number;
+  }
+): void {
+  const rand = createSeededRandom(opts.seed);
+  const rings = 8;
+  const segs = 8;
+  const ringPts: Array<{ cx: number; cy: number; cz: number; r: number; v: number }> = [];
+
+  for (let ir = 0; ir <= rings; ir++) {
+    const t = ir / rings;
+    // Graceful S-curve lean + subtle organic sway
+    const curve = t * t * (1.25 - 0.25 * t);
+    const sBend = Math.sin(t * Math.PI) * 0.55;
+    const cx = opts.baseX + opts.leanX * curve + opts.bendX * sBend;
+    const cz = opts.baseZ + opts.leanZ * curve + opts.bendZ * sBend;
+    const cy = t * opts.height * 0.84;
+
+    // Flared root skirt -> slender organic waist -> flared fleshy chalice neck
+    let r: number;
+    if (t < 0.22) {
+      const u = t / 0.22;
+      r = opts.baseR * (1.42 - 0.42 * u * u);
+    } else if (t < 0.65) {
+      const u = (t - 0.22) / 0.43;
+      r = opts.baseR + (opts.midR - opts.baseR) * Math.sin(u * Math.PI * 0.5);
+    } else {
+      const u = (t - 0.65) / 0.35;
+      r = opts.midR + (opts.neckR - opts.midR) * (u * u);
+    }
+    ringPts.push({ cx, cy, cz, r, v: t * 0.78 });
+  }
+
+  // Build fluted tubular shaft BufferGeometry with explicit position + uv
+  const posArr: number[] = [];
+  const uvArr: number[] = [];
+  const flutePhase = rand() * Math.PI * 2;
+  const getRingVert = (ir: number, is: number): [number, number, number, number, number] => {
+    const rp = ringPts[ir];
+    const ang = (is / segs) * Math.PI * 2;
+    const flute = 1 + 0.11 * Math.cos(ang * 4 + flutePhase + ir * 0.14);
+    const rr = rp.r * flute;
+    return [rp.cx + Math.cos(ang) * rr, rp.cy, rp.cz + Math.sin(ang) * rr, is / segs, rp.v];
+  };
+
+  for (let ir = 0; ir < rings; ir++) {
+    for (let is = 0; is < segs; is++) {
+      const p00 = getRingVert(ir, is);
+      const p10 = getRingVert(ir, is + 1);
+      const p01 = getRingVert(ir + 1, is);
+      const p11 = getRingVert(ir + 1, is + 1);
+      // Outward-facing CCW triangles
+      posArr.push(
+        p00[0], p00[1], p00[2],
+        p01[0], p01[1], p01[2],
+        p10[0], p10[1], p10[2],
+        p10[0], p10[1], p10[2],
+        p01[0], p01[1], p01[2],
+        p11[0], p11[1], p11[2]
+      );
+      uvArr.push(
+        p00[3], p00[4],
+        p01[3], p01[4],
+        p10[3], p10[4],
+        p10[3], p10[4],
+        p01[3], p01[4],
+        p11[3], p11[4]
+      );
+    }
+  }
+  const shaftGeo = new THREE.BufferGeometry();
+  shaftGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+  shaftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+  shaftGeo.computeVertexNormals();
+  stalkOut.push(shaftGeo);
+
+  // Flared jagged crimson tulip-crown petal prongs & luminous pale-pink spore tips!
+  const top = ringPts[rings];
+  const prev = ringPts[rings - 1];
+  const dirX = top.cx - prev.cx;
+  const dirY = Math.max(0.001, top.cy - prev.cy);
+  const dirZ = top.cz - prev.cz;
+  const dirLen = Math.hypot(dirX, dirY, dirZ);
+  const upX = dirX / dirLen;
+  const upZ = dirZ / dirLen;
+
+  const setConeUvBand = (geo: THREE.BufferGeometry, vMin: number, vMax: number) => {
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setY(i, vMin + uvAttr.getY(i) * (vMax - vMin));
+    }
+  };
+
+  for (let p = 0; p < opts.prongCount; p++) {
+    const ang = (p / opts.prongCount) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+    const pLen = opts.prongScaleH * (0.82 + rand() * 0.44);
+    const pRad = opts.prongScaleR * (0.85 + rand() * 0.3);
+    const flareTilt = 0.28 + rand() * 0.28;
+
+    const prong = new THREE.ConeGeometry(pRad, pLen, 4);
+    prong.scale(1.15, 1.0, 0.48);
+    setConeUvBand(prong, 0.76, 1.0);
+    prong.translate(0, pLen * 0.46, 0);
+    prong.rotateZ(flareTilt);
+    prong.rotateY(ang);
+    const rimR = top.r * 0.72;
+    const px = top.cx + Math.cos(ang) * rimR;
+    const pz = top.cz - Math.sin(ang) * rimR;
+    prong.translate(px, top.cy - opts.prongScaleH * 0.08, pz);
+    stalkOut.push(prong);
+
+    // Glowing pale-pink/violet-white spore-tip bead perched at each jagged crown prong apex!
+    const tipDist = pLen * 0.92;
+    const tipOutR = Math.sin(flareTilt) * tipDist;
+    const tipUpY = Math.cos(flareTilt) * tipDist;
+    const tipX = px - Math.cos(ang) * tipOutR + upX * 0.04;
+    const tipY = top.cy - opts.prongScaleH * 0.08 + tipUpY;
+    const tipZ = pz + Math.sin(ang) * tipOutR + upZ * 0.04;
+    const bead = new THREE.OctahedronGeometry(opts.prongScaleR * 0.42, 0);
+    bead.scale(0.85, 1.45, 0.85);
+    bead.translate(tipX, tipY, tipZ);
+    tipOut.push(bead);
+  }
+
+  // Glowing inner chalice spore filament core
+  const coreGlow = new THREE.ConeGeometry(top.r * 0.62, opts.prongScaleH * 0.58, 5);
+  coreGlow.translate(top.cx, top.cy + opts.prongScaleH * 0.16, top.cz);
+  tipOut.push(coreGlow);
+
+  // 4 sharp upward-pointing crimson petal-bract spurs clinging to the upper 30% of each stalk
+  for (let b = 0; b < 4; b++) {
+    const rIdx = rings - 1 - (b % 2);
+    const rp = ringPts[rIdx];
+    const ang = (b / 4) * Math.PI * 2 + flutePhase;
+    const bLen = opts.prongScaleH * (0.48 + rand() * 0.24);
+    const bract = new THREE.ConeGeometry(opts.prongScaleR * 0.62, bLen, 4);
+    bract.scale(1.0, 1.0, 0.42);
+    setConeUvBand(bract, 0.68, 0.96);
+    bract.translate(0, bLen * 0.42, 0);
+    bract.rotateZ(0.38 + rand() * 0.16);
+    bract.rotateY(ang);
+    bract.translate(rp.cx + Math.cos(ang) * rp.r * 0.8, rp.cy, rp.cz - Math.sin(ang) * rp.r * 0.8);
+    stalkOut.push(bract);
+  }
 }
 
 /**
@@ -410,6 +864,7 @@ const CANOPY_TINT_PALETTE = [
   new THREE.Color('#6f7d55'), // 10: Pale swamp moss draped on dead snags
   new THREE.Color('#eba05e'), // 11: Sunlit apricot-orange Dune Forest flat canopy
   new THREE.Color('#d97d42'), // 12: Warm burnt-peach Dune Forest canopy
+  new THREE.Color('#9e1a36'), // 13: Crimson fungal bracket lichen on charred ravine snags
 ];
 
 const FERN_TINT_PALETTE = [
@@ -419,6 +874,7 @@ const FERN_TINT_PALETTE = [
   new THREE.Color('#7b6d36'), // 3: Arid golden scrub
   new THREE.Color('#285ea8'), // 4: Electric cobalt-blue Titan Forest alien fern
   new THREE.Color('#6f3c8c'), // 5: Deep orchid-violet Titan Forest fern
+  new THREE.Color('#c81c3a'), // 6: Glowing scarlet-crimson fungal frond fern
 ];
 
 const VIOLET_PLANT_TINT_PALETTE = [
@@ -526,6 +982,7 @@ interface AnimatedToxicSpire {
   eruptAmount: number;
   fogSpread01: number;
   animTime: number;
+  alwaysVenting: boolean;
 }
 
 interface AnimatedSmokeFlare {
@@ -658,6 +1115,11 @@ export class WorldChunkStreamer {
   private readonly colRockySand = new THREE.Color().setRGB(6.4, 3.35, 6.55);
   private readonly colRockyStone = new THREE.Color().setRGB(2.05, 1.32, 3.45);
   private readonly colRockyRiverbed = new THREE.Color().setRGB(1.15, 1.28, 2.85);
+  // NNW Crimson Fungal Ravine linear-compensated through #475938 naturalTerrainTex -> deep saturated crimson fungal floor,
+  // glowing ruby-scarlet bloom patches & dark glossy wet volcanic basalt trails/slopes!
+  private readonly colFungalCarpet = new THREE.Color().setRGB(5.4, 0.18, 0.82);
+  private readonly colFungalGlow = new THREE.Color().setRGB(8.2, 0.28, 1.25);
+  private readonly colFungalBasalt = new THREE.Color().setRGB(0.62, 0.42, 1.28);
   private readonly colHill = new THREE.Color('#8c967c');
   private readonly colMountain = new THREE.Color('#5a666f');
   private readonly colPeak = new THREE.Color('#9aa8b0');
@@ -764,6 +1226,37 @@ export class WorldChunkStreamer {
   private rockyRosetteMat: THREE.MeshStandardMaterial;
   private rockyDesertGroup: THREE.Group | null = null;
   private rockyRiverTex: THREE.CanvasTexture | null = null;
+  // NNW Crimson Fungal Ravine shared glowing crimson grass, white micro-spore buds, tangled charcoal brambles,
+  // charred black snags, towering white-to-crimson spiked fungal spire clusters, wet basalt monoliths & drifting spores!
+  private fungalGrassGeo: THREE.BufferGeometry;
+  private fungalGrassMat: THREE.MeshStandardMaterial;
+  private fungalWhiteBudGeo: THREE.BufferGeometry;
+  private fungalWhiteBudMat: THREE.MeshStandardMaterial;
+  private fungalBrambleGeo: THREE.BufferGeometry;
+  private fungalBrambleMat: THREE.MeshStandardMaterial;
+  private fungalSnagBarkMat: THREE.MeshStandardMaterial;
+  private fungalSnagCollarGeo: THREE.BufferGeometry;
+  private fungalStalkMat: THREE.MeshStandardMaterial;
+  private fungalWebBaseMat: THREE.MeshStandardMaterial;
+  private fungalTipGlowMat: THREE.MeshStandardMaterial;
+  private fungalClusterStalkGeos: [THREE.BufferGeometry, THREE.BufferGeometry];
+  private fungalClusterBaseGeos: [THREE.BufferGeometry, THREE.BufferGeometry];
+  private fungalClusterTipGeos: [THREE.BufferGeometry, THREE.BufferGeometry];
+  private fungalFanFernTemplate: BakedInstancedTemplate;
+  private fungalShelfCanopyTemplate: BakedInstancedTemplate;
+  private fungalBellCapTemplate: BakedInstancedTemplate;
+  private fungalMicroFloraTemplates: [
+    BakedInstancedTemplate,
+    BakedInstancedTemplate,
+    BakedInstancedTemplate,
+    BakedInstancedTemplate,
+  ];
+  private fungalMyceliumGroup: THREE.Group | null = null;
+  private fungalSporePoints: THREE.Points | null = null;
+  private fungalSporeMat: THREE.PointsMaterial | null = null;
+  private fungalSporeSeeds: Float32Array | null = null;
+  private fungalSporeTime = 0;
+  private readonly fungalSporeBwScratch = createEmptyBiomeWeights();
   private barkDarkMat: THREE.MeshStandardMaterial;
   private barkPaleMat: THREE.MeshStandardMaterial;
   private foliageTintMat: THREE.MeshStandardMaterial;
@@ -784,6 +1277,7 @@ export class WorldChunkStreamer {
   private toxicSpireBaseMat: THREE.MeshStandardMaterial;
   private toxicSpirePoreMat: THREE.MeshStandardMaterial;
   private toxicGasCloudTex: THREE.CanvasTexture;
+  private crimsonGasCloudTex: THREE.CanvasTexture;
   private swampPodSacMat: THREE.MeshStandardMaterial;
   private swampPodVeinMat: THREE.MeshStandardMaterial;
   private lilyPadGeo: THREE.BufferGeometry;
@@ -1174,6 +1668,7 @@ if (cliffBlend > 0.02) {
       roughness: 0.98,
     });
     this.toxicGasCloudTex = this.createToxicGasCloudTexture();
+    this.crimsonGasCloudTex = this.createCrimsonGasCloudTexture();
     this.swampPodSacMat = new THREE.MeshStandardMaterial({
       color: '#1c2a34',
       roughness: 0.42,
@@ -1811,7 +2306,368 @@ if (cliffBlend > 0.02) {
 
     this.initRockyDesertFeatures();
 
-    // Batch-merge all 12 static extended-horizon biome landmark groups by material & freeze static matrices!
+    // NNW Crimson Fungal Ravine (`fungal_mycelium`) Procedural Flora & Textures (Reference Images 2, 3 & 4!)
+    {
+      // 1. Vertical chalk-white-to-crimson veined stalk texture + glowing crown emissive map
+      const stalkCanvas = document.createElement('canvas');
+      stalkCanvas.width = 128;
+      stalkCanvas.height = 256;
+      const stCtx = stalkCanvas.getContext('2d')!;
+      const emCanvas = document.createElement('canvas');
+      emCanvas.width = 128;
+      emCanvas.height = 256;
+      const emCtx = emCanvas.getContext('2d')!;
+
+      // Base vertical gradient (y=255 -> UV v=0 chalk-white base; y=0 -> UV v=1 crimson-rose flared crown!)
+      const colGrad = stCtx.createLinearGradient(0, 256, 0, 0);
+      colGrad.addColorStop(0.0, '#e8ebef');
+      colGrad.addColorStop(0.38, '#d4d9e2');
+      colGrad.addColorStop(0.56, '#c86076');
+      colGrad.addColorStop(0.72, '#c81c3e');
+      colGrad.addColorStop(0.9, '#e8345c');
+      colGrad.addColorStop(1.0, '#f7749c');
+      stCtx.fillStyle = colGrad;
+      stCtx.fillRect(0, 0, 128, 256);
+
+      const emGrad = emCtx.createLinearGradient(0, 256, 0, 0);
+      emGrad.addColorStop(0.0, '#000000');
+      emGrad.addColorStop(0.5, '#000000');
+      emGrad.addColorStop(0.72, '#6e0c24');
+      emGrad.addColorStop(0.9, '#c8204c');
+      emGrad.addColorStop(1.0, '#ff8ac4');
+      emCtx.fillStyle = emGrad;
+      emCtx.fillRect(0, 0, 128, 256);
+
+      // Organic vertical fibrous flutes & creeping downward crimson-scarlet veins into chalk-white lower stalk!
+      const texRand = createSeededRandom(9241);
+      for (let i = 0; i < 42; i++) {
+        const vx = texRand() * 128;
+        const w = 1.5 + texRand() * 4.5;
+        const reachY = 120 + texRand() * 96; // creeps down into white zone
+        const vGrad = stCtx.createLinearGradient(0, 0, 0, reachY);
+        vGrad.addColorStop(0.0, 'rgba(130, 10, 34, 0.55)');
+        vGrad.addColorStop(0.6, 'rgba(196, 28, 62, 0.62)');
+        vGrad.addColorStop(1.0, 'rgba(196, 28, 62, 0.0)');
+        stCtx.fillStyle = vGrad;
+        stCtx.fillRect(vx, 0, w, reachY);
+
+        if (i % 2 === 0) {
+          const eGrad = emCtx.createLinearGradient(0, 0, 0, reachY * 0.85);
+          eGrad.addColorStop(0.0, 'rgba(255, 110, 175, 0.55)');
+          eGrad.addColorStop(1.0, 'rgba(180, 20, 60, 0.0)');
+          emCtx.fillStyle = eGrad;
+          emCtx.fillRect(vx, 0, w * 0.7, reachY * 0.85);
+        }
+      }
+      // Subtle pale ivory vertical fiber ridges along lower white stem
+      for (let i = 0; i < 36; i++) {
+        const fx = texRand() * 128;
+        stCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.35)' : 'rgba(115, 125, 142, 0.22)';
+        stCtx.fillRect(fx, 115 + texRand() * 30, 1.4 + texRand() * 2.2, 140);
+      }
+
+      const stalkTex = new THREE.CanvasTexture(stalkCanvas);
+      stalkTex.wrapS = THREE.RepeatWrapping;
+      stalkTex.wrapT = THREE.ClampToEdgeWrapping;
+      stalkTex.colorSpace = THREE.SRGBColorSpace;
+      const stalkEmTex = new THREE.CanvasTexture(emCanvas);
+      stalkEmTex.wrapS = THREE.RepeatWrapping;
+      stalkEmTex.wrapT = THREE.ClampToEdgeWrapping;
+      stalkEmTex.colorSpace = THREE.SRGBColorSpace;
+
+      this.fungalStalkMat = new THREE.MeshStandardMaterial({
+        map: stalkTex,
+        emissiveMap: stalkEmTex,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.72,
+        roughness: 0.44,
+        metalness: 0.04,
+      });
+
+      // 2. Lacy chalk-white porous mycelium web root-mat texture (Image 2 bottom-right!)
+      const webCanvas = document.createElement('canvas');
+      webCanvas.width = 256;
+      webCanvas.height = 256;
+      const wCtx = webCanvas.getContext('2d')!;
+      wCtx.clearRect(0, 0, 256, 256);
+      const rg = wCtx.createRadialGradient(128, 128, 18, 128, 128, 122);
+      rg.addColorStop(0.0, 'rgba(242, 244, 248, 0.98)');
+      rg.addColorStop(0.58, 'rgba(224, 229, 236, 0.92)');
+      rg.addColorStop(0.84, 'rgba(205, 212, 222, 0.55)');
+      rg.addColorStop(1.0, 'rgba(205, 212, 222, 0.0)');
+      wCtx.fillStyle = rg;
+      wCtx.beginPath();
+      wCtx.arc(128, 128, 122, 0, Math.PI * 2);
+      wCtx.fill();
+
+      // Punch lacy organic mycelium web pores out of outer web skirt
+      const webRand = createSeededRandom(6631);
+      wCtx.globalCompositeOperation = 'destination-out';
+      for (let i = 0; i < 88; i++) {
+        const ang = webRand() * Math.PI * 2;
+        const dist = 34 + webRand() * 82;
+        const rad = 3.2 + webRand() * 7.8;
+        wCtx.beginPath();
+        wCtx.ellipse(
+          128 + Math.cos(ang) * dist,
+          128 + Math.sin(ang) * dist,
+          rad,
+          rad * (0.55 + webRand() * 0.55),
+          ang,
+          0,
+          Math.PI * 2
+        );
+        wCtx.fill();
+      }
+      wCtx.globalCompositeOperation = 'source-over';
+      // Reinforce pale fibrous radiating mycelium root strands
+      wCtx.strokeStyle = 'rgba(246, 248, 252, 0.85)';
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2 + (webRand() - 0.5) * 0.14;
+        wCtx.lineWidth = 2.0 + webRand() * 2.4;
+        wCtx.beginPath();
+        wCtx.moveTo(128, 128);
+        wCtx.quadraticCurveTo(
+          128 + Math.cos(ang + 0.15) * 62,
+          128 + Math.sin(ang + 0.15) * 62,
+          128 + Math.cos(ang) * (95 + webRand() * 28),
+          128 + Math.sin(ang) * (95 + webRand() * 28)
+        );
+        wCtx.stroke();
+      }
+      const webTex = new THREE.CanvasTexture(webCanvas);
+      webTex.colorSpace = THREE.SRGBColorSpace;
+      this.fungalWebBaseMat = new THREE.MeshStandardMaterial({
+        map: webTex,
+        color: '#eff2f7',
+        emissive: '#342c3c',
+        emissiveIntensity: 0.16,
+        roughness: 0.78,
+        metalness: 0.02,
+        transparent: true,
+        alphaTest: 0.22,
+        side: THREE.DoubleSide,
+      });
+
+      this.fungalTipGlowMat = new THREE.MeshStandardMaterial({
+        color: '#ffe2f3',
+        emissive: '#ff70b8',
+        emissiveIntensity: 1.55,
+        roughness: 0.24,
+        metalness: 0.02,
+      });
+
+      // 3. Build 2 normalized (height = 1.0) 4-stalk multi-spire cluster templates for chunk-streamed fungal trees!
+      const buildFungalClusterVariant = (variantSeed: number): [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] => {
+        const stalkParts: THREE.BufferGeometry[] = [];
+        const baseParts: THREE.BufferGeometry[] = [];
+        const tipParts: THREE.BufferGeometry[] = [];
+        const r = createSeededRandom(variantSeed);
+
+        // Lacy chalk-white ruffled mycelium web root apron draping cleanly down into volcanic soil
+        const webCone = new THREE.ConeGeometry(1.75, 0.18, 12, 1, true);
+        webCone.translate(0, 0.06, 0);
+        baseParts.push(webCone);
+        const webCap = new THREE.CircleGeometry(1.65, 12);
+        webCap.rotateX(-Math.PI * 0.5);
+        webCap.translate(0, 0.03, 0);
+        baseParts.push(webCap);
+        // 5 flared chalk-white fibrous buttress root tendons hugging stalk cluster base
+        for (let b = 0; b < 5; b++) {
+          const a = (b / 5) * Math.PI * 2 + variantSeed * 0.3;
+          const root = new THREE.CylinderGeometry(0.08, 0.22, 0.22, 5);
+          root.rotateZ(0.65);
+          root.rotateY(a);
+          root.translate(Math.cos(a) * 0.52, 0.07, -Math.sin(a) * 0.52);
+          baseParts.push(root);
+        }
+
+        // 4 curved organic stalks (1 hero + 1 tall companion + 2 shorter outward-splaying flanking stalks)
+        const specs: Array<{ bx: number; bz: number; h: number; br: number; mr: number; nr: number; lx: number; lz: number; prongs: number }> = [
+          { bx: 0.05, bz: -0.04, h: 1.0, br: 0.36, mr: 0.23, nr: 0.42, lx: 0.42, lz: 0.18, prongs: 6 },
+          { bx: -0.42, bz: 0.26, h: 0.78, br: 0.29, mr: 0.19, nr: 0.34, lx: -0.68, lz: 0.42, prongs: 5 },
+          { bx: 0.48, bz: 0.34, h: 0.56, br: 0.24, mr: 0.15, nr: 0.28, lx: 0.85, lz: 0.52, prongs: 5 },
+          { bx: -0.18, bz: -0.46, h: 0.44, br: 0.2, mr: 0.13, nr: 0.24, lx: -0.35, lz: -0.82, prongs: 5 },
+        ];
+        for (let i = 0; i < specs.length; i++) {
+          const sp = specs[i];
+          const flip = variantSeed % 2 === 0 ? 1 : -1;
+          appendCurvedFungalStalk(stalkParts, tipParts, {
+            baseX: sp.bx * flip,
+            baseZ: sp.bz,
+            height: sp.h,
+            baseR: sp.br,
+            midR: sp.mr,
+            neckR: sp.nr,
+            leanX: sp.lx * flip + (r() - 0.5) * 0.22,
+            leanZ: sp.lz + (r() - 0.5) * 0.22,
+            bendX: (r() - 0.5) * 0.32,
+            bendZ: (r() - 0.5) * 0.32,
+            prongCount: sp.prongs,
+            prongScaleH: 0.18 * sp.h,
+            prongScaleR: sp.nr * 0.36,
+            seed: variantSeed + i * 197,
+          });
+        }
+
+        const stalkGeo = mergeStaticGeosWithUv(stalkParts);
+        const baseGeo = mergeStaticGeosWithUv(baseParts);
+        const tipGeo = mergeStaticGeos(tipParts);
+        for (const p of stalkParts) p.dispose();
+        for (const p of baseParts) p.dispose();
+        for (const p of tipParts) p.dispose();
+        return [stalkGeo, baseGeo, tipGeo];
+      };
+
+      const [st0, bs0, tp0] = buildFungalClusterVariant(4102);
+      const [st1, bs1, tp1] = buildFungalClusterVariant(7719);
+      this.fungalClusterStalkGeos = [st0, st1];
+      this.fungalClusterBaseGeos = [bs0, bs1];
+      this.fungalClusterTipGeos = [tp0, tp1];
+
+      // 4. Glowing Crimson Fungal Grass Tuft (9 slender splayed curved blades in 1 lush instanced clump!)
+      const fgParts: THREE.BufferGeometry[] = [];
+      const fgRand = createSeededRandom(3181);
+      for (let b = 0; b < 9; b++) {
+        const a = (b / 9) * Math.PI * 2 + (fgRand() - 0.5) * 0.35;
+        const h = 0.42 + fgRand() * 0.52;
+        const rad = 0.042 + fgRand() * 0.025;
+        const blade = new THREE.ConeGeometry(rad, h, 3);
+        blade.translate(0, h * 0.48, 0);
+        blade.rotateZ(0.16 + fgRand() * 0.34);
+        blade.rotateY(a);
+        const offR = b === 0 ? 0 : 0.08 + fgRand() * 0.22;
+        blade.translate(Math.cos(a) * offR, 0, Math.sin(a) * offR);
+        fgParts.push(blade);
+      }
+      this.fungalGrassGeo = mergeStaticGeos(fgParts);
+      for (const p of fgParts) p.dispose();
+      this.fungalGrassMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: '#d61438',
+        emissiveIntensity: 0.65,
+        roughness: 0.56,
+        metalness: 0.04,
+      });
+
+      // 5. Tiny Chalk-White / Pale-Blush Micro-Spore Fruiting Flecks speckling the red grass (Images 2 & 3!)
+      const wbParts: THREE.BufferGeometry[] = [];
+      const wbRand = createSeededRandom(5107);
+      for (let s = 0; s < 5; s++) {
+        const a = (s / 5) * Math.PI * 2 + wbRand() * 0.4;
+        const rOff = s === 0 ? 0 : 0.14 + wbRand() * 0.24;
+        const h = 0.16 + wbRand() * 0.22;
+        const sx = Math.cos(a) * rOff;
+        const sz = Math.sin(a) * rOff;
+        const stem = new THREE.CylinderGeometry(0.014, 0.02, h, 4);
+        stem.translate(sx, h * 0.5, sz);
+        wbParts.push(stem);
+        const cap = new THREE.OctahedronGeometry(0.045 + wbRand() * 0.026, 0);
+        cap.scale(1.15, 0.85, 1.15);
+        cap.translate(sx, h + 0.02, sz);
+        wbParts.push(cap);
+      }
+      this.fungalWhiteBudGeo = mergeStaticGeos(wbParts);
+      for (const p of wbParts) p.dispose();
+      this.fungalWhiteBudMat = new THREE.MeshStandardMaterial({
+        color: '#f7eef2',
+        emissive: '#ff96c0',
+        emissiveIntensity: 0.52,
+        roughness: 0.42,
+      });
+
+      // 6. Dark Obsidian-Charcoal Tangled Briar / Thorn-Scrub Mound (Images 2 & 3 foreground!)
+      const brParts: THREE.BufferGeometry[] = [];
+      const brRand = createSeededRandom(8429);
+      for (let t = 0; t < 20; t++) {
+        const a = (t / 20) * Math.PI * 2 + (brRand() - 0.5) * 0.25;
+        const len = 0.85 + brRand() * 0.95;
+        const tilt = 0.48 + brRand() * 0.72;
+        const twig = new THREE.CylinderGeometry(0.012, 0.036, len, 4);
+        twig.translate(0, len * 0.5, 0);
+        twig.rotateZ(tilt);
+        twig.rotateY(a);
+        const baseR = brRand() * 0.42;
+        twig.translate(Math.cos(a) * baseR, 0.04, Math.sin(a) * baseR);
+        brParts.push(twig);
+        if (t % 2 === 0) {
+          const fork = new THREE.CylinderGeometry(0.008, 0.02, len * 0.52, 4);
+          fork.translate(0, len * 0.26, 0);
+          fork.rotateZ(tilt - 0.36);
+          fork.rotateY(a + 0.52);
+          fork.translate(
+            Math.cos(a) * (baseR + Math.sin(tilt) * len * 0.35),
+            Math.cos(tilt) * len * 0.48,
+            Math.sin(a) * (baseR + Math.sin(tilt) * len * 0.35)
+          );
+          brParts.push(fork);
+        }
+      }
+      this.fungalBrambleGeo = mergeStaticGeos(brParts);
+      for (const p of brParts) p.dispose();
+      this.fungalBrambleMat = new THREE.MeshStandardMaterial({
+        color: '#1b1f27',
+        roughness: 0.92,
+        metalness: 0.04,
+      });
+
+      // 7. Stark Charcoal-Black Skeletal Dead Snag bark & crimson root-collar brackets
+      this.fungalSnagBarkMat = new THREE.MeshStandardMaterial({
+        color: '#161a21',
+        roughness: 0.92,
+        metalness: 0.06,
+      });
+      const collarParts: THREE.BufferGeometry[] = [];
+      for (let c = 0; c < 4; c++) {
+        const a = (c / 4) * Math.PI * 2 + 0.4;
+        const shelf = new THREE.DodecahedronGeometry(0.42, 0);
+        shelf.scale(1.4, 0.32, 1.1);
+        shelf.translate(Math.cos(a) * 0.45, 0.12 + (c % 2) * 0.26, Math.sin(a) * 0.45);
+        collarParts.push(shelf);
+      }
+      this.fungalSnagCollarGeo = mergeStaticGeos(collarParts);
+      for (const p of collarParts) p.dispose();
+
+      // 8. Bake GPU-instanced world-LOD templates for BIO-15 Fan-Fern, BIO-16 Shelf-Canopy, BIO-17 Bell-Cap & BIO-18 Micro-Flora!
+      const microSharedOpaqueMats = new Map<string, THREE.MeshStandardMaterial>();
+      this.fungalFanFernTemplate = bakeGroupToInstancedTemplate(
+        createFungalFanFernMesh({ includeGroundPatch: false, includeScaleRunner: false, lod: 'world' }).root
+      );
+      this.fungalShelfCanopyTemplate = bakeGroupToInstancedTemplate(
+        createScarletShelfCanopyMesh({ includeGroundPatch: true, includeScaleRunner: false, lod: 'world' }).root
+      );
+      this.fungalBellCapTemplate = bakeGroupToInstancedTemplate(
+        createVeiledBellCapMesh({
+          includeGroundPatch: true,
+          includeScaleRunner: false,
+          includeBiolumLight: false,
+          lod: 'world',
+        }).root
+      );
+      this.fungalMicroFloraTemplates = [
+        bakeGroupToInstancedTemplate(
+          createScarletCoralAntlerMesh({ includeGroundPatch: true, lod: 'world' }),
+          microSharedOpaqueMats
+        ),
+        bakeGroupToInstancedTemplate(
+          createBleedingChaliceCupsMesh({ includeGroundPatch: true, lod: 'world' }),
+          microSharedOpaqueMats
+        ),
+        bakeGroupToInstancedTemplate(
+          createCrimsonToadstoolColonyMesh({ includeGroundPatch: true, lod: 'world' }),
+          microSharedOpaqueMats
+        ),
+        bakeGroupToInstancedTemplate(
+          createStarVentPuffballsMesh({ includeGroundPatch: true, showSporeMist: false, lod: 'world' }),
+          microSharedOpaqueMats
+        ),
+      ];
+    }
+
+    this.initFungalMyceliumFeatures();
+    this.initFungalSporeField();
+
+    // Batch-merge all 15 static extended-horizon biome landmark groups by material & freeze static matrices!
     // Cuts ~2,495 individual draw calls down to ~100 merged draw calls with identical 3D visuals & animations.
     for (const g of [
       this.uescTarmacGroup,
@@ -1828,6 +2684,7 @@ if (cliffBlend > 0.02) {
       this.duneForestGroup,
       this.duneDesertGroup,
       this.rockyDesertGroup,
+      this.fungalMyceliumGroup,
     ]) {
       if (g) optimizeStaticGroup(g);
     }
@@ -2030,6 +2887,17 @@ if (cliffBlend > 0.02) {
         }
       }
     }
+    if (this.fungalMyceliumGroup) {
+      const vis = px >= -1150 && px <= 180 && pz >= -1650 && pz <= -100;
+      this.fungalMyceliumGroup.visible = vis;
+      if (vis) {
+        setStaticGroupShadows(
+          this.fungalMyceliumGroup,
+          px >= -980 && px <= 80 && pz >= -1500 && pz <= -200
+        );
+      }
+    }
+    this.updateFungalSporeField(px, camera.position.y, pz, dt);
 
     // 1. Identify candidate chunks in active view frustum (or immediate proximity) not yet loaded
     const toLoad: Array<{ cx: number; cz: number; dist: number; inView: boolean }> = [];
@@ -2145,12 +3013,26 @@ if (cliffBlend > 0.02) {
           if (Math.abs(spire.fogSpread01 - targetSpread) < 0.002) spire.fogSpread01 = targetSpread;
         } else {
           const isTriggered = spDist <= spire.triggerRadius;
+          const barrierWarm = spire.alwaysVenting && spDist <= 135;
           if (isTriggered) {
+            if (spire.alwaysVenting) {
+              spire.eruptAmount = Math.max(0.84, spire.eruptAmount);
+              spire.fogSpread01 = Math.max(0.86, spire.fogSpread01);
+            }
             spire.eruptAmount = Math.min(1, spire.eruptAmount + dt * 0.68);
             if (spire.eruptAmount > 0.22) {
               const feed = Math.min(1, (spire.eruptAmount - 0.15) / 0.65);
               spire.fogSpread01 = Math.min(1, spire.fogSpread01 + dt * 0.115 * feed);
             }
+          } else if (barrierWarm) {
+            spire.eruptAmount =
+              spire.eruptAmount < 0.82
+                ? Math.min(0.82, spire.eruptAmount + dt * 1.4)
+                : Math.max(0.82, spire.eruptAmount - dt * 0.45);
+            spire.fogSpread01 =
+              spire.fogSpread01 < 0.85
+                ? Math.min(0.85, spire.fogSpread01 + dt * 1.2)
+                : Math.max(0.85, spire.fogSpread01 - dt * 0.145);
           } else {
             spire.eruptAmount = Math.max(0, spire.eruptAmount - dt * 0.45);
             spire.fogSpread01 = Math.max(0, spire.fogSpread01 - dt * 0.145);
@@ -2472,6 +3354,16 @@ if (cliffBlend > 0.02) {
     ) {
       out.push(this.rockyDesertGroup);
     }
+    if (
+      this.fungalMyceliumGroup &&
+      this.fungalMyceliumGroup.visible &&
+      px >= -960 - maxRange &&
+      px <= 60 + maxRange &&
+      pz >= -1500 - maxRange &&
+      pz <= -220 + maxRange
+    ) {
+      out.push(this.fungalMyceliumGroup);
+    }
     const cutoff = maxRange + CHUNK_SIZE * 1.1;
     for (const chunk of this.chunks.values()) {
       if (!chunk.root.visible) continue;
@@ -2635,7 +3527,8 @@ if (cliffBlend > 0.02) {
           colUescConcrete.r * bw.uesc_base +
           colTitanForest.r * bw.titan_forest +
           this.colSpireLimestone.r * bw.spire_cliffs +
-          this.colCraterBlueMoss.r * bw.blue_crater,
+          this.colCraterBlueMoss.r * bw.blue_crater +
+          this.colFungalCarpet.r * bw.fungal_mycelium,
         colStarter.g * bw.starter_meadow +
           colBasalt.g * bw.basalt_ridge +
           colMarsh.g * bw.marsh_lagoon +
@@ -2651,7 +3544,8 @@ if (cliffBlend > 0.02) {
           colUescConcrete.g * bw.uesc_base +
           colTitanForest.g * bw.titan_forest +
           this.colSpireLimestone.g * bw.spire_cliffs +
-          this.colCraterBlueMoss.g * bw.blue_crater,
+          this.colCraterBlueMoss.g * bw.blue_crater +
+          this.colFungalCarpet.g * bw.fungal_mycelium,
         colStarter.b * bw.starter_meadow +
           colBasalt.b * bw.basalt_ridge +
           colMarsh.b * bw.marsh_lagoon +
@@ -2667,7 +3561,8 @@ if (cliffBlend > 0.02) {
           colUescConcrete.b * bw.uesc_base +
           colTitanForest.b * bw.titan_forest +
           this.colSpireLimestone.b * bw.spire_cliffs +
-          this.colCraterBlueMoss.b * bw.blue_crater
+          this.colCraterBlueMoss.b * bw.blue_crater +
+          this.colFungalCarpet.b * bw.fungal_mycelium
       );
 
       // Ancient Titan Forest: dark mossy granite cliff risers framing bright emerald grassy tabletops (Image 4!)
@@ -2840,6 +3735,30 @@ if (cliffBlend > 0.02) {
         }
       }
 
+      // NNW Crimson Fungal Ravine: dark wet obsidian-basalt steep slopes & winding ravine trails contrasted
+      // against vivid glowing ruby-crimson fungal bloom patches (Reference Images 2, 3 & 4!)
+      const fungalCanyonRock = wx < 295 && wz < -195 ? getFungalCanyonRockMask(wx, wz) : 0;
+      const fungalCanyonFloor = fungalCanyonRock > 0.02 ? getFungalCanyonFloorMask(wx, wz) : 0;
+      if (bw.fungal_mycelium > 0.08 || fungalCanyonRock > 0.05) {
+        const slopeMag = Math.hypot(dhdx, dhdz);
+        const trail = bw.fungal_mycelium > 0.08 ? getFungalWetTrailMask(wx, wz) : 0;
+        if (fungalCanyonRock > 0.05 && (slopeMag > 0.32 || fungalCanyonFloor > 0.25)) {
+          const wallT = Math.min(0.96, (slopeMag - 0.32) * 1.45) * fungalCanyonRock;
+          const floorT = fungalCanyonFloor * 0.88;
+          tmp.lerp(this.colFungalBasalt, Math.max(wallT, floorT));
+        } else if (bw.fungal_mycelium > 0.08) {
+          if (slopeMag > 0.36 || trail > 0.35) {
+            const darkT =
+              Math.min(0.95, Math.max((slopeMag - 0.36) * 1.35, (trail - 0.35) * 1.55)) * bw.fungal_mycelium;
+            tmp.lerp(this.colFungalBasalt, darkT);
+          } else {
+            const glowPatch =
+              0.5 + 0.5 * Math.sin(wx * 0.075 + wz * 0.065) * Math.cos(wx * 0.045 - wz * 0.08);
+            tmp.lerp(this.colFungalGlow, glowPatch * 0.58 * bw.fungal_mycelium);
+          }
+        }
+      }
+
       if (wy < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
         const valleyGreenT = (1 - wy / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
         tmp.lerp(colValleyLush, valleyGreenT);
@@ -2855,7 +3774,8 @@ if (cliffBlend > 0.02) {
           bw.coral_coast * 0.82 -
           bw.dune_forest * 0.8 -
           bw.dune_desert * 0.88 -
-          bw.rocky_desert * 0.88
+          bw.rocky_desert * 0.88 -
+          Math.max(bw.fungal_mycelium, fungalCanyonRock) * 0.88
       );
       if (wy >= 8 && wy < 20) {
         tmp.lerp(colHill, ((wy - 8) / 12) * 0.45 * mtnTintScale);
@@ -2974,6 +3894,11 @@ if (cliffBlend > 0.02) {
     add(bw.rocky_desert, [0.55, 0.6, 0.66], [0.58, 0.58, 0.48], [0.38, 0.46, 0.3], 0.16);
     add(bw.blue_crater, [0.43, 0.49, 0.59], [0.3, 0.45, 0.7], [0.24, 0.44, 0.62], 0.28);
     add(bw.toxic_marsh, [0.46, 0.47, 0.42], [0.34, 0.45, 0.24], [0.26, 0.38, 0.2], 0.3);
+    add(bw.fungal_mycelium, [0.18, 0.21, 0.26], [0.72, 0.14, 0.22], [0.58, 0.14, 0.22], 0.28);
+    const fungalWallM = wx < 295 && wz < -195 ? getFungalCanyonRockMask(wx, wz) : 0;
+    if (fungalWallM > 0.02) {
+      add(fungalWallM * 1.85, [0.16, 0.19, 0.24], [0.68, 0.14, 0.22], [0.54, 0.14, 0.22], 0.22);
+    }
 
     if (wSum < 0.001) {
       wSum = 1;
@@ -3360,6 +4285,7 @@ if (cliffBlend > 0.02) {
       const pineList = indexedTrees.filter((e) => e.t.style === 'pine');
       const crimsonList = indexedTrees.filter((e) => e.t.style === 'crimson');
       const snagList = indexedTrees.filter((e) => e.t.style === 'dead_snag');
+      const fungalSnagList = indexedTrees.filter((e) => e.t.style === 'fungal_snag');
 
       const spawnTreeBatch = (
         list: typeof indexedTrees,
@@ -3438,6 +4364,14 @@ if (cliffBlend > 0.02) {
       spawnTreeBatch(pineList, this.pineTrunkGeo, this.pineCrownGeo, this.barkDarkMat, 0.68, 'Alpine Pine');
       spawnTreeBatch(crimsonList, this.crimsonTrunkGeo, this.crimsonCrownGeo, this.barkPaleMat, 0.88, 'Crimson Tree');
       spawnTreeBatch(snagList, this.deadSnagTrunkGeo, this.deadSnagCrownGeo, this.barkDarkMat, 0.72, 'Marsh Snag');
+      spawnTreeBatch(
+        fungalSnagList,
+        this.deadSnagTrunkGeo,
+        this.fungalSnagCollarGeo,
+        this.fungalSnagBarkMat,
+        0.04,
+        'Charred Ravine Snag'
+      );
     }
 
     // --- Macro/Detail LOD: Dense Vertical Crimson Bamboo Stalk Thickets (ALL destructible!) ---
@@ -3863,6 +4797,418 @@ if (cliffBlend > 0.02) {
       rosInst.frustumCulled = false;
       detailGroup.add(rosInst);
       disposables.push(rosInst);
+    }
+
+    // --- NNW Crimson Fungal Ravine: Glowing Red Fungus Grass, White Micro-Spore Flecks, Dark Tangled Brambles & Harvestable Fungal Spire Trees! ---
+    if (content.fungalGrass.length > 0) {
+      const fgInst = new THREE.InstancedMesh(this.fungalGrassGeo, this.fungalGrassMat, content.fungalGrass.length);
+      const fungalGrassPalette = [
+        new THREE.Color('#b00c28'), // Deep ruby-crimson
+        new THREE.Color('#dc183a'), // Vivid glowing scarlet
+        new THREE.Color('#f5244a'), // Bright luminous coral-crimson
+        new THREE.Color('#8f0c26'), // Rich dark blood-crimson
+      ];
+      for (let i = 0; i < content.fungalGrass.length; i++) {
+        const g = content.fungalGrass[i];
+        this.dummy.position.set(g.x, g.y - 0.14, g.z);
+        this.dummy.rotation.set(g.leanX, g.rotY, g.leanZ);
+        this.dummy.scale.set(g.sx, g.sy, g.sx);
+        this.dummy.updateMatrix();
+        fgInst.setMatrixAt(i, this.dummy.matrix);
+        fgInst.setColorAt(i, fungalGrassPalette[g.tint % fungalGrassPalette.length]);
+      }
+      fgInst.instanceMatrix.needsUpdate = true;
+      if (fgInst.instanceColor) fgInst.instanceColor.needsUpdate = true;
+      fgInst.frustumCulled = false;
+      detailGroup.add(fgInst);
+      disposables.push(fgInst);
+    }
+
+    if (content.fungalWhiteBuds.length > 0) {
+      const wbInst = new THREE.InstancedMesh(
+        this.fungalWhiteBudGeo,
+        this.fungalWhiteBudMat,
+        content.fungalWhiteBuds.length
+      );
+      for (let i = 0; i < content.fungalWhiteBuds.length; i++) {
+        const wb = content.fungalWhiteBuds[i];
+        this.dummy.position.set(wb.x, wb.y - 0.08, wb.z);
+        this.dummy.rotation.set(0, wb.rotY, 0);
+        this.dummy.scale.setScalar(wb.scale);
+        this.dummy.updateMatrix();
+        wbInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      wbInst.instanceMatrix.needsUpdate = true;
+      wbInst.frustumCulled = false;
+      detailGroup.add(wbInst);
+      disposables.push(wbInst);
+    }
+
+    if (content.fungalBrambles.length > 0) {
+      const brInst = new THREE.InstancedMesh(
+        this.fungalBrambleGeo,
+        this.fungalBrambleMat,
+        content.fungalBrambles.length
+      );
+      for (let i = 0; i < content.fungalBrambles.length; i++) {
+        const br = content.fungalBrambles[i];
+        this.dummy.position.set(br.x, br.y - 0.08, br.z);
+        this.dummy.rotation.set(0, br.rotY, 0);
+        this.dummy.scale.setScalar(br.scale);
+        this.dummy.updateMatrix();
+        brInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      brInst.instanceMatrix.needsUpdate = true;
+      brInst.computeBoundingSphere();
+      brInst.castShadow = true;
+      brInst.receiveShadow = true;
+      brInst.frustumCulled = false;
+      macroGroup.add(brInst);
+      disposables.push(brInst);
+    }
+
+    if (content.fungalTrees.length > 0) {
+      const treeIndexOffset = content.canopyTrees.length;
+      for (let v = 0; v < 2; v++) {
+        const list = content.fungalTrees
+          .map((ft, idx) => ({ ft, origIdx: treeIndexOffset + idx }))
+          .filter((e) => e.ft.variant === v);
+        if (list.length === 0) continue;
+
+        const stalkInst = new THREE.InstancedMesh(this.fungalClusterStalkGeos[v], this.fungalStalkMat, list.length);
+        const baseInst = new THREE.InstancedMesh(this.fungalClusterBaseGeos[v], this.fungalWebBaseMat, list.length);
+        const tipInst = new THREE.InstancedMesh(this.fungalClusterTipGeos[v], this.fungalTipGlowMat, list.length);
+        const hitMeta: Array<ChunkPropHitMeta | null> = new Array(list.length);
+
+        for (let i = 0; i < list.length; i++) {
+          const { ft, origIdx } = list[i];
+          const pKey = chunkPropKey(cx, cz, 'tree', origIdx);
+          canopyPoints.push({
+            x: ft.x,
+            z: ft.z,
+            radius: 6.5 + ft.scaleXZ * 3.5,
+            weight: 0.42,
+            propKey: pKey,
+          });
+          if (isDestroyed(pKey)) {
+            stalkInst.setMatrixAt(i, this.zeroMatrix);
+            baseInst.setMatrixAt(i, this.zeroMatrix);
+            tipInst.setMatrixAt(i, this.zeroMatrix);
+            hitMeta[i] = null;
+          } else {
+            this.dummy.position.set(ft.x, ft.y - 0.16, ft.z);
+            this.dummy.rotation.set(ft.leanX, ft.rotY, ft.leanZ);
+            this.dummy.scale.set(ft.scaleXZ, ft.height, ft.scaleXZ);
+            this.dummy.updateMatrix();
+            stalkInst.setMatrixAt(i, this.dummy.matrix);
+            baseInst.setMatrixAt(i, this.dummy.matrix);
+            tipInst.setMatrixAt(i, this.dummy.matrix);
+
+            const meta: ChunkPropHitMeta = {
+              propKey: pKey,
+              kind: 'tree',
+              maxHp: getChunkPropMaxHp('tree', ft.height),
+              label: 'Crimson Fungal Spire',
+              x: ft.x,
+              y: ft.y,
+              z: ft.z,
+            };
+            hitMeta[i] = meta;
+            registerPropBinding(pKey, stalkInst, i);
+            registerPropBinding(pKey, baseInst, i);
+            registerPropBinding(pKey, tipInst, i);
+          }
+        }
+        for (const inst of [stalkInst, baseInst, tipInst]) {
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.frustumCulled = false;
+          macroGroup.add(inst);
+          disposables.push(inst);
+        }
+        stalkInst.castShadow = true;
+        stalkInst.receiveShadow = true;
+        stalkInst.userData.chunkPropMeta = hitMeta;
+        baseInst.receiveShadow = true;
+        baseInst.userData.chunkPropMeta = hitMeta;
+        harvestableMeshes.push(stalkInst);
+      }
+    }
+
+    // --- BIO-16 Scarlet Shelf-Canopy Fungi (monumental wide horizontal sightline-breaking bracket trees, harvestable!) ---
+    if (content.fungalShelfCanopies.length > 0 && this.fungalShelfCanopyTemplate.parts.length > 0) {
+      const shelfOffset = content.canopyTrees.length + content.fungalTrees.length;
+      const count = content.fungalShelfCanopies.length;
+      const partInsts = this.fungalShelfCanopyTemplate.parts.map(
+        (part) => new THREE.InstancedMesh(part.geometry, part.material, count)
+      );
+      const hitMeta: Array<ChunkPropHitMeta | null> = new Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const sc = content.fungalShelfCanopies[i];
+        const pKey = chunkPropKey(cx, cz, 'tree', shelfOffset + i);
+        canopyPoints.push({
+          x: sc.x,
+          z: sc.z,
+          radius: 4.5 * sc.scale,
+          weight: 0.45,
+          propKey: pKey,
+        });
+        if (isDestroyed(pKey)) {
+          for (const inst of partInsts) inst.setMatrixAt(i, this.zeroMatrix);
+          hitMeta[i] = null;
+        } else {
+          this.dummy.position.set(sc.x, sc.y - 0.08, sc.z);
+          this.dummy.rotation.set(sc.leanX, sc.rotY, sc.leanZ);
+          this.dummy.scale.setScalar(sc.scale);
+          this.dummy.updateMatrix();
+          for (const inst of partInsts) {
+            inst.setMatrixAt(i, this.dummy.matrix);
+            registerPropBinding(pKey, inst, i);
+          }
+          hitMeta[i] = {
+            propKey: pKey,
+            kind: 'tree',
+            maxHp: 4,
+            label: 'Scarlet Shelf-Canopy',
+            x: sc.x,
+            y: sc.y,
+            z: sc.z,
+          };
+        }
+      }
+
+      for (let pi = 0; pi < partInsts.length; pi++) {
+        const inst = partInsts[pi];
+        const part = this.fungalShelfCanopyTemplate.parts[pi];
+        const stdMat = part.material as THREE.MeshStandardMaterial;
+        const castsPrimaryShadow =
+          part.castShadow && ((stdMat.emissiveIntensity ?? 0) < 0.35);
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = false;
+        inst.castShadow = castsPrimaryShadow;
+        inst.receiveShadow = true;
+        if (castsPrimaryShadow) {
+          inst.userData.chunkPropMeta = hitMeta;
+          harvestableMeshes.push(inst);
+        }
+        macroGroup.add(inst);
+        disposables.push(inst);
+      }
+    }
+
+    // --- BIO-15 Crimson Mycelium Fan-Ferns (wide eye-level sightline-breaking pleated fungal ferns, harvestable!) ---
+    if (content.fungalFanFerns.length > 0 && this.fungalFanFernTemplate.parts.length > 0) {
+      const fernOffset = content.ferns.length;
+      const count = content.fungalFanFerns.length;
+      const partInsts = this.fungalFanFernTemplate.parts.map(
+        (part) => new THREE.InstancedMesh(part.geometry, part.material, count)
+      );
+      const hitMeta: Array<ChunkPropHitMeta | null> = new Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const ff = content.fungalFanFerns[i];
+        const pKey = chunkPropKey(cx, cz, 'fern', fernOffset + i);
+        canopyPoints.push({
+          x: ff.x,
+          z: ff.z,
+          radius: 2.8 * ff.scale,
+          weight: 0.28,
+          propKey: pKey,
+        });
+        if (isDestroyed(pKey)) {
+          for (const inst of partInsts) inst.setMatrixAt(i, this.zeroMatrix);
+          hitMeta[i] = null;
+        } else {
+          this.dummy.position.set(ff.x, ff.y - 0.08, ff.z);
+          this.dummy.rotation.set(ff.leanX, ff.rotY, ff.leanZ);
+          this.dummy.scale.setScalar(ff.scale);
+          this.dummy.updateMatrix();
+          for (const inst of partInsts) {
+            inst.setMatrixAt(i, this.dummy.matrix);
+            registerPropBinding(pKey, inst, i);
+          }
+          hitMeta[i] = {
+            propKey: pKey,
+            kind: 'fern',
+            maxHp: 2,
+            label: 'Crimson Mycelium Fan-Fern',
+            x: ff.x,
+            y: ff.y,
+            z: ff.z,
+          };
+        }
+      }
+
+      let castUpperFrondShadow = false;
+      for (let pi = 0; pi < partInsts.length; pi++) {
+        const inst = partInsts[pi];
+        const part = this.fungalFanFernTemplate.parts[pi];
+        const stdMat = part.material as THREE.MeshStandardMaterial;
+        const isFirstFrontAlphaPart =
+          !castUpperFrondShadow &&
+          Boolean(stdMat.alphaTest && stdMat.alphaTest > 0) &&
+          stdMat.side === THREE.FrontSide;
+        if (isFirstFrontAlphaPart) castUpperFrondShadow = true;
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = false;
+        inst.castShadow = part.castShadow || isFirstFrontAlphaPart;
+        inst.receiveShadow = true;
+        if (part.castShadow || isFirstFrontAlphaPart) {
+          inst.userData.chunkPropMeta = hitMeta;
+          harvestableMeshes.push(inst);
+        }
+        macroGroup.add(inst);
+        disposables.push(inst);
+      }
+    }
+
+    // --- BIO-17 Veiled Lantern Bell-Caps (bioluminescent arched crimson bell clusters in detailGroup <= 104m!) ---
+    if (content.fungalBellCaps.length > 0 && this.fungalBellCapTemplate.parts.length > 0) {
+      const bellOffset = content.ferns.length + content.fungalFanFerns.length;
+      const count = content.fungalBellCaps.length;
+      const partInsts = this.fungalBellCapTemplate.parts.map(
+        (part) => new THREE.InstancedMesh(part.geometry, part.material, count)
+      );
+      const hitMeta: Array<ChunkPropHitMeta | null> = new Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const bc = content.fungalBellCaps[i];
+        const pKey = chunkPropKey(cx, cz, 'fern', bellOffset + i);
+        if (isDestroyed(pKey)) {
+          for (const inst of partInsts) inst.setMatrixAt(i, this.zeroMatrix);
+          hitMeta[i] = null;
+        } else {
+          this.dummy.position.set(bc.x, bc.y - 0.05, bc.z);
+          this.dummy.rotation.set(0, bc.rotY, 0);
+          this.dummy.scale.setScalar(bc.scale);
+          this.dummy.updateMatrix();
+          for (const inst of partInsts) {
+            inst.setMatrixAt(i, this.dummy.matrix);
+            registerPropBinding(pKey, inst, i);
+          }
+          hitMeta[i] = {
+            propKey: pKey,
+            kind: 'fern',
+            maxHp: 2,
+            label: 'Veiled Lantern Bell-Cap',
+            x: bc.x,
+            y: bc.y,
+            z: bc.z,
+          };
+        }
+      }
+
+      for (let pi = 0; pi < partInsts.length; pi++) {
+        const inst = partInsts[pi];
+        const part = this.fungalBellCapTemplate.parts[pi];
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = false;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        if (part.castShadow && pi < 2) {
+          inst.userData.chunkPropMeta = hitMeta;
+          harvestableMeshes.push(inst);
+        }
+        detailGroup.add(inst);
+        disposables.push(inst);
+      }
+    }
+
+    // --- BIO-18 4-Species Understory Micro-Flora (static per-chunk material-batched detailGroup meshes!) ---
+    if (content.fungalMicroFlora.length > 0) {
+      const matBuckets = new Map<
+        THREE.Material,
+        Array<{ geo: THREE.BufferGeometry; mat4: THREE.Matrix4 }>
+      >();
+      for (let i = 0; i < content.fungalMicroFlora.length; i++) {
+        const mf = content.fungalMicroFlora[i];
+        const tmpl = this.fungalMicroFloraTemplates[mf.kind];
+        if (!tmpl || tmpl.parts.length === 0) continue;
+        this.dummy.position.set(mf.x, mf.y - 0.035, mf.z);
+        this.dummy.rotation.set(0, mf.rotY, 0);
+        this.dummy.scale.setScalar(mf.scale);
+        this.dummy.updateMatrix();
+        const m4 = this.dummy.matrix.clone();
+        for (const part of tmpl.parts) {
+          let list = matBuckets.get(part.material);
+          if (!list) {
+            list = [];
+            matBuckets.set(part.material, list);
+          }
+          list.push({ geo: part.geometry, mat4: m4 });
+        }
+      }
+
+      for (const [material, entries] of matBuckets) {
+        let totalVerts = 0;
+        let hasUv = false;
+        let hasColor = Boolean((material as THREE.MeshStandardMaterial).vertexColors);
+        for (const e of entries) {
+          totalVerts += e.geo.attributes.position.count;
+          if (e.geo.attributes.uv) hasUv = true;
+          if (e.geo.attributes.color) hasColor = true;
+        }
+        if (totalVerts === 0) continue;
+
+        const positions = new Float32Array(totalVerts * 3);
+        const normals = new Float32Array(totalVerts * 3);
+        const uvs = hasUv ? new Float32Array(totalVerts * 2) : null;
+        const colors = hasColor ? new Float32Array(totalVerts * 3) : null;
+        const vPos = new THREE.Vector3();
+        const vNorm = new THREE.Vector3();
+        const normMat = new THREE.Matrix3();
+        let vOff = 0;
+
+        for (const { geo, mat4 } of entries) {
+          const posAttr = geo.attributes.position as THREE.BufferAttribute;
+          const normAttr = geo.attributes.normal as THREE.BufferAttribute;
+          const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined;
+          const colAttr = geo.attributes.color as THREE.BufferAttribute | undefined;
+          const cnt = posAttr.count;
+          normMat.getNormalMatrix(mat4);
+
+          for (let k = 0; k < cnt; k++) {
+            vPos.set(posAttr.getX(k), posAttr.getY(k), posAttr.getZ(k)).applyMatrix4(mat4);
+            positions[(vOff + k) * 3] = vPos.x;
+            positions[(vOff + k) * 3 + 1] = vPos.y;
+            positions[(vOff + k) * 3 + 2] = vPos.z;
+
+            vNorm.set(normAttr.getX(k), normAttr.getY(k), normAttr.getZ(k)).applyMatrix3(normMat).normalize();
+            normals[(vOff + k) * 3] = vNorm.x;
+            normals[(vOff + k) * 3 + 1] = vNorm.y;
+            normals[(vOff + k) * 3 + 2] = vNorm.z;
+          }
+          if (uvs && uvAttr) {
+            uvs.set(uvAttr.array as Float32Array, vOff * 2);
+          }
+          if (colors) {
+            if (colAttr) {
+              colors.set(colAttr.array as Float32Array, vOff * 3);
+            } else {
+              colors.fill(1, vOff * 3, (vOff + cnt) * 3);
+            }
+          }
+          vOff += cnt;
+        }
+
+        const mergedGeo = new THREE.BufferGeometry();
+        mergedGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        if (uvs) mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        if (colors) mergedGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        mergedGeo.computeBoundingSphere();
+
+        const mesh = new THREE.Mesh(mergedGeo, material);
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        detailGroup.add(mesh);
+        disposables.push(mergedGeo);
+      }
     }
 
     // --- Macro/Detail: Batched Ground Boulders & Moss Caps (all playable ground rocks mineable!) ---
@@ -5364,10 +6710,45 @@ if (cliffBlend > 0.02) {
     return tex;
   }
 
+  /** Creates a lush, dense, multi-lobed volumetric crimson fungal spore-gas cloud texture (allocated once). */
+  private createCrimsonGasCloudTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+
+    const lobes: Array<[number, number, number, string, string]> = [
+      [128, 128, 114, 'rgba(235, 52, 84, 0.88)', 'rgba(176, 22, 50, 0.44)'],
+      [94, 112, 82, 'rgba(255, 88, 116, 0.74)', 'rgba(194, 28, 58, 0.36)'],
+      [162, 118, 80, 'rgba(216, 36, 68, 0.72)', 'rgba(158, 18, 44, 0.32)'],
+      [124, 156, 78, 'rgba(198, 28, 58, 0.68)', 'rgba(142, 16, 40, 0.28)'],
+      [104, 148, 64, 'rgba(230, 48, 78, 0.56)', 'rgba(164, 22, 48, 0.24)'],
+      [154, 150, 62, 'rgba(222, 42, 74, 0.54)', 'rgba(154, 20, 44, 0.22)'],
+    ];
+    for (const [cx, cy, r, coreCol, midCol] of lobes) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.06, cx, cy, r);
+      g.addColorStop(0.0, coreCol);
+      g.addColorStop(0.48, midCol);
+      g.addColorStop(0.82, 'rgba(136, 16, 38, 0.08)');
+      g.addColorStop(1.0, 'rgba(116, 14, 34, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   /**
    * Builds a segmented organic BIO-09 Toxic Spore-Chimney with 3-layer dense heavy miasma fog:
    *  1. Top anemone crown mouth cascading plumes (8 sprites)
-   *  2. Green spore-sac vent streams anchored directly to all 8 trunk sacs (8 sprites)
+   *  2. Spore-sac vent streams anchored directly to all 8 trunk sacs (8 sprites)
    *  3. Slowly settling & outward-spreading terrain-hugging dense ground fog blanket (16 sprites)
    */
   private buildToxicSpire(sp: ToxicSpireDef): {
@@ -5377,11 +6758,13 @@ if (cliffBlend > 0.02) {
   } {
     const group = new THREE.Group();
     const y = getTerrainHeight(sp.x, sp.z);
+    const isFungal = sp.variant === 'fungal_mycelium';
+    const cloudTex = isFungal ? this.crimsonGasCloudTex : this.toxicGasCloudTex;
 
-    // Instantiate our segmented organic BIO-09 Toxic Spore-Chimney (marsh palette)
+    // Instantiate our segmented organic BIO-09 Toxic Spore-Chimney (marsh or crimson-fungus-infected palette)
     const rig = createToxicSpireMesh({
       pose: 'dormant',
-      variant: 'marsh',
+      variant: sp.variant ?? 'marsh',
       scale: sp.scale,
       includeGroundPatch: false,
       includeScaleRunner: false,
@@ -5418,8 +6801,8 @@ if (cliffBlend > 0.02) {
     const mouthPuffs: AnimatedToxicSpire['mouthPuffs'] = [];
     for (let i = 0; i < 8; i++) {
       const mat = new THREE.SpriteMaterial({
-        map: this.toxicGasCloudTex,
-        color: i % 2 === 0 ? '#d8ff4c' : '#b2e428',
+        map: cloudTex,
+        color: isFungal ? (i % 2 === 0 ? '#ff5c78' : '#d92446') : i % 2 === 0 ? '#d8ff4c' : '#b2e428',
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
@@ -5453,8 +6836,8 @@ if (cliffBlend > 0.02) {
       const outZ = dz / dLen;
 
       const mat = new THREE.SpriteMaterial({
-        map: this.toxicGasCloudTex,
-        color: i % 2 === 0 ? '#c8f538' : '#a8dc24',
+        map: cloudTex,
+        color: isFungal ? (i % 2 === 0 ? '#ff4868' : '#c91c3e') : i % 2 === 0 ? '#c8f538' : '#a8dc24',
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
@@ -5495,8 +6878,18 @@ if (cliffBlend > 0.02) {
       for (let j = 0; j < rs.count; j++) {
         const frac = j / rs.count;
         const mat = new THREE.SpriteMaterial({
-          map: this.toxicGasCloudTex,
-          color: gpIdx % 3 === 0 ? '#c4ee3a' : gpIdx % 3 === 1 ? '#9ed424' : '#7cb820',
+          map: cloudTex,
+          color: isFungal
+            ? gpIdx % 3 === 0
+              ? '#eb3254'
+              : gpIdx % 3 === 1
+                ? '#c41c3c'
+                : '#961430'
+            : gpIdx % 3 === 0
+              ? '#c4ee3a'
+              : gpIdx % 3 === 1
+                ? '#9ed424'
+                : '#7cb820',
           transparent: true,
           opacity: 0.0,
           depthWrite: false,
@@ -5540,9 +6933,10 @@ if (cliffBlend > 0.02) {
         mouthPuffs,
         sacPuffs,
         groundPuffs,
-        eruptAmount: 0,
-        fogSpread01: 0,
+        eruptAmount: sp.alwaysVenting ? 0.82 : 0,
+        fogSpread01: sp.alwaysVenting ? 0.85 : 0,
         animTime: (sp.x * 0.13 + sp.z * 0.17) % 10,
+        alwaysVenting: Boolean(sp.alwaysVenting),
       },
     };
   }
@@ -11610,5 +13004,326 @@ if (cliffBlend > 0.02) {
 
     this.scene.add(group);
     this.rockyDesertGroup = group;
+  }
+
+  /**
+   * Builds extended-horizon landmarks for the NNW Crimson Fungal Ravine (`fungal_mycelium`):
+   * 1) 18 Wet Glossy Dark Obsidian Basalt Monoliths & Crimson-Capped Ravine Crags (Image 3 centerpiece!)
+   * 2) 18 Monumental 16–24m Multi-Stalk White-and-Crimson Fungal Spire Cathedral Groves draped in
+   *    lacy chalk-white mycelium root webs & luminous pale-pink/violet crown tips (Images 2 & 4!)
+   */
+  private initFungalMyceliumFeatures(): void {
+    const group = new THREE.Group();
+    const rand = createSeededRandom(9473);
+
+    // Glossy damp dark volcanic obsidian-basalt materials (catching wet sheen like Image 3!)
+    const basaltWetDarkMat = new THREE.MeshStandardMaterial({
+      color: '#1b2029',
+      roughness: 0.46,
+      metalness: 0.16,
+      flatShading: true,
+    });
+    const basaltWetMidMat = new THREE.MeshStandardMaterial({
+      color: '#29313d',
+      roughness: 0.52,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const fungalCarpetCapMat = new THREE.MeshStandardMaterial({
+      color: '#cf1c3c',
+      emissive: '#940d28',
+      emissiveIntensity: 0.48,
+      roughness: 0.64,
+    });
+    const fungalVeinLichenMat = new THREE.MeshStandardMaterial({
+      color: '#e8264c',
+      emissive: '#b51236',
+      emissiveIntensity: 0.56,
+      roughness: 0.56,
+    });
+
+    // 1. Sculpted Wet Dark Obsidian Basalt Monoliths & Crimson-Capped Ravine Crags
+    for (const oc of FUNGAL_BASALT_OUTCROPS) {
+      const rock = new THREE.Group();
+      const baseY = getTerrainHeight(oc.x, oc.z);
+      rock.position.set(oc.x, baseY, oc.z);
+      rock.rotation.y = oc.rotY;
+      group.add(rock);
+
+      const w = oc.rx * 2;
+      const d = oc.rz * 2;
+      const h = oc.height;
+
+      if (oc.kind === 'basalt_monolith') {
+        // Towering stratified wet black basalt monolith core sunk 2.8m into sloped ravine terrain
+        const core = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, h + 2.8, d * 0.88), basaltWetDarkMat);
+        core.position.y = h * 0.5 - 1.4;
+        core.castShadow = true;
+        core.receiveShadow = true;
+        rock.add(core);
+
+        // Layered stepped fractured horizontal volcanic basalt ledges & jutting buttress slabs
+        for (let t = 0; t < 4; t++) {
+          const frac = 1.06 - t * 0.06;
+          const tierH = h * (0.28 - t * 0.02);
+          const ty = h * (0.14 + t * 0.24);
+          const slab = new THREE.Mesh(
+            new THREE.BoxGeometry(w * frac, tierH, d * (frac * 0.96)),
+            t % 2 === 0 ? basaltWetMidMat : basaltWetDarkMat
+          );
+          slab.position.set((rand() - 0.5) * w * 0.16, ty, (rand() - 0.5) * d * 0.16);
+          slab.rotation.y = (rand() - 0.5) * 0.18;
+          slab.castShadow = true;
+          slab.receiveShadow = true;
+          rock.add(slab);
+        }
+
+        // Glowing crimson fungal carpet crowning the flat basalt summit (Image 3 top of cliff!)
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.85, d * 0.86), fungalCarpetCapMat);
+        cap.position.y = h + 0.18;
+        cap.receiveShadow = true;
+        rock.add(cap);
+
+        // Creeping crimson fungal moss blobs & dark tangled brambles perched along summit rim & lower flanks
+        for (let m = 0; m < 4; m++) {
+          const sideA = (m / 4) * Math.PI * 2 + rand() * 0.5;
+          const mRad = Math.min(oc.rx, oc.rz) * (0.28 + rand() * 0.18);
+          const lichen = new THREE.Mesh(new THREE.DodecahedronGeometry(mRad, 1), fungalVeinLichenMat);
+          lichen.scale.set(1.3, 0.45, 1.15);
+          lichen.position.set(
+            Math.cos(sideA) * oc.rx * 0.65,
+            m < 2 ? h + 0.55 : h * (0.22 + rand() * 0.35),
+            Math.sin(sideA) * oc.rz * 0.65
+          );
+          rock.add(lichen);
+        }
+        for (let b = 0; b < 2; b++) {
+          const br = new THREE.Mesh(this.fungalBrambleGeo, this.fungalBrambleMat);
+          br.position.set((rand() - 0.5) * w * 0.48, h + 0.52, (rand() - 0.5) * d * 0.48);
+          br.rotation.y = rand() * Math.PI * 2;
+          br.scale.setScalar(1.0 + rand() * 0.5);
+          rock.add(br);
+        }
+      } else {
+        // Jagged low wet volcanic basalt crag draped in glowing crimson moss & lichen
+        const slab = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.max(oc.rx, oc.rz) * 0.95, 1), basaltWetDarkMat);
+        slab.scale.set(oc.rx / Math.max(oc.rx, oc.rz), h / (Math.max(oc.rx, oc.rz) * 1.45), oc.rz / Math.max(oc.rx, oc.rz));
+        slab.position.y = h * 0.36 - 0.8;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        rock.add(slab);
+
+        const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.min(oc.rx, oc.rz) * 0.82, 1), fungalCarpetCapMat);
+        cap.scale.set(1.2, 0.32, 1.12);
+        cap.position.y = h * 0.86;
+        rock.add(cap);
+      }
+    }
+
+    // 2. Monumental 16–24m Cathedral White-and-Red Fungal Spire Groves (Images 2 & 4!)
+    for (let gIdx = 0; gIdx < FUNGAL_HERO_GROVES.length; gIdx++) {
+      const groveDef = FUNGAL_HERO_GROVES[gIdx];
+      const grove = new THREE.Group();
+      const baseY = getTerrainHeight(groveDef.x, groveDef.z);
+      grove.position.set(groveDef.x, baseY, groveDef.z);
+      grove.rotation.y = groveDef.rotY;
+      group.add(grove);
+
+      const sc = groveDef.scale;
+
+      // Dark wet basalt boulder mound anchoring the grove cleanly on sloped ground
+      const rockMound = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4 * sc, 1), basaltWetDarkMat);
+      rockMound.scale.set(1.25, 0.52, 1.18);
+      rockMound.position.y = 0.25 * sc;
+      rockMound.castShadow = true;
+      rockMound.receiveShadow = true;
+      grove.add(rockMound);
+
+      // Giant chalk-white lacy porous mycelium web apron draped over the dark basalt mound (Image 2 bottom-right!)
+      const webSkirt = new THREE.Mesh(new THREE.ConeGeometry(4.8 * sc, 2.1 * sc, 14, 1, true), this.fungalWebBaseMat);
+      webSkirt.position.y = 1.05 * sc;
+      webSkirt.receiveShadow = true;
+      grove.add(webSkirt);
+
+      const webCap = new THREE.Mesh(new THREE.CircleGeometry(4.6 * sc, 14), this.fungalWebBaseMat);
+      webCap.rotation.x = -Math.PI * 0.5;
+      webCap.position.y = 0.55 * sc;
+      grove.add(webCap);
+
+      // Build 5–7 monumental curved white-to-crimson spiked stalks per hero grove!
+      const stalkParts: THREE.BufferGeometry[] = [];
+      const tipParts: THREE.BufferGeometry[] = [];
+      for (let s = 0; s < groveDef.stalkCount; s++) {
+        const isHero = s === 0;
+        const a = isHero ? 0 : ((s - 1) / (groveDef.stalkCount - 1)) * Math.PI * 2 + (rand() - 0.5) * 0.3;
+        const ringDist = isHero ? 0.25 * sc : (0.95 + rand() * 1.45) * sc;
+        const h = (isHero ? 18.5 + rand() * 4.5 : 9.5 + rand() * 9.5) * sc;
+        const leanDist = (isHero ? 1.2 + rand() * 1.2 : 2.0 + rand() * 2.4) * sc;
+        const baseR = (isHero ? 0.92 : 0.48 + rand() * 0.32) * sc;
+        const midR = baseR * 0.62;
+        const neckR = baseR * 1.18;
+
+        appendCurvedFungalStalk(stalkParts, tipParts, {
+          baseX: Math.cos(a) * ringDist,
+          baseZ: Math.sin(a) * ringDist,
+          height: h,
+          baseR,
+          midR,
+          neckR,
+          leanX: Math.cos(a) * leanDist,
+          leanZ: Math.sin(a) * leanDist,
+          bendX: (rand() - 0.5) * 1.2 * sc,
+          bendZ: (rand() - 0.5) * 1.2 * sc,
+          prongCount: isHero ? 7 : 5 + (s % 2),
+          prongScaleH: (isHero ? 3.4 : 2.1 + rand() * 1.1) * sc,
+          prongScaleR: neckR * 0.38,
+          seed: 15000 + gIdx * 97 + s * 31,
+        });
+      }
+
+      const mergedStalks = mergeStaticGeosWithUv(stalkParts);
+      const mergedTips = mergeStaticGeos(tipParts);
+      for (const p of stalkParts) p.dispose();
+      for (const p of tipParts) p.dispose();
+
+      const stalkMesh = new THREE.Mesh(mergedStalks, this.fungalStalkMat);
+      stalkMesh.position.y = 0.2 * sc;
+      stalkMesh.castShadow = true;
+      stalkMesh.receiveShadow = true;
+      grove.add(stalkMesh);
+
+      const tipMesh = new THREE.Mesh(mergedTips, this.fungalTipGlowMat);
+      tipMesh.position.y = 0.2 * sc;
+      grove.add(tipMesh);
+
+      // Ring of dark charcoal brambles around the base of each cathedral grove for dramatic contrast!
+      for (let b = 0; b < 3; b++) {
+        const ba = (b / 3) * Math.PI * 2 + rand() * 0.8;
+        const br = new THREE.Mesh(this.fungalBrambleGeo, this.fungalBrambleMat);
+        br.position.set(Math.cos(ba) * 3.4 * sc, 0.05, Math.sin(ba) * 3.4 * sc);
+        br.rotation.y = rand() * Math.PI * 2;
+        br.scale.setScalar((1.05 + rand() * 0.55) * sc);
+        grove.add(br);
+      }
+    }
+
+    this.scene.add(group);
+    this.fungalMyceliumGroup = group;
+  }
+
+  /**
+   * Initializes a lightweight camera-following GPU Points field of 240 soft drifting bioluminescent
+   * pale-white & rose-pink spores (visible exclusively inside the Crimson Fungal Ravine, Image 2!).
+   */
+  private initFungalSporeField(): void {
+    const count = 240;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 4); // [phaseX, phaseZ, speedY, driftAmp]
+    const rand = createSeededRandom(3793);
+    const cTmp = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (rand() - 0.5) * 52;
+      positions[i * 3 + 1] = (rand() - 0.5) * 22;
+      positions[i * 3 + 2] = (rand() - 0.5) * 52;
+
+      const roll = rand();
+      if (roll < 0.55) cTmp.set('#fff2f8'); // luminous pale-white spore
+      else if (roll < 0.86) cTmp.set('#ff8ec0'); // soft rose-pink bioluminescent spore
+      else cTmp.set('#ff426a'); // glowing crimson ember-spore
+      colors[i * 3] = cTmp.r;
+      colors[i * 3 + 1] = cTmp.g;
+      colors[i * 3 + 2] = cTmp.b;
+
+      seeds[i * 4] = rand() * 52;
+      seeds[i * 4 + 1] = rand() * 52;
+      seeds[i * 4 + 2] = 0.28 + rand() * 0.45;
+      seeds[i * 4 + 3] = 0.6 + rand() * 1.1;
+    }
+
+    const sporeCanvas = document.createElement('canvas');
+    sporeCanvas.width = 32;
+    sporeCanvas.height = 32;
+    const sCtx = sporeCanvas.getContext('2d')!;
+    const rg = sCtx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    rg.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    rg.addColorStop(0.45, 'rgba(255, 210, 232, 0.72)');
+    rg.addColorStop(1.0, 'rgba(255, 140, 190, 0.0)');
+    sCtx.fillStyle = rg;
+    sCtx.fillRect(0, 0, 32, 32);
+    const sporeTex = new THREE.CanvasTexture(sporeCanvas);
+    sporeTex.colorSpace = THREE.SRGBColorSpace;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.PointsMaterial({
+      map: sporeTex,
+      size: 0.28,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    });
+
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.visible = false;
+    this.scene.add(pts);
+    this.fungalSporePoints = pts;
+    this.fungalSporeMat = mat;
+    this.fungalSporeSeeds = seeds;
+  }
+
+  /** Smoothly animates camera-local drifting glowing spores when inside Crimson Fungal Ravine (zero GC churn). */
+  private updateFungalSporeField(px: number, py: number, pz: number, dt: number): void {
+    if (!this.fungalSporePoints || !this.fungalSporeMat || !this.fungalSporeSeeds) return;
+    if (px > 295 || pz > -200) {
+      this.fungalSporePoints.visible = false;
+      return;
+    }
+    const bw = getBiomeWeightsInto(px, pz, this.fungalSporeBwScratch);
+    const fw = bw.fungal_mycelium;
+    if (fw <= 0.02) {
+      this.fungalSporePoints.visible = false;
+      return;
+    }
+    this.fungalSporePoints.visible = true;
+    this.fungalSporeMat.opacity = Math.min(0.82, fw * 0.82);
+    this.fungalSporeTime += dt;
+
+    const posAttr = this.fungalSporePoints.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const seeds = this.fungalSporeSeeds;
+    const count = posAttr.count;
+    const t = this.fungalSporeTime;
+    const spanXZ = 52;
+    const spanY = 22;
+    const halfXZ = spanXZ * 0.5;
+    const halfY = spanY * 0.5;
+
+    for (let i = 0; i < count; i++) {
+      const s0 = seeds[i * 4];
+      const s1 = seeds[i * 4 + 1];
+      const spdY = seeds[i * 4 + 2];
+      const amp = seeds[i * 4 + 3];
+
+      const wx = s0 + Math.sin(t * 0.45 + s1) * amp + t * 0.32;
+      const wy = (s0 * 0.7 + s1 * 0.4) + t * spdY;
+      const wz = s1 + Math.cos(t * 0.38 + s0) * amp - t * 0.24;
+
+      const rx = ((((wx - px + halfXZ) % spanXZ) + spanXZ) % spanXZ) - halfXZ;
+      const ry = ((((wy - py + halfY) % spanY) + spanY) % spanY) - halfY;
+      const rz = ((((wz - pz + halfXZ) % spanXZ) + spanXZ) % spanXZ) - halfXZ;
+
+      arr[i * 3] = px + rx;
+      arr[i * 3 + 1] = py + ry + 1.5;
+      arr[i * 3 + 2] = pz + rz;
+    }
+    posAttr.needsUpdate = true;
   }
 }

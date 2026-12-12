@@ -202,6 +202,8 @@ import {
   StalkStriderEntity,
   DuneWeaverEntity,
   TetherUrchinEntity,
+  TickNestEntity,
+  SporeTickEntity,
   STORAGE_SLOT_COUNT,
   STORAGE_STACK_SIZE,
   StrategicMissileEntity,
@@ -219,6 +221,7 @@ import {
   generateWorldStalkStriders,
   generateWorldDuneWeavers,
   generateWorldTetherUrchins,
+  generateWorldTickNests,
   getTerrainHeight,
   getTerrainSlope,
   getToxicGasExposureAt,
@@ -228,6 +231,7 @@ import {
   isPointInMarsh,
   isPointInRedRiver,
   isPointInRockyRiver,
+  isPointNearAnyToxicSpireZone,
   TOXIC_SPIRES,
   WORLD_PLAYABLE_RADIUS,
 } from './worldGen';
@@ -409,6 +413,15 @@ export class FactorySimulation {
         () => `urchin_${this.state.nextEntityId++}`
       );
     }
+    if (!this.state.tickNests) {
+      this.state.tickNests = generateWorldTickNests(
+        Object.values(this.state.nodes),
+        () => `tick_nest_${this.state.nextEntityId++}`
+      );
+    }
+    if (!this.state.sporeTicks) {
+      this.state.sporeTicks = {};
+    }
     normalizeWarState(this.state, this.state.gameMode ?? 'survival');
     ensureUescBaseInfrastructure(this.state, this.getUescCallbacks());
     if (!this.state.progression.orbitalRocket) {
@@ -515,6 +528,8 @@ export class FactorySimulation {
       stalkStriders: {},
       duneWeavers: {},
       tetherUrchins: {},
+      tickNests: {},
+      sporeTicks: {},
       buildings: {},
       structures: {},
       salvageCrates: [],
@@ -576,6 +591,9 @@ export class FactorySimulation {
 
     // Populate wild Still-Water & Ocean Spine-Mines (BIO-11B Tether-Urchins) with depth-adjusted seabed tethers
     state.tetherUrchins = generateWorldTetherUrchins(worldNodes, () => `urchin_${state.nextEntityId++}`);
+
+    // Populate wild Crimson Fungal Ravine Tick Brood Nests (BIO-14B) guarding Spawn Canyon, Dune Forest edge & interior
+    state.tickNests = generateWorldTickNests(worldNodes, () => `tick_nest_${state.nextEntityId++}`);
 
     const addInitial = (type: BuildingType, gx: number, gz: number, dir: Dir, recipeId: string | null = null) => {
       const ent = this.createBuildingEntity(state, type, gx, gz, dir, recipeId);
@@ -1228,7 +1246,85 @@ export class FactorySimulation {
           const weaver = this.state.duneWeavers?.[cmd.enemyId];
           if (!weaver) {
             const urchin = this.state.tetherUrchins?.[cmd.enemyId];
-            if (!urchin) return { ok: false, message: 'Target already neutralized' };
+            if (!urchin) {
+              const nest = this.state.tickNests?.[cmd.enemyId];
+              if (nest) {
+                if (nest.mode === 'destroyed') return { ok: false, message: 'Tick Nest already destroyed' };
+                const dmgN = Math.max(1, Math.round(cmd.damage));
+                nest.hp = Math.max(0, nest.hp - dmgN);
+                nest.hitFlash = 0.22;
+                let appliedStunN = 0;
+                if (cmd.weapon === 'arc_baton') {
+                  appliedStunN = 2.0;
+                  nest.stunTimer = Math.max(nest.stunTimer, appliedStunN);
+                  if (nest.mode === 'inflating') {
+                    nest.mode = 'dormant';
+                    nest.phaseTimeSec = 0;
+                    nest.phaseProgress = 0;
+                  }
+                }
+                if (nest.hp <= 0) {
+                  nest.mode = 'destroyed';
+                  nest.phaseTimeSec = 0;
+                  nest.phaseProgress = 0;
+                  this.addItem(p.inventory, 'bio_raw', 6);
+                  this.addItem(p.inventory, 'bio_unstable', 3);
+                  return {
+                    ok: true,
+                    message: 'Crimson Tick Nest destroyed! Spawning halted (+6 Tau-Ceti Biomass, +3 Unstable Biomass)',
+                  };
+                }
+                if (appliedStunN > 0) {
+                  return {
+                    ok: true,
+                    message: `STUNNED Crimson Tick Nest (${appliedStunN.toFixed(1)}s) -${dmgN} HP (${nest.hp}/${nest.maxHp})`,
+                  };
+                }
+                return {
+                  ok: true,
+                  message: `Hit Crimson Tick Nest -${dmgN} HP (${nest.hp}/${nest.maxHp})`,
+                };
+              }
+
+              const tick = this.state.sporeTicks?.[cmd.enemyId];
+              if (tick) {
+                if (tick.mode === 'exploding') return { ok: false, message: 'Spore-Tick already detonated' };
+                const dmgT = Math.max(1, Math.round(cmd.damage));
+                tick.hp = Math.max(0, tick.hp - dmgT);
+                tick.hitFlash = 0.18;
+                let appliedStunT = 0;
+                if (cmd.weapon === 'arc_baton') {
+                  appliedStunT = 1.5;
+                  tick.stunTimer = Math.max(tick.stunTimer, appliedStunT);
+                  if (tick.mode === 'coiling') {
+                    tick.mode = 'skittering';
+                    tick.phaseTimeSec = 0;
+                    tick.phaseProgress = 0;
+                  }
+                }
+                if (tick.hp <= 0) {
+                  delete this.state.sporeTicks![cmd.enemyId];
+                  this.addItem(p.inventory, 'bio_raw', 2);
+                  this.addItem(p.inventory, 'bio_unstable', 1);
+                  return {
+                    ok: true,
+                    message: 'Crimson Spore-Tick neutralized! +2 Tau-Ceti Biomass, +1 Unstable Biomass',
+                  };
+                }
+                if (appliedStunT > 0) {
+                  return {
+                    ok: true,
+                    message: `STUNNED Spore-Tick (${appliedStunT.toFixed(1)}s) -${dmgT} HP (${tick.hp}/${tick.maxHp})`,
+                  };
+                }
+                return {
+                  ok: true,
+                  message: `Hit Crimson Spore-Tick -${dmgT} HP (${tick.hp}/${tick.maxHp})`,
+                };
+              }
+
+              return { ok: false, message: 'Target already neutralized' };
+            }
             const aggressionOnU = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
             const dmgU = Math.max(1, Math.round(cmd.damage));
             urchin.hp = Math.max(0, urchin.hp - dmgU);
@@ -3394,6 +3490,52 @@ export class FactorySimulation {
             }
           }
 
+          // 1a4. Damage wild Crimson Tick Brood Nests & Spore-Ticks caught in Cluster Charge blast radius
+          if (this.state.tickNests) {
+            for (const nest of Object.values(this.state.tickNests)) {
+              if (nest.mode === 'destroyed') continue;
+              const dx = nest.x - ex;
+              const dy = nest.y + 0.7 - ey;
+              const dz = nest.z - ez;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist > CLUSTER_BLAST_RADIUS + 2.4) continue;
+              const falloff = 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.4)) * 0.55;
+              const dmg = Math.max(60, Math.round(175 * falloff));
+              nest.hp = Math.max(0, nest.hp - dmg);
+              nest.hitFlash = 0.28;
+              enemiesHit++;
+              if (nest.hp <= 0) {
+                enemiesKilled++;
+                nest.mode = 'destroyed';
+                nest.phaseTimeSec = 0;
+                nest.phaseProgress = 0;
+                this.addItem(p.inventory, 'bio_raw', 6);
+                this.addItem(p.inventory, 'bio_unstable', 3);
+              }
+            }
+          }
+          if (this.state.sporeTicks) {
+            for (const [tid, tick] of Object.entries(this.state.sporeTicks)) {
+              if (tick.mode === 'exploding') continue;
+              const dx = tick.x - ex;
+              const dy = tick.y + 0.35 - ey;
+              const dz = tick.z - ez;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist > CLUSTER_BLAST_RADIUS + 2.2) continue;
+              const falloff = 1 - (dist / (CLUSTER_BLAST_RADIUS + 2.2)) * 0.55;
+              const dmg = Math.max(50, Math.round(150 * falloff));
+              tick.hp = Math.max(0, tick.hp - dmg);
+              tick.hitFlash = 0.22;
+              enemiesHit++;
+              if (tick.hp <= 0) {
+                enemiesKilled++;
+                delete this.state.sporeTicks[tid];
+                this.addItem(p.inventory, 'bio_raw', 2);
+                this.addItem(p.inventory, 'bio_unstable', 1);
+              }
+            }
+          }
+
           // 1b. Damage hostile UESC buildings in Cluster Charge blast radius (demolition charges!)
           let anyClusterBuildingDestroyed = false;
           let clusterSecondaryPops = 0;
@@ -4234,6 +4376,7 @@ export class FactorySimulation {
     this.tickStalkStriders(dt);
     this.tickDuneWeavers(dt);
     this.tickTetherUrchins(dt);
+    this.tickTickNestsAndTicks(dt);
 
     // 5b. Update Belt-Fed Automated Defense Turrets (DT-01 Kinetic & DT-02 Heavy Rail)
     this.tickTurrets(dt);
@@ -5100,29 +5243,49 @@ export class FactorySimulation {
     if (!this.state.toxicSpireFog) this.state.toxicSpireFog = {};
     const fogMap = this.state.toxicSpireFog;
     const hasActiveEntries = Object.keys(fogMap).length > 0;
-    const anyNearMarsh = players.some(
-      (p) => p.hp > 0 && Math.abs(p.x - 690) < 460 && Math.abs(p.z - 180) < 290
+    const anyNearSpireZone = players.some(
+      (p) => p.hp > 0 && isPointNearAnyToxicSpireZone(p.x, p.z)
     );
-    if (!anyNearMarsh && !hasActiveEntries) return;
+    if (!anyNearSpireZone && !hasActiveEntries) return;
 
     for (const sp of TOXIC_SPIRES) {
       const isTriggered = players.some(
         (p) => p.hp > 0 && Math.hypot(p.x - sp.x, p.z - sp.z) <= sp.triggerRadius
       );
+      const barrierWarm =
+        Boolean(sp.alwaysVenting) &&
+        players.some((p) => p.hp > 0 && Math.hypot(p.x - sp.x, p.z - sp.z) <= 135);
       const cur = fogMap[sp.id];
-      if (!isTriggered && !cur) continue;
+      if (!isTriggered && !barrierWarm && !cur) continue;
 
       let eruptAmount = cur ? cur.eruptAmount : 0;
       let fogSpread01 = cur ? cur.fogSpread01 : 0;
 
       if (isTriggered) {
-        // Crown head opens & green spore sacs expand over ~1.47s
+        if (sp.alwaysVenting) {
+          // Entrance-barrier spires are already venting a dense crimson curtain on approach -> immediate lethal wall!
+          eruptAmount = Math.max(0.84, eruptAmount);
+          fogSpread01 = Math.max(0.86, fogSpread01);
+        }
+        // Crown head opens & spore sacs expand over ~1.47s
         eruptAmount = Math.min(1, eruptAmount + dt * 0.68);
-        // Dense heavy gas settles onto the marsh floor and spreads slowly outward (~9s to full radius)
+        // Dense heavy gas settles onto the floor and spreads slowly outward (~9s to full radius)
         if (eruptAmount > 0.22) {
           const feed = Math.min(1, (eruptAmount - 0.15) / 0.65);
           fogSpread01 = Math.min(1, fogSpread01 + dt * 0.115 * feed);
         }
+      } else if (barrierWarm) {
+        // Hold entrance-barrier spires visibly open & shrouded in billowing crimson gas whenever a Runner is nearby!
+        const baseErupt = 0.82;
+        const baseSpread = 0.85;
+        eruptAmount =
+          eruptAmount < baseErupt
+            ? Math.min(baseErupt, eruptAmount + dt * 1.4)
+            : Math.max(baseErupt, eruptAmount - dt * 0.45);
+        fogSpread01 =
+          fogSpread01 < baseSpread
+            ? Math.min(baseSpread, fogSpread01 + dt * 1.2)
+            : Math.max(baseSpread, fogSpread01 - dt * 0.145);
       } else {
         // Threat cleared: crown reseals smoothly (~2.2s) and lingering ground fog slowly dissipates (~6.9s)
         eruptAmount = Math.max(0, eruptAmount - dt * 0.45);
@@ -6640,6 +6803,404 @@ export class FactorySimulation {
           break;
         }
       }
+    }
+  }
+
+  /**
+   * Simulates wild Crimson Fungal Ravine Tick Brood Nests (`BIO-14B`) & volatile Spore-Ticks (`BIO-14A`):
+   *  - Player enters 24m LOS detection range -> nest inflates a single brood sac (1.55s) -> ruptures & pops
+   *    out a Spore-Tick (max 2 live per nest, 14 global cap)
+   *  - Spore-Tick bursts onto open floor -> skitters rapidly toward the player (7.4 m/s, respecting walls/cliffs)
+   *    -> coils within 2.65m -> executes a homing parabolic jump straight at the Runner's chest -> explodes for
+   *    28 volatile crimson splash damage!
+   *  - Destroying the Tick Nest collapses all brood pods over 2.2s and permanently halts spawning.
+   */
+  private tickTickNestsAndTicks(dt: number): void {
+    const nests = this.state.tickNests;
+    if (!this.state.sporeTicks) this.state.sporeTicks = {};
+    const ticks = this.state.sporeTicks;
+    if (!nests) return;
+
+    const DETECT_RANGE_M = 24.0;
+    const INFLATE_DUR = 1.55;
+    const RUPTURE_DUR = 0.72;
+    const COOLDOWN_DUR = 3.2;
+    const DESTROY_COLLAPSE_DUR = 2.2;
+    const MAX_TICKS_PER_NEST = 2;
+    const MAX_GLOBAL_TICKS = 14;
+
+    const POP_DUR = 0.68;
+    const SPRINT_SPEED_MPS = 7.4;
+    const JUMP_TRIGGER_DIST_M = 2.65;
+    const COIL_DUR = 0.28;
+    const LEAP_DUR = 0.50;
+    const BLAST_VFX_DUR = 1.05;
+    const BLAST_RADIUS_M = 3.6;
+    const BLAST_DAMAGE = 28;
+    const TICK_MAX_AGE_SEC = 20.0;
+    const TICK_DESPAWN_DIST_M = 46.0;
+
+    const players = Object.values(this.state.players);
+    const aggressionOn = !(this.state.gameMode === 'sandbox' && this.state.devEnemyAggression !== true);
+
+    const activeByNest = new Map<string, number>();
+    let globalActiveTicks = 0;
+    for (const t of Object.values(ticks)) {
+      if (t.mode === 'exploding') continue;
+      globalActiveTicks++;
+      activeByNest.set(t.nestId, (activeByNest.get(t.nestId) ?? 0) + 1);
+    }
+
+    // 1. Update Tick Brood Nests
+    const deleteNestIds: string[] = [];
+    for (const nest of Object.values(nests)) {
+      if (nest.hitFlash > 0) nest.hitFlash = Math.max(0, nest.hitFlash - dt);
+
+      if (nest.mode === 'destroyed') {
+        nest.phaseTimeSec += dt;
+        nest.phaseProgress = Math.min(1, nest.phaseTimeSec / DESTROY_COLLAPSE_DUR);
+        if (nest.phaseTimeSec >= DESTROY_COLLAPSE_DUR) {
+          deleteNestIds.push(nest.id);
+        }
+        continue;
+      }
+
+      if (nest.stunTimer > 0) {
+        nest.stunTimer = Math.max(0, nest.stunTimer - dt);
+        continue;
+      }
+
+      let nearestPlayer: PlayerState | null = null;
+      let nearestDist = Infinity;
+      const eyeY = nest.y + (nest.mountMode === 'wall' ? 0.2 : 0.9);
+      for (const p of players) {
+        if (p.hp <= 0) continue;
+        if (Math.abs(p.y - nest.y) > 14.0) continue;
+        const d = Math.hypot(p.x - nest.x, p.z - nest.z);
+        if (d > DETECT_RANGE_M || d >= nearestDist) continue;
+        const blocked = raycastCombatObstacles(
+          this.state,
+          nest.x,
+          eyeY,
+          nest.z,
+          p.x,
+          p.y - 0.35,
+          p.z,
+          { ignoreGlass: true }
+        );
+        if (!blocked) {
+          nearestDist = d;
+          nearestPlayer = p;
+        }
+      }
+
+      nest.phaseTimeSec += dt;
+      const activeHere = activeByNest.get(nest.id) ?? 0;
+
+      switch (nest.mode) {
+        case 'dormant': {
+          nest.phaseProgress = (nest.phaseTimeSec / 3.6) % 1;
+          if (
+            aggressionOn &&
+            nearestPlayer &&
+            activeHere < MAX_TICKS_PER_NEST &&
+            globalActiveTicks < MAX_GLOBAL_TICKS
+          ) {
+            nest.mode = 'inflating';
+            nest.phaseTimeSec = 0;
+            nest.phaseProgress = 0;
+          }
+          break;
+        }
+        case 'inflating': {
+          if (!aggressionOn) {
+            nest.mode = 'dormant';
+            nest.phaseTimeSec = 0;
+            nest.phaseProgress = 0;
+            break;
+          }
+          nest.phaseProgress = Math.min(1, nest.phaseTimeSec / INFLATE_DUR);
+          if (nest.phaseTimeSec >= INFLATE_DUR) {
+            nest.mode = 'rupturing';
+            nest.phaseTimeSec = 0;
+            nest.phaseProgress = 0;
+            nest.spawnCount += 1;
+
+            const fwdX = Math.sin(nest.yaw);
+            const fwdZ = Math.cos(nest.yaw);
+            const popStartX = nest.x + fwdX * (nest.mountMode === 'wall' ? 0.65 : 0.72);
+            const popStartY = nest.y + (nest.mountMode === 'wall' ? -0.45 : 0.68);
+            const popStartZ = nest.z + fwdZ * (nest.mountMode === 'wall' ? 0.65 : 0.72);
+
+            let landX = nest.landX;
+            let landZ = nest.landZ;
+            if (nest.mountMode === 'ground' && nearestPlayer) {
+              const pdx = nearestPlayer.x - nest.x;
+              const pdz = nearestPlayer.z - nest.z;
+              const pd = Math.hypot(pdx, pdz) || 1;
+              const candX = nest.x + (pdx / pd) * 1.95;
+              const candZ = nest.z + (pdz / pd) * 1.95;
+              if (getTerrainSlope(candX, candZ) <= 0.65) {
+                landX = candX;
+                landZ = candZ;
+              }
+            }
+            const landY = getTerrainHeight(landX, landZ);
+            const tickYaw = Math.atan2(landX - popStartX, landZ - popStartZ);
+
+            const tid = `spore_tick_${this.state.nextEntityId++}`;
+            const spawnedTick: SporeTickEntity = {
+              id: tid,
+              nestId: nest.id,
+              x: popStartX,
+              y: popStartY,
+              z: popStartZ,
+              yaw: tickYaw,
+              hp: 35,
+              maxHp: 35,
+              mode: 'popping',
+              phaseTimeSec: 0,
+              phaseProgress: 0,
+              sprintPhase: 0,
+              startX: popStartX,
+              startY: popStartY,
+              startZ: popStartZ,
+              targetX: landX,
+              targetY: landY,
+              targetZ: landZ,
+              targetPlayerId: nearestPlayer?.id,
+              ageSec: 0,
+              hitFlash: 0,
+              stunTimer: 0,
+              exploded: false,
+            };
+            ticks[tid] = spawnedTick;
+            activeByNest.set(nest.id, activeHere + 1);
+            globalActiveTicks++;
+          }
+          break;
+        }
+        case 'rupturing': {
+          nest.phaseProgress = Math.min(1, nest.phaseTimeSec / RUPTURE_DUR);
+          if (nest.phaseTimeSec >= RUPTURE_DUR) {
+            nest.mode = 'cooldown';
+            nest.phaseTimeSec = 0;
+            nest.phaseProgress = 0;
+          }
+          break;
+        }
+        case 'cooldown': {
+          nest.phaseProgress = Math.min(1, nest.phaseTimeSec / COOLDOWN_DUR);
+          if (nest.phaseTimeSec >= COOLDOWN_DUR) {
+            nest.activeRuptureIndex =
+              nest.mountMode === 'wall'
+                ? nest.activeRuptureIndex === 0
+                  ? 1
+                  : 0
+                : (nest.activeRuptureIndex + 1) % 3;
+            nest.mode = 'dormant';
+            nest.phaseTimeSec = 0;
+            nest.phaseProgress = 0;
+          }
+          break;
+        }
+      }
+    }
+    for (const id of deleteNestIds) {
+      delete nests[id];
+    }
+
+    // 2. Update Live Spore-Ticks
+    const deleteTickIds: string[] = [];
+    for (const tick of Object.values(ticks)) {
+      tick.ageSec += dt;
+      if (tick.hitFlash > 0) tick.hitFlash = Math.max(0, tick.hitFlash - dt);
+
+      if (tick.mode === 'exploding') {
+        if (!tick.exploded) {
+          tick.exploded = true;
+          for (const p of players) {
+            if (p.hp <= 0) continue;
+            const targetY = p.y - 0.55;
+            const d3 = Math.hypot(p.x - tick.x, targetY - (tick.y + 0.35), p.z - tick.z);
+            if (d3 > BLAST_RADIUS_M) continue;
+            const blocked = raycastCombatObstacles(
+              this.state,
+              tick.x,
+              tick.y + 0.35,
+              tick.z,
+              p.x,
+              targetY,
+              p.z,
+              { ignoreGlass: false }
+            );
+            if (!blocked) {
+              const falloff = Math.max(0.42, 1 - (d3 / BLAST_RADIUS_M) * 0.58);
+              this.damagePlayer(p, Math.round(BLAST_DAMAGE * falloff));
+            }
+          }
+        }
+        tick.phaseTimeSec += dt;
+        tick.phaseProgress = Math.min(1, tick.phaseTimeSec / BLAST_VFX_DUR);
+        if (tick.phaseTimeSec >= BLAST_VFX_DUR) {
+          deleteTickIds.push(tick.id);
+        }
+        continue;
+      }
+
+      if (tick.stunTimer > 0) {
+        tick.stunTimer = Math.max(0, tick.stunTimer - dt);
+        continue;
+      }
+
+      tick.phaseTimeSec += dt;
+
+      if (tick.mode === 'popping') {
+        const u = Math.min(1, tick.phaseTimeSec / POP_DUR);
+        tick.phaseProgress = u;
+        const airU = Math.min(1, u / 0.78);
+        const inv = 1 - airU;
+        const midX = (tick.startX + tick.targetX) * 0.5;
+        const midZ = (tick.startZ + tick.targetZ) * 0.5;
+        const midY = Math.max(tick.startY, tick.targetY) + 0.62;
+        tick.x = inv * inv * tick.startX + 2 * inv * airU * midX + airU * airU * tick.targetX;
+        tick.z = inv * inv * tick.startZ + 2 * inv * airU * midZ + airU * airU * tick.targetZ;
+        tick.y = Math.max(
+          getTerrainHeight(tick.x, tick.z),
+          inv * inv * tick.startY + 2 * inv * airU * midY + airU * airU * tick.targetY
+        );
+        if (tick.phaseTimeSec >= POP_DUR) {
+          tick.x = tick.targetX;
+          tick.z = tick.targetZ;
+          tick.y = getTerrainHeight(tick.x, tick.z);
+          tick.mode = 'skittering';
+          tick.phaseTimeSec = 0;
+          tick.phaseProgress = 0;
+        }
+        continue;
+      }
+
+      let targetPlayer: PlayerState | null = null;
+      let targetDist = Infinity;
+      for (const p of players) {
+        if (p.hp <= 0) continue;
+        const d = Math.hypot(p.x - tick.x, p.z - tick.z);
+        if (d < targetDist) {
+          targetDist = d;
+          targetPlayer = p;
+        }
+      }
+
+      if (tick.mode === 'skittering') {
+        if (
+          !aggressionOn ||
+          !targetPlayer ||
+          targetDist > TICK_DESPAWN_DIST_M ||
+          tick.ageSec > TICK_MAX_AGE_SEC
+        ) {
+          tick.mode = 'exploding';
+          tick.phaseTimeSec = 0;
+          tick.phaseProgress = 0;
+          continue;
+        }
+
+        const dx = targetPlayer.x - tick.x;
+        const dz = targetPlayer.z - tick.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        tick.yaw = Math.atan2(dx, dz);
+
+        const stepDist = Math.min(dist, SPRINT_SPEED_MPS * dt);
+        const wantX = tick.x + (dx / dist) * stepDist;
+        const wantZ = tick.z + (dz / dist) * stepDist;
+        const resolved = resolveEnemyMovement(this.state, tick.x, tick.z, wantX, wantZ, tick.y, 0.42, 0.72);
+        const moved = Math.hypot(resolved.x - tick.x, resolved.z - tick.z);
+        tick.x = resolved.x;
+        tick.z = resolved.z;
+        tick.y = resolved.y;
+        tick.sprintPhase = (tick.sprintPhase + Math.max(moved * 0.62, dt * 1.45)) % 1;
+        tick.phaseProgress = tick.sprintPhase;
+
+        const postDist = Math.hypot(targetPlayer.x - tick.x, targetPlayer.z - tick.z);
+        if (postDist <= JUMP_TRIGGER_DIST_M && Math.abs(targetPlayer.y - tick.y) <= 3.6) {
+          const blocked = raycastCombatObstacles(
+            this.state,
+            tick.x,
+            tick.y + 0.4,
+            tick.z,
+            targetPlayer.x,
+            targetPlayer.y - 0.55,
+            targetPlayer.z,
+            { ignoreGlass: false }
+          );
+          if (!blocked) {
+            tick.mode = 'coiling';
+            tick.phaseTimeSec = 0;
+            tick.phaseProgress = 0;
+            tick.startX = tick.x;
+            tick.startY = tick.y;
+            tick.startZ = tick.z;
+            tick.targetX = targetPlayer.x;
+            tick.targetY = targetPlayer.y - 0.55;
+            tick.targetZ = targetPlayer.z;
+            tick.targetPlayerId = targetPlayer.id;
+          }
+        }
+      } else if (tick.mode === 'coiling') {
+        tick.phaseProgress = Math.min(1, tick.phaseTimeSec / COIL_DUR);
+        if (targetPlayer) {
+          tick.yaw = Math.atan2(targetPlayer.x - tick.x, targetPlayer.z - tick.z);
+          tick.targetX = targetPlayer.x;
+          tick.targetY = targetPlayer.y - 0.55;
+          tick.targetZ = targetPlayer.z;
+        }
+        if (tick.phaseTimeSec >= COIL_DUR) {
+          tick.mode = 'leaping';
+          tick.phaseTimeSec = 0;
+          tick.phaseProgress = 0;
+          tick.startX = tick.x;
+          tick.startY = tick.y;
+          tick.startZ = tick.z;
+        }
+      } else if (tick.mode === 'leaping') {
+        const u = Math.min(1, tick.phaseTimeSec / LEAP_DUR);
+        tick.phaseProgress = u;
+        const easeY = 1 - Math.pow(1 - u, 3);
+        const nx = tick.startX + (tick.targetX - tick.startX) * u;
+        const nz = tick.startZ + (tick.targetZ - tick.startZ) * u;
+        const ny = tick.startY + (tick.targetY - tick.startY) * easeY + Math.sin(u * Math.PI) * 0.48;
+
+        const wallHit = raycastCombatObstacles(
+          this.state,
+          tick.x,
+          tick.y + 0.35,
+          tick.z,
+          nx,
+          ny + 0.35,
+          nz,
+          { ignoreGlass: false }
+        );
+        if (wallHit) {
+          tick.x = wallHit.x;
+          tick.y = Math.max(getTerrainHeight(wallHit.x, wallHit.z), wallHit.y - 0.35);
+          tick.z = wallHit.z;
+          tick.mode = 'exploding';
+          tick.phaseTimeSec = 0;
+          tick.phaseProgress = 0;
+        } else {
+          tick.x = nx;
+          tick.y = ny;
+          tick.z = nz;
+          if (u >= 1) {
+            tick.mode = 'exploding';
+            tick.phaseTimeSec = 0;
+            tick.phaseProgress = 0;
+          }
+        }
+      }
+    }
+
+    for (const id of deleteTickIds) {
+      delete ticks[id];
     }
   }
 

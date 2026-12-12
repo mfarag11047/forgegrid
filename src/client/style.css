@@ -558,6 +558,10 @@ html, body {
   transition: opacity 0.25s ease-out;
 }
 
+#gas-vignette.crimson {
+  background: radial-gradient(circle at center, rgba(224, 36, 70, 0) 44%, rgba(214, 28, 64, 0.54) 100%);
+}
+
 #rad-vignette {
   position: fixed;
   inset: 0;

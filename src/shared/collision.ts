@@ -29,6 +29,8 @@ import {
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
+  FUNGAL_BASALT_OUTCROPS,
+  FUNGAL_HERO_GROVES,
   ROCKY_DESERT_OUTCROPS,
   generateChunkContent,
   getTerrainHeight,
@@ -618,6 +620,32 @@ function buildStaticOBBs(): OBBCollider[] {
     });
   }
 
+  // 7k. NNW Crimson Fungal Ravine Wet Obsidian Basalt Monoliths, Crags & Hero Fungal Spire Groves
+  for (const fbo of FUNGAL_BASALT_OUTCROPS) {
+    const baseY = getTerrainHeight(fbo.x, fbo.z);
+    list.push({
+      cx: fbo.x,
+      cz: fbo.z,
+      halfX: fbo.rx * 0.88,
+      halfZ: fbo.rz * 0.88,
+      rotY: fbo.rotY,
+      minY: baseY - 2.5,
+      maxY: baseY + fbo.height,
+    });
+  }
+  for (const fhg of FUNGAL_HERO_GROVES) {
+    const baseY = getTerrainHeight(fhg.x, fhg.z);
+    list.push({
+      cx: fhg.x,
+      cz: fhg.z,
+      halfX: 2.2 * fhg.scale,
+      halfZ: 2.2 * fhg.scale,
+      rotY: fhg.rotY,
+      minY: baseY - 2.0,
+      maxY: baseY + 12.0 * fhg.scale,
+    });
+  }
+
   // 8. Northern UESC Sector 07 Forward Base — Shipping Containers, Perimeter Blast Walls & Hero Structures
   for (const uc of UESC_CONTAINERS) {
     const baseY = getTerrainHeight(uc.x, uc.z);
@@ -832,6 +860,32 @@ function getChunkBoulders(cx: number, cz: number, state: WorldState): CylinderCo
       minY: cr.y - 0.5,
       maxY: cr.y + 2.4 * cr.scale,
       propKey: chunkPropKey(cx, cz, 'coral', i),
+    });
+  });
+
+  // BIO-16 Scarlet Shelf-Canopy Fungus solid twin-trunk colliders (synced with harvestable propKeys!)
+  const shelfTreeOffset = content.canopyTrees.length + content.fungalTrees.length;
+  content.fungalShelfCanopies.forEach((sc, i) => {
+    colliders.push({
+      x: sc.x,
+      z: sc.z,
+      radius: 0.68 * sc.scale,
+      minY: sc.y - 0.5,
+      maxY: sc.y + 4.6 * sc.scale,
+      propKey: chunkPropKey(cx, cz, 'tree', shelfTreeOffset + i),
+    });
+  });
+
+  // BIO-15 Crimson Mycelium Fan-Fern compact core stem-bundle colliders (outer overhanging fronds stay brush-past!)
+  const fanFernOffset = content.ferns.length;
+  content.fungalFanFerns.forEach((ff, i) => {
+    colliders.push({
+      x: ff.x,
+      z: ff.z,
+      radius: 0.48 * ff.scale,
+      minY: ff.y - 0.4,
+      maxY: ff.y + 1.5 * ff.scale,
+      propKey: chunkPropKey(cx, cz, 'fern', fanFernOffset + i),
     });
   });
 

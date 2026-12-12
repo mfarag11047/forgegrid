@@ -4118,15 +4118,19 @@ export class GameUI {
       this.wasInRadiation = false;
     }
 
-    // Live Blighted Gas Marsh Toxic Spire spreading ground-fog detector & ramping corrosive screen vignette
+    // Live Toxic Spire spreading ground-fog detector (Blighted Gas Marsh & Crimson Fungal Ravine) & ramping corrosive screen vignette
     if (localPlayer) {
       const gas = getToxicGasExposureAt(localPlayer.x, localPlayer.z, state.toxicSpireFog, localPlayer.y);
+      const isFungalGas = gas.nearestSpire?.variant === 'fungal_mycelium';
       const masked =
         localPlayer.equipment?.head === 'eq_gasmask' || localPlayer.equipment?.body === 'eq_hazmat';
       if (gas.inGas) {
         this.statGasEl.classList.remove('hidden');
+        this.gasVignetteEl.classList.toggle('crimson', isFungalGas);
         if (masked) {
-          this.statGasEl.textContent = '☣ TOXIC FOG (FILTERED — SAFE)';
+          this.statGasEl.textContent = isFungalGas
+            ? '☣ CRIMSON SPORE FOG (FILTERED — SAFE)'
+            : '☣ TOXIC FOG (FILTERED — SAFE)';
           this.statGasEl.style.background = '#173026';
           this.statGasEl.style.color = '#15d4b6';
           this.statGasEl.style.borderColor = '#15d4b6';
@@ -4144,6 +4148,11 @@ export class GameUI {
             this.statGasEl.style.background = '#4d2210';
             this.statGasEl.style.color = '#fde047';
             this.statGasEl.style.borderColor = '#f97316';
+          } else if (isFungalGas) {
+            this.statGasEl.textContent = `☣ CRIMSON SPORE FOG (${dps.toFixed(1)} HP/s) — EQUIP GAS MASK [TAB]`;
+            this.statGasEl.style.background = '#471422';
+            this.statGasEl.style.color = '#fda4af';
+            this.statGasEl.style.borderColor = '#e62e4d';
           } else {
             this.statGasEl.textContent = `☣ TOXIC FOG (${dps.toFixed(1)} HP/s) — EQUIP GAS MASK [TAB]`;
             this.statGasEl.style.background = '#3b2d14';
@@ -4153,7 +4162,11 @@ export class GameUI {
           const vig = Math.min(0.92, 0.28 + gas.intensity * 0.35 + Math.min(1, expSec / 4.0) * 0.32);
           this.gasVignetteEl.style.opacity = String(vig.toFixed(2));
           if (!this.wasInToxicGas) {
-            this.showToast('☣ TOXIC SPIRE FOG! Damage ramps quickly — retreat or equip Gas Mask [Tab]');
+            this.showToast(
+              isFungalGas
+                ? '☣ CRIMSON SPORE FOG! Damage ramps quickly — retreat or equip Gas Mask [Tab]'
+                : '☣ TOXIC SPIRE FOG! Damage ramps quickly — retreat or equip Gas Mask [Tab]'
+            );
             this.transport.sendCommand({
               type: 'MARK_TUTORIAL_FLAG',
               playerId: this.transport.localPlayerId,
@@ -4165,6 +4178,7 @@ export class GameUI {
       } else {
         this.statGasEl.classList.add('hidden');
         this.gasVignetteEl.style.opacity = '0';
+        this.gasVignetteEl.classList.remove('crimson');
         this.wasInToxicGas = false;
       }
     }

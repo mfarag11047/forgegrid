@@ -157,6 +157,7 @@ export function migrateAndValidateSaveEnvelope(
   if (!state.flora || typeof state.flora !== 'object') state.flora = {};
   if (!state.chunkPropHp || typeof state.chunkPropHp !== 'object') state.chunkPropHp = {};
   if (!state.enemies || typeof state.enemies !== 'object') state.enemies = {};
+  if (!state.sporeTicks || typeof state.sporeTicks !== 'object') state.sporeTicks = {};
   if (!state.buildings || typeof state.buildings !== 'object') state.buildings = {};
   if (!state.structures || typeof state.structures !== 'object') state.structures = {};
   if (!Array.isArray(state.salvageCrates)) state.salvageCrates = [];

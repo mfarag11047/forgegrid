@@ -191,6 +191,7 @@ function getBiomeTreeChance(wx: number, wz: number): number {
   add(bw.rocky_desert, 0.16);
   add(bw.blue_crater, 0.28);
   add(bw.toxic_marsh, 0.3);
+  add(bw.fungal_mycelium, 0.28);
   return wSum > 0.001 ? tc / wSum : 0.4;
 }
 

@@ -127,6 +127,7 @@ import { mountToxicSpireAnimStudio } from './toxicSpireStudio';
 import { mountTetherUrchinAnimStudio } from './tetherUrchinStudio';
 import { mountUescTrooperAnimStudio } from './uescTrooperStudio';
 import { mountUescHeavyTrooperAnimStudio } from './uescHeavyTrooperStudio';
+import { mountTickNestAnimStudio } from './tickNestStudio';
 import {
   APP_CHANNEL,
   AUTOSAVE_SLOT_ID,
@@ -159,6 +160,8 @@ if (galleryParam !== null) {
   mountUescTrooperAnimStudio(canvas);
 } else if (animInspectParam === 'uesc_heavy_trooper') {
   mountUescHeavyTrooperAnimStudio(canvas);
+} else if (animInspectParam === 'tick_nest' || animInspectParam === 'spore_tick') {
+  mountTickNestAnimStudio(canvas);
 } else if (modelInspectParam !== null) {
   mountModelInspectSheet(canvas, modelInspectParam);
 } else if (buildingGalleryParam !== null) {
@@ -229,7 +232,13 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       | 'toxic_spire'
       | 'tether_urchin'
       | 'uesc_trooper'
-      | 'uesc_heavy_trooper';
+      | 'uesc_heavy_trooper'
+      | 'tick_nest'
+      | 'spore_tick'
+      | 'fungal_fan_fern'
+      | 'veiled_bell_cap'
+      | 'scarlet_shelf_canopy'
+      | 'fungal_micro_flora';
     const warheadParam = (searchParams.get('warhead') ?? 'he') as 'he' | 'emp' | 'fission';
     const propMeta: Record<string, { code: string; name: string }> = {
       salvage_crate: { code: 'SLV-50', name: '50% Salvage Recovery Crate' },
@@ -246,10 +255,26 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
       tether_urchin: { code: 'BIO-11B', name: 'Tether-Urchin — Aquatic Spine-Mine Organism' },
       uesc_trooper: { code: 'UESC-02', name: 'UESC Security Trooper — Marathon Tactical Mech' },
       uesc_heavy_trooper: { code: 'UESC-HVY', name: 'UESC Heavy Shield Trooper — Hard-Light Phalanx Mech' },
+      tick_nest: { code: 'BIO-14B', name: 'Crimson Tick Brood Nest — Bio-Organic Spawner' },
+      spore_tick: { code: 'BIO-14A', name: 'Crimson Spore-Tick — Volatile Swarm Swarmer' },
+      fungal_fan_fern: { code: 'BIO-15', name: 'Crimson Mycelium Fan-Fern — Sightline-Breaking Xenobotany' },
+      veiled_bell_cap: { code: 'BIO-17', name: 'Veiled Lantern Bell-Cap — Bioluminescent Alien Fungus' },
+      scarlet_shelf_canopy: { code: 'BIO-16', name: 'Scarlet Shelf-Canopy Fungus — Sightline-Breaking Canopy Tree' },
+      fungal_micro_flora: { code: 'BIO-18', name: 'Crimson Understory Micro-Flora Pack — 4-Species Xenobotany' },
     };
     codeBadge = propMeta[propKind]?.code ?? 'PROP';
     titleText = propMeta[propKind]?.name ?? propKind;
-    if (propKind === 'uesc_trooper' || propKind === 'uesc_heavy_trooper' || propKind === 'missile_uesc') {
+    if (
+      propKind === 'uesc_trooper' ||
+      propKind === 'uesc_heavy_trooper' ||
+      propKind === 'missile_uesc' ||
+      propKind === 'tick_nest' ||
+      propKind === 'spore_tick' ||
+      propKind === 'fungal_fan_fern' ||
+      propKind === 'veiled_bell_cap' ||
+      propKind === 'scarlet_shelf_canopy' ||
+      propKind === 'fungal_micro_flora'
+    ) {
       badgeBg = '#e62e4d';
       badgeFg = '#f4f7fb';
     }
@@ -285,7 +310,11 @@ function mountModelInspectSheet(targetCanvas: HTMLCanvasElement, targetSpec: str
             ? `<a href="/?animInspect=uesc_trooper" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
             : targetSpec === 'prop:uesc_heavy_trooper' || targetSpec === 'unit:heavy_trooper'
               ? `<a href="/?animInspect=uesc_heavy_trooper" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ LIVE ANIMATION STUDIO</a>`
-              : '';
+              : targetSpec === 'prop:tick_nest'
+                ? `<a href="/?animInspect=tick_nest" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:10px;">▶ LIVE ANIMATION STUDIO</a><a href="/?modelInspect=prop:spore_tick" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ VIEW BIO-14A SPORE-TICK</a>`
+                : targetSpec === 'prop:spore_tick'
+                  ? `<a href="/?animInspect=tick_nest" style="background:#b8e617;color:#111;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:10px;">▶ LIVE ANIMATION STUDIO</a><a href="/?modelInspect=prop:tick_nest" style="background:#e62e4d;color:#f5f8fc;text-decoration:none;font-weight:900;font-size:12px;padding:4px 10px;letter-spacing:0.6px;margin-right:12px;">▶ VIEW BIO-14B TICK NEST</a>`
+                  : '';
   hdr.innerHTML = `<div><span style="background:${badgeBg};color:${badgeFg};font-weight:900;padding:2px 8px;margin-right:10px;">${codeBadge}</span><strong style="font-size:18px;">${titleText}</strong></div><div style="display:flex;align-items:center;">${animLinkHtml}<span style="color:#9aa4ae;font-size:12px;">FORGEGRID // LIVE 3D TURNAROUND INSPECTOR</span></div>`;
   wrap.appendChild(hdr);
 
@@ -845,6 +874,121 @@ if (searchParams.get('spawn') === 'toxic_marsh') {
   controller.pitch = 0.06;
   renderer.chunkStreamer.preloadTerrainAround(sx, sz);
   transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_ravine') {
+  // Winding wet dark basalt trail inside Crimson Fungal Ravine gazing NNW at glowing red fungal grass,
+  // white micro-spore flecks, dark brambles, towering white-and-crimson fungal spire groves & wet black basalt monolith!
+  const sx = -238;
+  const sz = -700;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.24;
+  controller.pitch = 0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_spire') {
+  // Red-fungus-infected BIO-09 Toxic Spore-Chimney (`spire_fungal_01` at -154, -560) right past Spawn Entry Canyon exit!
+  const sx = -148;
+  const sz = -549;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.50;
+  controller.pitch = 0.08;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_north') {
+  // Northern Crimson Fungal Ravine trail overlook gazing ENE across fungal spires toward UESC Sector 07!
+  const sx = -158;
+  const sz = -1148;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -1.18;
+  controller.pitch = 0.04;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_canyon_entry') {
+  // Southern mouth of the dangerous Spawn Entry Canyon approaching NNW from Emerald Landing Valley!
+  const sx = -96;
+  const sz = -268;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.38;
+  controller.pitch = 0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_dune_valley') {
+  // Sunlit Dune Forest pale-sand wash (`zWash4`) gazing WNW straight into the towering craggy cliff & single Scary Valley Entrance!
+  const sx = 24;
+  const sz = -856;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.98;
+  controller.pitch = -0.02;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_desert_cliff') {
+  // Eastern edge of sunny Terracotta Dune Desert gazing NE straight at the towering dark craggy border cliff!
+  const sx = -480;
+  const sz = -700;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = -0.88;
+  controller.pitch = 0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'fungal_west_canyon') {
+  // Deep inside the shadowed Western Border Canyon immediately NE of the Dune Desert border cliff!
+  const sx = -380;
+  const sz = -784;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = 0.7;
+  controller.pitch = 0.06;
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({ type: 'PLAYER_MOVE', playerId: transport.localPlayerId, x: sx, y: sy, z: sz, yaw: controller.yaw, pitch: controller.pitch });
+} else if (searchParams.get('spawn') === 'tick_nest' || searchParams.get('spawn') === 'tick_forest_edge') {
+  // Live Crimson Tick Brood Nest biome showcase (Spawn Entry Canyon or Eastern Dune Forest frontier edge!)
+  const spKey = searchParams.get('spawn');
+  const wantZone = spKey === 'tick_forest_edge' ? 'dune_forest_edge' : 'spawn_entry';
+  const anchorX = wantZone === 'dune_forest_edge' ? -56 : -106;
+  const anchorZ = wantZone === 'dune_forest_edge' ? -908 : -296;
+  const allNests = Object.values(transport.getWorldState().tickNests ?? {}).filter((n) => n.zone === wantZone);
+  let focus = allNests[0];
+  let bestD = Infinity;
+  for (const n of allNests) {
+    const d = Math.hypot(n.x - anchorX, n.z - anchorZ);
+    if (d < bestD) {
+      bestD = d;
+      focus = n;
+    }
+  }
+  const tx = focus?.x ?? anchorX;
+  const tz = focus?.z ?? anchorZ;
+  const ty = focus?.y ?? getTerrainHeight(tx, tz);
+  // Stand ~15.5m out along the nest's approach direction (inside 24m detect range!) looking straight at the glowing brood sacs!
+  const approachYaw = focus ? focus.yaw : 0;
+  const sx = tx + Math.sin(approachYaw) * 15.5;
+  const sz = tz + Math.cos(approachYaw) * 15.5;
+  const sy = getTerrainHeight(sx, sz) + PLAYER_EYE_HEIGHT;
+  controller.position.set(sx, sy, sz);
+  controller.yaw = Math.atan2(-(tx - sx), -(tz - sz));
+  controller.pitch = Math.max(-0.28, Math.min(0.25, Math.atan2(ty + 0.65 - sy, 15.5)));
+  renderer.chunkStreamer.preloadTerrainAround(sx, sz);
+  transport.sendCommand({
+    type: 'PLAYER_MOVE',
+    playerId: transport.localPlayerId,
+    x: sx,
+    y: sy,
+    z: sz,
+    yaw: controller.yaw,
+    pitch: controller.pitch,
+  });
+  if (searchParams.get('aggro') === '1' && defaultGameMode === 'sandbox') {
+    transport.sendCommand({
+      type: 'SET_DEV_SANDBOX_CONFIG',
+      playerId: transport.localPlayerId,
+      enemyAggression: true,
+    });
+  }
 } else if (searchParams.get('spawn') === 'rocky_desert') {
   // Dry sunlit pale cream-blush sandy riverbank in shifted Southeast Rocky Desert (+195, +240)
   const sx = 453;
@@ -2826,9 +2970,19 @@ function performPrimaryAction(): void {
             hitStructure.type === 'glass_foundation')
       );
 
+      const isShootableTarget = (id: string): boolean =>
+        Boolean(
+          state.enemies[id] ||
+            state.stalkStriders?.[id] ||
+            state.duneWeavers?.[id] ||
+            state.tetherUrchins?.[id] ||
+            (state.tickNests?.[id] && state.tickNests[id].mode !== 'destroyed') ||
+            (state.sporeTicks?.[id] && state.sporeTicks[id].mode !== 'exploding')
+        );
+
       const enemyHit = controller.getAimedEnemy(renderer, maxRange);
       const enemyUnoccluded =
-        Boolean(enemyHit && state.enemies[enemyHit.enemyId]) &&
+        Boolean(enemyHit && isShootableTarget(enemyHit.enemyId)) &&
         enemyHit!.distance < bestWorldDist - 0.04 &&
         raycastCombatObstacles(
           state,
@@ -3078,10 +3232,19 @@ function performPrimaryAction(): void {
       audioEngine.play('sfx_baton_swing');
       const ray = controller.getAimRay();
       // Check direct raycast OR forgiving close-range melee cone (4.4m) so rushing Spider Bots are fun to smash!
+      const isMeleeTarget = (id: string): boolean =>
+        Boolean(
+          state.enemies[id] ||
+            state.stalkStriders?.[id] ||
+            state.duneWeavers?.[id] ||
+            state.tetherUrchins?.[id] ||
+            (state.tickNests?.[id] && state.tickNests[id].mode !== 'destroyed') ||
+            (state.sporeTicks?.[id] && state.sporeTicks[id].mode !== 'exploding')
+        );
       let hitEnemyId: string | null = null;
       let hitPoint = ray.origin.clone().addScaledVector(ray.direction, 2.4);
       const directHit = controller.getAimedEnemy(renderer, 4.4);
-      if (directHit && state.enemies[directHit.enemyId]) {
+      if (directHit && isMeleeTarget(directHit.enemyId)) {
         hitEnemyId = directHit.enemyId;
         hitPoint = directHit.hitPoint;
       } else {
@@ -3101,9 +3264,37 @@ function performPrimaryAction(): void {
             }
           }
         }
+        for (const t of Object.values(state.sporeTicks ?? {})) {
+          if (t.mode === 'exploding') continue;
+          const dx = t.x - controller.position.x;
+          const dz = t.z - controller.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < bestConeDist && d > 0.01) {
+            const dot = (dx * fwdX + dz * fwdZ) / d;
+            if (dot > 0.4) {
+              bestConeDist = d;
+              hitEnemyId = t.id;
+              hitPoint.set(t.x, t.y + 0.42, t.z);
+            }
+          }
+        }
+        for (const n of Object.values(state.tickNests ?? {})) {
+          if (n.mode === 'destroyed') continue;
+          const dx = n.x - controller.position.x;
+          const dz = n.z - controller.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < bestConeDist + 0.6 && d > 0.01) {
+            const dot = (dx * fwdX + dz * fwdZ) / d;
+            if (dot > 0.45) {
+              bestConeDist = d;
+              hitEnemyId = n.id;
+              hitPoint.set(n.x, n.y + 0.75, n.z);
+            }
+          }
+        }
       }
 
-      if (hitEnemyId && state.enemies[hitEnemyId]) {
+      if (hitEnemyId && isMeleeTarget(hitEnemyId)) {
         const meleeBlocked = raycastCombatObstacles(
           state,
           ray.origin.x,
@@ -3162,9 +3353,18 @@ function performPrimaryAction(): void {
 
     // Default Handheld Utility: Kinetic Chisel (Mine Ore / Harvest Flora / Inspect / Emergency Melee)
     const chiselEnemy = controller.getAimedEnemy(renderer, 3.6);
+    const chiselTargetValid = Boolean(
+      chiselEnemy &&
+        (state.enemies[chiselEnemy.enemyId] ||
+          state.stalkStriders?.[chiselEnemy.enemyId] ||
+          state.duneWeavers?.[chiselEnemy.enemyId] ||
+          state.tetherUrchins?.[chiselEnemy.enemyId] ||
+          (state.tickNests?.[chiselEnemy.enemyId] && state.tickNests[chiselEnemy.enemyId].mode !== 'destroyed') ||
+          (state.sporeTicks?.[chiselEnemy.enemyId] && state.sporeTicks[chiselEnemy.enemyId].mode !== 'exploding'))
+    );
     if (
       chiselEnemy &&
-      state.enemies[chiselEnemy.enemyId] &&
+      chiselTargetValid &&
       raycastCombatObstacles(
         state,
         controller.position.x,
@@ -4492,6 +4692,10 @@ function frame(now: number): void {
   const aimedEnemyHit =
     !ui.isAnyModalOpen() && activeTool === 'interact' ? controller.getAimedEnemy(renderer, 58) : null;
   const aimedEnemy = aimedEnemyHit ? state.enemies[aimedEnemyHit.enemyId] : undefined;
+  const aimedTickNest =
+    aimedEnemyHit && !aimedEnemy ? state.tickNests?.[aimedEnemyHit.enemyId] : undefined;
+  const aimedSporeTick =
+    aimedEnemyHit && !aimedEnemy && !aimedTickNest ? state.sporeTicks?.[aimedEnemyHit.enemyId] : undefined;
   const nearbySalvageCrate = !ui.isAnyModalOpen() ? findNearbySalvageCrate(state) : null;
   const nearbyZipline =
     !ui.isAnyModalOpen() && !controller.ridingZipline
@@ -4612,6 +4816,22 @@ function frame(now: number): void {
         aimedEnemy.alertState === 'combat'
       );
     }
+  } else if (aimedTickNest && aimedTickNest.mode !== 'destroyed' && aimedEnemyHit) {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    const statusBadge =
+      aimedTickNest.mode === 'inflating' || aimedTickNest.mode === 'rupturing'
+        ? '<span style="color:#ff3366;font-weight:800">[SPAWNING!]</span>'
+        : '<span style="color:#ff6a13;font-weight:800">[BIO-14B SPAWNER]</span>';
+    ui.setTargetPromptHtml(
+      `Crimson Tick Brood Nest ${statusBadge} • <strong>${aimedTickNest.hp}/${aimedTickNest.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m &nbsp;•&nbsp; ${primaryGlyph} Destroy to halt Spore-Tick spawns`,
+      aimedTickNest.mode === 'inflating' || aimedTickNest.mode === 'rupturing'
+    );
+  } else if (aimedSporeTick && aimedSporeTick.mode !== 'exploding' && aimedEnemyHit) {
+    const primaryGlyph = isGp ? '<span class="xb-shoulder">RT</span>' : '<kbd>LMB</kbd>';
+    ui.setTargetPromptHtml(
+      `Crimson Spore-Tick <span style="color:#ff3366;font-weight:800">[BIO-14A VOLATILE]</span> • <strong>${aimedSporeTick.hp}/${aimedSporeTick.maxHp} HP</strong> • ${Math.round(aimedEnemyHit.distance)}m &nbsp;•&nbsp; ${primaryGlyph} Neutralize before impact!`,
+      true
+    );
   } else if (
     !ui.isAnyModalOpen() &&
     activeTool === 'interact' &&

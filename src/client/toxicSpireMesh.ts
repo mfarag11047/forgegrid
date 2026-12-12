@@ -29,7 +29,7 @@ export const TOXIC_SPIRE_CONSTANTS = {
   ROOT_COUNT: 14,
 } as const;
 
-export type ToxicSpireBiomeVariant = 'marsh' | 'basalt' | 'desert' | 'crater';
+export type ToxicSpireBiomeVariant = 'marsh' | 'basalt' | 'desert' | 'crater' | 'fungal_mycelium';
 export type ToxicSpirePosePreset = 'dormant' | 'active';
 
 export interface ToxicSpirePetalRig {
@@ -157,7 +157,48 @@ interface ToxicSpirePalette {
   petalCoral: string;
   petalTip: string;
   mossPatch: string;
+  petalInnerBase: string;
+  petalRimRgba: string;
+  sacCoreColor: string;
+  sacCoreEmissive: string;
+  sacMembraneFallback: string;
+  sacMembraneEmissive: string;
+  throatGlowColor: string;
+  throatGlowEmissive: string;
+  calderaColor: string;
+  calderaEmissive: string;
+  gillBladeColor: string;
+  gillBladeEmissive: string;
+  ciliaStemColor: string;
+  ciliaStemEmissive: string;
+  ciliaTipColor: string;
+  ciliaTipEmissive: string;
+  plumeColor: string;
+  sideMistColor: string;
+  fungalInfected: boolean;
 }
+
+const STANDARD_TOXIC_GAS_COLORS = {
+  petalInnerBase: '#b9ec28',
+  petalRimRgba: '224, 96, 54',
+  sacCoreColor: '#c2f532',
+  sacCoreEmissive: '#9ee014',
+  sacMembraneFallback: '#b8eb26',
+  sacMembraneEmissive: '#7bc412',
+  throatGlowColor: '#d8ff4a',
+  throatGlowEmissive: '#b8e617',
+  calderaColor: '#5a7818',
+  calderaEmissive: '#7db814',
+  gillBladeColor: '#c8f238',
+  gillBladeEmissive: '#9cd616',
+  ciliaStemColor: '#dce89a',
+  ciliaStemEmissive: '#8ec218',
+  ciliaTipColor: '#f26b3a',
+  ciliaTipEmissive: '#c23814',
+  plumeColor: '#d8ff48',
+  sideMistColor: '#b8e617',
+  fungalInfected: false,
+} as const;
 
 const TOXIC_SPIRE_PALETTES: Record<ToxicSpireBiomeVariant, ToxicSpirePalette> = {
   // Default Blighted Marsh / Concept Sheet (`concept_toxic_spire.jpg`)
@@ -170,6 +211,7 @@ const TOXIC_SPIRE_PALETTES: Record<ToxicSpireBiomeVariant, ToxicSpirePalette> = 
     petalCoral: '#e4724a',
     petalTip: '#cf4d2a',
     mossPatch: '#4c5935',
+    ...STANDARD_TOXIC_GAS_COLORS,
   },
   // Obsidian Basalt Ridge variant (cool volcanic ash-bone & charcoal roots)
   basalt: {
@@ -181,6 +223,7 @@ const TOXIC_SPIRE_PALETTES: Record<ToxicSpireBiomeVariant, ToxicSpirePalette> = 
     petalCoral: '#e0673d',
     petalTip: '#c44222',
     mossPatch: '#3f4742',
+    ...STANDARD_TOXIC_GAS_COLORS,
   },
   // Desert Ochre variant (sun-baked sandstone ivory & umber roots)
   desert: {
@@ -192,6 +235,7 @@ const TOXIC_SPIRE_PALETTES: Record<ToxicSpireBiomeVariant, ToxicSpirePalette> = 
     petalCoral: '#e86835',
     petalTip: '#c9461e',
     mossPatch: '#8c6b43',
+    ...STANDARD_TOXIC_GAS_COLORS,
   },
   // Blue Crater / Lagoon Coral variant (bleached pearl-slate & deep indigo-plum roots)
   crater: {
@@ -203,6 +247,37 @@ const TOXIC_SPIRE_PALETTES: Record<ToxicSpireBiomeVariant, ToxicSpirePalette> = 
     petalCoral: '#e26a58',
     petalTip: '#c9433d',
     mossPatch: '#3d5066',
+    ...STANDARD_TOXIC_GAS_COLORS,
+  },
+  // Crimson Fungal Ravine variant (infected with red fungus climbing partway up trunk, crimson spore sacs & red spore miasma!)
+  fungal_mycelium: {
+    barkLight: '#dedce0',
+    barkMid: '#a9a2ab',
+    barkCrevice: '#381e2a',
+    rootTip: '#23131b',
+    petalIvory: '#e3dce0',
+    petalCoral: '#d92b4c',
+    petalTip: '#b51636',
+    mossPatch: '#3a1a24',
+    petalInnerBase: '#e8284e',
+    petalRimRgba: '218, 36, 74',
+    sacCoreColor: '#ff3858',
+    sacCoreEmissive: '#d9163c',
+    sacMembraneFallback: '#e82448',
+    sacMembraneEmissive: '#a81230',
+    throatGlowColor: '#ff4264',
+    throatGlowEmissive: '#e01b42',
+    calderaColor: '#6b1428',
+    calderaEmissive: '#b8183a',
+    gillBladeColor: '#f03056',
+    gillBladeEmissive: '#c41438',
+    ciliaStemColor: '#f2a8b8',
+    ciliaStemEmissive: '#c41e44',
+    ciliaTipColor: '#ff5278',
+    ciliaTipEmissive: '#d4143a',
+    plumeColor: '#ff4866',
+    sideMistColor: '#e02246',
+    fungalInfected: true,
   },
 };
 
@@ -228,8 +303,8 @@ function createSeededRand(seed: number): () => number {
 
 const barkTexCache = new Map<ToxicSpireBiomeVariant, THREE.CanvasTexture | null>();
 const petalTexCache = new Map<ToxicSpireBiomeVariant, THREE.CanvasTexture | null>();
-let cachedSporeSacTex: THREE.CanvasTexture | null | undefined;
-let cachedGasCloudTex: THREE.CanvasTexture | null | undefined;
+const sporeSacTexCache = new Map<'toxic' | 'fungal_mycelium', THREE.CanvasTexture | null>();
+const gasCloudTexCache = new Map<'toxic' | 'fungal_mycelium', THREE.CanvasTexture | null>();
 
 function getBarkSinewTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasTexture | null {
   if (barkTexCache.has(variant)) return barkTexCache.get(variant) ?? null;
@@ -284,6 +359,45 @@ function getBarkSinewTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasTextu
     ctx.fill();
   }
 
+  // Creeping crimson fungal mycelium infection climbing partway up the lower trunk (y = 512 base -> y ~ 225..285 mid!)
+  if (pal.fungalInfected) {
+    const stainGrad = ctx.createLinearGradient(0, 512, 0, 215);
+    stainGrad.addColorStop(0.0, 'rgba(148, 14, 42, 0.78)');
+    stainGrad.addColorStop(0.45, 'rgba(202, 24, 62, 0.46)');
+    stainGrad.addColorStop(0.8, 'rgba(224, 40, 78, 0.16)');
+    stainGrad.addColorStop(1.0, 'rgba(224, 40, 78, 0.0)');
+    ctx.fillStyle = stainGrad;
+    ctx.fillRect(0, 215, 512, 297);
+
+    // 22 branching wiggling scarlet mycelium tendrils climbing unevenly ~45-55% up the bark
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 22; i++) {
+      const startX = (i / 22) * 512 + (rand() - 0.5) * 14;
+      const topY = 220 + rand() * 90;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(242, 48, 86, 0.72)' : 'rgba(166, 16, 46, 0.68)';
+      ctx.lineWidth = 3.2 + rand() * 4.2;
+      ctx.beginPath();
+      ctx.moveTo(startX, 512);
+      for (let y = 480; y >= topY; y -= 28) {
+        const prog = (512 - y) / Math.max(1, 512 - topY);
+        const wx = startX + Math.sin(y * 0.04 + i * 1.3) * (8 + prog * 10);
+        ctx.lineTo(wx, y);
+      }
+      ctx.stroke();
+    }
+
+    // Subtle pale-rose & chalk-white fungal spore crust speckles along the creeping infection rim
+    for (let i = 0; i < 48; i++) {
+      const px = rand() * 512;
+      const py = 250 + rand() * 235;
+      const r = 1.6 + rand() * 3.8;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 215, 226, 0.42)' : 'rgba(232, 44, 82, 0.48)';
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -330,18 +444,18 @@ function getCrownPetalTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasText
     ctx.stroke();
   }
 
-  // Warm coral blush hugging outer side edges of dorsal shell so dormant bud clefts show subtle coral warmth
+  // Warm blush hugging outer side edges of dorsal shell so dormant bud clefts show subtle warmth
   for (const edgeX of [0, 256]) {
     const eGrad = ctx.createLinearGradient(edgeX, 0, edgeX === 0 ? 48 : 208, 0);
-    eGrad.addColorStop(0.0, 'rgba(220, 96, 56, 0.56)');
-    eGrad.addColorStop(1.0, 'rgba(220, 96, 56, 0)');
+    eGrad.addColorStop(0.0, `rgba(${pal.petalRimRgba}, 0.56)`);
+    eGrad.addColorStop(1.0, `rgba(${pal.petalRimRgba}, 0)`);
     ctx.fillStyle = eGrad;
     ctx.fillRect(edgeX === 0 ? 0 : 208, 0, 48, 512);
   }
 
-  // RIGHT HALF (x in [256..512], u in [0.5..1.0]): Inner concave anemone face (luminous Acid-Lime throat base -> ivory -> vivid coral margins/tip!)
+  // RIGHT HALF (x in [256..512], u in [0.5..1.0]): Inner concave anemone face (luminous throat base -> ivory -> vivid margins/tip!)
   const innerGrad = ctx.createLinearGradient(0, 512, 0, 0);
-  innerGrad.addColorStop(0.0, '#b9ec28');
+  innerGrad.addColorStop(0.0, pal.petalInnerBase);
   innerGrad.addColorStop(0.22, pal.petalIvory);
   innerGrad.addColorStop(0.60, pal.petalIvory);
   innerGrad.addColorStop(0.82, pal.petalCoral);
@@ -351,9 +465,9 @@ function getCrownPetalTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasText
 
   for (const edgeX of [256, 512]) {
     const rimGrad = ctx.createLinearGradient(edgeX, 0, edgeX === 256 ? 320 : 448, 0);
-    rimGrad.addColorStop(0.0, 'rgba(224, 96, 54, 0.78)');
-    rimGrad.addColorStop(0.55, 'rgba(224, 96, 54, 0.25)');
-    rimGrad.addColorStop(1.0, 'rgba(224, 96, 54, 0)');
+    rimGrad.addColorStop(0.0, `rgba(${pal.petalRimRgba}, 0.78)`);
+    rimGrad.addColorStop(0.55, `rgba(${pal.petalRimRgba}, 0.25)`);
+    rimGrad.addColorStop(1.0, `rgba(${pal.petalRimRgba}, 0)`);
     ctx.fillStyle = rimGrad;
     ctx.fillRect(edgeX === 256 ? 256 : 448, 0, 64, 512);
   }
@@ -376,10 +490,11 @@ function getCrownPetalTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasText
   return tex;
 }
 
-function getSporeSacTexture(): THREE.CanvasTexture | null {
-  if (cachedSporeSacTex !== undefined) return cachedSporeSacTex;
+function getSporeSacTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasTexture | null {
+  const key: 'toxic' | 'fungal_mycelium' = TOXIC_SPIRE_PALETTES[variant].fungalInfected ? 'fungal_mycelium' : 'toxic';
+  if (sporeSacTexCache.has(key)) return sporeSacTexCache.get(key) ?? null;
   if (typeof document === 'undefined') {
-    cachedSporeSacTex = null;
+    sporeSacTexCache.set(key, null);
     return null;
   }
   const canvas = document.createElement('canvas');
@@ -387,21 +502,29 @@ function getSporeSacTexture(): THREE.CanvasTexture | null {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    cachedSporeSacTex = null;
+    sporeSacTexCache.set(key, null);
     return null;
   }
 
+  const isFungal = key === 'fungal_mycelium';
   const grad = ctx.createRadialGradient(128, 118, 16, 128, 128, 134);
-  grad.addColorStop(0.0, '#e8ff64');
-  grad.addColorStop(0.42, '#c4f22c');
-  grad.addColorStop(0.78, '#8ac416');
-  grad.addColorStop(1.0, '#4c7512');
+  if (isFungal) {
+    grad.addColorStop(0.0, '#ff7c94');
+    grad.addColorStop(0.42, '#eb284c');
+    grad.addColorStop(0.78, '#b81434');
+    grad.addColorStop(1.0, '#5e0a1c');
+  } else {
+    grad.addColorStop(0.0, '#e8ff64');
+    grad.addColorStop(0.42, '#c4f22c');
+    grad.addColorStop(0.78, '#8ac416');
+    grad.addColorStop(1.0, '#4c7512');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
   // Delicate organic branching capillary veins (Panel 04 Bottom-Right!)
   const rand = createSeededRand(4091);
-  ctx.strokeStyle = 'rgba(42, 74, 14, 0.45)';
+  ctx.strokeStyle = isFungal ? 'rgba(58, 8, 18, 0.52)' : 'rgba(42, 74, 14, 0.45)';
   ctx.lineCap = 'round';
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2;
@@ -423,7 +546,13 @@ function getSporeSacTexture(): THREE.CanvasTexture | null {
     const px = 28 + rand() * 200;
     const py = 28 + rand() * 200;
     const r = 1.6 + rand() * 4.0;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 255, 210, 0.65)' : 'rgba(220, 255, 95, 0.48)';
+    ctx.fillStyle = isFungal
+      ? i % 3 === 0
+        ? 'rgba(255, 215, 226, 0.72)'
+        : 'rgba(255, 86, 118, 0.56)'
+      : i % 3 === 0
+        ? 'rgba(255, 255, 210, 0.65)'
+        : 'rgba(220, 255, 95, 0.48)';
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
@@ -431,14 +560,15 @@ function getSporeSacTexture(): THREE.CanvasTexture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  cachedSporeSacTex = tex;
+  sporeSacTexCache.set(key, tex);
   return tex;
 }
 
-function getGasCloudTexture(): THREE.CanvasTexture | null {
-  if (cachedGasCloudTex !== undefined) return cachedGasCloudTex;
+function getGasCloudTexture(variant: ToxicSpireBiomeVariant): THREE.CanvasTexture | null {
+  const key: 'toxic' | 'fungal_mycelium' = TOXIC_SPIRE_PALETTES[variant].fungalInfected ? 'fungal_mycelium' : 'toxic';
+  if (gasCloudTexCache.has(key)) return gasCloudTexCache.get(key) ?? null;
   if (typeof document === 'undefined') {
-    cachedGasCloudTex = null;
+    gasCloudTexCache.set(key, null);
     return null;
   }
   const canvas = document.createElement('canvas');
@@ -446,21 +576,28 @@ function getGasCloudTexture(): THREE.CanvasTexture | null {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    cachedGasCloudTex = null;
+    gasCloudTexCache.set(key, null);
     return null;
   }
 
   const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
-  grad.addColorStop(0.0, 'rgba(228, 255, 112, 0.88)');
-  grad.addColorStop(0.38, 'rgba(184, 230, 23, 0.52)');
-  grad.addColorStop(0.72, 'rgba(128, 184, 28, 0.18)');
-  grad.addColorStop(1.0, 'rgba(92, 140, 24, 0)');
+  if (key === 'fungal_mycelium') {
+    grad.addColorStop(0.0, 'rgba(255, 108, 134, 0.88)');
+    grad.addColorStop(0.38, 'rgba(224, 36, 70, 0.56)');
+    grad.addColorStop(0.72, 'rgba(156, 20, 48, 0.20)');
+    grad.addColorStop(1.0, 'rgba(110, 14, 34, 0)');
+  } else {
+    grad.addColorStop(0.0, 'rgba(228, 255, 112, 0.88)');
+    grad.addColorStop(0.38, 'rgba(184, 230, 23, 0.52)');
+    grad.addColorStop(0.72, 'rgba(128, 184, 28, 0.18)');
+    grad.addColorStop(1.0, 'rgba(92, 140, 24, 0)');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  cachedGasCloudTex = tex;
+  gasCloudTexCache.set(key, tex);
   return tex;
 }
 
@@ -725,8 +862,8 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
 
   const barkTex = getBarkSinewTexture(variant);
   const petalTex = getCrownPetalTexture(variant);
-  const sacTex = getSporeSacTexture();
-  const gasTex = getGasCloudTexture();
+  const sacTex = getSporeSacTexture(variant);
+  const gasTex = getGasCloudTexture(variant);
 
   const barkMat = new THREE.MeshStandardMaterial({
     map: barkTex,
@@ -757,11 +894,21 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
     metalness: 0.02,
   });
 
-  const puffballCapMat = new THREE.MeshStandardMaterial({
+  const calyxMat = new THREE.MeshStandardMaterial({
     color: pal.barkLight,
     roughness: 0.66,
     metalness: 0.02,
   });
+
+  const puffballCapMat = pal.fungalInfected
+    ? new THREE.MeshStandardMaterial({
+        color: '#c92044',
+        emissive: new THREE.Color('#7a0d24'),
+        emissiveIntensity: 0.35,
+        roughness: 0.56,
+        metalness: 0.02,
+      })
+    : calyxMat;
 
   const puffballStemMat = new THREE.MeshStandardMaterial({
     color: pal.barkMid,
@@ -770,31 +917,31 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
   });
 
   const throatGlowMat = new THREE.MeshStandardMaterial({
-    color: '#d8ff4a',
-    emissive: new THREE.Color('#b8e617'),
+    color: pal.throatGlowColor,
+    emissive: new THREE.Color(pal.throatGlowEmissive),
     emissiveIntensity: 1.55,
     roughness: 0.3,
     metalness: 0.02,
   });
 
   const gillBladeMat = new THREE.MeshStandardMaterial({
-    color: '#c8f238',
-    emissive: new THREE.Color('#9cd616'),
+    color: pal.gillBladeColor,
+    emissive: new THREE.Color(pal.gillBladeEmissive),
     emissiveIntensity: 0.85,
     roughness: 0.42,
     metalness: 0.02,
   });
 
   const ciliaStemMat = new THREE.MeshStandardMaterial({
-    color: '#dce89a',
-    emissive: new THREE.Color('#8ec218'),
+    color: pal.ciliaStemColor,
+    emissive: new THREE.Color(pal.ciliaStemEmissive),
     emissiveIntensity: 0.35,
     roughness: 0.48,
   });
 
   const ciliaTipMat = new THREE.MeshStandardMaterial({
-    color: '#f26b3a',
-    emissive: new THREE.Color('#c23814'),
+    color: pal.ciliaTipColor,
+    emissive: new THREE.Color(pal.ciliaTipEmissive),
     emissiveIntensity: 0.35,
     roughness: 0.38,
   });
@@ -955,6 +1102,200 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
   trunkGroup.add(trunkMesh);
 
   // -----------------------------------------------------------------------
+  // B2. RED FUNGAL INFECTION GROWTHS CLIMBING PARTWAY UP ROOTS & LOWER TRUNK
+  // -----------------------------------------------------------------------
+  if (pal.fungalInfected) {
+    const fungalShelfMat = new THREE.MeshStandardMaterial({
+      color: '#c91a3c',
+      emissive: new THREE.Color('#8f102c'),
+      emissiveIntensity: 0.42,
+      roughness: 0.44,
+      metalness: 0.03,
+    });
+    const fungalSpikeMat = new THREE.MeshStandardMaterial({
+      color: '#e82a50',
+      emissive: new THREE.Color('#b81438'),
+      emissiveIntensity: 0.62,
+      roughness: 0.38,
+      metalness: 0.02,
+    });
+    const fungalSpikeTipMat = new THREE.MeshStandardMaterial({
+      color: '#ffd0df',
+      emissive: new THREE.Color('#ff4d7d'),
+      emissiveIntensity: 1.05,
+      roughness: 0.28,
+      metalness: 0.02,
+    });
+    const fungalVeinMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      emissive: new THREE.Color('#6e0d22'),
+      emissiveIntensity: 0.28,
+      roughness: 0.55,
+      metalness: 0.02,
+    });
+
+    const fPos = new THREE.Vector3();
+    const fTan = new THREE.Vector3();
+    const fRight = new THREE.Vector3();
+    const fFwd = new THREE.Vector3();
+    const fNorm = new THREE.Vector3();
+    const evalTrunkPoint = (t: number, az: number, radialOffset: number, outPt: THREE.Vector3, outNorm?: THREE.Vector3): void => {
+      spine.getPoint(t, fPos);
+      spine.getTangent(t, fTan).normalize();
+      fRight.set(1, 0, 0).addScaledVector(fTan, -fTan.x).normalize();
+      fFwd.crossVectors(fRight, fTan).normalize();
+      const surfR = evalTrunkSurfaceRadius(t, az) + radialOffset;
+      const cosA = Math.cos(az);
+      const sinA = Math.sin(az);
+      fNorm.set(
+        fRight.x * cosA + fFwd.x * sinA,
+        fRight.y * cosA + fFwd.y * sinA,
+        fRight.z * cosA + fFwd.z * sinA
+      ).normalize();
+      outPt.set(fPos.x + fNorm.x * surfR, fPos.y + fNorm.y * surfR, fPos.z + fNorm.z * surfR);
+      if (outNorm) outNorm.copy(fNorm);
+    };
+
+    // 1) 6 Creeping crimson mycelium tendril vines spiraling ~38-56% up the fluted trunk (cleanly between spore sacs!)
+    const tendrilSpecs: Array<{ azStart: number; twist: number; tEnd: number; r0: number }> = [
+      { azStart: 0.08, twist: 0.28, tEnd: 0.46, r0: 0.056 },
+      { azStart: 1.04, twist: 0.24, tEnd: 0.54, r0: 0.062 },
+      { azStart: 2.15, twist: 0.30, tEnd: 0.50, r0: 0.058 },
+      { azStart: -2.85, twist: 0.26, tEnd: 0.44, r0: 0.054 },
+      { azStart: -1.65, twist: 0.28, tEnd: 0.56, r0: 0.064 },
+      { azStart: -0.68, twist: 0.20, tEnd: 0.40, r0: 0.052 },
+    ];
+    for (let ti = 0; ti < tendrilSpecs.length; ti++) {
+      const ts = tendrilSpecs[ti];
+      const pts: THREE.Vector3[] = [];
+      const steps = 6;
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const t = lerp(0.02, ts.tEnd, u);
+        const az = ts.azStart + ts.twist * u + Math.sin(u * Math.PI * 2 + ti) * 0.07;
+        const pt = new THREE.Vector3();
+        evalTrunkPoint(t, az, 0.024 * (1 - u * 0.35), pt);
+        pts.push(pt);
+      }
+      const vineGeo = createTaperedOrganicTubeGeometry(
+        new THREE.CatmullRomCurve3(pts),
+        ts.r0,
+        0.012,
+        14,
+        5,
+        '#590b1d',
+        '#e8264c'
+      );
+      const vineMesh = new THREE.Mesh(vineGeo, fungalVeinMat);
+      vineMesh.castShadow = castShadows;
+      trunkGroup.add(vineMesh);
+    }
+
+    // 2) 10 Layered crimson fungal bracket shelves jutting from lower trunk crevices (mathematically clear of all 8 inflated sacs!)
+    const shelfSpecs: Array<{ t: number; az: number; w: number; tiers: number }> = [
+      { t: 0.1, az: 0.25, w: 0.26, tiers: 3 },
+      { t: 0.18, az: 0.68, w: 0.24, tiers: 2 },
+      { t: 0.1, az: 1.18, w: 0.26, tiers: 3 },
+      { t: 0.16, az: 2.18, w: 0.28, tiers: 3 },
+      { t: 0.12, az: 2.9, w: 0.25, tiers: 2 },
+      { t: 0.18, az: -2.55, w: 0.27, tiers: 3 },
+      { t: 0.26, az: -1.75, w: 0.28, tiers: 3 },
+      { t: 0.38, az: -1.88, w: 0.2, tiers: 2 },
+      { t: 0.11, az: -1.12, w: 0.26, tiers: 2 },
+      { t: 0.08, az: -0.38, w: 0.24, tiers: 2 },
+    ];
+    const shelfUnitGeo = new THREE.CylinderGeometry(1.0, 0.72, 0.26, 10);
+    const surfPt = new THREE.Vector3();
+    const surfN = new THREE.Vector3();
+    for (let si = 0; si < shelfSpecs.length; si++) {
+      const sh = shelfSpecs[si];
+      evalTrunkPoint(sh.t, sh.az, -0.02, surfPt, surfN);
+      const shelfPivot = new THREE.Group();
+      shelfPivot.position.copy(surfPt);
+      shelfPivot.lookAt(surfPt.x + surfN.x, surfPt.y + surfN.y, surfPt.z + surfN.z);
+      for (let tier = 0; tier < sh.tiers; tier++) {
+        const tierFrac = tier / Math.max(1, sh.tiers - 1);
+        const tierW = sh.w * (1.0 - tierFrac * 0.34);
+        const cap = new THREE.Mesh(shelfUnitGeo, fungalShelfMat);
+        cap.scale.set(tierW, 0.22, tierW * 0.78);
+        cap.position.set(
+          (tier - (sh.tiers - 1) * 0.5) * tierW * 0.42,
+          tier * 0.085 - (sh.tiers - 1) * 0.04,
+          tierW * 0.46
+        );
+        cap.rotation.x = 0.14 - tierFrac * 0.1;
+        cap.rotation.z = ((si + tier) % 2 === 0 ? 1 : -1) * 0.12;
+        cap.castShadow = castShadows;
+        shelfPivot.add(cap);
+      }
+      trunkGroup.add(shelfPivot);
+    }
+
+    // 3) 14 Pointed crimson fungal growth shoots (8 clustered on roots + 6 sprouting along lower trunk!)
+    const spikeUnitGeo = new THREE.ConeGeometry(0.068, 1.0, 6);
+    spikeUnitGeo.translate(0, 0.5, 0);
+    const spikeTipGeo = new THREE.ConeGeometry(0.028, 0.24, 5);
+    spikeTipGeo.translate(0, 0.12, 0);
+
+    const rootSpikeSpecs: Array<{ az: number; r: number; h: number; tilt: number }> = [
+      { az: 0.14, r: 0.92, h: 0.52, tilt: 0.26 },
+      { az: 0.66, r: 1.18, h: 0.38, tilt: 0.34 },
+      { az: 1.32, r: 0.96, h: 0.48, tilt: 0.28 },
+      { az: 2.08, r: 1.12, h: 0.42, tilt: 0.32 },
+      { az: 2.74, r: 0.88, h: 0.56, tilt: 0.22 },
+      { az: -2.32, r: 1.08, h: 0.44, tilt: 0.3 },
+      { az: -1.58, r: 0.94, h: 0.5, tilt: 0.25 },
+      { az: -0.74, r: 1.16, h: 0.36, tilt: 0.35 },
+    ];
+    for (const rs of rootSpikeSpecs) {
+      const sg = new THREE.Group();
+      sg.position.set(Math.sin(rs.az) * rs.r, 0.04, Math.cos(rs.az) * rs.r);
+      sg.rotation.y = rs.az;
+      for (let sub = 0; sub < 2; sub++) {
+        const len = rs.h * (sub === 0 ? 1.0 : 0.68);
+        const shoot = new THREE.Mesh(spikeUnitGeo, fungalSpikeMat);
+        shoot.scale.set(sub === 0 ? 1.0 : 0.72, len, sub === 0 ? 1.0 : 0.72);
+        shoot.position.set(sub * 0.06, 0, sub * 0.05);
+        shoot.rotation.x = rs.tilt + sub * 0.14;
+        shoot.rotation.z = sub === 0 ? -0.08 : 0.16;
+        shoot.castShadow = castShadows;
+        sg.add(shoot);
+
+        const tip = new THREE.Mesh(spikeTipGeo, fungalSpikeTipMat);
+        tip.position.set(0, 0.84, 0);
+        shoot.add(tip);
+      }
+      rootSystemGroup.add(sg);
+    }
+
+    const trunkSpikeSpecs: Array<{ t: number; az: number; len: number }> = [
+      { t: 0.15, az: 0.44, len: 0.34 },
+      { t: 0.12, az: 1.72, len: 0.32 },
+      { t: 0.24, az: 2.28, len: 0.36 },
+      { t: 0.28, az: -2.55, len: 0.3 },
+      { t: 0.35, az: -1.68, len: 0.32 },
+      { t: 0.18, az: -1.22, len: 0.28 },
+    ];
+    for (const ts of trunkSpikeSpecs) {
+      evalTrunkPoint(ts.t, ts.az, -0.02, surfPt, surfN);
+      const tsg = new THREE.Group();
+      tsg.position.copy(surfPt);
+      tsg.lookAt(surfPt.x + surfN.x, surfPt.y + surfN.y, surfPt.z + surfN.z);
+      const shoot = new THREE.Mesh(spikeUnitGeo, fungalSpikeMat);
+      shoot.scale.set(0.86, ts.len, 0.86);
+      shoot.rotation.x = 0.62; // Sprouts diagonally outward & upward from lower trunk!
+      shoot.castShadow = castShadows;
+      tsg.add(shoot);
+
+      const tip = new THREE.Mesh(spikeTipGeo, fungalSpikeTipMat);
+      tip.position.set(0, 0.84, 0);
+      shoot.add(tip);
+      trunkGroup.add(tsg);
+    }
+  }
+
+  // -----------------------------------------------------------------------
   // C. 8 INDEPENDENT ARTICULATED TRANSLUCENT ACID-LIME SPORE SACS
   // -----------------------------------------------------------------------
   // Placed organically into trunk crevices; sac #0 sits heroically on front-right for Macro Panel 06!
@@ -1022,8 +1363,8 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
     pivot.add(sacGroup);
 
     const coreMat = new THREE.MeshStandardMaterial({
-      color: '#c2f532',
-      emissive: new THREE.Color('#9ee014'),
+      color: pal.sacCoreColor,
+      emissive: new THREE.Color(pal.sacCoreEmissive),
       emissiveIntensity: 0.78,
       roughness: 0.3,
       metalness: 0.02,
@@ -1031,8 +1372,8 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
 
     const membraneMat = new THREE.MeshStandardMaterial({
       map: sacTex,
-      color: sacTex ? '#ffffff' : '#b8eb26',
-      emissive: new THREE.Color('#7bc412'),
+      color: sacTex ? '#ffffff' : pal.sacMembraneFallback,
+      emissive: new THREE.Color(pal.sacMembraneEmissive),
       emissiveIntensity: 0.32,
       roughness: 0.12,
       metalness: 0.04,
@@ -1115,11 +1456,11 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
     new THREE.Vector2(0.56, 0.14),
     new THREE.Vector2(0.46, 0.02),
   ];
-  const calyxCup = new THREE.Mesh(new THREE.LatheGeometry(calyxCupPts, 20), puffballCapMat);
+  const calyxCup = new THREE.Mesh(new THREE.LatheGeometry(calyxCupPts, 20), calyxMat);
   calyxCup.castShadow = castShadows;
   headPivot.add(calyxCup);
 
-  // Deep Recessed Acid-Lime Fungal-Gill Throat Caldera (`throatGroup`)
+  // Deep Recessed Fungal-Gill Throat Caldera (`throatGroup`)
   const throatGroup = new THREE.Group();
   throatGroup.name = 'crown_throat_gills';
   throatGroup.position.y = 0.08;
@@ -1129,8 +1470,8 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
   const calderaBowl = new THREE.Mesh(
     new THREE.CylinderGeometry(0.56, 0.24, 0.46, 20, 1, true),
     new THREE.MeshStandardMaterial({
-      color: '#5a7818',
-      emissive: new THREE.Color('#7db814'),
+      color: pal.calderaColor,
+      emissive: new THREE.Color(pal.calderaEmissive),
       emissiveIntensity: 0.48,
       roughness: 0.55,
       side: THREE.DoubleSide,
@@ -1260,7 +1601,7 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
     const [cx, cy, cz, cs, op, phase, speed, riseH] = cloudSpecs[idx];
     const spMat = new THREE.SpriteMaterial({
       map: gasTex,
-      color: '#d8ff48',
+      color: pal.plumeColor,
       transparent: true,
       opacity: op,
       depthWrite: false,
@@ -1292,7 +1633,7 @@ export function createToxicSpireMesh(opts: CreateToxicSpireOptions = {}): ToxicS
     const baseSc = si < 2 ? 1.45 : 1.15;
     const sideMat = new THREE.SpriteMaterial({
       map: gasTex,
-      color: '#b8e617',
+      color: pal.sideMistColor,
       transparent: true,
       opacity: baseOp,
       depthWrite: false,

@@ -53,12 +53,17 @@ import {
   DESERT_MESA_ARCHES,
   DESERT_ROCK_OUTCROPS,
   DUNE_FOREST_OUTCROPS,
+  FUNGAL_BASALT_OUTCROPS,
+  FUNGAL_HERO_GROVES,
   getBiomeAt,
   getBiomeWeightsInto,
   getBlueCraterLakeRadius,
   getDesertRockPlateMask,
   getDuneInlandFactor,
   getDuneSandWashMask,
+  getFungalCanyonFloorMask,
+  getFungalCanyonRockMask,
+  getFungalWetTrailMask,
   getLakeForestAxisX,
   getLakeForestHalfWidth,
   getRockyRiverHalfWidthAt,
@@ -867,6 +872,9 @@ export class WorldMapRenderer {
     const colRockySand = hexToRgb('#edd9cf');   // SE Pale-Sand Rocky Desert sunlit blush-ivory sand
     const colRockyStone = hexToRgb('#7a828c');  // Cool weathered blue-grey desert rock ledges
     const colRockyWater = hexToRgb('#4c7da6');  // Cerulean-slate desert streams
+    const colFungalCarpet = hexToRgb('#a81c36'); // NNW Crimson Fungal Ravine deep crimson fungal floor
+    const colFungalGlow = hexToRgb('#de284a');   // Glowing ruby-crimson fungal bloom patches
+    const colFungalBasalt = hexToRgb('#28303a'); // Wet dark obsidian basalt trails & steep ravine cliffs
     const colValleyLush = hexToRgb('#7da667'); // Sunken valley floor green
     const colHill = hexToRgb('#7f8a72');
     const colMountain = hexToRgb('#4f5c66');
@@ -991,7 +999,8 @@ export class WorldMapRenderer {
             colUescBase.r * bw.uesc_base +
             colTitanForest.r * bw.titan_forest +
             colSpireLimestone.r * bw.spire_cliffs +
-            colCraterMoss.r * bw.blue_crater,
+            colCraterMoss.r * bw.blue_crater +
+            colFungalCarpet.r * bw.fungal_mycelium,
           g:
             colStarter.g * bw.starter_meadow +
             colBasalt.g * bw.basalt_ridge +
@@ -1008,7 +1017,8 @@ export class WorldMapRenderer {
             colUescBase.g * bw.uesc_base +
             colTitanForest.g * bw.titan_forest +
             colSpireLimestone.g * bw.spire_cliffs +
-            colCraterMoss.g * bw.blue_crater,
+            colCraterMoss.g * bw.blue_crater +
+            colFungalCarpet.g * bw.fungal_mycelium,
           b:
             colStarter.b * bw.starter_meadow +
             colBasalt.b * bw.basalt_ridge +
@@ -1025,7 +1035,8 @@ export class WorldMapRenderer {
             colUescBase.b * bw.uesc_base +
             colTitanForest.b * bw.titan_forest +
             colSpireLimestone.b * bw.spire_cliffs +
-            colCraterMoss.b * bw.blue_crater,
+            colCraterMoss.b * bw.blue_crater +
+            colFungalCarpet.b * bw.fungal_mycelium,
         };
 
         if (bw.red_forest > 0.15 && slope > 0.42) {
@@ -1108,12 +1119,34 @@ export class WorldMapRenderer {
           }
         }
 
+        const fungalCanyonRock = wx < 295 && wz < -195 ? getFungalCanyonRockMask(wx, wz) : 0;
+        const fungalCanyonFloor = fungalCanyonRock > 0.02 ? getFungalCanyonFloorMask(wx, wz) : 0;
+        if (bw.fungal_mycelium > 0.12 || fungalCanyonRock > 0.08) {
+          const trail = bw.fungal_mycelium > 0.12 ? getFungalWetTrailMask(wx, wz) : 0;
+          if (fungalCanyonRock > 0.08 && (slope > 0.34 || fungalCanyonFloor > 0.28)) {
+            const darkT = Math.max(Math.min(0.92, (slope - 0.34) * 1.35) * fungalCanyonRock, fungalCanyonFloor * 0.85);
+            eCol = lerpRgb(eCol, colFungalBasalt, darkT);
+          } else if (bw.fungal_mycelium > 0.12) {
+            if (slope > 0.36 || trail > 0.36) {
+              const darkT = Math.min(0.9, Math.max((slope - 0.36) * 1.25, (trail - 0.36) * 1.4)) * bw.fungal_mycelium;
+              eCol = lerpRgb(eCol, colFungalBasalt, darkT);
+            } else {
+              const glowPatch =
+                0.5 + 0.5 * Math.sin(wx * 0.075 + wz * 0.065) * Math.cos(wx * 0.045 - wz * 0.08);
+              eCol = lerpRgb(eCol, colFungalGlow, glowPatch * 0.48 * bw.fungal_mycelium);
+            }
+          }
+        }
+
         if (h < 4.2 && (bw.amber_canyon > 0.25 || bw.basalt_ridge > 0.25)) {
           const valleyGreenT = (1 - h / 4.2) * Math.min(1, bw.amber_canyon * 0.65 + bw.basalt_ridge * 0.45);
           eCol = lerpRgb(eCol, colValleyLush, valleyGreenT);
         }
 
-        const mapMtnScale = Math.max(0, 1 - bw.blue_crater * 0.72);
+        const mapMtnScale = Math.max(
+          0,
+          1 - bw.blue_crater * 0.72 - Math.max(bw.fungal_mycelium, fungalCanyonRock) * 0.72
+        );
         if (h >= 8 && h < 20) {
           eCol = lerpRgb(eCol, colHill, ((h - 8) / 12) * 0.42 * mapMtnScale);
         } else if (h >= 20 && h < 42) {
@@ -1297,22 +1330,29 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
-    // 2b. Blighted Gas Marsh Toxic Gas Spires (soft chartreuse gas halo + stone vent pip)
+    // 2b. Toxic Gas Spires (chartreuse gas halo in Blighted Gas Marsh, crimson spore halo in Crimson Fungal Ravine)
     for (const sp of TOXIC_SPIRES) {
       const p = toPx(sp.x, sp.z);
       const gasR = Math.max(3.5, sp.gasRadius * scale);
+      const isFungal = sp.variant === 'fungal_mycelium';
       ctx.save();
       const grad = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, gasR);
-      grad.addColorStop(0, 'rgba(196, 238, 62, 0.72)');
-      grad.addColorStop(0.55, 'rgba(154, 204, 36, 0.34)');
-      grad.addColorStop(1, 'rgba(130, 178, 26, 0)');
+      if (isFungal) {
+        grad.addColorStop(0, 'rgba(238, 48, 82, 0.74)');
+        grad.addColorStop(0.55, 'rgba(192, 24, 56, 0.36)');
+        grad.addColorStop(1, 'rgba(148, 16, 42, 0)');
+      } else {
+        grad.addColorStop(0, 'rgba(196, 238, 62, 0.72)');
+        grad.addColorStop(0.55, 'rgba(154, 204, 36, 0.34)');
+        grad.addColorStop(1, 'rgba(130, 178, 26, 0)');
+      }
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(p.x, p.y, gasR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#cfd4bf';
-      ctx.strokeStyle = '#364522';
+      ctx.fillStyle = isFungal ? '#e8d8dd' : '#cfd4bf';
+      ctx.strokeStyle = isFungal ? '#6e1226' : '#364522';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
       ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2);
@@ -1521,6 +1561,34 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
+    // 2m. NNW Crimson Fungal Ravine Wet Basalt Monoliths & Hero Fungal Spire Cathedral Groves
+    for (const fbo of FUNGAL_BASALT_OUTCROPS) {
+      const op = toPx(fbo.x, fbo.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-fbo.rotY);
+      ctx.fillStyle = fbo.kind === 'basalt_monolith' ? 'rgba(26, 32, 42, 0.92)' : 'rgba(42, 48, 58, 0.84)';
+      ctx.strokeStyle = 'rgba(232, 42, 78, 0.85)';
+      ctx.lineWidth = 0.9;
+      const rw = Math.max(2.6, fbo.rx * 1.45 * scale);
+      const rd = Math.max(2.4, fbo.rz * 1.45 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.restore();
+    }
+    for (const fhg of FUNGAL_HERO_GROVES) {
+      const gp = toPx(fhg.x, fhg.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(238, 240, 246, 0.72)';
+      ctx.strokeStyle = 'rgba(242, 52, 92, 0.92)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(gp.x, gp.y, Math.max(2.0, 3.2 * fhg.scale * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 2h. Far-SSW Jade Lake Forest Elongated Valley Lake Outline
     ctx.save();
     ctx.beginPath();
@@ -1613,6 +1681,34 @@ export class WorldMapRenderer {
       ctx.restore();
     }
 
+    // 2m. NNW Crimson Fungal Ravine Wet Basalt Monoliths & Hero Fungal Spire Cathedral Groves
+    for (const fbo of FUNGAL_BASALT_OUTCROPS) {
+      const op = toPx(fbo.x, fbo.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-fbo.rotY);
+      ctx.fillStyle = fbo.kind === 'basalt_monolith' ? 'rgba(26, 32, 42, 0.92)' : 'rgba(42, 48, 58, 0.84)';
+      ctx.strokeStyle = 'rgba(232, 42, 78, 0.85)';
+      ctx.lineWidth = 0.9;
+      const rw = Math.max(2.6, fbo.rx * 1.45 * scale);
+      const rd = Math.max(2.4, fbo.rz * 1.45 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.restore();
+    }
+    for (const fhg of FUNGAL_HERO_GROVES) {
+      const gp = toPx(fhg.x, fhg.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(238, 240, 246, 0.72)';
+      ctx.strokeStyle = 'rgba(242, 52, 92, 0.92)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(gp.x, gp.y, Math.max(2.0, 3.2 * fhg.scale * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 2k. Northwest Terracotta Dune Desert Horizon Arch-Mesas & Sandstone Crags
     for (const dm of DESERT_MESA_ARCHES) {
       const mp = toPx(dm.x, dm.z);
@@ -1696,6 +1792,34 @@ export class WorldMapRenderer {
       const rd = Math.max(2.4, rdo.rz * 1.45 * scale);
       ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
       ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.restore();
+    }
+
+    // 2m. NNW Crimson Fungal Ravine Wet Basalt Monoliths & Hero Fungal Spire Cathedral Groves
+    for (const fbo of FUNGAL_BASALT_OUTCROPS) {
+      const op = toPx(fbo.x, fbo.z);
+      ctx.save();
+      ctx.translate(op.x, op.y);
+      ctx.rotate(-fbo.rotY);
+      ctx.fillStyle = fbo.kind === 'basalt_monolith' ? 'rgba(26, 32, 42, 0.92)' : 'rgba(42, 48, 58, 0.84)';
+      ctx.strokeStyle = 'rgba(232, 42, 78, 0.85)';
+      ctx.lineWidth = 0.9;
+      const rw = Math.max(2.6, fbo.rx * 1.45 * scale);
+      const rd = Math.max(2.4, fbo.rz * 1.45 * scale);
+      ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+      ctx.restore();
+    }
+    for (const fhg of FUNGAL_HERO_GROVES) {
+      const gp = toPx(fhg.x, fhg.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(238, 240, 246, 0.72)';
+      ctx.strokeStyle = 'rgba(242, 52, 92, 0.92)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(gp.x, gp.y, Math.max(2.0, 3.2 * fhg.scale * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 

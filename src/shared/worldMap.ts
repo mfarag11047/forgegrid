@@ -4,6 +4,8 @@ import {
   BLUE_CRATER_CENTER_Z,
   CORAL_COAST_CENTER_X,
   CORAL_COAST_CENTER_Z,
+  FUNGAL_MYCELIUM_CENTER_X,
+  FUNGAL_MYCELIUM_CENTER_Z,
   getBiomeAt,
   LAKE_FOREST_CENTER_X,
   LAKE_FOREST_CENTER_Z,
@@ -176,6 +178,14 @@ export const BIOME_MAP_META: Record<BiomeId, BiomeMapMeta> = {
     anchorX: ROCKY_DESERT_CENTER_X,
     anchorZ: ROCKY_DESERT_CENTER_Z,
   },
+  fungal_mycelium: {
+    id: 'fungal_mycelium',
+    name: 'Crimson Fungal Ravine',
+    shortName: 'FUNGAL RAVINE',
+    color: '#d42244',
+    anchorX: FUNGAL_MYCELIUM_CENTER_X,
+    anchorZ: FUNGAL_MYCELIUM_CENTER_Z,
+  },
 };
 
 export const BIOME_ORDER: BiomeId[] = [
@@ -186,6 +196,7 @@ export const BIOME_ORDER: BiomeId[] = [
   'coral_coast',
   'dune_forest',
   'dune_desert',
+  'fungal_mycelium',
   'rocky_desert',
   'uesc_base',
   'toxic_marsh',

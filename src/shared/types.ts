@@ -932,6 +932,70 @@ export interface TetherUrchinEntity {
   stunTimer: number;
 }
 
+export type TickNestZone = 'spawn_entry' | 'dune_forest_edge' | 'interior';
+export type TickNestWorldMount = 'ground' | 'wall';
+export type TickNestWorldMode = 'dormant' | 'inflating' | 'rupturing' | 'cooldown' | 'destroyed';
+
+/** Wild Crimson Fungal Ravine bio-organic spawner (`BIO-14B` Crimson Tick Brood Nest). */
+export interface TickNestEntity {
+  id: string;
+  zone: TickNestZone;
+  mountMode: TickNestWorldMount;
+  x: number;
+  y: number;
+  z: number;
+  /** Orientation yaw; for 'wall' nests, +Z (sin(yaw), cos(yaw)) points straight outward from the cliff wall */
+  yaw: number;
+  /** Precomputed safe floor landing point (m) in front of the nest where popping ticks touch down */
+  landX: number;
+  landY: number;
+  landZ: number;
+  hp: number;
+  maxHp: number;
+  mode: TickNestWorldMode;
+  activeRuptureIndex: number;
+  phaseTimeSec: number;
+  phaseProgress: number;
+  /** Incremented on every sac rupture pop so clients trigger rupture SFX once */
+  spawnCount: number;
+  /** Brief hit flash timer (seconds) on weapon impact */
+  hitFlash: number;
+  /** Electrical stun timer (seconds) from Arc Stun Baton */
+  stunTimer: number;
+}
+
+export type SporeTickWorldMode = 'popping' | 'skittering' | 'coiling' | 'leaping' | 'exploding';
+
+/** Volatile swarm xenofauna (`BIO-14A` Crimson Spore-Tick) spawned by Tick Brood Nests. */
+export interface SporeTickEntity {
+  id: string;
+  nestId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  mode: SporeTickWorldMode;
+  phaseTimeSec: number;
+  phaseProgress: number;
+  /** Continuous [0..1) 6-leg alternating tripod sprint cycle accumulated from distance moved */
+  sprintPhase: number;
+  /** Origin & target world coordinates for ballistic pop-out or homing leap arcs */
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetPlayerId?: string;
+  ageSec: number;
+  hitFlash: number;
+  stunTimer: number;
+  /** True once explosion splash damage has been applied during the 'exploding' VFX tail */
+  exploded: boolean;
+}
+
 export interface StructureEntity {
   id: string;
   type: StructureType;
@@ -1011,6 +1075,10 @@ export interface WorldState {
   duneWeavers?: Record<string, DuneWeaverEntity>;
   /** Wild still-water & ocean ambush spine-mines (`BIO-11B` Tether-Urchins) with depth-adjusted seabed tethers */
   tetherUrchins?: Record<string, TetherUrchinEntity>;
+  /** Wild Crimson Fungal Ravine bio-organic spawners (`BIO-14B` Crimson Tick Brood Nests) */
+  tickNests?: Record<string, TickNestEntity>;
+  /** Live volatile swarm Spore-Ticks (`BIO-14A`) spawned by Crimson Tick Brood Nests */
+  sporeTicks?: Record<string, SporeTickEntity>;
   /** Sparse runtime state for active/dissipating Toxic Spore-Chimney (`BIO-09`) spreading ground fog */
   toxicSpireFog?: Record<string, ToxicSpireFogState>;
   buildings: Record<string, BuildingEntity>; // keyed by tileKey(gx, gz)

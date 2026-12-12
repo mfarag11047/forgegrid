@@ -9,6 +9,9 @@ import {
   StalkStriderEntity,
   TetherUrchinEntity,
   TetherUrchinWaterKind,
+  TickNestEntity,
+  TickNestWorldMount,
+  TickNestZone,
   TILE_SIZE,
   ToxicSpireFogState,
 } from './types';
@@ -37,7 +40,8 @@ export type BiomeId =
   | 'uesc_base'
   | 'titan_forest'
   | 'spire_cliffs'
-  | 'blue_crater';
+  | 'blue_crater'
+  | 'fungal_mycelium';
 
 export interface BiomeWeights {
   starter_meadow: number;
@@ -56,6 +60,7 @@ export interface BiomeWeights {
   titan_forest: number;
   spire_cliffs: number;
   blue_crater: number;
+  fungal_mycelium: number;
 }
 
 export interface MarshPoolDef {
@@ -79,6 +84,10 @@ export interface ToxicSpireDef {
   gasRadius: number;
   /** Corrosive gas damage per second while unmasked inside gasRadius */
   damagePerSec: number;
+  /** Visual & gas-color variant (default 'marsh'; 'fungal_mycelium' = red-fungus-infected spire in Crimson Fungal Ravine) */
+  variant?: 'marsh' | 'fungal_mycelium';
+  /** Entrance-barrier spires stay open & venting dense crimson miasma whenever a player approaches so early-game runners cannot sprint past before gas spreads. */
+  alwaysVenting?: boolean;
 }
 
 export const TOXIC_MARSH_CENTER_X = 740;
@@ -601,15 +610,14 @@ export const DUNE_FOREST_POLYGON: ReadonlyArray<readonly [number, number]> = [
   [202, -780],   // Mid-north coastal dune flank
   [224, -890],   // Upper-mid coastal dune flank hugging [195, -860]
   [256, -1005],  // Far-north coastal dune flank sweeping NNE
-  [288, -1110],  // NE tip hugging outer Spire Coast NW shoulder [265, -1085]
-  [262, -1155],  // Far-NE rounded dune headland below Spire Coast outer arm
-  [192, -1148],  // Northern swoosh curving gracefully SE of UESC Sector 07
-  [125, -1110],  // Northern flank sweeping cleanly beneath UESC SE chamfer
-  [45, -1058],   // NW-curving northern border south of UESC Sector 07 South Gate
-  [-38, -1010],  // NW upper-corridor shoulder
-  [-68, -945],   // Westward bulge across x = 0 Basalt Ridge seam
-  [-55, -840],   // Upper-west terraced forest border
-  [-36, -720],   // Mid-west gentle waist
+  [268, -1065],  // Far-NE corner tucked cleanly into Spire Coast NW shoulder [265, -1085]
+  [232, -1086],  // Meets new NE Fungal Craggy Cliff foot SE of UESC Sector 07
+  [172, -1042],  // Sweeps SW along sunlit foot of new Fungal Craggy Cliff
+  [96, -1012],   // Mid-NE foot of Fungal Craggy Cliff
+  [20, -972],    // Curves south along Fungal Craggy Cliff shoulder
+  [-36, -908],   // Rejoins upper-west Dune Forest border cleanly east of cliff
+  [-54, -840],   // Upper-west terraced forest border
+  [-52, -730],   // Frames the sunlit mouth of the Scary Valley Entrance
   [-48, -590],   // Lower-mid west rocky ridge border
   [-56, -465],   // Preserves existing western Dune Forest outcrops (dfo_4, ?spawn=dune_forest)
   [-45, -355],   // SW forest flank
@@ -1031,6 +1039,633 @@ export interface RockyDesertOutcropDef {
   /** Stepped riverside grey rock shelf vs. angular weathered blue-grey granite river boulder vs. tall desert mesa */
   kind: 'rock_ledge' | 'river_boulder' | 'desert_butte';
 }
+
+// North-Northwest Crimson Fungal Ravine (`fungal_mycelium`) — nestled cleanly between Terracotta Dune Desert (SW),
+// UESC Sector 07 (NE), Sunlit Dune Forest (East), Northern Outer Rim (North) & Emerald Landing Valley (South):
+// glowing crimson fungal grass carpet & white micro-spore flecks, towering white-to-crimson spiked alien fungal
+// spire groves draped in lacy chalk-white mycelium root webs, wet dark obsidian basalt monoliths, tangled charcoal
+// briar scrub, gnarled jet-black dead trees, winding glossy dark ravine trails & moody violet-slate spore mist!
+export const FUNGAL_MYCELIUM_CENTER_X = -325;
+export const FUNGAL_MYCELIUM_CENTER_Z = -860;
+export const FUNGAL_MYCELIUM_RADIUS = 560;
+
+export const FUNGAL_MYCELIUM_POLYGON: ReadonlyArray<readonly [number, number]> = [
+  [-45, -270],    // South apex tucked behind Dune Forest SW edge (frames Spawn Entry Canyon mouth!)
+  [-18, -365],    // East flank tucked cleanly behind Dune Forest western border (zero sliver gap)
+  [-24, -475],
+  [-16, -595],
+  [-8, -720],
+  [-18, -845],
+  [38, -922],    // Sweeps NE tucked cleanly behind trimmed Dune Forest NW border (zero sliver gap)
+  [112, -976],
+  [188, -1012],  // Cleanly SE of UESC coolant node (172, -1088)
+  [248, -1088],  // Meets Spire Coast NW arm flank SE of UESC Sector 07
+  [244, -1205],  // Runs north cleanly east of UESC Sector 07 (x <= 124) & west of Spire Coast NW arm
+  [238, -1330],  // Continues north along eastern fungal craggy rim
+  [218, -1455],  // Ties into northern outer mountain rim NE of UESC Sector 07 (r = 1471m)
+  [65, -1475],   // Northern mountain rim directly north of UESC Sector 07 (r = 1476m)
+  [-175, -1455], // Northern mountain rim arc west of UESC (r = 1465m)
+  [-375, -1425],  // NNW rim (r = 1473m)
+  [-585, -1355],  // NNW rim (r = 1476m)
+  [-785, -1255],  // NW rim meeting Dune Desert north apex (r = 1480m)
+  [-875, -1160],  // SW diagonal tucked cleanly behind Dune Desert NE border (zero sliver gap)
+  [-750, -1075],
+  [-615, -945],
+  [-485, -815],
+  [-375, -685],
+  [-315, -570],
+  [-310, -455],
+  [-225, -365],   // Sweeps SE toward Landing Valley NNW edge (preserves BASALT RIDGE -340,-320 intact!)
+  [-145, -268],   // Closes cleanly around the Spawn Entry Canyon mouth!
+];
+
+const FUNGAL_MYCELIUM_BOUNDS = (() => {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [px, pz] of FUNGAL_MYCELIUM_POLYGON) {
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  return { minX: minX - 54, maxX: maxX + 54, minZ: minZ - 54, maxZ: maxZ + 54 };
+})();
+
+function computeFungalMyceliumSdfExact(x: number, z: number): number {
+  const poly = FUNGAL_MYCELIUM_POLYGON;
+  const n = poly.length;
+  let inside = false;
+  let minDistSq = Infinity;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = poly[i][0];
+    const az = poly[i][1];
+    const bx = poly[j][0];
+    const bz = poly[j][1];
+    if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) {
+      inside = !inside;
+    }
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  const d = Math.sqrt(minDistSq);
+  return inside ? -d : d;
+}
+
+// Precomputed 128x128 (64 KB) bilinear SDF LUT over FUNGAL_MYCELIUM_BOUNDS for O(1) zero-loop queries
+const FUNGAL_MYCELIUM_SDF_GRID_SIZE = 128;
+const FUNGAL_MYCELIUM_SDF_INV_SPAN_X =
+  (FUNGAL_MYCELIUM_SDF_GRID_SIZE - 1) / (FUNGAL_MYCELIUM_BOUNDS.maxX - FUNGAL_MYCELIUM_BOUNDS.minX);
+const FUNGAL_MYCELIUM_SDF_INV_SPAN_Z =
+  (FUNGAL_MYCELIUM_SDF_GRID_SIZE - 1) / (FUNGAL_MYCELIUM_BOUNDS.maxZ - FUNGAL_MYCELIUM_BOUNDS.minZ);
+const FUNGAL_MYCELIUM_SDF_GRID = (() => {
+  const N = FUNGAL_MYCELIUM_SDF_GRID_SIZE;
+  const grid = new Float32Array(N * N);
+  const minX = FUNGAL_MYCELIUM_BOUNDS.minX;
+  const minZ = FUNGAL_MYCELIUM_BOUNDS.minZ;
+  const stepX = (FUNGAL_MYCELIUM_BOUNDS.maxX - minX) / (N - 1);
+  const stepZ = (FUNGAL_MYCELIUM_BOUNDS.maxZ - minZ) / (N - 1);
+  for (let iz = 0; iz < N; iz++) {
+    const gz = minZ + iz * stepZ;
+    const row = iz * N;
+    for (let ix = 0; ix < N; ix++) {
+      grid[row + ix] = computeFungalMyceliumSdfExact(minX + ix * stepX, gz);
+    }
+  }
+  return grid;
+})();
+
+/**
+ * Fast O(1) bilinear-interpolated signed distance to FUNGAL_MYCELIUM_POLYGON:
+ * negative inside the NNW Crimson Fungal Ravine, positive outside.
+ */
+export function getFungalMyceliumSdf(x: number, z: number): number {
+  const fx = (x - FUNGAL_MYCELIUM_BOUNDS.minX) * FUNGAL_MYCELIUM_SDF_INV_SPAN_X;
+  const fz = (z - FUNGAL_MYCELIUM_BOUNDS.minZ) * FUNGAL_MYCELIUM_SDF_INV_SPAN_Z;
+  if (
+    fx <= 0 ||
+    fx >= FUNGAL_MYCELIUM_SDF_GRID_SIZE - 1 ||
+    fz <= 0 ||
+    fz >= FUNGAL_MYCELIUM_SDF_GRID_SIZE - 1
+  ) {
+    return 999;
+  }
+  const ix = fx | 0;
+  const iz = fz | 0;
+  const tx = fx - ix;
+  const tz = fz - iz;
+  const row0 = iz * FUNGAL_MYCELIUM_SDF_GRID_SIZE + ix;
+  const row1 = row0 + FUNGAL_MYCELIUM_SDF_GRID_SIZE;
+  const g = FUNGAL_MYCELIUM_SDF_GRID;
+  const a = g[row0] + (g[row0 + 1] - g[row0]) * tx;
+  const b = g[row1] + (g[row1 + 1] - g[row1]) * tx;
+  return a + (b - a) * tz;
+}
+
+/**
+ * Smooth 0..1 mask of winding wet dark obsidian-basalt ravine trails cutting through
+ * the glowing crimson fungal grass carpet (main NNW ravine, Scary Valley exit link & NE spur around UESC Sector 07).
+ */
+export function getFungalWetTrailMask(x: number, z: number): number {
+  if (x > 260 || z > -240 || z < -1465) return 0;
+  const zOff = z + 700;
+  const mainAxisX = -238 + zOff * 0.35 + 34 * Math.sin(zOff * 0.011) + 11 * Math.cos(zOff * 0.027);
+  const dMain = Math.abs(x - mainAxisX);
+  let mask = 1 - smoothstep(4.2, 11.2, dMain);
+
+  // Connecting dark trail linking the Dune Forest Scary Valley exit (-168, -924) west into the main ravine trail (-322, -910)
+  if (x > -335 && x < -152 && z > -956 && z < -884) {
+    const t = Math.max(0, Math.min(1, (x + 328) / 165));
+    const linkZ = -912 - t * 12 + 8 * Math.sin(t * Math.PI * 1.5);
+    const dLink = Math.abs(z - linkZ);
+    const linkFade = smoothstep(-335, -315, x) * (1 - smoothstep(-168, -152, x));
+    const linkM = (1 - smoothstep(3.6, 9.6, dLink)) * linkFade;
+    if (linkM > mask) mask = linkM;
+  }
+
+  // Branching NE ravine spur connecting mid-ravine (-335, -900) up toward UESC Sector 07 west approach (-145, -1160)
+  if (z < -840 && z > -1240) {
+    const t = Math.max(0, Math.min(1, (-z - 880) / 290));
+    const spurX = -330 + t * 185 + 16 * Math.sin(t * Math.PI * 2.1);
+    const dSpur = Math.abs(x - spurX);
+    const spurFade = smoothstep(-840, -900, z) * (1 - smoothstep(-1150, -1230, z));
+    const spurM = (1 - smoothstep(3.6, 9.8, dSpur)) * spurFade;
+    if (spurM > mask) mask = spurM;
+  }
+
+  // Southern-to-Eastern spur winding south of UESC Sector 07 (-140, -1095) -> (70, -1080) -> (165, -1165)
+  if (x > -155 && x < 185 && z < -1045 && z > -1210) {
+    const t = Math.max(0, Math.min(1, (x + 145) / 315));
+    const eastSpurZ = -1095 + 16 * Math.sin(t * Math.PI) - Math.max(0, t - 0.65) * 240;
+    const dEast = Math.abs(z - eastSpurZ);
+    const eastFade = smoothstep(-155, -130, x) * (1 - smoothstep(160, 182, x));
+    const eastM = (1 - smoothstep(3.4, 9.2, dEast)) * eastFade;
+    if (eastM > mask) mask = eastM;
+  }
+  return mask;
+}
+
+interface CompiledPolyline {
+  pts: ReadonlyArray<readonly [number, number]>;
+  segNx: Float64Array;
+  segNz: Float64Array;
+  vertNx: Float64Array;
+  vertNz: Float64Array;
+  segLen: Float64Array;
+  cumLen: Float64Array;
+  totalLen: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function compilePolyline(pts: ReadonlyArray<readonly [number, number]>, pad: number): CompiledPolyline {
+  const n = pts.length;
+  const segCount = n - 1;
+  const segNx = new Float64Array(segCount);
+  const segNz = new Float64Array(segCount);
+  const segLen = new Float64Array(segCount);
+  const cumLen = new Float64Array(n);
+  const vertNx = new Float64Array(n);
+  const vertNz = new Float64Array(n);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let acc = 0;
+
+  for (let i = 0; i < n; i++) {
+    const [px, pz] = pts[i];
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+    cumLen[i] = acc;
+    if (i < segCount) {
+      const dx = pts[i + 1][0] - px;
+      const dz = pts[i + 1][1] - pz;
+      const len = Math.hypot(dx, dz) || 1;
+      segLen[i] = len;
+      // Left-hand unit normal: (dz, -dx) / len
+      segNx[i] = dz / len;
+      segNz[i] = -dx / len;
+      acc += len;
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    let nx = 0;
+    let nz = 0;
+    if (i > 0) {
+      nx += segNx[i - 1];
+      nz += segNz[i - 1];
+    }
+    if (i < segCount) {
+      nx += segNx[i];
+      nz += segNz[i];
+    }
+    const nLen = Math.hypot(nx, nz) || 1;
+    vertNx[i] = nx / nLen;
+    vertNz[i] = nz / nLen;
+  }
+  return {
+    pts,
+    segNx,
+    segNz,
+    vertNx,
+    vertNz,
+    segLen,
+    cumLen,
+    totalLen: acc || 1,
+    minX: minX - pad,
+    maxX: maxX + pad,
+    minZ: minZ - pad,
+    maxZ: maxZ + pad,
+  };
+}
+
+interface PolylineQueryOut {
+  dist: number;
+  signedDist: number;
+  totalT: number;
+  closestZ: number;
+}
+
+const fungalPolyScratch: PolylineQueryOut = { dist: 999, signedDist: 999, totalT: 0, closestZ: 0 };
+
+function queryCompiledPolyline(x: number, z: number, poly: CompiledPolyline, out: PolylineQueryOut): PolylineQueryOut {
+  const pts = poly.pts;
+  const segCount = pts.length - 1;
+  let bestDistSq = Infinity;
+  let bestSignDot = 1;
+  let bestAlong = 0;
+  let bestZ = z;
+
+  for (let i = 0; i < segCount; i++) {
+    const ax = pts[i][0];
+    const az = pts[i][1];
+    const bx = pts[i + 1][0];
+    const bz = pts[i + 1][1];
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    let t = lenSq > 1e-6 ? ((x - ax) * abx + (z - az) * abz) / lenSq : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const dx = x - px;
+    const dz = z - pz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      if (t <= 0.0001) {
+        bestSignDot = dx * poly.vertNx[i] + dz * poly.vertNz[i];
+      } else if (t >= 0.9999) {
+        bestSignDot = dx * poly.vertNx[i + 1] + dz * poly.vertNz[i + 1];
+      } else {
+        bestSignDot = dx * poly.segNx[i] + dz * poly.segNz[i];
+      }
+      bestAlong = poly.cumLen[i] + t * poly.segLen[i];
+      bestZ = pz;
+    }
+  }
+  const dist = Math.sqrt(bestDistSq);
+  out.dist = dist;
+  out.signedDist = bestSignDot >= 0 ? dist : -dist;
+  out.totalT = bestAlong / poly.totalLen;
+  out.closestZ = bestZ;
+  return out;
+}
+
+// 1) Western Border Cliff + Parallel Deep Border Canyon along almost the entire `dune_desert <-> fungal_mycelium` seam
+const FUNGAL_WEST_CLIFF_POLY = compilePolyline(
+  [
+    [-860, -1185], // Ties cleanly into outer NW mountain rim
+    [-732, -1090],
+    [-592, -960],
+    [-462, -826],
+    [-352, -695],
+    [-288, -576],
+    [-290, -455],  // Curves smoothly down to join Spawn Entry Canyon's west wall
+    [-232, -372],
+  ],
+  108
+);
+
+// 2) Dangerous Spawn Entry Canyon winding S -> NNW from Emerald Landing Valley into Crimson Fungal Ravine
+const FUNGAL_SPAWN_CANYON_POLY = compilePolyline(
+  [
+    [-92, -255],   // Southern canyon mouth right at NNW edge of Emerald Landing Valley (r = 271m)
+    [-118, -320],  // Narrowing between towering dark craggy volcanic cliffs
+    [-155, -388],  // Dramatic S-bend breaking line-of-sight from sunny Spawn into spooky forest
+    [-142, -462],  // Deep shadowy choke curving back north
+    [-168, -535],  // Opens dramatically into Crimson Fungal Ravine
+  ],
+  62
+);
+
+// 2b) Short connecting side-gorge linking Spawn Entry Canyon directly west into the Western Border Canyon!
+const FUNGAL_LINK_GORGE_POLY = compilePolyline(
+  [
+    [-155, -450],
+    [-204, -452],
+    [-254, -456],
+  ],
+  46
+);
+
+// 3) Continuous Towering Craggy Eastern Border Cliff sealing the entire `dune_forest <-> fungal_mycelium` seam
+//    from Spawn Entry Canyon's eastern bluff all the way NE around UESC Sector 07 to Spire Coast & Northern Rim!
+const FUNGAL_EAST_CLIFF_POLY = compilePolyline(
+  [
+    [-82, -295],   // Overlaps seamlessly into Spawn Entry Canyon's eastern cliff wall (zero south gap!)
+    [-64, -345],   // Joins eastern flank
+    [-70, -425],   // ~67m west of ?spawn=dune_forest (-3, -472)
+    [-72, -525],   // ~59m west of dfo_4 (-13, -538)
+    [-64, -630],   // ~56m west of dfo_11 (-8, -625)
+    [-58, -730],   // Solid continuous towering craggy wall sealing mid-Dune Forest
+    [-64, -845],   // ~50m west of dfo_13 (-15, -815)
+    [-34, -915],   // Pierced cleanly near (-36, -896) by the ONE Scary Valley Entrance continuing `zWash4`!
+    [22, -978],    // Cleanly NW of dfo_14 (22, -910) & relocated dfo_15
+    [98, -1016],   // ~80m SE of UESC regolith node (72, -1092)
+    [176, -1042],  // ~46m SE of UESC coolant node (172, -1088)
+    [238, -1085],  // Interlocks directly with Spire Coast NW rock-spire bluff ([265, -1085]) -> zero NE gap!
+    [236, -1195],  // Craggy dark volcanic eastern rim framing UESC Sector 07 east flank (~112m east of apron)
+    [230, -1310],  // Continues north toward northern outer mountain rim
+    [216, -1430],  // Anchors cleanly into northern outer mountain rim (zero north gap!)
+  ],
+  64
+);
+
+// 3b) The ONE Dramatic S-Curved Scary Valley Entrance continuing Sunlit Dune Forest's pale-sand wash (`zWash4`) straight through the cliff!
+const FUNGAL_DUNE_VALLEY_POLY = compilePolyline(
+  [
+    [2, -864],     // Joins `zWash4` centerline cleanly inside Sunlit Dune Forest (seamless sandy wash continuation!)
+    [-36, -896],   // Pierces head-on through the towering 34m craggy cliff between twin basalt monolith fangs
+    [-78, -922],   // Dramatic shadowed S-bend breaking line-of-sight from sunlit forest into crimson mist
+    [-122, -906],  // Narrowing dark volcanic throat lined with ambush Tick Nests
+    [-168, -924],  // Opens dramatically into the glowing Crimson Fungal Ravine interior!
+  ],
+  58
+);
+
+/**
+ * Fast O(1) AABB-guarded 0..1 mask covering all Crimson Fungal Ravine border cliffs, canyon walls,
+ * and canyon floors so terrain & 3D cliff cladding render dark wet volcanic obsidian-basalt even right
+ * along the sunny Dune Desert / Spawn / Dune Forest boundaries.
+ */
+export function getFungalCanyonRockMask(x: number, z: number): number {
+  if (x > 295 || x < -975 || z > -195 || z < -1500) return 0;
+  let mask = 0;
+
+  if (
+    x >= FUNGAL_WEST_CLIFF_POLY.minX &&
+    x <= FUNGAL_WEST_CLIFF_POLY.maxX &&
+    z >= FUNGAL_WEST_CLIFF_POLY.minZ &&
+    z <= FUNGAL_WEST_CLIFF_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_WEST_CLIFF_POLY, fungalPolyScratch);
+    const sdW = q.signedDist + 3.8 * Math.sin(z * 0.036 + x * 0.028) + 2.2 * Math.cos(x * 0.052 - z * 0.041);
+    const endFade = 1 - smoothstep(0.92, 1.0, q.totalT);
+    if (sdW > -28 && sdW < 92) {
+      const m = smoothstep(-28, -14, sdW) * (1 - smoothstep(74, 92, sdW)) * endFade;
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_SPAWN_CANYON_POLY.minX &&
+    x <= FUNGAL_SPAWN_CANYON_POLY.maxX &&
+    z >= FUNGAL_SPAWN_CANYON_POLY.minZ &&
+    z <= FUNGAL_SPAWN_CANYON_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_SPAWN_CANYON_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.8 * Math.sin(z * 0.045 + x * 0.038);
+    if (dW < 52) {
+      const endFade = smoothstep(0.0, 0.1, q.totalT) * (1 - smoothstep(0.88, 1.0, q.totalT));
+      const m = (1 - smoothstep(36, 52, dW)) * Math.max(endFade, 1 - smoothstep(10, 18, dW));
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_LINK_GORGE_POLY.minX &&
+    x <= FUNGAL_LINK_GORGE_POLY.maxX &&
+    z >= FUNGAL_LINK_GORGE_POLY.minZ &&
+    z <= FUNGAL_LINK_GORGE_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_LINK_GORGE_POLY, fungalPolyScratch);
+    if (q.dist < 34) {
+      const m = 1 - smoothstep(22, 34, q.dist);
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_EAST_CLIFF_POLY.minX &&
+    x <= FUNGAL_EAST_CLIFF_POLY.maxX &&
+    z >= FUNGAL_EAST_CLIFF_POLY.minZ &&
+    z <= FUNGAL_EAST_CLIFF_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_EAST_CLIFF_POLY, fungalPolyScratch);
+    const dW =
+      q.dist +
+      3.6 * Math.sin(z * 0.041 + x * 0.033) +
+      2.0 * Math.cos(x * 0.068 - z * 0.054);
+    if (dW < 34) {
+      const endFade = 1 - smoothstep(0.96, 1.0, q.totalT);
+      const m = (1 - smoothstep(18, 34, dW)) * endFade;
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_DUNE_VALLEY_POLY.minX &&
+    x <= FUNGAL_DUNE_VALLEY_POLY.maxX &&
+    z >= FUNGAL_DUNE_VALLEY_POLY.minZ &&
+    z <= FUNGAL_DUNE_VALLEY_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_DUNE_VALLEY_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.6 * Math.sin(x * 0.046 + z * 0.038);
+    if (dW < 50) {
+      const endFade = smoothstep(0.0, 0.08, q.totalT) * (1 - smoothstep(0.9, 1.0, q.totalT));
+      const m = (1 - smoothstep(34, 50, dW)) * Math.max(endFade, 1 - smoothstep(10, 17, dW));
+      if (m > mask) mask = m;
+    }
+  }
+
+  return mask;
+}
+
+/**
+ * Fast O(1) AABB-guarded 0..1 mask of the walkable dark rocky canyon floors:
+ * - Western Border Canyon (running right behind the tall Dune Desert border cliff)
+ * - Dangerous Spawn Entry Canyon (winding NNW out of Emerald Landing Valley)
+ * - Connecting side-gorge linking Spawn Entry Canyon to Western Border Canyon
+ * - Single Scary Valley Entrance piercing the Eastern Craggy Cliff from Sunlit Dune Forest
+ */
+export function getFungalCanyonFloorMask(x: number, z: number): number {
+  if (x > 295 || x < -975 || z > -195 || z < -1500) return 0;
+  let mask = 0;
+
+  if (
+    x >= FUNGAL_WEST_CLIFF_POLY.minX &&
+    x <= FUNGAL_WEST_CLIFF_POLY.maxX &&
+    z >= FUNGAL_WEST_CLIFF_POLY.minZ &&
+    z <= FUNGAL_WEST_CLIFF_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_WEST_CLIFF_POLY, fungalPolyScratch);
+    const sdW = q.signedDist + 3.8 * Math.sin(z * 0.036 + x * 0.028) + 2.2 * Math.cos(x * 0.052 - z * 0.041);
+    const endFade = smoothstep(0.02, 0.09, q.totalT) * (1 - smoothstep(0.94, 1.0, q.totalT));
+    // Deep ~18m wide canyon floor sitting immediately NE of the tall border cliff (sdW in [+26..+46m])
+    const floorD = Math.abs(sdW - 36.5);
+    if (floorD < 16) {
+      const m = (1 - smoothstep(7.5, 14.5, floorD)) * endFade;
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_SPAWN_CANYON_POLY.minX &&
+    x <= FUNGAL_SPAWN_CANYON_POLY.maxX &&
+    z >= FUNGAL_SPAWN_CANYON_POLY.minZ &&
+    z <= FUNGAL_SPAWN_CANYON_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_SPAWN_CANYON_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.2 * Math.sin(z * 0.045 + x * 0.038);
+    if (dW < 15) {
+      const m = 1 - smoothstep(7.2, 13.5, dW);
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_LINK_GORGE_POLY.minX &&
+    x <= FUNGAL_LINK_GORGE_POLY.maxX &&
+    z >= FUNGAL_LINK_GORGE_POLY.minZ &&
+    z <= FUNGAL_LINK_GORGE_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_LINK_GORGE_POLY, fungalPolyScratch);
+    if (q.dist < 14) {
+      const m = 1 - smoothstep(6.8, 13.0, q.dist);
+      if (m > mask) mask = m;
+    }
+  }
+
+  if (
+    x >= FUNGAL_DUNE_VALLEY_POLY.minX &&
+    x <= FUNGAL_DUNE_VALLEY_POLY.maxX &&
+    z >= FUNGAL_DUNE_VALLEY_POLY.minZ &&
+    z <= FUNGAL_DUNE_VALLEY_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_DUNE_VALLEY_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.0 * Math.sin(x * 0.046 + z * 0.038);
+    if (dW < 15) {
+      const m = 1 - smoothstep(6.8, 13.5, dW);
+      if (m > mask) mask = m;
+    }
+  }
+
+  return mask;
+}
+
+export interface FungalOutcropDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  rx: number;
+  rz: number;
+  height: number;
+  /** Towering layered glossy wet black basalt monolith vs. jagged crimson-capped ravine crag */
+  kind: 'basalt_monolith' | 'fungal_crag';
+}
+
+export interface FungalHeroGroveDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  /** Number of towering curved white-and-crimson spiked fungal stalks in this cathedral cluster (5..7) */
+  stalkCount: 5 | 6 | 7;
+}
+
+export const FUNGAL_BASALT_OUTCROPS: FungalOutcropDef[] = [
+  // Southern gateway crags & monoliths (perched dramatically atop Spawn Entry Canyon & inner canyon rims!)
+  { id: 'fbo_01', x: -110, z: -385, rotY: 0.42, rx: 5.5, rz: 4.4, height: 5.2, kind: 'fungal_crag' },
+  { id: 'fbo_02', x: -104, z: -458, rotY: 1.25, rx: 9.2, rz: 7.4, height: 14.5, kind: 'basalt_monolith' },
+  { id: 'fbo_03', x: -102, z: -515, rotY: -0.65, rx: 6.2, rz: 4.8, height: 6.4, kind: 'fungal_crag' },
+  { id: 'fbo_04', x: -208, z: -592, rotY: 0.88, rx: 8.6, rz: 7.2, height: 15.8, kind: 'basalt_monolith' },
+  { id: 'fbo_05', x: -128, z: -655, rotY: 2.1, rx: 10.2, rz: 8.0, height: 16.5, kind: 'basalt_monolith' },
+  // Hero vista framing (?spawn=fungal_ravine at (-238, -700) looking NNW!)
+  { id: 'fbo_06', x: -214, z: -718, rotY: -0.45, rx: 4.8, rz: 3.8, height: 4.4, kind: 'fungal_crag' },
+  { id: 'fbo_07', x: -268, z: -782, rotY: 0.34, rx: 11.4, rz: 8.8, height: 19.2, kind: 'basalt_monolith' },
+  { id: 'fbo_08', x: -165, z: -835, rotY: 1.55, rx: 6.4, rz: 5.2, height: 6.8, kind: 'fungal_crag' },
+  // Central & Western deep fungal ravine monoliths
+  { id: 'fbo_09', x: -385, z: -835, rotY: -0.92, rx: 10.5, rz: 8.4, height: 17.4, kind: 'basalt_monolith' },
+  { id: 'fbo_10', x: -292, z: -935, rotY: 0.62, rx: 6.8, rz: 5.4, height: 6.2, kind: 'fungal_crag' },
+  { id: 'fbo_11', x: -475, z: -965, rotY: 2.35, rx: 12.0, rz: 9.2, height: 19.6, kind: 'basalt_monolith' },
+  { id: 'fbo_12', x: -162, z: -985, rotY: -1.15, rx: 9.4, rz: 7.6, height: 15.2, kind: 'basalt_monolith' },
+  // Northern frontier ravines approaching UESC Sector 07 & NW rim (clear of (-76,-1148) & (-92,-1064) ore nodes)
+  { id: 'fbo_13', x: -380, z: -1085, rotY: 0.78, rx: 11.2, rz: 8.6, height: 18.4, kind: 'basalt_monolith' },
+  { id: 'fbo_14', x: -595, z: -1085, rotY: -0.4, rx: 9.8, rz: 7.8, height: 16.0, kind: 'basalt_monolith' },
+  { id: 'fbo_15', x: -215, z: -1125, rotY: 1.82, rx: 5.8, rz: 4.6, height: 5.6, kind: 'fungal_crag' },
+  { id: 'fbo_16', x: -315, z: -1235, rotY: 0.22, rx: 12.2, rz: 9.4, height: 20.0, kind: 'basalt_monolith' },
+  { id: 'fbo_17', x: -535, z: -1215, rotY: -1.3, rx: 10.6, rz: 8.2, height: 17.5, kind: 'basalt_monolith' },
+  { id: 'fbo_18', x: -145, z: -1265, rotY: 1.05, rx: 8.8, rz: 7.0, height: 14.8, kind: 'basalt_monolith' },
+  // Scary Valley Entrance fangs & rim crags framing the Dune Forest `zWash4` cliff breach (clear of walkable valley floor!)
+  { id: 'fbo_19', x: -14, z: -922, rotY: 0.55, rx: 8.4, rz: 6.8, height: 17.5, kind: 'basalt_monolith' },
+  { id: 'fbo_20', x: -42, z: -860, rotY: -0.72, rx: 8.8, rz: 7.2, height: 18.5, kind: 'basalt_monolith' },
+  { id: 'fbo_21', x: -82, z: -886, rotY: 1.45, rx: 6.0, rz: 4.8, height: 7.5, kind: 'fungal_crag' },
+  { id: 'fbo_22', x: -98, z: -956, rotY: -1.12, rx: 9.2, rz: 7.4, height: 16.5, kind: 'basalt_monolith' },
+  // Expanded NE & North fungal zone basalt monoliths wrapping UESC Sector 07 (>40m clear of apron & ore nodes)
+  { id: 'fbo_23', x: 48, z: -1056, rotY: 0.42, rx: 9.6, rz: 7.6, height: 16.8, kind: 'basalt_monolith' },
+  { id: 'fbo_24', x: 176, z: -1188, rotY: -0.85, rx: 10.4, rz: 8.2, height: 18.2, kind: 'basalt_monolith' },
+  { id: 'fbo_25', x: 146, z: -1322, rotY: 1.75, rx: 9.8, rz: 7.8, height: 17.0, kind: 'basalt_monolith' },
+];
+
+export const FUNGAL_HERO_GROVES: FungalHeroGroveDef[] = [
+  // Southern ravine entrance spires (crowning the Spawn Entry Canyon rim!)
+  { id: 'fhg_01', x: -196, z: -396, rotY: 0.5, scale: 1.08, stalkCount: 6 },
+  { id: 'fhg_02', x: -134, z: -565, rotY: 2.1, scale: 1.18, stalkCount: 7 },
+  { id: 'fhg_03', x: -232, z: -522, rotY: 3.7, scale: 1.12, stalkCount: 6 },
+  { id: 'fhg_04', x: -178, z: -632, rotY: 1.3, scale: 1.22, stalkCount: 7 },
+  // Iconic framing groves right along the ?spawn=fungal_ravine sightline (Images 2 & 4!)
+  { id: 'fhg_05', x: -268, z: -732, rotY: 0.85, scale: 1.22, stalkCount: 6 },
+  { id: 'fhg_06', x: -222, z: -746, rotY: 2.65, scale: 1.32, stalkCount: 7 },
+  { id: 'fhg_07', x: -292, z: -818, rotY: 4.4, scale: 1.26, stalkCount: 7 },
+  { id: 'fhg_08', x: -192, z: -875, rotY: 5.2, scale: 1.15, stalkCount: 6 },
+  // Central & Western towering spire cathedral groves
+  { id: 'fhg_09', x: -330, z: -754, rotY: 1.9, scale: 1.28, stalkCount: 7 },
+  { id: 'fhg_10', x: -425, z: -892, rotY: 3.2, scale: 1.34, stalkCount: 7 },
+  { id: 'fhg_11', x: -252, z: -978, rotY: 0.4, scale: 1.2, stalkCount: 6 },
+  { id: 'fhg_12', x: -535, z: -1025, rotY: 2.8, scale: 1.3, stalkCount: 7 },
+  // Northern groves bordering UESC Sector 07 & NW mountain rim
+  { id: 'fhg_13', x: -148, z: -1055, rotY: 4.9, scale: 1.16, stalkCount: 6 },
+  { id: 'fhg_14', x: -322, z: -1128, rotY: 1.1, scale: 1.32, stalkCount: 7 },
+  { id: 'fhg_15', x: -458, z: -1158, rotY: 3.6, scale: 1.28, stalkCount: 7 },
+  { id: 'fhg_16', x: -672, z: -1148, rotY: 5.5, scale: 1.24, stalkCount: 6 },
+  { id: 'fhg_17', x: -242, z: -1288, rotY: 0.9, scale: 1.26, stalkCount: 7 },
+  { id: 'fhg_18', x: -445, z: -1298, rotY: 2.4, scale: 1.35, stalkCount: 7 },
+  // Scary Valley Entrance crowning & exit cathedral spires (visible peeking above the cliff from Dune Forest `zWash4`!)
+  { id: 'fhg_19', x: -24, z: -938, rotY: 1.1, scale: 1.24, stalkCount: 6 },
+  { id: 'fhg_20', x: -54, z: -852, rotY: 3.4, scale: 1.28, stalkCount: 7 },
+  { id: 'fhg_21', x: -178, z: -954, rotY: 5.1, scale: 1.22, stalkCount: 6 },
+  // Expanded NE & North fungal cathedral groves encompassing UESC Sector 07 (>40m clear of apron & ore nodes)
+  { id: 'fhg_22', x: 24, z: -1064, rotY: 0.75, scale: 1.26, stalkCount: 7 },
+  { id: 'fhg_23', x: 172, z: -1236, rotY: 2.85, scale: 1.3, stalkCount: 7 },
+  { id: 'fhg_24', x: 116, z: -1356, rotY: 4.55, scale: 1.24, stalkCount: 6 },
+  { id: 'fhg_25', x: -24, z: -1362, rotY: 1.65, scale: 1.28, stalkCount: 7 },
+];
 
 export interface LakeArchRibDef {
   id: string;
@@ -1651,6 +2286,53 @@ export const TOXIC_SPIRES: ToxicSpireDef[] = [
   { id: 'spire_marsh_36', x: 1015, z: 62, rotY: 3.7, scale: 1.18, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
   { id: 'spire_marsh_37', x: 1035, z: 158, rotY: 5.5, scale: 1.24, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10 },
   { id: 'spire_marsh_38', x: 1055, z: 235, rotY: 0.9, scale: 1.14, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9 },
+  // 18 Red-Fungus-Infected Toxic Spires across Crimson Fungal Ravine (`fungal_mycelium`)
+  { id: 'spire_fungal_01', x: -154, z: -560, rotY: 0.45, scale: 1.22, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_02', x: -130, z: -610, rotY: 2.15, scale: 1.12, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_03', x: -198, z: -725, rotY: 3.8, scale: 1.18, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_04', x: -256, z: -762, rotY: 1.15, scale: 1.28, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_05', x: -160, z: -765, rotY: 4.9, scale: 1.08, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_06', x: -252, z: -808, rotY: 2.6, scale: 1.16, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_07', x: -358, z: -802, rotY: 0.85, scale: 1.24, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_08', x: -125, z: -845, rotY: 5.3, scale: 1.14, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_09', x: -276, z: -848, rotY: 3.1, scale: 1.3, triggerRadius: 18, gasRadius: 14.5, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_10', x: -172, z: -895, rotY: 1.6, scale: 1.1, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_11', x: -225, z: -912, rotY: 4.2, scale: 1.2, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_12', x: -455, z: -995, rotY: 0.3, scale: 1.26, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_13', x: -398, z: -995, rotY: 2.9, scale: 1.15, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_14', x: -288, z: -1025, rotY: 5.7, scale: 1.22, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_15', x: -182, z: -1015, rotY: 1.85, scale: 1.12, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_16', x: -525, z: -1068, rotY: 1.4, scale: 1.18, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_17', x: -240, z: -1088, rotY: 3.5, scale: 1.24, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_18', x: -268, z: -1195, rotY: 0.9, scale: 1.2, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  // 4 Red-Fungus-Infected Toxic Spires in the expanded NE & North fungal ring wrapping UESC Sector 07
+  { id: 'spire_fungal_19', x: 104, z: -1068, rotY: 1.75, scale: 1.18, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_20', x: 166, z: -1162, rotY: 3.9, scale: 1.24, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_21', x: 162, z: -1288, rotY: 5.2, scale: 1.22, triggerRadius: 18, gasRadius: 14.0, damagePerSec: 10, variant: 'fungal_mycelium' },
+  { id: 'spire_fungal_22', x: 18, z: -1348, rotY: 0.65, scale: 1.2, triggerRadius: 17, gasRadius: 13.5, damagePerSec: 9, variant: 'fungal_mycelium' },
+  // --- Infected Entrance-Barrier Spire Walls (always-venting staggered crimson toxic gauntlets gating early-game entry without Gas Mask / Hazmat Suit!) ---
+  // Wall A: Spawn Entry Canyon S-bend choke (z = -352..-405, gates both main ravine & Western Link Gorge!)
+  { id: 'spire_gate_spawn_1', x: -141, z: -352, rotY: 0.4, scale: 1.12, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_2', x: -133, z: -356, rotY: 2.3, scale: 1.06, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_3', x: -149, z: -373, rotY: 4.1, scale: 1.24, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_4', x: -159, z: -389, rotY: 1.2, scale: 1.10, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_5', x: -149, z: -387, rotY: 3.5, scale: 1.16, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_6', x: -156, z: -405, rotY: 5.4, scale: 1.14, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_spawn_7', x: -147, z: -403, rotY: 0.9, scale: 1.08, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  // Wall B: Dune Forest Scary Valley Entrance S-bend choke (x = -66..-116, z = -905..-920)
+  { id: 'spire_gate_dune_1', x: -66, z: -920, rotY: 0.8, scale: 1.14, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_2', x: -71, z: -912, rotY: 2.9, scale: 1.08, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_3', x: -84, z: -919, rotY: 4.6, scale: 1.26, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_4', x: -97, z: -920, rotY: 1.5, scale: 1.12, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_5', x: -99, z: -911, rotY: 3.8, scale: 1.10, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_6', x: -113, z: -914, rotY: 5.7, scale: 1.16, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_dune_7', x: -116, z: -905, rotY: 2.1, scale: 1.06, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  // Wall C: SW Western Border Canyon Mouth (x = -216..-251, z = -406..-451, prevents SW early-game bypass)
+  { id: 'spire_gate_west_1', x: -225, z: -412, rotY: 1.1, scale: 1.14, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_west_2', x: -216, z: -406, rotY: 3.4, scale: 1.08, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_west_3', x: -235, z: -427, rotY: 5.0, scale: 1.24, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_west_4', x: -251, z: -447, rotY: 0.6, scale: 1.14, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
+  { id: 'spire_gate_west_5', x: -242, z: -451, rotY: 2.7, scale: 1.10, triggerRadius: 24, gasRadius: 15.0, damagePerSec: 12, variant: 'fungal_mycelium', alwaysVenting: true },
 ];
 
 /**
@@ -2416,8 +3098,8 @@ export const DUNE_FOREST_OUTCROPS: DuneForestOutcropDef[] = [
   { id: 'dfo_12', x: 18, z: -715, rotY: -0.75, rx: 8.4, rz: 6.8, height: 14.0, kind: 'cliff_crag' },
   { id: 'dfo_13', x: -15, z: -815, rotY: 1.25, rx: 7.8, rz: 6.2, height: 13.0, kind: 'cliff_crag' },
   { id: 'dfo_14', x: 22, z: -910, rotY: -0.32, rx: 8.6, rz: 7.0, height: 14.5, kind: 'cliff_crag' },
-  { id: 'dfo_15', x: 62, z: -995, rotY: 0.88, rx: 7.6, rz: 6.4, height: 12.0, kind: 'cliff_crag' },
-  { id: 'dfo_16', x: 128, z: -1068, rotY: -1.1, rx: 8.2, rz: 6.6, height: 13.5, kind: 'cliff_crag' },
+  { id: 'dfo_15', x: 78, z: -942, rotY: 0.88, rx: 7.6, rz: 6.4, height: 12.0, kind: 'cliff_crag' },
+  { id: 'dfo_16', x: 154, z: -968, rotY: -1.1, rx: 8.2, rz: 6.6, height: 13.5, kind: 'cliff_crag' },
   // Northern expansion coastal wind-carved dune rock outcrops
   { id: 'dfo_17', x: 118, z: -610, rotY: 0.55, rx: 6.4, rz: 4.8, height: 5.0, kind: 'dune_rock' },
   { id: 'dfo_18', x: 146, z: -700, rotY: -0.45, rx: 6.8, rz: 5.2, height: 5.4, kind: 'dune_rock' },
@@ -2823,17 +3505,31 @@ export function computeRampingToxicGasDps(
   return rawDps * spireMul * densityMul;
 }
 
-/** Fast O(1)-guarded proximity & dynamic spreading ground-fog check for Blighted Gas Marsh toxic spires. */
+/** Fast O(1) check whether `(x, z)` lies inside any padded biome zone that contains Toxic Spires (Blighted Gas Marsh or Crimson Fungal Ravine). */
+export function isPointNearAnyToxicSpireZone(x: number, z: number): boolean {
+  const effRz = z < TOXIC_MARSH_CENTER_Z ? TOXIC_MARSH_RZ + Math.max(0, x - 650) * 0.46 : TOXIC_MARSH_RZ;
+  const ex = (x - TOXIC_MARSH_CENTER_X) / (TOXIC_MARSH_RX + 42);
+  const ez = (z - TOXIC_MARSH_CENTER_Z) / (effRz + 42);
+  if (ex * ex + ez * ez <= 1) return true;
+  if (
+    x >= FUNGAL_MYCELIUM_BOUNDS.minX - 42 &&
+    x <= FUNGAL_MYCELIUM_BOUNDS.maxX + 42 &&
+    z >= FUNGAL_MYCELIUM_BOUNDS.minZ - 42 &&
+    z <= FUNGAL_MYCELIUM_BOUNDS.maxZ + 42
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Fast O(1)-guarded proximity & dynamic spreading ground-fog check for all world Toxic Spires (Marsh & Crimson Fungal Ravine). */
 export function getToxicGasExposureAt(
   x: number,
   z: number,
   spireFogMap?: Record<string, ToxicSpireFogState>,
   eyeY?: number
 ): ToxicGasExposure {
-  const effRz = z < TOXIC_MARSH_CENTER_Z ? TOXIC_MARSH_RZ + Math.max(0, x - 650) * 0.46 : TOXIC_MARSH_RZ;
-  const ex = (x - TOXIC_MARSH_CENTER_X) / (TOXIC_MARSH_RX + 42);
-  const ez = (z - TOXIC_MARSH_CENTER_Z) / (effRz + 42);
-  if (ex * ex + ez * ez > 1) {
+  if (!isPointNearAnyToxicSpireZone(x, z)) {
     return {
       inGas: false,
       triggered: false,
@@ -2992,6 +3688,7 @@ export function createEmptyBiomeWeights(): BiomeWeights {
     titan_forest: 0,
     spire_cliffs: 0,
     blue_crater: 0,
+    fungal_mycelium: 0,
   };
 }
 
@@ -3016,6 +3713,16 @@ function evalDuneDesertRawWeight(x: number, z: number, outerW: number): number {
     14.0 * Math.sin(x * 0.014 + z * 0.013) +
     8.0 * Math.cos(x * 0.022 - z * 0.019);
   return (1 - smoothstep(-10, 24, sdf + edgeWarp)) * outerW;
+}
+
+function evalFungalMyceliumRawWeight(x: number, z: number, outerW: number): number {
+  if (x > 295 || z > -220) return 0;
+  const sdf = getFungalMyceliumSdf(x, z);
+  if (sdf >= 44) return 0;
+  const edgeWarp =
+    11.0 * Math.sin(x * 0.016 - z * 0.015) +
+    6.5 * Math.cos(x * 0.023 + z * 0.02);
+  return (1 - smoothstep(-10, 22, sdf + edgeWarp)) * outerW;
 }
 
 function evalUescBaseWeight(x: number, z: number, outerW: number): number {
@@ -3084,7 +3791,14 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
     const blueCraterW = x < 0 ? evalBlueCraterWeight(x, z, 1) : 0;
     const uescBaseW = z < UESC_BASE_CENTER_Z + 125 ? evalUescBaseWeight(x, z, 1) : 0;
     const duneDesertW = x < -200 && z < 0 ? evalDuneDesertRawWeight(x, z, 1) * (1 - blueCraterW) * (1 - uescBaseW) : 0;
-    const nonPocketOuter = Math.max(0, 1 - coralCoastW - rockyDesertW - blueCraterW - uescBaseW - duneDesertW);
+    const fungalMyceliumW =
+      x < 295 && z < -220
+        ? evalFungalMyceliumRawWeight(x, z, 1) * (1 - uescBaseW) * (1 - duneDesertW) * (1 - coralCoastW)
+        : 0;
+    const nonPocketOuter = Math.max(
+      0,
+      1 - coralCoastW - rockyDesertW - blueCraterW - uescBaseW - duneDesertW - fungalMyceliumW
+    );
     out.starter_meadow = 0;
     out.basalt_ridge = nonPocketOuter * westT * northT;
     out.marsh_lagoon = nonPocketOuter * eastT * northT;
@@ -3101,6 +3815,7 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
     out.titan_forest = 0;
     out.spire_cliffs = 0;
     out.blue_crater = blueCraterW;
+    out.fungal_mycelium = fungalMyceliumW;
     return out;
   }
   const starterW = 1 - smoothstep(235, 295, dist);
@@ -3230,6 +3945,10 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
   const rawDesertW = x < -200 && z < 0 ? evalDuneDesertRawWeight(x, z, outerW) : 0;
   const duneDesertW = rawDesertW * (1 - uescBaseW) * (1 - spireCliffsW) * (1 - blueCraterW);
 
+  // North-Northwest Crimson Fungal Ravine (`fungal_mycelium`) encompassing UESC Sector 07 between Dune Desert & Dune Forest!
+  const rawFungalW = x < 295 && z < -220 ? evalFungalMyceliumRawWeight(x, z, outerW) : 0;
+  const fungalMyceliumW = rawFungalW * (1 - uescBaseW) * (1 - duneForestW) * (1 - duneDesertW) * (1 - coralCoastW);
+
   // Southeast Pale-Sand Rocky Desert (`rocky_desert`) — core SE basin unioned smoothly with the
   // eastern pale-sand corridor sweeping behind Blighted Gas Marsh to connect to Spire Coral Coast!
   let rockyDesertW = 0;
@@ -3266,7 +3985,8 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
     coralCoastW +
     duneForestW +
     duneDesertW +
-    rockyDesertW;
+    rockyDesertW +
+    fungalMyceliumW;
   let pocketScale = 1;
   if (rawPocketSum > outerW && rawPocketSum > 1e-6) {
     // Normalize overlapping pocket biomes so total biome weights ALWAYS sum to 1.0 (zero double-added terrain elevation!)
@@ -3283,6 +4003,7 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
   const nDuneForest = duneForestW * pocketScale;
   const nDuneDesert = duneDesertW * pocketScale;
   const nRockyDesert = rockyDesertW * pocketScale;
+  const nFungalMycelium = fungalMyceliumW * pocketScale;
   const nonPocketOuter = Math.max(
     0,
     outerW -
@@ -3296,7 +4017,8 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
         nCoralCoast +
         nDuneForest +
         nDuneDesert +
-        nRockyDesert)
+        nRockyDesert +
+        nFungalMycelium)
   );
 
   out.starter_meadow = starterW;
@@ -3315,6 +4037,7 @@ export function getBiomeWeightsInto(x: number, z: number, out: BiomeWeights): Bi
   out.titan_forest = nTitan;
   out.spire_cliffs = nCliffs;
   out.blue_crater = nCrater;
+  out.fungal_mycelium = nFungalMycelium;
   return out;
 }
 
@@ -3374,6 +4097,10 @@ export function getBiomeAt(x: number, z: number): BiomeId {
   if (w.rocky_desert > max) {
     max = w.rocky_desert;
     best = 'rocky_desert';
+  }
+  if (w.fungal_mycelium > max) {
+    max = w.fungal_mycelium;
+    best = 'fungal_mycelium';
   }
   if (w.toxic_marsh > max) {
     max = w.toxic_marsh;
@@ -3841,6 +4568,230 @@ function evalDuneDesertHeight(x: number, z: number): number {
 }
 
 /**
+ * Dramatic Marathon volcanic basalt ravine topography for Crimson Fungal Ravine (`fungal_mycelium`):
+ * winding low dark basalt trails (y ≈ 1.8..4.2m) flanked by stepped dark basalt ridges & craggy ledges (10..22m).
+ */
+function evalFungalMyceliumHeight(x: number, z: number): number {
+  const trailMask = getFungalWetTrailMask(x, z);
+  const ridgeA = Math.sin(x * 0.021 - z * 0.015 + 0.7) * Math.cos(z * 0.019 + x * 0.011 - 0.4);
+  const ridgeB = Math.sin((x + z) * 0.014 + 1.2) * 0.68 + Math.cos((x - z) * 0.029 - 0.6) * 0.36;
+  const ravineCut = Math.sin((x * 0.018 + z * 0.012) + Math.sin(z * 0.011) * 1.4);
+  const ravineWall = smoothstep(0.12, 0.72, Math.abs(ravineCut));
+  const rawH = Math.max(0, (ridgeA + ridgeB + 0.95) * 7.8) * (0.24 + 0.76 * ravineWall);
+  const stepH = 4.4;
+  const tIdx = Math.floor(rawH / stepH);
+  const tFrac = (rawH - tIdx * stepH) / stepH;
+  const terracedRidge = 2.4 + (tIdx + smoothstep(0.14, 0.86, tFrac)) * stepH;
+  const trailFloor = 2.1 + 0.75 * Math.sin(z * 0.019 + 0.5) + 0.4 * Math.cos(x * 0.025);
+  return terracedRidge * (1 - trailMask * 0.84) + trailFloor * (trailMask * 0.84);
+}
+
+/**
+ * Shared Crimson Fungal Ravine border cliff & dangerous canyon sculpting, called identically
+ * from BOTH `getInnerBasinTerrainHeight` and `getOuterBasinTerrainHeight` (O(1) AABB guarded):
+ * 1) Tall 31–36m dark craggy volcanic cliff spanning almost the entire Dune Desert <-> Fungal Ravine seam
+ * 2) Deep 18m-wide shadowy Border Canyon running immediately NE of that cliff, enclosed by a 20–25m inner wall
+ *    with 3 natural inner-wall ravine exits opening into the Crimson Fungal Ravine
+ * 3) Dangerous S-curved Spawn Entry Canyon flanked by 24–31m sheer dark craggy cliffs guarding the approach from Spawn
+ * 4) Craggy 21–27m Eastern Basalt Boundary Ridge separating sunny Sunlit Dune Forest from the spooky ravine
+ */
+function applyFungalBorderCliffsAndCanyons(
+  x: number,
+  z: number,
+  hills: number,
+  uescPadFlatten: number,
+  padBlend: number
+): number {
+  if (x > 295 || x < -975 || z > -195 || z < -1500) return hills;
+  const modScale = uescPadFlatten * padBlend;
+  if (modScale <= 0.001) return hills;
+
+  let h = hills;
+  let canyonCarveWeight = 0;
+  let canyonFloorTarget = 2.6;
+
+  // 1. Tall Western Border Cliff + Parallel Deep Border Canyon (`FUNGAL_WEST_CLIFF_POLY`)
+  if (
+    x >= FUNGAL_WEST_CLIFF_POLY.minX &&
+    x <= FUNGAL_WEST_CLIFF_POLY.maxX &&
+    z >= FUNGAL_WEST_CLIFF_POLY.minZ &&
+    z <= FUNGAL_WEST_CLIFF_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_WEST_CLIFF_POLY, fungalPolyScratch);
+    const sdW = q.signedDist + 3.8 * Math.sin(z * 0.036 + x * 0.028) + 2.2 * Math.cos(x * 0.052 - z * 0.041);
+    const seTaper = 1 - smoothstep(0.92, 1.0, q.totalT);
+
+    // 1a. Towering 31–36m Border Cliff separating sunny Dune Desert (sdW < 0) from Crimson Fungal Ravine (sdW > 0)
+    if (sdW > -28 && sdW < 28) {
+      const outerRise = smoothstep(-25, -8, sdW);
+      const innerDrop = 1 - smoothstep(14, 27, sdW);
+      const cliffEnv = outerRise * innerDrop * seTaper;
+      if (cliffEnv > 0.002) {
+        const crestH =
+          32.5 +
+          3.0 * Math.sin(z * 0.019 + x * 0.014) +
+          1.8 * Math.cos(x * 0.031 - z * 0.027);
+        const lifted = Math.max(h, crestH * cliffEnv + h * (1 - cliffEnv));
+        h = h + (lifted - h) * modScale;
+      }
+    }
+
+    // 1b. Inner (NE) Craggy Canyon Wall enclosing the Border Canyon (sdW in [+44..+92m]), with 3 ravine exits!
+    if (sdW > 43 && sdW < 92) {
+      const wallRise = smoothstep(44, 57, sdW);
+      const wallFall = 1 - smoothstep(72, 90, sdW);
+      // 3 natural ground-level exits breaching the inner NE canyon wall into the deeper Crimson Fungal Ravine
+      const exitA = smoothstep(10, 24, Math.abs(q.closestZ - -520));
+      const exitB = smoothstep(10, 24, Math.abs(q.closestZ - -810));
+      const exitC = smoothstep(10, 24, Math.abs(q.closestZ - -1060));
+      const innerEnv = wallRise * wallFall * seTaper * exitA * exitB * exitC;
+      if (innerEnv > 0.002) {
+        const innerH = 22.5 + 2.8 * Math.sin(z * 0.024 - x * 0.018) + 1.5 * Math.cos(x * 0.036 + z * 0.022);
+        const lifted = Math.max(h, innerH * innerEnv + h * (1 - innerEnv));
+        h = h + (lifted - h) * modScale;
+      }
+    }
+
+    // 1c. Deep ~18m-wide Border Canyon Floor running immediately NE of the tall cliff (sdW in [+24..+48m])
+    const floorD = Math.abs(sdW - 36.5);
+    if (floorD < 15) {
+      const cFade = smoothstep(0.02, 0.08, q.totalT) * (1 - smoothstep(0.95, 1.0, q.totalT));
+      const w = (1 - smoothstep(7.5, 14.5, floorD)) * cFade;
+      if (w > canyonCarveWeight) {
+        canyonCarveWeight = w;
+        canyonFloorTarget = 2.8 + 0.65 * Math.sin(z * 0.022 + 0.4) + 0.35 * Math.cos(x * 0.028);
+      }
+    }
+  }
+
+  // 2. Towering Craggy Eastern Border Cliff (`FUNGAL_EAST_CLIFF_POLY`) sealing the entire `dune_forest <-> fungal_mycelium` seam
+  //    (zero gaps on South, NE, or North — pierced ONLY by the single Scary Valley Entrance below!)
+  if (
+    x >= FUNGAL_EAST_CLIFF_POLY.minX &&
+    x <= FUNGAL_EAST_CLIFF_POLY.maxX &&
+    z >= FUNGAL_EAST_CLIFF_POLY.minZ &&
+    z <= FUNGAL_EAST_CLIFF_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_EAST_CLIFF_POLY, fungalPolyScratch);
+    const cragWarp =
+      4.2 * Math.sin(z * 0.041 + x * 0.033) +
+      2.6 * Math.cos(x * 0.068 - z * 0.054) +
+      1.4 * Math.sin((x - z) * 0.095);
+    const dW = q.dist + cragWarp;
+    if (dW < 28) {
+      const endFade = 1 - smoothstep(0.96, 1.0, q.totalT);
+      const ridgeEnv = (1 - smoothstep(7.5, 22.5, dW)) * endFade;
+      if (ridgeEnv > 0.002) {
+        const cragSpire = Math.abs(Math.sin(z * 0.031 - x * 0.026 + 0.5));
+        const ridgeH =
+          31.5 +
+          5.5 * cragSpire +
+          2.8 * Math.sin(z * 0.019 + x * 0.015) +
+          1.8 * Math.cos(x * 0.052 + z * 0.044);
+        const lifted = Math.max(h, ridgeH * ridgeEnv + h * (1 - ridgeEnv));
+        h = h + (lifted - h) * modScale;
+      }
+    }
+  }
+
+  // 2b. Single Scary Valley Entrance (`FUNGAL_DUNE_VALLEY_POLY`) winding through the Eastern Craggy Cliff from Sunlit Dune Forest!
+  if (
+    x >= FUNGAL_DUNE_VALLEY_POLY.minX &&
+    x <= FUNGAL_DUNE_VALLEY_POLY.maxX &&
+    z >= FUNGAL_DUNE_VALLEY_POLY.minZ &&
+    z <= FUNGAL_DUNE_VALLEY_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_DUNE_VALLEY_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.4 * Math.sin(x * 0.046 + z * 0.038);
+    const wallEndFade = smoothstep(0.03, 0.16, q.totalT) * (1 - smoothstep(0.84, 0.98, q.totalT));
+
+    // Towering 30–36m sheer craggy volcanic flanking walls enclosing BOTH sides of the Scary Valley throat!
+    if (dW > 7.5 && dW < 48 && wallEndFade > 0.002) {
+      const wallRise = smoothstep(7.5, 18.5, dW);
+      const wallOuter = 1 - smoothstep(30, 46, dW);
+      const wallEnv = wallRise * wallOuter * wallEndFade;
+      if (wallEnv > 0.002) {
+        const wallH =
+          31.0 +
+          3.6 * Math.abs(Math.sin(x * 0.032 - z * 0.028 + 0.4)) +
+          2.0 * Math.cos(z * 0.045 + x * 0.035);
+        const lifted = Math.max(h, wallH * wallEnv + h * (1 - wallEnv));
+        h = h + (lifted - h) * modScale;
+      }
+    }
+
+    // Walkable shadowed ~14–16m wide dark-basalt canyon floor descending smoothly from Dune Forest `zWash4` through the 34m cliff!
+    if (dW < 15.0) {
+      const mouthFade = smoothstep(0.0, 0.08, q.totalT);
+      const w = (1 - smoothstep(6.8, 13.8, dW)) * mouthFade;
+      if (w > canyonCarveWeight) {
+        canyonCarveWeight = w;
+        const entryDescentY = 6.2 - 3.8 * smoothstep(0.0, 0.36, q.totalT);
+        canyonFloorTarget = entryDescentY + 0.45 * Math.sin(x * 0.028 + 0.5);
+      }
+    }
+  }
+
+  // 3. Dangerous S-Curved Spawn Entry Canyon (`FUNGAL_SPAWN_CANYON_POLY`) coming from Emerald Landing Valley
+  if (
+    x >= FUNGAL_SPAWN_CANYON_POLY.minX &&
+    x <= FUNGAL_SPAWN_CANYON_POLY.maxX &&
+    z >= FUNGAL_SPAWN_CANYON_POLY.minZ &&
+    z <= FUNGAL_SPAWN_CANYON_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_SPAWN_CANYON_POLY, fungalPolyScratch);
+    const dW = q.dist + 2.4 * Math.sin(z * 0.045 + x * 0.038);
+    const wallEndFade = smoothstep(0.04, 0.16, q.totalT) * (1 - smoothstep(0.84, 0.98, q.totalT));
+
+    // Towering 24–31m dark craggy flanking canyon walls enclosing BOTH sides of the entry canyon!
+    if (dW > 8 && dW < 52 && wallEndFade > 0.002) {
+      const wallRise = smoothstep(8.5, 20.5, dW);
+      const wallOuter = 1 - smoothstep(33, 50, dW);
+      const wallEnv = wallRise * wallOuter * wallEndFade;
+      if (wallEnv > 0.002) {
+        const wallH = 27.5 + 3.2 * Math.sin(z * 0.026 + x * 0.021) + 1.6 * Math.cos(x * 0.04 - z * 0.03);
+        const lifted = Math.max(h, wallH * wallEnv + h * (1 - wallEnv));
+        h = h + (lifted - h) * modScale;
+      }
+    }
+
+    // Winding ~16–18m wide shadowed canyon floor carving cleanly down through the cliffs
+    if (dW < 15.5) {
+      const w = 1 - smoothstep(7.0, 14.5, dW);
+      if (w > canyonCarveWeight) {
+        canyonCarveWeight = w;
+        canyonFloorTarget = 2.3 + 0.55 * Math.sin(z * 0.028 + 0.6);
+      }
+    }
+  }
+
+  // 4. Short connecting side-gorge linking Spawn Entry Canyon west into Western Border Canyon
+  if (
+    x >= FUNGAL_LINK_GORGE_POLY.minX &&
+    x <= FUNGAL_LINK_GORGE_POLY.maxX &&
+    z >= FUNGAL_LINK_GORGE_POLY.minZ &&
+    z <= FUNGAL_LINK_GORGE_POLY.maxZ
+  ) {
+    const q = queryCompiledPolyline(x, z, FUNGAL_LINK_GORGE_POLY, fungalPolyScratch);
+    if (q.dist < 14.5) {
+      const w = 1 - smoothstep(6.8, 13.5, q.dist);
+      if (w > canyonCarveWeight) {
+        canyonCarveWeight = w;
+        canyonFloorTarget = 2.5 + 0.4 * Math.cos(x * 0.035);
+      }
+    }
+  }
+
+  // Carve canyon floors with full priority over flanking cliff/ridge lifts!
+  if (canyonCarveWeight > 0.001) {
+    const carve = canyonCarveWeight * modScale;
+    h = h + (canyonFloorTarget - h) * carve;
+  }
+
+  return h;
+}
+
+/**
  * TurboFan-friendly straight-line height evaluator for the outer 3.0 km frontier beyond all inner pocket biomes,
  * outposts, structures, ore pads, marsh pools, spire rims, and coral islands (`distOrigin > OUTER_TERRAIN_FAST_PATH_RADIUS`).
  * Mathematically identical to `getInnerBasinTerrainHeight` with zero loops and zero allocations.
@@ -3863,7 +4814,14 @@ function getOuterBasinTerrainHeight(x: number, z: number, distOrigin: number): n
   const blueCraterW = x < 0 ? evalBlueCraterWeight(x, z, 1) : 0;
   const uescBaseW = z < UESC_BASE_CENTER_Z + 125 ? evalUescBaseWeight(x, z, 1) : 0;
   const duneDesertW = x < -200 && z < 0 ? evalDuneDesertRawWeight(x, z, 1) * (1 - blueCraterW) * (1 - uescBaseW) : 0;
-  const nonPocketOuter = Math.max(0, 1 - coralCoastW - rockyDesertW - blueCraterW - uescBaseW - duneDesertW);
+  const fungalMyceliumW =
+    x < 295 && z < -220
+      ? evalFungalMyceliumRawWeight(x, z, 1) * (1 - uescBaseW) * (1 - duneDesertW) * (1 - coralCoastW)
+      : 0;
+  const nonPocketOuter = Math.max(
+    0,
+    1 - coralCoastW - rockyDesertW - blueCraterW - uescBaseW - duneDesertW - fungalMyceliumW
+  );
 
   const wBasalt = nonPocketOuter * westT * northT;
   const wMarsh = nonPocketOuter * eastT * northT;
@@ -3912,10 +4870,16 @@ function getOuterBasinTerrainHeight(x: number, z: number, distOrigin: number): n
   if (duneDesertW > 0.001) {
     hills += evalDuneDesertHeight(x, z) * duneDesertW;
   }
+  if (fungalMyceliumW > 0.001) {
+    hills += evalFungalMyceliumHeight(x, z) * fungalMyceliumW;
+  }
   const uescPadFlatten = uescBaseW > 0 ? 1 - smoothstep(0.1, 0.58, uescBaseW) : 1;
   hills *= uescPadFlatten;
   if (x > 0 && z < 60) {
     hills = applyCoastSpireRimBluff(x, z, hills, uescPadFlatten, 0);
+  }
+  if (x < 295 && z < -195) {
+    hills = applyFungalBorderCliffsAndCanyons(x, z, hills, uescPadFlatten, 1);
   }
   if (rockyDesertW > 0.05 || (coralCoastW > 0.05 && x > 1180 && z > -520)) {
     hills = carveRockyRiverBed(x, z, hills);
@@ -4053,6 +5017,9 @@ function getInnerBasinTerrainHeight(x: number, z: number, distOrigin: number): n
   // Southeast Pale-Sand Rocky Desert (`rocky_desert`)
   const rockyDesertHills = bw.rocky_desert > 0.001 ? evalRockyDesertHeight(x, z) : 0;
 
+  // North-Northwest Crimson Fungal Ravine (`fungal_mycelium`)
+  const fungalMyceliumHills = bw.fungal_mycelium > 0.001 ? evalFungalMyceliumHeight(x, z) : 0;
+
   // Mid-Map Blighted Gas Marsh
   let toxicMarshHills = 0;
   if (bw.toxic_marsh > 0.001) {
@@ -4107,7 +5074,8 @@ function getInnerBasinTerrainHeight(x: number, z: number, distOrigin: number): n
     toxicMarshHills * bw.toxic_marsh +
     titanForestHills * bw.titan_forest +
     spireCliffsHills * bw.spire_cliffs +
-    blueCraterHills * bw.blue_crater;
+    blueCraterHills * bw.blue_crater +
+    fungalMyceliumHills * bw.fungal_mycelium;
 
   // Northern UESC Base sits on a graded, flat concrete compound pad (y = 0) with smooth outer slope transitions
   const uescPadFlatten = 1 - smoothstep(0.1, 0.58, bw.uesc_base);
@@ -4120,6 +5088,11 @@ function getInnerBasinTerrainHeight(x: number, z: number, distOrigin: number): n
 
   // Sculpt the Spire Coast Rock-Spire Surround (`COAST_SPIRE_RIM_POLYGON`)
   hills = applyCoastSpireRimBluff(x, z, hills, uescPadFlatten, bw.toxic_marsh);
+
+  // Sculpt Crimson Fungal Ravine Border Cliffs, Western Border Canyon, Scary Dune Valley & Spawn Entry Canyon
+  if (x < 295 && z < -195) {
+    hills = applyFungalBorderCliffsAndCanyons(x, z, hills, uescPadFlatten, padBlend);
+  }
 
   // Carve the lowland winding Crimson River through flat Red Bamboo Fields (`cryo_timber`),
   // staying strictly off the elevated ~52m Red Forest escarpment!
@@ -4337,6 +5310,12 @@ export function getWorldOreNodes(): Array<{
     { gx: 36, gz: -266 + UESC_BASE_TILE_SHIFT_Z, resource: 'ore_regolith', purity: 'normal' },
     { gx: -46, gz: -252 + UESC_BASE_TILE_SHIFT_Z, resource: 'ore_quartz', purity: 'normal' },
     { gx: 86, gz: -264 + UESC_BASE_TILE_SHIFT_Z, resource: 'fld_coolant', purity: 'normal' },
+
+    // --- NNW Crimson Fungal Ravine (`fungal_mycelium`) Frontier Exotic & Industrial Deposits ---
+    { gx: -90, gz: -280, resource: 'ore_brimstone', purity: 'pure' },
+    { gx: -170, gz: -395, resource: 'ore_cetinite', purity: 'pure' },
+    { gx: -240, gz: -520, resource: 'ore_quartz', purity: 'pure' },
+    { gx: -115, gz: -590, resource: 'gas_cryo_n2', purity: 'pure' },
   ];
 }
 
@@ -4377,6 +5356,8 @@ const MAX_CLEAR_ZONE_RADIUS = Math.max(
   ...CLIFF_MONOLITHS.map((cm) => Math.hypot(cm.x, cm.z) + Math.max(cm.width, cm.depth) + 4),
   ...CLIFF_WATERFALLS.map((wf) => Math.hypot(wf.poolX, wf.poolZ) + Math.max(wf.poolRx, wf.poolRz) + 8),
   ...COAST_SEA_STACKS.map((ss) => Math.hypot(ss.x, ss.z) + Math.max(ss.rx, ss.rz) + 6),
+  ...FUNGAL_BASALT_OUTCROPS.map((fb) => Math.hypot(fb.x, fb.z) + Math.max(fb.rx, fb.rz) + 6),
+  ...FUNGAL_HERO_GROVES.map((fg) => Math.hypot(fg.x, fg.z) + 7 * fg.scale + 4),
   Math.hypot(BLUE_CRATER_CENTER_X, BLUE_CRATER_CENTER_Z) + BLUE_CRATER_RADIUS + 20,
   Math.hypot(UESC_BASE_CENTER_X, UESC_BASE_CENTER_Z) + UESC_BASE_RADIUS + 20
 );
@@ -4649,6 +5630,16 @@ export function isGameplayClearZone(
   for (const rdo of ROCKY_DESERT_OUTCROPS) {
     const r = Math.max(rdo.rx, rdo.rz) * 0.92 + pad;
     if (Math.abs(x - rdo.x) < r && Math.abs(z - rdo.z) < r && Math.hypot(x - rdo.x, z - rdo.z) < r) return true;
+  }
+
+  // NNW Crimson Fungal Ravine wet basalt monoliths, crags & hero fungal spire grove cores
+  for (const fbo of FUNGAL_BASALT_OUTCROPS) {
+    const r = Math.max(fbo.rx, fbo.rz) * 0.92 + pad;
+    if (Math.abs(x - fbo.x) < r && Math.abs(z - fbo.z) < r && Math.hypot(x - fbo.x, z - fbo.z) < r) return true;
+  }
+  for (const fhg of FUNGAL_HERO_GROVES) {
+    const r = 4.6 * fhg.scale + pad;
+    if (Math.abs(x - fhg.x) < r && Math.abs(z - fhg.z) < r && Math.hypot(x - fhg.x, z - fhg.z) < r) return true;
   }
 
   // Ore deposits
@@ -5582,6 +6573,252 @@ export function generateWorldTetherUrchins(
   return urchins;
 }
 
+let cachedTickNestSites: Array<{ x: number; z: number }> | null = null;
+
+/**
+ * Generates deterministic wild Crimson Tick Brood Nests (`BIO-14B`) across the Crimson Fungal Ravine
+ * (`fungal_mycelium`), mounted both on the ground and gripping steep dark obsidian-basalt cliff walls:
+ *  - Dense early-game gauntlet along the Spawn Entry Canyon (`zone: 'spawn_entry'`, 10 nests)
+ *  - Hazardous border defense along the Eastern Edge facing Sunlit Dune Forest (`zone: 'dune_forest_edge'`, 10 nests)
+ *  - Organic clusters across the interior ravine & Western Border Canyon (`zone: 'interior'`, ~16 nests)
+ */
+export function generateWorldTickNests(
+  oreNodes: Array<{ gx: number; gz: number }>,
+  allocId: () => string
+): Record<string, TickNestEntity> {
+  const nests: Record<string, TickNestEntity> = {};
+  const placed: Array<{ x: number; z: number }> = [];
+  const rand = createSeededRandom(14819);
+
+  const sampleGradient = (x: number, z: number): { dhdx: number; dhdz: number; gradMag: number; y: number } => {
+    const eps = 1.5;
+    const y = getTerrainHeight(x, z);
+    const dhdx = (getTerrainHeight(x + eps, z) - getTerrainHeight(x - eps, z)) / (2 * eps);
+    const dhdz = (getTerrainHeight(x, z + eps) - getTerrainHeight(x, z - eps)) / (2 * eps);
+    return { dhdx, dhdz, gradMag: Math.hypot(dhdx, dhdz), y };
+  };
+
+  const isSpotClearOfWorld = (x: number, z: number, minSpacing: number, allowBorderSdf: boolean): boolean => {
+    const distOrigin = Math.hypot(x, z);
+    if (distOrigin < ENEMY_SPAWN_SAFE_RADIUS + 40 || distOrigin > WORLD_BASIN_INTERIOR_RADIUS - 18) return false;
+    if (allowBorderSdf) {
+      if (getFungalMyceliumSdf(x, z) > 22) return false;
+    } else {
+      if (getBiomeAt(x, z) !== 'fungal_mycelium') return false;
+    }
+    if (isPointInUescConcrete(x, z, 20)) return false;
+    if (isPointInMarsh(x, z, 2.0)) return false;
+    if (getWaterSurfaceAt(x, z) !== null) return false;
+    for (let i = 0; i < oreNodes.length; i++) {
+      if (Math.hypot(x - oreNodes[i].gx * TILE_SIZE, z - oreNodes[i].gz * TILE_SIZE) < 7.5) return false;
+    }
+    for (let i = 0; i < MARATHON_OUTPOSTS.length; i++) {
+      if (Math.hypot(x - MARATHON_OUTPOSTS[i].x, z - MARATHON_OUTPOSTS[i].z) < 18.0) return false;
+    }
+    for (let i = 0; i < TOXIC_SPIRES.length; i++) {
+      if (Math.hypot(x - TOXIC_SPIRES[i].x, z - TOXIC_SPIRES[i].z) < 10.0) return false;
+    }
+    for (let i = 0; i < placed.length; i++) {
+      if (Math.hypot(placed[i].x - x, placed[i].z - z) < minSpacing) return false;
+    }
+    return true;
+  };
+
+  const spawnNest = (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    mountMode: TickNestWorldMount,
+    zone: TickNestZone,
+    landX: number,
+    landZ: number
+  ): void => {
+    const id = allocId();
+    const landY = getTerrainHeight(landX, landZ);
+    nests[id] = {
+      id,
+      zone,
+      mountMode,
+      x,
+      y,
+      z,
+      yaw,
+      landX,
+      landY,
+      landZ,
+      hp: 140,
+      maxHp: 140,
+      mode: 'dormant',
+      activeRuptureIndex: Math.floor(rand() * 2),
+      phaseTimeSec: rand() * 3.6,
+      phaseProgress: 0,
+      spawnCount: 0,
+      hitFlash: 0,
+      stunTimer: 0,
+    };
+    placed.push({ x, z });
+  };
+
+  const tryPlaceGroundNear = (
+    cx: number,
+    cz: number,
+    zone: TickNestZone,
+    minSpacing: number,
+    faceX?: number,
+    faceZ?: number,
+    maxRadius = 24,
+    allowBorderSdf = true
+  ): boolean => {
+    for (let r = 0; r <= maxRadius; r += 3) {
+      const steps = r === 0 ? 1 : 12;
+      for (let s = 0; s < steps; s++) {
+        const ang = (s / steps) * Math.PI * 2 + 0.2;
+        const tx = cx + Math.cos(ang) * r;
+        const tz = cz + Math.sin(ang) * r;
+        if (!isSpotClearOfWorld(tx, tz, minSpacing, allowBorderSdf)) continue;
+        const g = sampleGradient(tx, tz);
+        if (g.gradMag > 0.44 || g.y > 40) continue;
+        const yaw =
+          faceX !== undefined && faceZ !== undefined
+            ? Math.atan2(faceX - tx, faceZ - tz)
+            : rand() * Math.PI * 2;
+        const landX = tx + Math.sin(yaw) * 1.9;
+        const landZ = tz + Math.cos(yaw) * 1.9;
+        spawnNest(tx, g.y - 0.04, tz, yaw, 'ground', zone, landX, landZ);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const tryPlaceWallNear = (
+    cx: number,
+    cz: number,
+    zone: TickNestZone,
+    minSpacing: number,
+    maxRadius = 26,
+    allowBorderSdf = true
+  ): boolean => {
+    for (let r = 2; r <= maxRadius; r += 3) {
+      const steps = 16;
+      for (let s = 0; s < steps; s++) {
+        const ang = (s / steps) * Math.PI * 2 + 0.13;
+        const tx = cx + Math.cos(ang) * r;
+        const tz = cz + Math.sin(ang) * r;
+        if (!isSpotClearOfWorld(tx, tz, minSpacing, allowBorderSdf)) continue;
+        const g = sampleGradient(tx, tz);
+        // Steep rocky volcanic cliff face (~30 deg to 68 deg)
+        if (g.gradMag < 0.56 || g.gradMag > 2.45 || g.y > 42) continue;
+        const outX = -g.dhdx / g.gradMag;
+        const outZ = -g.dhdz / g.gradMag;
+        // Verify open walkable ground ~4m downhill in front of the cliff wall so popped ticks land cleanly
+        const floorX = tx + outX * 4.0;
+        const floorZ = tz + outZ * 4.0;
+        const floorY = getTerrainHeight(floorX, floorZ);
+        const dropH = g.y - floorY;
+        if (dropH < 1.35 || dropH > 4.4) continue;
+        if (getTerrainSlope(floorX, floorZ) > 0.54) continue;
+        const yaw = Math.atan2(outX, outZ);
+        const wx = tx + outX * 0.16;
+        const wz = tz + outZ * 0.16;
+        const landX = tx + outX * 2.85;
+        const landZ = tz + outZ * 2.85;
+        spawnNest(wx, g.y, wz, yaw, 'wall', zone, landX, landZ);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // --- Zone 1: Spawn Entry Canyon & Southern Entrance (10 nests — dense early-game gauntlet!) ---
+  // Southern mouth right ahead of ?spawn=fungal_canyon_entry (-96, -268)
+  tryPlaceGroundNear(-106, -296, 'spawn_entry', 18, -96, -268, 16, true);
+  if (!tryPlaceWallNear(-122, -314, 'spawn_entry', 18, 22, true)) {
+    tryPlaceGroundNear(-122, -314, 'spawn_entry', 18, -106, -290, 20, true);
+  }
+  // Dramatic S-bend choke walls & canyon floor edges flanking the Infected Spire Wall (cleanly >= 10m clear of spire trunks)
+  tryPlaceGroundNear(-126, -334, 'spawn_entry', 20, -118, -320, 18, true);
+  if (!tryPlaceWallNear(-146, -428, 'spawn_entry', 20, 24, true)) {
+    tryPlaceGroundNear(-146, -428, 'spawn_entry', 20, -152, -405, 20, true);
+  }
+  tryPlaceGroundNear(-152, -456, 'spawn_entry', 20, -142, -462, 18, true);
+  if (!tryPlaceWallNear(-132, -448, 'spawn_entry', 20, 24, true)) {
+    tryPlaceGroundNear(-132, -448, 'spawn_entry', 20, -148, -420, 20, true);
+  }
+  tryPlaceGroundNear(-150, -482, 'spawn_entry', 20, -142, -462, 18, true);
+  // Northern throat opening into the Crimson Fungal Ravine + Western Link Gorge
+  tryPlaceGroundNear(-166, -518, 'spawn_entry', 22, -154, -490, 22, true);
+  tryPlaceGroundNear(-194, -546, 'spawn_entry', 22, -168, -530, 24, true);
+  if (!tryPlaceWallNear(-204, -454, 'spawn_entry', 20, 24, true)) {
+    tryPlaceGroundNear(-204, -454, 'spawn_entry', 20, -172, -452, 22, true);
+  }
+
+  // --- Zone 2: Single Scary Valley Entrance from Dune Forest (`zWash4`) & Expanded NE Frontier (~9 nests!) ---
+  // 5 ambush nests lining the winding Scary Valley Entrance walls & shadowed floor edges (flanking the Infected Spire Wall)
+  tryPlaceGroundNear(-24, -886, 'dune_forest_edge', 18, 2, -864, 18, true);
+  if (!tryPlaceWallNear(-56, -908, 'dune_forest_edge', 18, 22, true)) {
+    tryPlaceGroundNear(-56, -908, 'dune_forest_edge', 18, -32, -892, 18, true);
+  }
+  tryPlaceGroundNear(-52, -906, 'dune_forest_edge', 18, -32, -892, 18, true);
+  if (!tryPlaceWallNear(-134, -912, 'dune_forest_edge', 18, 22, true)) {
+    tryPlaceGroundNear(-134, -912, 'dune_forest_edge', 18, -114, -909, 18, true);
+  }
+  tryPlaceGroundNear(-156, -920, 'dune_forest_edge', 20, -124, -908, 20, true);
+  // 4 nests guarding the newly expanded NE & North fungal ring around UESC Sector 07
+  tryPlaceGroundNear(36, -1052, 'dune_forest_edge', 26, 22, -1020, 24, true);
+  tryPlaceGroundNear(148, -1112, 'dune_forest_edge', 26, 128, -1090, 24, true);
+  tryPlaceGroundNear(174, -1238, 'dune_forest_edge', 26, 150, -1215, 24, true);
+  tryPlaceGroundNear(12, -1336, 'dune_forest_edge', 26, 24, -1300, 24, true);
+
+  // --- Zone 3: Interior Crimson Fungal Ravine & Western Border Canyon (~18 nests) ---
+  // 2 scenic ravine trail showcase nests ahead of ?spawn=fungal_ravine (-238, -700)
+  tryPlaceGroundNear(-252, -736, 'interior', 24, -238, -700, 22, false);
+  if (!tryPlaceWallNear(-224, -758, 'interior', 24, 26, false)) {
+    tryPlaceGroundNear(-224, -758, 'interior', 24, -242, -720, 24, false);
+  }
+  // 3 nests guarding Western Border Canyon & inner ravine exits
+  if (!tryPlaceWallNear(-355, -765, 'interior', 34, 28, false)) {
+    tryPlaceGroundNear(-355, -765, 'interior', 34, undefined, undefined, 26, false);
+  }
+  tryPlaceGroundNear(-296, -545, 'interior', 34, undefined, undefined, 26, false);
+  if (!tryPlaceWallNear(-575, -1010, 'interior', 34, 28, false)) {
+    tryPlaceGroundNear(-575, -1010, 'interior', 34, undefined, undefined, 26, false);
+  }
+  // ~13 organic interior nests scattered across the full expanded Crimson Fungal Ravine (including around UESC!)
+  let interiorScatter = 0;
+  for (let attempt = 0; attempt < 1100 && interiorScatter < 13; attempt++) {
+    const x = -855 + rand() * 1070;
+    const z = -1410 + rand() * 940;
+    if (getBiomeAt(x, z) !== 'fungal_mycelium') continue;
+    const wantWall = rand() < 0.32;
+    const placedOk = wantWall
+      ? tryPlaceWallNear(x, z, 'interior', 58, 18, false) || tryPlaceGroundNear(x, z, 'interior', 58, undefined, undefined, 16, false)
+      : tryPlaceGroundNear(x, z, 'interior', 58, undefined, undefined, 16, false);
+    if (placedOk) interiorScatter++;
+  }
+
+  cachedTickNestSites = placed.slice();
+  return nests;
+}
+
+/** Returns true if `(x, z)` lies within `radius` meters of any deterministic Crimson Tick Brood Nest. */
+export function isNearTickNest(x: number, z: number, radius: number): boolean {
+  if (!cachedTickNestSites) {
+    let seq = 0;
+    generateWorldTickNests(getWorldOreNodes(), () => `tn_cache_${seq++}`);
+  }
+  const sites = cachedTickNestSites;
+  if (!sites) return false;
+  const rSq = radius * radius;
+  for (let i = 0; i < sites.length; i++) {
+    const dx = x - sites[i].x;
+    const dz = z - sites[i].z;
+    if (dx * dx + dz * dz < rSq) return true;
+  }
+  return false;
+}
+
 export interface ChunkContent {
   cx: number;
   cz: number;
@@ -5595,7 +6832,7 @@ export interface ChunkContent {
     height: number;
     crownScale: number;
     rotY: number;
-    style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag';
+    style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag' | 'fungal_snag';
     tint: number;
   }>;
   bambooClusters: Array<{
@@ -5720,6 +6957,83 @@ export interface ChunkContent {
     rotY: number;
     tint: number;
   }>;
+  /** Glowing crimson fungal grass tufts carpeting the NNW Crimson Fungal Ravine */
+  fungalGrass: Array<{
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+    tint: number;
+  }>;
+  /** Tiny chalk-white / pale-pink micro-spore fruiting buds speckling the red fungal grass carpet */
+  fungalWhiteBuds: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+  }>;
+  /** Towering multi-stalk white-to-crimson alien fungal spire tree clusters with lacy white mycelium root webs */
+  fungalTrees: Array<{
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    scaleXZ: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+    variant: 0 | 1;
+  }>;
+  /** Dark obsidian-charcoal tangled leafless briar / thorn-scrub mounds contrasting against glowing crimson grass */
+  fungalBrambles: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+  }>;
+  /** BIO-15 Crimson Mycelium Fan-Ferns (wide eye-level sightline-breaking pleated fungal ferns!) */
+  fungalFanFerns: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+  }>;
+  /** BIO-16 Scarlet Shelf-Canopy Fungi (towering multi-tier horizontal sightline-breaking bracket trees!) */
+  fungalShelfCanopies: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    leanX: number;
+    leanZ: number;
+  }>;
+  /** BIO-17 Veiled Lantern Bell-Caps (bioluminescent arched crimson bell clusters with chalk-white lace veils!) */
+  fungalBellCaps: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+  }>;
+  /** BIO-18 4-Species Understory Micro-Flora (0 = coral antler, 1 = chalice cups, 2 = toadstool colony, 3 = star puffballs) */
+  fungalMicroFlora: Array<{
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    rotY: number;
+    kind: 0 | 1 | 2 | 3;
+  }>;
   marshPools: MarshPoolDef[];
   toxicSpires: ToxicSpireDef[];
   outposts: OutpostDef[];
@@ -5770,6 +7084,14 @@ export function generateChunkContent(
   const desertPods: ChunkContent['desertPods'] = [];
   const rockyTotems: ChunkContent['rockyTotems'] = [];
   const rockyRosettes: ChunkContent['rockyRosettes'] = [];
+  const fungalGrass: ChunkContent['fungalGrass'] = [];
+  const fungalWhiteBuds: ChunkContent['fungalWhiteBuds'] = [];
+  const fungalTrees: ChunkContent['fungalTrees'] = [];
+  const fungalBrambles: ChunkContent['fungalBrambles'] = [];
+  const fungalFanFerns: ChunkContent['fungalFanFerns'] = [];
+  const fungalShelfCanopies: ChunkContent['fungalShelfCanopies'] = [];
+  const fungalBellCaps: ChunkContent['fungalBellCaps'] = [];
+  const fungalMicroFlora: ChunkContent['fungalMicroFlora'] = [];
 
   // Assign marsh pools, toxic spires, outposts, man-made structures, natural landmarks & UESC base assets inside this chunk
   const marshPools = MARSH_POOLS.filter((p) => p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ);
@@ -5823,6 +7145,14 @@ export function generateChunkContent(
       desertPods,
       rockyTotems,
       rockyRosettes,
+      fungalGrass,
+      fungalWhiteBuds,
+      fungalTrees,
+      fungalBrambles,
+      fungalFanFerns,
+      fungalShelfCanopies,
+      fungalBellCaps,
+      fungalMicroFlora,
       marshPools,
       toxicSpires,
       outposts,
@@ -5863,9 +7193,11 @@ export function generateChunkContent(
                     ? 13
                     : chunkBiome === 'dune_forest'
                       ? 18
-                      : chunkBiome === 'amber_canyon'
-                        ? 12
-                        : 10; // marsh_lagoon
+                      : chunkBiome === 'fungal_mycelium'
+                        ? 5
+                        : chunkBiome === 'amber_canyon'
+                          ? 12
+                          : 10; // marsh_lagoon
 
     for (let i = 0; i < targetTrees; i++) {
       const tx = minX + rand() * CHUNK_SIZE;
@@ -5882,7 +7214,7 @@ export function generateChunkContent(
       if (b === 'amber_canyon' && ty > 5.0 && rand() > 0.28) continue;
       if (b === 'basalt_ridge' && ty > 6.5 && rand() > 0.34) continue;
 
-      let style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag' = 'umbrella';
+      let style: 'umbrella' | 'pine' | 'crimson' | 'dead_snag' | 'fungal_snag' = 'umbrella';
       let tint = 0;
       let height = 9.0 + rand() * 8.5;
       let crownScale = 1.0 + rand() * 0.65;
@@ -6023,6 +7355,13 @@ export function generateChunkContent(
           height = 8.0 + rand() * 6.8;
           crownScale = 0.98 + rand() * 0.52;
         }
+      } else if (b === 'fungal_mycelium') {
+        // Stark jet-black gnarled skeletal dead trees silhouetted against the misty violet-slate fungal ravine sky
+        if (getFungalWetTrailMask(tx, tz) > 0.62 || getFungalCanyonFloorMask(tx, tz) > 0.52) continue;
+        style = 'fungal_snag';
+        tint = 13; // Crimson fungal lichen collar at base of charcoal-black dead snag
+        height = 6.5 + rand() * 6.5;
+        crownScale = 0.9 + rand() * 0.45;
       } else if (b === 'basalt_ridge') {
         // NW Obsidian Spire Valleys: dense dark alpine pines & spruce filling sunken valleys
         style = 'pine';
@@ -6465,6 +7804,211 @@ export function generateChunkContent(
       });
     }
   }
+
+  // --- 3j. North-Northwest Crimson Fungal Ravine (`fungal_mycelium`):
+  // Balanced alien fungal ecosystem combining towering White-and-Crimson Spire Trees (~50% replaced),
+  // BIO-16 Scarlet Shelf-Canopy Trees, BIO-15 Sightline-Breaking Crimson Mycelium Fan-Ferns,
+  // BIO-17 Bioluminescent Veiled Lantern Bell-Caps, BIO-18 4-Species Understory Micro-Flora,
+  // Dark Charcoal Brambles, Glowing Crimson Fungal Grass & Chalk-White Micro-Spore Flecks! ---
+  if (centerDist < WORLD_CHUNK_PROP_MAX_RADIUS - 10 && chunkBiome === 'fungal_mycelium') {
+    // 1. Towering white-to-crimson multi-stalk fungal spire clusters (~50% replaced by Shelf-Canopies & Fan-Ferns!)
+    for (let i = 0; i < 6; i++) {
+      const tx = minX + rand() * CHUNK_SIZE;
+      const tz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(tx, tz) > WORLD_BASIN_INTERIOR_RADIUS + 14) continue;
+      if (isGameplayClearZone(tx, tz, oreNodes, 1.4) || isNearTickNest(tx, tz, 3.4)) continue;
+      if (getFungalWetTrailMask(tx, tz) > 0.62 || getFungalCanyonFloorMask(tx, tz) > 0.55) continue;
+      if (getTerrainSlope(tx, tz) > 0.48) continue;
+      if (getBiomeAt(tx, tz) !== 'fungal_mycelium') continue;
+      const ty = getTerrainHeight(tx, tz);
+      if (ty > 42) continue;
+      fungalTrees.push({
+        x: tx,
+        y: ty,
+        z: tz,
+        height: 6.5 + rand() * 8.5,
+        scaleXZ: 0.85 + rand() * 0.55,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.14,
+        leanZ: (rand() - 0.5) * 0.14,
+        variant: rand() < 0.5 ? 0 : 1,
+      });
+    }
+
+    // 1b. BIO-16 Scarlet Shelf-Canopy Fungi (monumental 4.2–6.4m wide horizontal sightline-breaking bracket trees!)
+    for (let i = 0; i < 4; i++) {
+      const sx = minX + rand() * CHUNK_SIZE;
+      const sz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(sx, sz) > WORLD_BASIN_INTERIOR_RADIUS + 10) continue;
+      if (isGameplayClearZone(sx, sz, oreNodes, 2.2) || isNearTickNest(sx, sz, 4.2)) continue;
+      if (getFungalWetTrailMask(sx, sz) > 0.52 || getFungalCanyonFloorMask(sx, sz) > 0.45) continue;
+      if (getTerrainSlope(sx, sz) > 0.42) continue;
+      if (getBiomeAt(sx, sz) !== 'fungal_mycelium') continue;
+      const sy = getTerrainHeight(sx, sz);
+      if (sy > 40) continue;
+      if (fungalShelfCanopies.some((o) => Math.hypot(o.x - sx, o.z - sz) < 9.5)) continue;
+      if (fungalTrees.some((o) => Math.hypot(o.x - sx, o.z - sz) < 4.5)) continue;
+      fungalShelfCanopies.push({
+        x: sx,
+        y: sy,
+        z: sz,
+        scale: 0.78 + rand() * 0.4,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.1,
+        leanZ: (rand() - 0.5) * 0.1,
+      });
+    }
+
+    // 1c. BIO-15 Crimson Mycelium Fan-Ferns (sprawling 2.4–3.6m tall × 3.3–5.0m wide eye-level sightline breakers!)
+    for (let i = 0; i < 6; i++) {
+      const fx = minX + rand() * CHUNK_SIZE;
+      const fz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(fx, fz) > WORLD_BASIN_INTERIOR_RADIUS + 10) continue;
+      if (isGameplayClearZone(fx, fz, oreNodes, 1.5) || isNearTickNest(fx, fz, 3.2)) continue;
+      if (getFungalWetTrailMask(fx, fz) > 0.56 || getFungalCanyonFloorMask(fx, fz) > 0.48) continue;
+      if (getTerrainSlope(fx, fz) > 0.46) continue;
+      if (getBiomeAt(fx, fz) !== 'fungal_mycelium') continue;
+      const fy = getTerrainHeight(fx, fz);
+      if (fy > 42) continue;
+      if (fungalFanFerns.some((o) => Math.hypot(o.x - fx, o.z - fz) < 5.8)) continue;
+      if (fungalShelfCanopies.some((o) => Math.hypot(o.x - fx, o.z - fz) < 3.6)) continue;
+      if (fungalTrees.some((o) => Math.hypot(o.x - fx, o.z - fz) < 3.2)) continue;
+      fungalFanFerns.push({
+        x: fx,
+        y: fy,
+        z: fz,
+        scale: 0.74 + rand() * 0.38,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.12,
+        leanZ: (rand() - 0.5) * 0.12,
+      });
+    }
+
+    // 1d. BIO-17 Veiled Lantern Bell-Caps (bioluminescent 1.4–2.1m arched lantern mushrooms!)
+    for (let i = 0; i < 4; i++) {
+      const lx = minX + rand() * CHUNK_SIZE;
+      const lz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(lx, lz) > WORLD_BASIN_INTERIOR_RADIUS + 10) continue;
+      if (isGameplayClearZone(lx, lz, oreNodes, 1.1) || isNearTickNest(lx, lz, 2.6)) continue;
+      if (getFungalWetTrailMask(lx, lz) > 0.54 || getFungalCanyonFloorMask(lx, lz) > 0.5) continue;
+      if (getTerrainSlope(lx, lz) > 0.5) continue;
+      if (getBiomeAt(lx, lz) !== 'fungal_mycelium') continue;
+      const ly = getTerrainHeight(lx, lz);
+      if (ly > 42) continue;
+      if (fungalBellCaps.some((o) => Math.hypot(o.x - lx, o.z - lz) < 6.5)) continue;
+      if (fungalShelfCanopies.some((o) => Math.hypot(o.x - lx, o.z - lz) < 2.8)) continue;
+      if (fungalFanFerns.some((o) => Math.hypot(o.x - lx, o.z - lz) < 2.6)) continue;
+      fungalBellCaps.push({
+        x: lx,
+        y: ly,
+        z: lz,
+        scale: 0.76 + rand() * 0.4,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+
+    // 1e. BIO-18 4-Species Understory Micro-Flora (Coral-Antler, Bleeding Chalice Cups, Toadstools & Star Puffballs!)
+    for (let i = 0; i < 12; i++) {
+      const mx = minX + rand() * CHUNK_SIZE;
+      const mz = minZ + rand() * CHUNK_SIZE;
+      if (Math.hypot(mx, mz) > WORLD_BASIN_INTERIOR_RADIUS + 12) continue;
+      if (isGameplayClearZone(mx, mz, oreNodes, 0.7) || isNearTickNest(mx, mz, 2.2)) continue;
+      if (getFungalWetTrailMask(mx, mz) > 0.56 || getFungalCanyonFloorMask(mx, mz) > 0.52) continue;
+      const sl = getTerrainSlope(mx, mz);
+      if (sl > 0.5) continue;
+      if (getBiomeAt(mx, mz) !== 'fungal_mycelium') continue;
+      const my = getTerrainHeight(mx, mz);
+      if (my > 42) continue;
+      if (fungalMicroFlora.some((o) => Math.hypot(o.x - mx, o.z - mz) < 2.8)) continue;
+      const roll = rand();
+      const kind: 0 | 1 | 2 | 3 =
+        sl > 0.24
+          ? roll < 0.45
+            ? 0
+            : roll < 0.8
+              ? 1
+              : roll < 0.9
+                ? 2
+                : 3
+          : roll < 0.22
+            ? 0
+            : roll < 0.46
+              ? 1
+              : roll < 0.76
+                ? 2
+                : 3;
+      fungalMicroFlora.push({
+        x: mx,
+        y: my,
+        z: mz,
+        scale: 0.8 + rand() * 0.45,
+        rotY: rand() * Math.PI * 2,
+        kind,
+      });
+    }
+
+    // 2. Dark obsidian-charcoal tangled leafless briar / thorn-scrub mounds
+    for (let i = 0; i < 11; i++) {
+      const bx = minX + rand() * CHUNK_SIZE;
+      const bz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(bx, bz, oreNodes, 0.7) || isNearTickNest(bx, bz, 2.6)) continue;
+      if (getFungalWetTrailMask(bx, bz) > 0.58 || getFungalCanyonFloorMask(bx, bz) > 0.58) continue;
+      if (getTerrainSlope(bx, bz) > 0.54) continue;
+      if (getBiomeAt(bx, bz) !== 'fungal_mycelium') continue;
+      const by = getTerrainHeight(bx, bz);
+      if (by > 42) continue;
+      fungalBrambles.push({
+        x: bx,
+        y: by,
+        z: bz,
+        scale: 0.78 + rand() * 0.85,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+
+    // 3. Dense glowing crimson-scarlet fungal grass tufts blanketing the volcanic soil & cliff rims
+    for (let i = 0; i < 150; i++) {
+      const gx = minX + rand() * CHUNK_SIZE;
+      const gz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(gx, gz, oreNodes, 0.25)) continue;
+      if (getFungalWetTrailMask(gx, gz) > 0.6 || getFungalCanyonFloorMask(gx, gz) > 0.58) continue;
+      if (getTerrainSlope(gx, gz) > 0.42) continue;
+      if (getBiomeAt(gx, gz) !== 'fungal_mycelium') continue;
+      const gy = getTerrainHeight(gx, gz);
+      if (gy > 42) continue;
+      const roll = rand();
+      fungalGrass.push({
+        x: gx,
+        y: gy,
+        z: gz,
+        sx: 0.75 + rand() * 0.8,
+        sy: 0.55 + rand() * 0.8,
+        rotY: rand() * Math.PI * 2,
+        leanX: (rand() - 0.5) * 0.28,
+        leanZ: (rand() - 0.5) * 0.28,
+        tint: roll < 0.34 ? 0 : roll < 0.68 ? 1 : roll < 0.88 ? 2 : 3,
+      });
+    }
+
+    // 4. Tiny chalk-white / pale-blush fungal micro-spore flecks poking out of the red fungal grass
+    for (let i = 0; i < 58; i++) {
+      const wx = minX + rand() * CHUNK_SIZE;
+      const wz = minZ + rand() * CHUNK_SIZE;
+      if (isGameplayClearZone(wx, wz, oreNodes, 0.25)) continue;
+      if (getFungalWetTrailMask(wx, wz) > 0.58 || getFungalCanyonFloorMask(wx, wz) > 0.58) continue;
+      if (getTerrainSlope(wx, wz) > 0.4) continue;
+      if (getBiomeAt(wx, wz) !== 'fungal_mycelium') continue;
+      const wy = getTerrainHeight(wx, wz);
+      if (wy > 42) continue;
+      fungalWhiteBuds.push({
+        x: wx,
+        y: wy,
+        z: wz,
+        scale: 0.65 + rand() * 0.75,
+        rotY: rand() * Math.PI * 2,
+      });
+    }
+  }
   for (const p of marshPools) {
     for (let i = 0; i < 42; i++) {
       const a = rand() * Math.PI * 2;
@@ -6521,7 +8065,7 @@ export function generateChunkContent(
     if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(gx, gz) > 0.52) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(gx, gz) > 0.28 || getDuneInlandFactor(gx, gz) < 0.42 || rand() > getDuneInlandFactor(gx, gz))) continue;
     if (chunkBiome === 'dune_desert' && (getDesertRockPlateMask(gx, gz) < 0.25 || rand() > 0.55)) continue;
-    if (chunkBiome === 'rocky_desert') continue;
+    if (chunkBiome === 'rocky_desert' || chunkBiome === 'fungal_mycelium') continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(gx, gz, 0.2)) continue;
     if ((chunkBiome === 'cryo_timber' || chunkBiome === 'red_forest') && isPointInRedRiver(gx, gz, 0.2)) continue;
     if (chunkBiome === 'lake_forest' && (isPointInLakeForestWater(gx, gz, 1.5) || gy < LAKE_FOREST_WATER_Y + 0.9)) continue;
@@ -6555,7 +8099,9 @@ export function generateChunkContent(
                 ? 22
                 : chunkBiome === 'basalt_ridge'
                   ? 18
-                  : 14;
+                  : chunkBiome === 'fungal_mycelium'
+                    ? 20
+                    : 14;
   const fernCount = centerDist < WORLD_BASIN_INTERIOR_RADIUS + 8 ? baseFerns : 5;
   for (let i = 0; i < fernCount; i++) {
     const fx = minX + rand() * CHUNK_SIZE;
@@ -6566,8 +8112,9 @@ export function generateChunkContent(
       continue;
     }
     const fy = getTerrainHeight(fx, fz);
-    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'red_forest' ? 76 : chunkBiome === 'blue_crater' ? 72 : chunkBiome === 'titan_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
-    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest') && getTerrainSlope(fx, fz) > 0.5) continue;
+    if (fy > (chunkBiome === 'spire_cliffs' || chunkBiome === 'red_forest' ? 76 : chunkBiome === 'blue_crater' ? 72 : chunkBiome === 'fungal_mycelium' ? 42 : chunkBiome === 'titan_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' ? 32 : 14)) continue;
+    if ((chunkBiome === 'titan_forest' || chunkBiome === 'spire_cliffs' || chunkBiome === 'blue_crater' || chunkBiome === 'red_forest' || chunkBiome === 'lake_forest' || chunkBiome === 'dune_forest' || chunkBiome === 'fungal_mycelium') && getTerrainSlope(fx, fz) > 0.52) continue;
+    if (chunkBiome === 'fungal_mycelium' && (getFungalWetTrailMask(fx, fz) > 0.58 || getFungalCanyonFloorMask(fx, fz) > 0.58)) continue;
     if (chunkBiome === 'dune_forest' && (getDuneSandWashMask(fx, fz) > 0.28 || getDuneInlandFactor(fx, fz) < 0.42 || rand() > getDuneInlandFactor(fx, fz))) continue;
     if (chunkBiome === 'dune_desert' || chunkBiome === 'rocky_desert') continue;
     if (chunkBiome === 'spire_cliffs' && isPointInCliffPool(fx, fz, 0.2)) continue;
@@ -6591,7 +8138,9 @@ export function generateChunkContent(
           ? rand() < 0.74
             ? 1 // warm crimson/rust understory fern
             : 0
-          : fb === 'marsh_lagoon'
+          : fb === 'fungal_mycelium'
+            ? 6 // glowing crimson-scarlet fungal frond fern
+            : fb === 'marsh_lagoon'
             ? 2 // teal-moss coastal fern
             : fb === 'amber_canyon'
               ? fy < 4.5
@@ -6636,20 +8185,24 @@ export function generateChunkContent(
     chunkBiome === 'cryo_timber' ||
     chunkBiome === 'basalt_ridge' ||
     chunkBiome === 'marsh_lagoon' ||
-    chunkBiome === 'toxic_marsh'
+    chunkBiome === 'toxic_marsh' ||
+    chunkBiome === 'fungal_mycelium'
   ) {
     // Low mossy forest floor rock outcrops for organic ground layering
     const outcropCount =
-      chunkBiome === 'starter_meadow' ||
-      chunkBiome === 'titan_forest' ||
-      chunkBiome === 'cryo_timber' ||
-      chunkBiome === 'toxic_marsh'
-        ? 3
-        : 2;
+      chunkBiome === 'fungal_mycelium'
+        ? 4
+        : chunkBiome === 'starter_meadow' ||
+            chunkBiome === 'titan_forest' ||
+            chunkBiome === 'cryo_timber' ||
+            chunkBiome === 'toxic_marsh'
+          ? 3
+          : 2;
     for (let i = 0; i < outcropCount; i++) {
       const rx = minX + rand() * CHUNK_SIZE;
       const rz = minZ + rand() * CHUNK_SIZE;
       if (isGameplayClearZone(rx, rz, oreNodes, 1.5) || isPointInMarsh(rx, rz, -0.1)) continue;
+      if (chunkBiome === 'fungal_mycelium' && getFungalCanyonFloorMask(rx, rz) > 0.55) continue;
       if (getTerrainSlope(rx, rz) > 0.5) continue;
       const ry = getTerrainHeight(rx, rz);
       const baseScale = 1.15 + rand() * 1.45;
@@ -6661,7 +8214,7 @@ export function generateChunkContent(
         sy: baseScale * (0.42 + rand() * 0.28),
         sz: baseScale * (1.0 + rand() * 0.45),
         rotY: rand() * Math.PI * 2,
-        mossy: chunkBiome !== 'basalt_ridge' || rand() < 0.45,
+        mossy: chunkBiome === 'fungal_mycelium' ? false : chunkBiome !== 'basalt_ridge' || rand() < 0.45,
       });
     }
   }
@@ -6687,6 +8240,14 @@ export function generateChunkContent(
     desertPods,
     rockyTotems,
     rockyRosettes,
+    fungalGrass,
+    fungalWhiteBuds,
+    fungalTrees,
+    fungalBrambles,
+    fungalFanFerns,
+    fungalShelfCanopies,
+    fungalBellCaps,
+    fungalMicroFlora,
     marshPools,
     toxicSpires,
     outposts,

@@ -10,6 +10,10 @@ import {
   type DuneWeaverRig,
 } from './duneWeaverMesh';
 import { createToxicSpireStudioScenes } from './toxicSpireMesh';
+import { createFungalFanFernStudioScenes } from './fungalFanFernMesh';
+import { createVeiledBellCapStudioScenes } from './veiledBellCapMesh';
+import { createScarletShelfCanopyStudioScenes } from './scarletShelfCanopyMesh';
+import { createFungalMicroFloraStudioScenes } from './fungalMicroFloraMesh';
 import {
   createTetherUrchinMesh,
   createTetherUrchinStudioScenes,
@@ -23,6 +27,18 @@ import {
   createUescHeavyTrooperStudioScenes,
   type UescHeavyTrooperRig,
 } from './uescHeavyTrooperMesh';
+import {
+  applySporeTickBlastVfx,
+  createSporeTickBlastVfx,
+  createSporeTickMesh,
+  createSporeTickStudioScenes,
+  createTickNestMesh,
+  createTickNestStudioScenes,
+  type SporeTickBlastVfxRig,
+  type SporeTickRig,
+  type TickNestRig,
+} from './tickNestMesh';
+import { applySporeTickWorldPose, applyTickNestWorldPose } from './tickNestAnim';
 import {
   applyUescTrooperLiveState,
   createUescTrooperLiveState,
@@ -684,6 +700,8 @@ export class WorldRenderer {
   private stalkerCullSphere = new THREE.Sphere();
   private duneWeaverCullSphere = new THREE.Sphere();
   private tetherUrchinCullSphere = new THREE.Sphere();
+  private tickNestCullSphere = new THREE.Sphere();
+  private sporeTickCullSphere = new THREE.Sphere();
   private playerWebSnareGroup: THREE.Group | null = null;
   private playerWebSnareMat: THREE.MeshStandardMaterial | null = null;
   private prevLocalPlayerWebbed = false;
@@ -733,6 +751,35 @@ export class WorldRenderer {
       lastVolleyCount: number;
       waterSurfaceY: number;
       bodyCenterOffsetY: number;
+    }
+  >();
+  private tickNestMeshes = new Map<
+    string,
+    {
+      rig: TickNestRig;
+      hpGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpMat: THREE.MeshBasicMaterial;
+      lastMode: string;
+      lastSpawnCount: number;
+      destroyedVfxFired: boolean;
+    }
+  >();
+  private sporeTickMeshes = new Map<
+    string,
+    {
+      rig: SporeTickRig;
+      blastVfx: SporeTickBlastVfxRig;
+      hpGroup: THREE.Group;
+      hpFill: THREE.Mesh;
+      hpMat: THREE.MeshBasicMaterial;
+      smoothX: number;
+      smoothY: number;
+      smoothZ: number;
+      smoothYaw: number;
+      lastMode: string;
+      blastAudioFired: boolean;
+      shriekTimer: number;
     }
   >();
   private enemyMeshes = new Map<
@@ -1779,10 +1826,12 @@ export class WorldRenderer {
   private static readonly ATMO_FOG_AMBER = new THREE.Color('#6b584b');
   private static readonly ATMO_FOG_TOXIC_MARSH = new THREE.Color('#5a674d');
   private static readonly ATMO_FOG_TOXIC_CLOUD = new THREE.Color('#7aa828');
+  private static readonly ATMO_FOG_CRIMSON_CLOUD = new THREE.Color('#6b182c');
   private static readonly ATMO_FOG_UESC_BASE = new THREE.Color('#6a818f');
   private static readonly ATMO_FOG_TITAN_FOREST = new THREE.Color('#73947d');
   private static readonly ATMO_FOG_SPIRE_CLIFFS = new THREE.Color('#8cb4cf');
   private static readonly ATMO_FOG_BLUE_CRATER = new THREE.Color('#6a8bc4');
+  private static readonly ATMO_FOG_FUNGAL_MYCELIUM = new THREE.Color('#5a5b76');
   private static readonly ATMO_FOG_CANOPY = new THREE.Color('#344842');
   private static readonly ATMO_SKY_OPEN = new THREE.Color('#b4cec8');
   private static readonly ATMO_SKY_CANOPY = new THREE.Color('#6a8c80');
@@ -1838,7 +1887,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_UESC_BASE.r * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.r * w.titan_forest +
         WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.r * w.spire_cliffs +
-        WorldRenderer.ATMO_FOG_BLUE_CRATER.r * w.blue_crater,
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.r * w.blue_crater +
+        WorldRenderer.ATMO_FOG_FUNGAL_MYCELIUM.r * w.fungal_mycelium,
       WorldRenderer.ATMO_FOG_MEADOW.g * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.g * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.g * w.cryo_timber +
@@ -1854,7 +1904,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_UESC_BASE.g * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.g * w.titan_forest +
         WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.g * w.spire_cliffs +
-        WorldRenderer.ATMO_FOG_BLUE_CRATER.g * w.blue_crater,
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.g * w.blue_crater +
+        WorldRenderer.ATMO_FOG_FUNGAL_MYCELIUM.g * w.fungal_mycelium,
       WorldRenderer.ATMO_FOG_MEADOW.b * w.starter_meadow +
         WorldRenderer.ATMO_FOG_MARSH.b * w.marsh_lagoon +
         WorldRenderer.ATMO_FOG_CRYO.b * w.cryo_timber +
@@ -1870,7 +1921,8 @@ export class WorldRenderer {
         WorldRenderer.ATMO_FOG_UESC_BASE.b * w.uesc_base +
         WorldRenderer.ATMO_FOG_TITAN_FOREST.b * w.titan_forest +
         WorldRenderer.ATMO_FOG_SPIRE_CLIFFS.b * w.spire_cliffs +
-        WorldRenderer.ATMO_FOG_BLUE_CRATER.b * w.blue_crater
+        WorldRenderer.ATMO_FOG_BLUE_CRATER.b * w.blue_crater +
+        WorldRenderer.ATMO_FOG_FUNGAL_MYCELIUM.b * w.fungal_mycelium
     );
 
     const biomeFogDensity =
@@ -1889,7 +1941,8 @@ export class WorldRenderer {
       0.0056 * w.uesc_base +
       0.0108 * w.titan_forest +
       0.0054 * w.spire_cliffs +
-      0.0056 * w.blue_crater;
+      0.0056 * w.blue_crater +
+      0.0115 * w.fungal_mycelium;
 
     // Deepen fog tint & pull mist closer under dense forest / jungle canopy (crisp tropical sea horizon in Coral Coast!)
     const canopyShadeMul = Math.max(
@@ -1903,16 +1956,21 @@ export class WorldRenderer {
         w.coral_coast * 0.88 -
         w.dune_forest * 0.72 -
         w.dune_desert * 0.92 -
-        w.rocky_desert * 0.85
+        w.rocky_desert * 0.85 -
+        w.fungal_mycelium * 0.55
     );
     this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_CANOPY, c * 0.62 * canopyShadeMul);
     let targetFogDensity = biomeFogDensity + c * 0.0095 * canopyShadeMul;
 
-    // Dense local chartreuse miasma immersion when standing inside a Toxic Spore-Chimney's spreading ground fog!
+    // Dense local miasma immersion when standing inside a Toxic Spore-Chimney's spreading ground fog (chartreuse or crimson)!
     if (!this.satelliteMode && state.toxicSpireFog) {
       const gas = getToxicGasExposureAt(px, pz, state.toxicSpireFog, this.camera.position.y);
       if (gas.inGas && gas.intensity > 0) {
-        this.atmoColorScratch.lerp(WorldRenderer.ATMO_FOG_TOXIC_CLOUD, Math.min(0.85, gas.intensity * 0.78));
+        const cloudFogCol =
+          gas.nearestSpire?.variant === 'fungal_mycelium'
+            ? WorldRenderer.ATMO_FOG_CRIMSON_CLOUD
+            : WorldRenderer.ATMO_FOG_TOXIC_CLOUD;
+        this.atmoColorScratch.lerp(cloudFogCol, Math.min(0.85, gas.intensity * 0.78));
         targetFogDensity += 0.048 * gas.intensity;
       }
     }
@@ -5899,6 +5957,8 @@ export class WorldRenderer {
     this.syncStalkStriders(state, timeSec, syncDt, viewFrustum);
     this.syncDuneWeavers(state, localPlayerId, timeSec, syncDt, viewFrustum);
     this.syncTetherUrchins(state, timeSec, viewFrustum);
+    this.syncTickNests(state, timeSec, viewFrustum);
+    this.syncSporeTicks(state, timeSec, syncDt, viewFrustum);
     this.syncSalvageCrates(state, timeSec);
     this.syncDamagedBuildingHpBars(state, timeSec);
     this.updateCombatVfx(syncDt);
@@ -37146,7 +37206,13 @@ export class WorldRenderer {
       | 'toxic_spire'
       | 'tether_urchin'
       | 'uesc_trooper'
-      | 'uesc_heavy_trooper',
+      | 'uesc_heavy_trooper'
+      | 'tick_nest'
+      | 'spore_tick'
+      | 'fungal_fan_fern'
+      | 'veiled_bell_cap'
+      | 'scarlet_shelf_canopy'
+      | 'fungal_micro_flora',
     heroAzimuthDeg = -36,
     warheadType: MissileWarheadType = 'he'
   ): Array<{ label: string; url: string }> {
@@ -37157,6 +37223,12 @@ export class WorldRenderer {
     const isTetherUrchin = propKind === 'tether_urchin';
     const isUescTrooper = propKind === 'uesc_trooper';
     const isUescHeavyTrooper = propKind === 'uesc_heavy_trooper';
+    const isTickNest = propKind === 'tick_nest';
+    const isSporeTick = propKind === 'spore_tick';
+    const isFungalFanFern = propKind === 'fungal_fan_fern';
+    const isVeiledBellCap = propKind === 'veiled_bell_cap';
+    const isScarletShelfCanopy = propKind === 'scarlet_shelf_canopy';
+    const isFungalMicroFlora = propKind === 'fungal_micro_flora';
     const isTrain =
       propKind === 'train_locomotive' ||
       propKind === 'train_solid_car' ||
@@ -37172,9 +37244,373 @@ export class WorldRenderer {
       sceneSlot: number;
       camPosOverride?: [number, number, number];
       lookAtOverride?: [number, number, number];
+      dimBioluminescent?: boolean;
     }
     const views: PropViewSpec[] =
-      isUescHeavyTrooper
+      isFungalMicroFlora
+        ? [
+            {
+              label: '01 // SCARLET CORAL-ANTLER FUNGUS (0.65M HEIGHT)',
+              azDeg: 14,
+              elev: 0.24,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [0.34, 0.54, 1.5],
+              lookAtOverride: [0.0, 0.34, 0.0],
+            },
+            {
+              label: '02 // BLEEDING CHALICE CUPS (0.35M HEIGHT)',
+              azDeg: 12,
+              elev: 0.44,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.22, 0.62, 1.15],
+              lookAtOverride: [0.0, 0.2, 0.0],
+            },
+            {
+              label: '03 // CRIMSON DOME TOADSTOOL COLONY (0.55M HEIGHT)',
+              azDeg: 14,
+              elev: 0.22,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.28, 0.44, 1.38],
+              lookAtOverride: [0.0, 0.28, 0.0],
+            },
+            {
+              label: '04 // STAR-VENT SPORE PUFFBALLS (0.45M HEIGHT)',
+              azDeg: 14,
+              elev: 0.36,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 3,
+              camPosOverride: [0.26, 0.56, 1.24],
+              lookAtOverride: [0.0, 0.24, 0.0],
+            },
+            {
+              label: '05 // 4-SPECIES LINEUP — 1.8M RUNNER SCALE COMPARISON',
+              azDeg: 6,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 4,
+              camPosOverride: [0.22, 1.05, 4.45],
+              lookAtOverride: [-0.05, 0.72, 0.0],
+            },
+            {
+              label: '06 // 4-SPECIES TOP-DOWN PLAN VIEW',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 5,
+              camPosOverride: [0.0, 3.65, 0.08],
+              lookAtOverride: [0.0, 0.2, 0.0],
+            },
+          ]
+        : isScarletShelfCanopy
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — 1.8M RUNNER SCALE (5.4M HEIGHT, 5.0M WIDTH)',
+              azDeg: 10,
+              elev: 0.2,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [1.1, 2.95, 11.4],
+              lookAtOverride: [-0.45, 2.65, 0.0],
+            },
+            {
+              label: '02 // LOW-ANGLE UNDERSIDE VIEW — BIOLUMINESCENT SPORE GILLS',
+              azDeg: 22,
+              elev: -0.25,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [2.4, 1.35, 6.2],
+              lookAtOverride: [0.05, 3.65, 0.0],
+            },
+            {
+              label: '03 // ORTHOGRAPHIC FRONT ELEVATION (1.6M / 3.1M / 4.8M TIERS)',
+              azDeg: 0,
+              elev: 0.04,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.0, 2.75, 10.9],
+              lookAtOverride: [0.0, 2.68, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — OVERLAPPING CRIMSON ROSETTE CANOPY',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.0, 12.2, 0.18],
+              lookAtOverride: [0.0, 3.2, 0.0],
+            },
+            {
+              label: '05 // DETAIL A — CONCENTRIC SHELF RIM, GLOWING GILLS & SPORE THREADS',
+              azDeg: 28,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+            },
+            {
+              label: '06 // DETAIL B — MYCELIUM WEB BASE, ROCK GRIP & ROOT TOADSTOOLS',
+              azDeg: 10,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+            },
+          ]
+        : isVeiledBellCap
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — 1.8M RUNNER SCALE',
+              azDeg: 10,
+              elev: 0.2,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [0.32, 1.32, 4.35],
+              lookAtOverride: [-0.28, 0.92, 0.0],
+            },
+            {
+              label: '02 // ALTERNATE SIDE 3/4 VIEW — DIM BIOLUMINESCENT EMISSION',
+              azDeg: 132,
+              elev: 0.2,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              dimBioluminescent: true,
+              camPosOverride: [2.85, 1.18, -2.35],
+              lookAtOverride: [0.0, 0.92, 0.0],
+            },
+            {
+              label: '03 // ORTHOGRAPHIC FRONT ELEVATION (1.8M HEIGHT, 1.6M SPREAD)',
+              azDeg: 0,
+              elev: 0.05,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 0.96, 4.05],
+              lookAtOverride: [0.0, 0.92, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — 5-BELL ASYMMETRIC CLUSTER',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 4.15, 0.08],
+              lookAtOverride: [0.0, 0.72, 0.0],
+            },
+            {
+              label: '05 // DETAIL A — FLUTED LANTERN CAP, GILLS & LATTICE VEIL',
+              azDeg: -22,
+              elev: -0.06,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+            },
+            {
+              label: '06 // DETAIL B — BASE ROOT COLLAR, ROOTLETS & BABY BUDS',
+              azDeg: 14,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+            },
+          ]
+        : isFungalFanFern
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — PRIMARY SCALE (1.8M RUNNER SCALE)',
+              azDeg: 10,
+              elev: 0.24,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [0.55, 2.35, 8.65],
+              lookAtOverride: [-0.35, 1.48, 0.0],
+            },
+            {
+              label: '02 // REAR UNDERSIDE VIEW — GILL RIBS & ARCHING STEMS',
+              azDeg: 168,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [1.35, 1.12, -7.25],
+              lookAtOverride: [0.0, 1.54, 0.0],
+            },
+            {
+              label: '03 // SIDE ELEVATION PROFILE (3.2M HEIGHT, 4.4M SPAN)',
+              azDeg: 90,
+              elev: 0.04,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [7.9, 1.65, 0.0],
+              lookAtOverride: [0.0, 1.52, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — 10-FROND ROSETTE CANOPY',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [0.0, 8.65, 0.14],
+              lookAtOverride: [0.0, 1.45, 0.0],
+            },
+            {
+              label: '05 // DETAIL A — PLEATED FROND, PERFORATIONS & SPORE GILLS',
+              azDeg: 18,
+              elev: 0.56,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+            },
+            {
+              label: '06 // DETAIL B — FIDDLEHEAD SPIRAL SHOOT & MYCELIUM WEB',
+              azDeg: 34,
+              elev: 0.12,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+            },
+          ]
+        : isTickNest
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — GROUND BROOD NEST (1.8M RUNNER SCALE)',
+              azDeg: 28,
+              elev: 0.24,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [2.85, 2.35, 5.25],
+              lookAtOverride: [0.45, 0.72, 0.0],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — WALL POD RUPTURE & EMERGING SPORE-TICKS',
+              azDeg: 26,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [2.55, 2.05, 4.95],
+              lookAtOverride: [0.15, 1.32, 0.45],
+            },
+            {
+              label: '03 // SIDE ELEVATION — DOMED BLISTER CLUSTER & SINEW ANCHOR',
+              azDeg: 90,
+              elev: 0.08,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [4.65, 1.05, 0.0],
+              lookAtOverride: [0.0, 0.68, 0.0],
+            },
+            {
+              label: '04 // TOP-DOWN PLAN VIEW — 14 BROOD PODS & 3 RUPTURE MAWS',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.02, 5.25, 0.12],
+              lookAtOverride: [0.0, 0.55, 0.0],
+            },
+            {
+              label: '05 // MACRO — RUPTURED POD MAW, GOO STRANDS & EMERGING TICK',
+              azDeg: 22,
+              elev: 0.14,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+            },
+            {
+              label: '06 // MACRO — TRANSLUCENT GLOWING EGG SAC & EMBRYO CORE',
+              azDeg: 32,
+              elev: 0.22,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+            },
+          ]
+        : isSporeTick
+        ? [
+            {
+              label: '01 // HERO 3/4 VIEW — IDLE STANCE (1.8M RUNNER SCALE)',
+              azDeg: 26,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 0,
+              camPosOverride: [1.65, 1.25, 3.65],
+              lookAtOverride: [0.42, 0.68, 0.0],
+            },
+            {
+              label: '02 // HERO 3/4 VIEW — POUNCE COIL & DETONATION OVERCHARGE',
+              azDeg: 30,
+              elev: 0.2,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 1,
+              camPosOverride: [1.35, 0.92, 1.88],
+              lookAtOverride: [0.0, 0.36, 0.02],
+            },
+            {
+              label: '03 // FRONT ELEVATION — IVORY FANGS, AMBER JAWS & HIGH-ARCHED LEGS',
+              azDeg: 0,
+              elev: 0.12,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.0, 0.52, 2.35],
+              lookAtOverride: [0.0, 0.36, 0.02],
+            },
+            {
+              label: '04 // SIDE PROFILE — BRAIN-VEINED ABDOMEN & 3-JOINT LEG RIG',
+              azDeg: 90,
+              elev: 0.1,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [2.25, 0.52, 0.04],
+              lookAtOverride: [0.0, 0.36, 0.0],
+            },
+            {
+              label: '05 // TOP-DOWN PLAN VIEW — 6-LEG SPLAY & LABYRINTH VEINING',
+              azDeg: 0,
+              elev: 1.0,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.02, 2.55, 0.08],
+              lookAtOverride: [0.0, 0.32, 0.0],
+            },
+            {
+              label: '06 // MACRO — BRAIN-VEINED GLOWING SAC & CURVED IVORY FANGS',
+              azDeg: 28,
+              elev: 0.16,
+              zoom: 1.0,
+              openHatch: false,
+              sceneSlot: 2,
+              camPosOverride: [0.58, 0.54, 1.04],
+              lookAtOverride: [0.0, 0.38, 0.08],
+            },
+          ]
+        : isUescHeavyTrooper
         ? [
             {
               label: '01 // HERO 3/4 VIEW — DEPLOYED FLAT THICK SHIELD (1.8M RUNNER SCALE)',
@@ -37560,7 +37996,7 @@ export class WorldRenderer {
     studioScene.background = new THREE.Color(
       isUescTrooper || isUescHeavyTrooper
         ? '#202a38'
-        : isStalkStrider || isDuneWeaver || isToxicSpire || isTetherUrchin
+        : isStalkStrider || isDuneWeaver || isToxicSpire || isTetherUrchin || isTickNest || isSporeTick || isFungalFanFern || isVeiledBellCap || isScarletShelfCanopy || isFungalMicroFlora
           ? '#2c3540'
           : isTrain
             ? '#26303b'
@@ -37568,7 +38004,99 @@ export class WorldRenderer {
     );
 
     const slotObjects: THREE.Object3D[] = [];
-    if (isUescHeavyTrooper) {
+    if (isFungalMicroFlora) {
+      const mfScenes = createFungalMicroFloraStudioScenes();
+      slotObjects.push(
+        mfScenes.coralAntlerSlot,
+        mfScenes.chaliceCupsSlot,
+        mfScenes.toadstoolColonySlot,
+        mfScenes.starPuffballsSlot,
+        mfScenes.lineupScaleSlot,
+        mfScenes.lineupTopSlot
+      );
+    } else if (isScarletShelfCanopy) {
+      const scScenes = createScarletShelfCanopyStudioScenes();
+      slotObjects.push(scScenes.heroScaleSlot, scScenes.cleanOrthoSlot);
+
+      // Dynamic macro framing for Panel 05 (DETAIL A: Concentric Shelf Rim, Glowing Underside Gills & Spore Threads)
+      scScenes.cleanOrthoSlot.updateMatrixWorld(true);
+      const rimPos = scScenes.cleanOrthoRig.heroRimAnchor.getWorldPosition(new THREE.Vector3());
+      views[4].lookAtOverride = [rimPos.x - 0.16, rimPos.y - 0.08, rimPos.z - 0.1];
+      views[4].camPosOverride = [rimPos.x + 1.45, rimPos.y + 0.62, rimPos.z + 2.05];
+
+      // Dynamic macro framing for Panel 06 (DETAIL B: Lacy Mycelium Web Base, Rock Grip & Baby Crimson Toadstools)
+      const rbPos = scScenes.cleanOrthoRig.rootBaseAnchor.getWorldPosition(new THREE.Vector3());
+      views[5].lookAtOverride = [rbPos.x, rbPos.y + 0.04, rbPos.z];
+      views[5].camPosOverride = [rbPos.x + 0.35, rbPos.y + 0.68, rbPos.z + 2.65];
+    } else if (isVeiledBellCap) {
+      const vbScenes = createVeiledBellCapStudioScenes();
+      slotObjects.push(vbScenes.heroScaleSlot, vbScenes.biolumSlot, vbScenes.cleanOrthoSlot);
+
+      // Dynamic macro framing for Panel 05 (DETAIL A: Fluted Crimson Lantern Cap, Glowing Gills & Backlit Lattice Veil)
+      vbScenes.cleanOrthoSlot.updateMatrixWorld(true);
+      const heroStalk = vbScenes.cleanOrthoRig.stalks[0];
+      const capPos = heroStalk.capFocusAnchor.getWorldPosition(new THREE.Vector3());
+      const outDir = new THREE.Vector3(Math.sin(heroStalk.azimuth), 0, Math.cos(heroStalk.azimuth)).normalize();
+      views[4].lookAtOverride = [capPos.x, capPos.y + 0.04, capPos.z];
+      views[4].camPosOverride = [
+        capPos.x + outDir.x * 1.15 - outDir.z * 0.28,
+        capPos.y - 0.16,
+        capPos.z + outDir.z * 1.15 + outDir.x * 0.28,
+      ];
+
+      // Dynamic macro framing for Panel 06 (DETAIL B: Base Root Collar, Creeping Rootlets & Baby Crimson Buds)
+      const rcPos = vbScenes.cleanOrthoRig.rootCollarAnchor.getWorldPosition(new THREE.Vector3());
+      views[5].lookAtOverride = [rcPos.x, rcPos.y - 0.02, rcPos.z];
+      views[5].camPosOverride = [rcPos.x + 0.18, rcPos.y + 0.26, rcPos.z + 1.05];
+    } else if (isFungalFanFern) {
+      const ffScenes = createFungalFanFernStudioScenes();
+      slotObjects.push(ffScenes.heroScaleSlot, ffScenes.cleanOrthoSlot);
+
+      // Dynamic macro framing for Panel 05 (DETAIL A: Sunlit Pleated Crimson Frond & Oval Perforations)
+      ffScenes.cleanOrthoSlot.updateMatrixWorld(true);
+      const heroFrond = ffScenes.cleanOrthoRig.fronds[0];
+      const fPos = heroFrond.heroFocusAnchor.getWorldPosition(new THREE.Vector3());
+      const az = heroFrond.azimuth;
+      views[4].lookAtOverride = [fPos.x, fPos.y - 0.05, fPos.z];
+      views[4].camPosOverride = [
+        fPos.x + Math.sin(az) * 1.45 + Math.cos(az) * 0.42,
+        fPos.y + 1.45,
+        fPos.z + Math.cos(az) * 1.45 - Math.sin(az) * 0.42,
+      ];
+
+      // Dynamic macro framing for Panel 06 (DETAIL B: Broadside Glossy Crimson Fiddlehead Spiral & Porous Chalk-White Mycelium Web)
+      ffScenes.heroScaleSlot.updateMatrixWorld(true);
+      const heroFh = ffScenes.heroScaleRig.fiddleheads[0];
+      const fhPos = heroFh.coilCenterAnchor.getWorldPosition(new THREE.Vector3());
+      const fhOut = new THREE.Vector3(Math.sin(heroFh.azimuth), 0, Math.cos(heroFh.azimuth));
+      const fhSide = new THREE.Vector3(fhOut.z, 0, -fhOut.x);
+      views[5].lookAtOverride = [fhPos.x - fhOut.x * 0.06, fhPos.y - 0.16, fhPos.z - fhOut.z * 0.06];
+      views[5].camPosOverride = [
+        fhPos.x + fhSide.x * 1.48 + fhOut.x * 0.24,
+        fhPos.y - 0.02,
+        fhPos.z + fhSide.z * 1.48 + fhOut.z * 0.24,
+      ];
+    } else if (isTickNest) {
+      const tnScenes = createTickNestStudioScenes();
+      slotObjects.push(tnScenes.groundScaleSlot, tnScenes.activeRuptureSlot, tnScenes.cleanOrthoSlot);
+
+      // Dynamic macro framing for Panel 05 (Active Ruptured Pod Maw, Goo Strands & Emerging Tick)
+      tnScenes.activeRuptureSlot.updateMatrixWorld(true);
+      const rp0 = tnScenes.activeRuptureRig.rupturePods[0];
+      const rpPos = rp0.podPivot.getWorldPosition(new THREE.Vector3());
+      views[4].lookAtOverride = [rpPos.x, rpPos.y - 0.08, rpPos.z + 0.18];
+      views[4].camPosOverride = [rpPos.x + 1.15, rpPos.y + 0.45, rpPos.z + 2.05];
+
+      // Dynamic macro framing for Panel 06 (Hero Semi-Translucent Egg Blister & Curled Embryo Core)
+      tnScenes.cleanOrthoSlot.updateMatrixWorld(true);
+      const heroPod = tnScenes.cleanOrthoRig.pods[0];
+      const hpPos = heroPod.podPivot.getWorldPosition(new THREE.Vector3());
+      views[5].lookAtOverride = [hpPos.x, hpPos.y, hpPos.z];
+      views[5].camPosOverride = [hpPos.x + 1.08, hpPos.y + 0.65, hpPos.z + 1.55];
+    } else if (isSporeTick) {
+      const stScenes = createSporeTickStudioScenes();
+      slotObjects.push(stScenes.idleScaleSlot, stScenes.detonatePounceSlot, stScenes.cleanOrthoSlot);
+    } else if (isUescHeavyTrooper) {
       const hvyScenes = createUescHeavyTrooperStudioScenes();
       slotObjects.push(
         hvyScenes.deployedScaleSlot,
@@ -37672,9 +38200,12 @@ export class WorldRenderer {
     const maxDim = Math.max(...slotMetrics.map((m) => m.maxDim));
     const baseCenter = slotMetrics[0].center;
 
+    const baseStudioBg = (studioScene.background as THREE.Color).clone();
+    const dimStudioBg = new THREE.Color('#161c26');
     studioScene.environment = this.scene.environment;
     studioScene.environmentIntensity = 0.92;
-    studioScene.add(new THREE.HemisphereLight('#eef5fc', '#3a4858', 1.42));
+    const hemiLight = new THREE.HemisphereLight('#eef5fc', '#3a4858', 1.42);
+    studioScene.add(hemiLight);
     const keyLight = new THREE.DirectionalLight('#ffffff', 1.9);
     const fillLight = new THREE.DirectionalLight('#c4dcf4', 0.65);
     const rimLight = new THREE.DirectionalLight(MARATHON_PALETTE.bioTeal, 0.65);
@@ -37715,6 +38246,22 @@ export class WorldRenderer {
       const viewMaxDim = sm.maxDim;
       floor.position.set(viewCenter.x, -0.01, viewCenter.z);
       grid.position.set(viewCenter.x, 0.0, viewCenter.z);
+
+      if (v.dimBioluminescent) {
+        studioScene.background = dimStudioBg;
+        studioScene.environmentIntensity = 0.24;
+        hemiLight.intensity = 0.34;
+        keyLight.intensity = 0.42;
+        fillLight.intensity = 0.22;
+        rimLight.intensity = 0.28;
+      } else {
+        studioScene.background = baseStudioBg;
+        studioScene.environmentIntensity = 0.92;
+        hemiLight.intensity = 1.42;
+        keyLight.intensity = 1.9;
+        fillLight.intensity = 0.65;
+        rimLight.intensity = 0.65;
+      }
 
       const azRad = (v.azDeg * Math.PI) / 180;
       const lightCenterX = v.lookAtOverride ? v.lookAtOverride[0] : viewCenter.x;
@@ -37804,6 +38351,12 @@ export class WorldRenderer {
     }
     for (const entry of this.tetherUrchinMeshes.values()) {
       if (entry.rig.root.visible) targets.push(entry.rig.root);
+    }
+    for (const entry of this.tickNestMeshes.values()) {
+      if (entry.rig.root.visible && entry.lastMode !== 'destroyed') targets.push(entry.rig.root);
+    }
+    for (const entry of this.sporeTickMeshes.values()) {
+      if (entry.rig.root.visible && entry.lastMode !== 'exploding') targets.push(entry.rig.root);
     }
     const hits = raycaster.intersectObjects(targets, true);
     raycaster.far = prevFar;
@@ -38163,6 +38716,14 @@ export class WorldRenderer {
       const weaverEntry = !entry && !stalkerEntry ? this.duneWeaverMeshes.get(opts.stickEnemyId) : undefined;
       const urchinEntry =
         !entry && !stalkerEntry && !weaverEntry ? this.tetherUrchinMeshes.get(opts.stickEnemyId) : undefined;
+      const tickNestEntry =
+        !entry && !stalkerEntry && !weaverEntry && !urchinEntry
+          ? this.tickNestMeshes.get(opts.stickEnemyId)
+          : undefined;
+      const sporeTickEntry =
+        !entry && !stalkerEntry && !weaverEntry && !urchinEntry && !tickNestEntry
+          ? this.sporeTickMeshes.get(opts.stickEnemyId)
+          : undefined;
       if (entry) {
         enemyLocalHitOffset = end.clone().sub(entry.group.position);
       } else if (stalkerEntry) {
@@ -38171,6 +38732,10 @@ export class WorldRenderer {
         enemyLocalHitOffset = end.clone().sub(weaverEntry.rig.root.position);
       } else if (urchinEntry) {
         enemyLocalHitOffset = end.clone().sub(urchinEntry.rig.root.position);
+      } else if (tickNestEntry) {
+        enemyLocalHitOffset = end.clone().sub(tickNestEntry.rig.root.position);
+      } else if (sporeTickEntry) {
+        enemyLocalHitOffset = end.clone().sub(sporeTickEntry.rig.root.position);
       }
     }
 
@@ -38225,6 +38790,14 @@ export class WorldRenderer {
           !enemyEntry && !stalkerEntry && !weaverEntry && s.stickEnemyId
             ? this.tetherUrchinMeshes.get(s.stickEnemyId)
             : undefined;
+        const tickNestEntry =
+          !enemyEntry && !stalkerEntry && !weaverEntry && !urchinEntry && s.stickEnemyId
+            ? this.tickNestMeshes.get(s.stickEnemyId)
+            : undefined;
+        const sporeTickEntry =
+          !enemyEntry && !stalkerEntry && !weaverEntry && !urchinEntry && !tickNestEntry && s.stickEnemyId
+            ? this.sporeTickMeshes.get(s.stickEnemyId)
+            : undefined;
         if (enemyEntry && s.enemyLocalHitOffset) {
           tmpTarget.copy(enemyEntry.group.position).add(s.enemyLocalHitOffset);
         } else if (stalkerEntry && s.enemyLocalHitOffset) {
@@ -38233,6 +38806,10 @@ export class WorldRenderer {
           tmpTarget.copy(weaverEntry.rig.root.position).add(s.enemyLocalHitOffset);
         } else if (urchinEntry && s.enemyLocalHitOffset) {
           tmpTarget.copy(urchinEntry.rig.root.position).add(s.enemyLocalHitOffset);
+        } else if (tickNestEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(tickNestEntry.rig.root.position).add(s.enemyLocalHitOffset);
+        } else if (sporeTickEntry && s.enemyLocalHitOffset) {
+          tmpTarget.copy(sporeTickEntry.rig.root.position).add(s.enemyLocalHitOffset);
         } else {
           tmpTarget.copy(s.end);
         }
@@ -38274,6 +38851,12 @@ export class WorldRenderer {
           } else if (urchinEntry && urchinEntry.rig.root.visible) {
             urchinEntry.rig.root.updateMatrixWorld(true);
             urchinEntry.rig.bodyPivot.attach(s.mesh);
+          } else if (tickNestEntry && tickNestEntry.rig.root.visible) {
+            tickNestEntry.rig.root.updateMatrixWorld(true);
+            tickNestEntry.rig.mountPivot.attach(s.mesh);
+          } else if (sporeTickEntry && sporeTickEntry.rig.root.visible) {
+            sporeTickEntry.rig.root.updateMatrixWorld(true);
+            sporeTickEntry.rig.bodyPivot.attach(s.mesh);
           }
 
           s.baseQuat = s.mesh.quaternion.clone();
@@ -38290,7 +38873,9 @@ export class WorldRenderer {
           !this.enemyMeshes.has(s.stickEnemyId) &&
           !this.stalkStriderMeshes.has(s.stickEnemyId) &&
           !this.duneWeaverMeshes.has(s.stickEnemyId) &&
-          !this.tetherUrchinMeshes.has(s.stickEnemyId)
+          !this.tetherUrchinMeshes.has(s.stickEnemyId) &&
+          !this.tickNestMeshes.has(s.stickEnemyId) &&
+          !this.sporeTickMeshes.has(s.stickEnemyId)
         ) {
           if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
           this.activeSpikes.splice(i, 1);
@@ -40270,6 +40855,290 @@ export class WorldRenderer {
         }
         this.scene.remove(entry.rig.root);
         this.tetherUrchinMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Streams, frustum-culls, and animates wild Crimson Fungal Ravine Tick Brood Nests (`BIO-14B`),
+   * mounted both on ground volcanic slopes and gripping vertical obsidian-basalt canyon walls.
+   */
+  private syncTickNests(state: WorldState, timeSec: number, frustum: THREE.Frustum): void {
+    const nests = state.tickNests;
+    const camPos = this.camera.position;
+    const activeIds = new Set<string>();
+    const MAX_STREAM_DIST_SQ = 165 * 165;
+
+    if (nests) {
+      for (const [id, n] of Object.entries(nests)) {
+        const dx = n.x - camPos.x;
+        const dz = n.z - camPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > MAX_STREAM_DIST_SQ) continue;
+        activeIds.add(id);
+
+        let entry = this.tickNestMeshes.get(id);
+        if (!entry) {
+          const rig = createTickNestMesh({
+            pose: 'dormant',
+            mountMode: n.mountMode,
+            castShadows: true,
+          });
+          rig.root.position.set(n.x, n.y, n.z);
+          rig.root.rotation.y = n.yaw;
+          rig.root.userData.enemyId = id;
+          rig.root.userData.isTickNest = true;
+
+          const hpGroup = new THREE.Group();
+          hpGroup.position.set(0, n.mountMode === 'wall' ? 1.55 : 1.92, 0);
+          const hpBg = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.48, 0.15),
+            new THREE.MeshBasicMaterial({ color: '#0d1117', transparent: true, opacity: 0.86, side: THREE.DoubleSide })
+          );
+          hpGroup.add(hpBg);
+          const hpMat = new THREE.MeshBasicMaterial({ color: '#ff3650', side: THREE.DoubleSide });
+          const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.09), hpMat);
+          hpFill.position.z = 0.01;
+          hpGroup.add(hpFill);
+          hpGroup.visible = false;
+          rig.root.add(hpGroup);
+
+          this.scene.add(rig.root);
+          entry = {
+            rig,
+            hpGroup,
+            hpFill,
+            hpMat,
+            lastMode: n.mode,
+            lastSpawnCount: n.spawnCount,
+            destroyedVfxFired: n.mode === 'destroyed',
+          };
+          this.tickNestMeshes.set(id, entry);
+        }
+
+        // Audio / VFX transitions
+        if (entry.lastMode === 'dormant' && n.mode === 'inflating' && distSq < 60 * 60) {
+          audioEngine.play3D('sfx_tick_nest_alert', n.x, n.y + 0.85, n.z, { volume: 1.0 });
+        }
+        if (n.spawnCount > entry.lastSpawnCount) {
+          entry.lastSpawnCount = n.spawnCount;
+          if (distSq < 65 * 65) {
+            audioEngine.play3D('sfx_tick_sac_pop', n.x, n.y + 0.7, n.z, { volume: 1.0 });
+            this.spawnImpactSparks(new THREE.Vector3(n.x, n.y + 0.75, n.z), '#ff384e', 10);
+          }
+        }
+        if (n.mode === 'destroyed' && !entry.destroyedVfxFired) {
+          entry.destroyedVfxFired = true;
+          const burstPos = new THREE.Vector3(n.x, n.y + 0.75, n.z);
+          this.spawnImpactSparks(burstPos, '#ff2e44', 18);
+          this.spawnImpactSparks(burstPos, '#42101c', 14);
+          audioEngine.play3D('sfx_tick_nest_destroy', burstPos.x, burstPos.y, burstPos.z, { volume: 1.0 });
+        }
+        entry.lastMode = n.mode;
+
+        this.tickNestCullSphere.center.set(n.x, n.y + (n.mountMode === 'wall' ? 0 : 0.75), n.z);
+        this.tickNestCullSphere.radius = 2.6;
+        const inFrustum = frustum.intersectsSphere(this.tickNestCullSphere);
+        entry.rig.root.visible = inFrustum;
+        if (!inFrustum) continue;
+
+        const phaseSeed = ((id.charCodeAt(id.length - 1) || 0) * 0.67) % 6.28;
+        applyTickNestWorldPose(entry.rig, {
+          mode: n.mode,
+          phaseProgress: n.phaseProgress,
+          activeRuptureIndex: n.activeRuptureIndex,
+          timeSec,
+          phaseSeed,
+          hitFlash: n.hitFlash,
+          stunTimer: n.stunTimer,
+        });
+
+        // Floating damaged-only HP bar
+        if (n.mode !== 'destroyed' && n.hp < n.maxHp && distSq < 65 * 65) {
+          entry.hpGroup.visible = true;
+          entry.hpGroup.lookAt(camPos);
+          const frac = Math.max(0.02, n.hp / Math.max(1, n.maxHp));
+          entry.hpFill.scale.x = frac;
+          entry.hpFill.position.x = -0.7 * (1 - frac);
+          entry.hpMat.color.set(frac > 0.5 ? '#ff6a13' : '#e02446');
+        } else {
+          entry.hpGroup.visible = false;
+        }
+      }
+    }
+
+    for (const [id, entry] of this.tickNestMeshes) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(entry.rig.root);
+        this.tickNestMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Streams, smoothly interpolates, and animates live Crimson Spore-Ticks (`BIO-14A`) plus their
+   * volatile crimson spore-plasma detonation blast VFX!
+   */
+  private syncSporeTicks(state: WorldState, timeSec: number, dt: number, frustum: THREE.Frustum): void {
+    const ticks = state.sporeTicks;
+    const camPos = this.camera.position;
+    const activeIds = new Set<string>();
+    const MAX_STREAM_DIST_SQ = 140 * 140;
+    const tmpBlastOrigin = new THREE.Vector3();
+
+    if (ticks) {
+      for (const [id, t] of Object.entries(ticks)) {
+        const dx = t.x - camPos.x;
+        const dz = t.z - camPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > MAX_STREAM_DIST_SQ) continue;
+        activeIds.add(id);
+
+        let entry = this.sporeTickMeshes.get(id);
+        if (!entry) {
+          const rig = createSporeTickMesh({ pose: 'idle', castShadows: true });
+          rig.root.position.set(t.x, t.y, t.z);
+          rig.root.rotation.y = t.yaw;
+          rig.root.userData.enemyId = id;
+          rig.root.userData.isSporeTick = true;
+
+          const hpGroup = new THREE.Group();
+          hpGroup.position.set(0, 0.96, 0);
+          const hpBg = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.92, 0.11),
+            new THREE.MeshBasicMaterial({ color: '#0d1117', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+          );
+          hpGroup.add(hpBg);
+          const hpMat = new THREE.MeshBasicMaterial({ color: '#ff3650', side: THREE.DoubleSide });
+          const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.065), hpMat);
+          hpFill.position.z = 0.01;
+          hpGroup.add(hpFill);
+          hpGroup.visible = false;
+          rig.root.add(hpGroup);
+
+          const blastVfx = createSporeTickBlastVfx();
+          this.scene.add(rig.root);
+          this.scene.add(blastVfx.root);
+
+          entry = {
+            rig,
+            blastVfx,
+            hpGroup,
+            hpFill,
+            hpMat,
+            smoothX: t.x,
+            smoothY: t.y,
+            smoothZ: t.z,
+            smoothYaw: t.yaw,
+            lastMode: t.mode,
+            blastAudioFired: false,
+            shriekTimer: 0,
+          };
+          this.sporeTickMeshes.set(id, entry);
+        }
+
+        // Smooth motion & yaw interpolation
+        const posLerp = Math.min(1, dt * (t.mode === 'leaping' || t.mode === 'popping' ? 24 : 18));
+        entry.smoothX += (t.x - entry.smoothX) * posLerp;
+        entry.smoothY += (t.y - entry.smoothY) * posLerp;
+        entry.smoothZ += (t.z - entry.smoothZ) * posLerp;
+        let dYaw = t.yaw - entry.smoothYaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        entry.smoothYaw += dYaw * Math.min(1, dt * 16);
+
+        // Mode transition & charging bug-shriek SFX
+        if (t.mode === 'skittering') {
+          if (entry.lastMode !== 'skittering') {
+            entry.shriekTimer = 0;
+          } else {
+            entry.shriekTimer = Math.max(0, entry.shriekTimer - dt);
+          }
+          if (entry.shriekTimer <= 0 && distSq < 54 * 54) {
+            audioEngine.play3D('sfx_spore_tick_shriek', t.x, t.y + 0.45, t.z, {
+              volume: 0.96,
+              durationSec: 1.85,
+            });
+            entry.shriekTimer = 1.9 + Math.random() * 0.35;
+          }
+        } else if (entry.lastMode !== 'leaping' && t.mode === 'leaping' && distSq < 55 * 55) {
+          audioEngine.play3D('sfx_spore_tick_shriek', t.x, t.y + 0.5, t.z, {
+            rate: 1.24,
+            volume: 1.05,
+            durationSec: 0.72,
+            ignoreCooldown: true,
+          });
+        }
+        entry.lastMode = t.mode;
+
+        if (t.mode === 'exploding') {
+          entry.rig.root.visible = false;
+          entry.hpGroup.visible = false;
+          tmpBlastOrigin.set(t.x, t.y + 0.35, t.z);
+          if (!entry.blastAudioFired) {
+            entry.blastAudioFired = true;
+            if (distSq < 95 * 95) {
+              audioEngine.play3D('sfx_spore_tick_explode', tmpBlastOrigin.x, tmpBlastOrigin.y, tmpBlastOrigin.z, {
+                volume: 1.0,
+                ignoreCooldown: true,
+              });
+              this.spawnImpactSparks(tmpBlastOrigin, '#ff344e', 16);
+              this.spawnImpactSparks(tmpBlastOrigin, '#ff8a38', 10);
+            }
+          }
+          applySporeTickBlastVfx(entry.blastVfx, t.phaseProgress, tmpBlastOrigin);
+          continue;
+        }
+
+        applySporeTickBlastVfx(entry.blastVfx, 0);
+        entry.rig.root.position.set(entry.smoothX, entry.smoothY, entry.smoothZ);
+        entry.rig.root.rotation.y = entry.smoothYaw;
+
+        this.sporeTickCullSphere.center.set(entry.smoothX, entry.smoothY + 0.38, entry.smoothZ);
+        this.sporeTickCullSphere.radius = 1.25;
+        const inFrustum = frustum.intersectsSphere(this.sporeTickCullSphere);
+        entry.rig.root.visible = inFrustum;
+        if (!inFrustum) continue;
+
+        const phaseSeed = ((id.charCodeAt(id.length - 1) || 0) * 0.53) % 6.28;
+        applySporeTickWorldPose(entry.rig, {
+          mode: t.mode,
+          phaseProgress: t.phaseProgress,
+          sprintPhase: t.sprintPhase,
+          timeSec,
+          phaseSeed,
+          hitFlash: t.hitFlash,
+          stunTimer: t.stunTimer,
+        });
+
+        if (t.hp < t.maxHp && distSq < 50 * 50) {
+          entry.hpGroup.visible = true;
+          entry.hpGroup.lookAt(camPos);
+          const frac = Math.max(0.02, t.hp / Math.max(1, t.maxHp));
+          entry.hpFill.scale.x = frac;
+          entry.hpFill.position.x = -0.43 * (1 - frac);
+        } else {
+          entry.hpGroup.visible = false;
+        }
+      }
+    }
+
+    // Cleanup neutralized or completed Spore-Ticks
+    for (const [id, entry] of this.sporeTickMeshes) {
+      if (!activeIds.has(id)) {
+        if ((!ticks || !ticks[id]) && entry.lastMode !== 'exploding') {
+          const burstPos = new THREE.Vector3(entry.smoothX, entry.smoothY + 0.42, entry.smoothZ);
+          this.spawnImpactSparks(burstPos, '#ff3248', 14);
+          this.spawnImpactSparks(burstPos, '#38101c', 10);
+          audioEngine.play3D('sfx_tick_sac_pop', burstPos.x, burstPos.y, burstPos.z, {
+            rate: 1.32,
+            volume: 0.76,
+            durationSec: 0.65,
+          });
+        }
+        this.scene.remove(entry.rig.root);
+        this.scene.remove(entry.blastVfx.root);
+        this.sporeTickMeshes.delete(id);
       }
     }
   }

@@ -125,8 +125,16 @@ export function mountToxicSpireAnimStudio(targetCanvas: HTMLCanvasElement): void
   runnerRef.visible = true;
   scene.add(runnerRef);
 
-  // Live animated Toxic Spore-Chimney rig (rebuildable across all 4 biome variants)
-  let activeVariant: ToxicSpireBiomeVariant = 'marsh';
+  // Live animated Toxic Spore-Chimney rig (rebuildable across all 5 biome variants, supports ?variant=fungal_mycelium)
+  const rawVariant = new URLSearchParams(window.location.search).get('variant');
+  let activeVariant: ToxicSpireBiomeVariant =
+    rawVariant === 'basalt' ||
+    rawVariant === 'desert' ||
+    rawVariant === 'crater' ||
+    rawVariant === 'fungal_mycelium'
+      ? rawVariant
+      : 'marsh';
+  rimLight.color.set(activeVariant === 'fungal_mycelium' ? '#e62e4d' : '#b8e617');
   let showGasPlume = true;
   let rig: ToxicSpireRig = createToxicSpireMesh({
     pose: 'dormant',
@@ -387,6 +395,7 @@ export function mountToxicSpireAnimStudio(targetCanvas: HTMLCanvasElement): void
     { id: 'basalt', label: 'BASALT' },
     { id: 'desert', label: 'DESERT' },
     { id: 'crater', label: 'CRATER' },
+    { id: 'fungal_mycelium', label: 'FUNGAL RED' },
   ];
   for (const vd of variantDefs) {
     const vb = document.createElement('button');
@@ -425,6 +434,7 @@ export function mountToxicSpireAnimStudio(targetCanvas: HTMLCanvasElement): void
   function setVariant(nextVariant: ToxicSpireBiomeVariant): void {
     if (nextVariant === activeVariant) return;
     activeVariant = nextVariant;
+    rimLight.color.set(activeVariant === 'fungal_mycelium' ? '#e62e4d' : '#b8e617');
     scene.remove(rig.root);
     rig = createToxicSpireMesh({
       pose: 'dormant',

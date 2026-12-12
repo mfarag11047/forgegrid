@@ -46,6 +46,8 @@ export interface SfxEntry {
   maxDist?: number;
   minIntervalSec?: number;
   pitchJitter?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
 }
 
 /**
@@ -158,6 +160,13 @@ export const SFX_MANIFEST = {
   sfx_icbm_impact_emp: { file: 'audio/sfx_icbm_impact_emp.mp3', bus: 'sfx', gain: 0.96, refDist: 70, maxDist: 550, minIntervalSec: 0.25 },
   sfx_icbm_impact_fission: { file: 'audio/sfx_icbm_impact_fission.mp3', bus: 'sfx', gain: 1.0, refDist: 95, maxDist: 750, minIntervalSec: 0.25 },
   sfx_uesc_core_loop: { file: 'audio/sfx_uesc_core_loop.mp3', bus: 'machines', gain: 0.5, loop: true, refDist: 18, maxDist: 95 },
+
+  // 8. Crimson Fungal Ravine Xenofauna (BIO-14A/B Crimson Tick Brood Nest & Spore-Tick)
+  sfx_tick_nest_alert: { file: 'audio/sfx_tick_nest_alert.mp3', bus: 'sfx', gain: 0.8, refDist: 14, maxDist: 58, minIntervalSec: 0.35, pitchJitter: 0.05, fadeInSec: 0.04, fadeOutSec: 0.16 },
+  sfx_tick_sac_pop: { file: 'audio/sfx_tick_sac_pop.mp3', bus: 'sfx', gain: 0.88, refDist: 14, maxDist: 62, minIntervalSec: 0.14, pitchJitter: 0.07, fadeInSec: 0.025, fadeOutSec: 0.12 },
+  sfx_spore_tick_shriek: { file: 'audio/sfx_spore_tick_shriek.mp3', bus: 'sfx', gain: 0.74, refDist: 11, maxDist: 52, minIntervalSec: 0.25, pitchJitter: 0.08, fadeInSec: 0.035, fadeOutSec: 0.18 },
+  sfx_spore_tick_explode: { file: 'audio/sfx_spore_tick_explode.mp3', bus: 'sfx', gain: 0.95, refDist: 20, maxDist: 115, minIntervalSec: 0.08, pitchJitter: 0.06, fadeInSec: 0.02, fadeOutSec: 0.14 },
+  sfx_tick_nest_destroy: { file: 'audio/sfx_tick_nest_destroy.mp3', bus: 'sfx', gain: 0.92, refDist: 18, maxDist: 90, minIntervalSec: 0.15, pitchJitter: 0.05, fadeInSec: 0.035, fadeOutSec: 0.22 },
 } as const satisfies Record<string, SfxEntry>;
 
 export type SfxId = keyof typeof SFX_MANIFEST;
@@ -193,6 +202,11 @@ const CORE_PRELOAD_IDS: readonly SfxId[] = [
   'sfx_icbm_launch',
   'sfx_building_destroyed',
   'sfx_ambient_wind_loop',
+  'sfx_tick_nest_alert',
+  'sfx_tick_sac_pop',
+  'sfx_spore_tick_shriek',
+  'sfx_spore_tick_explode',
+  'sfx_tick_nest_destroy',
 ];
 
 const AUDIO_STORAGE_KEY = 'forgegrid_audio_settings_v1';
@@ -636,7 +650,17 @@ export class ForgeGridAudioEngine {
   }
 
   /** Plays a crisp 2D non-spatialized sound (FPS weapons, footsteps, build gun, UI, global alerts). */
-  public play(id: SfxId, opts?: { volume?: number; rate?: number; ignoreCooldown?: boolean }): void {
+  public play(
+    id: SfxId,
+    opts?: {
+      volume?: number;
+      rate?: number;
+      ignoreCooldown?: boolean;
+      durationSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+    }
+  ): void {
     if (!this.ctx || this.ctx.state !== 'running' || this.settings.muted) return;
     if (this.activeVoices >= MAX_ACTIVE_VOICES) return;
 
@@ -665,7 +689,16 @@ export class ForgeGridAudioEngine {
     x: number,
     y: number,
     z: number,
-    opts?: { volume?: number; rate?: number; refDist?: number; maxDist?: number; ignoreCooldown?: boolean }
+    opts?: {
+      volume?: number;
+      rate?: number;
+      refDist?: number;
+      maxDist?: number;
+      ignoreCooldown?: boolean;
+      durationSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+    }
   ): void {
     if (!this.ctx || this.ctx.state !== 'running' || this.settings.muted) return;
     if (this.activeVoices >= MAX_ACTIVE_VOICES) return;
@@ -700,7 +733,13 @@ export class ForgeGridAudioEngine {
     id: SfxId,
     buffer: AudioBuffer,
     spatial: { x: number; y: number; z: number; refDist: number; maxDist: number } | null,
-    opts?: { volume?: number; rate?: number }
+    opts?: {
+      volume?: number;
+      rate?: number;
+      durationSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+    }
   ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const entry: SfxEntry = SFX_MANIFEST[id];
@@ -715,7 +754,25 @@ export class ForgeGridAudioEngine {
     src.playbackRate.value = Math.max(0.45, Math.min(2.2, baseRate * randFactor));
 
     const gain = this.ctx.createGain();
-    gain.gain.value = entry.gain * (opts?.volume ?? 1.0);
+    const targetGain = Math.max(0.0001, entry.gain * (opts?.volume ?? 1.0));
+    const now = this.ctx.currentTime;
+    const naturalDur = buffer.duration / src.playbackRate.value;
+    const playDur =
+      opts?.durationSec && opts.durationSec > 0.04 ? Math.min(naturalDur, opts.durationSec) : naturalDur;
+    const fadeIn = Math.max(0, opts?.fadeInSec ?? entry.fadeInSec ?? 0);
+    const fadeOut = Math.max(0, opts?.fadeOutSec ?? entry.fadeOutSec ?? 0);
+
+    if (fadeIn > 0.001) {
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(targetGain, now + Math.min(fadeIn, playDur * 0.45));
+    } else {
+      gain.gain.setValueAtTime(targetGain, now);
+    }
+    if (fadeOut > 0.001 && playDur > 0.05) {
+      const fadeStart = now + Math.max(fadeIn, playDur - Math.min(fadeOut, playDur * 0.45));
+      gain.gain.setValueAtTime(targetGain, fadeStart);
+      gain.gain.linearRampToValueAtTime(0.0001, now + playDur);
+    }
 
     if (spatial) {
       const panner = this.ctx.createPanner();
@@ -741,7 +798,10 @@ export class ForgeGridAudioEngine {
       src.disconnect();
       gain.disconnect();
     };
-    src.start();
+    src.start(now);
+    if (opts?.durationSec && opts.durationSec < naturalDur) {
+      src.stop(now + playDur + 0.015);
+    }
   }
 
   /** Smoothly drives a persistent named loop (2D or 3D spatialized) with click-free gain & pitch ramps. */
